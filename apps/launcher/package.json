@@ -17,7 +17,7 @@
   },
   "devDependencies": {
     "@paperboat/client": "*",
-    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#311ba3169a4b705dca89c64dcc93bf315a86d3dc",
+    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#36c8c9c43098198732bf85687d6ab4567fd20be1",
     "@playwright/test": "^1.65.1",
     "@types/node": "^22.19.0",
     "@types/react": "^19.3.0",
