@@ -6,6 +6,7 @@ import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} 
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {connect} from 'node:net';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -178,7 +179,35 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.getByRole('menu', {name: 'Folders'})).toContainText('With packages');
   await shot('folders');
   await page.keyboard.press('Escape');
+
+  // a kernel held as an app holds one (paperboat#60): the Running panel sits inside the page, its title and first column whole
+  const deep = join(home, 'a-folder-deep-enough-that-its-path-is-wider-than-the-whole-running-table-at-this-window-size');
+  mkdirSync(deep);
+  const held = connect(join(home, 'run', 'control.sock'));
+  held.write(JSON.stringify({id: 1, op: 'acquire', args: {runtime: 'python@3.12', mode: 'session', owner: 'julix-e2e-held', project: deep}}) + '\n');
+  await page.locator('.kr', {hasText: 'python'}).click();
   await page.getByRole('tab', {name: /Running/}).click();
+  const card = page.locator('.dbody .card').first();
+  await expect(card.locator('table.t tr', {hasText: 'julix'})).toContainText('running');
+  const pickTheme = async (name: string) => {
+    await page.keyboard.press('Control+,');
+    await page.getByRole('dialog', {name: 'Settings'}).getByRole('radio', {name}).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', {name: 'Settings'})).toHaveCount(0);
+    await page.waitForTimeout(400);  // the theme's cross-fade (--glide), for the screenshots
+  };
+  for (const theme of ['light', 'dark']) {
+    await pickTheme(theme === 'light' ? 'Light' : 'Dark');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const [c, tabs, title, owner, logs] = await Promise.all([card, page.locator('.bay .tabs'), card.locator('.chead b'), card.locator('.owner').first(), card.getByRole('button', {name: 'Logs'})].map(l => l.boundingBox()));
+    expect(await page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);  // nothing to scroll it sideways by
+    expect(c!.x).toBeGreaterThanOrEqual(tabs!.x);  // inside the page, not off its left edge
+    expect(c!.x + c!.width).toBeLessThanOrEqual(tabs!.x + tabs!.width);
+    for (const b of [title, owner, logs]) expect([b!.x > c!.x, b!.x + b!.width < c!.x + c!.width]).toEqual([true, true]);  // whole, inside its border
+    await shot(`runtime-running-${theme}`);
+  }
+  await pickTheme('System');
+  held.end();
 });
 
 test('Ctrl+K reaches every command; one without arguments runs, one with them fills the Console', async () => {
