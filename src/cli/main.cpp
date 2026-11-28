@@ -532,18 +532,21 @@ std::vector<json> sessions_of(const std::string& app) {
 }
 
 // The Launcher that opens an app's page in a Paperboat window (plans/2026-11-26_11-05_one_file_workflow.md):
-// $PAPERBOAT_LAUNCHER (a program; "browser" for none), paperboat-launcher on PATH, or the dev checkout's
-// apps/launcher beside build/ with its Electron. Empty: the browser.
+// $PAPERBOAT_LAUNCHER (a program; "browser" for none), paperboat-launcher on PATH, the rpm's own
+// /opt/paperboat-launcher (its /usr/bin link is gone after an update from 0.2.0~beta.12 or older: their %postun
+// removes it), or the dev checkout's apps/launcher beside build/ with its Electron. Empty: the browser.
 std::vector<std::string> launcher() {
   if (const char* v = std::getenv("PAPERBOAT_LAUNCHER"); v && *v)
     return std::string(v) == "browser" ? std::vector<std::string>{} : std::vector<std::string>{v};
   if (const auto w = which("paperboat-launcher"); !w.empty()) return {w};
+  if (const fs::path opt = "/opt/paperboat-launcher/paperboat-launcher"; ::access(opt.c_str(), X_OK) == 0) return {opt.string()};
   const fs::path repo = paths::exe_dir().parent_path(), electron = repo / "node_modules" / ".bin" / "electron";
   if (fs::exists(repo / "apps" / "launcher" / "dist" / "main.cjs") && fs::exists(electron)) return {electron.string(), (repo / "apps" / "launcher").string()};
   return {};
 }
 
-// An app's page: a Paperboat window when the Launcher is here (a running one opens it), else the browser.
+// An app's page: a Paperboat window when the Launcher is here (a running one opens it, else it starts), else the
+// browser, said on stderr.
 void open_url(const std::string& url, const std::string& title = "") {
   if (auto cmd = launcher(); !cmd.empty()) {
     cmd.insert(cmd.end(), {"--open", url});
@@ -551,6 +554,7 @@ void open_url(const std::string& url, const std::string& title = "") {
     ProcessRunner::run_detached(cmd);
     return;
   }
+  std::cerr << "paperboat: no Launcher here, so " << url << " opens in the browser (install paperboat-launcher for a Paperboat window)\n";
 #ifdef __APPLE__
   ProcessRunner::run_detached({"open", url});
 #else

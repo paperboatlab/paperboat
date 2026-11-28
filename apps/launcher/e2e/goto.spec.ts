@@ -1,9 +1,10 @@
 // `paperboat launcher --page <page> [--runtime <name>]` (an app's Manage runtimes…, pb#69): a first start lands
-// on that page and runtime; a second start hands its page to the running Launcher, which goes there.
+// on that page and runtime; a second start hands its page to the running Launcher, which goes there. And
+// `paperboat example open` from a terminal: the example in a window of the running Launcher, never the browser.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync, spawn} from 'node:child_process';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -28,9 +29,10 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  try {
-    execFileSync(bin, ['daemon', 'stop'], {env, timeout: 15_000});
-  } catch {}
+  for (const argv of [['session', 'stop', '--all'], ['daemon', 'stop']])
+    try {
+      execFileSync(bin, argv, {env, timeout: 15_000});
+    } catch {}
   await Promise.race([app?.close(), new Promise(r => setTimeout(r, 15_000))]);
   rmSync(home, {recursive: true, force: true});
 });
@@ -47,4 +49,34 @@ test('a second start takes the running Launcher to its page and runtime', async 
   await on('Runtimes');
   await expect(page.locator('.dname')).toContainText('julia');
   expect(app.windows()).toHaveLength(1);  // the same window, focused
+});
+
+test('paperboat example open from a terminal: a window of the running Launcher, not the browser', async () => {
+  // an app of the test's own (its server serves the folder), an example of it, and the Launcher as the CLI runs it
+  const data = join(home, 'data'), checkout = join(home, 'demo-src'), ex = join(home, 'examples/demo/tank');
+  for (const d of [data, join(checkout, 'bin'), ex, join(home, 'stub')]) mkdirSync(d, {recursive: true});
+  writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nlaunch = "bin/serve"\nport = 47420\n');
+  writeFileSync(join(checkout, 'bin/serve'), '#!/bin/sh\nexec python3 -m http.server "$3" --bind 127.0.0.1 --directory "$1"\n');
+  writeFileSync(join(ex, 'example.toml'), 'kind = "demo"\napp = "demo"\nname = "Tank"\ndescription = "d"\n');
+  writeFileSync(join(ex, 'index.html'), '<title>tank example</title>');
+  const electronBin = createRequire(import.meta.url)('electron') as string;
+  writeFileSync(join(home, 'stub/launcher'), `#!/bin/sh\nexec '${electronBin}' ${args().map(a => `'${a}'`).join(' ')} "$@"\n`);
+  // the browser, were it used: xdg-open writes down that it was, and the Launcher's own openExternal too
+  writeFileSync(join(home, 'stub/xdg-open'), `#!/bin/sh\necho "$*" > '${join(home, 'browsed')}'\n`);
+  for (const f of [join(checkout, 'bin/serve'), join(home, 'stub/launcher'), join(home, 'stub/xdg-open')]) chmodSync(f, 0o755);
+  await app.evaluate(({shell}) => {
+    shell.openExternal = (async (u: string) => void ((globalThis as {browsed?: string}).browsed = u)) as typeof shell.openExternal;
+  });
+  const cli = {...env, PAPERBOAT_DATA_DIR: data, PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'), PAPERBOAT_LAUNCHER: join(home, 'stub/launcher'),
+    PATH: `${join(home, 'stub')}:${process.env.PATH}`};
+  execFileSync(bin, ['app', 'install', 'demo', '--from', checkout], {env: cli});
+  const opened = app.waitForEvent('window');
+  execFileSync(bin, ['example', 'open', 'demo/tank'], {env: cli, timeout: 30_000});
+  const w = await opened;
+  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:47420\/\?example=demo\/tank&name=Tank/);
+  await expect(w).toHaveTitle('tank example');
+  expect(app.windows()).toHaveLength(2);  // the Launcher's and the example's
+  expect(await app.evaluate(() => (globalThis as {browsed?: string}).browsed)).toBeUndefined();
+  expect(existsSync(join(home, 'browsed'))).toBe(false);
+  await w.close();
 });

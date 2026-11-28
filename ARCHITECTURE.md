@@ -69,9 +69,9 @@ flowchart LR
   `<runtime dir>/sessions/<app>-<port>.json` with its log beside it; a session whose process is gone is
   dropped when listed. App servers are native processes; only runtimes go through paperboatd.
   Opened (no `--no-open`), the app's page goes to a **Paperboat window**: `open_url` runs the Launcher
-  with `--open <url> --title <label>` (`$PAPERBOAT_LAUNCHER`, `paperboat-launcher` on PATH, or a dev
-  checkout's `apps/launcher` with its Electron beside `build/`), and to the browser without one
-  (`PAPERBOAT_LAUNCHER=browser` forces it).
+  with `--open <url> --title <label>` (`$PAPERBOAT_LAUNCHER`, `paperboat-launcher` on PATH, the rpm's
+  `/opt/paperboat-launcher/paperboat-launcher`, or a dev checkout's `apps/launcher` with its Electron beside
+  `build/`), and to the browser without one, said on stderr (`PAPERBOAT_LAUNCHER=browser` forces it).
 - `packages/client/` (`@paperboat/client`, TypeScript run by Node directly): the Launcher's and the TUI's
   one client. `transport.ts` runs the CLI with `--json` (the only way in; `browser.ts` is the client
   without it, for a page whose transport is a bridge); `client.ts` holds the state
@@ -120,7 +120,7 @@ flowchart LR
 - Packaging (CMakeLists `install`/CPack, `.github/workflows/package.yml`): components `cli` (with the
   TUI bundle) and `devel`; rpm `paperboat-cli` Requires `paperboat-devel`; macOS one `.pkg` with both. The Launcher's
   rpm `paperboat-launcher` (electron-builder, `apps/launcher/electron-builder.cjs`; x86_64) Requires `paperboat-cli`:
-  `/opt/paperboat-launcher/` (no space: the setuid sandbox) linked as `/usr/bin/paperboat-launcher`, the desktop entry from `linux/`, the kit's
+  `/opt/paperboat-launcher/` (no space: the setuid sandbox) linked as `/usr/bin/paperboat-launcher` (made again in `%posttrans`, `linux/posttrans.sh`: an update's old `%postun` removes it), the desktop entry from `linux/`, the kit's
   Paperboat mark as its icon; a tag's version (`v0.2.0-beta.1` → `0.2.0~beta.1`). `paperboat-launcher --version`
   prints the version and exits (the job's start check). A release also carries `SHA256SUMS`.
 - Updating Paperboat itself (pb#94): `paperboat update --install [--yes]` (`src/cli/main.cpp` runs, `src/cli/update.cpp`

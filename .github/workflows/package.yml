@@ -74,6 +74,9 @@ jobs:
           # main.cjs loads from the asar. The container has neither user namespaces nor CAP_SYS_ADMIN, so no
           # sandbox can start there (a desktop has them); Chromium wants --no-sandbox, as root anyway.
           paperboat-launcher --no-sandbox --version
+          # an update runs the old package's %postun last but for %posttrans: the link the CLI finds it by stays
+          dnf -y reinstall apps/launcher/release/paperboat-launcher-*.rpm
+          test -x /usr/bin/paperboat-launcher
       - uses: actions/upload-artifact@v4
         with: { name: rpm-launcher-x64, path: apps/launcher/release/*.rpm }
 

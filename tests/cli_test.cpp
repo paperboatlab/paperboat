@@ -219,6 +219,19 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   std::string args;
   std::getline(std::ifstream(seen), args);
   CHECK(args == "--open " + s1["url"].get<std::string>() + " --title demo");
+#ifdef __linux__
+  // no Launcher (PAPERBOAT_LAUNCHER=browser): the browser, through xdg-open (here one that writes down its args), said so
+  const fs::path stub = kHome / "stub-bin", browsed = kHome / "xdg-open-args";
+  fs::create_directories(stub);
+  std::ofstream(stub / "xdg-open") << "#!/bin/sh\necho \"$*\" > " << browsed.string() << "\n";
+  fs::permissions(stub / "xdg-open", fs::perms::owner_all);
+  const auto b = cli({"app", "open", "demo", p1.string()}, data, {{"PAPERBOAT_LAUNCHER", "browser"}, {"PATH", stub.string() + ":" + std::getenv("PATH")}});
+  REQUIRE(b.ok());
+  CHECK_THAT(b.stderr_text, ContainsSubstring("no Launcher here, so " + s1["url"].get<std::string>() + " opens in the browser"));
+  for (int i = 0; i < 50 && !(fs::exists(browsed) && fs::file_size(browsed) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  std::getline(std::ifstream(browsed), args);
+  CHECK(args == s1["url"].get<std::string>());
+#endif
   const auto s2 = json::parse(run({"app", "open", "demo", p2.string(), "--no-open", "--json"}).stdout_text);
   const int p2port = s2["port"].get<int>();  // the home port is taken: the overflow range
   CHECK((p2port >= 30500 && p2port <= 30599));

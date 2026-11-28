@@ -36,5 +36,7 @@ module.exports = {
   rpm: {
     packageName: 'paperboat-launcher', vendor: 'Paperboat Lab',
     depends: ['gtk3', 'libnotify', 'nss', 'libXScrnSaver', '(libXtst or libXtst6)', 'xdg-utils', 'at-spi2-core', '(libuuid or libuuid1)', 'paperboat-cli'],
+    // the /usr/bin link again once an update's old %postun has removed it (linux/posttrans.sh)
+    fpm: ['--rpm-posttrans', path.join(__dirname, 'linux/posttrans.sh')],
   },
 };
