@@ -30,6 +30,8 @@ export interface App {
   repo: string;
   /** The newest version on the channel; false: none there yet (greyed); null: GitHub out of reach. */
   available?: string | false | null;
+  /** GitHub didn't answer, so `available` is the kept copy: its hourly limit is used up, or it is out of reach; asked again at `retry` (Unix time). */
+  stale?: {reason: 'limit' | 'offline'; retry: number} | null;
 }
 
 /** An app server paperboat started on a folder. */

@@ -54,6 +54,9 @@ test.beforeAll(async () => {
   writeFileSync(join(general, 'D/DataFrames/Package.toml'), 'name = "DataFrames"\nrepo = "https://github.com/JuliaData/DataFrames.jl.git"\n');
   writeFileSync(join(general, 'D/DataFrames/Versions.toml'), '["1.9.0"]\n["1.10.0"]\n');
   writeFileSync(join(home, 'github/repos/JuliaData/DataFrames.jl'), JSON.stringify({description: 'In-memory tabular data', stargazers_count: 1845, topics: ['data', 'julia']}));
+  // GitHub's hourly limit used up (#104): the Apps page says when it asks again
+  mkdirSync(join(home, 'cache/releases'), {recursive: true});
+  writeFileSync(join(home, 'cache/releases/x_demo.ask'), JSON.stringify({limit: true, retry: Math.floor(Date.now() / 1000) + 1800}));
   app = await electron.launch({
     // CI runners: no setuid sandbox helper, no GPU under Xvfb
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
@@ -78,6 +81,7 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   const card = page.locator('.acard.app-demo');
   await expect(card).toContainText('available');
   await expect(card).toContainText('python 3.12');
+  await expect(page.locator('.phead .count')).toContainText('GitHub limit reached, retrying at');
   await shot('apps');
   await answerFolder(checkout);
   await card.getByRole('button', {name: 'More'}).click();

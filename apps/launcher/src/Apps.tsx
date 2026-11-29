@@ -21,6 +21,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
   useEffect(() => void client.run('channel').then(j => j.state === 'done' && setChannel((j.result as {channel: string}).channel)), [client]);
   const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
   const working = (app: string) => jobs.find(j => j.state === 'running' && j.line.split(' ').includes(app));
+  const limited = apps.find(a => a.stale?.reason === 'limit')?.stale;
   const installed = apps.filter(a => a.installed).length, absent = apps.filter(a => !a.installed && a.available === false).length;
 
   async function open(a: App) {
@@ -46,7 +47,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
 
   return (
     <div className="bay"><section className="panel page" aria-label="Apps">
-      <div className="phead"><span className="count">{installed} installed · {apps.length - installed - absent} available{absent ? ` · ${absent} not on ${channel}` : ''}</span></div>
+      <div className="phead"><span className="count">{installed} installed · {apps.length - installed - absent} available{absent ? ` · ${absent} not on ${channel}` : ''}{limited ? ` · GitHub limit reached, retrying at ${new Date(limited.retry * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}` : ''}</span></div>
       <div className="scroll"><div className="dbody">
         <div className="agrid">
           {apps.map(a => (
