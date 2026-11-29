@@ -115,7 +115,7 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
                   <td><span className={`app-${app}`}><Pill state={l.state === 'running' ? 'live' : l.state === 'starting' ? 'working' : 'idle'} label={l.state} /></span></td>
                   <td className="mono">{st ? (st.cpu_percent < 0 ? '–' : `${Math.round(st.cpu_percent)} %`) : '…'}</td>
                   <td className="mono">{st ? mb(st.memory_bytes) : '…'}</td><td className="mono">{st ? (st.pids < 0 ? '–' : st.pids) : '…'}</td>
-                  <td>{(l.weakened as string[] | undefined)?.length ? <Tag ask title="Approved by you">{'+ ' + (l.weakened as string[]).join(', ')}</Tag> : <Tag>{l.backend === 'native' ? 'native' : 'sandboxed'}</Tag>}</td>
+                  <td>{(l.weakened as string[] | undefined)?.length ? <Tag ask title="Approved by you">{'+\u00a0' + (l.weakened as string[]).join(', ')}</Tag> : <Tag>{l.backend === 'native' ? 'native' : 'sandboxed'}</Tag>}</td>
                   <td><div className="acts">
                     {l.mode === 'session' && <Key size="sm" round icon="debug-pause" label="Interrupt the kernel (SIGINT)" onClick={() => void act(`runtime interrupt ${l.id}`, `Interrupting ${l.id}`)} />}
                     <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => showLogs(l.id)} />
