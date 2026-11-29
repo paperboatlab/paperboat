@@ -12,6 +12,9 @@
 
 #ifndef _WIN32
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/vfs.h>
+#endif
 #endif
 
 namespace paperboat {
@@ -226,6 +229,10 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   spec.ipc = l.dir / "ipc";
   spec.policy = req.policy;
   spec.readonly = req.readonly;
+#ifdef __linux__
+  struct statfs sf {};
+  spec.project_on_fuse = !project.empty() && statfs(project.c_str(), &sf) == 0 && sf.f_type == 0x65735546;  // FUSE_SUPER_MAGIC
+#endif
   spec.log = l.dir / "log.txt";
   if (fs::is_directory(m->lib_dir())) {
     // The daemon's own copy: relabelled for containers on SELinux, never the user's (or the

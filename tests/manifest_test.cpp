@@ -149,6 +149,14 @@ TEST_CASE("isolation defaults are the strictest", "[policy]") {
     CHECK(has(g, "/home/u/project:/work/project:ro"));
     CHECK(has(g, "/state/leases/L/ipc:/run/pb:rw"));  // no relabel once labelling is off
   }
+  SECTION("a project on FUSE is mounted under podman's own user mapping, not keep-id") {
+    spec.project = "/home/u/Cloud/Drive/hub";
+    spec.project_on_fuse = true;
+    const auto f = isolation_flags(spec, "podman", true);
+    CHECK_FALSE(has(f, "--userns=keep-id"));
+    CHECK(has(f, "/home/u/Cloud/Drive/hub:/work/project:ro"));
+    CHECK(has(f, "--cap-drop=all"));
+  }
   SECTION("a policy only weakens what it names") {
     spec.policy.network = true;
     spec.policy.devices = {"/dev/video0"};

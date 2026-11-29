@@ -258,7 +258,9 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
     a.insert(a.end(), {"--cpus", c.str()});
   }
   if (engine == "podman") {
-    a.emplace_back("--userns=keep-id");
+    // keep-id has crun mount as a subuid, which a FUSE mount without allow_other refuses ("cannot stat
+    // self/fd/N: Permission denied"); podman's own mapping runs as the user too, as container root.
+    if (!spec.project_on_fuse) a.emplace_back("--userns=keep-id");
   } else {
 #ifndef _WIN32
     a.insert(a.end(), {"--user", std::to_string(getuid()) + ":" + std::to_string(getgid())});
