@@ -48,7 +48,8 @@ struct Fake final : Backend {
     stopped.push_back(n);
     return true;
   }
-  std::vector<Instance> list() override {
+  std::optional<std::vector<Instance>> list() override {
+    if (unlisted) return std::nullopt;  // `podman ps` failed or timed out
     std::vector<Instance> out;
     {
       std::lock_guard lock(mu);
@@ -58,6 +59,7 @@ struct Fake final : Backend {
     return out;
   }
   std::function<void()> while_listing;
+  bool unlisted = false;
   Stats stats(const std::string&) override { return {1.5, 1024, 2}; }
   std::string logs(const std::string& n, int) override { return "log of " + n + "\n"; }
   bool signal(const std::string& n, int sig) override {
@@ -212,6 +214,34 @@ TEST_CASE("a runtime that starts while a tick lists the backends is not taken fo
   for (const auto& l : rig.manager->ps()) CHECK(l["state"] == "running");
   rig.manager->tick();  // listed now, and running
   CHECK(rig.podman->stopped.empty());
+}
+
+TEST_CASE("a station runtime started and released during a listing stays warm", "[manager]") {
+  Rig rig;
+  rig.manager->acquire(rig.req("julia", "session"), 1);
+  rig.podman->while_listing = [&] {
+    const std::string id = rig.manager->acquire(rig.req("julia", "station"), 2)["id"];
+    rig.manager->release(id, 2);
+  };
+  rig.manager->tick();
+  CHECK(rig.podman->stopped.empty());
+}
+
+TEST_CASE("a backend that cannot list its instances leaves its leases as they were", "[manager]") {
+  Rig rig;
+  rig.manager->acquire(rig.req("julia", "session"), 1);
+  const std::string warm = rig.manager->acquire(rig.req("julia", "station"), 2)["id"];
+  rig.manager->release(warm, 2);
+  rig.podman->unlisted = true;
+  rig.manager->tick();
+  CHECK(rig.saw("backend.unlisted"));
+  CHECK(!rig.saw("runtime.exited"));
+  CHECK(rig.podman->stopped.empty());
+  CHECK(rig.manager->ps().size() == 2);
+  rig.podman->unlisted = false;
+  rig.podman->running.begin()->second.state = "exited";  // listed again: a real end is still seen
+  rig.manager->tick();
+  CHECK(rig.saw("runtime.exited"));
 }
 
 TEST_CASE("session and exec runtimes stop when released, and are never shared", "[manager]") {

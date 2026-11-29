@@ -161,7 +161,7 @@ class NativeBackend final : public Backend {
     return true;
   }
 
-  std::vector<Instance> list() override {
+  std::optional<std::vector<Instance>> list() override {
     std::vector<Instance> out;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(state_, ec)) {

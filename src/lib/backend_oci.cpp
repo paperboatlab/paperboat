@@ -173,12 +173,12 @@ class OciBackend final : public Backend {
            r.stderr_text.find("No such container") != std::string::npos;
   }
 
-  std::vector<Instance> list() override {
+  std::optional<std::vector<Instance>> list() override {
     std::vector<Instance> out;
     const auto r = ProcessRunner::run_sync(
         {exe_, "ps", "-a", "--filter", "label=paperboat.daemon", "--format", engine_ == "podman" ? "json" : "{{json .}}"},
         {}, {}, kQuick);
-    if (!r.ok()) return out;
+    if (!r.ok()) return std::nullopt;
     std::vector<json> rows;
     try {
       if (engine_ == "podman") {
@@ -189,7 +189,7 @@ class OciBackend final : public Backend {
           if (!trim(line).empty()) rows.push_back(json::parse(line));
       }
     } catch (...) {
-      return out;
+      return std::nullopt;
     }
     for (const auto& row : rows) {
       Instance i;

@@ -322,7 +322,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
 bool Manager::instance_running(const Lease& l) {
   Backend* b = backend_named(l.backend);
   if (!b) return false;
-  for (const auto& i : b->list())
+  for (const auto& i : b->list().value_or(std::vector<Instance>{}))
     if (i.name == l.instance.name) return i.state == "running";
   return false;
 }
@@ -371,7 +371,7 @@ void Manager::drop_client(int client) {
 void Manager::tick() {
   std::vector<std::unique_ptr<Lease>> expired;
   std::set<std::string> used;
-  // The leases running before the backends are listed: one that starts while they are (its container
+  // The leases running or idle before the backends are listed: one that starts while they are (its container
   // still being created) is missing from the list or not running yet, and is not checked until next tick.
   std::set<std::string> listed;
   {
@@ -391,9 +391,17 @@ void Manager::tick() {
 
   // Instances that ended on their own: a crash, an OOM kill, a runtime that exited.
   std::map<std::string, Instance> seen;
-  for (const auto& name : used)
-    if (Backend* b = backend_named(name))
-      for (auto& i : b->list()) seen[i.name] = std::move(i);
+  for (auto name = used.begin(); name != used.end();) {
+    Backend* b = backend_named(*name);
+    auto listing = b ? b->list() : std::nullopt;
+    if (b && !listing) {  // `podman ps` failed or timed out: its leases are unknown, not ended; next tick asks again
+      emit({{"event", "backend.unlisted"}, {"backend", *name}});
+      name = used.erase(name);
+      continue;
+    }
+    for (auto& i : listing.value_or(std::vector<Instance>{})) seen[i.name] = std::move(i);
+    ++name;
+  }
   struct Ended {
     std::string lease, backend;
     Instance instance;
@@ -406,13 +414,13 @@ void Manager::tick() {
     for (auto it = leases_.begin(); it != leases_.end();) {
       auto& l = it->second;
       const auto found = used.contains(l->backend) ? seen.find(l->instance.name) : seen.end();
-      const bool alive = !used.contains(l->backend) || (found != seen.end() && found->second.state == "running");
+      const bool alive = !listed.contains(l->id) || !used.contains(l->backend) || (found != seen.end() && found->second.state == "running");
       if (l->state == "idle" && !alive) {
         dead.push_back(std::move(l));
         it = leases_.erase(it);
         continue;
       }
-      if (l->state == "running" && !alive && listed.contains(l->id))
+      if (l->state == "running" && !alive)
         ended.push_back({l->id, l->backend, l->instance, found == seen.end() ? -1 : found->second.exit_code});
       ++it;
     }
@@ -448,7 +456,7 @@ std::vector<std::string> Manager::reap(const std::function<bool(const std::strin
   std::vector<std::string> removed;
   for (auto& b : backends_) {
     if (!availability_[b->name()].ok) continue;
-    for (const auto& i : b->list()) {
+    for (const auto& i : b->list().value_or(std::vector<Instance>{})) {
       const auto it = i.labels.find("paperboat.daemon");
       if (it == i.labels.end() || it->second == options_.daemon_id || daemon_alive(it->second)) continue;
       b->stop(i.name);

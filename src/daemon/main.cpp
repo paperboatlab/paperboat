@@ -333,7 +333,10 @@ int main(int argc, char** argv) {
       at = comma + 1;
     }
   }
-  Manager manager(std::move(catalog), std::move(backends), options, broadcast);
+  Manager manager(std::move(catalog), std::move(backends), options, [](const json& e) {
+    if (e.value("event", "") == "backend.unlisted") log(e.value("backend", "") + " could not list its instances: their leases are left as they were");
+    broadcast(e);
+  });
   manager.on_instance = [&](const Instance& i, const Backend& b, bool started) {
     std::lock_guard lock(cleaner_mutex);
     const json msg = started ? json{{"op", "+"}, {"name", i.name}, {"cmd", b.remove_command(i)}} : json{{"op", "-"}, {"name", i.name}};

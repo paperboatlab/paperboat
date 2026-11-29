@@ -67,7 +67,8 @@ runtime gets `PAPERBOAT_READONLY=1`.
 `lease.acquired` (`reused`), `lease.released`, `runtime.pulling`, `runtime.pulled`,
 `runtime.pull_failed`, `runtime.started`, `runtime.stopped` (`reason`: released, idle, exited: a
 warm instance that ended, daemon stopping), `runtime.exited` (`exit_code`, `state`, `error`), `runtime.failed` (a start that failed),
-`runtime.reaped`, `runtime.verified`, `runtime.unverified` (`reason`), `policy.weakened` (`what`).
+`runtime.reaped`, `runtime.verified`, `runtime.unverified` (`reason`), `policy.weakened` (`what`), `backend.unlisted`
+(`backend`: its `ps` failed or timed out, so its leases are left as they were until the next check).
 
 ## Runtime manifests
 

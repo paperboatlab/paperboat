@@ -66,7 +66,8 @@ class Backend {
   virtual std::vector<std::string> command(const LaunchSpec& spec) const = 0;
   virtual Instance start(const LaunchSpec& spec) = 0;  // throws std::runtime_error
   virtual bool stop(const std::string& name) = 0;      // stop and remove; true if gone
-  virtual std::vector<Instance> list() = 0;            // every instance with a paperboat.daemon label
+  // every instance with a paperboat.daemon label; nullopt when the backend could not say (podman ps failed or timed out)
+  virtual std::optional<std::vector<Instance>> list() = 0;
   virtual Stats stats(const std::string& name) = 0;
   virtual std::string logs(const std::string& name, int tail = 200) = 0;
   // Deliver a signal to the runtime process (SIGINT interrupts a session's running cell).
