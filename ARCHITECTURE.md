@@ -151,7 +151,10 @@ flowchart LR
   `file://` folder in the tests): the manifest's version, the licence, the blocks (`src/<package>/<block>/<block>.cpp`
   and a package's `blocks.toml`; base is Simplicial's `engine/toolkit`), the README as GitHub renders it, the
   newest release on the channel. Cached an hour in `<home>/cache/toolkits/<name>.json` (`--refresh`); offline,
-  the last copy marked stale, else an error. The Launcher's Toolkits page shows it, on the kit's toolkit list, head
+  the last copy marked stale, else an error. Its releases share `app list`'s cache and back-off
+  (`<home>/cache/releases`). A GitHub token (`$GITHUB_TOKEN`, `$GH_TOKEN`, `gh auth token`) is passed to curl in a
+  0600 file, never on its command line, and sent only to `https://api.github.com` or the API that
+  `$PAPERBOAT_GITHUB_TOKEN_API` names (GitHub Enterprise). The Launcher's Toolkits page shows it, on the kit's toolkit list, head
   and cards (`@paperboatlab/ui/toolkits`), the same as Simplicial's block library.
   `package search julia <name>` and `package info julia <package>` read Julia's General registry the same way
   (`JuliaRegistries/General`): the names from its `Registry.toml`, a package's versions (`Versions.toml`, yanked

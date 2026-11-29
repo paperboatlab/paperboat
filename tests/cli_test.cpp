@@ -143,12 +143,17 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
                          "    if reset: self.send_response(403); self.send_header('X-RateLimit-Remaining', '0'); self.send_header('X-RateLimit-Reset', reset); self.end_headers(); return\n"
                          "    if self.headers.get('If-None-Match') == '\"v1\"': self.send_response(304); self.end_headers(); return\n"
                          "    body = json.dumps([{'tag_name': 'v1.2.0'}]).encode()\n"
-                         "    self.send_response(200); self.send_header('ETag', '\"v1\"'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
+                         "    self.send_response(200); self.send_header('ETag', '\"v1\"'); self.send_header('X-Empty', ''); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
                          "  def log_message(self, *a): pass\n"
                          "http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n";
   std::ofstream(mode) << "";
-  const int server = ProcessRunner::run_detached({"python3", stub.string(), "47411", asks.string(), mode.string()});
-  const std::vector<std::pair<std::string, std::string>> env{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47411"}, {"GH_TOKEN", "t0ken"}};
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", stub.string(), "47411", asks.string(), mode.string()})};
+  // the token goes only to GitHub's API or the one named for it: here the stub
+  const std::vector<std::pair<std::string, std::string>> env{
+      {"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47411"}, {"PAPERBOAT_GITHUB_TOKEN_API", "http://127.0.0.1:47411"}, {"GH_TOKEN", "t0ken"}};
   const auto list = [&] { return json::parse(cli({"app", "list", "--json"}, data, env).stdout_text)[0]; };
   const auto seen = [&] {
     std::vector<json> out;
@@ -165,7 +170,7 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   CHECK(a["available"] == "1.2.0");
   CHECK(a["stale"].is_null());
   REQUIRE(seen().size() == 1);
-  CHECK(seen()[0]["authorization"] == "Bearer t0ken");  // the token, when there is one
+  CHECK(seen()[0]["authorization"] == "Bearer t0ken");  // the token, when there is one; an empty header (X-Empty:) is fine
   CHECK(list() == a);  // fresh: GitHub isn't asked
   CHECK(seen().size() == 1);
 
@@ -186,7 +191,14 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   CHECK(seen().size() == 3);
   CHECK((fs::last_write_time(kept) == old));  // one bool: Catch can't print a file time on macOS
 
-  ProcessRunner::kill_pid(server);
+  // toolkit info: its releases through the same back-off, nothing else asked then; an API not named for the token
+  // gets none
+  const std::vector<std::pair<std::string, std::string>> other{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47411"}, {"GH_TOKEN", "t0ken"}};
+  CHECK(cli({"toolkit", "info", "control", "--json"}, {}, other).exit_code == 1);
+  REQUIRE(seen().size() == 4);
+  CHECK(seen()[3]["authorization"].is_null());
+  CHECK(cli({"toolkit", "info", "control", "--json"}, {}, other).exit_code == 1);
+  CHECK(seen().size() == 4);
   fs::remove_all(kHome);
 }
 
