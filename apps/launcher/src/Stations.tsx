@@ -6,6 +6,7 @@ import {Dialog, Key, Pill, Segmented, Tag} from '@paperboatlab/ui';
 import type {Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act} from './act.ts';
+import {reopen} from './Apps.tsx';
 import {bridge} from './bridge.ts';
 
 /** `station list --json` */
@@ -82,7 +83,7 @@ export function Stations({client, act}: {client: Client; act: Act}) {
               {st.language === 'cpp' && <Key onClick={() => void act(`build ${st.name}`, `Building ${st.name}`)}>Build</Key>}
               <Key icon="file-zip" onClick={() => void pack(st)}>Pack…</Key>
               {session(st)
-                ? <Key kind="primary" icon="link-external" onClick={() => bridge().openWindow(session(st)!.url, 'Simplicial')}>Open in Simplicial</Key>
+                ? <Key kind="primary" icon="link-external" onClick={() => void reopen(client, session(st)!, 'Simplicial')}>Open in Simplicial</Key>
                 : <Key kind="primary" icon="play" busy={serving(st)} disabled={serving(st)} onClick={() => void act(`run ${st.name}`, `Running ${st.name}`)}>{serving(st) ? 'Running' : 'Run'}</Key>}
             </span>
           </div>

@@ -15,6 +15,17 @@ const since = (t: number) => {
   return m < 1 ? 'just now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${m % 60} m`;
 };
 
+const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
+
+/** A session's page in a window, asked of the CLI every time: never the last poll's url, whose server may be stopping
+ *  as its window just closed (pb#99). The CLI reuses a live session, else starts one; main waits out a stop first. */
+export async function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'example'>, title: string) {
+  const job = await client.run(s.example ? `example open ${s.example} --no-open`
+    : s.project ? `app open ${s.app} ${q(s.project)} --no-open` : `app open ${s.app} --start --no-open`);
+  if (job.state === 'done') bridge().openWindow((job.result as {url: string}).url, title);
+  return job;
+}
+
 export function Apps({client, act, show}: {client: Client; act: Act; show: Show}) {
   const {apps, sessions, jobs} = useStore(client, s => s);
   const [channel, setChannel] = useState('');
@@ -25,14 +36,15 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
   const installed = apps.filter(a => a.installed).length, absent = apps.filter(a => !a.installed && a.available === false).length;
 
   async function open(a: App) {
-    // as a double click on its icon does: the app on its Start page, which asks for the folder or file. Always asked,
-    // never the last poll's session: that one may be stopping, its window just closed (pb#99); `app open` reuses a live one
+    // as a double click on its icon does: the app on its Start page, which asks for the folder or file
     const id = show({title: `Starting ${a.label}`, state: 'working'});
-    const job = await client.run(`app open ${a.name} --start --no-open`);
+    const job = await reopen(client, {app: a.name, project: ''}, a.label);
     if (job.state === 'failed') return show({id, title: `${a.label} did not start`, detail: job.error, state: 'failed'});
-    const started = job.result as Session;
-    show({id, title: `${a.label} started`, detail: started.url, state: 'done'});
-    bridge().openWindow(started.url, a.label);
+    show({id, title: `${a.label} started`, detail: (job.result as Session).url, state: 'done'});
+  }
+  async function again(s: Session) {
+    const job = await reopen(client, s, s.app);
+    if (job.state === 'failed') show({title: `${s.id} did not open`, detail: job.error, state: 'failed'});
   }
   async function from(a: App) {
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
@@ -68,7 +80,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
                   <td className="mono">{home(s.project)}</td><td className="mono">{s.url}</td>
                   <td><span className={`app-${s.app}`}><Pill state="live" label="running" /></span></td>
                   <td><div className="acts">
-                    <Key size="sm" onClick={() => bridge().openWindow(s.url, s.app)}>Open</Key>
+                    <Key size="sm" onClick={() => void again(s)}>Open</Key>
                     <Key size="sm" kind="quiet" round icon="debug-restart" label="Restart" onClick={() => void act(`session restart ${s.id}`, `Restarting ${s.id}`)} />
                     <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
                     <Key size="sm" kind="quiet" round icon="debug-stop" label="Stop" onClick={() => void act(`session stop ${s.id}`, `Stopping ${s.id}`)} />

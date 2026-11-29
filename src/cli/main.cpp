@@ -8,6 +8,7 @@
 #include <cstring>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -614,6 +615,21 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   return s;
 }
 
+// One look-up-and-start of an app at a time (pb#110): two `app open`s at once (a double click on Open) both took its
+// free port, and the one whose server couldn't bind wrote the record, hiding the other's server. Held until scope end.
+struct AppLock {
+  int fd;
+  explicit AppLock(const std::string& app) {
+    std::error_code ec;
+    fs::create_directories(sessions_dir(), ec);
+    fd = ::open((sessions_dir() / (app + ".lock")).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd >= 0) ::flock(fd, LOCK_EX);
+  }
+  ~AppLock() { if (fd >= 0) ::close(fd); }
+  AppLock(const AppLock&) = delete;
+  AppLock& operator=(const AppLock&) = delete;
+};
+
 // A session's whole process group, then its record.
 void stop_session(const json& s) {
   ProcessRunner::kill_pgid(s["pid"].get<int>(), SIGTERM, 3000);
@@ -890,10 +906,13 @@ json open_app(Args& a, const std::string& app, const fs::path& project, bool& fr
   registry_entry(app);
   if (installed(app).is_null()) throw Failure(app + " is not installed · paperboat app install " + app, 2);
   json s = nullptr;
-  for (const auto& x : sessions_of(app))
-    if (project.empty() || (x["project"] == project.string() && x.value("example", "") == example)) s = x;
-  fresh = s.is_null();
-  if (fresh) s = start_session(app, project, a.has("--port") ? std::stoi(a.get("--port")) : 0, example);
+  {
+    const AppLock lock(app);
+    for (const auto& x : sessions_of(app))
+      if (project.empty() || (x["project"] == project.string() && x.value("example", "") == example)) s = x;
+    fresh = s.is_null();
+    if (fresh) s = start_session(app, project, a.has("--port") ? std::stoi(a.get("--port")) : 0, example);
+  }
   if (!a.has("--no-open")) open_url(s["url"].get<std::string>() + query, registry_entry(app)["label"].value_or(app));
   return s;
 }
@@ -947,6 +966,7 @@ int session_logs(Args& a) {
 
 int session_restart(Args& a) {
   const json old = find_session(need_arg(a, "session"));
+  const AppLock lock(old["app"].get<std::string>());
   stop_session(old);
   const json s = start_session(old["app"], old["project"].get<std::string>(), old["port"].get<int>(), old.value("example", ""));
   if (a.json_out) return print_json(s), 0;

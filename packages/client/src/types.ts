@@ -39,6 +39,7 @@ export interface Session {
   id: string;
   app: string;
   project: string;
+  example?: string;  // the folder is this example (its id)
   port: number;
   pid: number;
   url: string;

@@ -28,7 +28,9 @@ const answerFolder = (dir: string) =>
 test.beforeAll(async () => {
   for (const d of [join(checkout, 'bin'), project, data]) mkdirSync(d, {recursive: true});
   writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["python@3.12"]\nlaunch = "bin/serve"\nport = 47410\n');
-  writeFileSync(join(checkout, 'bin/serve'), '#!/bin/sh\n# no folder (the Start page): serve the demo hub anyway\n[ "$1" = --port ] && set -- "' + project + '" "$@"\nexec python3 -m http.server "$3" --bind 127.0.0.1 --directory "$1"\n');
+  writeFileSync(join(checkout, 'bin/serve'), '#!/bin/sh\n# no folder (the Start page): serve the demo hub anyway\n[ "$1" = --port ] && set -- "' + project + '" "$@"\n' +
+    // slow to stop, as a real app that saves on SIGTERM: a stop still running when the next Open comes (pb#99)
+    'trap "sleep 2; exit" TERM\npython3 -m http.server "$3" --bind 127.0.0.1 --directory "$1" & wait; wait\n');
   chmodSync(join(checkout, 'bin/serve'), 0o755);
   writeFileSync(join(project, 'index.html'), '<title>demo hub</title>');
   // the demo brings a Stations group, as Simplicial does: `station list` from a fixed list, every other word echoed
@@ -121,6 +123,26 @@ test('apps: closed and opened again at once, the new window works (pb#99)', asyn
   const again = await opened;
   await expect(again).toHaveTitle('demo hub');
   // the old window's stop is over: it never lands on the new server
+  await again.waitForTimeout(1500);
+  await again.reload();
+  await expect(again).toHaveTitle('demo hub');
+  await again.close();
+  await expect(page.getByText('Nothing is running.')).toBeVisible({timeout: 15_000});
+});
+
+test("the Active sessions row's Open, just after its window closed: a working window too (pb#99)", async () => {
+  const card = page.locator('.acard.app-demo'), row = page.locator('table.t tr', {hasText: 'demo-47410'});
+  let opened = app.waitForEvent('window');
+  await card.getByRole('button', {name: 'Open'}).click();
+  const w = await opened;
+  await expect(w).toHaveTitle('demo hub');
+  await expect(row).toContainText('running');
+  // the row is the last poll's: its session is stopping when it is clicked
+  opened = app.waitForEvent('window');
+  await w.close();
+  await row.getByRole('button', {name: 'Open', exact: true}).press('Enter');  // from the keys: the toasts can cover the row
+  const again = await opened;
+  await expect(again).toHaveTitle('demo hub');
   await again.waitForTimeout(1500);
   await again.reload();
   await expect(again).toHaveTitle('demo hub');

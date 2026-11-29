@@ -389,6 +389,16 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK(run({"app", "stop", "demo"}).ok());
   CHECK(json::parse(run({"sessions", "--json"}).stdout_text).empty());
   CHECK_FALSE(ProcessRunner::is_alive(r["pid"].get<int>()));
+  // two Opens at once (a double click): one server, the other reuses it; never a server with no record (pb#110)
+  json twice[2];
+  std::thread other([&] { twice[1] = json::parse(run({"app", "open", "demo", p1.string(), "--no-open", "--json"}).stdout_text); });
+  twice[0] = json::parse(run({"app", "open", "demo", p1.string(), "--no-open", "--json"}).stdout_text);
+  other.join();
+  CHECK(twice[0]["pid"] == twice[1]["pid"]);
+  CHECK(json::parse(run({"sessions", "--json"}).stdout_text).size() == 1);
+  CHECK(run({"app", "stop", "demo"}).ok());
+  CHECK_FALSE(ProcessRunner::is_alive(twice[0]["pid"].get<int>()));
+  CHECK_FALSE(ProcessRunner::is_alive(twice[1]["pid"].get<int>()));
 
   REQUIRE(run({"app", "install", "broken", "--from", checkout.string()}).ok());
   const auto f = run({"app", "open", "broken", p1.string(), "--no-open"});
