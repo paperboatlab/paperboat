@@ -107,6 +107,27 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await expect(page.getByText('Nothing is running.')).toBeVisible();
 });
 
+test('apps: closed and opened again at once, the new window works (pb#99)', async () => {
+  const card = page.locator('.acard.app-demo');
+  let opened = app.waitForEvent('window');
+  await card.getByRole('button', {name: 'Open'}).click();
+  const w = await opened;
+  await expect(w).toHaveTitle('demo hub');
+  await expect(card).toContainText('running · :47410');
+  // Open again before the closed window's session has stopped, or the Launcher has seen it stop
+  opened = app.waitForEvent('window');
+  await w.close();
+  await card.getByRole('button', {name: 'Open'}).click();
+  const again = await opened;
+  await expect(again).toHaveTitle('demo hub');
+  // the old window's stop is over: it never lands on the new server
+  await again.waitForTimeout(1500);
+  await again.reload();
+  await expect(again).toHaveTitle('demo hub');
+  await again.close();
+  await expect(page.getByText('Nothing is running.')).toBeVisible({timeout: 15_000});
+});
+
 test('stations: the list by source, one in detail, its keys run its commands', async () => {
   await page.keyboard.press('Alt+2');
   await expect(page.getByRole('group', {name: 'Built-in'})).toContainText('scratchpad');

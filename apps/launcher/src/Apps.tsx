@@ -25,9 +25,8 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
   const installed = apps.filter(a => a.installed).length, absent = apps.filter(a => !a.installed && a.available === false).length;
 
   async function open(a: App) {
-    const s = sessions.find(x => x.app === a.name);
-    if (s) return bridge().openWindow(s.url, a.label);
-    // as a double click on its icon does: the app on its Start page, which asks for the folder or file
+    // as a double click on its icon does: the app on its Start page, which asks for the folder or file. Always asked,
+    // never the last poll's session: that one may be stopping, its window just closed (pb#99); `app open` reuses a live one
     const id = show({title: `Starting ${a.label}`, state: 'working'});
     const job = await client.run(`app open ${a.name} --start --no-open`);
     if (job.state === 'failed') return show({id, title: `${a.label} did not start`, detail: job.error, state: 'failed'});
