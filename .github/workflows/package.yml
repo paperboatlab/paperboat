@@ -105,8 +105,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [rpm-x64, rpm-launcher-x64]
     permissions: { contents: read }
-    uses: paperboatlab/paperboat-examples/.github/workflows/journeys.yml@9788774ded2cfd058a40d7bbc39dd53af2ad3a8c
-    with: { app: paperboat, artifacts: "rpm-*", ref: 9788774ded2cfd058a40d7bbc39dd53af2ad3a8c }  # the same pin: the specs that go with the workflow
+    uses: paperboatlab/paperboat-examples/.github/workflows/journeys.yml@f89e0ba3b90b6e4834670b53bae5a7c9029ed18d
+    with: { app: paperboat, artifacts: "rpm-*", ref: f89e0ba3b90b6e4834670b53bae5a7c9029ed18d }  # the same pin: the specs that go with the workflow
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
