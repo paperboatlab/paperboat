@@ -16,14 +16,14 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// beta.10's files as GitHub lists them, plus a SHA256SUMS and a deb build for the Ubuntu case (#2)
+// beta.10's files as GitHub lists them, plus a SHA256SUMS and the CLI's debs (cpack's names) for the Ubuntu case (#2)
 const std::vector<Asset> kRelease = {
     {"paperboat-0.2.0-Darwin.pkg", "u/pkg", "sha256:8b66ee2337ffc34a070d04f1b5802f1f0396526e3e4dc103025e47fb692f784b", 1706223},
     {"paperboat-cli-0.2.0-0.beta.10.x86_64.rpm", "u/cli", "sha256:16f2f7bb3c7ea3d4668a9d4ec300e1785fa473605a95222567429ec0f38c6819", 882424},
     {"paperboat-devel-0.2.0-0.beta.10.x86_64.rpm", "u/devel", "sha256:715bdd56d5cd527f17a74db92682c141453588ba6758fd145cc01cf8e83822c9", 500354},
     {"paperboat-launcher-0.2.0-beta.10.x86_64.rpm", "u/launcher", "", 92611545},
-    {"paperboat-cli_0.2.0~beta.10_amd64.deb", "u/cli.deb", "", 1},
-    {"paperboat-devel_0.2.0~beta.10_amd64.deb", "u/devel.deb", "", 1},
+    {"paperboat-cli_0.2.0-0.beta.10_amd64.deb", "u/cli.deb", "", 1},
+    {"paperboat-devel_0.2.0-0.beta.10_amd64.deb", "u/devel.deb", "", 1},
     {"SHA256SUMS", "u/sums", "", 400},
 };
 
@@ -50,8 +50,30 @@ TEST_CASE("update: each installed package takes its own file of the release", "[
   // without the Launcher installed, its 92 MB stay where they are
   CHECK(names(choose(kRelease, parse_system("rpm x86_64 cli devel"))).size() == 2);
   CHECK(names(choose(kRelease, parse_system("deb x86_64 cli devel"))) ==
-        std::vector<std::string>{"paperboat-cli_0.2.0~beta.10_amd64.deb", "paperboat-devel_0.2.0~beta.10_amd64.deb"});
+        std::vector<std::string>{"paperboat-cli_0.2.0-0.beta.10_amd64.deb", "paperboat-devel_0.2.0-0.beta.10_amd64.deb"});
   CHECK(names(choose(kRelease, parse_system("pkg arm64 cli devel"))) == std::vector<std::string>{"paperboat-0.2.0-Darwin.pkg"});
+}
+
+// a release as package.yml attaches it since pb#2, pb#9 and pb#83: every package beside the others
+TEST_CASE("update: on Ubuntu the debs, on macOS the pkg, never the Launcher's dmg", "[update]") {
+  const std::vector<Asset> release = {
+      {"paperboat-0.2.0-beta.19-Darwin.pkg", "u/pkg", "", 1},
+      {"paperboat-launcher-0.2.0-beta.19-arm64.dmg", "u/dmg", "", 1},
+      {"paperboat-cli-0.2.0-0.beta.19.x86_64.rpm", "u/cli", "", 1},
+      {"paperboat-devel-0.2.0-0.beta.19.x86_64.rpm", "u/devel", "", 1},
+      {"paperboat-launcher-0.2.0-0.beta.19.x86_64.rpm", "u/launcher", "", 1},
+      {"paperboat-cli_0.2.0-0.beta.19_amd64.deb", "u/cli.deb", "", 1},
+      {"paperboat-devel_0.2.0-0.beta.19_amd64.deb", "u/devel.deb", "", 1},
+      {"paperboat-launcher_0.2.0-0.beta.19_amd64.deb", "u/launcher.deb", "", 1},
+      {"SHA256SUMS", "u/sums", "", 1},
+  };
+  CHECK(names(choose(release, parse_system("deb x86_64 cli devel launcher"))) ==
+        std::vector<std::string>{"paperboat-cli_0.2.0-0.beta.19_amd64.deb", "paperboat-devel_0.2.0-0.beta.19_amd64.deb",
+                                 "paperboat-launcher_0.2.0-0.beta.19_amd64.deb"});
+  CHECK(names(choose(release, parse_system("rpm x86_64 cli devel launcher"))) ==
+        std::vector<std::string>{"paperboat-cli-0.2.0-0.beta.19.x86_64.rpm", "paperboat-devel-0.2.0-0.beta.19.x86_64.rpm",
+                                 "paperboat-launcher-0.2.0-0.beta.19.x86_64.rpm"});
+  CHECK(names(choose(release, parse_system("pkg arm64 cli devel"))) == std::vector<std::string>{"paperboat-0.2.0-beta.19-Darwin.pkg"});
 }
 
 TEST_CASE("update: a release without this system's package installs nothing, and says so", "[update]") {
@@ -66,8 +88,8 @@ TEST_CASE("update: a release without this system's package installs nothing, and
 TEST_CASE("update: the SHA-256 is GitHub's digest, else the release's SHA256SUMS", "[update]") {
   const auto sums = parse_sums(
       "AA4E2BEFF55A14420B4829DD6385058C44DB5ED4BCBBC208599BE095D897A0FD  paperboat-launcher-0.2.0-beta.10.x86_64.rpm\r\n"
-      "16f2f7bb3c7ea3d4668a9d4ec300e1785fa473605a95222567429ec0f38c6819 *paperboat-cli_0.2.0~beta.10_amd64.deb\n"
-      "not a sum  paperboat-devel_0.2.0~beta.10_amd64.deb\n\n");
+      "16f2f7bb3c7ea3d4668a9d4ec300e1785fa473605a95222567429ec0f38c6819 *paperboat-cli_0.2.0-0.beta.10_amd64.deb\n"
+      "not a sum  paperboat-devel_0.2.0-0.beta.10_amd64.deb\n\n");
   CHECK(sums.size() == 2);
   CHECK(expected_sha256(kRelease[1], sums) == "16f2f7bb3c7ea3d4668a9d4ec300e1785fa473605a95222567429ec0f38c6819");
   CHECK(expected_sha256(kRelease[3], sums) == "aa4e2beff55a14420b4829dd6385058c44db5ed4bcbbc208599be095d897a0fd");

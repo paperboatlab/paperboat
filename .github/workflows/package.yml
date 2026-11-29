@@ -1,8 +1,9 @@
-# Packages: rpm (x86_64) and a macOS .pkg (arm64). Every push builds and tests them; a v* tag
-# attaches them to the GitHub release. deb and Windows: see the issues labelled `packaging`.
+# Packages: rpm and deb (x86_64) and a macOS .pkg (arm64). Every push builds and tests them; a v* tag
+# attaches them to the GitHub release. Windows: see the issues labelled `packaging`.
 #   paperboat-cli   paperboat, paperboatd, runtimes, registries; Requires paperboat-devel
 #   paperboat-devel headers, libpaperboat_runtime.a, find_package(paperboat)
-#   paperboat-launcher the Launcher (electron-builder, apps/launcher/electron-builder.cjs); Requires paperboat-cli
+#   paperboat-launcher the Launcher (electron-builder, apps/launcher/electron-builder.cjs); Requires paperboat-cli;
+#                      on macOS a dmg (paperboat-launcher.app)
 name: package
 on:
   push:
@@ -59,10 +60,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: npm ci && npm run build -w @paperboat/launcher
       - name: package
-        run: |
-          v=$(node -p 'require("./apps/launcher/package.json").version')
-          case $GITHUB_REF in refs/tags/v*) v=${GITHUB_REF_NAME#v} ;; esac  # a beta tag: 0.2.0~beta.1
-          npm run package -w @paperboat/launcher -- -c.extraMetadata.version=$v
+        run: |  # the version and the release as the CLI's: v0.2.0-beta.1 is 0.2.0-0.beta.1, v0.2.0 0.2.0-1, main 0.2.0-0.dev
+          v=$(node -p 'require("./apps/launcher/package.json").version') pre=dev
+          case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v} v=${t%%-*}; case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
+          PAPERBOAT_RELEASE=${pre:+0.$pre} npm run package -w @paperboat/launcher -- --linux rpm -c.extraMetadata.version=$v
       - uses: actions/download-artifact@v4
         with: { name: rpm-x64, path: cli }
       - name: install and start
@@ -80,6 +81,78 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: rpm-launcher-x64, path: apps/launcher/release/*.rpm }
 
+  deb-x64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 dpkg-dev  # dpkg-shlibdeps: the libraries it Depends on
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build -w @paperboat/cli
+      - run: |
+          pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
+            [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
+            case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 -DPAPERBOAT_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DPAPERBOAT_PRERELEASE="$pre"
+      - run: ninja -C build
+      - run: cd build && cpack -G DEB
+      - name: install and use
+        run: |
+          ls build/paperboat-cli_*_amd64.deb build/paperboat-devel_*_amd64.deb  # the names update --install picks (src/cli/update.cpp)
+          sudo apt-get install -y ./build/paperboat-cli_*.deb ./build/paperboat-devel_*.deb
+          dpkg-query -W -f '${Depends}\n' paperboat-cli | grep -q 'paperboat-devel (= '
+          dpkg-query -W -f '${Depends}\n' paperboat-devel | grep -q 'nlohmann-json3-dev (>= 3.11)'
+          dpkg-query -W -f '${Suggests}\n' paperboat-cli | grep -qx 'podman | docker.io'
+          # update --install's probe: a deb is installed when dpkg says so
+          dpkg-query -W -f '${Status}' paperboat-cli | grep -q 'install ok installed$'
+          paperboat help >/dev/null && paperboat toolkits
+          test -f /usr/share/paperboat/cli/main.js
+          mkdir -p /tmp/c && cd /tmp/c
+          printf 'cmake_minimum_required(VERSION 3.25)\nproject(c CXX)\nset(CMAKE_CXX_STANDARD 20)\nfind_package(paperboat REQUIRED)\nadd_executable(c c.cpp)\ntarget_link_libraries(c PRIVATE paperboat::runtime)\n' > CMakeLists.txt
+          printf '#include <paperboat/paths.hpp>\n#include <iostream>\nint main() { std::cout << paperboat::paths::control_socket() << "\\n"; }\n' > c.cpp
+          cmake -S . -B b -G Ninja -DCMAKE_CXX_COMPILER=g++-14 && ninja -C b && ./b/c
+      - name: removing it removes every user's apps, never their files
+        run: |
+          sudo useradd -m pbuser && h=/home/pbuser
+          sudo runuser -u pbuser -- sh -c 'mkdir -p ~/.local/share/paperboat/apps/demo ~/.local/share/applications ~/lab &&
+            echo "version = \"1\"" > ~/.local/share/paperboat/apps/demo.toml && echo "[Desktop Entry]" > ~/.local/share/applications/paperboat-demo.desktop &&
+            echo kept > ~/lab/notes.md'
+          sudo apt-get install -y --reinstall ./build/paperboat-cli_*.deb  # an upgrade's prerm keeps them
+          sudo test -d $h/.local/share/paperboat/apps/demo
+          sudo apt-get remove -y paperboat-cli paperboat-devel
+          sudo test ! -e $h/.local/share/paperboat/apps/demo && sudo test ! -e $h/.local/share/paperboat/apps/demo.toml
+          sudo test ! -e $h/.local/share/applications/paperboat-demo.desktop && sudo test -f $h/lab/notes.md
+      - uses: actions/upload-artifact@v4
+        with: { name: deb-x64, path: build/*.deb }
+
+  deb-launcher-x64:
+    needs: deb-x64  # the install check installs the CLI deb first (Depends: paperboat-cli)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build -w @paperboat/launcher
+      - name: package
+        run: |  # as rpm-launcher-x64's
+          v=$(node -p 'require("./apps/launcher/package.json").version') pre=dev
+          case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v} v=${t%%-*}; case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
+          PAPERBOAT_RELEASE=${pre:+0.$pre} npm run package -w @paperboat/launcher -- --linux deb -c.extraMetadata.version=$v
+      - uses: actions/download-artifact@v4
+        with: { name: deb-x64, path: cli }
+      - name: install and start
+        run: |
+          ls apps/launcher/release/paperboat-launcher_*_amd64.deb  # the name update --install picks
+          sudo apt-get update && sudo apt-get install -y ./cli/paperboat-cli_*.deb ./cli/paperboat-devel_*.deb ./apps/launcher/release/paperboat-launcher_*.deb
+          dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -q 'paperboat-cli'
+          test -f /usr/share/applications/paperboat-launcher.desktop
+          test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
+          paperboat-launcher --no-sandbox --version  # --no-sandbox: as rpm-launcher-x64's
+          sudo apt-get install -y --reinstall ./apps/launcher/release/paperboat-launcher_*.deb
+          test -x /usr/bin/paperboat-launcher
+      - uses: actions/upload-artifact@v4
+        with: { name: deb-launcher-x64, path: apps/launcher/release/*.deb }
+
   macos-arm:
     runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
     steps:
@@ -94,6 +167,19 @@ jobs:
       - run: ninja -C build
       - run: ./build/tests/paperboat_tests && ./build/tests/paperboat_cli_tests
       - run: cd build && cpack -G productbuild
+      # the pre-release in the name (pb#83); a beta's pkg, installed first, is upgraded by this one
+      - name: a beta's pkg says so, and this one installs over it
+        run: |
+          v=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt) pre=$(sed -n 's/^PAPERBOAT_PRERELEASE:STRING=//p' build/CMakeCache.txt)
+          test -f build/paperboat-$v${pre:+-$pre}-Darwin.pkg
+          cmake build -DPAPERBOAT_PRERELEASE=beta.0 && ninja -C build paperboat paperboatd && (cd build && cpack -G productbuild -B "$RUNNER_TEMP/beta")
+          sudo installer -pkg "$RUNNER_TEMP/beta/paperboat-$v-beta.0-Darwin.pkg" -target /
+          /usr/local/bin/paperboat --version | grep -qx "paperboat $v-beta.0"
+          pkgutil --pkg-info org.paperboatlab.paperboat.cli | grep -qx "version: $v-beta.0"
+          cmake build -DPAPERBOAT_PRERELEASE="$pre" && ninja -C build paperboat paperboatd  # back to this build's
+          sudo installer -pkg build/paperboat-*.pkg -target /
+          /usr/local/bin/paperboat --version | grep -qx "paperboat $v${pre:+-$pre}"
+          pkgutil --pkg-info org.paperboatlab.paperboat.cli | grep -qx "version: $v${pre:+-$pre}"
       - name: install and use
         run: |
           sudo installer -pkg build/paperboat-*.pkg -target /
@@ -101,6 +187,29 @@ jobs:
           /usr/local/bin/paperboat help >/dev/null && /usr/local/bin/paperboat toolkits
       - uses: actions/upload-artifact@v4
         with: { name: macos-arm64, path: build/*.pkg }
+
+  macos-launcher-arm:
+    needs: macos-arm  # the CLI's pkg first, as a user installs them
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npm run build -w @paperboat/launcher
+      - name: package
+        run: |  # the dmg's version is the whole one: paperboat-launcher-0.2.0-beta.1-arm64.dmg
+          v=$(node -p 'require("./apps/launcher/package.json").version')
+          case $GITHUB_REF in refs/tags/v*) v=${GITHUB_REF_NAME#v} ;; esac
+          npm run package -w @paperboat/launcher -- --mac dmg -c.extraMetadata.version=$v
+      - uses: actions/download-artifact@v4
+        with: { name: macos-arm64, path: cli }
+      - name: install and start
+        run: |
+          sudo installer -pkg cli/paperboat-*.pkg -target /
+          hdiutil attach apps/launcher/release/paperboat-launcher-*-arm64.dmg -mountpoint /Volumes/pl -nobrowse
+          cp -R /Volumes/pl/paperboat-launcher.app /Applications/ && hdiutil detach /Volumes/pl
+          codesign --verify --deep /Applications/paperboat-launcher.app
+          /Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher --version
+      - uses: actions/upload-artifact@v4
+        with: { name: macos-launcher-arm64, path: apps/launcher/release/*.dmg }
 
   # the packages as a user installs them, with the newest apps: no release is published until the user journeys pass
   # (paperboat-examples journeys/: every app's, the Launcher's), so a failure stops the release here
@@ -113,7 +222,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [rpm-x64, rpm-launcher-x64, macos-arm, journeys]
+    needs: [rpm-x64, rpm-launcher-x64, deb-x64, deb-launcher-x64, macos-arm, macos-launcher-arm, journeys]
     runs-on: ubuntu-24.04
     permissions: { contents: write }  # the release upload
     steps:
@@ -121,7 +230,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { pattern: "rpm-*", path: dist, merge-multiple: true }
       - uses: actions/download-artifact@v4
-        with: { name: macos-arm64, path: dist }
+        with: { pattern: "deb-*", path: dist, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "macos-*", path: dist, merge-multiple: true }
       # `paperboat update --install` checks each package against GitHub's own digest, else this file
       - run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY" || gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes $(case $GITHUB_REF_NAME in *-*) echo --prerelease ;; esac)

@@ -55,9 +55,9 @@ cmake -S . -B build -G Ninja && ninja -C build
 
 ## Packages
 
-`cd build && cpack -G RPM` (Linux) or `cpack -G productbuild` (macOS) makes `paperboat-cli` (the CLI,
+`cd build && cpack -G RPM` or `cpack -G DEB` (Linux), or `cpack -G productbuild` (macOS) makes `paperboat-cli` (the CLI,
 the daemon, runtimes, registries) and `paperboat-devel` (headers, library, `find_package(paperboat)`);
-the CLI requires devel. CI builds rpm x86_64 and macOS arm64 ([package.yml](.github/workflows/package.yml)).
+the CLI requires devel. CI builds rpm and deb x86_64 and macOS arm64, and the Launcher's rpm, deb and dmg ([package.yml](.github/workflows/package.yml)).
 
 ## License
 

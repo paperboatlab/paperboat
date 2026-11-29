@@ -1,10 +1,14 @@
-// The Launcher's packages (pb#9): `npm run package -w @paperboat/launcher` → release/. rpm x86_64 for
-// now (deb pb#2, dmg pb#1). The desktop entry is linux/paperboat-launcher.desktop (electron-builder writes
+// The Launcher's packages (pb#9): `npm run package -w @paperboat/launcher` → release/: rpm and deb x86_64 on
+// Linux, a dmg for Apple silicon on macOS. The desktop entry is linux/paperboat-launcher.desktop (electron-builder writes
 // Exec itself: /opt/paperboat-launcher/paperboat-launcher, linked as /usr/bin/paperboat-launcher), the icon
 // the kit's Paperboat mark (the build copies it to dist/renderer/marks). Everything runs from the bundled
 // dist/, so the package carries no node_modules.
 const fs = require('node:fs');
 const path = require('node:path');
+
+// rpm and deb: the release after the version, as the CLI's packages (cmake: 1, or a beta's 0.beta.1, which sorts
+// before its final's 1); the dmg's version is the whole one (0.2.0-beta.1)
+const release = process.env.PAPERBOAT_RELEASE || '1';
 
 const {Exec, Comment, ...entry} = Object.fromEntries(
   fs.readFileSync(path.join(__dirname, 'linux/paperboat-launcher.desktop'), 'utf8')
@@ -22,7 +26,7 @@ module.exports = {
   files: ['dist/**/*', '!**/*.map', 'package.json'],
   extraResources: [{from: '../../LICENSE', to: 'LICENSE'}],
   linux: {
-    target: [{target: 'rpm', arch: 'x64'}],
+    target: [{target: 'rpm', arch: 'x64'}, {target: 'deb', arch: 'x64'}],
     executableName: 'paperboat-launcher',
     syncDesktopName: true,
     category: entry.Categories.replace(/;$/, ''),
@@ -30,13 +34,27 @@ module.exports = {
     desktop: {entry},
     icon: 'dist/renderer/marks/paperboat/icon.png',
     maintainer: 'Paperboat Lab',
-    artifactName: 'paperboat-launcher-${version}.${arch}.${ext}',
+    artifactName: `paperboat-launcher-\${version}-${release}.\${arch}.\${ext}`,
+  },
+  mac: {
+    target: [{target: 'dmg', arch: 'arm64'}],
+    category: 'public.app-category.developer-tools',
+    icon: 'dist/renderer/marks/paperboat/icon.png',
+    identity: '-', hardenedRuntime: false,  // ad hoc: Apple silicon runs signed code only; no Developer ID yet
+    artifactName: 'paperboat-launcher-${version}-${arch}.${ext}',
   },
   // electron-builder's own list (Electron's libraries), and the CLI the Launcher runs (PAPERBOAT_BIN overrides)
   rpm: {
     packageName: 'paperboat-launcher', vendor: 'Paperboat Lab',
     depends: ['gtk3', 'libnotify', 'nss', 'libXScrnSaver', '(libXtst or libXtst6)', 'xdg-utils', 'at-spi2-core', '(libuuid or libuuid1)', 'paperboat-cli'],
     // the /usr/bin link again once an update's old %postun has removed it (linux/posttrans.sh)
-    fpm: ['--rpm-posttrans', path.join(__dirname, 'linux/posttrans.sh')],
+    fpm: ['--rpm-posttrans', path.join(__dirname, 'linux/posttrans.sh'), '--iteration', release,
+      '--epoch', '1'],  // the betas before the release in --iteration were 0.2.0_beta.N, which rpm sorts after 0.2.0
+  },
+  deb: {
+    packageName: 'paperboat-launcher', vendor: 'Paperboat Lab',
+    depends: ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', 'paperboat-cli'],
+    fpm: ['--iteration', release],
+    artifactName: `paperboat-launcher_\${version}-${release}_\${arch}.\${ext}`,
   },
 };

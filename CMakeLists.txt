@@ -98,7 +98,7 @@ if(APPLE)  # no system nlohmann_json to depend on: the devel package carries its
   install(DIRECTORY ${nlohmann_json_SOURCE_DIR}/include/nlohmann DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
 endif()
 
-# ── packages: rpm (x86_64) and a macOS .pkg (arm64); deb and Windows are pb issues ──
+# ── packages: rpm and deb (x86_64) and a macOS .pkg (arm64); Windows is a pb issue ──
 set(CPACK_PACKAGE_NAME paperboat)
 set(CPACK_PACKAGE_VENDOR "Paperboat Lab")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
@@ -125,10 +125,26 @@ set(CPACK_RPM_CLI_PACKAGE_REQUIRES "paperboat-devel = ${PROJECT_VERSION}-${CPACK
 set(CPACK_RPM_CLI_PACKAGE_SUGGESTS "podman")
 set(CPACK_RPM_CLI_PRE_UNINSTALL_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh)  # erasing it removes every user's apps
 set(CPACK_RPM_DEVEL_PACKAGE_REQUIRES "json-devel >= 3.11")
+# deb: the same two, the same release (a beta's 0.2.0-0.beta.1 sorts before the final's 0.2.0-1)
+set(CPACK_DEB_COMPONENT_INSTALL ON)
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_PACKAGE_RELEASE ${CPACK_RPM_PACKAGE_RELEASE})
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Paperboat Lab")
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "paperboat-devel (= ${PROJECT_VERSION}-${CPACK_DEBIAN_PACKAGE_RELEASE})")
+set(CPACK_DEBIAN_CLI_PACKAGE_SUGGESTS "podman | docker.io")
+set(CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS "nlohmann-json3-dev (>= 3.11)")
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/deb-cli)  # dpkg wants the script named prerm
+file(COPY_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)
+file(CHMOD ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+set(CPACK_DEBIAN_CLI_PACKAGE_CONTROL_EXTRA ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)
+set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION ON)
 # macOS: one .pkg with both components
 set(CPACK_PRODUCTBUILD_IDENTIFIER "org.paperboatlab.paperboat")
 if(APPLE)  # productbuild's own default is not on PATH; rpm keeps CMAKE_INSTALL_PREFIX (/usr)
   set(CPACK_PACKAGING_INSTALL_PREFIX /usr/local)
+  # the pre-release in its name and receipt (paperboat-0.2.0-beta.1-Darwin.pkg): rpm and deb carry theirs in the release
+  set(CPACK_PACKAGE_VERSION ${PAPERBOAT_VERSION})
 endif()
 include(CPack)
 
