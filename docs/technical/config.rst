@@ -1,0 +1,113 @@
+Configuration files
+===================
+
+Every file Paperboat reads is TOML. This page lists each one: where it lives, who reads it, and its
+keys. Edit the ones under ``<PAPERBOAT_HOME>`` by hand only where this page says it is safe; the
+registries ship with the platform and are changed by pull request.
+
+.. note:: The keys below are read from the files and the code at this commit; each section names its
+   source. Check them again before the release.
+
+Your settings: ``<PAPERBOAT_HOME>/config.toml``
+-----------------------------------------------
+
+Read and written by ``paperboat`` (``src/cli/main.cpp``).
+
+.. list-table::
+   :header-rows: 1
+
+   * - Key
+     - Value
+   * - ``channel``
+     - ``"release"`` (the default, also when the file is missing or unreadable), ``"beta"`` or ``"dev"``;
+       ``paperboat channel <channel>`` writes it
+
+.. note:: Unconfirmed: where the Launcher keeps **Automatic updates**, the theme and the interface
+   scale (not in this file).
+
+An installed app: ``<PAPERBOAT_HOME>/apps/<app>.toml``
+-------------------------------------------------------
+
+Written by ``app install``; don't edit it. ``version``: the installed version; ``from``: the
+checkout an ``app install <app> --from <folder>`` links (then ``apps/<app>`` is a link to it).
+
+The app registry: ``apps.toml``
+--------------------------------
+
+This repository's ``apps.toml``, installed beside the binary (``share/paperboat``;
+``$PAPERBOAT_DATA_DIR`` first, for tests or a private registry). One ``[[apps]]`` per app; the
+docs site reads it too, so an app listed here gets a site at ``/apps/<name>/``.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Key
+     - Meaning
+   * - ``name``
+     - what you type: ``app install malachite``
+   * - ``label``
+     - how the Launcher and the TUI show it
+   * - ``repo``
+     - its GitHub repository; a release carries ``<name>-<version>.tar.gz`` (one top folder)
+   * - ``description``
+     - one line
+   * - ``runtimes``
+     - pulled at install, e.g. ``["julia@1.11", "python@3.12"]``
+   * - ``launch``
+     - the app server, run as ``<launch> <folder> --port <port>``; ready when it listens on
+       ``127.0.0.1:<port>``
+   * - ``port``
+     - its home port, one per app (30470-30499); further folders take 30500-30599
+   * - ``commands``
+     - words it adds: before it is installed, ``paperboat <word>`` says to install it
+
+The command registry: ``commands.toml``
+---------------------------------------
+
+``src/cli/commands.toml`` (the platform's, embedded at build time) and
+``<PAPERBOAT_HOME>/apps/<app>/commands.toml`` (each installed app's). One ``[[command]]`` each:
+``id``, ``name`` (the words after ``paperboat``), ``args``, ``desc``, ``group``, ``alias``,
+``tui``. An app's file adds ``cli`` at the top: the program its commands run, with every word as
+typed (``paperboat run pendulum`` → ``bin/simplicial run pendulum``). The Launcher's Ctrl K and the
+TUI's menu are this list (:doc:`../user/commands`).
+
+The toolkit registry: ``toolkits.toml``
+---------------------------------------
+
+There are two today, in two formats:
+
+- **This repository's** ``toolkits.toml``, read by ``paperboat toolkit list`` and the Launcher's
+  Toolkits page: ``name``, ``kind`` (``base`` or ``optional``), ``repo``, ``description``,
+  ``needs``.
+- **Simplicial's** ``toolkits.toml``, read by Simplicial's ``toolkit install`` and by the docs site
+  (one site per toolkit at ``/toolkits/<name>/``): ``name``, ``repo`` (a suggestion only),
+  ``description``, ``optional``, ``prefix`` (its examples' folder prefix), ``engine`` (a version
+  range), ``requires`` and ``blocks``.
+
+.. note:: Unconfirmed: whether the two are meant to merge, and which wins for a new toolkit. Register
+   a toolkit in both for now (:doc:`toolkits`).
+
+A runtime: ``runtimes/<name>/runtime.toml``
+-------------------------------------------
+
+Read by ``paperboatd`` (``src/lib/manifest.cpp``; any ``runtime.toml`` or ``*.runtime.toml`` in
+the catalog). From the Julia one:
+
+- top: ``name``, ``version``, ``protocol`` (``paperboat-runtime/0``), ``modes`` (``session``,
+  ``station``, ``exec``)
+- ``[image]``: ``ref``, ``digest`` (pinned), ``arch``
+- ``[entry]``: the command per mode, with ``{lib}`` and ``{ipc}`` filled in
+- ``[env]``, ``[limits]`` (``memory``, ``cpus``, ``pids``), ``[capabilities]``
+  (``transports``, ``granularities``), ``[healthcheck]`` (``hello_timeout``)
+- ``[native]``: ``requires`` (the program on the host) and ``entry.<mode>``, to run without a
+  container
+
+.. note:: TODO: every key with its type and default, from ``manifest.cpp``.
+
+Simplicial's files
+------------------
+
+A station's ``station.toml`` (``[station]``: ``format``, ``name``, ``version``, ``engine``,
+``language``, ``run``, ``port``, ``descriptor``; ``[run]``, ``[test]``), its ``descriptor.toml``
+(``domain``, ``import``, ``[station]``, ``[graph]``) and a toolkit package's ``toolkit.toml``:
+see :doc:`stations` and :doc:`toolkits`.

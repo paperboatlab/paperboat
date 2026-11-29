@@ -10,6 +10,7 @@ Paperboat Launcher. It runs the language runtimes the Paperboat apps need (Julia
 OpenModelica) from pinned, isolated container images, with a native fallback. The apps themselves
 (Simplicial, Articula, Julix) live in their own repositories.
 
+**Docs:** <https://paperboatlab.org/paperboat/> (the user and technical manuals, from [docs/](docs/index.rst)) ·
 **Design:** [ARCHITECTURE.md](ARCHITECTURE.md) · **Protocols:** [docs/control.md](docs/control.md)
 (apps ↔ daemon), [docs/runtime.md](docs/runtime.md) (apps ↔ runtimes), [docs/apps.md](docs/apps.md) (paperboat ↔ app servers)
 

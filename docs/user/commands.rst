@@ -1,0 +1,264 @@
+Command search (Ctrl K)
+=======================
+
+Ctrl K opens the command search in every Paperboat window: type a few letters of what you want to do
+and press Enter. This page lists what it finds in the Launcher and what every app's search has in
+common; each app's own commands are on its page (:doc:`apps/index`).
+
+.. note:: Screenshot needed: ``paperboat-command-search-light.webp`` (and ``-dark``): the
+   Launcher's search open, a few letters typed, matches marked.
+
+Using it
+--------
+
+Read from ``paperboat-ui``'s ``Search.tsx`` and ``commands.ts``:
+
+- Letters match anywhere in a name (fuzzy); the matched letters are marked.
+- The scopes above the list (All, then groups) narrow it; Tab steps through them.
+- ↑ ↓ choose, Enter runs, Esc closes and gives the focus back.
+- A command that can't run now stays in the list, greyed, saying why.
+
+In every app
+------------
+
+Every app's search lists all the commands of its menu bar (each with its shortcut), so a command you
+can find in a menu you can also find here. They all share the File menu (``paperboat-ui``'s
+``fileMenu``): **New …** (Ctrl N), **Open file…** (Ctrl O), **Open folder…** (Ctrl Shift O),
+**Connect to a hub…**, **Save** (Ctrl S), **Save as…** (Ctrl Shift S), **Close file** (Ctrl W),
+**Close folder** (or **Close hub**) and **Settings…** (Ctrl ,). **Open example: <name>** opens one of
+the app's examples; only the search lists them. In Malachite it is **Search …**, over the hub's notes
+as well as the commands.
+
+In the Launcher
+---------------
+
+The Launcher's search has **Go to <page>** for each page (:doc:`launcher`), **About Paperboat**, and
+every ``paperboat`` command. A command with nothing to fill in runs at once; one that takes an
+argument (``<app>``, ``<folder>``) is put on the Console's line for you to finish.
+
+.. note:: Copied from ``src/cli/commands.toml`` (at 7bbfba3) and the apps' ``commands.toml``; check them
+   again before the release, or generate this list from them.
+
+Paperboat's commands
+~~~~~~~~~~~~~~~~~~~~
+
+Apps
+""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``app list``
+     - The apps: installed, running and available
+   * - ``app open <app> [<folder>] [--start] [--no-open]``
+     - Start an app if needed and open its window
+   * - ``app install <app>[@<version>] | <app> --from <folder>``
+     - Install an app and the runtimes it uses
+   * - ``app update <app>``
+     - Update an app on your channel
+   * - ``app uninstall <app> | --all``
+     - Remove an app; your projects stay
+   * - ``app stop <app>``
+     - Stop a running app
+
+Examples
+""""""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``example list [--app <app>] [--refresh]``
+     - The examples, each with the app it opens in
+   * - ``example open <example> [--to <folder>] [--no-open]``
+     - Open an example where it is, in its app (--to: where its Copy goes)
+   * - ``example copy <example> --to <folder> [--open]``
+     - Copy an example into a folder of yours (and open the copy)
+
+Sessions
+""""""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``session list``
+     - Apps and stations running now
+   * - ``session logs <session>``
+     - Follow a session's output
+   * - ``session restart <session>``
+     - Restart a session
+   * - ``session stop <session>|--all``
+     - Stop one session, or all of them
+
+Toolkits
+""""""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``toolkit list``
+     - Built-in and optional toolkits
+   * - ``toolkit info <toolkit> [--refresh]``
+     - A toolkit's version, licence, blocks and README, from its repository
+
+Runtimes
+""""""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``runtime list``
+     - Runtimes, where they can run, and how many are running
+   * - ``runtime pull <runtime>``
+     - Fetch a runtime's pinned image
+   * - ``runtime ps``
+     - Running instances: kernels and stations
+   * - ``runtime stats <instance>``
+     - CPU, memory and processes of an instance
+   * - ``runtime logs <instance>``
+     - An instance's last 200 lines
+   * - ``runtime interrupt <kernel>``
+     - Interrupt a kernel's running cell
+   * - ``runtime prune [--dry-run]``
+     - Remove package volumes of deleted projects
+   * - ``runtime events``
+     - Follow runtime events as they happen
+
+Packages
+""""""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``package list <runtime> --project <dir>``
+     - A project's packages
+   * - ``package add <runtime> <package>[@<version>] --project <dir>``
+     - Add a package to a project (Julia: or a git URL)
+   * - ``package remove <runtime> <package> --project <dir>``
+     - Remove a package from a project
+   * - ``package folders [<runtime>]``
+     - The folders that have packages
+   * - ``package search julia <name> [--refresh]``
+     - Search Julia's General registry
+   * - ``package info julia <package> [--refresh]``
+     - A package in Julia's General registry
+
+Paperboat
+"""""""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``update [--check | --install [--yes]]``
+     - Paperboat's newest release on your channel; --install downloads, checks and installs it
+   * - ``channel [release|beta|dev]``
+     - Show or set the update channel
+   * - ``daemon status|stop``
+     - The runtime daemon (paperboatd)
+   * - ``launcher [--page apps|stations|toolkits|runtimes|hubs|console] [--runtime <runtime>]``
+     - Open the Launcher, on a page and a runtime
+   * - ``about``
+     - Versions of Paperboat, the daemon, apps and toolkits
+   * - ``help [<command>]``
+     - Every command, or one in detail
+
+Commands an installed app adds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An app adds its own groups once it is installed:
+
+Stations (Simplicial)
+"""""""""""""""""""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``station list [--source all|toolkit|installed|built-in]``
+     - Station projects you can run
+   * - ``run <station> [--port <n>] [--no-build] [--clean] [--time <s>] [--var <k>=<v>]``
+     - Build if needed, start, and open in Simplicial
+   * - ``build <station> [--clean]``
+     - Compile a C++ station
+   * - ``deps install <station>``
+     - Where a Python or Julia station's packages go (paperboat package add)
+   * - ``check <station> [--fast]``
+     - Verify a station: manifest, catalog, smoke and golden
+   * - ``pack <station>``
+     - Write a portable .pst package
+   * - ``new <name> --cpp|--python|--julia``
+     - Create a station that passes check
+   * - ``open <file.pst|file.psf|folder>``
+     - Open a station package, a project or a folder
+   * - ``station uninstall <station>``
+     - Remove an installed station
+
+Toolkits (Simplicial)
+"""""""""""""""""""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``toolkit blocks <toolkit> [--kind flow|station|board|analysis]``
+     - The blocks a toolkit adds
+   * - ``toolkit install <toolkit>[@<version>]|<git url>|<folder>``
+     - Build and install a toolkit as a plugin
+   * - ``toolkit update <toolkit>|--all``
+     - Update one toolkit, or all of them
+   * - ``toolkit uninstall <toolkit>``
+     - Remove a toolkit and its blocks
+
+Hubs (Malachite)
+""""""""""""""""
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - What it does
+   * - ``hub list [--json]``
+     - The hubs: where each lives, its state
+   * - ``hub show <hub> [--json]``
+     - Where a hub lives, what it holds, its history
+   * - ``hub new <name> [--in <folder>]``
+     - Make a hub
+   * - ``hub add <folder>``
+     - Add a hub folder that is already there
+   * - ``hub rename <hub> <name>``
+     - Rename a hub; the folder keeps its name
+   * - ``hub config <hub> [author|keep|ignore [<value>]]``
+     - Show or change a hub's settings
+   * - ``hub move <hub> <folder>``
+     - Move a hub to another folder, or point it to where it is now
+   * - ``hub history <hub> [<path>] [--json]``
+     - A hub's versions, newest first: the whole hub, or one file or folder
+   * - ``hub restore <hub> <version> [<path>]``
+     - Bring back a version; the current one is kept too
+   * - ``hub remove <hub>``
+     - Take a hub off the list; its files stay
