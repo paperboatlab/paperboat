@@ -11,7 +11,7 @@ on:
   pull_request:
 
 permissions:
-  contents: write  # the release upload
+  contents: read  # the release job alone writes (the upload)
 
 jobs:
   rpm-x64:
@@ -104,16 +104,21 @@ jobs:
   journeys:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [rpm-x64, rpm-launcher-x64]
-    uses: paperboatlab/paperboat-examples/.github/workflows/journeys.yml@dev
-    with: { app: paperboat, artifacts: "rpm-*" }
+    permissions: { contents: read }
+    uses: paperboatlab/paperboat-examples/.github/workflows/journeys.yml@9788774ded2cfd058a40d7bbc39dd53af2ad3a8c
+    with: { app: paperboat, artifacts: "rpm-*", ref: 9788774ded2cfd058a40d7bbc39dd53af2ad3a8c }  # the same pin: the specs that go with the workflow
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [rpm-x64, rpm-launcher-x64, macos-arm, journeys]
     runs-on: ubuntu-24.04
+    permissions: { contents: write }  # the release upload
     steps:
+      # the packages only: the run also holds the journeys' reports (journeys-*), which are no release files
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { pattern: "rpm-*", path: dist, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { name: macos-arm64, path: dist }
       # `paperboat update --install` checks each package against GitHub's own digest, else this file
       - run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY" || gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes $(case $GITHUB_REF_NAME in *-*) echo --prerelease ;; esac)
