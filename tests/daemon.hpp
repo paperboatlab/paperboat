@@ -37,6 +37,7 @@ struct Daemon {
   fs::path root = fs::temp_directory_path() / ("pb-ct-" + std::to_string(::getpid()) + "-" + std::to_string(std::rand()));
   fs::path socket = root / "run" / "control.sock";
   fs::path extra = root / "runtimes";
+  fs::path state = root / "state";
   pid_t pid = -1;
 
   Daemon() { fs::create_directories(extra); }
@@ -60,7 +61,7 @@ struct Daemon {
   void start() {
     fs::create_directories(socket.parent_path());
     const std::vector<std::string> argv = {std::string(PAPERBOAT_BIN_DIR) + "/paperboatd", "--socket", socket.string(), "--state",
-                                           (root / "state").string(), "--runtimes", PAPERBOAT_RUNTIMES_DIR, "--runtimes",
+                                           state.string(), "--runtimes", PAPERBOAT_RUNTIMES_DIR, "--runtimes",
                                            extra.string(), "--idle-exit", "0"};
     pid = ProcessRunner::run_detached(argv, {}, {}, root / "daemon.log");
     REQUIRE(pid > 0);

@@ -47,7 +47,7 @@ struct AcquireRequest {
 
 struct Lease {
   std::string id, key, runtime, mode, owner, backend;
-  fs::path dir, project, work, deps;
+  fs::path dir, project, work, deps, ipc;
   Policy policy;
   bool readonly = false;
   Instance instance;
@@ -68,6 +68,8 @@ struct ManagerOptions {
   std::vector<std::string> backend_order{"podman", "docker", "native"};  // container first
   std::string daemon_id;                // "<boot id>:<pid>"; the label every instance carries
   fs::path state;                       // lease folders, deps volumes
+  // Lease ipc folders (<ipc>/<lease>): a short path, as a socket's holds 108 bytes and state can be long. "": in the lease folder
+  fs::path ipc;
   // Check a signed manifest's image; "" = verified, else why not. Default: cosign verify.
   std::function<std::string(const Manifest&)> verify;
 };

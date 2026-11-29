@@ -19,6 +19,7 @@ station = ["julia", "--startup-file=no", "--threads=2", "{lib}/serve.jl", "{ipc}
 [env]
 HOME             = "/tmp"
 JULIA_DEPOT_PATH = "/work/deps:"
+GKSwstype        = "100"         # GR (Plots) draws headless, never opening a window
 
 [limits]
 memory = "4g"

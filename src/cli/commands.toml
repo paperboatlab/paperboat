@@ -186,7 +186,7 @@ group = "Packages"
 id = "package.add"
 name = "package add"
 args = "<runtime> <package>[@<version>] --project <dir>"
-desc = "Add a package to a project"
+desc = "Add a package to a project (Julia: or a git URL)"
 group = "Packages"
 
 [[command]]

@@ -1356,7 +1356,13 @@ int packages(Args& a, const std::string& op) {
   if (!fs::is_directory(project)) throw Failure("no project folder " + project.string(), 2);
   const std::string lang = language(runtime);
   std::string name, version;
-  if (op != "list") {
+  // Julia adds from a git URL too, as Pkg does; it goes into the script, so only a URL's characters
+  const bool url = lang == "julia" && op == "add" && a.arg(1).find("://") != std::string::npos;
+  if (url) {
+    name = a.arg(1);
+    if (!std::ranges::all_of(name, [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || std::string("._-+~:/%@").find(ch) != std::string::npos; }))
+      throw Failure("which package? " + name + " isn't a URL Pkg can add", 2);
+  } else if (op != "list") {
     std::tie(name, version) = spec(a.arg(1));
     if (!safe_name(name) || (!version.empty() && !safe_name(version))) throw Failure("which package? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   }
@@ -1366,7 +1372,8 @@ int packages(Args& a, const std::string& op) {
     // the project's Project.toml/Manifest.toml change, so the project is writable for add and remove
     std::string body = "import Pkg; Pkg.activate(ENV[\"PAPERBOAT_PROJECT\"]; io=devnull); ";
     if (op == "add") {
-      body += "Pkg.add(Pkg.PackageSpec(name=\"" + name + "\"" + (version.empty() ? "" : ", version=\"" + version + "\"") + ")); ";
+      body += url ? "Pkg.add(url=\"" + name + "\"); "
+                  : "Pkg.add(Pkg.PackageSpec(name=\"" + name + "\"" + (version.empty() ? "" : ", version=\"" + version + "\"") + ")); ";
       policy = {{"network", true}, {"writable_project", true}};
     } else if (op == "remove") {
       body += "Pkg.offline(true); Pkg.rm(\"" + name + "\"); ";

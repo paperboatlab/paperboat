@@ -111,6 +111,18 @@ TEST_CASE("session mode", "[runtime]") {
     CHECK(text(rt.request("eval", {{"code", "x"}})).find("2.0") != std::string::npos);  // the error left the namespace alone
   }
 
+  SECTION("a traceback has the user's frames, none of the runtime's (pb#90)") {
+    try {
+      rt.request("eval", {{"code", jl ? "function inner_fails()\n    error(\"boom\")\nend\ninner_fails()" : "def inner_fails():\n    raise ValueError('boom')\ninner_fails()"}});
+      FAIL("no error");
+    } catch (const RuntimeError& e) {
+      INFO(e.traceback);
+      CHECK_THAT(e.traceback, ContainsSubstring("inner_fails"));
+      for (const char* runtime_frame : {"paperboat_runtime", "serve.py", "serve.jl", "PaperboatRuntime", "include_string", "capturing", "main_loop"})
+        CHECK_THAT(e.traceback, !ContainsSubstring(runtime_frame));
+    }
+  }
+
   SECTION("display, variables, completion, reset") {
     std::vector<json> shown;
     rt.request("eval", {{"code", jl ? "display(42); nothing" : "display(42)"}},
@@ -124,6 +136,7 @@ TEST_CASE("session mode", "[runtime]") {
       CHECK(r["data"]["application/vnd.paperboat.figure+json"] == "{\"scene\":{}}");
       CHECK_FALSE(r["data"].contains("image/svg+xml"));
       CHECK(text(rt.request("eval", {{"code", "Base.active_project() == joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"Project.toml\")"}})) == "true");
+      CHECK(text(rt.request("eval", {{"code", "ENV[\"GKSwstype\"]"}})) == "\"100\"");  // GR draws headless (pb#90)
     }
     rt.request("eval", {{"code", jl ? "answer_value = 41 + 1;" : "answer_value = 41 + 1"}});
     const json vars = rt.request("variables");
@@ -179,7 +192,7 @@ TEST_CASE("session mode", "[runtime]") {
       rig.control->call("release", {{"lease", rig.lease["id"]}});  // ends the runtime, so `busy` returns
       FAIL("the interrupt did not stop the cell");
     }
-    CHECK(busy.get() == "InterruptException");
+    CHECK(busy.get() == (jl ? "InterruptException" : "KeyboardInterrupt"));
     CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
   }
 
@@ -200,7 +213,7 @@ TEST_CASE("session mode", "[runtime]") {
       rig.control->call("release", {{"lease", rig.lease["id"]}});
       FAIL("the interrupt did not stop the sleeping cell");
     }
-    CHECK(busy.get() == "InterruptException");
+    CHECK(busy.get() == (jl ? "InterruptException" : "KeyboardInterrupt"));
     CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
   }
 
@@ -324,6 +337,8 @@ TEST_CASE("python: the package volume's venv is on sys.path", "[runtime]") {
     "sp = os.path.join(os.environ['PAPERBOAT_DEPS'], 'venv', 'lib', f'python{sys.version_info[0]}.{sys.version_info[1]}', 'site-packages')\n"
     "os.makedirs(sp, exist_ok=True)\n"
     "open(os.path.join(sp, 'pb_dep_probe.py'), 'w').write('VALUE = 7\\n')"}});
+  // the venv appeared while this session ran: it is on sys.path for the next eval (pb#90)
+  CHECK(text(rig.rt->request("eval", {{"code", "import pb_dep_probe; pb_dep_probe.VALUE"}})) == "7");
   rig.rt.reset();
   rig.control->call("release", {{"lease", rig.lease["id"]}});
   std::ofstream(rig.project / "uses_dep.py") << R"py(
@@ -485,4 +500,78 @@ TEST_CASE("a read-only project can be read but never written", "[runtime]") {
     CHECK(rt.call_fast(rt.bind(inst, "step"), std::vector<double>{1, 2}) == std::vector<double>{2, 4});
     CHECK_FALSE(fs::exists(rig.project / "__pycache__"));
   }
+}
+
+// pb#92: a Julia session has include and eval, as a module has: a relative include resolves against the
+// including file, else the working folder.
+TEST_CASE("julia: a session has include and eval", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  INFO("julia on " << backend);
+  Rig rig("julia", backend, "session");
+  RuntimeClient& rt = *rig.rt;
+  fs::create_directories(rig.project / "inc");
+  std::ofstream(rig.project / "inc" / "a.jl") << "include(\"b.jl\")\na_val = b_val + 1\n";
+  std::ofstream(rig.project / "inc" / "b.jl") << "b_val = 41\n";
+  auto check = [&] {
+    CHECK(text(rt.request("eval", {{"code", "include(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"inc\", \"a.jl\"))"}})) == "42");
+    CHECK(text(rt.request("eval", {{"code", "cd(mktempdir()); write(\"w.jl\", \"w_val = 5\"); include(\"w.jl\"); w_val"}})) == "5");  // the working folder
+    CHECK(text(rt.request("eval", {{"code", "eval(:(e_val = 3)); e_val"}})) == "3");
+    CHECK(text(rt.request("eval", {{"code", "include(x -> :(7), \"w.jl\")"}})) == "7");  // with a mapexpr
+  };
+  check();
+  rt.request("reset");
+  check();
+  CHECK(std::ranges::none_of(rt.request("variables"), [](const json& v) { return v["name"] == "include" || v["name"] == "eval"; }));
+}
+
+// pb#90: a long PAPERBOAT_HOME (here the state folder) leaves the lease's socket short enough to connect to.
+TEST_CASE("a long state folder still gives a socket the runtime can listen on", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  INFO("python on " << backend);
+  Daemon d;
+  d.state = d.root / std::string(100, 'h') / "state";
+  d.start();
+  auto control = d.client();
+  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}});
+  CHECK((fs::path(lease["ipc"].get<std::string>()) / "runtime.sock").string().size() < 108);
+  RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+  CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
+}
+
+// pb#90: `paperboat package add julia <git url>` adds from the URL, as Pkg does.
+TEST_CASE("julia: package add takes a git URL", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  INFO("julia on " << backend);
+  Daemon d;
+  d.start();
+  const fs::path project = d.root / "project", tiny = project / "Tiny";
+  fs::create_directories(tiny / "src");
+  std::ofstream(tiny / "Project.toml") << "name = \"Tiny\"\nuuid = \"8c0a1a5e-2a66-4bd8-9a6a-6f0c3b8c1e01\"\nversion = \"0.1.0\"\n";
+  std::ofstream(tiny / "src" / "Tiny.jl") << "module Tiny\nhello() = 42\nend\n";
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", tiny.string(), "-c", "user.name=t", "-c", "user.email=t@t"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, 30s).ok());
+  };
+  git({"init", "-q"});
+  git({"add", "."});
+  git({"commit", "-q", "-m", "tiny"});
+  const std::string url = "file://" + (backend == "podman" ? std::string("/work/project/Tiny") : tiny.string());
+  const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", url, "--project",
+                                            project.string(), "--backend", backend, "--socket", d.socket.string(), "--json"},
+                                           {}, {}, 10min);
+  INFO(add.stdout_text << add.stderr_text);
+  REQUIRE(add.ok());
+  const json pkgs = json::parse(add.stdout_text)["packages"];
+  CHECK(std::ranges::any_of(pkgs, [](const json& p) { return p["name"] == "Tiny"; }));
+  auto control = d.client();  // holds the lease
+  const json l = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()}});
+  RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
+  CHECK(text(rt.request("eval", {{"code", "using Tiny; Tiny.hello()"}})) == "42");
+  // a URL is still only a URL: nothing else goes into the script
+  const auto bad = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", "https://x/\"); run(`id`); (\"",
+                                            "--project", project.string(), "--socket", d.socket.string()}, {}, {}, 30s);
+  CHECK(bad.exit_code == 2);
 }

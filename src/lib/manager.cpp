@@ -65,7 +65,7 @@ json to_json(const Lease& l) {
           {"readonly", l.readonly},
           {"work", l.work.string()},
           {"deps", l.deps.string()},
-          {"ipc", (l.dir / "ipc").string()},
+          {"ipc", l.ipc.string()},
           {"digest", l.digest},
           {"verified", l.verified},
           {"isolation", l.isolation},
@@ -213,9 +213,10 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   l.dir = options_.state / "leases" / l.id;
   l.work = req.work.empty() ? l.dir / "work" : req.work;
   l.deps = options_.state / "deps" / sanitize(m->name + "-" + major_minor(m->version)) / project_hash(project);
+  l.ipc = options_.ipc.empty() ? l.dir / "ipc" : options_.ipc / l.id;
   l.started = Clock::now();
   l.holders.insert(client);
-  fs::create_directories(l.dir / "ipc");
+  fs::create_directories(l.ipc);
   fs::create_directories(l.work);
   fs::create_directories(l.deps);
   if (!project.empty()) std::ofstream(l.deps / "project.txt") << project.string() << "\n";
@@ -228,7 +229,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   spec.project = project;
   spec.deps = l.deps;
   spec.work = l.work;
-  spec.ipc = l.dir / "ipc";
+  spec.ipc = l.ipc;
   spec.policy = req.policy;
   spec.readonly = req.readonly;
 #ifdef __linux__
@@ -307,6 +308,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
     emit({{"event", "runtime.failed"}, {"lease", done.id}, {"runtime", done.runtime}, {"error", error}});
     std::error_code ec;
     fs::remove_all(done.dir, ec);
+    fs::remove_all(done.ipc, ec);
     done.holders.erase(client);
     if (done.holders.empty()) leases_.erase(done.id);  // else the last waiter removes it
     started_.notify_all();
@@ -350,6 +352,7 @@ void Manager::stop_lease(Lease& l, const std::string& why) {
   }
   std::error_code ec;
   fs::remove_all(l.dir, ec);
+  fs::remove_all(l.ipc, ec);
   emit({{"event", "runtime.stopped"}, {"lease", l.id}, {"runtime", l.runtime}, {"reason", why}});
 }
 
@@ -480,11 +483,12 @@ std::vector<std::string> Manager::reap(const std::function<bool(const std::strin
   }
   // Lease folders no live lease owns (a previous daemon's).
   std::error_code ec;
-  for (const auto& e : fs::directory_iterator(options_.state / "leases", ec)) {
-    const std::string id = e.path().filename().string();
-    std::lock_guard lock(mutex_);
-    if (!leases_.contains(id)) fs::remove_all(e.path(), ec);
-  }
+  for (const auto& dir : {options_.state / "leases", options_.ipc})
+    for (const auto& e : fs::directory_iterator(dir, ec)) {
+      const std::string id = e.path().filename().string();
+      std::lock_guard lock(mutex_);
+      if (!leases_.contains(id)) fs::remove_all(e.path(), ec);
+    }
   return removed;
 }
 

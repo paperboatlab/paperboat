@@ -118,8 +118,15 @@ def _readonly_hint(e: BaseException) -> str:
             f" the working directory, {os.getcwd()})")
 
 
+_LIB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # this package and serve.py
+
+
 def _error(e: BaseException) -> dict:
-    return {"type": type(e).__name__, "message": str(e) + _readonly_hint(e), "traceback": "".join(traceback.format_exception(e))}
+    tb = e.__traceback__
+    while tb and os.path.abspath(tb.tb_frame.f_code.co_filename).startswith(_LIB + os.sep):  # the runtime's own frames
+        tb = tb.tb_next
+    return {"type": type(e).__name__, "message": str(e) + _readonly_hint(e),
+            "traceback": "".join(traceback.format_exception(type(e), e, tb))}
 
 
 # --- session ----------------------------------------------------------------------------------
@@ -212,6 +219,7 @@ class Session:
             conn.send({"type": "display", "id": rid, "data": _mime(value)})
 
     def eval(self, code: str, cell: str, conn: Connection, rid):
+        _add_package_volume()  # a `package add` while the session runs makes the venv
         tree = ast.parse(code, filename=cell, mode="exec")
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
@@ -280,8 +288,8 @@ class Session:
             try:
                 result = fn()
                 reply = {"id": rid, "ok": True, "result": result}
-            except KeyboardInterrupt as e:
-                reply = {"id": rid, "ok": False, "error": {"type": "InterruptException", "message": "interrupted", "traceback": ""}}
+            except KeyboardInterrupt:
+                reply = {"id": rid, "ok": False, "error": {"type": "KeyboardInterrupt", "message": "interrupted", "traceback": ""}}
             except BaseException as e:  # a cell may raise anything, SystemExit included
                 reply = {"id": rid, "ok": False, "error": _error(e)}
             finally:
@@ -363,6 +371,7 @@ class Station:
     def load(self, path: str):
         import runpy
 
+        _add_package_volume()
         full = path if os.path.isabs(path) else os.path.join(os.environ.get("PAPERBOAT_PROJECT", os.getcwd()), path)
         folder = os.path.dirname(os.path.abspath(full))
         if folder not in sys.path:

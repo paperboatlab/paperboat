@@ -67,6 +67,11 @@ the lease, acquire a new one).
 | `reset` | – | `{}`: a fresh namespace |
 | `debug` | `command`, … (Julia; see Debugging) | answered at once, never queued behind the eval it steers |
 
+A session's namespace has `include` and `eval` (Julia: a relative `include` resolves against the including
+file, else the working folder). An error's `traceback` has the user's frames only, none of the runtime's;
+an interrupted eval fails with `InterruptException` (Julia) or `KeyboardInterrupt` (Python). Python adds the
+package volume's venv before each eval, so a `package add` during a session needs no restart.
+
 `data` always has `text/plain`; it adds `text/html`, `image/png` (base64) or `image/svg+xml` when the
 value can show itself that way (Julia `showable`; Python `_repr_html_`, `_repr_png_`, `_repr_svg_`).
 

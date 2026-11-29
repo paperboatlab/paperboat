@@ -33,7 +33,8 @@ A lease belongs to the connection that acquired it: closing the connection relea
 
 A **lease**: `id`, `runtime`, `mode`, `owner`, `backend`, `state` (`starting`, `running`, `idle`,
 `exited`, `failed`), `error`, `instance`, `project`, `readonly`, `work`, `deps`, `ipc` (the host folder mounted at
-the manifest's `mounts.ipc`; the runtime listens there on `runtime.sock`), `digest`, `verified`
+the manifest's `mounts.ipc`, `<control socket folder>/ipc/<lease>`: short enough for a socket however long
+`PAPERBOAT_HOME` is; the runtime listens there on `runtime.sock`), `digest`, `verified`
 (`signature`, `unsigned`, `skipped`, `native`), `isolation` (the flags in effect), `policy`, `weakened`,
 `holders`, `uptime_s`, `idle_s`. `digest`, `isolation` and the runtime id are what a run record keeps.
 
