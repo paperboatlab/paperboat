@@ -102,7 +102,7 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
       <div className="card">
         <div className="chead"><b>Running now</b><span className="label">instances of this runtime</span></div>
         {live.length === 0 ? <div className="empty-note">None running. An app starts one when it needs it.</div> : (
-          <table className="t held">
+          <div className="held-wrap"><table className="t held">
             <thead><tr><th>Held by</th><th>Mode</th><th>State</th><th>CPU</th><th>Memory</th><th>Processes</th><th>Isolation</th><th></th></tr></thead>
             <tbody>{live.map(l => {
               const st = stats[l.id];
@@ -110,7 +110,7 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
               return (
                 <tr key={l.id} className={logs?.id === l.id ? 'sel' : ''}>
                   <td><div className="owner">{(APPS as readonly string[]).includes(app) && <AppMark app={app as (typeof APPS)[number]} size={20} idle />}
-                    <span><b>{app || l.owner}</b><small title={l.project || l.id}>{home(l.project || '') || l.id} · {Math.floor((l.uptime_s ?? 0) / 60)} m</small></span></div></td>
+                    <span title={`${l.owner}\n${l.project || l.id}`}><b>{app || l.owner}</b><small><span>{home(l.project || '') || l.id}</span><time>&nbsp;· {Math.floor((l.uptime_s ?? 0) / 60)} m</time></small></span></div></td>
                   <td className="mono">{l.mode === 'session' ? 'kernel' : l.mode}</td>
                   <td><span className={`app-${app}`}><Pill state={l.state === 'running' ? 'live' : l.state === 'starting' ? 'working' : 'idle'} label={l.state} /></span></td>
                   <td className="mono">{st ? (st.cpu_percent < 0 ? '–' : `${Math.round(st.cpu_percent)} %`) : '…'}</td>
@@ -123,7 +123,7 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
                 </tr>
               );
             })}</tbody>
-          </table>
+          </table></div>
         )}
       </div>
       {logs && (

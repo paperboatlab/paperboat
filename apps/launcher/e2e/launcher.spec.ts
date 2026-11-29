@@ -180,33 +180,48 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await shot('folders');
   await page.keyboard.press('Escape');
 
-  // a kernel held as an app holds one (paperboat#60): the Running panel sits inside the page, its title and first column whole
+  // kernels held as apps hold them (paperboat#60), one in a deep folder, one by a long owner: at the least width and a
+  // wide one, at each scale and theme, the Running panel sits inside the page, its title, owners, uptimes and keys whole
   const deep = join(home, 'a-folder-deep-enough-that-its-path-is-wider-than-the-whole-running-table-at-this-window-size');
   mkdirSync(deep);
   const held = connect(join(home, 'run', 'control.sock'));
-  held.write(JSON.stringify({id: 1, op: 'acquire', args: {runtime: 'python@3.12', mode: 'session', owner: 'julix-e2e-held', project: deep}}) + '\n');
+  for (const [id, owner] of [[1, 'julix-e2e-held'], [2, 'a-rather-long-owner-name-that-is-not-an-app-at-all-really']])
+    held.write(JSON.stringify({id, op: 'acquire', args: {runtime: 'python@3.12', mode: 'session', owner, project: deep}}) + '\n');
   await page.locator('.kr', {hasText: 'python'}).click();
   await page.getByRole('tab', {name: /Running/}).click();
   const card = page.locator('.dbody .card').first();
-  await expect(card.locator('table.t tr', {hasText: 'julix'})).toContainText('running');
-  const pickTheme = async (name: string) => {
+  await expect(card.locator('table.t tbody tr')).toHaveCount(2);
+  const settings = page.getByRole('dialog', {name: 'Settings'});
+  const pick = async (theme: string, scale: string) => {
     await page.keyboard.press('Control+,');
-    await page.getByRole('dialog', {name: 'Settings'}).getByRole('radio', {name}).click();
+    await settings.getByRole('radio', {name: theme}).click();
+    await settings.getByRole('radio', {name: new RegExp(`^${scale}`)}).click();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', {name: 'Settings'})).toHaveCount(0);
+    await expect(settings).toHaveCount(0);
     await page.waitForTimeout(400);  // the theme's cross-fade (--glide), for the screenshots
   };
-  for (const theme of ['light', 'dark']) {
-    await pickTheme(theme === 'light' ? 'Light' : 'Dark');
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    const [c, tabs, title, owner, logs] = await Promise.all([card, page.locator('.bay .tabs'), card.locator('.chead b'), card.locator('.owner').first(), card.getByRole('button', {name: 'Logs'})].map(l => l.boundingBox()));
-    expect(await page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);  // nothing to scroll it sideways by
-    expect(c!.x).toBeGreaterThanOrEqual(tabs!.x);  // inside the page, not off its left edge
-    expect(c!.x + c!.width).toBeLessThanOrEqual(tabs!.x + tabs!.width);
-    for (const b of [title, owner, logs]) expect([b!.x > c!.x, b!.x + b!.width < c!.x + c!.width]).toEqual([true, true]);  // whole, inside its border
-    await shot(`runtime-running-${theme}`);
-  }
-  await pickTheme('System');
+  const inside = (b: {x: number; width: number} | null, o: {x: number; width: number} | null) => b!.x >= o!.x && b!.x + b!.width <= o!.x + o!.width;
+  for (const theme of ['Light', 'Dark'])
+    for (const [scale, factor] of [['Compact', 0.75], ['Default', 1], ['Large', 1.25]] as const) {
+      await pick(theme, scale);
+      for (const width of [960, 1440]) {
+        const at = `${theme} ${factor * 100} % ${width} px`;
+        await page.setViewportSize({width: Math.round(width * factor), height: Math.round(900 * factor)});
+        await expect.poll(() => page.evaluate(() => innerWidth), at).toBeCloseTo(width, -1);
+        await expect.poll(() => page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0);  // nothing scrolls the page sideways
+        expect(await page.locator('.held-wrap').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0);  // nor the table in its card
+        const [c, tabs, title] = await Promise.all([card, page.locator('.bay .tabs'), card.locator('.chead b')].map(l => l.boundingBox()));
+        expect(inside(c, tabs), `${at}: the card within the page`).toBe(true);
+        expect(inside(title, c), `${at}: the title`).toBe(true);
+        for (const row of await card.locator('tbody tr').all()) {
+          const [cell, name, up, logs] = await Promise.all([row.locator('td').first(), row.locator('.owner b'), row.locator('.owner time'), row.getByRole('button', {name: 'Logs'})].map(l => l.boundingBox()));
+          expect([inside(name, cell), inside(up, cell), inside(logs, c)], `${at}: owner, uptime, Logs`).toEqual([true, true, true]);
+        }
+        if (factor === 1) await shot(`runtime-running-${theme.toLowerCase()}-${width}`);
+      }
+    }
+  await pick('System', 'Default');
+  await page.setViewportSize({width: 1440, height: 900});
   held.end();
 });
 
