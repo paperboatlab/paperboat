@@ -133,6 +133,7 @@ TEST_CASE("toolkit info reads the repository, caches it, and says when it can't"
 TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask leaves them and backs off", "[cli]") {
   const fs::path data = kHome / "data", stub = kHome / "github-stub.py", asks = kHome / "asks", mode = kHome / "mode";
   const fs::path kept = kHome / "cache" / "releases" / "x_demo.json";
+  fs::remove_all(kHome / "cache");  // an earlier test's back-off would keep toolkit info from asking
   fs::create_directories(data);
   std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\n";
   std::ofstream(stub) << "import http.server, json, sys\n"
