@@ -386,9 +386,20 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK(run({"session", "logs", "demo-47210", "--json"}).ok());
   CHECK(run({"session", "stop", "demo-" + std::to_string(p2port)}).ok());
   CHECK(json::parse(run({"sessions", "--json"}).stdout_text).size() == 1);
+  // two Restarts at once (a double click): one server, still on its port, none left without a record (pb#110)
+  json restarted[2];
+  std::thread again([&] { restarted[1] = json::parse(run({"session", "restart", "demo-47210", "--json"}).stdout_text); });
+  restarted[0] = json::parse(run({"session", "restart", "demo-47210", "--json"}).stdout_text);
+  again.join();
+  const auto left = json::parse(run({"sessions", "--json"}).stdout_text);
+  REQUIRE(left.size() == 1);
+  CHECK(left[0]["port"] == 47210);
+  CHECK_FALSE(ProcessRunner::is_alive(r["pid"].get<int>()));
+  for (const auto& x : restarted)
+    if (x.contains("pid") && x["pid"] != left[0]["pid"]) CHECK_FALSE(ProcessRunner::is_alive(x["pid"].get<int>()));
   CHECK(run({"app", "stop", "demo"}).ok());
   CHECK(json::parse(run({"sessions", "--json"}).stdout_text).empty());
-  CHECK_FALSE(ProcessRunner::is_alive(r["pid"].get<int>()));
+  CHECK_FALSE(ProcessRunner::is_alive(left[0]["pid"].get<int>()));
   // two Opens at once (a double click): one server, the other reuses it; never a server with no record (pb#110)
   json twice[2];
   std::thread other([&] { twice[1] = json::parse(run({"app", "open", "demo", p1.string(), "--no-open", "--json"}).stdout_text); });

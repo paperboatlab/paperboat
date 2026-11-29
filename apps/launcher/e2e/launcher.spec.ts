@@ -33,6 +33,10 @@ test.beforeAll(async () => {
     'trap "sleep 2; exit" TERM\npython3 -m http.server "$3" --bind 127.0.0.1 --directory "$1" & wait; wait\n');
   chmodSync(join(checkout, 'bin/serve'), 0o755);
   writeFileSync(join(project, 'index.html'), '<title>demo hub</title>');
+  // an example whose id's group (hubs/) isn't its app, as a hub is malachite's
+  mkdirSync(join(home, 'examples/hubs/lab'), {recursive: true});
+  writeFileSync(join(home, 'examples/hubs/lab/example.toml'), 'kind = "demo"\napp = "demo"\nname = "Lab"\ndescription = "d"\n');
+  writeFileSync(join(home, 'examples/hubs/lab/index.html'), '<title>lab example</title>');
   // the demo brings a Stations group, as Simplicial does: `station list` from a fixed list, every other word echoed
   const stations = [['scratchpad', 'builtin', 'cpp'], ['02-cart-pole', 'installed', 'cpp'], ['01-smart-thermostat', 'installed', 'python'], ['pendulum', 'installed', 'julia']]
     .map(([name, source, language], i) => ({name, source, language, description: `the ${name} station`, dir: join(home, 'stations', name), port: 8765 + i}));
@@ -62,7 +66,7 @@ test.beforeAll(async () => {
   app = await electron.launch({
     // CI runners: no setuid sandbox helper, no GPU under Xvfb
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
-    env: {...process.env, PAPERBOAT_BIN: bin, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_DATA_DIR: data, PAPERBOAT_BACKENDS: 'native',
+    env: {...process.env, PAPERBOAT_BIN: bin, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_DATA_DIR: data, PAPERBOAT_BACKENDS: 'native', PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'),
       PATH: `${join(home, 'fakebin')}:${process.env.PATH}`, PAPERBOAT_GITHUB_API: `file://${join(home, 'github')}`},
   });
   page = await app.firstWindow();
@@ -146,6 +150,26 @@ test("the Active sessions row's Open, just after its window closed: a working wi
   await again.waitForTimeout(1500);
   await again.reload();
   await expect(again).toHaveTitle('demo hub');
+  await again.close();
+  await expect(page.getByText('Nothing is running.')).toBeVisible({timeout: 15_000});
+});
+
+test("a hub example's row Open, just after its window closed: waits out the stop of its app, not of its group (pb#99)", async () => {
+  execFileSync(bin, ['example', 'open', 'hubs/lab', '--no-open'], {env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+    PAPERBOAT_DATA_DIR: data, PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'), PAPERBOAT_BACKENDS: 'native'}, timeout: 30_000});
+  const row = page.locator('table.t tr', {hasText: 'demo-47410'}), key = row.getByRole('button', {name: 'Open', exact: true});
+  let opened = app.waitForEvent('window');
+  await key.press('Enter');
+  const w = await opened;
+  await expect(w).toHaveTitle('lab example');
+  opened = app.waitForEvent('window');
+  await w.close();
+  await key.press('Enter');
+  const again = await opened;
+  await expect(again).toHaveTitle('lab example');
+  await again.waitForTimeout(1500);
+  await again.reload();
+  await expect(again).toHaveTitle('lab example');
   await again.close();
   await expect(page.getByText('Nothing is running.')).toBeVisible({timeout: 15_000});
 });

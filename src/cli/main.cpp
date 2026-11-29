@@ -616,7 +616,8 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
 }
 
 // One look-up-and-start of an app at a time (pb#110): two `app open`s at once (a double click on Open) both took its
-// free port, and the one whose server couldn't bind wrote the record, hiding the other's server. Held until scope end.
+// free port, and the one whose server couldn't bind wrote the record, hiding the other's server. Held until scope end:
+// a slow start holds every open of that app (any folder) for up to its 30 s to listen.
 struct AppLock {
   int fd;
   explicit AppLock(const std::string& app) {
@@ -965,8 +966,9 @@ int session_logs(Args& a) {
 }
 
 int session_restart(Args& a) {
-  const json old = find_session(need_arg(a, "session"));
-  const AppLock lock(old["app"].get<std::string>());
+  const std::string id = need_arg(a, "session");
+  const AppLock lock(find_session(id)["app"].get<std::string>());
+  const json old = find_session(id);  // under the lock: a restart that just finished has replaced it
   stop_session(old);
   const json s = start_session(old["app"], old["project"].get<std::string>(), old["port"].get<int>(), old.value("example", ""));
   if (a.json_out) return print_json(s), 0;

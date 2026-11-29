@@ -175,10 +175,19 @@ const launcherOnly = (e: IpcMainEvent | IpcMainInvokeEvent) => {
   if (appPages.has(e.sender.id)) throw new Error('not for an app window');
 };
 
+// the app an `app open <app>` or `example open <id>` opens, while one is stopping: an example's from the CLI (its id's
+// group isn't its app: hubs/<name> runs in malachite)
+async function opening(argv: string[]) {
+  if (argv[1] !== 'open' || !stopping.size) return undefined;
+  if (argv[0] === 'app') return argv[2];
+  if (argv[0] !== 'example') return undefined;
+  const list = (await t.call(['example', 'list']).catch(() => [])) as {id: string; app: string}[];
+  return list.find(x => x.id === argv[2])?.app;
+}
 ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): Promise<CallResult> => {
   launcherOnly(e);
-  // `app open <app>`, `example open <app>/<example>`
-  if ((argv[0] === 'app' || argv[0] === 'example') && argv[1] === 'open') await stopping.get(argv[2]?.split('/')[0] ?? '');
+  const app = await opening(argv);
+  if (app) await stopping.get(app);
   try {
     return {ok: true, value: await t.call(argv, line => e.sender.send('pb:line', id, line), json)};
   } catch (err) {
