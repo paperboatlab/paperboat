@@ -173,7 +173,7 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   CHECK(list() == a);
   REQUIRE(seen().size() == 2);
   CHECK(seen()[1]["if-none-match"] == "\"v1\"");
-  CHECK(fs::last_write_time(kept) > old);
+  CHECK((fs::last_write_time(kept) > old));  // one bool: Catch can't print a file time on macOS
 
   old = age();  // the limit used up: the kept copy, untouched, and when GitHub is asked again
   const std::time_t reset = std::time(nullptr) + 1800;
@@ -181,10 +181,10 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   a = list();
   CHECK(a["available"] == "1.2.0");
   CHECK(a["stale"] == json{{"reason", "limit"}, {"retry", reset}});
-  CHECK(fs::last_write_time(kept) == old);
+  CHECK((fs::last_write_time(kept) == old));  // one bool: Catch can't print a file time on macOS
   CHECK(list()["stale"] == a["stale"]);  // backing off: not asked again till then
   CHECK(seen().size() == 3);
-  CHECK(fs::last_write_time(kept) == old);
+  CHECK((fs::last_write_time(kept) == old));  // one bool: Catch can't print a file time on macOS
 
   ProcessRunner::kill_pid(server);
   fs::remove_all(kHome);
