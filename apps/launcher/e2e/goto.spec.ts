@@ -80,3 +80,23 @@ test('paperboat example open from a terminal: a window of the running Launcher, 
   expect(existsSync(join(home, 'browsed'))).toBe(false);
   await w.close();
 });
+
+test("an app's server, started by this Launcher, opens an example through its socket: no second start (journeys, beta.13)", async () => {
+  // on a CI runner the Launcher's second start dies at once (no setuid sandbox helper, no user namespaces): here a
+  // Launcher that can't start at all. The CLI the app's server runs has this Launcher's socket in its environment.
+  const sock = await app.evaluate(() => process.env.PAPERBOAT_LAUNCHER_SOCKET);
+  expect(sock).toBe(join(home, 'launcher', 'launcher.sock'));
+  const cli = {...env, PAPERBOAT_DATA_DIR: join(home, 'data'), PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'), PAPERBOAT_LAUNCHER: '/bin/false',
+    PAPERBOAT_LAUNCHER_SOCKET: sock!, PATH: `${join(home, 'stub')}:${process.env.PATH}`};
+  // the last window's session is stopped as it closed (detached): gone before the next opens (paperboat#99)
+  await expect.poll(() => JSON.parse(execFileSync(bin, ['session', 'list', '--json'], {env: cli, encoding: 'utf8'})).length, {timeout: 15_000}).toBe(0);
+  const opened = app.waitForEvent('window');
+  execFileSync(bin, ['example', 'open', 'demo/tank'], {env: cli, timeout: 30_000});
+  const w = await opened;
+  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:47420\/\?example=demo\/tank&name=Tank/);
+  await expect(w).toHaveTitle('tank example');
+  expect(app.windows()).toHaveLength(2);
+  expect(await app.evaluate(() => (globalThis as {browsed?: string}).browsed)).toBeUndefined();
+  expect(existsSync(join(home, 'browsed'))).toBe(false);
+  await w.close();
+});

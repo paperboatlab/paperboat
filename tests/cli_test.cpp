@@ -231,6 +231,29 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   for (int i = 0; i < 50 && !(fs::exists(browsed) && fs::file_size(browsed) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   std::getline(std::ifstream(browsed), args);
   CHECK(args == s1["url"].get<std::string>());
+
+  // a Launcher that started this told its socket: the window is asked for there, the Launcher never run again (on a
+  // runner its second start has no sandbox and dies before it hands --open over); one gone: the Launcher, as before
+  const fs::path sock = kHome / "launcher.sock", asked = kHome / "socket-asked";
+  std::ofstream(kHome / "fake-launcher.py") << "import json, socket, sys\ns = socket.socket(socket.AF_UNIX)\ns.bind(sys.argv[1])\ns.listen()\n"
+                                               "c, _ = s.accept()\nline = c.makefile().readline()\nopen(sys.argv[2], 'w').write(line)\n"
+                                               "c.sendall((json.dumps({'id': json.loads(line)['id'], 'ok': True, 'result': {}}) + '\\n').encode())\n";
+  const int fake = ProcessRunner::run_detached({"python3", (kHome / "fake-launcher.py").string(), sock.string(), asked.string()});
+  for (int i = 0; i < 50 && !fs::exists(sock); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  fs::remove(seen);
+  const std::vector<std::pair<std::string, std::string>> both = {{"PAPERBOAT_LAUNCHER_SOCKET", sock.string()}, {"PAPERBOAT_LAUNCHER", (checkout / "bin" / "launcher").string()}};
+  REQUIRE(cli({"app", "open", "demo", p1.string()}, data, both).ok());
+  REQUIRE(fs::exists(asked));
+  const json m = json::parse(std::ifstream(asked));
+  CHECK(m["op"] == "open");
+  CHECK(m["args"] == json{{"url", s1["url"]}, {"title", "demo"}});
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  CHECK_FALSE(fs::exists(seen));
+  ProcessRunner::kill_pgid(fake);
+  REQUIRE(cli({"app", "open", "demo", p1.string()}, data, both).ok());  // nothing listens there now
+  for (int i = 0; i < 50 && !(fs::exists(seen) && fs::file_size(seen) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  std::getline(std::ifstream(seen), args);
+  CHECK(args == "--open " + s1["url"].get<std::string>() + " --title demo");
 #endif
   const auto s2 = json::parse(run({"app", "open", "demo", p2.string(), "--no-open", "--json"}).stdout_text);
   const int p2port = s2["port"].get<int>();  // the home port is taken: the overflow range

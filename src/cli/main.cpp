@@ -545,9 +545,16 @@ std::vector<std::string> launcher() {
   return {};
 }
 
-// An app's page: a Paperboat window when the Launcher is here (a running one opens it, else it starts), else the
-// browser, said on stderr.
+// An app's page: a Paperboat window when the Launcher is here, else the browser, said on stderr. A Launcher that
+// started this (an app's server, a Launcher's command) told its socket: the window is asked for there, with no second
+// Chromium to start (one with no usable sandbox dies before it hands --open over). Else the Launcher runs with
+// --open: a running one opens it, or it starts.
 void open_url(const std::string& url, const std::string& title = "") {
+  const char* forced = std::getenv("PAPERBOAT_LAUNCHER");
+  if (const char* sock = std::getenv("PAPERBOAT_LAUNCHER_SOCKET"); sock && *sock && !(forced && std::string(forced) == "browser")) try {
+      ControlClient(sock, false).call("open", {{"url", url}, {"title", title}});
+      return;
+    } catch (const std::exception&) {}  // that Launcher is gone: as from a terminal
   if (auto cmd = launcher(); !cmd.empty()) {
     cmd.insert(cmd.end(), {"--open", url});
     if (!title.empty()) cmd.insert(cmd.end(), {"--title", title});
