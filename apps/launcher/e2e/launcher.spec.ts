@@ -185,8 +185,8 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   const deep = join(home, 'a-folder-deep-enough-that-its-path-is-wider-than-the-whole-running-table-at-this-window-size');
   mkdirSync(deep);
   const held = connect(join(home, 'run', 'control.sock'));
-  // the third with its sandbox weakened, as approved: its Isolation tag shows at every width
-  for (const [id, owner, policy] of [[1, 'julix-e2e-held', {}], [2, 'a-rather-long-owner-name-that-is-not-an-app-at-all-really', {}], [3, 'julix-e2e-open', {network: true, writable_project: true}]] as const)
+  // the third with its sandbox weakened every way, as approved: its long Isolation tag shows, and wraps, at every width
+  for (const [id, owner, policy] of [[1, 'julix-e2e-held', {}], [2, 'a-rather-long-owner-name-that-is-not-an-app-at-all-really', {}], [3, 'julix-e2e-open', {network: true, devices: ['/dev/null', '/dev/zero'], gpu: true, ipc_host: true, writable_project: true}]] as const)
     held.write(JSON.stringify({id, op: 'acquire', args: {runtime: 'python@3.12', mode: 'session', owner, project: deep, policy}}) + '\n');
   await page.locator('.kr', {hasText: 'python'}).click();
   await page.getByRole('tab', {name: /Running/}).click();
@@ -218,8 +218,8 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
         expect(inside(c, tabs), `${at}: the card within the page`).toBe(true);
         expect(inside(title, c), `${at}: the title`).toBe(true);
         for (const row of await card.locator('tbody tr').all()) {
-          const [cell, name, up, logs] = await Promise.all([row.locator('td').first(), row.locator('.owner b'), row.locator('.owner time'), row.getByRole('button', {name: 'Logs'})].map(l => l.boundingBox()));
-          expect([inside(name, cell), inside(up, cell), inside(logs, c)], `${at}: owner, uptime, Logs`).toEqual([true, true, true]);
+          const [cell, name, up, keys] = await Promise.all([row.locator('td').first(), row.locator('.owner b'), row.locator('.owner time'), row.locator('.acts')].map(l => l.boundingBox()));
+          expect([inside(name, cell), inside(up, cell), inside(keys, c)], `${at}: owner, uptime, keys`).toEqual([true, true, true]);
         }
         const weakened = card.locator('tbody tr', {hasText: 'julix-e2e-open'}).locator('.tag', {hasText: 'network'});
         await expect(weakened, `${at}: the weakened sandbox`).toBeVisible();

@@ -71,9 +71,9 @@ table.held td:has(> .owner) { width: 100%; max-width: 0; min-width: 120px; }
 table.held .owner > span { min-width: 0; }
 table.held .owner b { display: block; overflow: hidden; text-overflow: ellipsis; }
 table.held .owner small { display: flex; } table.held .owner small > span { overflow: hidden; text-overflow: ellipsis; } table.held .owner small > time { flex: none; }
+table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: normal; height: auto; }  /* a weakened sandbox's tag wraps, never hides */
 @container (width < 760px) {
   table.held :is(th, td):is(:nth-child(2), :nth-child(6)) { display: none; }  /* Mode and Processes; never Isolation, the only place a weakened sandbox shows */
-  table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: normal; height: auto; }  /* a weakened sandbox's tag wraps, never hides */
   table.held :is(th, td) { padding-inline: var(--space-2); } table.held :is(th, td):first-child { padding-left: var(--space-4); }
 }
 .screen { background: var(--surface-screen); color: var(--text-on-screen); font: var(--size-2xs)/1.6 var(--font-mono); border-radius: var(--radius-md); padding: 10px var(--space-3); margin: 0; white-space: pre-wrap; overflow: auto; max-height: 320px; }
