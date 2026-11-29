@@ -11,6 +11,7 @@
 
 #ifndef _WIN32
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 #endif
@@ -109,6 +110,16 @@ bool ControlClient::read_line(std::string& line) {
     if (r <= 0) return false;
     buf_.append(chunk, static_cast<std::size_t>(r));
   }
+#endif
+}
+
+void ControlClient::timeout(int ms) {
+#ifdef _WIN32
+  (void)ms;
+#else
+  const timeval tv{ms / 1000, (ms % 1000) * 1000};
+  ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  ::setsockopt(fd_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
 #endif
 }
 

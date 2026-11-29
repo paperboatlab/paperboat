@@ -545,23 +545,47 @@ std::vector<std::string> launcher() {
   return {};
 }
 
-// An app's page: a Paperboat window when the Launcher is here, else the browser, said on stderr. A Launcher that
-// started this (an app's server, a Launcher's command) told its socket: the window is asked for there, with no second
-// Chromium to start (one with no usable sandbox dies before it hands --open over). Else the Launcher runs with
-// --open: a running one opens it, or it starts.
+// Where a running Launcher listens (apps/launcher/electron/main.ts): its userData, which is <home>/launcher when
+// PAPERBOAT_HOME is set (a second home is a second Launcher), else the platform's.
+fs::path launcher_socket() {
+  if (const char* s = std::getenv("PAPERBOAT_LAUNCHER_SOCKET"); s && *s) return s;
+  if (const char* h = std::getenv("PAPERBOAT_HOME"); h && *h) return fs::path(h) / "launcher" / "launcher.sock";
+  const char* home = std::getenv("HOME");
+  if (!home || !*home) return {};
+#ifdef __APPLE__
+  return fs::path(home) / "Library" / "Application Support" / "Paperboat Launcher" / "launcher.sock";
+#else
+  const char* xdg = std::getenv("XDG_CONFIG_HOME");
+  return (xdg && *xdg ? fs::path(xdg) : fs::path(home) / ".config") / "Paperboat Launcher" / "launcher.sock";
+#endif
+}
+
+// An app's page: a Paperboat window when the Launcher is here, else the browser, said on stderr. A running Launcher is
+// asked on its socket, with no second Chromium to start (one with no usable sandbox dies before it hands --open
+// over). Else the Launcher runs with --open and starts; one that dies at once (that sandbox): the browser.
 void open_url(const std::string& url, const std::string& title = "") {
   const char* forced = std::getenv("PAPERBOAT_LAUNCHER");
-  if (const char* sock = std::getenv("PAPERBOAT_LAUNCHER_SOCKET"); sock && *sock && !(forced && std::string(forced) == "browser")) try {
-      ControlClient(sock, false).call("open", {{"url", url}, {"title", title}});
+  const bool browser = forced && std::string(forced) == "browser";
+  if (const fs::path sock = launcher_socket(); !browser && !sock.empty() && fs::exists(sock)) try {
+      ControlClient c(sock, false);
+      c.timeout(5000);  // a Launcher behind a modal dialog: as one gone
+      c.call("open", {{"url", url}, {"title", title}});
       return;
-    } catch (const std::exception&) {}  // that Launcher is gone: as from a terminal
+    } catch (const std::exception&) {}  // that Launcher is gone: start one
+  std::string why = "no Launcher here";
   if (auto cmd = launcher(); !cmd.empty()) {
     cmd.insert(cmd.end(), {"--open", url});
     if (!title.empty()) cmd.insert(cmd.end(), {"--title", title});
-    ProcessRunner::run_detached(cmd);
-    return;
+    const int pid = ProcessRunner::run_detached(cmd);
+    // a second start hands over and exits 0; a first start keeps running. Watched for 2 s
+    int st = 0;
+    bool exited = false;
+    for (int i = 0; i < 20 && pid > 0 && !(exited = ::waitpid(pid, &st, WNOHANG) == pid); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (pid > 0 && (!exited || (WIFEXITED(st) && WEXITSTATUS(st) == 0))) return;
+    why = "the Launcher (" + cmd[0] + ") could not start";
   }
-  std::cerr << "paperboat: no Launcher here, so " << url << " opens in the browser (install paperboat-launcher for a Paperboat window)\n";
+  std::cerr << "paperboat: " << why << ", so " << url << " opens in the browser"
+            << (why == "no Launcher here" ? " (install paperboat-launcher for a Paperboat window)" : "") << "\n";
 #ifdef __APPLE__
   ProcessRunner::run_detached({"open", url});
 #else

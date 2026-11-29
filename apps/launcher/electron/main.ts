@@ -109,32 +109,55 @@ function goto(argv: string[]) {
   const ri = argv.indexOf('--runtime'), runtime = ri < 0 ? '' : argv[ri + 1] ?? '';
   return {page, ...(/^[\w.@-]+$/.test(runtime) ? {runtime} : {})};
 }
-// The CLI's way in when this Launcher started it (an app's server runs `paperboat example open`): `{"id", "op": "open",
-// "args": {"url", "title"}}` lines on <userData>/launcher.sock, told to every child as PAPERBOAT_LAUNCHER_SOCKET. No
+// The CLI's way in (an app's server runs `paperboat example open`, a terminal `app open`): `{"id", "op": "open",
+// "args": {"url", "title"}}` lines on <userData>/launcher.sock, told to every child as PAPERBOAT_LAUNCHER_SOCKET (a
+// terminal's CLI knows the path: src/cli/main.cpp launcher_socket). No
 // second start: one whose Chromium has no usable sandbox (no setuid helper, no user namespaces) dies before it hands
 // --open over. The socket is the user's only (0600, in userData).
 function listenForOpen() {
   const sock = join(app.getPath('userData'), 'launcher.sock');
-  rmSync(sock, {force: true});
-  process.env.PAPERBOAT_LAUNCHER_SOCKET = sock;
-  createServer(c => {
-    let buf = '';
-    c.setEncoding('utf8').on('error', () => {}).on('data', (d: string) => {
-      buf += d;
-      for (let nl = buf.indexOf('\n'); nl >= 0; buf = buf.slice(nl + 1), nl = buf.indexOf('\n')) {
-        let m: {id?: number; op?: string; args?: {url?: unknown; title?: unknown}};
-        try {
-          m = JSON.parse(buf.slice(0, nl));
-        } catch {
-          return void c.destroy();
+  // one request line: its reply, never a throw (an error in the main process is a modal dialog that blocks it)
+  const answer = (line: string) => {
+    let m: unknown;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      return {ok: false, error: 'not JSON'};
+    }
+    const r = (m && typeof m === 'object' ? m : {}) as {id?: unknown; op?: unknown; args?: {url?: unknown; title?: unknown} | null};
+    const id = typeof r.id === 'number' ? r.id : null, args = r.args && typeof r.args === 'object' ? r.args : {};
+    const o = r.op === 'open' ? opened(['--open', String(args.url ?? ''), '--title', String(args.title || 'Paperboat')]) : null;
+    if (!o) return {id, ok: false, error: 'not an app\'s local page'};
+    window(o.url, {title: o.title, app: true});
+    return {id, ok: true, result: {}};
+  };
+  try {
+    rmSync(sock, {force: true});
+    process.env.PAPERBOAT_LAUNCHER_SOCKET = sock;
+    createServer(c => {
+      let buf = '';
+      c.setEncoding('utf8').on('error', () => {}).on('data', (d: string) => {
+        buf += d;
+        for (let nl = buf.indexOf('\n'); nl >= 0; buf = buf.slice(nl + 1), nl = buf.indexOf('\n')) {
+          let reply;
+          try {
+            reply = answer(buf.slice(0, nl));
+          } catch (e) {
+            reply = {ok: false, error: (e as Error).message};
+          }
+          c.write(JSON.stringify(reply) + '\n');
         }
-        const o = m.op === 'open' ? opened(['--open', String(m.args?.url ?? ''), '--title', String(m.args?.title || 'Paperboat')]) : null;
-        if (o) window(o.url, {title: o.title, app: true});
-        c.write(JSON.stringify(o ? {id: m.id, ok: true, result: {}} : {id: m.id, ok: false, error: 'not an app\'s local page'}) + '\n');
-      }
-    });
-  }).on('error', () => delete process.env.PAPERBOAT_LAUNCHER_SOCKET)
-    .listen(sock, () => chmodSync(sock, 0o600));
+        if (buf.length > 65536) c.destroy();  // a line that never ends
+      });
+    }).on('error', () => delete process.env.PAPERBOAT_LAUNCHER_SOCKET)
+      .listen(sock, () => {
+        try {
+          chmodSync(sock, 0o600);
+        } catch {}
+      });
+  } catch {
+    delete process.env.PAPERBOAT_LAUNCHER_SOCKET;  // no socket: the CLI starts the Launcher again, as before
+  }
 }
 
 // the Launcher's window, on that page: the query when it is made, launcher:goto when it is there

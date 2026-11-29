@@ -8,6 +8,7 @@ import {chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} fr
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createConnection} from 'node:net';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -51,23 +52,22 @@ test('a second start takes the running Launcher to its page and runtime', async 
   expect(app.windows()).toHaveLength(1);  // the same window, focused
 });
 
-test('paperboat example open from a terminal: a window of the running Launcher, not the browser', async () => {
-  // an app of the test's own (its server serves the folder), an example of it, and the Launcher as the CLI runs it
+test('paperboat example open from a terminal: a window of the running Launcher, through its socket at its known path', async () => {
+  // an app of the test's own (its server serves the folder), an example of it; a terminal's CLI has no
+  // PAPERBOAT_LAUNCHER_SOCKET, and its Launcher can't start again (as on a runner): the socket is the only way in
   const data = join(home, 'data'), checkout = join(home, 'demo-src'), ex = join(home, 'examples/demo/tank');
   for (const d of [data, join(checkout, 'bin'), ex, join(home, 'stub')]) mkdirSync(d, {recursive: true});
   writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nlaunch = "bin/serve"\nport = 47420\n');
   writeFileSync(join(checkout, 'bin/serve'), '#!/bin/sh\nexec python3 -m http.server "$3" --bind 127.0.0.1 --directory "$1"\n');
   writeFileSync(join(ex, 'example.toml'), 'kind = "demo"\napp = "demo"\nname = "Tank"\ndescription = "d"\n');
   writeFileSync(join(ex, 'index.html'), '<title>tank example</title>');
-  const electronBin = createRequire(import.meta.url)('electron') as string;
-  writeFileSync(join(home, 'stub/launcher'), `#!/bin/sh\nexec '${electronBin}' ${args().map(a => `'${a}'`).join(' ')} "$@"\n`);
   // the browser, were it used: xdg-open writes down that it was, and the Launcher's own openExternal too
   writeFileSync(join(home, 'stub/xdg-open'), `#!/bin/sh\necho "$*" > '${join(home, 'browsed')}'\n`);
-  for (const f of [join(checkout, 'bin/serve'), join(home, 'stub/launcher'), join(home, 'stub/xdg-open')]) chmodSync(f, 0o755);
+  for (const f of [join(checkout, 'bin/serve'), join(home, 'stub/xdg-open')]) chmodSync(f, 0o755);
   await app.evaluate(({shell}) => {
     shell.openExternal = (async (u: string) => void ((globalThis as {browsed?: string}).browsed = u)) as typeof shell.openExternal;
   });
-  const cli = {...env, PAPERBOAT_DATA_DIR: data, PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'), PAPERBOAT_LAUNCHER: join(home, 'stub/launcher'),
+  const cli = {...env, PAPERBOAT_DATA_DIR: data, PAPERBOAT_EXAMPLES_DIR: join(home, 'examples'), PAPERBOAT_LAUNCHER: '/bin/false',
     PATH: `${join(home, 'stub')}:${process.env.PATH}`};
   execFileSync(bin, ['app', 'install', 'demo', '--from', checkout], {env: cli});
   const opened = app.waitForEvent('window');
@@ -99,4 +99,25 @@ test("an app's server, started by this Launcher, opens an example through its so
   expect(await app.evaluate(() => (globalThis as {browsed?: string}).browsed)).toBeUndefined();
   expect(existsSync(join(home, 'browsed'))).toBe(false);
   await w.close();
+});
+
+test('a malformed request on the socket gets an error, never a throw in the main process (its modal dialog blocks it)', async () => {
+  const sock = (await app.evaluate(() => process.env.PAPERBOAT_LAUNCHER_SOCKET))!;
+  const lines = ['null', '[]', '"open"', '{"op":"open","args":null}', '{"op":"open"}', '{"op":"open","args":{"url":"file:///etc/passwd"}}', 'not json'];
+  const replies = await new Promise<string[]>((done, fail) => {
+    let got = '';
+    const c = createConnection(sock, () => c.write(lines.join('\n') + '\n'));
+    c.setEncoding('utf8').on('data', (d: string) => {
+      got += d;
+      if (got.split('\n').length > lines.length) (c.end(), done(got.trim().split('\n')));
+    }).on('error', fail);
+  });
+  expect(replies.map(r => JSON.parse(r).ok)).toEqual(lines.map(() => false));
+  // a line that never ends: the connection is closed, past 64 KiB
+  await new Promise<void>(done => {
+    const c = createConnection(sock, () => c.write('x'.repeat(70_000)));
+    c.on('close', () => done()).on('error', () => {});
+  });
+  expect(await app.evaluate(() => 1 + 1)).toBe(2);  // the main process answers: no dialog holds it
+  expect(app.windows()).toHaveLength(1);
 });

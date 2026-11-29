@@ -68,9 +68,10 @@ flowchart LR
   (constants in `start_session`); it records a **session** in
   `<runtime dir>/sessions/<app>-<port>.json` with its log beside it; a session whose process is gone is
   dropped when listed. App servers are native processes; only runtimes go through paperboatd.
-  Opened (no `--no-open`), the app's page goes to a **Paperboat window**: under a Launcher (an app's server it
-  started) `open_url` asks it on `$PAPERBOAT_LAUNCHER_SOCKET` (`<userData>/launcher.sock`, JSON lines `{"op": "open",
-  "args": {"url", "title"}}`, as paperboatd's), so no second Chromium has to start; else it runs the Launcher
+  Opened (no `--no-open`), the app's page goes to a **Paperboat window**: a running Launcher is asked on its socket
+  (`<userData>/launcher.sock`: `$PAPERBOAT_LAUNCHER_SOCKET` in what it started, else that known path, `<home>/launcher`
+  with `PAPERBOAT_HOME`; JSON lines `{"op": "open", "args": {"url", "title"}}` as paperboatd's, 5 s), so no second
+  Chromium has to start; a second start that dies at once (no usable sandbox) is the browser, said so; else it runs the Launcher
   with `--open <url> --title <label>` (`$PAPERBOAT_LAUNCHER`, `paperboat-launcher` on PATH, the rpm's
   `/opt/paperboat-launcher/paperboat-launcher`, or a dev checkout's `apps/launcher` with its Electron beside
   `build/`), and to the browser without one, said on stderr (`PAPERBOAT_LAUNCHER=browser` forces it).

@@ -36,6 +36,8 @@ class ControlClient {
 
   // One request; events that arrive before its response go to on_event. Throws ControlError.
   nlohmann::json call(const std::string& op, const nlohmann::json& args = nlohmann::json::object());
+  // A reply not in `ms`: call throws, as when the other end went away.
+  void timeout(int ms);
   // Block reading events until on_event returns false or the daemon goes.
   void listen();
 
