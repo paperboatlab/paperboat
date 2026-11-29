@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -48,11 +49,15 @@ struct Fake final : Backend {
     return true;
   }
   std::vector<Instance> list() override {
-    std::lock_guard lock(mu);
     std::vector<Instance> out;
-    for (const auto& [k, v] : running) out.push_back(v);
+    {
+      std::lock_guard lock(mu);
+      for (const auto& [k, v] : running) out.push_back(v);
+    }
+    if (auto f = std::exchange(while_listing, nullptr)) f();  // after the snapshot, as `podman ps` takes it
     return out;
   }
+  std::function<void()> while_listing;
   Stats stats(const std::string&) override { return {1.5, 1024, 2}; }
   std::string logs(const std::string& n, int) override { return "log of " + n + "\n"; }
   bool signal(const std::string& n, int sig) override {
@@ -193,6 +198,20 @@ TEST_CASE("a warm station runtime that exits is removed at once, never reused", 
     CHECK(rig.podman->stopped.size() == 1);
     CHECK(rig.podman->starts == 2);
   }
+}
+
+TEST_CASE("a runtime that starts while a tick lists the backends is not taken for ended", "[manager]") {
+  Rig rig;
+  rig.manager->acquire(rig.req("julia", "session"), 1);  // a running lease: the tick lists podman
+  std::string late;
+  rig.podman->while_listing = [&] { late = rig.manager->acquire(rig.req("julia", "session"), 2)["id"]; };
+  rig.manager->tick();
+  REQUIRE(!late.empty());
+  CHECK(!rig.saw("runtime.exited"));
+  CHECK(rig.podman->stopped.empty());
+  for (const auto& l : rig.manager->ps()) CHECK(l["state"] == "running");
+  rig.manager->tick();  // listed now, and running
+  CHECK(rig.podman->stopped.empty());
 }
 
 TEST_CASE("session and exec runtimes stop when released, and are never shared", "[manager]") {

@@ -371,6 +371,9 @@ void Manager::drop_client(int client) {
 void Manager::tick() {
   std::vector<std::unique_ptr<Lease>> expired;
   std::set<std::string> used;
+  // The leases running before the backends are listed: one that starts while they are (its container
+  // still being created) is missing from the list or not running yet, and is not checked until next tick.
+  std::set<std::string> listed;
   {
     std::lock_guard lock(mutex_);
     for (auto it = leases_.begin(); it != leases_.end();) {
@@ -380,7 +383,7 @@ void Manager::tick() {
         it = leases_.erase(it);
         continue;
       }
-      if (l.state == "running" || l.state == "idle") used.insert(l.backend);
+      if (l.state == "running" || l.state == "idle") used.insert(l.backend), listed.insert(l.id);
       ++it;
     }
   }
@@ -409,7 +412,7 @@ void Manager::tick() {
         it = leases_.erase(it);
         continue;
       }
-      if (l->state == "running" && !alive)
+      if (l->state == "running" && !alive && listed.contains(l->id))
         ended.push_back({l->id, l->backend, l->instance, found == seen.end() ? -1 : found->second.exit_code});
       ++it;
     }
