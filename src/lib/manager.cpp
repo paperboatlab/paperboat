@@ -169,7 +169,9 @@ json Manager::acquire(const AcquireRequest& req, int client) {
     for (auto it = leases_.begin(); it != leases_.end(); ++it) {
       auto& l = it->second;
       if (l->key != key.str() || (l->state != "running" && l->state != "idle" && l->state != "starting")) continue;
-      if (l->state == "idle" && !instance_running(*l)) {  // ended since its release (a shutdown): never handed out
+      const auto up = l->state == "idle" ? instance_running(*l) : std::optional<bool>(true);
+      if (!up) continue;  // podman can't say: start another, and leave this one to tick()
+      if (!*up) {  // ended since its release (a shutdown): never handed out
         std::unique_ptr<Lease> dead = std::move(l);
         leases_.erase(it);
         stop_lease(*dead, "exited");
@@ -319,12 +321,25 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   return to_json(done);
 }
 
-bool Manager::instance_running(const Lease& l) {
+std::optional<bool> Manager::instance_running(const Lease& l) {
   Backend* b = backend_named(l.backend);
   if (!b) return false;
-  for (const auto& i : b->list().value_or(std::vector<Instance>{}))
+  const auto instances = listing(*b);
+  if (!instances) return std::nullopt;
+  for (const auto& i : *instances)
     if (i.name == l.instance.name) return i.state == "running";
   return false;
+}
+
+std::optional<std::vector<Instance>> Manager::listing(Backend& b) {
+  auto out = b.list();
+  bool changed;
+  {
+    std::lock_guard lock(unlisted_mutex_);
+    changed = out ? unlisted_.erase(b.name()) > 0 : unlisted_.insert(b.name()).second;
+  }
+  if (changed) emit({{"event", out ? "backend.listed" : "backend.unlisted"}, {"backend", b.name()}});
+  return out;
 }
 
 void Manager::stop_lease(Lease& l, const std::string& why) {
@@ -393,13 +408,12 @@ void Manager::tick() {
   std::map<std::string, Instance> seen;
   for (auto name = used.begin(); name != used.end();) {
     Backend* b = backend_named(*name);
-    auto listing = b ? b->list() : std::nullopt;
-    if (b && !listing) {  // `podman ps` failed or timed out: its leases are unknown, not ended; next tick asks again
-      emit({{"event", "backend.unlisted"}, {"backend", *name}});
+    auto instances = b ? listing(*b) : std::nullopt;
+    if (b && !instances) {  // `podman ps` failed or timed out: its leases are unknown, not ended; next tick asks again
       name = used.erase(name);
       continue;
     }
-    for (auto& i : listing.value_or(std::vector<Instance>{})) seen[i.name] = std::move(i);
+    for (auto& i : instances.value_or(std::vector<Instance>{})) seen[i.name] = std::move(i);
     ++name;
   }
   struct Ended {
@@ -456,7 +470,7 @@ std::vector<std::string> Manager::reap(const std::function<bool(const std::strin
   std::vector<std::string> removed;
   for (auto& b : backends_) {
     if (!availability_[b->name()].ok) continue;
-    for (const auto& i : b->list().value_or(std::vector<Instance>{})) {
+    for (const auto& i : listing(*b).value_or(std::vector<Instance>{})) {  // unlisted: nothing reaped, and said
       const auto it = i.labels.find("paperboat.daemon");
       if (it == i.labels.end() || it->second == options_.daemon_id || daemon_alive(it->second)) continue;
       b->stop(i.name);
@@ -492,7 +506,9 @@ json Manager::backends() {
   json out = json::array();
   for (auto& b : backends_) {
     const auto& a = availability_[b->name()];
-    out.push_back({{"name", b->name()}, {"available", a.ok}, {"detail", a.detail}, {"rootless", a.rootless}, {"selinux", a.selinux}});
+    std::lock_guard lock(unlisted_mutex_);
+    out.push_back({{"name", b->name()}, {"available", a.ok}, {"detail", a.detail}, {"rootless", a.rootless}, {"selinux", a.selinux},
+                   {"listed", !unlisted_.contains(b->name())}});
   }
   return out;
 }
@@ -517,7 +533,12 @@ json Manager::runtimes() {
 json Manager::ps() {
   std::lock_guard lock(mutex_);
   json out = json::array();
-  for (const auto& [id, l] : leases_) out.push_back(to_json(*l));
+  std::lock_guard unlisted(unlisted_mutex_);
+  for (const auto& [id, l] : leases_) {
+    json j = to_json(*l);
+    j["unlisted"] = unlisted_.contains(l->backend);  // its state may be stale: the backend can't list its instances
+    out.push_back(std::move(j));
+  }
   return out;
 }
 

@@ -114,7 +114,9 @@ class Manager {
   Backend* pick_backend(const Manifest& m, const std::string& want, std::string& why, bool readonly = false);
   Backend* backend_named(const std::string& name);
   void stop_lease(Lease& l, const std::string& why);
-  bool instance_running(const Lease& l);  // its backend lists it as running
+  std::optional<bool> instance_running(const Lease& l);  // its backend lists it as running; nullopt: it can't say
+  // b.list(), saying once when the backend stops or starts answering (backend.unlisted, backend.listed)
+  std::optional<std::vector<Instance>> listing(Backend& b);
   void emit(Event e);
 
   Catalog catalog_;
@@ -127,6 +129,8 @@ class Manager {
   std::map<std::string, std::unique_ptr<Lease>> leases_;
   std::set<std::string> libs_copied_;
   std::set<std::string> verified_;  // digests checked by this daemon
+  mutable std::mutex unlisted_mutex_;  // after mutex_ when both are held
+  std::set<std::string> unlisted_;     // backends whose last listing failed
   unsigned long long next_ = 0;
 };
 

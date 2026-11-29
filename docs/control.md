@@ -17,7 +17,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | op | args | result |
 | --- | --- | --- |
 | `hello` | – | `protocol`, `version`, `daemon` (`<boot id>:<pid>`), `pid`, `backends` |
-| `backends` | – | `[{name, available, detail, rootless, selinux}]` |
+| `backends` | – | `[{name, available, detail, rootless, selinux, listed}]` (`listed`: false while its `ps` fails) |
 | `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready}], errors, backends}` |
 | `pull` | `runtime`, `backend?` | `{runtime, backend, image}`; `pull.progress` events meanwhile |
 | `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?`, `allow_unverified?` | a lease |
@@ -68,7 +68,9 @@ runtime gets `PAPERBOAT_READONLY=1`.
 `runtime.pull_failed`, `runtime.started`, `runtime.stopped` (`reason`: released, idle, exited: a
 warm instance that ended, daemon stopping), `runtime.exited` (`exit_code`, `state`, `error`), `runtime.failed` (a start that failed),
 `runtime.reaped`, `runtime.verified`, `runtime.unverified` (`reason`), `policy.weakened` (`what`), `backend.unlisted`
-(`backend`: its `ps` failed or timed out, so its leases are left as they were until the next check).
+(`backend`: its `ps` failed, timed out or answered something unreadable, so its leases are left as they were, a warm one
+is not reused, and nothing is reaped; once, when that starts) and `backend.listed` (`backend`: it lists again). Meanwhile
+`ps` marks its leases `unlisted: true` and `backends` (and `status`) its `listed: false`.
 
 ## Runtime manifests
 

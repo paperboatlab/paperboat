@@ -234,14 +234,37 @@ TEST_CASE("a backend that cannot list its instances leaves its leases as they we
   rig.manager->release(warm, 2);
   rig.podman->unlisted = true;
   rig.manager->tick();
-  CHECK(rig.saw("backend.unlisted"));
+  rig.manager->tick();
   CHECK(!rig.saw("runtime.exited"));
   CHECK(rig.podman->stopped.empty());
-  CHECK(rig.manager->ps().size() == 2);
+  const json ps = rig.manager->ps();
+  CHECK(ps.size() == 2);
+  for (const auto& l : ps) CHECK(l["unlisted"] == true);
+  const auto count = [&](const std::string& event) {
+    std::lock_guard lock(rig.events_mutex);
+    return std::ranges::count_if(rig.events, [&](const json& e) { return e["event"] == event; });
+  };
+  CHECK(count("backend.unlisted") == 1);  // said once, not every tick
+  CHECK(rig.manager->backends()[0]["listed"] == false);
   rig.podman->unlisted = false;
+  rig.manager->tick();
+  CHECK(count("backend.listed") == 1);
+  CHECK(rig.manager->backends()[0]["listed"] == true);
+  CHECK(rig.manager->ps()[0]["unlisted"] == false);
   rig.podman->running.begin()->second.state = "exited";  // listed again: a real end is still seen
   rig.manager->tick();
   CHECK(rig.saw("runtime.exited"));
+}
+
+TEST_CASE("a warm station runtime is not stopped when podman ps fails during acquire", "[manager]") {
+  Rig rig;
+  const std::string warm = rig.manager->acquire(rig.req("julia", "station"), 1)["id"];
+  rig.manager->release(warm, 1);
+  rig.podman->unlisted = true;
+  const json fresh = rig.manager->acquire(rig.req("julia", "station"), 2);
+  CHECK(fresh["id"] != warm);  // a new one: the warm one's state is unknown
+  CHECK(rig.podman->stopped.empty());
+  CHECK(rig.podman->starts == 2);
 }
 
 TEST_CASE("session and exec runtimes stop when released, and are never shared", "[manager]") {
