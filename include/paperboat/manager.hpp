@@ -68,7 +68,8 @@ struct ManagerOptions {
   std::vector<std::string> backend_order{"podman", "docker", "native"};  // container first
   std::string daemon_id;                // "<boot id>:<pid>"; the label every instance carries
   fs::path state;                       // lease folders, deps volumes
-  // Lease ipc folders (<ipc>/<lease>): a short path, as a socket's holds 108 bytes and state can be long. "": in the lease folder
+  // Lease ipc folders (<ipc>/<lease>): a short path, as a socket's holds 108 bytes and state can be long; this manager's
+  // alone (reap removes what it doesn't hold). "": in the lease folder
   fs::path ipc;
   // Check a signed manifest's image; "" = verified, else why not. Default: cosign verify.
   std::function<std::string(const Manifest&)> verify;

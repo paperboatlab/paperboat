@@ -267,14 +267,19 @@ function ours(f::Base.StackTraces.StackFrame)
     false
 end
 
-# The user's frames only: up to the cell's top level (an eval), else up to where the runtime called in (a station).
+# Glue between the user's frames and where the process started: this package, Base and Core (invokelatest,
+# include_string, eval), serve.jl's top level, C; an inlined frame with no module (Core's eval) goes with its ip's others.
+glue(f::Base.StackTraces.StackFrame) = f.from_c || ours(f) || f.func === Symbol("top-level scope") && basename(string(f.file)) == "serve.jl" ||
+    (m = parentmodule(f); m === nothing ? f.inlined : Base.moduleroot(m) in (Base, Core))
+
+# The trace without the runtime's outer frames (Python drops the same): every frame from the error out to the
+# outermost user frame, the cell's top level or a station's method, stays, runtime calls between them too.
 function user_backtrace(bt)
-    cut = 0
-    for (i, ip) in enumerate(bt), f in Base.StackTraces.lookup(ip)
-        ours(f) && return bt[1:(cut > 0 ? cut : i - 1)]
-        f.func === Symbol("top-level scope") && (cut = i)
+    k = length(bt)
+    while k > 0 && all(glue, Base.StackTraces.lookup(bt[k]))
+        k -= 1
     end
-    bt
+    bt[1:k]
 end
 
 function errdict(e, bt = catch_backtrace())
@@ -554,8 +559,7 @@ function main_loop(s::Session)
         conn, id, f = job
         s.running[] = true
         reply = try
-            # no SOURCE_PATH: the root task's is serve.jl's, so a cell's relative include would resolve in lib/
-            Dict("id" => id, "ok" => true, "result" => task_local_storage(() -> Base.invokelatest(f), :SOURCE_PATH, nothing))
+            Dict("id" => id, "ok" => true, "result" => Base.invokelatest(f))
         catch e
             if e isa InterruptException
                 Dict("id" => id, "ok" => false, "error" => Dict("type" => "InterruptException", "message" => "interrupted", "traceback" => ""))
@@ -785,6 +789,8 @@ function serve(path::String, mode::String; mod::Union{Module,Nothing} = nothing)
     end
     if session !== nothing
         ROOT[] = current_task()
+        # serve.jl's, else a cell's relative include resolves in lib/; a client may set its own for later evals (Julix)
+        delete!(task_local_storage(), :SOURCE_PATH)
         main_loop(session)  # the root task: where the cell's interrupt is sent
     else
         wait(stop)

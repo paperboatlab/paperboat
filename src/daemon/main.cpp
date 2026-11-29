@@ -322,7 +322,7 @@ int main(int argc, char** argv) {
   ManagerOptions options;
   options.daemon_id = daemon_id;
   options.state = state;
-  options.ipc = socket.parent_path() / "ipc";  // the socket's folder is short enough for a socket
+  options.ipc = socket.string() + ".ipc";  // short as the socket is, and this daemon's alone, as its lock is
   options.idle_timeout = std::chrono::seconds(idle_timeout);
   if (const char* order = std::getenv("PAPERBOAT_BACKENDS")) {  // "native" or "docker,native"
     options.backend_order.clear();

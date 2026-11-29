@@ -121,6 +121,23 @@ TEST_CASE("session mode", "[runtime]") {
       for (const char* runtime_frame : {"paperboat_runtime", "serve.py", "serve.jl", "PaperboatRuntime", "include_string", "capturing", "main_loop"})
         CHECK_THAT(e.traceback, !ContainsSubstring(runtime_frame));
     }
+    // the user's frames stay when the error comes from inside a runtime call they made
+    const std::vector<std::string> through =
+        jl ? std::vector<std::string>{"function f_user()\n    Main.PaperboatRuntime.register(\"x\", identity; definition = 5)\nend\nf_user()",
+                                      "struct Bad end; Base.show(io::IO, ::MIME\"text/plain\", ::Bad) = error(\"bad show\")\nfunction f_user()\n    display(Bad())\nend\nf_user()"}
+           : std::vector<std::string>{"import paperboat_runtime as pb\ndef f_user():\n    pb.register('x', None, definition=5)\nf_user()"};
+    for (const auto& code : through) {
+      INFO(code);
+      try {
+        rt.request("eval", {{"code", code}});
+        FAIL("no error");
+      } catch (const RuntimeError& e) {
+        INFO(e.traceback);
+        CHECK_THAT(e.traceback, ContainsSubstring("f_user"));
+        CHECK_THAT(e.traceback, ContainsSubstring(jl ? "top-level scope" : "<module>"));
+        CHECK_THAT(e.traceback, !ContainsSubstring("main_loop"));
+      }
+    }
   }
 
   SECTION("display, variables, completion, reset") {
@@ -522,6 +539,11 @@ TEST_CASE("julia: a session has include and eval", "[runtime]") {
   check();
   rt.request("reset");
   check();
+  // a client sets the file a later eval runs as (Julix's enter): its includes resolve beside it, after a cd too
+  fs::create_directories(rig.project / "sub");
+  std::ofstream(rig.project / "sub" / "helper.jl") << "9\n";
+  rt.request("eval", {{"code", "task_local_storage(:SOURCE_PATH, joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"sub\", \"b.jl\")); nothing"}});
+  CHECK(text(rt.request("eval", {{"code", "cd(ENV[\"PAPERBOAT_PROJECT\"]); include(\"helper.jl\")"}})) == "9");
   CHECK(std::ranges::none_of(rt.request("variables"), [](const json& v) { return v["name"] == "include" || v["name"] == "eval"; }));
 }
 
@@ -574,4 +596,20 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   const auto bad = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", "https://x/\"); run(`id`); (\"",
                                             "--project", project.string(), "--socket", d.socket.string()}, {}, {}, 30s);
   CHECK(bad.exit_code == 2);
+}
+
+// pb#111 review: each daemon's lease sockets are its own, even with another daemon's socket in the same folder.
+TEST_CASE("two daemons with sockets in one folder keep their leases' sockets apart", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  INFO("python on " << backend);
+  Daemon a, b;
+  b.socket = a.socket.parent_path() / "b.sock";
+  a.start();
+  auto control = a.client();
+  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}});
+  RuntimeClient(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+  b.start();  // reaps what isn't its own
+  RuntimeClient again(lease["ipc"].get<std::string>(), std::chrono::seconds(5));
+  CHECK(text(again.request("eval", {{"code", "1 + 1"}})) == "2");
 }
