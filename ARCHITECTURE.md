@@ -122,7 +122,8 @@ flowchart LR
   rpm `paperboat-launcher` (electron-builder, `apps/launcher/electron-builder.cjs`; x86_64) Requires `paperboat-cli`:
   `/opt/paperboat-launcher/` (no space: the setuid sandbox) linked as `/usr/bin/paperboat-launcher`, the desktop entry from `linux/`, the kit's
   Paperboat mark as its icon; a tag's version (`v0.2.0-beta.1` → `0.2.0~beta.1`). `paperboat-launcher --version`
-  prints the version and exits (the job's start check). A release also carries `SHA256SUMS`.
+  prints the version and exits (the job's start check). A release also carries `SHA256SUMS`. A tag's release is published only after
+  the user journeys pass on its rpms with the newest apps (paperboat-examples `journeys/`, its reusable `journeys.yml`).
 - Updating Paperboat itself (pb#94): `paperboat update --install [--yes]` (`src/cli/main.cpp` runs, `src/cli/update.cpp`
   decides, with no network or process of its own: `tests/update_test.cpp`). Only the installed CLI updates (`/usr/bin`,
   `/usr/local/bin` on macOS; a build from source updates its checkout). It reads how Paperboat is installed (`rpm -q`,
