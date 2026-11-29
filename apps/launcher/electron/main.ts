@@ -10,11 +10,15 @@ import {spawn} from 'node:child_process';
 import {chmodSync, existsSync, rmSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir} from 'node:os';
-import {isAbsolute, join} from 'node:path';
+import {delimiter, isAbsolute, join} from 'node:path';
 import {CliError, cliTransport} from '@paperboat/client';
 import type {CallResult} from './bridge.ts';
 
-const t = cliTransport(process.env.PAPERBOAT_BIN || 'paperboat');
+// The CLI: $PAPERBOAT_BIN, else on PATH, else where the macOS pkg puts it: an app opened from Finder or the Dock has
+// launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin.
+const onPath = (process.env.PATH ?? '').split(delimiter).some(d => d && existsSync(join(d, 'paperboat')));
+const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/paperboat') ? '/usr/local/bin/paperboat' : 'paperboat');
+const t = cliTransport(bin);
 const streams = new Map<number, () => void>();
 const launcherPage = join(__dirname, 'renderer', 'index.html');
 const appPages = new Set<number>();  // webContents ids of the apps' windows: never the CLI's channels
@@ -44,7 +48,7 @@ const origins = new Map<number, string>();  // app windows: webContents id → t
 const stopping = new Map<string, Promise<unknown>>();  // app → its session stop, until that exits
 function lastClosed(app: string, origin: string) {
   if ([...origins.values()].includes(origin)) return;
-  const p = spawn(process.env.PAPERBOAT_BIN || 'paperboat', ['session', 'stop', `${app}-${new URL(origin).port}`], {detached: true, stdio: 'ignore'});
+  const p = spawn(bin, ['session', 'stop', `${app}-${new URL(origin).port}`], {detached: true, stdio: 'ignore'});
   p.unref();
   // after any stop of the app still running too: two of its sessions may end together
   const done: Promise<unknown> = Promise.all([stopping.get(app), new Promise(r => p.on('exit', r).on('error', r))])

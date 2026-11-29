@@ -62,14 +62,28 @@ jobs:
       - name: package
         run: |  # the version and the release as the CLI's: v0.2.0-beta.1 is 0.2.0-0.beta.1, v0.2.0 0.2.0-1, main 0.2.0-0.dev
           v=$(node -p 'require("./apps/launcher/package.json").version') pre=dev
-          case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v} v=${t%%-*}; case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
-          PAPERBOAT_RELEASE=${pre:+0.$pre} npm run package -w @paperboat/launcher -- --linux rpm -c.extraMetadata.version=$v
+          case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}
+            [ "${t%%-*}" = "$v" ] || { echo "tag $GITHUB_REF_NAME isn't the Launcher's version $v"; exit 1; }
+            case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
+          PAPERBOAT_RELEASE=${pre:+0.$pre} npm run package -w @paperboat/launcher -- --linux rpm
       - uses: actions/download-artifact@v4
         with: { name: rpm-x64, path: cli }
-      - name: install and start
+      - name: install over the newest release's, and start
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          dnf -y install cli/paperboat-cli-*.rpm cli/paperboat-devel-*.rpm apps/launcher/release/paperboat-launcher-*.rpm
-          rpm -q --requires paperboat-launcher | grep -qx paperboat-cli
+          dnf -y install cli/paperboat-cli-*.rpm cli/paperboat-devel-*.rpm
+          # the newest release's Launcher (0.2.0~beta.N-1 before pb#2) upgrades to this one; no Epoch is needed
+          old=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=1" |
+            node -e 'const r = JSON.parse(require("fs").readFileSync(0))[0]; console.log(r.assets.find(a => /^paperboat-launcher-.*\.x86_64\.rpm$/.test(a.name)).browser_download_url)')
+          curl -fsSL -o /tmp/old.rpm "$old" && dnf -y install /tmp/old.rpm && rpm -q paperboat-launcher
+          new=apps/launcher/release/paperboat-launcher-*.rpm
+          dnf -y install $new
+          [ "$(rpm -q --qf '%{EPOCH}:%{VERSION}-%{RELEASE}' paperboat-launcher)" = "$(rpm -qp --qf '(none):%{VERSION}-%{RELEASE}' $new)" ]
+          # and the scheme: a beta upgrades to the next beta and to the final
+          for p in "0.2.0~beta.19-1 0.2.0-0.beta.20" "0.2.0-0.beta.9 0.2.0-0.beta.10" "0.2.0-0.beta.10 0.2.0-1"; do
+            set -- $p; [ "$(rpm --eval "%{lua: print(rpm.vercmp('$1', '$2'))}")" = -1 ] || { echo "rpm: $1 isn't before $2"; exit 1; }
+          done
+          rpm -q --requires paperboat-launcher | grep -qx "paperboat-cli = $(rpm -q --qf '%{VERSION}-%{RELEASE}' paperboat-cli)"
           test -f /usr/share/applications/paperboat-launcher.desktop
           test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
           # main.cjs loads from the asar. The container has neither user namespaces nor CAP_SYS_ADMIN, so no
@@ -136,15 +150,19 @@ jobs:
       - name: package
         run: |  # as rpm-launcher-x64's
           v=$(node -p 'require("./apps/launcher/package.json").version') pre=dev
-          case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v} v=${t%%-*}; case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
-          PAPERBOAT_RELEASE=${pre:+0.$pre} npm run package -w @paperboat/launcher -- --linux deb -c.extraMetadata.version=$v
+          case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}
+            [ "${t%%-*}" = "$v" ] || { echo "tag $GITHUB_REF_NAME isn't the Launcher's version $v"; exit 1; }
+            case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
+          PAPERBOAT_RELEASE=${pre:+0.$pre} npm run package -w @paperboat/launcher -- --linux deb
       - uses: actions/download-artifact@v4
         with: { name: deb-x64, path: cli }
       - name: install and start
         run: |
           ls apps/launcher/release/paperboat-launcher_*_amd64.deb  # the name update --install picks
           sudo apt-get update && sudo apt-get install -y ./cli/paperboat-cli_*.deb ./cli/paperboat-devel_*.deb ./apps/launcher/release/paperboat-launcher_*.deb
-          dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -q 'paperboat-cli'
+          dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -qF "paperboat-cli (= $(dpkg-query -W -f '${Version}' paperboat-cli))"
+          # a beta upgrades to the next beta and to the final
+          dpkg --compare-versions 0.2.0-0.beta.9 lt 0.2.0-0.beta.10 && dpkg --compare-versions 0.2.0-0.beta.10 lt 0.2.0-1
           test -f /usr/share/applications/paperboat-launcher.desktop
           test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
           paperboat-launcher --no-sandbox --version  # --no-sandbox: as rpm-launcher-x64's
@@ -209,6 +227,12 @@ jobs:
           cp -R /Volumes/pl/paperboat-launcher.app /Applications/ && hdiutil detach /Volumes/pl
           codesign --verify --deep /Applications/paperboat-launcher.app
           /Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher --version
+      - name: opened with launchd's PATH (from Finder), it reaches the CLI in /usr/local/bin
+        run: |
+          env -i HOME="$HOME" /Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher >"$RUNNER_TEMP/launcher.log" 2>&1 & pid=$!
+          for _ in $(seq 60); do pgrep -f '^/usr/local/bin/paperboat' >/dev/null && break; sleep 1; done
+          r=0; pgrep -fl '^/usr/local/bin/paperboat' || r=1  # its window's `paperboat runtime events`, or the paperboatd that starts
+          kill $pid; /usr/local/bin/paperboat daemon stop || true; cat "$RUNNER_TEMP/launcher.log"; exit $r
       - uses: actions/upload-artifact@v4
         with: { name: macos-launcher-arm64, path: apps/launcher/release/*.dmg }
 

@@ -7,8 +7,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // rpm and deb: the release after the version, as the CLI's packages (cmake: 1, or a beta's 0.beta.1, which sorts
-// before its final's 1); the dmg's version is the whole one (0.2.0-beta.1)
+// before its final's 1, as the betas shipped before it, 0.2.0~beta.N-1, do); the dmg's version is the whole one
+// (0.2.0-beta.1). They need the CLI of their own version and release.
 const release = process.env.PAPERBOAT_RELEASE || '1';
+const cli = `${require('./package.json').version}-${release}`;
 
 const {Exec, Comment, ...entry} = Object.fromEntries(
   fs.readFileSync(path.join(__dirname, 'linux/paperboat-launcher.desktop'), 'utf8')
@@ -46,14 +48,13 @@ module.exports = {
   // electron-builder's own list (Electron's libraries), and the CLI the Launcher runs (PAPERBOAT_BIN overrides)
   rpm: {
     packageName: 'paperboat-launcher', vendor: 'Paperboat Lab',
-    depends: ['gtk3', 'libnotify', 'nss', 'libXScrnSaver', '(libXtst or libXtst6)', 'xdg-utils', 'at-spi2-core', '(libuuid or libuuid1)', 'paperboat-cli'],
+    depends: ['gtk3', 'libnotify', 'nss', 'libXScrnSaver', '(libXtst or libXtst6)', 'xdg-utils', 'at-spi2-core', '(libuuid or libuuid1)', `paperboat-cli = ${cli}`],
     // the /usr/bin link again once an update's old %postun has removed it (linux/posttrans.sh)
-    fpm: ['--rpm-posttrans', path.join(__dirname, 'linux/posttrans.sh'), '--iteration', release,
-      '--epoch', '1'],  // the betas before the release in --iteration were 0.2.0_beta.N, which rpm sorts after 0.2.0
+    fpm: ['--rpm-posttrans', path.join(__dirname, 'linux/posttrans.sh'), '--iteration', release],
   },
   deb: {
     packageName: 'paperboat-launcher', vendor: 'Paperboat Lab',
-    depends: ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', 'paperboat-cli'],
+    depends: ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', `paperboat-cli (= ${cli})`],
     fpm: ['--iteration', release],
     artifactName: `paperboat-launcher_\${version}-${release}_\${arch}.\${ext}`,
   },
