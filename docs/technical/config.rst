@@ -74,18 +74,18 @@ TUI's menu are this list (:doc:`../user/commands`).
 The toolkit registry: ``toolkits.toml``
 ---------------------------------------
 
-There are two today, in two formats:
+One, this repository's: ``paperboat toolkit list``, the Launcher's Toolkits page, Simplicial's
+``toolkit install`` and Toolkits window, and the docs site (one site per toolkit at
+``/toolkits/<name>/``) all read it. Installed, it is ``share/paperboat/toolkits.toml``; Simplicial
+finds it at ``$PAPERBOAT_DATA_DIR``, else beside the ``paperboat`` it was started by (``$PAPERBOAT_BIN``)
+or on ``PATH``, else in a ``paperboat`` checkout next to its own. One ``[[toolkits]]`` each:
 
-- **This repository's** ``toolkits.toml``, read by ``paperboat toolkit list`` and the Launcher's
-  Toolkits page: ``name``, ``kind`` (``base`` or ``optional``), ``repo``, ``description``,
-  ``needs``.
-- **Simplicial's** ``toolkits.toml``, read by Simplicial's ``toolkit install`` and by the docs site
-  (one site per toolkit at ``/toolkits/<name>/``): ``name``, ``repo`` (a suggestion only),
-  ``description``, ``optional``, ``prefix`` (its examples' folder prefix), ``engine`` (a version
-  range), ``requires`` and ``blocks``.
-
-.. note:: Unconfirmed: whether the two are meant to merge, and which wins for a new toolkit. Register
-   a toolkit in both for now (:doc:`toolkits`).
+- ``name``, ``repo`` (a suggestion only: any repository or folder installs), ``description``
+- ``kind``: ``base`` (built into Simplicial, every station has it) or ``optional``
+- ``needs``: the toolkits it builds against, installed first
+- ``blocks``: the block types it adds to Simplicial's built-ins, so a flow missing one names the
+  toolkit to install. ``scripts/check_toolkits.py`` (CI) keeps it to what the toolkit's repository
+  ships.
 
 A runtime: ``runtimes/<name>/runtime.toml``
 -------------------------------------------

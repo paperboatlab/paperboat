@@ -11,6 +11,7 @@ unless `JOBS` says otherwise (CI sets `JOBS=4`). A build goes through ccache whe
 | `sandbox-test.sh` | the guard's own test: with nothing set, `--check` refuses and `--` makes a sandbox where nothing is yours | CI; after a change to `sandbox.sh` |
 | `container-test.sh [<catch2 args>]` | the container tests against rootless podman, in the sandbox you are in or this checkout's own (`sandbox.sh --`); run directly or by ctest, the binary refuses outside one | after `build.sh` |
 | `podman-images.sh save\|load <tar>` | the runtimes' images (`runtimes/*/runtime.toml`) to or from one archive | CI's image cache; locally, to fill a fresh sandbox without pulling |
+| `check_toolkits.py [<toolkits.toml>]` | each optional toolkit's `blocks` in `toolkits.toml` is what its repository ships, less Simplicial's built-ins (clones Simplicial at `SIMPLICIAL_REF`, default `main`, and each toolkit); prints the right list when not | CI, on every pull request; after a change to `toolkits.toml` |
 | `lint-workflows.sh [<workflow>...]` | lint `.github/workflows/*.yml`: actionlint when installed, else a YAML parse | CI, on every pull request; before you push a workflow change |
 | `macos-finder-engines.sh [<paperboat>]` | macOS: `paperboat` with launchd's PATH (as from the Finder) finds Homebrew's podman, installed when missing | CI's macos-arm, after the pkg installs |
 | `macos-pkg-upgrade.sh <pkg>` | macOS: the pkg installs over the newest release's and over the last with a plain `0.2.0` receipt: `paperboat --version` and `pkgutil` say its version | CI's macos-arm |

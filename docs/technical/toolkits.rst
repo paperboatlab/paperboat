@@ -31,13 +31,8 @@ Register it
 To have it listed (``toolkit install <name>``, the Launcher's Toolkits page, its docs at
 ``/toolkits/<name>/``):
 
-1. Add a ``[[toolkits]]`` entry to **Simplicial's** ``toolkits.toml``: ``name``, ``repo``,
-   ``description``, ``optional = true``, ``engine``, and ``requires``, ``prefix``, ``blocks`` as
-   they apply. The docs site reads this file.
-2. Add one to **this repository's** ``toolkits.toml``: ``name``, ``kind = "optional"``, ``repo``,
-   ``description``, ``needs``. ``paperboat toolkit list`` and the Launcher read this one.
-3. Give the repository ``engine/toolkit/<name>/docs/index.rst``: the site builds a page per block
+1. Add a ``[[toolkits]]`` entry to this repository's ``toolkits.toml`` (:doc:`config`): ``name``,
+   ``kind = "optional"``, ``repo``, ``description``, and ``needs`` and ``blocks`` as they apply.
+   ``scripts/check_toolkits.py`` prints the ``blocks`` it ships. It is the only registry.
+2. Give the repository ``engine/toolkit/<name>/docs/index.rst``: the site builds a page per block
    from the catalog, with each block's ``doc.rst`` as its prose.
-
-.. note:: Unconfirmed: the two registries' formats differ (:doc:`config`); check which the release
-   keeps before writing this up as final.

@@ -1,7 +1,10 @@
-# The toolkit registry: Simplicial's toolkits. The base one is built into Simplicial; each optional one is its
-# own repository (simplicial-toolkit-<name>).
+# The toolkit registry, the only one: Simplicial's toolkits. The base one is built into Simplicial; each optional one
+# is its own repository (simplicial-toolkit-<name>). Simplicial's `toolkit install`, `paperboat toolkit list`, the
+# Launcher and the docs site all read this file.
 # `paperboat toolkit install <name>` builds one as a plugin against Simplicial's SDK, so the toolkit
-# commands need Simplicial installed. kind: base (every station has it) or optional.
+# commands need Simplicial installed. kind: base (every station has it) or optional. needs: the toolkits it
+# builds against, installed first. blocks: the block types it adds to Simplicial's built-ins, so a flow missing
+# one names the toolkit to install (scripts/check_toolkits.py keeps it to what the toolkit ships).
 
 [[toolkits]]
 name = "base"
@@ -13,23 +16,34 @@ description = "The eight packages every station can use: base, signal, math, boa
 name = "control"
 kind = "optional"
 repo = "https://github.com/paperboatlab/simplicial-toolkit-control.git"
-description = "Control blocks: pid, transfer functions, filters, nonlinear and discrete blocks, lqr, observers and kalman, and per-step mpc, lp_step, nmpc (needs optimization)."
+description = "Control blocks: filters, nonlinear and discrete blocks, lqr, observers and kalman, and per-step mpc, lp_step, nmpc (needs optimization)."
 needs = ["optimization"]
+blocks = ["backlash", "biquad", "bode", "c2d", "controllability", "discrete_derivative", "ema", "filter",
+          "foh", "friction", "kalman", "kalman_gain", "lag", "lead_lag", "lp_step", "lqr", "median",
+          "moving_average", "mpc", "nmpc", "notch", "observability", "observer", "place", "quantizer",
+          "rate_limiter", "rhs", "second_order", "state_feedback", "tapped_delay", "washout"]
 
 [[toolkits]]
 name = "optimization"
 kind = "optional"
 repo = "https://github.com/paperboatlab/simplicial-toolkit-optimization.git"
 description = "Linear, quadratic and nonlinear programming blocks (OSQP, Ipopt)."
+blocks = ["lp", "nlp", "qp"]
 
 [[toolkits]]
 name = "opencv"
 kind = "optional"
 repo = "https://github.com/paperboatlab/simplicial-toolkit-opencv.git"
 description = "Image processing blocks, view monitor, and image station object (OpenCV)."
+blocks = ["absdiff", "adaptive_threshold", "background", "bitwise", "blend", "blur", "canny", "centroid",
+          "clahe", "close", "contours", "convert", "crop", "dilate", "distance", "draw", "equalize", "erode",
+          "flip", "gray", "hough_circles", "hough_lines", "hsv_range", "image", "invert", "laplacian",
+          "median", "normalize", "open", "resize", "rotate", "save", "sobel", "stats", "template_match",
+          "view"]
 
 [[toolkits]]
 name = "meshop"
 kind = "optional"
 repo = "https://github.com/paperboatlab/simplicial-toolkit-meshop.git"
 description = "Triangle mesh blocks on VCGlib (GPL-3.0): load, save, stats and a print check."
+blocks = ["check", "import", "load", "mesh", "save", "stats"]
