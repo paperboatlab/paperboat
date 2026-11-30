@@ -743,16 +743,34 @@ void pull_runtimes(Args& a, const toml::table& e) {
     }
 }
 
-// Unpack a release's `<app>-<version>.tar.gz` (one top folder) over <home>/apps/<app>.
+std::vector<update::Asset> release_files(const json& rel) {
+  std::vector<update::Asset> files;
+  for (const auto& f : rel["files"]) files.push_back({f["name"], f["url"], f["digest"], f["size"].get<std::int64_t>()});
+  return files;
+}
+std::vector<std::string> release_curl(std::initializer_list<std::string> args);
+std::map<std::string, std::string> release_sums(const std::vector<update::Asset>& files, const std::vector<update::Asset>& want);
+
+// Unpack a release's `<app>-<version>.tar.gz` (one top folder) over <home>/apps/<app>, once its SHA-256 matches the
+// release's (as `paperboat update` checks its packages).
 void install_release(const std::string& app, const json& rel) {
   const std::string asset = app + "-" + rel["version"].get<std::string>() + ".tar.gz";
-  if (!rel["assets"].contains(asset)) throw Failure(app + " " + rel["version"].get<std::string>() + " has no " + asset + " (" + rel["url"].get<std::string>() + ")");
+  const auto files = release_files(rel);
+  const auto it = std::ranges::find(files, asset, &update::Asset::name);
+  if (it == files.end()) throw Failure(app + " " + rel["version"].get<std::string>() + " has no " + asset + " (" + rel["url"].get<std::string>() + ")");
+  const std::string sha = update::expected_sha256(*it, release_sums(files, {*it}));
+  if (sha.empty()) throw Failure("the release publishes no SHA-256 for " + asset + ", so it isn't installed (" + rel["url"].get<std::string>() + ")");
   const fs::path tgz = paths::home() / "apps" / ("." + asset), fresh = paths::home() / "apps" / ("." + app + ".new");
   std::error_code ec;
   fs::remove_all(fresh, ec);
   fs::create_directories(fresh);
-  if (!ProcessRunner::run_sync({"curl", "-fsSL", "-o", tgz.string(), rel["assets"][asset].get<std::string>()}, {}, {}, std::chrono::minutes(10)).ok())
+  if (!ProcessRunner::run_sync(release_curl({"-o", tgz.string(), it->url}), {}, {}, std::chrono::minutes(10)).ok())
     throw Failure("could not download " + asset);
+  if (update::sha256_file(tgz) != sha) {
+    fs::remove(tgz, ec);
+    fs::remove_all(fresh, ec);
+    throw Failure(asset + " doesn't match the release's SHA-256, so it isn't installed; try again later");
+  }
   const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
   fs::remove(tgz, ec);
   if (!x.ok()) throw Failure("could not unpack " + asset + ": " + x.stderr_text);
@@ -1676,8 +1694,7 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
     throw Failure("this paperboat (" + (paths::exe_dir() / "paperboat").string() + ") isn't installed from a package: update its checkout, or "
                   "install the release with your package manager: " + newest["url"].get<std::string>());
   const std::string version = newest["version"].get<std::string>();
-  std::vector<update::Asset> files;
-  for (const auto& f : newest["files"]) files.push_back({f["name"], f["url"], f["digest"], f["size"].get<std::int64_t>()});
+  const auto files = release_files(newest);
   std::vector<update::Asset> want;
   try {
     want = update::choose(files, sys);

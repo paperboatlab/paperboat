@@ -432,6 +432,35 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   fs::remove_all(kHome);
 }
 
+// A release's tarball is untarred only when its SHA-256 is the release's: GitHub's digest, else its SHA256SUMS (pb#181).
+TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli]") {
+  const fs::path data = kHome / "data", gh = kHome / "github", rel = kHome / "release", tgz = rel / "demo-1.0.0.tar.gz";
+  fs::create_directories(data);
+  fs::create_directories(rel / "demo-1.0.0" / "bin");
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\n";
+  std::ofstream(rel / "demo-1.0.0" / "bin" / "serve") << "#!/bin/sh\n";
+  REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", rel.string(), "demo-1.0.0"}).ok());
+  const std::string good = "sha256:" + paperboat::update::sha256_file(tgz);
+  const auto install = [&](const json& digest) {
+    fs::create_directories(gh / "repos" / "x" / "demo");
+    std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"},
+        {"assets", {{{"name", "demo-1.0.0.tar.gz"}, {"browser_download_url", "file://" + tgz.string()}, {"digest", digest}, {"size", 1}}}}}}.dump();
+    fs::remove_all(kHome / "cache");
+    return cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}});
+  };
+  const fs::path serve = kHome / "apps" / "demo" / "bin" / "serve";
+  const auto none = install(nullptr);  // no digest, no SHA256SUMS
+  CHECK(none.exit_code == 1);
+  CHECK_THAT(none.stderr_text, ContainsSubstring("publishes no SHA-256 for demo-1.0.0.tar.gz"));
+  const auto bad = install("sha256:" + std::string(64, '0'));
+  CHECK(bad.exit_code == 1);
+  CHECK_THAT(bad.stderr_text, ContainsSubstring("doesn't match the release's SHA-256"));
+  CHECK_FALSE(fs::exists(serve));
+  REQUIRE(install(good).ok());
+  CHECK(fs::exists(serve));
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("launcher: the Launcher on a page and a runtime (an app's Manage runtimes…)", "[cli]") {
   const fs::path stand_in = kHome / "launcher", seen = kHome / "launcher-page-args";
   fs::create_directories(kHome);
