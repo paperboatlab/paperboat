@@ -33,7 +33,7 @@ jobs:
       - id: changes
         continue-on-error: true  # if it fails, its output is empty and the container tests run: never skipped by an error
         run: scripts/changed.sh "container=:!docs,:!*.md,:!apps,:!packages,:!LICENSE"
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:

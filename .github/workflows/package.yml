@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
     steps:
-      - run: dnf -y install git cmake ninja-build gcc-c++ rpm-build nodejs npm
+      - run: dnf -y install git cmake ninja-build gcc-c++ rpm-build nodejs npm json-devel  # the system json: no download (pb#218)
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: npm ci && npm run build -w @paperboat/cli
       - run: |
@@ -104,7 +104,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 dpkg-dev  # dpkg-shlibdeps: the libraries it Depends on
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 dpkg-dev nlohmann-json3-dev  # the system json (pb#218); dpkg-shlibdeps: the libraries it Depends on
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with: { node-version: 22, cache: npm }
       - run: npm ci && npm run build -w @paperboat/cli
@@ -182,7 +182,7 @@ jobs:
     runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - run: brew install ninja
+      - run: brew install ninja nlohmann-json  # Homebrew's json: no download (pb#218); the pkg carries its header
       - run: npm ci && npm run build -w @paperboat/cli
       - run: |
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none

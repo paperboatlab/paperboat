@@ -15,8 +15,12 @@ include(GNUInstallDirs)
 option(PAPERBOAT_BUILD_TESTS "Build the Catch2 tests" ${PROJECT_IS_TOP_LEVEL})
 
 include(FetchContent)
+# The system's first (json-devel, nlohmann-json3-dev, brew's nlohmann-json); else the release, its URL given three times:
+# ExternalProject tries each in turn, so a failed download (GitHub's asset store answering 618, pb#218) is tried again
+set(PAPERBOAT_JSON_URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz)
 FetchContent_Declare(nlohmann_json
-  URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+  URL ${PAPERBOAT_JSON_URL} ${PAPERBOAT_JSON_URL} ${PAPERBOAT_JSON_URL}
+  URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
   FIND_PACKAGE_ARGS 3.11)
 FetchContent_Declare(tomlplusplus
   URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.4.0.tar.gz
@@ -94,8 +98,12 @@ configure_package_config_file(cmake/paperboatConfig.cmake.in ${CMAKE_CURRENT_BIN
 write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/paperboatConfigVersion.cmake COMPATIBILITY SameMinorVersion)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/paperboatConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/paperboatConfigVersion.cmake
   DESTINATION ${PAPERBOAT_CMAKE_DIR} COMPONENT devel)
-if(APPLE)  # no system nlohmann_json to depend on: the devel package carries its header
-  install(DIRECTORY ${nlohmann_json_SOURCE_DIR}/include/nlohmann DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
+if(APPLE)  # no system nlohmann_json to depend on: the devel package carries its header, the download's or Homebrew's
+  set(json_include ${nlohmann_json_SOURCE_DIR}/include)
+  if(NOT nlohmann_json_SOURCE_DIR)
+    get_target_property(json_include nlohmann_json::nlohmann_json INTERFACE_INCLUDE_DIRECTORIES)
+  endif()
+  install(DIRECTORY ${json_include}/nlohmann DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
 endif()
 
 # ── packages: rpm and deb (x86_64) and a macOS .pkg (arm64); Windows is a pb issue ──
