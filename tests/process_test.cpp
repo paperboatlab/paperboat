@@ -10,6 +10,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #include "paperboat/process.hpp"
 
 #ifdef _WIN32
@@ -155,6 +160,32 @@ TEST_CASE("process: run_detached logs to a file, and a detached process can be f
   CHECK(wait_for([&] { return !ProcessRunner::is_alive(group); }));
   fs::remove(log);
 }
+
+#ifndef _WIN32
+// A group's leader that its parent reaps a moment after it ends, as launchd reaps a stopped app's server: killed means
+// gone, never a zombie still answering (macOS stopped counting it in the group first: `app stop` returned early, pb#131)
+TEST_CASE("process: kill_pgid returns once the group's leader is gone") {
+  const fs::path file = fs::temp_directory_path() / ("pb_leader_" + std::to_string(::getpid()));
+  fs::remove(file);
+  const int parent = ProcessRunner::run_detached(
+      {"python3", "-c",
+       "import os, subprocess, sys, time\n"
+       "p = subprocess.Popen(['sleep', '30'], start_new_session=True)\n"
+       "open(sys.argv[1] + '.tmp', 'w').write(str(p.pid)); os.replace(sys.argv[1] + '.tmp', sys.argv[1])\n"
+       "while p.poll() is None: time.sleep(0.3)\n",
+       file.string()});
+  REQUIRE(parent > 0);
+  REQUIRE(wait_for([&] { return fs::exists(file); }));
+  int leader = 0;
+  std::ifstream(file) >> leader;
+  REQUIRE(leader > 0);
+  CHECK(ProcessRunner::kill_pgid(leader, 15, 3000));
+  CHECK_FALSE(ProcessRunner::is_alive(leader));
+  ProcessRunner::kill_pid(parent);
+  waitpid(parent, nullptr, 0);
+  fs::remove(file);
+}
+#endif
 
 #ifdef _WIN32
 // `paperboat start --daemon` in a CI step: the step's output is an inheritable pipe, and a detached server that

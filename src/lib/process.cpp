@@ -388,7 +388,15 @@ bool ProcessRunner::kill_pid(int pid, int sig, int timeout_ms) {
 bool ProcessRunner::kill_pgid(int pgid, int sig, int timeout_ms) {
   if (pgid <= 1) return true;
   kill(-pgid, sig);
-  return wait_or_kill([pgid] { return kill(-pgid, 0) == 0; }, [pgid](int s) { kill(-pgid, s); }, timeout_ms);
+  // and its leader: macOS stops counting a zombie in its group, but the zombie still answers kill() until reaped
+  // (pb#131). Our own child that ended is gone: its zombie stays for us to reap, with its status (run_stream)
+  auto alive = [pgid] {
+    if (kill(-pgid, 0) == 0) return true;
+    siginfo_t ended{};
+    if (waitid(P_PID, static_cast<id_t>(pgid), &ended, WEXITED | WNOHANG | WNOWAIT) == 0 && ended.si_pid == pgid) return false;
+    return kill(pgid, 0) == 0;
+  };
+  return wait_or_kill(alive, [pgid](int s) { kill(-pgid, s); }, timeout_ms);
 }
 
 std::string ProcessRunner::read_cmdline(int pid) {
