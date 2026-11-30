@@ -216,13 +216,32 @@ launcher() { echo "the Launcher's app was not updated: $1" >&2; exit 10; }
 /bin/rm -rf "$app.old"
 )sh";
 
+// Run as root by pkexec: $1 dnf or apt-get, then each package and its SHA-256. As kMacInstall, each is copied into
+// root's own folder and checked there (the user's cache could change while the prompt is open), and only the copies
+// are installed. Never exit 126 or 127, pkexec's cancel.
+const char* const kLinuxInstall = R"sh(set -e
+m=$1 d=$(mktemp -d)
+shift
+trap 'rm -rf "$d"' EXIT
+while [ $# -ge 2 ]; do
+  c=$d/$(basename "$1")
+  cp "$1" "$c"
+  [ "$( (sha256sum "$c" || shasum -a 256 "$c") 2>/dev/null | cut -d' ' -f1)" = "$2" ] || { echo "$1 changed after it was checked: nothing installed" >&2; exit 3; }
+  shift 2
+done
+"$m" install -y "$d"/*
+)sh";
+
 std::vector<std::string> install_argv(const System& sys, const std::vector<std::filesystem::path>& files, const std::vector<std::string>& sha256) {
+  if (sha256.size() != files.size()) throw std::runtime_error("each file's SHA-256 is checked again as root");
   std::vector<std::string> argv;
-  if (sys.kind == "rpm") argv = {"pkexec", "dnf", "install", "-y"};
-  else if (sys.kind == "deb") argv = {"pkexec", "apt-get", "install", "-y"};
-  else if (sys.kind == "pkg") {
+  if (sys.kind == "rpm" || sys.kind == "deb") {
+    // the script and the paths as arguments: nothing of them reaches the shell unquoted
+    argv = {"pkexec", "/bin/sh", "-c", kLinuxInstall, "sh", sys.kind == "rpm" ? "dnf" : "apt-get"};
+    for (std::size_t i = 0; i < files.size(); ++i) argv.push_back(std::filesystem::absolute(files[i]).string()), argv.push_back(sha256[i]);
+    return argv;
+  } else if (sys.kind == "pkg") {
     if (files.empty() || files.size() > 2) throw std::runtime_error("macOS installs one .pkg, and the Launcher's .dmg");
-    if (sha256.size() != files.size()) throw std::runtime_error("macOS checks each file's SHA-256 again as root");
     // The pkg, then the dmg's app in place of the Launcher's, behind one password prompt. The script and the paths
     // are arguments of the AppleScript, each `quoted form of`: nothing of them reaches the shell unquoted.
     argv = {"osascript", "-e", "on run argv", "-e", "set c to \"/bin/sh -c \" & quoted form of (item 1 of argv) & \" sh\"", "-e",
@@ -230,9 +249,8 @@ std::vector<std::string> install_argv(const System& sys, const std::vector<std::
             "do shell script c with administrator privileges", "-e", "end run", kMacInstall};
     for (std::size_t i = 0; i < files.size(); ++i) argv.push_back(std::filesystem::absolute(files[i]).string()), argv.push_back(sha256[i]);
     return argv;
-  } else throw std::runtime_error("no installer for packages of kind " + sys.kind);
-  for (const auto& f : files) argv.push_back(std::filesystem::absolute(f).string());  // dnf and apt take a path, not a name
-  return argv;
+  }
+  throw std::runtime_error("no installer for packages of kind " + sys.kind);
 }
 
 Outcome outcome(const System& sys, int exit_code, std::string_view err) {

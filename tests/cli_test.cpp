@@ -565,14 +565,21 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
     }
     put(gh / "repos" / "paperboatlab" / "paperboat" / "releases", json{{{"tag_name", "v99.0.0"}, {"html_url", "https://example.org/v99"}, {"assets", assets}}}.dump());
   };
-  put(stub, "#!/bin/sh\necho \"$@\" >> " + said.string() + "\necho 'Not authorized' >&2\nexit ${STUB_EXIT:-0}\n");
+  // pkexec's stand-in: writes down what it was asked (pkexec /bin/sh -c <script> sh dnf <file> <sha> <file> <sha>), is
+  // refused (126), or runs the script as it is, with a dnf that writes down what it installs; TAMPER changes the first
+  // package in the cache while the "prompt" is open
+  const fs::path bin = kHome / "pkexec-bin", installed = kHome / "dnf-installed";
+  put(stub, "#!/bin/sh\necho \"$1 $6 $7 $9\" >> " + said.string() + "\ncase ${STUB_EXIT:-0} in 126|127) echo 'Not authorized' >&2; exit $STUB_EXIT;; esac\n"
+            "[ -z \"$TAMPER\" ] || echo tampered >> \"$7\"\nshift\nPATH=" + bin.string() + ":$PATH exec \"$@\"\n");
+  put(bin / "dnf", "#!/bin/sh\necho \"$*\" >> " + installed.string() + "\nexit ${STUB_EXIT:-0}\n");
   fs::permissions(stub, fs::perms::owner_all);
+  fs::permissions(bin / "dnf", fs::perms::owner_all);
   const std::string good = "sha256:" + paperboat::update::sha256_hex(std::string(300000, 'c'));
   const fs::path cache = kHome / "cache" / "updates" / "99.0.0";
-  const auto update = [&](std::vector<std::string> args, std::string exit = "0", std::string sys = "rpm x86_64 cli devel") {
+  const auto update = [&](std::vector<std::string> args, std::string exit = "0", std::string sys = "rpm x86_64 cli devel", std::string tamper = "") {
     args.insert(args.begin(), "update");
     return cli(args, {}, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_UPDATE_SYSTEM", sys},
-                          {"PAPERBOAT_UPDATE_RUNNER", stub.string()}, {"STUB_EXIT", exit}});
+                          {"PAPERBOAT_UPDATE_RUNNER", stub.string()}, {"STUB_EXIT", exit}, {"TAMPER", tamper}});
   };
   const auto stub_said = [&] { std::ifstream in(said); std::string l; std::getline(in, l); return l; };
   release(good, false);
@@ -594,12 +601,30 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   CHECK_THAT(json::parse(refused.stdout_text)["error"].get<std::string>(), ContainsSubstring("nothing was installed"));
   CHECK_THAT(refused.stderr_text, ContainsSubstring("checked " + cli_rpm + ": SHA-256 matches the release"));
   CHECK_THAT(refused.stderr_text, ContainsSubstring("downloading " + cli_rpm + ": 0.3 of 0.3 MB"));
-  CHECK(stub_said() == "pkexec dnf install -y " + (cache / cli_rpm).string() + " " + (cache / devel_rpm).string());  // not the Launcher: not installed here
+  CHECK(stub_said() == "pkexec dnf " + (cache / cli_rpm).string() + " " + (cache / devel_rpm).string());  // not the Launcher: not installed here
+  CHECK(!fs::exists(installed));
+  fs::remove(said);
+
+  // a package changed while the password prompt is open is never installed: root checks its own copy
+  const auto tampered = update({"--install", "--yes", "--json"}, "0", "rpm x86_64 cli devel", "1");
+  CHECK(tampered.exit_code == 1);
+  CHECK_THAT(json::parse(tampered.stdout_text)["error"].get<std::string>(), ContainsSubstring(cli_rpm + " changed after it was checked: nothing installed"));
+  CHECK(!fs::exists(installed));
   fs::remove(said);
 
   // installed: the files go, the result names them; no paperboatd runs for this home
   const auto ok = update({"--install", "--yes", "--json"});
   REQUIRE(ok.ok());
+  {  // dnf installed root's checked copies, never the cache's files
+    std::ifstream in(installed);
+    std::string dnf, y, copy1, copy2;
+    in >> dnf >> y >> copy1 >> copy2;
+    CHECK((dnf == "install" && y == "-y"));
+    CHECK((fs::path(copy1).filename() == cli_rpm && fs::path(copy2).filename() == devel_rpm));
+    CHECK(fs::path(copy1).parent_path() != cache);
+    CHECK(!fs::exists(fs::path(copy1).parent_path()));  // and the copies are gone
+    fs::remove(installed);
+  }
   const auto j = json::parse(ok.stdout_text);
   CHECK(j["installed"] == "99.0.0");
   CHECK(j["files"] == json{cli_rpm, devel_rpm});
@@ -631,7 +656,7 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   const auto failed = update({"--install", "--yes", "--json"}, "1");
   CHECK(failed.exit_code == 1);
   CHECK(!json::parse(failed.stdout_text).contains("cancelled"));
-  CHECK_THAT(json::parse(failed.stdout_text)["error"].get<std::string>(), ContainsSubstring("the install failed (pkexec dnf exited 1)"));
+  CHECK_THAT(json::parse(failed.stdout_text)["error"].get<std::string>(), ContainsSubstring("the install failed (pkexec exited 1)"));
   fs::remove(said);
   // a build from source updates its checkout
   const auto src = cli({"update", "--install", "--yes"}, {}, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}});

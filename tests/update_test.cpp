@@ -121,11 +121,18 @@ TEST_CASE("update: SHA-256 matches FIPS 180-4's examples", "[update]") {
 }
 
 TEST_CASE("update: the install asks for the password the system's way, the paths as arguments", "[update]") {
-  const std::vector<fs::path> rpms = {"/home/u/cache/a b.rpm", "/home/u/cache/c.rpm"};
-  CHECK(install_argv(parse_system("rpm x86_64 cli"), rpms) ==
-        std::vector<std::string>{"pkexec", "dnf", "install", "-y", "/home/u/cache/a b.rpm", "/home/u/cache/c.rpm"});
-  CHECK(install_argv(parse_system("deb x86_64 cli"), {"/c/x.deb"}) == std::vector<std::string>{"pkexec", "apt-get", "install", "-y", "/c/x.deb"});
   const std::string h1(64, 'a'), h2(64, 'b');
+  // root copies each package into its own folder, checks its SHA-256 there and installs that copy: the user's cache
+  // can change while the password prompt is open; the paths and hashes are arguments, never spliced into the script
+  const std::vector<fs::path> rpms = {"/home/u/cache/a b.rpm", "/home/u/cache/c.rpm"};
+  const auto rpm = install_argv(parse_system("rpm x86_64 cli"), rpms, {h1, h2});
+  CHECK(std::vector<std::string>(rpm.begin(), rpm.begin() + 3) == std::vector<std::string>{"pkexec", "/bin/sh", "-c"});
+  CHECK(std::vector<std::string>(rpm.begin() + 4, rpm.end()) == std::vector<std::string>{"sh", "dnf", "/home/u/cache/a b.rpm", h1, "/home/u/cache/c.rpm", h2});
+  CHECK_THAT(rpm[3], ContainsSubstring("sha256sum \"$c\""));
+  CHECK_THAT(rpm[3], ContainsSubstring("\"$m\" install -y \"$d\"/*"));
+  const auto deb = install_argv(parse_system("deb x86_64 cli"), {"/c/x.deb"}, {h1});
+  CHECK(std::vector<std::string>(deb.begin() + 4, deb.end()) == std::vector<std::string>{"sh", "apt-get", "/c/x.deb", h1});
+  CHECK_THROWS(install_argv(parse_system("rpm x86_64 cli"), rpms, {h1}));  // a SHA-256 each
   const auto mac = install_argv(parse_system("pkg arm64 cli devel"), {"/Users/u/it's here/p.pkg"}, {h1});
   CHECK(mac.front() == "osascript");
   // the path and its SHA-256 are arguments of the script, never spliced into it
@@ -145,9 +152,9 @@ TEST_CASE("update: the install asks for the password the system's way, the paths
   CHECK(std::vector<std::string>(both.end() - 4, both.end()) == std::vector<std::string>{"/c/p.pkg", h1, "/c/l.dmg", h2});
   CHECK_THAT(sh, ContainsSubstring("/bin/mv \"$app\" \"$app.old\""));
   CHECK_THAT(sh, ContainsSubstring("/bin/mv \"$app.old\" \"$app\""));
-  CHECK_THROWS(install_argv(parse_system("pkg arm64 cli"), {"a.pkg"}));  // no SHA-256
+  CHECK_THROWS(install_argv(parse_system("pkg arm64 cli"), {"a.pkg"}, {}));  // no SHA-256
   CHECK_THROWS(install_argv(parse_system("pkg arm64 cli"), {"a.pkg", "b.dmg", "c.pkg"}, {h1, h2, h1}));
-  CHECK_THROWS(install_argv(parse_system(""), rpms));
+  CHECK_THROWS(install_argv(parse_system(""), rpms, {h1, h2}));
 }
 
 TEST_CASE("update: dismissing or refusing the password is a cancel, not a failure", "[update]") {

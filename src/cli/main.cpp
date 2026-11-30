@@ -1750,7 +1750,7 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
     case update::Outcome::cancelled:
       throw Failure("cancelled: nothing was installed, Paperboat " PAPERBOAT_VERSION " is as it was", 1, {{"cancelled", true}});
     case update::Outcome::failed:
-      throw Failure("the install failed (" + argv[0] + " " + argv[1] + " exited " + std::to_string(code) + "), Paperboat " PAPERBOAT_VERSION " is as it was" +
+      throw Failure("the install failed (" + argv[0] + " exited " + std::to_string(code) + "), Paperboat " PAPERBOAT_VERSION " is as it was" +
                     (said.empty() ? "" : ":\n" + said));
     case update::Outcome::launcher_failed:
       throw Failure("Paperboat " + version + " is installed, but the Launcher's app was not updated (the old one is kept); try the update again:\n" + said,
