@@ -52,7 +52,11 @@ function lastClosed(app: string, origin: string) {
   p.unref();
   // after any stop of the app still running too: two of its sessions may end together
   const done: Promise<unknown> = Promise.all([stopping.get(app), new Promise(r => p.on('exit', r).on('error', r))])
-    .then(() => stopping.get(app) === done && stopping.delete(app));
+    .then(() => {
+      if (stopping.get(app) === done) stopping.delete(app);
+      // the Launcher's page reads its lists again: a session ending is no event of paperboatd's (pb#172)
+      for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:sessions');
+    });
   stopping.set(app, done);
 }
 

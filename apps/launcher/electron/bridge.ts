@@ -27,6 +27,8 @@ export interface Bridge {
   openDocs(version: string): void;
   /** `fn` on every `--page <page> [--runtime <name>]` a second start hands the running Launcher; returns stop. */
   onGoto(fn: (to: Goto) => void): () => void;
+  /** `fn` when a session this Launcher stopped (an app's last window closed) has ended; returns stop. */
+  onSessions(fn: () => void): () => void;
 }
 
 /** Where the Launcher's page goes (`paperboat launcher --page runtimes --runtime julia`). */

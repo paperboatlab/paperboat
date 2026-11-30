@@ -4,8 +4,9 @@ import {CliError, type Transport} from './error.ts';
 
 export type Answer = unknown | ((argv: string[], onLine?: (l: string) => void, json?: boolean) => unknown);
 
-export function fakeTransport(answers: Record<string, Answer>): Transport & {calls: string[]; emit(item: unknown): void} {
+export function fakeTransport(answers: Record<string, Answer>): Transport & {calls: string[]; emit(item: unknown): void; endStreams(): void} {
   const streams = new Set<(item: unknown) => void>();
+  const ends = new Set<() => void>();
   const calls: string[] = [];
   return {
     calls,
@@ -20,7 +21,12 @@ export function fakeTransport(answers: Record<string, Answer>): Transport & {cal
     },
     stream(_argv, onItem) {
       streams.add(onItem);
-      return {stop: () => void streams.delete(onItem), done: Promise.resolve()};
+      let end = () => {};
+      const done = new Promise<void>(r => (end = r));
+      ends.add(end);
+      return {stop: () => (streams.delete(onItem), ends.delete(end), end()), done};
     },
+    /** Every stream ends, as when paperboatd restarts. */
+    endStreams: () => (streams.clear(), ends.forEach(e => e()), ends.clear()),
   };
 }

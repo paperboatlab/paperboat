@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createClient} from '../src/client.ts';
+import {createClient, MAX_JOBS} from '../src/client.ts';
 import {fakeTransport} from '../src/fake.ts';
 import {CliError} from '../src/transport.ts';
 
@@ -69,4 +69,37 @@ test('run as text: the CLI words without --json', async () => {
   const t = fakeTransport({help, 'app list': apps, 'session list': [], about: (_a: string[], _l: unknown, json?: boolean) => (json ? {} : 'paperboat 0.2.0\n')});
   const c = createClient(t);
   assert.equal((await c.run('about', {text: true})).result, 'paperboat 0.2.0\n');
+});
+
+test('query: the JSON of a poll, with no job and no refresh after (pb#171)', async () => {
+  const t = fakeTransport({help, 'app list': apps, 'session list': [], 'runtime stats': {stats: {cpu_percent: 1}}});
+  const c = createClient(t);
+  assert.deepEqual(await c.query('runtime stats l1'), {stats: {cpu_percent: 1}});
+  assert.deepEqual(t.calls, ['runtime stats l1']);
+  assert.equal(c.getState().jobs.length, 0);
+  await assert.rejects(c.query('frobnicate'), CliError);
+});
+
+test('jobs are capped: the oldest finished go, a running one stays', async () => {
+  let release = () => {};
+  const t = fakeTransport({help, 'app list': apps, 'session list': [], about: {}, slow: () => new Promise(r => (release = () => r({})))});
+  const c = createClient(t);
+  const slow = c.run('slow');
+  for (let i = 0; i < MAX_JOBS + 10; i++) await c.run('about');
+  const jobs = c.getState().jobs;
+  assert.equal(jobs.length, MAX_JOBS);
+  assert.equal(jobs[0].line, 'slow');  // still running: kept
+  release();
+  assert.equal((await slow).state, 'done');
+});
+
+test('watch: a stream that ends is followed again', async () => {
+  const t = fakeTransport({'runtime ps': []});
+  const c = createClient(t);
+  const stop = c.watch();
+  t.endStreams();  // paperboatd restarted, or dropped the stream
+  await new Promise(r => setTimeout(r, 2100));
+  t.emit({event: 'lease.acquired', lease: 'l1'});
+  assert.equal(c.getState().events.length, 1);
+  stop();
 });

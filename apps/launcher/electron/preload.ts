@@ -33,6 +33,11 @@ const bridge: Bridge = {
   reveal: path => ipcRenderer.send('app:reveal', path),
   relaunch: () => ipcRenderer.send('launcher:relaunch'),
   openDocs: version => ipcRenderer.send('launcher:docs', version),
+  onSessions(fn) {
+    const on = () => fn();
+    ipcRenderer.on('launcher:sessions', on);
+    return () => void ipcRenderer.off('launcher:sessions', on);
+  },
   onGoto(fn) {
     const on = (_e: unknown, to: Goto) => fn(to);
     ipcRenderer.on('launcher:goto', on);

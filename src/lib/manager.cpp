@@ -585,7 +585,19 @@ json Manager::runtimes() {
     json on = json::object();
     for (auto& b : backends_) {
       const bool ok = unavailable(b->name()).empty() && b->can_run(m);
-      on[b->name()] = {{"usable", ok}, {"ready", ok && b->has_image(m)}};
+      const std::string key = b->name() + " " + m.id() + " " + m.image();
+      bool ready = false;
+      if (ok) {
+        {
+          std::lock_guard lock(have_image_mutex_);
+          ready = have_image_.contains(key);
+        }
+        if (!ready && (ready = b->has_image(m))) {
+          std::lock_guard lock(have_image_mutex_);
+          have_image_.insert(key);
+        }
+      }
+      on[b->name()] = {{"usable", ok}, {"ready", ready}};
     }
     j["backends"] = on;
     out.push_back(std::move(j));

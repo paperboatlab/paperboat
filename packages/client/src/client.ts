@@ -37,6 +37,9 @@ export interface State {
   errors: Partial<Record<'commands' | 'apps' | 'sessions' | 'runtimes' | 'instances', string>>;
 }
 
+/** The jobs kept: the newest, and every one still running. */
+export const MAX_JOBS = 200;
+
 export const emptyState = (): State => ({commands: [], apps: [], sessions: [], runtimes: null, instances: [], events: [], jobs: [], errors: {}});
 
 export interface Client {
@@ -47,7 +50,10 @@ export interface Client {
   /** Run a command line; resolves with the finished job (failed jobs resolve too). `text`: the
    * result is the CLI's own words (a terminal shows them as they are). */
   run(line: string, opts?: {text?: boolean}): Promise<Job>;
-  /** Follow paperboatd's events: instances refresh on each. Returns stop. */
+  /** A command line's JSON, as a poll asks it: no job, no refresh after. Throws the CLI's error. */
+  query(line: string): Promise<unknown>;
+  /** Follow paperboatd's events: instances refresh on each. A stream that ends (paperboatd restarted, or dropped it
+   * as stalled) is followed again. Returns stop. */
   watch(): () => void;
 }
 
@@ -60,6 +66,11 @@ export function createClient(t: Transport): Client {
     for (const l of listeners) l();
   };
   const setJob = (id: number, patch: Partial<Job>) => set(s => ({jobs: s.jobs.map(j => (j.id === id ? {...j, ...patch} : j))}));
+  // the oldest finished ones go first; a running one stays until it ends
+  const capped = (jobs: Job[]) => {
+    let over = jobs.length - MAX_JOBS;
+    return over <= 0 ? jobs : jobs.filter(j => j.state === 'running' || over-- <= 0);
+  };
 
   const load = async <K extends keyof State['errors']>(key: K, argv: string[], pick: (j: unknown) => State[K]) => {
     try {
@@ -92,7 +103,7 @@ export function createClient(t: Transport): Client {
       const found = findCommand(state.commands, words);
       const id = nextJob++;
       const job: Job = {id, line, command: found?.cmd.id ?? '', state: 'running', output: [], started: Date.now()};
-      set(s => ({jobs: [...s.jobs, job]}));
+      set(s => ({jobs: capped([...s.jobs, job])}));
       try {
         const result = await t.call(words, l => set(s => ({jobs: s.jobs.map(j => (j.id === id ? {...j, output: [...j.output, l]} : j))})), !opts.text);
         setJob(id, {state: 'done', result, ended: Date.now()});
@@ -101,16 +112,29 @@ export function createClient(t: Transport): Client {
         const app = typeof extra?.app === 'string' ? extra.app : undefined;
         setJob(id, {state: 'failed', error: (e as Error).message, app, extra, ended: Date.now()});
       }
+      const done = state.jobs.find(j => j.id === id)!;
       // ponytail: every list after every job; narrow it by command group if it ever shows
       await client.refresh({runtimes: state.runtimes !== null});
-      return state.jobs.find(j => j.id === id)!;
+      return done;
     },
+    query: line => t.call(splitWords(line)),
     watch() {
-      const s = t.stream(['runtime', 'events'], item => {
-        set(st => ({events: [...st.events, item as RuntimeEvent].slice(-200)}));
-        void refreshInstances();
-      });
-      return s.stop;
+      let stopped = false, s: ReturnType<Transport['stream']>, again: ReturnType<typeof setTimeout> | undefined;
+      const follow = () => {
+        s = t.stream(['runtime', 'events'], item => {
+          set(st => ({events: [...st.events, item as RuntimeEvent].slice(-200)}));
+          void refreshInstances();
+        });
+        void s.done.then(() => {
+          if (!stopped) again = setTimeout(() => (void refreshInstances(), follow()), 2000);
+        });
+      };
+      follow();
+      return () => {
+        stopped = true;
+        clearTimeout(again);
+        s.stop();
+      };
     },
   };
   return client;

@@ -24,7 +24,11 @@ struct Fake final : Backend {
   std::string name() const override { return name_; }
   Availability probe() override { return {ok_, ok_ ? "fake" : "fake is down", true, false}; }
   bool can_run(const Manifest& m) const override { return name_ == "native" ? !m.native_requires.empty() : !m.image_ref.empty(); }
-  bool has_image(const Manifest&) override { return images_; }
+  bool has_image(const Manifest&) override {
+    ++image_asks;
+    return images_;
+  }
+  std::atomic<int> image_asks = 0;
   ProcessResult pull(const Manifest&, ProcessOutputCallback) override {
     ++pulls;
     images_ = true;
@@ -700,4 +704,25 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   CHECK_FALSE(fs::exists(pa["deps"].get<std::string>()));
   CHECK_FALSE(fs::exists(ro["deps"].get<std::string>()));
   fs::remove_all(o.state);
+}
+
+// runtimes.list asked every engine for every runtime's image each time (a `podman image inspect` each, pb#172): one
+// that is there is known; a missing one is asked again, so a pull shows.
+TEST_CASE("runtimes asks for an image until it is there, then knows it", "[manager]") {
+  Rig rig(std::chrono::seconds(300), true, /*images=*/false);
+  const auto ready = [&] {
+    const json r = rig.manager->runtimes();
+    for (const auto& rt : r["runtimes"])
+      if (rt["id"] == "julia@1.0.0") return rt["backends"]["podman"]["ready"].get<bool>();
+    return false;
+  };
+  CHECK_FALSE(ready());
+  const int missing = rig.podman->image_asks;
+  CHECK_FALSE(ready());
+  CHECK(rig.podman->image_asks > missing);  // still missing: asked again
+  rig.manager->pull("julia", "podman", nullptr);
+  CHECK(ready());
+  const int there = rig.podman->image_asks;
+  CHECK(ready());
+  CHECK(rig.podman->image_asks == there);  // known now
 }

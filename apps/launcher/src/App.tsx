@@ -66,8 +66,9 @@ export function App({client}: {client: Client}) {
   useEffect(() => {
     void client.refresh({runtimes: true});
     const stop = client.watch();
-    // sessions and instances end on their own (an instance's exit can come with no event: a daemon restart ends the stream)
-    const t = setInterval(() => void client.refresh({instances: true}), 5000);
+    // instances follow the events, every list a job's end; sessions end on their own (an app's last window closed), so
+    // the lists are read again now and then besides (pb#172)
+    const t = setInterval(() => void client.refresh({instances: true}), 30_000);
     return () => (stop(), clearInterval(t));
   }, [client]);
   // paperboatd: a failure when it stops answering, the same toast turns done when it answers again
@@ -84,6 +85,7 @@ export function App({client}: {client: Client}) {
   useEffect(loadAbout, [loadAbout]);
   const updates = useUpdates({client, show, launcher: PAPERBOAT_VERSION, auto, onAbout: loadAbout});
   // a second `paperboat launcher --page …`: the running Launcher goes there
+  useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);
   useEffect(() => bridge().onGoto(to => isPage(to.page) && (setPage(to.page), setWant(to))), []);
 
   const stations = state.commands.some(c => c.group === 'Stations');

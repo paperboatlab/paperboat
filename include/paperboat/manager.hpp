@@ -158,6 +158,10 @@ class Manager {
   std::map<fs::path, std::shared_ptr<std::mutex>> signalling_;
   unsigned long long signals_ = 0;     // N
   std::mutex signal_mutex_;            // the two above, never held across a signal
+  // Images known to be there, by backend and image (runtimes.list asks for every runtime on every engine, each a
+  // `podman image inspect`): a missing one is asked again each time, and acquire always asks the backend itself.
+  std::set<std::string> have_image_;
+  std::mutex have_image_mutex_;
   mutable std::mutex unlisted_mutex_;  // after mutex_ when both are held
   std::map<std::string, int> unlisted_;  // backends whose last listing failed: how many in a row
   unsigned long long next_ = 0;

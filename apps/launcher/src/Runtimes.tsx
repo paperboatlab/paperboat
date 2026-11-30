@@ -90,7 +90,8 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
   useEffect(() => {
     if (!ids) return;
     const poll = () =>
-      ids.split(' ').forEach(id => void client.run(`runtime stats ${id}`).then(j => j.state === 'done' && setStats(s => ({...s, [id]: (j.result as {stats: typeof s[string]}).stats}))));
+      // a poll: no job and no refresh of every list after it (pb#171)
+      ids.split(' ').forEach(id => void client.query(`runtime stats ${id}`).then(r => setStats(s => ({...s, [id]: (r as {stats: typeof s[string]}).stats})), () => {}));
     poll();
     const t = setInterval(poll, 3000);
     return () => clearInterval(t);
