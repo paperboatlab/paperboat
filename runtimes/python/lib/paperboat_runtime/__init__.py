@@ -210,8 +210,12 @@ def _figures() -> set:
         return set()
 
 
+# A matplotlib figure or axes, or a plotly figure, by a base class: not a colormap, a Normalize or rcParams.
+_FIGURES = {("matplotlib.figure", "FigureBase"), ("matplotlib.axes._base", "_AxesBase"), ("plotly.basedatatypes", "BaseFigure")}
+
+
 def _is_figure(value) -> bool:
-    return (type(value).__module__ or "").split(".")[0] in ("matplotlib", "plotly")
+    return any((c.__module__, c.__name__) in _FIGURES for c in type(value).__mro__)
 
 
 class Session:

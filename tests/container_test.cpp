@@ -2,11 +2,13 @@
 // is skipped with a message when podman is not available.
 
 #include "daemon.hpp"
+#include "paperboat/catalog.hpp"
 #include "paperboat/runtime.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <csignal>
 #include <fstream>
 #include <functional>
@@ -45,18 +47,30 @@ std::pair<int, std::string> exec(ControlClient& c, json args) {
   return {code, text};
 }
 
-const char* kProbe = R"(
-using Sockets
-attempt(name, f) = try f(); println(name, " allowed") catch e; println(name, " denied ", typeof(e)) end
-attempt("network", () -> connect(ip"1.1.1.1", 53))
-attempt("rootfs", () -> open("/etc/pb-probe", "w"))
-attempt("project-write", () -> open("/work/project/new.txt", "w"))
-attempt("ipc-write", () -> write("/run/pb/ok", "x"))
-attempt("work-write", () -> write("/work/out/ok", "x"))
-attempt("tmp-write", () -> write("/tmp/ok", "x"))
-println("project-read ", strip(read("/work/project/data.txt", String)))
-println("uid ", ccall(:getuid, UInt32, ()), " caps ", split(split(read("/proc/self/status", String), "CapEff:")[2])[1])
-)";
+// What an instance may do, in sh: every runtime's image has it (and bash, timeout, id, grep, cut).
+const char* kProbe = R"sh(
+attempt() { if (eval "$2") 2>/dev/null; then echo "$1 allowed"; else echo "$1 denied"; fi; }
+attempt network 'timeout 5 bash -c "exec 3<>/dev/tcp/1.1.1.1/53"'
+attempt rootfs ': > /etc/pb-probe'
+attempt project-write ': > /work/project/new.txt'
+attempt ipc-write 'echo x > /run/pb/ok'
+attempt work-write 'echo x > /work/out/ok'
+attempt tmp-write 'echo x > /tmp/ok'
+echo "project-read $(cat /work/project/data.txt)"
+echo "uid $(id -u) caps $(grep CapEff /proc/self/status | cut -f2)"
+)sh";
+
+// The generic cases run on the first shipped runtime that runs commands (exec mode), whichever that is.
+const Manifest& any_runtime() {
+  static const Catalog c = [] {
+    Catalog shipped;
+    shipped.add_dir(PAPERBOAT_RUNTIMES_DIR);
+    return shipped;
+  }();
+  const auto m = std::ranges::find_if(c.all(), [](const Manifest& x) { return x.has_mode("exec") && !x.image_ref.empty(); });
+  REQUIRE(m != c.all().end());
+  return *m;
+}
 
 }  // namespace
 
@@ -68,7 +82,7 @@ TEST_CASE("isolation defaults hold inside a real container", "[podman]") {
   fs::create_directories(project);
   std::ofstream(project / "data.txt") << "42\n";
   auto c = d.client();
-  const auto [code, out] = exec(*c, {{"runtime", "julia"}, {"project", project.string()}, {"command", {"julia", "--startup-file=no", "-e", kProbe}}});
+  const auto [code, out] = exec(*c, {{"runtime", any_runtime().name}, {"project", project.string()}, {"command", {"sh", "-c", kProbe}}});
   INFO(out << d.log());
   CHECK(code == 0);
   CHECK_THAT(out, ContainsSubstring("network denied"));
@@ -160,7 +174,7 @@ TEST_CASE("a crashing runtime fails its lease with its exit code", "[podman]") {
   Daemon d;
   d.start();
   auto c = d.client();
-  const auto [code, out] = exec(*c, {{"runtime", "julia"}, {"command", {"sh", "-c", "echo bye; exit 3"}}});
+  const auto [code, out] = exec(*c, {{"runtime", any_runtime().name}, {"command", {"sh", "-c", "echo bye; exit 3"}}});
   CHECK(code == 3);
   CHECK_THAT(out, ContainsSubstring("bye"));
 }
@@ -172,7 +186,7 @@ TEST_CASE("a client that goes away releases its runtime", "[podman]") {
   std::string lease;
   {
     auto c = d.client();
-    lease = c->call("acquire", {{"runtime", "julia"}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
+    lease = c->call("acquire", {{"runtime", any_runtime().name}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
     REQUIRE(containers("paperboat.lease=" + lease).size() == 1);
   }  // the connection closes here
   CHECK(eventually([&] { return containers("paperboat.lease=" + lease).empty(); }));
@@ -184,7 +198,7 @@ TEST_CASE("no orphan after kill -9 of the daemon", "[podman]") {
   d.start();
   auto c = d.client();
   const std::string lease =
-      c->call("acquire", {{"runtime", "julia"}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
+      c->call("acquire", {{"runtime", any_runtime().name}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
   REQUIRE(containers("paperboat.lease=" + lease).size() == 1);
   d.kill9();
   INFO(d.log());
@@ -198,7 +212,7 @@ TEST_CASE("a new daemon reaps instances of a daemon that is gone", "[podman]") {
   const std::string tag = "paperboat.test=" + d.root.filename().string();
   const std::string stale = paths::boot_id() + ":999999999";
   const auto r = ProcessRunner::run_sync({"podman", "run", "-d", "--label", "paperboat.daemon=" + stale, "--label", tag,
-                                          "--network=none", "docker.io/library/julia:1.11.9-bookworm", "sleep", "300"},
+                                          "--network=none", any_runtime().image(), "sleep", "300"},
                                          {}, {}, 60s);
   REQUIRE(r.ok());
   REQUIRE(containers(tag).size() == 1);
@@ -211,18 +225,10 @@ TEST_CASE("a new daemon reaps instances of a daemon that is gone", "[podman]") {
 TEST_CASE("a runtime added by file alone runs, with no daemon change", "[podman]") {
   NEED_PODMAN();
   Daemon d;
-  // Same image as julia, a new name, a station mode with its own entry.
-  std::ofstream(d.extra / "echo.runtime.toml") << R"toml(
-name = "echo"
-version = "0.1"
-protocol = "paperboat-runtime/0"
-modes = ["station"]
-[image]
-ref = "docker.io/library/julia:1.11.9-bookworm"
-digest = "sha256:d291bad1d6ceb1c41571d50c3f382b9fa3588473d8564ef817675958f2dbb753"
-[entry]
-station = ["sh", "-c", "printf %s {lease} > {ipc}/hello; exec sleep 300"]
-)toml";
+  // A shipped runtime's image, a new name, a station mode with its own entry.
+  std::ofstream(d.extra / "echo.runtime.toml") << "name = \"echo\"\nversion = \"0.1\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"station\"]\n"
+                                                   "[image]\nref = \"" << any_runtime().image_ref << "\"\ndigest = \"" << any_runtime().image_digest << "\"\n"
+                                                   "[entry]\nstation = [\"sh\", \"-c\", \"printf %s {lease} > {ipc}/hello; exec sleep 300\"]\n";
   d.start();
   auto c = d.client();
   const json l = c->call("acquire", {{"runtime", "echo"}});
@@ -244,7 +250,7 @@ TEST_CASE("stats come from the backend", "[podman]") {
   d.start();
   auto c = d.client();
   const std::string lease =
-      c->call("acquire", {{"runtime", "julia"}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
+      c->call("acquire", {{"runtime", any_runtime().name}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
   const json s = c->call("stats", {{"lease", lease}})["stats"];
   INFO(s.dump());
   CHECK(s["memory_bytes"].get<long long>() > 0);

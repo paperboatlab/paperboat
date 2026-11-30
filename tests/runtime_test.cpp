@@ -518,12 +518,16 @@ TEST_CASE("python: a figure says it isn't shown yet", "[runtime]") {
   };
   const std::string note = "Figures from Python aren't shown yet in this release; for plots, use a Julia cell with JulixPlot for now.";
   CHECK(err("import sys, types\n"
-            "class Figure: pass\n"
-            "Figure.__module__ = 'matplotlib.figure'\n"
+            "class FigureBase: pass\n"
+            "FigureBase.__module__ = 'matplotlib.figure'\n"
+            "class Figure(FigureBase): pass\n"
+            "class Normalize: pass\n"
+            "Normalize.__module__ = 'matplotlib.colors'\n"
             "plt = types.ModuleType('matplotlib.pyplot'); figs = []; plt.get_fignums = lambda: list(figs)\n"
             "sys.modules['matplotlib.pyplot'] = plt\n"
             "1 + 1").empty());
   CHECK_THAT(err("Figure()"), ContainsSubstring(note));
+  CHECK(err("Normalize()").empty());  // matplotlib, but not a figure
   CHECK_THAT(err("figs.append(1)"), ContainsSubstring(note));  // plt.plot or plt.show: a new figure
   CHECK(err("x = 2").empty());                                   // that figure is old news
   CHECK_THAT(err("display(Figure())"), ContainsSubstring(note));
