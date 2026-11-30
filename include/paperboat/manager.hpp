@@ -148,6 +148,13 @@ class Manager {
     std::chrono::steady_clock::time_point until, next;
   };
   std::map<std::string, Interrupted> interrupted_;  // by lease
+  // SIGINT with the <ipc>/interrupting handshake ("sending N", then "sent N"): the next request, which writes
+  // `cell` first and reads `interrupting` after, either is seen here or waits for this signal and drops it.
+  // Sent when `cell` reads `only` ("": always). Returns whether it was, and what `cell` read.
+  bool signal_cell(const fs::path& ipc, const std::string& backend, const std::string& instance, const std::string& only,
+                   std::string& cell);
+  std::mutex signal_mutex_;            // one handshake at a time: their writes to `interrupting` never interleave
+  unsigned long long signals_ = 0;     // N, under signal_mutex_
   mutable std::mutex unlisted_mutex_;  // after mutex_ when both are held
   std::map<std::string, int> unlisted_;  // backends whose last listing failed: how many in a row
   unsigned long long next_ = 0;

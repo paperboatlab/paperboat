@@ -400,6 +400,7 @@ mutable struct Session
     in_code::Threads.Atomic{Bool}  # the root task is in the request's own code (`request_code`)
     marker::String                 # holds the running request's number for the daemon, which interrupts it again if it goes on (pb#114)
     count::Int
+    seen::Int                      # the last interrupt the daemon counted (`interrupting`) that `settle` saw
 end
 
 # Module() defines neither eval nor include (only `module` does): a cell's include resolves as a file's
@@ -413,7 +414,7 @@ function newmodule()
     end)
     m
 end
-Session(mod::Module, marker::String = "") = Session(mod, Channel{Any}(Inf), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false), marker, 0)
+Session(mod::Module, marker::String = "") = Session(mod, Channel{Any}(Inf), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false), marker, 0, 0)
 
 # The cell's output streams to the client while `f` runs; its displays go there too. Called deferring:
 # only `f`, the cell's own code, can be interrupted. Julia drops an interrupt that lands in type inference,
@@ -634,27 +635,30 @@ function mark(s::Session, text::String)
     end
 end
 
-# The daemon sends an interrupt again with `interrupting` saying "sending" (written before it reads `cell`)
-# and then "sent". A request writes `cell` first and reads `interrupting` after, so either the daemon sees
-# this request's number and sends nothing, or this request sees the signal coming: it waits for it, however
-# long the kill takes, and drops it, as it was never this one's.
-const KILL_TIME = 25.0  # the daemon gives `podman kill` 20 s: a "sending" older than that is a daemon that died
+# The daemon sends each interrupt with `interrupting` saying "sending N" (written before it reads `cell`) and
+# then "sent N", N counting its signals. A request writes `cell` first and reads `interrupting` after, so either
+# the daemon sees this request's number (and sends nothing again), or this request sees the signal coming: it
+# waits for it, however long the kill takes, and drops it, as it was never this one's. By N and this runtime's own
+# clock, never the file's time: the daemon's clock can be another machine's (podman machine on macOS).
+const KILL_TIME = 25  # s: the daemon gives `podman kill` 20; a "sending" for longer is a daemon that died
 
 function settle(s::Session)
     isempty(s.marker) && return
     interrupting = joinpath(dirname(s.marker), "interrupting")
-    said() = try
-        (read(interrupting, String), mtime(interrupting))
-    catch
-        ("", 0.0)
+    function said()
+        w = try split(read(interrupting, String)) catch; String[] end
+        n = length(w) == 2 ? tryparse(Int, w[2]) : nothing
+        n === nothing ? ("", 0) : (String(w[1]), n)
     end
-    what, at = said()
-    while what == "sending" && time() - at < KILL_TIME
+    what, n = said()
+    n > s.seen || return  # none since the last one this runtime dropped or took
+    t0 = time_ns()
+    while what == "sending" && time_ns() - t0 < KILL_TIME * 10^9
         sleep(0.01)
-        what, at = said()
+        what, n = said()
     end
-    what == "sent" && time() - at < 2 || return  # none on its way
-    sleep(max(0.0, at + 0.1 - time()))  # its last hop: podman's init passes it on
+    s.seen = n
+    sleep(0.1)  # its last hop: podman's init passes it on
     try
         reenable_sigint(() -> nothing)  # one that came lands here
     catch e

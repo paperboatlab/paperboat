@@ -627,14 +627,30 @@ bool Manager::interrupt(const std::string& id) {
     name = it->second->instance.name;
     ipc = it->second->ipc;
   }
-  const std::string cell = running_cell(ipc);
-  Backend* b = backend_named(backend);
-  const bool delivered = b && b->signal(name, 2 /*SIGINT*/);
+  std::string cell;
+  const bool delivered = signal_cell(ipc, backend, name, "", cell);
   emit({{"event", "runtime.interrupted"}, {"lease", id}, {"cell", cell}, {"delivered", delivered}});
   std::lock_guard lock(mutex_);
   if (delivered && !cell.empty())
     interrupted_[id] = {cell, Clock::now() + options_.reinterrupt_for, Clock::now() + options_.reinterrupt_after};
   return delivered;
+}
+
+bool Manager::signal_cell(const fs::path& ipc, const std::string& backend, const std::string& instance, const std::string& only,
+                          std::string& cell) {
+  std::lock_guard lock(signal_mutex_);
+  const std::string n = std::to_string(++signals_);
+  const auto say = [&](const std::string& what) {  // replaced whole: the runtime reads it at any time
+    std::error_code ec;
+    std::ofstream(ipc / "interrupting.tmp") << what << ' ' << n;
+    fs::rename(ipc / "interrupting.tmp", ipc / "interrupting", ec);
+  };
+  say("sending");
+  cell = running_cell(ipc);
+  Backend* b = only.empty() || cell == only ? backend_named(backend) : nullptr;
+  const bool sent = b && b->signal(instance, 2 /*SIGINT*/);
+  say("sent");
+  return sent;
 }
 
 void Manager::reinterrupt() {
@@ -656,24 +672,12 @@ void Manager::reinterrupt() {
     }
   }
   for (const auto& a : again) {
-    // `interrupting` says "sending" before `cell` is read, "sent" once the signal is: the next request, which
-    // writes `cell` first and reads `interrupting` after, either is seen here (and sent nothing) or waits
-    // for this signal, however long the kill takes, and drops it.
-    const fs::path interrupting = a.ipc / "interrupting";
-    const auto say = [&](const char* what) {  // replaced whole: the runtime reads it at any time
-      std::error_code ec;
-      std::ofstream(a.ipc / "interrupting.tmp") << what;
-      fs::rename(a.ipc / "interrupting.tmp", interrupting, ec);
-    };
-    say("sending");
-    const bool same = running_cell(a.ipc) == a.cell;
-    Backend* b = same ? backend_named(a.backend) : nullptr;
-    if (b) b->signal(a.name, 2 /*SIGINT*/);
-    say("sent");
+    std::string cell;
+    signal_cell(a.ipc, a.backend, a.name, a.cell, cell);  // never to a request that ended, nor the next
     std::lock_guard lock(mutex_);
     const auto it = interrupted_.find(a.lease);
     if (it == interrupted_.end() || it->second.cell != a.cell) continue;  // interrupted again meanwhile: that one counts
-    if (!b) {
+    if (cell != a.cell) {
       interrupted_.erase(it);
       continue;
     }

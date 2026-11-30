@@ -85,7 +85,7 @@ std::string text(const json& r) { return r["data"].is_object() ? r["data"].value
 
 }  // namespace
 
-TEST_CASE("an interrupt sent again through a slow podman kill never stops the next cell (pb#114)", "[runtime]") {
+TEST_CASE("an interrupt through a slow podman kill never stops the next cell (pb#114)", "[runtime]") {
   if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
   Daemon d;
   // podman as the daemon runs it: `kill` takes 3 s (a loaded host), the rest as it is
@@ -100,26 +100,68 @@ TEST_CASE("an interrupt sent again through a slow podman kill never stops the ne
   const std::string ipc = lease["ipc"];
   RuntimeClient rt(ipc, std::chrono::seconds(180)), queued(ipc, std::chrono::seconds(180));
   rt.request("eval", {{"code", "1"}});  // compiled: the cells below start at once
-  // Cell 1 takes its interrupts (as Julia drops one in type inference) and ends once the daemon sends one
-  // again, with that signal's kill still under way when cell 2 starts.
-  auto first = std::async(std::launch::async, [&] {
-    return text(rt.request("eval", {{"code", "while !isfile(joinpath(ENV[\"PAPERBOAT_IPC\"], \"interrupting\")); try; sleep(0.01); catch; end; end; "
-                                              "disable_sigint(() -> sleep(0.2)); 1"}}));
-  });
-  std::this_thread::sleep_for(1s);
-  CHECK(control->call("interrupt", {{"lease", lease["id"]}})["delivered"] == true);
-  auto second = std::async(std::launch::async, [&] {
-    try {
-      return text(queued.request("eval", {{"code", "sleep(5); 2"}}));
-    } catch (const RuntimeError& e) {
-      return e.type;
-    }
-  });
-  CHECK(first.get() == "1");
-  CHECK(second.get() == "2");
-  std::ifstream log(d.root / "daemon.log");
-  CHECK_THAT(std::string(std::istreambuf_iterator<char>(log), {}), ContainsSubstring("again: request"));  // the path under test
+  const auto eval = [](RuntimeClient& c, const std::string& code) {
+    return std::async(std::launch::async, [&c, code] {
+      try {
+        return text(c.request("eval", {{"code", code}}));
+      } catch (const RuntimeError& e) {
+        return e.type;
+      }
+    });
+  };
+  std::string log;
+  SECTION("sent again") {
+    // Cell 1 takes its interrupts (as Julia drops one in type inference) and ends once the daemon sends one
+    // again (its second signal), with that signal's kill still under way when cell 2 starts.
+    auto first = eval(rt, "f = joinpath(ENV[\"PAPERBOAT_IPC\"], \"interrupting\"); "
+                          "while true; try; w = split(read(f, String)); w[1] == \"sending\" && parse(Int, w[2]) >= 2 && break; sleep(0.01); "
+                          "catch; end; end; disable_sigint(() -> sleep(0.2)); 1");
+    std::this_thread::sleep_for(1s);
+    CHECK(control->call("interrupt", {{"lease", lease["id"]}})["delivered"] == true);
+    auto second = eval(queued, "sleep(5); 2");
+    CHECK(first.get() == "1");
+    CHECK(second.get() == "2");
+    std::ifstream in(d.root / "daemon.log");
+    log.assign(std::istreambuf_iterator<char>(in), {});
+    CHECK_THAT(log, ContainsSubstring("again: request"));  // the path under test
+  }
+  SECTION("the first one") {
+    // Cell 1 ends on its own while the interrupt's kill is under way; cell 2 was queued behind it.
+    auto first = eval(rt, "sleep(1.5); 1");
+    std::this_thread::sleep_for(200ms);
+    auto second = eval(queued, "sleep(5); 2");
+    std::this_thread::sleep_for(600ms);
+    CHECK(control->call("interrupt", {{"lease", lease["id"]}})["delivered"] == true);  // returns with the kill, 3 s on
+    CHECK(first.get() == "1");
+    CHECK(second.get() == "2");
+  }
   control->call("release", {{"lease", lease["id"]}});
+}
+
+TEST_CASE("a daemon whose clock is not the runtime's never holds up a request (pb#114)", "[runtime]") {
+  if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
+  // podman machine on macOS: the ipc folder is shared with a VM whose clock drifts. The runtime goes by the
+  // daemon's count and its own clock, never the file's time.
+  Rig rig("julia", "podman", "session");
+  RuntimeClient& rt = *rig.rt;
+  rt.request("eval", {{"code", "1"}});
+  CHECK(rig.control->call("interrupt", {{"lease", rig.lease["id"]}})["delivered"] == true);  // no cell: dropped
+  const fs::path interrupting = fs::path(rig.lease["ipc"].get<std::string>()) / "interrupting";  // as the daemon left it
+  std::string what;
+  long n = 0;
+  std::ifstream(interrupting) >> what >> n;
+  REQUIRE(what == "sent");
+  const auto took = [&](std::chrono::seconds skew) {
+    fs::last_write_time(interrupting, fs::file_time_type::clock::now() + skew);
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
+    return std::chrono::steady_clock::now() - t0;
+  };
+  CHECK(took(8s) < 2s);  // the daemon's clock 8 s ahead: no wait for the skew
+  // a daemon that died mid-send, its clock 40 s ahead: waited for 25 s at most (by the runtime's clock), once
+  std::ofstream(interrupting) << "sending" << (n ? " " + std::to_string(n + 1) : "");
+  CHECK(took(40s) < 30s);
+  CHECK(took(40s) < 2s);
 }
 
 TEST_CASE("session mode", "[runtime]") {

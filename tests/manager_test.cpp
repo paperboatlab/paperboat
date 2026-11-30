@@ -593,8 +593,10 @@ TEST_CASE("an interrupted request still running is interrupted again, never the 
     CHECK(rig.manager->interrupt(id));
     CHECK(again(3) == 4);
     std::string said;
-    std::ifstream(cell.parent_path() / "interrupting") >> said;
+    int n = 0;
+    std::ifstream(cell.parent_path() / "interrupting") >> said >> n;
     CHECK(said == "sent");  // "sending" only while the signal is
+    CHECK(n == 4);          // the first interrupt and each re-send, counted
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     CHECK(again(3) == 4);  // past reinterrupt_for
     CHECK(rig.podman->signals.back() == std::pair<std::string, int>(l["instance"], 2));
