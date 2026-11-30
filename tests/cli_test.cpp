@@ -478,6 +478,21 @@ TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli
   fs::remove_all(kHome);
 }
 
+// A name is never a path (pb#177): `app uninstall ../config` removed <home>/config.toml, as if it were an app's marker.
+TEST_CASE("app uninstall and session logs take names, never paths", "[cli]") {
+  fs::create_directories(kHome / "apps");
+  std::ofstream(kHome / "config.toml") << "channel = \"beta\"\n";
+  const auto r = cli({"app", "uninstall", "../config"});
+  CHECK(r.exit_code == 2);
+  CHECK(fs::exists(kHome / "config.toml"));
+  fs::create_directories(kHome / "run" / "sessions");
+  std::ofstream(kHome / "secret.log") << "not a session's\n";
+  const auto l = cli({"session", "logs", "../../secret", "--json"});
+  CHECK(l.exit_code == 2);
+  CHECK_THAT(l.stdout_text, !ContainsSubstring("not a session's"));
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("launcher: the Launcher on a page and a runtime (an app's Manage runtimes…)", "[cli]") {
   const fs::path stand_in = kHome / "launcher", seen = kHome / "launcher-page-args";
   fs::create_directories(kHome);

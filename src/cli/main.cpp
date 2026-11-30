@@ -338,6 +338,13 @@ std::string need_arg(Args& a, const char* what) {
   return a.arg(0);
 }
 
+// An app's or a session's name, which becomes a file name under <home>/apps or the sessions folder: never a path.
+std::string need_name(Args& a, const char* what) {
+  const std::string n = need_arg(a, what);
+  if (n.find('/') != std::string::npos || n == "." || n == "..") throw Failure(std::string("no ") + what + " named " + n, 2);
+  return n;
+}
+
 // The last n lines of a file.
 std::string tail(const fs::path& file, std::size_t n) {
   std::ifstream in(file);
@@ -913,7 +920,7 @@ int app_uninstall(Args& a) {
     for (const auto& f : fs::directory_iterator(paths::home() / "apps", ec))
       if (f.path().extension() == ".toml") apps.push_back(f.path().stem().string());
   } else {
-    apps.push_back(need_arg(a, "app"));
+    apps.push_back(need_name(a, "app"));
     if (installed(apps[0]).is_null()) throw Failure(apps[0] + " is not installed", 2);
   }
   for (const auto& app : apps) remove_app(app);
@@ -981,7 +988,7 @@ int session_list(Args& a) {
 
 // The last lines, then follows (tail -F); --json: the last lines only.
 int session_logs(Args& a) {
-  const std::string id = need_arg(a, "session");
+  const std::string id = need_name(a, "session");
   const fs::path log = sessions_dir() / (id + ".log");
   if (!fs::exists(log)) throw Failure("no session named " + id + "; paperboat session list shows them", 2);
   const std::string n = a.get("--tail", "200");
