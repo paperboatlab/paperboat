@@ -17,7 +17,6 @@ import {Hubs} from './Hubs.tsx';
 import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
 import {Toolkits} from './Toolkits.tsx';
-import pkg from '../package.json' with {type: 'json'};
 
 // what the Launcher ships beyond the kit (About lists the kit's after these)
 const OWN: Credit[] = [
@@ -83,7 +82,7 @@ export function App({client}: {client: Client}) {
   }, [daemon, show]);
   const loadAbout = useCallback(() => void client.run('about').then(j => j.state === 'done' && setAbout(j.result as typeof about)), [client]);
   useEffect(loadAbout, [loadAbout]);
-  const updates = useUpdates({client, show, launcher: pkg.version, auto, onAbout: loadAbout});
+  const updates = useUpdates({client, show, launcher: PAPERBOAT_VERSION, auto, onAbout: loadAbout});
   // a second `paperboat launcher --page …`: the running Launcher goes there
   useEffect(() => bridge().onGoto(to => isPage(to.page) && (setPage(to.page), setWant(to))), []);
 
@@ -100,7 +99,7 @@ export function App({client}: {client: Client}) {
   const pages = base.map((p, i) => ({...p, keys: `Alt+${i + 1}`}));
   const checkUpdates = () => void updates.check(true);
   const openAbout = () => (loadAbout(), setAboutOpen(true));
-  const openDocs = () => bridge().openDocs(about?.paperboat ?? pkg.version);
+  const openDocs = () => bridge().openDocs(about?.paperboat ?? PAPERBOAT_VERSION);
 
   // Ctrl+K: every command of the registry. One with nothing to fill in runs; else the Console gets it.
   const items: SearchItem[] = useMemo(
@@ -183,7 +182,7 @@ export function App({client}: {client: Client}) {
       {search && <Search items={items} scopes={['All', 'Pages', ...new Set(state.commands.filter(c => !c.tui).map(c => c.group))]} placeholder="Run a command or go to a page" onClose={() => setSearch(false)} />}
       {aboutOpen && (
         <About app="paperboat" role="Apps, runtimes and every command, on your computer" version={about?.paperboat ?? '…'}
-          info={about ? `Launcher ${pkg.version} · CLI ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : `Launcher ${pkg.version}`}
+          info={about ? `Launcher ${PAPERBOAT_VERSION} · CLI ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : `Launcher ${PAPERBOAT_VERSION}`}
           repo="paperboatlab/paperboat" credits={OWN} onCheckUpdates={checkUpdates} onClose={() => setAboutOpen(false)} />
       )}
       {settings && (

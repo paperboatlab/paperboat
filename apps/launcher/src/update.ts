@@ -47,7 +47,7 @@ export function progressWords(line: string): string | null {
 }
 
 /** What a restart restarts once `cli` is the version on disk: the Launcher when it runs an older one, paperboatd
- *  when it does. A checkout's Launcher is its package.json's 0.2.0, never older than a 0.2.0 beta. */
+ *  when it does. A checkout's Launcher is 0.2.0-dev, as its CLI: never older than a 0.2.0 beta. */
 export function restartNeeds(cli: string, launcher: string, daemon?: string | null) {
   const older = (v: string) => compareVersions(cli, v) > 0;
   return {launcher: older(launcher), daemon: !!daemon && older(daemon)};
