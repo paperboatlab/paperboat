@@ -128,7 +128,11 @@ struct Args {
   std::vector<std::string> pos;              // after the command's words
   std::map<std::string, std::string> opt;    // --flag value, or "1"
   bool json_out = false;
-  fs::path socket;  // --socket, else paths::control_socket() (main: it can refuse)
+  fs::path socket_path;  // --socket, else paths::control_socket() when a command needs it: that can refuse (pb#176)
+  const fs::path& socket() {
+    if (socket_path.empty()) socket_path = paths::control_socket();
+    return socket_path;
+  }
   bool has(const std::string& k) const { return opt.contains(k); }
   std::string get(const std::string& k, const std::string& d = "") const {
     const auto it = opt.find(k);
@@ -151,7 +155,7 @@ Args parse(int argc, char** argv) {
     else if (s.starts_with("--") && s.size() > 2) a.opt[s] = "1";
     else plain.push_back(s);
   }
-  if (a.has("--socket")) a.socket = a.get("--socket");
+  if (a.has("--socket")) a.socket_path = a.get("--socket");
   std::size_t best = 0;
   for (const auto& c : registry()) {
     if (c.tui) continue;
@@ -278,7 +282,7 @@ Failure unknown_command(const std::vector<std::string>& pos) {
 
 ControlClient& daemon(Args& a) {
   static std::unique_ptr<ControlClient> c;
-  if (!c) c = std::make_unique<ControlClient>(a.socket);
+  if (!c) c = std::make_unique<ControlClient>(a.socket());
   return *c;
 }
 
@@ -1757,7 +1761,7 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
   // paperboatd keeps running the old binary until it restarts, and a restart ends its instances
   json daemon = nullptr;
   try {
-    ControlClient c(a.socket, false);
+    ControlClient c(a.socket(), false);
     const std::string v = c.call("hello")["version"];
     daemon = {{"version", v}, {"older", compare_versions(v, version) < 0}, {"instances", c.call("ps")}};
   } catch (const ControlError&) {
@@ -1801,7 +1805,7 @@ int paperboat_update(Args& a) {
 int paperboat_about(Args& a) {
   json about = {{"paperboat", PAPERBOAT_VERSION}, {"channel", channel()}, {"daemon", nullptr}, {"home", paths::home().string()}, {"apps", json::array()}, {"toolkits", json::array()}};
   try {
-    ControlClient c(a.socket, false);
+    ControlClient c(a.socket(), false);
     const json h = c.call("hello");
     about["daemon"] = {{"version", h["version"]}, {"pid", h["pid"]}, {"runtimes", c.call("runtimes.list")["runtimes"].size()}};
   } catch (const ControlError&) {
@@ -1822,10 +1826,10 @@ int paperboat_daemon(Args& a) {
   const std::string sub = a.arg(0).empty() ? "status" : a.arg(0);
   if (sub == "status") {
     try {
-      ControlClient c(a.socket, false);
+      ControlClient c(a.socket(), false);
       const json r = c.call("hello");
       if (a.json_out) return print_json(r), 0;
-      std::cout << "paperboatd " << r["version"].get<std::string>() << " (pid " << r["pid"] << ") on " << a.socket.string() << "\n";
+      std::cout << "paperboatd " << r["version"].get<std::string>() << " (pid " << r["pid"] << ") on " << a.socket().string() << "\n";
       return 0;
     } catch (const ControlError&) {
       if (a.json_out) return print_json({{"running", false}}), 1;
@@ -1836,14 +1840,14 @@ int paperboat_daemon(Args& a) {
   if (sub == "stop") {
     pid_t pid = 0;
     try {
-      ControlClient c(a.socket, false);
+      ControlClient c(a.socket(), false);
       pid = c.call("hello")["pid"].get<pid_t>();
       c.call("shutdown");
     } catch (const ControlError&) {
     }
     // it answers before it stops (its runtimes first): wait until it is gone, or has let go of its lock (exited, not yet
     // reaped), so a daemon started next can start; a client of the old one may already have started that next one
-    if (const int fd = pid > 0 ? ::open((a.socket.string() + ".lock").c_str(), O_RDWR | O_CLOEXEC) : -1; fd >= 0) {
+    if (const int fd = pid > 0 ? ::open((a.socket().string() + ".lock").c_str(), O_RDWR | O_CLOEXEC) : -1; fd >= 0) {
       for (int i = 0; i < 600 && ::kill(pid, 0) == 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
       ::close(fd);
@@ -1934,7 +1938,6 @@ int main(int argc, char** argv) {
       std::cout << "paperboat " << PAPERBOAT_VERSION << "\n";
       return 0;
     }
-    if (a.socket.empty()) a.socket = paths::control_socket();
     if (!a.cmd) {
       if (a.pos.empty() && !a.json_out) {  // no command: the TUI on a terminal, else the help
         launch_tui();

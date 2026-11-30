@@ -8,8 +8,11 @@
 getent passwd | while IFS=: read -r user _ uid _ _ home _; do
   [ -d "$home/.local/share/paperboat/apps" ] || continue
   [ "$uid" -ge 1000 ] 2>/dev/null || [ "$uid" = 0 ] || continue
-  # runuser sets no XDG_RUNTIME_DIR: without it the CLI looks for the sessions and paperboatd's socket elsewhere
-  runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" /usr/bin/paperboat app uninstall --all >/dev/null 2>&1 || :
-  runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" /usr/bin/paperboat daemon stop >/dev/null 2>&1 || :
+  # runuser sets no XDG_RUNTIME_DIR: without it the CLI looks for the sessions and paperboatd's socket elsewhere. Only
+  # one the user has (logged in): else the CLI's own fallback, where a CLI without one put them
+  rt="${PAPERBOAT_USER_RUNTIME_DIRS:-/run/user}/$uid"  # the tests' stand-in for /run/user
+  if [ -d "$rt" ]; then set -- XDG_RUNTIME_DIR="$rt"; else set --; fi
+  runuser -u "$user" -- env HOME="$home" "$@" /usr/bin/paperboat app uninstall --all >/dev/null 2>&1 || :
+  runuser -u "$user" -- env HOME="$home" "$@" /usr/bin/paperboat daemon stop >/dev/null 2>&1 || :
 done
 exit 0

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createClient, MAX_JOBS} from '../src/client.ts';
+import {createClient, MAX_JOBS, WATCH_RETRY_MS} from '../src/client.ts';
 import {fakeTransport} from '../src/fake.ts';
 import {CliError} from '../src/transport.ts';
 
@@ -93,13 +93,26 @@ test('jobs are capped: the oldest finished go, a running one stays', async () =>
   assert.equal((await slow).state, 'done');
 });
 
-test('watch: a stream that ends is followed again', async () => {
-  const t = fakeTransport({'runtime ps': []});
-  const c = createClient(t);
+test('watch: a stream that ends is followed again, later each time it ends with no event between', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const f = fakeTransport({'runtime ps': []});
+  const c = createClient(f);
   const stop = c.watch();
-  t.endStreams();  // paperboatd restarted, or dropped the stream
-  await new Promise(r => setTimeout(r, 2100));
-  t.emit({event: 'lease.acquired', lease: 'l1'});
+  const settle = () => new Promise(r => setImmediate(r));
+  const followedAfter = async (ms: number) => {  // ends the stream; is it followed again ms later, not before?
+    const before = f.streams();
+    f.endStreams();
+    await settle();
+    t.mock.timers.tick(ms - 1);
+    const early = f.streams() > before - 1;
+    t.mock.timers.tick(1);
+    return !early && f.streams() === before;
+  };
+  assert.ok(await followedAfter(WATCH_RETRY_MS));
+  assert.ok(await followedAfter(2 * WATCH_RETRY_MS));  // nothing came: twice as long
+  assert.ok(await followedAfter(4 * WATCH_RETRY_MS));
+  f.emit({event: 'lease.acquired', lease: 'l1'});        // it works again
   assert.equal(c.getState().events.length, 1);
+  assert.ok(await followedAfter(WATCH_RETRY_MS));
   stop();
 });

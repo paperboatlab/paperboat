@@ -137,6 +137,14 @@ struct Client {
 std::mutex g_clients_mutex;
 std::list<std::shared_ptr<Client>> g_clients;
 std::atomic<bool> g_stop{false};
+int g_wake = -1;  // the write end of the accept loop's self-pipe
+
+// Ends the accept loop at once, on every platform (macOS's shutdown() of a listening socket doesn't end an accept, pb#211).
+void stop_daemon() {
+  g_stop = true;
+  const char c = 0;
+  [[maybe_unused]] const auto n = ::write(g_wake, &c, 1);  // async-signal-safe; a full pipe is woken already
+}
 std::atomic<long long> g_last_activity{0};
 
 long long now_s() {
@@ -200,7 +208,7 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
     return json::object();
   }
   if (op == "shutdown") {
-    g_stop = true;
+    stop_daemon();
     return json::object();
   }
   throw std::runtime_error("unknown op \"" + op + "\"");
@@ -382,17 +390,21 @@ int main(int argc, char** argv) {
   for (const auto& name : manager.reap(daemon_alive)) log("reaped " + name + " (its daemon is gone)");
 
   const int listen_fd = listen_on(socket);
-  if (listen_fd < 0) {
+  int wake[2];
+  if (listen_fd < 0 || posix::pipe_cloexec(wake) != 0) {
     log("cannot listen on " + socket.string() + ": " + std::strerror(errno));
     return 1;
   }
+  ::fcntl(listen_fd, F_SETFL, ::fcntl(listen_fd, F_GETFL) | O_NONBLOCK);
+  ::fcntl(wake[1], F_SETFL, ::fcntl(wake[1], F_GETFL) | O_NONBLOCK);
+  g_wake = wake[1];
   log("serving " + std::string(kControlProtocol) + " on " + socket.string() + " as " + daemon_id);
   g_last_activity = now_s();
 
   std::thread signals([&] {
     int sig = 0;
     sigwait(&sigs, &sig);
-    g_stop = true;
+    stop_daemon();
   });
   signals.detach();
 
@@ -409,23 +421,19 @@ int main(int argc, char** argv) {
       }
       if (!clients && manager.empty() && idle_exit > 0 && now_s() - g_last_activity >= idle_exit) {
         log("idle for " + std::to_string(idle_exit) + " s: exiting");
-        g_stop = true;
+        stop_daemon();
       }
     }
-    ::shutdown(listen_fd, SHUT_RDWR);  // wakes accept()
   });
 
   int next_client = 0;
   while (!g_stop) {
-    // Looks at g_stop twice a second: macOS's shutdown() of a listening socket doesn't end a blocked accept, so a stop
-    // waited for the next client to connect (pb#211)
-    pollfd ready{listen_fd, POLLIN, 0};
-    if (::poll(&ready, 1, 500) <= 0) continue;
+    // the listening socket, or the wake of a stop; non-blocking, so a connection gone before accept() holds up nothing
+    pollfd ready[2] = {{listen_fd, POLLIN, 0}, {wake[0], POLLIN, 0}};
+    if (::poll(ready, 2, -1) <= 0 || ready[1].revents) continue;
     const int fd = posix::accept_cloexec(listen_fd);
-    if (fd < 0) {
-      if (g_stop) break;
-      continue;
-    }
+    if (fd < 0) continue;
+    ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) & ~O_NONBLOCK);  // macOS: accept() hands on the listener's O_NONBLOCK
     const timeval send_timeout{kSendTimeoutS, 0};
     ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof send_timeout);
     auto c = std::make_shared<Client>();

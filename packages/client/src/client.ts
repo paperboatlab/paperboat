@@ -39,6 +39,8 @@ export interface State {
 
 /** The jobs kept: the newest, and every one still running. */
 export const MAX_JOBS = 200;
+/** watch(): the first wait before following an ended event stream again, and the longest. */
+export const WATCH_RETRY_MS = 2000, WATCH_RETRY_MAX_MS = 60_000;
 
 export const emptyState = (): State => ({commands: [], apps: [], sessions: [], runtimes: null, instances: [], events: [], jobs: [], errors: {}});
 
@@ -120,13 +122,18 @@ export function createClient(t: Transport): Client {
     query: line => t.call(splitWords(line)),
     watch() {
       let stopped = false, s: ReturnType<Transport['stream']>, again: ReturnType<typeof setTimeout> | undefined;
+      // 2 s after it ends, twice that after each end with no event between (paperboatd failing to start), up to a minute
+      let delay = WATCH_RETRY_MS;
       const follow = () => {
         s = t.stream(['runtime', 'events'], item => {
+          delay = WATCH_RETRY_MS;
           set(st => ({events: [...st.events, item as RuntimeEvent].slice(-200)}));
           void refreshInstances();
         });
         void s.done.then(() => {
-          if (!stopped) again = setTimeout(() => (void refreshInstances(), follow()), 2000);
+          if (stopped) return;
+          again = setTimeout(() => (void refreshInstances(), follow()), delay);
+          delay = Math.min(delay * 2, WATCH_RETRY_MAX_MS);
         });
       };
       follow();

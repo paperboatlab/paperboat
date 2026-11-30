@@ -513,6 +513,7 @@ TEST_CASE("the runtime dir in the temporary folder is this user's alone, or refu
   const auto link = cli({"session", "list"}, {}, env);
   CHECK(link.exit_code == 1);
   CHECK_THAT(link.stderr_text, ContainsSubstring("is not a folder of this user's"));
+  CHECK(cli({"help"}, {}, env).ok());  // a command that needs no runtime dir still runs
   fs::remove_all(kHome);
 }
 #endif
@@ -744,18 +745,22 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
 // The package's removal runs the CLI as each user through runuser, which sets no XDG_RUNTIME_DIR: the CLI must be
 // told where that user's sessions and paperboatd are (pb#178). getent and runuser stand in, runuser saying its words.
 TEST_CASE("removing the package runs the CLI with each user's runtime dir", "[cli]") {
-  const fs::path bin = kHome / "stubs", home = kHome / "user", said = kHome / "said";
+  const fs::path bin = kHome / "stubs", home = kHome / "user", said = kHome / "said", run = kHome / "run-user";
   fs::create_directories(bin);
   fs::create_directories(home / ".local/share/paperboat/apps");
-  std::ofstream(bin / "getent") << "#!/bin/sh\necho 'someone:x:1234:1234::" << home.string() << ":/bin/sh'\n";
+  fs::create_directories(run / "1234");  // logged in; 1235 isn't: no runtime dir to name (pb#178 review)
+  std::ofstream(bin / "getent") << "#!/bin/sh\necho 'someone:x:1234:1234::" << home.string() << ":/bin/sh'\n"
+                                << "echo 'other:x:1235:1235::" << home.string() << ":/bin/sh'\n";
   std::ofstream(bin / "runuser") << "#!/bin/sh\necho \"$*\" >> '" << said.string() << "'\n";
   for (const char* f : {"getent", "runuser"}) fs::permissions(bin / f, fs::perms::owner_all);
   const auto r = ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/rpm-cli-preun.sh", "0"}, {},
-                                         {{"PATH", bin.string() + ":/usr/bin:/bin"}});
+                                         {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_USER_RUNTIME_DIRS", run.string()}});
   CHECK(r.ok());
   std::ifstream in(said);
-  int n = 0;
-  for (std::string line; std::getline(in, line); ++n) CHECK_THAT(line, ContainsSubstring("XDG_RUNTIME_DIR=/run/user/1234 /usr/bin/paperboat"));
-  CHECK(n == 2);  // app uninstall --all, daemon stop
+  std::vector<std::string> lines;
+  for (std::string line; std::getline(in, line);) lines.push_back(line);
+  REQUIRE(lines.size() == 4);  // app uninstall --all, daemon stop; for each
+  for (int i : {0, 1}) CHECK_THAT(lines[i], ContainsSubstring("-u someone -- env HOME=" + home.string() + " XDG_RUNTIME_DIR=" + (run / "1234").string() + " /usr/bin/paperboat"));
+  for (int i : {2, 3}) CHECK_THAT(lines[i], ContainsSubstring("-u other -- env HOME=" + home.string() + " /usr/bin/paperboat"));
   fs::remove_all(kHome);
 }

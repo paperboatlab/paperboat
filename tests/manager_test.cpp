@@ -5,6 +5,9 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <atomic>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <future>
@@ -12,11 +15,21 @@
 #include <mutex>
 #include <thread>
 
+#include <unistd.h>
+
 using namespace paperboat;
 using Catch::Matchers::ContainsSubstring;
 using json = nlohmann::json;
 
 namespace {
+
+// A new folder of this process's own: ctest runs test cases in parallel processes, and std::rand() unseeded gave each
+// the same names, so they shared (and removed) each other's state.
+fs::path temp_dir(const std::string& prefix) {
+  std::string t = (fs::temp_directory_path() / (prefix + "XXXXXX")).string();
+  if (!::mkdtemp(t.data())) throw std::runtime_error("mkdtemp " + t + ": " + std::strerror(errno));
+  return t;
+}
 
 // A backend that only records: what started, what stopped, what list() reports.
 struct Fake final : Backend {
@@ -115,7 +128,7 @@ struct Rig {
   std::mutex events_mutex;
   std::function<void(const json&)> on_event;  // on the emitting thread, before the event is kept
   std::unique_ptr<Manager> manager;
-  fs::path state = fs::temp_directory_path() / ("pb-manager-test-" + std::to_string(std::rand()));
+  fs::path state = temp_dir("pb-manager-test-");
 
   explicit Rig(std::chrono::seconds idle = std::chrono::seconds(300), bool podman_ok = true, bool images = true) {
     Catalog c;
@@ -451,7 +464,7 @@ TEST_CASE("a signed runtime is verified once per digest, and refused when it can
   b.push_back(std::make_unique<Fake>("podman"));
   ManagerOptions o;
   o.daemon_id = "boot:1";
-  o.state = fs::temp_directory_path() / "pb-verify-test";
+  o.state = temp_dir("pb-verify-test-");
   int checks = 0;
   std::string answer = "no matching signatures";
   o.verify = [&](const Manifest&) { ++checks; return answer; };
@@ -683,7 +696,7 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   auto* fake = static_cast<Fake*>(b.back().get());
   ManagerOptions o;
   o.daemon_id = "boot:42";
-  o.state = fs::temp_directory_path() / ("pb-manager-shared-" + std::to_string(std::rand()));
+  o.state = temp_dir("pb-manager-shared-");
   o.backend_order = {"podman"};
   Manager manager(std::move(c), std::move(b), o, [](const json&) {});
   const fs::path a = o.state / "a", bb = o.state / "b";
