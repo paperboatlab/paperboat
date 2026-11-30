@@ -3,7 +3,7 @@
 // @paperboat/client: every key runs a command line, the CLI's own words.
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {About, AppMark, Key, Notifications, Pill, Rail, ScaleSetting, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, ThemeSetting, Toasts, WindowKeys, chordMatches, isScale, readStored, useScale, useTheme, useToasts, writeStored, type Command, type Scale, type RailItem, type Credit, type SearchItem, type Theme} from '@paperboatlab/ui';
+import {About, AppMark, Key, Notifications, Pill, Rail, ScaleSetting, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, ThemeSetting, Toasts, WindowKeys, chordMatches, isScale, isTheme, readStored, useScale, useTheme, useToasts, writeStored, type Command, type Scale, type RailItem, type Credit, type SearchItem, type Theme} from '@paperboatlab/ui';
 import type {Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
@@ -38,7 +38,6 @@ const isPage = (v: unknown): v is Page => ['apps', 'stations', 'toolkits', 'runt
 // `paperboat launcher --page <page> [--runtime <name>]`: the query of a new window (electron/main.ts)
 const query = new URLSearchParams(location.search);
 const first: Goto = {page: query.get('page') ?? 'apps', runtime: query.get('runtime') ?? undefined};
-const isTheme = (v: unknown): v is Theme => v === 'light' || v === 'dark' || v === 'system';
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
 export function App({client}: {client: Client}) {
