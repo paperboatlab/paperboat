@@ -99,7 +99,12 @@ it load with `using`. `paperboat package search julia <name>` and `package info 
 General registry (cached a day under `$PAPERBOAT_HOME/cache/registries/julia`); `package folders` lists the
 folders that have a package volume.
 
-**Julia's runtime is precompiled** in the project's package volume (`compiled/` of the first depot), with a
+**Julia's package volume is shared** by every project (`[deps] shared` in its runtime.toml), as `~/.julia` is:
+a package one folder installed and precompiled, the next folder that wants the same version finds, so only a
+folder's first packages of their kind take time. Each project's environment (its Project.toml and Manifest.toml)
+stays in its folder. `paperboat package folders` lists each project the volume serves.
+
+**Julia's runtime is precompiled** in the package volume (`compiled/` of the first depot), with a
 workload that serves a session (eval, display, figures, complete, variables, lint), so a session starts
 with nothing of the runtime's own to compile. The first session of a project, or the first after
 paperboat updates the runtime, runs it from source and builds that image in the background, at the

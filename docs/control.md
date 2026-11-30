@@ -110,6 +110,9 @@ ipc     = "/run/pb"
 [env]
 JULIA_DEPOT_PATH = "/work/deps:"
 
+[deps]                             # optional: one package volume for every project (a Julia depot), not one each
+shared = true
+
 [limits]
 memory = "4g"
 cpus   = 2
@@ -131,5 +134,5 @@ Placeholders in `entry`: `{ipc}`, `{project}`, `{deps}`, `{work}`, `{lib}` (cont
 paths for native), `{lease}` (the instance name), `{runtime}` (native: the manifest's folder).
 `<manifest folder>/lib/`, when present, is the runtime library: copied by the daemon and mounted
 read-only at `mounts.lib` (default `/opt/pb`). The runtime gets `PAPERBOAT_IPC`, `PAPERBOAT_MODE`,
-`PAPERBOAT_DEPS` (the project's package volume), with a project `PAPERBOAT_PROJECT`, and with a
+`PAPERBOAT_DEPS` (the project's package volume, or the runtime's shared one), with a project `PAPERBOAT_PROJECT`, and with a
 read-only one `PAPERBOAT_READONLY=1`.

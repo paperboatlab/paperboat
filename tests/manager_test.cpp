@@ -634,3 +634,48 @@ TEST_CASE("one lease's slow kill holds up no other lease's interrupt", "[manager
   CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(1500));  // its own kill, not a's as well
   CHECK(first.get());
 }
+
+TEST_CASE("a runtime whose packages are shared has one volume for every project; volumes lists each, prune keeps it", "[manager]") {
+  Catalog c;
+  Manifest shared = manifest("julia");
+  shared.deps_shared = true;
+  c.add(shared);
+  c.add(manifest("python"));
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman"));
+  ManagerOptions o;
+  o.daemon_id = "boot:42";
+  o.state = fs::temp_directory_path() / ("pb-manager-shared-" + std::to_string(std::rand()));
+  o.backend_order = {"podman"};
+  Manager manager(std::move(c), std::move(b), o, [](const json&) {});
+  const fs::path a = o.state / "a", bb = o.state / "b";
+  fs::create_directories(a);
+  fs::create_directories(bb);
+  const auto lease = [&](const std::string& runtime, const fs::path& project) {
+    AcquireRequest r;
+    r.runtime = runtime;
+    r.mode = "session";
+    r.project = project;
+    return manager.acquire(r, 1);
+  };
+  const json ja = lease("julia", a), jb = lease("julia", bb), jb2 = lease("julia", bb), pa = lease("python", a), pb = lease("python", bb);
+  CHECK(ja["deps"] == jb["deps"]);  // one Julia depot for both folders
+  CHECK(fs::path(ja["deps"].get<std::string>()).filename() == "shared");
+  CHECK(pa["deps"] != pb["deps"]);  // Python's stay one each
+  // volumes: a row per project the shared one serves (each once), as for one's own
+  std::vector<std::string> served;
+  for (const auto& v : manager.volumes())
+    if (v["path"] == ja["deps"]) {
+      CHECK(v["shared"] == true);
+      served.push_back(v["project"]);
+    }
+  std::ranges::sort(served);
+  CHECK(served == std::vector<std::string>{fs::canonical(a).string(), fs::canonical(bb).string()});
+  // a project gone: its own volume goes with prune, the shared one stays
+  for (const auto& l : {ja, jb, jb2, pa, pb}) manager.release(l["id"].get<std::string>(), 1);
+  fs::remove_all(a);
+  manager.prune(false);
+  CHECK(fs::exists(ja["deps"].get<std::string>()));
+  CHECK_FALSE(fs::exists(pa["deps"].get<std::string>()));
+  fs::remove_all(o.state);
+}

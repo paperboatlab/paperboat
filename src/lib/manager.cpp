@@ -236,14 +236,24 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   l.digest = m->image_digest;
   l.dir = options_.state / "leases" / l.id;
   l.work = req.work.empty() ? l.dir / "work" : req.work;
-  l.deps = options_.state / "deps" / sanitize(m->name + "-" + major_minor(m->version)) / project_hash(project);
+  // a runtime whose packages are shared (a Julia depot) has one volume for every project: what one installed, the
+  // next finds (and its precompiled code), each project's environment staying in its folder
+  const bool shared = m->deps_shared && !project.empty();
+  l.deps = options_.state / "deps" / sanitize(m->name + "-" + major_minor(m->version)) / (shared ? std::string("shared") : project_hash(project));
   l.ipc = options_.ipc.empty() ? l.dir / "ipc" : options_.ipc / l.id;
   l.started = Clock::now();
   l.holders.insert(client);
   fs::create_directories(l.ipc);
   fs::create_directories(l.work);
   fs::create_directories(l.deps);
-  if (!project.empty()) std::ofstream(l.deps / "project.txt") << project.string() << "\n";
+  if (shared) {  // its projects, one a line, for volumes() (Packages' folders); each once
+    std::ifstream in(l.deps / "projects.txt");
+    bool listed = false;
+    for (std::string line; !listed && std::getline(in, line);) listed = line == project.string();
+    if (!listed) std::ofstream(l.deps / "projects.txt", std::ios::app) << project.string() << "\n";
+  } else if (!project.empty()) {
+    std::ofstream(l.deps / "project.txt") << project.string() << "\n";
+  }
 
   LaunchSpec spec;
   spec.manifest = m;
@@ -724,8 +734,13 @@ json Manager::volumes() {
     for (const auto& vol : fs::directory_iterator(runtime.path(), ec)) {
       std::ifstream f(vol.path() / "project.txt");
       std::string project;
-      if (std::getline(f, project))  // the shared one ("none") has no project
+      if (std::getline(f, project))  // the one without a project ("none") has none
         out.push_back({{"runtime", runtime.path().filename().string()}, {"project", project}, {"path", vol.path().string()}, {"exists", fs::exists(project, ec)}});
+      std::ifstream many(vol.path() / "projects.txt");  // a shared volume: a row per project it serves
+      for (std::string p; std::getline(many, p);)
+        if (!p.empty())
+          out.push_back({{"runtime", runtime.path().filename().string()}, {"project", p}, {"path", vol.path().string()},
+                         {"exists", fs::exists(p, ec)}, {"shared", true}});
     }
   return out;
 }
@@ -740,7 +755,8 @@ json Manager::prune(bool dry_run) {
   // A dependency volume whose project is gone. The shared one ("none") and those in use stay.
   std::error_code ec;
   for (const auto& v : volumes()) {
-    if (v["exists"].get<bool>() || in_use.contains(v["path"].get<std::string>())) continue;
+    // a shared volume serves every project: never removed for one that is gone
+    if (v.value("shared", false) || v["exists"].get<bool>() || in_use.contains(v["path"].get<std::string>())) continue;
     removed.push_back({{"path", v["path"]}, {"project", v["project"]}});
     if (!dry_run) fs::remove_all(v["path"].get<std::string>(), ec);
   }

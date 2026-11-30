@@ -102,7 +102,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   }
   for (const auto& [k, v] : t) {
     static const std::vector<std::string> known = {"name", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
-                                                   "env", "limits", "capabilities", "native", "packages", "healthcheck"};
+                                                   "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps"};
     if (std::ranges::find(known, std::string(k.str())) == known.end()) fail(source, std::string(k.str()), "unknown key");
   }
 
@@ -155,6 +155,12 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       m.env.emplace_back(std::string(k.str()), *v.value<std::string>());
     }
 
+  if (const auto* deps = t["deps"].as_table()) {
+    for (const auto& [k, v] : *deps)
+      if (k.str() != "shared") fail(source, "deps." + std::string(k.str()), "unknown key (shared)");
+    if ((*deps)["shared"] && !(*deps)["shared"].is_boolean()) fail(source, "deps.shared", "must be true or false");
+    m.deps_shared = (*deps)["shared"].value_or(false);
+  }
   if (const auto* limits = t["limits"].as_table()) {
     m.limits.memory = str(*limits, "memory", source, false);
     if (const auto c = (*limits)["cpus"].value<double>()) m.limits.cpus = *c;

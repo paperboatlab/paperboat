@@ -64,6 +64,9 @@ struct Manifest {
   std::map<std::string, std::string> mounts;
   std::vector<std::pair<std::string, std::string>> env;
   Limits limits;
+  // [deps] shared = true: every project's leases share one package volume per runtime version (a Julia depot,
+  // as ~/.julia is), each project keeping its own environment in its folder; otherwise one volume each.
+  bool deps_shared = false;
   std::vector<std::string> transports, granularities;
 
   // The native backend's recipe: a tool on PATH ("julia"), and argv per mode ({runtime} = this file's folder)
