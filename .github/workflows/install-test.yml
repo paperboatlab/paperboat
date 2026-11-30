@@ -23,12 +23,18 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        image: ["fedora:40", "fedora:latest", "ubuntu:24.04", "debian:13"]
+      matrix:  # from: the release before installed first, so the guide's install is an upgrade (dnf's and apt's order)
+        include:
+          - image: "fedora:40"
+          - image: "fedora:latest"
+          - image: "ubuntu:24.04"
+          - image: "debian:13"
+          - { image: "fedora:latest", from: previous }
+          - { image: "ubuntu:24.04", from: previous }
     steps:
       - uses: actions/checkout@v4
       - run: scripts/install-test-container.sh "${{ matrix.image }}" "$TAG"
-        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag || github.event.workflow_run.head_branch }}" }
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag || github.event.workflow_run.head_branch }}", INSTALL_TEST_FROM: "${{ matrix.from }}" }
 
   install-macos:
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))

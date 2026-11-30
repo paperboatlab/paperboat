@@ -2,7 +2,8 @@
 # usage: scripts/install-test.sh [<tag>] : install a release's packages on this fresh system the way
 # docs/user/install.rst says, then smoke-test a first run (pb#82). Linux: as root in a fresh container
 # (scripts/install-test-container.sh starts one); macOS: with sudo, on a machine with no Paperboat yet.
-# <tag> defaults to the newest beta. Each step runs even when one before it failed; the table at the end says
+# <tag> defaults to the newest beta. INSTALL_TEST_FROM=<tag>|previous (Linux): that release's packages first, so the
+# guide's install is an upgrade from it (dnf and apt must order them before <tag>'s). Each step runs even when one before it failed; the table at the end says
 # which passed. Paperboat runs with its own PAPERBOAT_HOME and PAPERBOAT_RUNTIME_DIR, its daemon stopped at the end.
 # In a container runtimes run natively (scripts/install-test-container.sh): podman is not covered there.
 set -uo pipefail
@@ -35,8 +36,8 @@ finish() {
 }
 trap finish EXIT
 
-download() {  # the release's assets matching a pattern, into the current folder
-  local urls u; urls=$(api "releases/tags/$tag" | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 | grep -E "$1")
+download() {  # a release's assets matching a pattern (of <tag>, else the tested one), into the current folder
+  local urls u; urls=$(api "releases/tags/${2:-$tag}" | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 | grep -E "$1")
   [ -n "$urls" ] || { echo "$tag has no assets matching $1" >&2; return 1; }
   for u in $urls; do echo "${u##*/}"; curl -fsSLO "$u" || return 1; done
 }
@@ -57,6 +58,22 @@ install_linux() {
   # a container's root has no sudo and its package manager would ask: what a user types yes to
   bash -euxc "$(command -v sudo >/dev/null || echo 'sudo() { "$@"; }')
 $block"
+}
+
+from=${INSTALL_TEST_FROM:-}  # releases come newest first: the one after <tag> is the one before it
+[ "$from" != previous ] || from=$(api 'releases?per_page=50' | grep -o '"tag_name": *"v[^"]*"' | cut -d'"' -f4 | grep -A1 -xF "$tag" | sed -n 2p)
+install_before() {  # the release a user upgrades from, installed as it was
+  [ -n "$from" ] || { echo "no release before $tag" >&2; return 1; }
+  mkdir "$work/before" && cd "$work/before" || return 1
+  if command -v dnf >/dev/null; then download '\.x86_64\.rpm$' "$from" && dnf install ./*.rpm
+  else download '_amd64\.deb$' "$from" && apt-get install ./*.deb; fi
+  local r=$?; cd "$work"; return $r
+}
+packages() {  # every package is the tag's: 0.2.0-0.beta.21 for v0.2.0-beta.21, 0.2.0-1 for v0.2.0 (rpm and deb alike)
+  local want got pre=${version#*-}; [ "$pre" = "$version" ] && want=${version}-1 || want=${version%%-*}-0.$pre
+  if command -v dnf >/dev/null; then got=$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' paperboat-cli paperboat-devel paperboat-launcher)
+  else got=$(dpkg-query -W -f '${Version}\n' paperboat-cli paperboat-devel paperboat-launcher); fi
+  echo "$got"; [ "$(echo "$got" | sort -u)" = "$want" ]
 }
 
 install_macos() {
@@ -90,7 +107,8 @@ launcher_starts() {  # macOS: opened as from the Finder (launchd's PATH), it rea
   kill $pid; cat "$work/launcher.log"; return $r
 }
 
-if [ "$(uname)" = Darwin ]; then step install install_macos; else step install install_linux; fi
+if [ -n "${INSTALL_TEST_FROM:-}" ]; then step "install ${from:-the release before} first" install_before; fi
+if [ "$(uname)" = Darwin ]; then step install install_macos; else step install install_linux; step "packages are $tag's" packages; fi
 step version sh -c "$pb --version | grep -Fx 'paperboat $version'"
 step daemon daemon_cycle
 step 'channel beta' $pb channel beta
