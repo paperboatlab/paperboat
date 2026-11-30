@@ -241,6 +241,8 @@ jobs:
           for _ in $(seq 60); do pgrep -f '^/usr/local/bin/paperboat' >/dev/null && break; sleep 1; done
           r=0; pgrep -fl '^/usr/local/bin/paperboat' || r=1  # its window's `paperboat runtime events`, or the paperboatd that starts
           kill $pid; /usr/local/bin/paperboat daemon stop || true; cat "$RUNNER_TEMP/launcher.log"; exit $r
+      - run: scripts/macos-launcher-update.sh cli/paperboat-*.pkg apps/launcher/release/paperboat-launcher-*-arm64.dmg  # Updates updates the app too
+        env: { GH_TOKEN: "${{ github.token }}" }
       - uses: actions/upload-artifact@v4
         with: { name: macos-launcher-arm64, path: apps/launcher/release/*.dmg }
 

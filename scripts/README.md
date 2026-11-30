@@ -13,6 +13,7 @@ unless `JOBS` says otherwise (CI sets `JOBS=4`). A build goes through ccache whe
 | `lint-workflows.sh [<workflow>...]` | lint `.github/workflows/*.yml`: actionlint when installed, else a YAML parse | CI, on every pull request; before you push a workflow change |
 | `macos-finder-engines.sh [<paperboat>]` | macOS: `paperboat` with launchd's PATH (as from the Finder) finds Homebrew's podman, installed when missing | CI's macos-arm, after the pkg installs |
 | `macos-pkg-upgrade.sh <pkg>` | macOS: the pkg installs over the newest release's and over the last with a plain `0.2.0` receipt: `paperboat --version` and `pkgutil` say its version | CI's macos-arm |
+| `macos-launcher-update.sh <pkg> <dmg>` | macOS: `paperboat update --install` replaces the newest release's Launcher app with the dmg's (a `file://` release, sudo for the password prompt) | CI's macos-launcher-arm |
 | `changed.sh <name>=<paths>...` | whether a group of paths changed since the base (`BASE`), as `<name>=true\|false` | CI: the container tests run on a pull request only when the daemon, runtimes or containers changed |
 
 A sandbox keeps its images between runs: reuse the same `<dir>`, outside `/tmp`.
