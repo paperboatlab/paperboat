@@ -529,6 +529,9 @@ TEST_CASE("the runtime dir in the temporary folder is this user's alone, or refu
   CHECK(link.exit_code == 1);
   CHECK_THAT(link.stderr_text, ContainsSubstring("is not a folder of this user's"));
   CHECK(cli({"help"}, {}, env).ok());  // a command that needs no runtime dir still runs
+  const auto about = cli({"about"}, {}, env);  // asks paperboatd only if it can: says why it can't
+  CHECK(about.ok());
+  CHECK_THAT(about.stdout_text, ContainsSubstring("paperboatd can't run here:") && ContainsSubstring("is not a folder of this user's"));
   fs::remove_all(kHome);
 }
 #endif
@@ -668,10 +671,12 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   fs::permissions(bin / "dnf", fs::perms::owner_all);
   const std::string good = "sha256:" + paperboat::update::sha256_hex(std::string(300000, 'c'));
   const fs::path cache = kHome / "cache" / "updates" / "99.0.0";
-  const auto update = [&](std::vector<std::string> args, std::string exit = "0", std::string sys = "rpm x86_64 cli devel", std::string tamper = "") {
+  const auto update = [&](std::vector<std::string> args, std::string exit = "0", std::string sys = "rpm x86_64 cli devel", std::string tamper = "",
+                          std::vector<std::pair<std::string, std::string>> env = {}) {
     args.insert(args.begin(), "update");
-    return cli(args, {}, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_UPDATE_SYSTEM", sys},
-                          {"PAPERBOAT_UPDATE_RUNNER", stub.string()}, {"STUB_EXIT", exit}, {"TAMPER", tamper}});
+    env.insert(env.end(), {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_UPDATE_SYSTEM", sys},
+                           {"PAPERBOAT_UPDATE_RUNNER", stub.string()}, {"STUB_EXIT", exit}, {"TAMPER", tamper}});
+    return cli(args, {}, env);
   };
   const auto stub_said = [&] { std::ifstream in(said); std::string l; std::getline(in, l); return l; };
   release(good, false);
@@ -723,6 +728,20 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   CHECK(j["daemon"].is_null());
   CHECK(!fs::exists(cache));
   CHECK_THAT(update({"--install", "--yes"}).stdout_text, ContainsSubstring("Paperboat 99.0.0 is installed. Restart the Launcher to use it."));
+#ifndef _WIN32
+  {  // a runtime dir it refuses (another user's): installed all the same, and paperboatd's part says why
+    const fs::path tmp = kHome / "squat", dir = tmp / ("paperboat-" + std::to_string(::getuid()));
+    fs::create_directories(tmp / "elsewhere");
+    fs::create_directory_symlink(tmp / "elsewhere", dir);
+    const auto squat = update({"--install", "--yes", "--json"}, "0", "rpm x86_64 cli devel", "",
+                              {{"PAPERBOAT_RUNTIME_DIR", ""}, {"XDG_RUNTIME_DIR", ""}, {"TMPDIR", tmp.string()}});
+    REQUIRE(squat.ok());
+    const auto s = json::parse(squat.stdout_text);
+    CHECK(s["installed"] == "99.0.0");
+    CHECK_THAT(s["daemon_error"].get<std::string>(), ContainsSubstring("is not a folder of this user's"));
+    fs::remove_all(tmp);
+  }
+#endif
   fs::remove(said);
 
   // a file that isn't what the release published is never installed

@@ -1772,6 +1772,8 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
     const std::string v = c.call("hello")["version"];
     daemon = {{"version", v}, {"older", compare_versions(v, version) < 0}, {"instances", c.call("ps")}};
   } catch (const ControlError&) {
+  } catch (const std::runtime_error& e) {  // the runtime dir refused (pb#176): installed all the same, no paperboatd to ask
+    return {{"installed", version}, {"previous", PAPERBOAT_VERSION}, {"files", names}, {"daemon", nullptr}, {"daemon_error", e.what()}};
   }
   return {{"installed", version}, {"previous", PAPERBOAT_VERSION}, {"files", names}, {"daemon", daemon}};
 }
@@ -1792,6 +1794,7 @@ int paperboat_update(Args& a) {
     out.update(update_install(a, newest, ch));
     if (a.json_out) return print_json(out), 0;
     std::cout << "Paperboat " << out["installed"].get<std::string>() << " is installed. Restart the Launcher to use it.\n";
+    if (out.contains("daemon_error")) std::cout << "paperboatd can't run here: " << out["daemon_error"].get<std::string>() << "\n";
     if (out["daemon"].is_object() && out["daemon"]["older"].get<bool>()) {
       const auto n = out["daemon"]["instances"].size();
       std::cout << "paperboatd " << out["daemon"]["version"].get<std::string>() << " still runs: paperboat daemon stop restarts it"
@@ -1816,12 +1819,15 @@ int paperboat_about(Args& a) {
     const json h = c.call("hello");
     about["daemon"] = {{"version", h["version"]}, {"pid", h["pid"]}, {"runtimes", c.call("runtimes.list")["runtimes"].size()}};
   } catch (const ControlError&) {
+  } catch (const std::runtime_error& e) {  // the runtime dir refused (pb#176): no paperboatd can be reached here, and why
+    about["daemon_error"] = e.what();
   }
   for (const auto& e : entries(load_toml("apps.toml"), "apps"))
     if (json i = installed(e["name"].value_or(std::string())); !i.is_null()) about["apps"].push_back({{"name", e["name"].value_or(std::string())}, {"version", i["version"]}, {"from", i["from"]}});
   if (a.json_out) return print_json(about), 0;
   std::cout << "paperboat " << PAPERBOAT_VERSION << " (" << channel() << ")\n";
-  if (about["daemon"].is_null()) std::cout << "paperboatd not running (it starts when needed)\n";
+  if (about.contains("daemon_error")) std::cout << "paperboatd can't run here: " << about["daemon_error"].get<std::string>() << "\n";
+  else if (about["daemon"].is_null()) std::cout << "paperboatd not running (it starts when needed)\n";
   else std::cout << "paperboatd " << about["daemon"]["version"].get<std::string>() << ", " << about["daemon"]["runtimes"].get<std::size_t>() << " runtimes\n";
   std::cout << "apps:";
   for (const auto& x : about["apps"]) std::cout << " " << x["name"].get<std::string>() << " " << (x["from"].get<std::string>().empty() ? x["version"].get<std::string>() : "(checkout)");
