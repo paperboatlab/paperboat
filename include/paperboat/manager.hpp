@@ -153,8 +153,11 @@ class Manager {
   // Sent when `cell` reads `only` ("": always). Returns whether it was, and what `cell` read.
   bool signal_cell(const fs::path& ipc, const std::string& backend, const std::string& instance, const std::string& only,
                    std::string& cell);
-  std::mutex signal_mutex_;            // one handshake at a time: their writes to `interrupting` never interleave
-  unsigned long long signals_ = 0;     // N, under signal_mutex_
+  // One handshake at a time per lease (by ipc folder), so their writes to `interrupting` never interleave; another
+  // lease's slow kill holds up none of this one's.
+  std::map<fs::path, std::shared_ptr<std::mutex>> signalling_;
+  unsigned long long signals_ = 0;     // N
+  std::mutex signal_mutex_;            // the two above, never held across a signal
   mutable std::mutex unlisted_mutex_;  // after mutex_ when both are held
   std::map<std::string, int> unlisted_;  // backends whose last listing failed: how many in a row
   unsigned long long next_ = 0;

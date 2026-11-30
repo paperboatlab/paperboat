@@ -68,9 +68,12 @@ struct Fake final : Backend {
   Stats stats(const std::string&) override { return {1.5, 1024, 2}; }
   std::string logs(const std::string& n, int) override { return "log of " + n + "\n"; }
   bool signal(const std::string& n, int sig) override {
+    std::this_thread::sleep_for(signal_delay);  // a slow `podman kill`
+    std::lock_guard lock(mu);
     signals.emplace_back(n, sig);
     return true;
   }
+  std::chrono::milliseconds signal_delay{0};
   std::vector<std::pair<std::string, int>> signals;
   std::vector<std::string> remove_command(const Instance& i) const override { return {"rm", i.name}; }
 
@@ -617,4 +620,17 @@ TEST_CASE("an interrupted request still running is interrupted again, never the 
     fs::remove(cell);
     CHECK(again(3) == 1);
   }
+}
+
+TEST_CASE("one lease's slow kill holds up no other lease's interrupt", "[manager]") {
+  Rig rig;
+  const std::string a = rig.manager->acquire(rig.req("julia", "session"), 1)["id"];
+  const std::string b = rig.manager->acquire(rig.req("julia", "session"), 2)["id"];
+  rig.podman->signal_delay = std::chrono::milliseconds(1000);
+  auto first = std::async(std::launch::async, [&] { return rig.manager->interrupt(a); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));  // a's kill under way
+  const auto t0 = std::chrono::steady_clock::now();
+  CHECK(rig.manager->interrupt(b));
+  CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(1500));  // its own kill, not a's as well
+  CHECK(first.get());
 }

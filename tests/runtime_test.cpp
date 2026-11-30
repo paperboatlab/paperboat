@@ -138,6 +138,26 @@ TEST_CASE("an interrupt through a slow podman kill never stops the next cell (pb
   control->call("release", {{"lease", lease["id"]}});
 }
 
+TEST_CASE("one lease's slow podman kill holds up no other lease's interrupt", "[runtime]") {
+  if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
+  Daemon d;
+  const fs::path bin = d.root / "bin";  // podman as the daemon runs it: `kill` takes 5 s
+  fs::create_directories(bin);
+  std::ofstream(bin / "podman") << "#!/bin/sh\n[ \"$1\" = kill ] && sleep 5\nexec " << which("podman") << " \"$@\"\n";
+  fs::permissions(bin / "podman", fs::perms::owner_all);
+  d.env = {{"PATH", bin.string() + ":" + std::getenv("PATH")}};
+  d.start();
+  auto control = d.client(), other = d.client();
+  const json a = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", "podman"}});
+  const json b = other->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", "podman"}});
+  auto first = std::async(std::launch::async, [&] { return control->call("interrupt", {{"lease", a["id"]}})["delivered"].get<bool>(); });
+  std::this_thread::sleep_for(500ms);  // a's kill under way
+  const auto t0 = std::chrono::steady_clock::now();
+  CHECK(other->call("interrupt", {{"lease", b["id"]}})["delivered"] == true);
+  CHECK(std::chrono::steady_clock::now() - t0 < 8000ms);  // its own 5 s kill, not a's as well (about 10 s)
+  CHECK(first.get());
+}
+
 TEST_CASE("a daemon whose clock is not the runtime's never holds up a request (pb#114)", "[runtime]") {
   if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
   // podman machine on macOS: the ipc folder is shared with a VM whose clock drifts. The runtime goes by the

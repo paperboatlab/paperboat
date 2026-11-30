@@ -389,6 +389,10 @@ void Manager::stop_lease(Lease& l, const std::string& why) {
   std::error_code ec;
   fs::remove_all(l.dir, ec);
   fs::remove_all(l.ipc, ec);
+  {
+    std::lock_guard lock(signal_mutex_);
+    signalling_.erase(l.ipc);
+  }
   emit({{"event", "runtime.stopped"}, {"lease", l.id}, {"runtime", l.runtime}, {"reason", why}});
 }
 
@@ -638,8 +642,19 @@ bool Manager::interrupt(const std::string& id) {
 
 bool Manager::signal_cell(const fs::path& ipc, const std::string& backend, const std::string& instance, const std::string& only,
                           std::string& cell) {
-  std::lock_guard lock(signal_mutex_);
-  const std::string n = std::to_string(++signals_);
+  std::shared_ptr<std::mutex> lease;
+  {
+    std::lock_guard lock(signal_mutex_);
+    auto& m = signalling_[ipc];
+    if (!m) m = std::make_shared<std::mutex>();
+    lease = m;
+  }
+  std::lock_guard one(*lease);
+  std::string n;
+  {
+    std::lock_guard lock(signal_mutex_);
+    n = std::to_string(++signals_);
+  }
   const auto say = [&](const std::string& what) {  // replaced whole: the runtime reads it at any time
     std::error_code ec;
     std::ofstream(ipc / "interrupting.tmp") << what << ' ' << n;
