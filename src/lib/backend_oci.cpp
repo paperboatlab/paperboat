@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -238,7 +239,11 @@ class OciBackend final : public Backend {
 
   bool signal(const std::string& name, int sig) override {
     // --init: the container's PID 1 is podman's init, which forwards the signal to the runtime
-    return ProcessRunner::run_sync({exe_, "kill", "--signal", std::to_string(sig), name}, {}, {}, kQuick).ok();
+    const auto r = ProcessRunner::run_sync({exe_, "kill", "--signal", std::to_string(sig), name}, {}, {}, kQuick);
+    if (!r.ok())
+      std::cerr << "paperboatd: " << engine_ << " kill " << name << " failed: "
+                << (r.timed_out ? "timed out" : last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text)) << std::endl;
+    return r.ok();
   }
 
   std::vector<std::string> remove_command(const Instance& i) const override { return {exe_, "rm", "-f", "-t", "1", i.name}; }
@@ -280,7 +285,9 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   const std::string own = selinux && !user_files ? ",Z" : "";
   if (!spec.project.empty())
     a.insert(a.end(), {"-v", spec.project.string() + ":" + m.mounts.at("project") + (p.writable_project ? ":rw" : ":ro")});
-  if (!spec.deps.empty()) a.insert(a.end(), {"-v", spec.deps.string() + ":" + m.mounts.at("deps") + ":rw" + own});
+  // The deps volume is the project's, shared by every instance of the runtime for it: ":z" too. ":Z" relabels
+  // it for the newest instance alone, and the one already running loses its packages (pb#168).
+  if (!spec.deps.empty()) a.insert(a.end(), {"-v", spec.deps.string() + ":" + m.mounts.at("deps") + ":rw" + (own.empty() ? "" : ",z")});
   if (!spec.work.empty()) a.insert(a.end(), {"-v", spec.work.string() + ":" + m.mounts.at("work") + ":rw" + own});
   if (!spec.ipc.empty()) a.insert(a.end(), {"-v", spec.ipc.string() + ":" + m.mounts.at("ipc") + ":rw" + own});
   // The library is the daemon's copy, shared by every instance of the runtime: ":z", not ":Z".

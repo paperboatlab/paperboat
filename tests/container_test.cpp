@@ -12,6 +12,7 @@
 #include <csignal>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <sstream>
 #include <thread>
 
@@ -177,6 +178,24 @@ TEST_CASE("a crashing runtime fails its lease with its exit code", "[podman]") {
   const auto [code, out] = exec(*c, {{"runtime", any_runtime().name}, {"command", {"sh", "-c", "echo bye; exit 3"}}});
   CHECK(code == 3);
   CHECK_THAT(out, ContainsSubstring("bye"));
+}
+
+TEST_CASE("two instances of a runtime share the project's deps volume (pb#168)", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  d.start();
+  auto c1 = d.client(), c2 = d.client();
+  // the first writes to the volume once the second has started: on SELinux, relabelled for the second alone
+  // (:Z), it would be the second's only
+  auto first = std::async(std::launch::async, [&] {
+    return exec(*c1, {{"runtime", any_runtime().name}, {"command", {"sh", "-c", "sleep 4; touch /work/deps/first && echo wrote"}}});
+  });
+  std::this_thread::sleep_for(1s);
+  CHECK(exec(*c2, {{"runtime", any_runtime().name}, {"command", {"true"}}}).first == 0);
+  const auto [code, out] = first.get();
+  INFO(out);
+  CHECK(code == 0);
+  CHECK_THAT(out, ContainsSubstring("wrote"));
 }
 
 TEST_CASE("a client that goes away releases its runtime", "[podman]") {

@@ -194,6 +194,7 @@ TEST_CASE("isolation defaults are the strictest", "[policy]") {
   SECTION("SELinux relabels only the daemon's own folders") {
     const auto f = isolation_flags(spec, "podman", true);
     CHECK(has(f, "/state/leases/L/ipc:/run/pb:rw,Z"));
+    CHECK(has(f, "/state/deps/tiny/none:/work/deps:rw,z"));  // shared by every instance for the project
     CHECK_FALSE(has(f, "label=disable"));
     spec.project = "/home/u/project";
     const auto g = isolation_flags(spec, "podman", true);
