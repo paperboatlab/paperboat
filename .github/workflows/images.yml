@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:  # a newer push cancels a pull request's run; main's, a tag's and a release's never are
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}  # off a pull request a run is its own group: nothing queued is ever cancelled
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

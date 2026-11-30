@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # usage: scripts/changed.sh <name>=<pathspec>[,<pathspec>...]... : prints <name>=true|false per group (and appends it to $GITHUB_OUTPUT in CI)
 # A group is true when a file it names changed since BASE (default: HEAD^1 on a pull request, else the merge-base with
-# origin/<default branch>). Pathspecs are git's: a folder (engine), or a glob (':(glob)**/CMakeLists.txt'). Off a pull
+# origin/<default branch>). Pathspecs are git's, no comma inside one: a folder (engine), a glob (':(glob)**/x.txt'), ':!docs'. Off a pull
 # request in CI (push, schedule, workflow_dispatch) every group is true: those runs do everything.
 set -euo pipefail
 [ $# -gt 0 ] || { sed -n 2p "$0" >&2; exit 2; }
@@ -20,8 +20,11 @@ for group in "$@"; do
   [ "$name" != "$group" ] || { echo "changed.sh: '$group' is not <name>=<pathspec>" >&2; exit 2; }
   IFS=, read -ra specs <<< "${group#*=}"
   if [ -n "$all" ]; then v=true why=$all
-  elif files=$(git diff --name-only "$BASE" HEAD -- "${specs[@]}") && [ -n "$files" ]; then v=true why="changed: $(echo "$files" | head -3 | paste -sd' ')"
-  else v=false why="nothing under ${group#*=} changed"; fi
+  else
+    files=$(git diff --name-only "$BASE" HEAD -- "${specs[@]}") || { echo "changed.sh: git diff failed for $name" >&2; exit 1; }
+    if [ -n "$files" ]; then v=true why="changed: $(echo "$files" | head -3 | paste -sd' ')"
+    else v=false why="nothing under ${group#*=} changed"; fi
+  fi
   echo "$name=$v" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
   echo "  $why" >&2
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- **$name**: $v ($why)" >> "$GITHUB_STEP_SUMMARY"

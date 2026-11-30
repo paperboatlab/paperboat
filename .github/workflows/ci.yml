@@ -6,7 +6,7 @@ on:
   pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}  # off a pull request a run is its own group: nothing queued is ever cancelled
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -22,9 +22,10 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 2 }
       - run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
-      # the container tests on a pull request only when the daemon, the runtimes or the containers changed
+      # the container tests on a pull request unless it only touched docs, the Launcher or the TS packages: they run
+      # the daemon, the CLI (`paperboat package add`), the runtimes and the build, so anything else counts
       - id: changes
-        run: scripts/changed.sh "container=src/daemon,src/lib,include,runtimes,images,cmake,CMakeLists.txt,tests/CMakeLists.txt,tests/container_test.cpp,tests/runtime_test.cpp,tests/daemon.hpp,scripts,.github/workflows/ci.yml"
+        run: scripts/changed.sh "container=:!docs,:!*.md,:!apps,:!packages,:!LICENSE"
       - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache
       - uses: actions/cache@v4
         with:
