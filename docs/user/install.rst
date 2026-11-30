@@ -9,12 +9,13 @@ what does not work yet. The packages are on the
 What you need
 -------------
 
-- **Linux** (x86_64): Fedora (rpm) or Ubuntu and Debian (deb). **macOS**: Apple silicon (arm64).
+- **Linux** (x86_64) with **glibc 2.38** or newer and a recent libstdc++ (GCC 13.2's for the rpm, GCC 14's
+  for the deb): **Fedora 40** or newer (rpm), **Ubuntu 24.04** or newer, or **Debian 13** or newer (deb).
+  Ubuntu 22.04 and Debian 12 are too old: their package manager refuses the packages.
+- **macOS**: Apple silicon (arm64).
 - **Podman** (or Docker) runs the Julia, Python and OpenModelica runtimes in containers. The packages
   suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or
   OpenModelica on your ``PATH``.
-- **Simplicial's Linux release** needs a glibc and a libstdc++ as new as **Ubuntu 24.04**'s or
-  **Fedora 40**'s. On an older system, Simplicial does not start; the platform itself still does.
 
 Install
 -------
@@ -45,7 +46,7 @@ can't run sessions yet (see `Known limitations`_), so install the runtimes you u
 First start
 ~~~~~~~~~~~
 
-Open **Paperboat** from the applications menu (or run ``paperboat launcher``). The daemon starts on
+Open **Paperboat Launcher** from the applications menu (or run ``paperboat launcher``). The daemon starts on
 first use; a runtime's container image is pulled the first time an app asks for that runtime, so the
 first run of each takes longer.
 
@@ -88,6 +89,6 @@ Known limitations
   does not cross it, so sessions and stations run natively (``PAPERBOAT_BACKENDS=native``)
   (`paperboat#1 <https://github.com/paperboatlab/paperboat/issues/1>`_).
 - **macOS: no Simplicial release yet**; Simplicial runs on Linux.
-- **Linux: x86_64 only**, and Simplicial needs Ubuntu 24.04 or Fedora 40 or newer (`What you need`_).
+- **Linux: x86_64 only**, on Fedora 40, Ubuntu 24.04, Debian 13 or newer (`What you need`_).
 - **Hubs** are Malachite's own folder format for now; other apps can't connect to one
   (`paperboat#16 <https://github.com/paperboatlab/paperboat/issues/16>`_).
