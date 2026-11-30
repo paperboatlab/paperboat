@@ -473,6 +473,27 @@ TEST_CASE("unsigned upstream images and native runtimes say so", "[manager]") {
   CHECK(rig.manager->acquire(rig.req(), 1)["verified"] == "unsigned");
 }
 
+// runtimes.list asked every engine for every runtime's image each time (a `podman image inspect` each, pb#172): one
+// that is there is known; a missing one is asked again, so a pull shows.
+TEST_CASE("runtimes asks for an image until it is there, then knows it", "[manager]") {
+  Rig rig(std::chrono::seconds(300), true, /*images=*/false);
+  const auto ready = [&] {
+    const json r = rig.manager->runtimes();
+    for (const auto& rt : r["runtimes"])
+      if (rt["id"] == "julia@1.0.0") return rt["backends"]["podman"]["ready"].get<bool>();
+    return false;
+  };
+  CHECK_FALSE(ready());
+  const int missing = rig.podman->image_asks;
+  CHECK_FALSE(ready());
+  CHECK(rig.podman->image_asks > missing);  // still missing: asked again
+  rig.manager->pull("julia", "podman", nullptr);
+  CHECK(ready());
+  const int there = rig.podman->image_asks;
+  CHECK(ready());
+  CHECK(rig.podman->image_asks == there);  // known now
+}
+
 TEST_CASE("a read-only project is asked of the backend, kept apart, and never writable", "[manager]") {
   Rig rig;
   const fs::path ex = rig.state / "example";
@@ -704,25 +725,4 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   CHECK_FALSE(fs::exists(pa["deps"].get<std::string>()));
   CHECK_FALSE(fs::exists(ro["deps"].get<std::string>()));
   fs::remove_all(o.state);
-}
-
-// runtimes.list asked every engine for every runtime's image each time (a `podman image inspect` each, pb#172): one
-// that is there is known; a missing one is asked again, so a pull shows.
-TEST_CASE("runtimes asks for an image until it is there, then knows it", "[manager]") {
-  Rig rig(std::chrono::seconds(300), true, /*images=*/false);
-  const auto ready = [&] {
-    const json r = rig.manager->runtimes();
-    for (const auto& rt : r["runtimes"])
-      if (rt["id"] == "julia@1.0.0") return rt["backends"]["podman"]["ready"].get<bool>();
-    return false;
-  };
-  CHECK_FALSE(ready());
-  const int missing = rig.podman->image_asks;
-  CHECK_FALSE(ready());
-  CHECK(rig.podman->image_asks > missing);  // still missing: asked again
-  rig.manager->pull("julia", "podman", nullptr);
-  CHECK(ready());
-  const int there = rig.podman->image_asks;
-  CHECK(ready());
-  CHECK(rig.podman->image_asks == there);  // known now
 }
