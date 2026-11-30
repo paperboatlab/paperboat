@@ -44,7 +44,15 @@ wait behind a busy cell; IJulia and Jupyter interrupt the same way). The `interr
 best-effort fallback for a client without the daemon. Either way the interrupt lands at the code's
 next safepoint: Python between bytecodes (and in blocking calls), Julia when the code allocates, yields
 or does I/O (Julia throws it in whatever task runs, so while a cell waits the runtime's I/O task that
-gets it passes it on to the cell's). A Julia loop that does none of these cannot be interrupted (a Julia limitation, true of
+gets it passes it on to the cell's; reading a request or writing a reply, the runtime defers it to its
+next wait, and one that comes before the cell starts stops it as it starts). Julia drops an interrupt
+that comes while it infers the code's types, so a runtime may name the request it runs: the number in
+`<ipc>/cell` (written whole, removed as soon as the request's code ends). While the same number is there,
+the daemon sends SIGINT again a second after the last one, up to 5 times, with `<ipc>/interrupting` present
+while it does (written before it reads `cell`, removed once the signal is sent). A request writes its number
+to `cell` before it reads `interrupting`; if that file is there, the request waits until it is gone and drops
+the signal, so a re-send never interrupts the next request.
+A Julia loop that does none of these cannot be interrupted (a Julia limitation, true of
 its own REPL too); a client that sees no reply soon after an interrupt restarts the session (release
 the lease, acquire a new one).
 

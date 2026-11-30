@@ -337,6 +337,9 @@ int main(int argc, char** argv) {
   Manager manager(std::move(catalog), std::move(backends), options, [](const json& e) {
     if (e.value("event", "") == "backend.unlisted") log(e.value("backend", "") + " could not list its instances: their leases are left as they were, nothing is reaped");
     if (e.value("event", "") == "backend.listed") log(e.value("backend", "") + " lists its instances again");
+    if (e.value("event", "") == "backend.unavailable") log(e.value("backend", "") + " is unavailable: " + e.value("reason", ""));
+    if (e.value("event", "") == "runtime.reinterrupted")
+      log("interrupted " + e.value("lease", "") + " again: request " + e.value("cell", "") + " still runs");
     broadcast(e);
   });
   manager.on_instance = [&](const Instance& i, const Backend& b, bool started) {
@@ -367,6 +370,7 @@ int main(int argc, char** argv) {
     while (!g_stop) {
       std::this_thread::sleep_for(std::chrono::seconds(1));
       static int n = 0;
+      manager.reinterrupt();
       if (++n % 2 == 0) manager.tick();
       bool clients = false;
       {

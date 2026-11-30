@@ -5,7 +5,9 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <atomic>
+#include <fstream>
 #include <functional>
+#include <future>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -49,6 +51,8 @@ struct Fake final : Backend {
     return true;
   }
   std::optional<std::vector<Instance>> list() override {
+    listing = true;
+    std::this_thread::sleep_for(list_delay);  // a slow `podman ps`
     if (unlisted) return std::nullopt;  // `podman ps` failed or timed out
     std::vector<Instance> out;
     {
@@ -59,7 +63,8 @@ struct Fake final : Backend {
     return out;
   }
   std::function<void()> while_listing;
-  bool unlisted = false;
+  std::atomic<bool> unlisted = false, listing = false;
+  std::chrono::milliseconds list_delay{0};
   Stats stats(const std::string&) override { return {1.5, 1024, 2}; }
   std::string logs(const std::string& n, int) override { return "log of " + n + "\n"; }
   bool signal(const std::string& n, int sig) override {
@@ -119,6 +124,7 @@ struct Rig {
     o.state = state;
     o.idle_timeout = idle;
     o.backend_order = {"podman", "native"};
+    o.reinterrupt_after = std::chrono::milliseconds(50);
     manager = std::make_unique<Manager>(std::move(c), std::move(b), o, [this](const json& e) {
       std::lock_guard lock(events_mutex);
       events.push_back(e);
@@ -522,4 +528,86 @@ TEST_CASE("a read-only project's container: the project :ro, the work folder the
   s.readonly = false;
   const auto plain = isolation_flags(s, "podman", false);
   CHECK(std::ranges::find(plain, "--workdir") == plain.end());
+}
+
+TEST_CASE("a slow podman ps while a warm runtime is checked holds up nothing else (pb#109)", "[manager]") {
+  Rig rig;
+  const std::string warm = rig.manager->acquire(rig.req(), 1)["id"];
+  rig.manager->release(warm, 1);
+  rig.podman->list_delay = std::chrono::milliseconds(1500);
+  auto reuse = std::async(std::launch::async, [&] { return rig.manager->acquire(rig.req(), 2)["id"].get<std::string>(); });
+  while (!rig.podman->listing) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  const auto t0 = std::chrono::steady_clock::now();
+  CHECK(rig.manager->ps().size() == 1);
+  rig.manager->release(rig.manager->acquire(rig.req("julia", "session"), 3)["id"], 3);
+  CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(500));
+  CHECK(reuse.get() == warm);  // still up: handed out
+  CHECK(rig.podman->starts == 2);
+}
+
+TEST_CASE("a backend whose listings keep failing is passed over, saying why, until one works", "[manager]") {
+  Rig rig;
+  rig.manager->acquire(rig.req("julia", "session"), 1);  // podman in use: each tick lists it
+  rig.podman->unlisted = true;
+  for (int i = 1; i < Manager::kUnlistedLimit; ++i) rig.manager->tick();
+  CHECK(rig.manager->acquire(rig.req("julia", "session"), 2)["backend"] == "podman");  // not yet
+  rig.manager->tick();
+  CHECK(rig.saw("backend.unavailable"));
+  CHECK(rig.manager->backends()[0]["available"] == false);
+  CHECK_THAT(rig.manager->backends()[0]["detail"].get<std::string>(), ContainsSubstring("podman ps"));
+  CHECK(rig.manager->acquire(rig.req("julia", "session"), 3)["backend"] == "native");  // the next in order
+  auto on_podman = rig.req("julia", "session");
+  on_podman.backend = "podman";
+  CHECK_THROWS_WITH(rig.manager->acquire(on_podman, 4), ContainsSubstring("podman ps) failed or timed out"));
+  rig.podman->unlisted = false;
+  rig.manager->tick();
+  CHECK(rig.manager->backends()[0]["available"] == true);
+  CHECK(rig.manager->acquire(on_podman, 4)["backend"] == "podman");
+}
+
+TEST_CASE("an interrupted request still running is interrupted again, never the next one (pb#114)", "[manager]") {
+  Rig rig;
+  const json l = rig.manager->acquire(rig.req("julia", "session"), 1);
+  const std::string id = l["id"];
+  const fs::path cell = fs::path(l["ipc"].get<std::string>()) / "cell";  // the runtime's: the request it runs
+  const auto again = [&](int times) {
+    for (int i = 0; i < times; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(60));
+      rig.manager->reinterrupt();
+    }
+    return rig.podman->signals.size();
+  };
+  SECTION("none named: once") {
+    CHECK(rig.manager->interrupt(id));
+    CHECK(again(3) == 1);
+  }
+  SECTION("not before the interval") {
+    std::ofstream(cell) << "7";
+    CHECK(rig.manager->interrupt(id));
+    rig.manager->reinterrupt();
+    CHECK(rig.podman->signals.size() == 1);
+  }
+  SECTION("the same one goes on: again, at most 5 times") {
+    std::ofstream(cell) << "7";
+    CHECK(rig.manager->interrupt(id));
+    CHECK(again(8) == 6);
+    CHECK(!fs::exists(cell.parent_path() / "interrupting"));  // there only while one is sent
+    CHECK(rig.podman->signals.back() == std::pair<std::string, int>(l["instance"], 2));
+    CHECK(rig.saw("runtime.reinterrupted"));
+  }
+  SECTION("it ended, and the next one runs: never sent it") {
+    std::ofstream(cell) << "7";
+    CHECK(rig.manager->interrupt(id));
+    CHECK(again(1) == 2);  // a lost one: sent again
+    std::ofstream(cell) << "8";
+    CHECK(again(3) == 2);
+    std::ofstream(cell) << "7";  // a number alone never brings it back
+    CHECK(again(2) == 2);
+  }
+  SECTION("it ended, and none runs") {
+    std::ofstream(cell) << "7";
+    CHECK(rig.manager->interrupt(id));
+    fs::remove(cell);
+    CHECK(again(3) == 1);
+  }
 }

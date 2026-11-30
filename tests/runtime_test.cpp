@@ -11,6 +11,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <map>
@@ -196,8 +197,10 @@ TEST_CASE("session mode", "[runtime]") {
     auto busy = std::async(std::launch::async, [&] {
       try {
         // Julia: a loop that allocates (a GC safepoint); one that never allocates or yields cannot be
-        // interrupted by any signal in Julia 1.11, and the client restarts the session instead.
-        rt.request("eval", {{"code", jl ? "let v = Float64[]; while true; v = rand(8); end; end" : "while True: pass"}});
+        // interrupted by any signal in Julia 1.11, and the client restarts the session instead. Not rand():
+        // an interrupt inside its inlined SIMD kernel (Random's xoshiro_bulk_simd) can end Julia 1.11 with
+        // "Unreachable reached" (SIGILL), about once in a hundred, whatever the runtime does.
+        rt.request("eval", {{"code", jl ? "let v = Float64[]; while true; v = zeros(8); end; end" : "while True: pass"}});
         return std::string("finished");
       } catch (const RuntimeError& e) {
         return e.type;
@@ -210,6 +213,26 @@ TEST_CASE("session mode", "[runtime]") {
       FAIL("the interrupt did not stop the cell");
     }
     CHECK(busy.get() == (jl ? "InterruptException" : "KeyboardInterrupt"));
+    // the daemon sends an interrupt again only while the same cell runs (pb#114): never to this one
+    CHECK(text(rt.request("eval", {{"code", jl ? "sleep(2.5); 1 + 1" : "import time; time.sleep(2.5); 1 + 1"}})) == "2");
+  }
+
+  SECTION("an interrupt while a request is read loses neither the request nor the connection (pb#114)") {
+    // No cell runs: each interrupt is dropped. Julia throws one into whatever task runs, here the one
+    // reading (parsing) a large request, which must not take it for the end of the connection. Spaced
+    // 450 ms apart: closer ones add up to Julia's force-throw (four within a second land anywhere).
+    std::atomic<bool> done = false;
+    auto interrupts = std::async(std::launch::async, [&] {
+      while (!done) {
+        rig.control->call("interrupt", {{"lease", rig.lease["id"]}});
+        std::this_thread::sleep_for(450ms);
+      }
+    });
+    const std::string comment = "# " + std::string(1 << 20, 'x') + "\n";
+    for (const auto t0 = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() - t0 < 6s;)
+      REQUIRE(rt.request("lint", {{"code", comment}})["problems"].empty());
+    done = true;
+    interrupts.get();
     CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
   }
 

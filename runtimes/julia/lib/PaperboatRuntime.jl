@@ -198,24 +198,58 @@ mutable struct Connection
     lock::ReentrantLock
 end
 
-# SIGINT throws an InterruptException in whatever task thread 1 is in, and while a cell waits (sleep, I/O)
-# that is one of these I/O tasks, not the root task where the cell runs. They pass it on to the root task
-# (a waiting task woken with the exception), so the cell stops and the connection lives.
+# SIGINT throws an InterruptException in whatever task thread 1 is in, at any safepoint. It is meant for
+# the cell, which runs on the root task. Everywhere else (the I/O tasks, the root task between requests)
+# it is deferred (`deferring`, Julia's own per-task deferral), so a request being read or a reply being
+# written is never cut short (pb#114). It lands only in a wait (`uninterrupted`), where it is passed on
+# to the cell (a waiting task woken with the exception). If the cell has not started yet, it stops the
+# cell as the cell starts. With no request on its way, it is dropped.
 const ROOT = Ref{Union{Task,Nothing}}(nothing)  # the root task in session mode; a station has no cell to stop
+const SESSION = Ref{Any}(nothing)
+
+const DEFERRED = :paperboat_sigint_deferred
+"f() with SIGINT deferred in this task: it lands in the task's next `interruptible` region instead."
+deferring(f) = disable_sigint(() -> task_local_storage(f, DEFERRED, true))
+"f() where SIGINT can land, in a task that otherwise defers it."
+interruptible(f) = get(task_local_storage(), DEFERRED, false) ? reenable_sigint(() -> task_local_storage(f, DEFERRED, false)) : f()
+
+"The root task running a request: an interrupt there is the request's own."
+in_request() = (s = SESSION[]; s !== nothing && current_task() === ROOT[] && s.running[])
 
 function forward_interrupt()
-    r = ROOT[]
-    r === nothing || r === current_task() || istaskdone(r) || schedule(r, InterruptException(); error = true)
+    r, s = ROOT[], SESSION[]
+    (r === nothing || s === nothing || istaskdone(r)) && return
+    if s.running[]
+        r === current_task() || schedule(r, InterruptException(); error = true)
+    elseif isready(s.jobs)
+        s.pending[] = true  # a request on its way to the root task: it stops as it starts
+    end
 end
 
 """f(), again after an interrupt meant for the cell (forwarded to it): for a wait that consumed nothing."""
 function uninterrupted(f)
     while true
         try
-            return f()
+            return interruptible(f)
         catch e
             e isa InterruptException || rethrow()
             forward_interrupt()
+        end
+    end
+end
+
+"An I/O task: SIGINT lands only in its waits (`uninterrupted`)."
+function io_task(f)
+    @async begin
+        started = Ref(false)
+        while true
+            try
+                return deferring(() -> (started[] = true; f()))
+            catch e
+                e isa InterruptException || rethrow()  # one that came before it deferred them, or as f ended
+                forward_interrupt()
+                started[] && return
+            end
         end
     end
 end
@@ -228,19 +262,26 @@ function send(c::Connection, msg)
         flush(c.io)
         return true
     catch e
-        # an interrupt while the write completes: libuv still has the bytes, so it is sent
-        e isa InterruptException && (forward_interrupt(); return true)
+        # an interrupt while the write completes: libuv still has the bytes, so it is sent; the cell's own stops it
+        if e isa InterruptException
+            in_request() && rethrow()
+            forward_interrupt()
+            return true
+        end
         return false
     finally
         unlock(c.lock)
     end
 end
 
+# Only the waits can be interrupted: a message is read whole once its bytes are there.
 function recv(c::Connection)
     try
         uninterrupted(() -> eof(c.io)) && return nothing
-        n = ltoh(uninterrupted(() -> read(c.io, UInt32)))
-        return JSON.parse_json(String(uninterrupted(() -> read(c.io, n))))
+        uninterrupted(() -> Base.wait_readnb(c.io, 4))
+        n = Int(ltoh(read(c.io, UInt32)))
+        uninterrupted(() -> Base.wait_readnb(c.io, n))
+        return JSON.parse_json(String(read(c.io, n)))
     catch
         return nothing
     end
@@ -340,6 +381,9 @@ mutable struct Session
     mod::Module
     jobs::Channel{Any}
     running::Threads.Atomic{Bool}
+    pending::Threads.Atomic{Bool}  # an interrupt for the request on its way to the root task
+    marker::String                 # holds the running request's number for the daemon, which interrupts it again if it goes on (pb#114)
+    count::Int
 end
 
 # Module() defines neither eval nor include (only `module` does): a cell's include resolves as a file's
@@ -353,31 +397,48 @@ function newmodule()
     end)
     m
 end
-Session(mod::Module) = Session(mod, Channel{Any}(Inf), Threads.Atomic{Bool}(false))
+Session(mod::Module, marker::String = "") = Session(mod, Channel{Any}(Inf), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false), marker, 0)
 
-# The cell's output streams to the client while `f` runs; its displays go there too.
+# The cell's output streams to the client while `f` runs; its displays go there too. Called deferring:
+# only `f`, the cell's own code, can be interrupted. Julia drops an interrupt that lands in type inference,
+# and the runtime's own code is inferred here on a first cell (from source: seconds); deferred, it waits for `f`.
 function capturing(f, conn::Connection, id)
     TARGET.conn, TARGET.id = conn, id
     out = Pipe()
     saved_out, saved_err = stdout, stderr
     redirect_stdout(out)
     redirect_stderr(out)
-    forward = @async begin
+    forward = io_task() do
         while !uninterrupted(() -> eof(out))
-            text = String(uninterrupted(() -> readavailable(out)))
+            text = String(readavailable(out))
             isempty(text) || send(conn, Dict("type" => "stream", "id" => id, "name" => "stdout", "text" => text))
         end
     end
+    done = false
     try
-        return f()
+        value = interruptible(f)
+        done = true
+        return value
     finally
         Base.Libc.flush_cstdio()
         flush(stdout)
         redirect_stdout(saved_out)
         redirect_stderr(saved_err)
         close(out.in)
-        wait(forward)
+        # Julia throws a pending interrupt into a task as it starts, before its code runs: the output is sent from here
+        lost = try
+            wait(forward)
+            false
+        catch e
+            e isa TaskFailedException && e.task.result isa InterruptException || rethrow()
+            true
+        end
+        if lost
+            text = read(out, String)
+            isempty(text) || send(conn, Dict("type" => "stream", "id" => id, "name" => "stdout", "text" => text))
+        end
         TARGET.conn, TARGET.id = nothing, nothing
+        lost && done && throw(InterruptException())  # the interrupt it took was the cell's
     end
 end
 
@@ -548,27 +609,59 @@ function interrupt(s::Session)
     return true
 end
 
+"The running request's number in the marker (\"\": none), replaced whole: the daemon reads it at any time."
+function mark(s::Session, text::String)
+    isempty(s.marker) && return
+    try
+        isempty(text) ? rm(s.marker; force = true) : (write(s.marker * ".tmp", text); mv(s.marker * ".tmp", s.marker; force = true))
+    catch
+    end
+end
+
+# A request that is told "interrupting" (the daemon sending SIGINT again to an earlier one, still on its way)
+# waits until it has landed, and drops it: it was never this one's. The daemon checks `cell` after writing
+# `interrupting`, so it either sees this request's number and sends nothing, or this request sees the file.
+function settle(s::Session)
+    isempty(s.marker) && return
+    interrupting = joinpath(dirname(s.marker), "interrupting")
+    ispath(interrupting) || return
+    for _ in 1:200  # 2 s at most
+        ispath(interrupting) || break
+        sleep(0.01)
+    end
+    sleep(0.05)  # the signal's last hop: podman's init passes it on
+    try
+        reenable_sigint(() -> nothing)  # one that came lands here
+    catch e
+        e isa InterruptException || rethrow()
+    end
+    s.pending[] = false
+end
+
+# Called deferring: an interrupt lands only in the wait for the next request and in the request's own code.
 function main_loop(s::Session)
     while true
-        job = try
-            take!(s.jobs)
-        catch e
-            e isa InterruptException ? continue : rethrow()
-        end
+        job = uninterrupted(() -> take!(s.jobs))
         job === nothing && return
         conn, id, f = job
+        s.count += 1
+        mark(s, string(s.count))
+        settle(s)
         s.running[] = true
-        reply = try
-            Dict("id" => id, "ok" => true, "result" => Base.invokelatest(f))
+        outcome = try
+            s.pending[] && (s.pending[] = false; throw(InterruptException()))  # it came while this was on its way
+            (true, Base.invokelatest(f), nothing)  # interruptible where it says so
         catch e
-            if e isa InterruptException
-                Dict("id" => id, "ok" => false, "error" => Dict("type" => "InterruptException", "message" => "interrupted", "traceback" => ""))
-            else
-                Dict("id" => id, "ok" => false, "error" => errdict(e))
-            end
+            (false, e, catch_backtrace())
         finally
             s.running[] = false
+            mark(s, "")  # at once, not after the reply is made: the daemon interrupts again while it is there
         end
+        ok, value, bt = outcome
+        reply = ok ? Dict("id" => id, "ok" => true, "result" => value) :
+                value isa InterruptException ?
+                Dict("id" => id, "ok" => false, "error" => Dict("type" => "InterruptException", "message" => "interrupted", "traceback" => "")) :
+                Dict("id" => id, "ok" => false, "error" => errdict(value, bt))
         send(conn, reply)
     end
 end
@@ -731,9 +824,9 @@ function serve_connection(io, mode::String, session, stop::Threads.Event)
                 ok(debug_op(session, args))
             elseif session !== nothing && op == "complete"
                 code, pos = String(args["code"]), Int(args["pos"])
-                put!(session.jobs, (conn, id, () -> complete(session, code, pos)))
+                put!(session.jobs, (conn, id, () -> interruptible(() -> complete(session, code, pos))))
             elseif session !== nothing && op == "variables"
-                put!(session.jobs, (conn, id, () -> variables(session)))
+                put!(session.jobs, (conn, id, () -> interruptible(() -> variables(session))))
             elseif session !== nothing && op == "reset"
                 put!(session.jobs, (conn, id, () -> (session.mod = newmodule(); Dict())))
             elseif station !== nothing && op == "load"
@@ -770,30 +863,31 @@ function serve(path::String, mode::String; mod::Union{Module,Nothing} = nothing)
     server = listen(tmp)
     mv(tmp, path; force = true)  # appears only when it can be connected to
     stop = Threads.Event()
-    session = mode == "session" ? Session(mod === nothing ? newmodule() : mod) : nothing
+    session = mode == "session" ? Session(mod === nothing ? newmodule() : mod, joinpath(dirname(path), "cell")) : nothing
     if session !== nothing
         pushdisplay(PBDisplay())
         # the project's environment, as `julia --project`: what `paperboat add julia …` put there loads with `using`
         project = get(ENV, "PAPERBOAT_PROJECT", "")
         isempty(project) || (Base.ACTIVE_PROJECT[] = project)
     end
-    @async begin
+    io_task() do
         while !stop.set
             sock = try
                 uninterrupted(() -> accept(server))
             catch
                 break
             end
-            @async serve_connection(sock, mode, session, stop)
+            io_task(() -> serve_connection(sock, mode, session, stop))
         end
     end
     if session !== nothing
         ROOT[] = current_task()
+        SESSION[] = session
         # serve.jl's, else a cell's relative include resolves in lib/; a client may set its own for later evals (Julix)
         delete!(task_local_storage(), :SOURCE_PATH)
-        main_loop(session)  # the root task: where the cell's interrupt is sent
+        deferring(() -> main_loop(session))  # the root task: where the cell's interrupt is sent
     else
-        wait(stop)
+        uninterrupted(() -> wait(stop))  # a station has no cell: an interrupt is dropped
     end
     close(server)
     ispath(path) && rm(path)

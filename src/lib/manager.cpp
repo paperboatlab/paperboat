@@ -39,6 +39,13 @@ std::string major_minor(const std::string& version) {
 
 double seconds_since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
 
+std::string running_cell(const fs::path& ipc) {  // the request a runtime runs, "" for none
+  std::ifstream in(ipc / "cell");
+  std::string cell;
+  std::getline(in, cell);
+  return cell;
+}
+
 }  // namespace
 
 std::string project_hash(const fs::path& project) {
@@ -101,9 +108,8 @@ Backend* Manager::pick_backend(const Manifest& m, const std::string& want, std::
       why += name + ": not configured; ";
       continue;
     }
-    const auto& a = availability_[name];
-    if (!a.ok) {
-      why += name + ": " + a.detail + "; ";
+    if (const std::string no = unavailable(name); !no.empty()) {
+      why += name + ": " + no + "; ";
       continue;
     }
     if (!b->can_run(m)) {
@@ -166,18 +172,36 @@ json Manager::acquire(const AcquireRequest& req, int client) {
 
   // A warm station-mode instance for the same key is reused; one still starting is waited for.
   if (req.mode == "station") {
-    for (auto it = leases_.begin(); it != leases_.end(); ++it) {
-      auto& l = it->second;
-      if (l->key != key.str() || (l->state != "running" && l->state != "idle" && l->state != "starting")) continue;
-      const auto up = l->state == "idle" ? instance_running(*l) : std::optional<bool>(true);
-      if (!up) continue;  // podman can't say: start another, and leave this one to tick()
-      if (!*up) {  // ended since its release (a shutdown): never handed out
-        std::unique_ptr<Lease> dead = std::move(l);
-        leases_.erase(it);
-        stop_lease(*dead, "exited");
-        break;
+    std::set<std::string> unknown;  // idle, and podman can't say: start another, and leave it to tick()
+    for (;;) {
+      const auto it = std::ranges::find_if(leases_, [&](const auto& kv) {
+        const Lease& l = *kv.second;
+        return l.key == key.str() && !unknown.contains(l.id) && (l.state == "running" || l.state == "idle" || l.state == "starting");
+      });
+      if (it == leases_.end()) break;
+      Lease* lease = it->second.get();
+      if (lease->state == "idle") {
+        // Is it still up? Asked outside the lock (podman ps can take seconds, pb#109), so it is looked up again.
+        const std::string id = lease->id, on = lease->backend, instance = lease->instance.name;
+        lock.unlock();
+        const auto up = instance_running(on, instance);
+        lock.lock();
+        const auto now = leases_.find(id);
+        if (now == leases_.end() || now->second->state != "idle") continue;  // taken or ended meanwhile: look again
+        if (!up) {
+          unknown.insert(id);
+          continue;
+        }
+        if (!*up) {  // ended since its release (a shutdown): never handed out
+          std::unique_ptr<Lease> dead = std::move(now->second);
+          leases_.erase(now);
+          lock.unlock();
+          stop_lease(*dead, "exited");
+          lock.lock();
+          continue;
+        }
+        lease = now->second.get();
       }
-      Lease* lease = l.get();
       lease->holders.insert(client);
       if (lease->state == "starting") started_.wait(lock, [&] { return lease->state != "starting"; });
       if (lease->state == "failed") {  // the start it waited for failed; the last one out removes it
@@ -323,25 +347,37 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   return to_json(done);
 }
 
-std::optional<bool> Manager::instance_running(const Lease& l) {
-  Backend* b = backend_named(l.backend);
+std::optional<bool> Manager::instance_running(const std::string& backend, const std::string& instance) {
+  Backend* b = backend_named(backend);
   if (!b) return false;
   const auto instances = listing(*b);
   if (!instances) return std::nullopt;
   for (const auto& i : *instances)
-    if (i.name == l.instance.name) return i.state == "running";
+    if (i.name == instance) return i.state == "running";
   return false;
 }
 
 std::optional<std::vector<Instance>> Manager::listing(Backend& b) {
   auto out = b.list();
+  int failed = 0;
   bool changed;
   {
     std::lock_guard lock(unlisted_mutex_);
-    changed = out ? unlisted_.erase(b.name()) > 0 : unlisted_.insert(b.name()).second;
+    if (out) changed = unlisted_.erase(b.name()) > 0;
+    else changed = (failed = ++unlisted_[b.name()]) == 1;
   }
   if (changed) emit({{"event", out ? "backend.listed" : "backend.unlisted"}, {"backend", b.name()}});
+  if (failed == kUnlistedLimit) emit({{"event", "backend.unavailable"}, {"backend", b.name()}, {"reason", unavailable(b.name())}});
   return out;
+}
+
+std::string Manager::unavailable(const std::string& name) {
+  const auto& a = availability_[name];
+  if (!a.ok) return a.detail;
+  std::lock_guard lock(unlisted_mutex_);
+  const auto it = unlisted_.find(name);
+  if (it == unlisted_.end() || it->second < kUnlistedLimit) return "";
+  return "its last " + std::to_string(it->second) + " listings of its instances (" + name + " ps) failed or timed out; it is used again once one works";
 }
 
 void Manager::stop_lease(Lease& l, const std::string& why) {
@@ -404,6 +440,11 @@ void Manager::tick() {
       if (l.state == "running" || l.state == "idle") used.insert(l.backend), listed.insert(l.id);
       ++it;
     }
+  }
+  {
+    std::lock_guard lock(unlisted_mutex_);
+    for (const auto& [name, failed] : unlisted_)
+      if (failed >= kUnlistedLimit) used.insert(name);  // listed until it answers again, leases or not
   }
   for (auto& l : expired) stop_lease(*l, "idle");
 
@@ -510,9 +551,10 @@ json Manager::backends() {
   json out = json::array();
   for (auto& b : backends_) {
     const auto& a = availability_[b->name()];
+    const std::string no = unavailable(b->name());
     std::lock_guard lock(unlisted_mutex_);
-    out.push_back({{"name", b->name()}, {"available", a.ok}, {"detail", a.detail}, {"rootless", a.rootless}, {"selinux", a.selinux},
-                   {"listed", !unlisted_.contains(b->name())}});
+    out.push_back({{"name", b->name()}, {"available", no.empty()}, {"detail", no.empty() ? a.detail : no}, {"rootless", a.rootless},
+                   {"selinux", a.selinux}, {"listed", !unlisted_.contains(b->name())}});
   }
   return out;
 }
@@ -523,7 +565,7 @@ json Manager::runtimes() {
     json j = to_json(m);
     json on = json::object();
     for (auto& b : backends_) {
-      const bool ok = availability_[b->name()].ok && b->can_run(m);
+      const bool ok = unavailable(b->name()).empty() && b->can_run(m);
       on[b->name()] = {{"usable", ok}, {"ready", ok && b->has_image(m)}};
     }
     j["backends"] = on;
@@ -575,6 +617,7 @@ std::string Manager::logs(const std::string& id, int tail) {
 
 bool Manager::interrupt(const std::string& id) {
   std::string backend, name;
+  fs::path ipc;
   {
     std::lock_guard lock(mutex_);
     const auto it = leases_.find(id);
@@ -582,9 +625,54 @@ bool Manager::interrupt(const std::string& id) {
     if (it->second->state != "running") return false;
     backend = it->second->backend;
     name = it->second->instance.name;
+    ipc = it->second->ipc;
   }
+  const std::string cell = running_cell(ipc);
   Backend* b = backend_named(backend);
-  return b && b->signal(name, 2 /*SIGINT*/);
+  const bool delivered = b && b->signal(name, 2 /*SIGINT*/);
+  std::lock_guard lock(mutex_);
+  if (delivered && !cell.empty()) interrupted_[id] = {cell, 5, Clock::now() + options_.reinterrupt_after};
+  return delivered;
+}
+
+void Manager::reinterrupt() {
+  struct Again {
+    std::string lease, cell, backend, name;
+    fs::path ipc;
+  };
+  std::vector<Again> again;
+  {
+    std::lock_guard lock(mutex_);
+    for (auto it = interrupted_.begin(); it != interrupted_.end();) {
+      const auto l = leases_.find(it->first);
+      if (l == leases_.end() || l->second->state != "running" || it->second.left <= 0) {
+        it = interrupted_.erase(it);
+        continue;
+      }
+      if (Clock::now() >= it->second.next) again.push_back({it->first, it->second.cell, l->second->backend, l->second->instance.name, l->second->ipc});
+      ++it;
+    }
+  }
+  for (const auto& a : again) {
+    // `interrupting` first, `cell` read after it: the next request, which writes `cell` first and reads
+    // `interrupting` after, either is seen here (and sent nothing) or waits for this signal and drops it.
+    const fs::path interrupting = a.ipc / "interrupting";
+    std::ofstream(interrupting) << a.cell;
+    const bool same = running_cell(a.ipc) == a.cell;
+    Backend* b = same ? backend_named(a.backend) : nullptr;
+    if (b) b->signal(a.name, 2 /*SIGINT*/);
+    std::error_code ec;
+    fs::remove(interrupting, ec);
+    std::lock_guard lock(mutex_);
+    const auto it = interrupted_.find(a.lease);
+    if (it == interrupted_.end() || it->second.cell != a.cell) continue;  // interrupted again meanwhile: that one counts
+    if (!b) {
+      interrupted_.erase(it);
+      continue;
+    }
+    it->second.next = Clock::now() + options_.reinterrupt_after;
+    emit({{"event", "runtime.reinterrupted"}, {"lease", a.lease}, {"cell", a.cell}, {"left", --it->second.left}});
+  }
 }
 
 json Manager::pull(const std::string& runtime, const std::string& backend, ProcessOutputCallback progress) {

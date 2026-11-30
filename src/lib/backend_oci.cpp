@@ -4,8 +4,10 @@
 #include "paperboat/backend.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -86,7 +88,12 @@ class OciBackend final : public Backend {
       a.detail = engine_ + " is not installed";
       return a;
     }
-    const auto r = ProcessRunner::run_sync({exe_, "info", "--format", "{{json .}}"}, {}, {}, kQuick);
+    auto r = ProcessRunner::run_sync({exe_, "info", "--format", "{{json .}}"}, {}, {}, kQuick);
+    // Rootless podman racing another podman command that sets up its user namespace: gone a moment later.
+    for (int i = 0; i < 4 && !r.ok() && r.stderr_text.find("pause process") != std::string::npos; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      r = ProcessRunner::run_sync({exe_, "info", "--format", "{{json .}}"}, {}, {}, kQuick);
+    }
     if (!r.ok()) {
       a.detail = engine_ + " info failed: " + last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text);
       return a;

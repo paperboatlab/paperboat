@@ -55,6 +55,7 @@ function workload()
         rm(dir; recursive = true, force = true)
         # nothing of the workload's session stays in the cache
         ROOT[] = nothing
+        SESSION[] = nothing
         TARGET.conn, TARGET.id = nothing, nothing
         empty!(TYPES)
         empty!(TYPE_NAMES)
