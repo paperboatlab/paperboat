@@ -432,25 +432,6 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   fs::remove_all(kHome);
 }
 
-// The package's removal runs the CLI as each user through runuser, which sets no XDG_RUNTIME_DIR: the CLI must be
-// told where that user's sessions and paperboatd are (pb#178). getent and runuser stand in, runuser saying its words.
-TEST_CASE("removing the package runs the CLI with each user's runtime dir", "[cli]") {
-  const fs::path bin = kHome / "stubs", home = kHome / "user", said = kHome / "said";
-  fs::create_directories(bin);
-  fs::create_directories(home / ".local/share/paperboat/apps");
-  std::ofstream(bin / "getent") << "#!/bin/sh\necho 'someone:x:1234:1234::" << home.string() << ":/bin/sh'\n";
-  std::ofstream(bin / "runuser") << "#!/bin/sh\necho \"$*\" >> '" << said.string() << "'\n";
-  for (const char* f : {"getent", "runuser"}) fs::permissions(bin / f, fs::perms::owner_all);
-  const auto r = ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/rpm-cli-preun.sh", "0"}, {},
-                                         {{"PATH", bin.string() + ":/usr/bin:/bin"}});
-  CHECK(r.ok());
-  std::ifstream in(said);
-  int n = 0;
-  for (std::string line; std::getline(in, line); ++n) CHECK_THAT(line, ContainsSubstring("XDG_RUNTIME_DIR=/run/user/1234 /usr/bin/paperboat"));
-  CHECK(n == 2);  // app uninstall --all, daemon stop
-  fs::remove_all(kHome);
-}
-
 TEST_CASE("launcher: the Launcher on a page and a runtime (an app's Manage runtimes…)", "[cli]") {
   const fs::path stand_in = kHome / "launcher", seen = kHome / "launcher-page-args";
   fs::create_directories(kHome);
@@ -688,5 +669,24 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   const auto src = cli({"update", "--install", "--yes"}, {}, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}});
   CHECK(src.exit_code == 1);
   CHECK_THAT(src.stderr_text, ContainsSubstring("isn't installed from a package"));
+  fs::remove_all(kHome);
+}
+
+// The package's removal runs the CLI as each user through runuser, which sets no XDG_RUNTIME_DIR: the CLI must be
+// told where that user's sessions and paperboatd are (pb#178). getent and runuser stand in, runuser saying its words.
+TEST_CASE("removing the package runs the CLI with each user's runtime dir", "[cli]") {
+  const fs::path bin = kHome / "stubs", home = kHome / "user", said = kHome / "said";
+  fs::create_directories(bin);
+  fs::create_directories(home / ".local/share/paperboat/apps");
+  std::ofstream(bin / "getent") << "#!/bin/sh\necho 'someone:x:1234:1234::" << home.string() << ":/bin/sh'\n";
+  std::ofstream(bin / "runuser") << "#!/bin/sh\necho \"$*\" >> '" << said.string() << "'\n";
+  for (const char* f : {"getent", "runuser"}) fs::permissions(bin / f, fs::perms::owner_all);
+  const auto r = ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/rpm-cli-preun.sh", "0"}, {},
+                                         {{"PATH", bin.string() + ":/usr/bin:/bin"}});
+  CHECK(r.ok());
+  std::ifstream in(said);
+  int n = 0;
+  for (std::string line; std::getline(in, line); ++n) CHECK_THAT(line, ContainsSubstring("XDG_RUNTIME_DIR=/run/user/1234 /usr/bin/paperboat"));
+  CHECK(n == 2);  // app uninstall --all, daemon stop
   fs::remove_all(kHome);
 }
