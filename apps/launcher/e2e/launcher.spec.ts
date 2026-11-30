@@ -6,6 +6,7 @@ import {chmodSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {connect} from 'node:net';
+import {createServer} from 'node:http';
 import {tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -468,6 +469,28 @@ test('window keys: the bar is the title bar, its keys act on the window', async 
   await expect(keys.getByRole('button', {name: 'Maximize'})).toBeVisible();
   await page.locator('.frame > .bar .wt').dblclick();
   expect(await app.evaluate(() => (globalThis as {asked?: string[]}).asked)).toEqual(['maximize', 'unmaximize', 'maximize']);
+});
+
+test("a redirect off an app's origin goes nowhere (pb#180)", async () => {
+  // the app redirects /away to another origin, which counts what reaches it
+  let reached = 0;
+  const elsewhere = createServer((_q, r) => void (reached++, r.end('elsewhere'))).listen(47414, '127.0.0.1');
+  const appServer = createServer((q, r) => q.url === '/away' ? r.writeHead(302, {location: 'http://127.0.0.1:47414/'}).end() : r.end('<title>redirector</title>'))
+    .listen(47413, '127.0.0.1');
+  try {
+    const next = app.waitForEvent('window');
+    await page.evaluate(() => (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow('http://127.0.0.1:47413/', 'redirector'));
+    const w = await next;
+    await expect(w).toHaveTitle('redirector');
+    await w.evaluate(() => void setTimeout(() => (location.href = '/away')));  // within the app: followed, its redirect isn't
+    await w.waitForTimeout(1500);
+    expect(reached).toBe(0);
+    expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().map(x => x.webContents.getURL()))).toContain('http://127.0.0.1:47413/');
+    await w.close();
+  } finally {
+    elsewhere.close();
+    appServer.close();
+  }
 });
 
 // last: it leaves Playwright waiting on a denied navigation, and reloads the Launcher's page
