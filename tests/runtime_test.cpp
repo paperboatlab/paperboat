@@ -482,6 +482,31 @@ TEST_CASE("station mode", "[runtime]") {
   }
 }
 
+// pb#158: Python figures aren't shown yet, and say so: a figure value (matplotlib, plotly), a figure drawn in the
+// cell (pyplot's figure numbers), or one displayed. Faked here: the image has no matplotlib.
+TEST_CASE("python: a figure says it isn't shown yet", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  INFO("python on " << backend);
+  Rig rig("python", backend, "session");
+  const auto err = [&](const std::string& code) {
+    std::string out;
+    rig.rt->request("eval", {{"code", code}}, [&](const json& m) { if (m["type"] == "stream" && m["name"] == "stderr") out += m["text"].get<std::string>(); });
+    return out;
+  };
+  const std::string note = "Figures from Python aren't shown yet in this release; for plots, use a Julia cell with JulixPlot for now.";
+  CHECK(err("import sys, types\n"
+            "class Figure: pass\n"
+            "Figure.__module__ = 'matplotlib.figure'\n"
+            "plt = types.ModuleType('matplotlib.pyplot'); figs = []; plt.get_fignums = lambda: list(figs)\n"
+            "sys.modules['matplotlib.pyplot'] = plt\n"
+            "1 + 1").empty());
+  CHECK_THAT(err("Figure()"), ContainsSubstring(note));
+  CHECK_THAT(err("figs.append(1)"), ContainsSubstring(note));  // plt.plot or plt.show: a new figure
+  CHECK(err("x = 2").empty());                                   // that figure is old news
+  CHECK_THAT(err("display(Figure())"), ContainsSubstring(note));
+}
+
 // #74: what `paperboat package add python` installed ($PAPERBOAT_DEPS/venv) is importable from a
 // session and from a station. A first session plants a module in the venv's site-packages for its own
 // interpreter, as pip would; the runtimes started after it import it.

@@ -197,6 +197,21 @@ def lint(code: str) -> dict:
             problems.append({"from": start, "to": start + len((lines[w.lineno - 1] if w.lineno <= len(lines) else "").rstrip("\n").encode()),
                              "severity": "warning", "message": str(w.message)})
     return {"problems": problems}
+# No protocol call for a figure's images yet (pb#158): a figure says so, rather than showing nothing.
+FIGURE_NOTE = "Figures from Python aren't shown yet in this release; for plots, use a Julia cell with JulixPlot for now.\n"
+
+
+def _figures() -> set:
+    """matplotlib's open figures, when pyplot is loaded."""
+    plt = sys.modules.get("matplotlib.pyplot")
+    try:
+        return set(plt.get_fignums()) if plt else set()
+    except Exception:
+        return set()
+
+
+def _is_figure(value) -> bool:
+    return (type(value).__module__ or "").split(".")[0] in ("matplotlib", "plotly")
 
 
 class Session:
@@ -215,6 +230,8 @@ class Session:
 
     def _display(self, value):
         if self.target:
+            if _is_figure(value):
+                self.stderr.write(FIGURE_NOTE)
             conn, rid = self.target
             conn.send({"type": "display", "id": rid, "data": _mime(value)})
 
@@ -228,9 +245,12 @@ class Session:
         self.stdout.target = self.stderr.target = self.target
         saved = sys.stdout, sys.stderr
         sys.stdout, sys.stderr = self.stdout, self.stderr
+        before = _figures()
         try:
             exec(compile(tree, cell, "exec"), self.ns)
             value = eval(compile(last, cell, "eval"), self.ns) if last else None
+            if _is_figure(value) or _figures() - before:  # a figure value, or a plot drawn (plt.plot, plt.show)
+                self.stderr.write(FIGURE_NOTE)
         finally:
             sys.stdout, sys.stderr = saved
             self.stdout.target = self.stderr.target = self.target = None

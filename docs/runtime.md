@@ -86,6 +86,8 @@ package volume's venv before each eval, so a `package add` during a session need
 
 `data` always has `text/plain`; it adds `text/html`, `image/png` (base64) or `image/svg+xml` when the
 value can show itself that way (Julia `showable`; Python `_repr_html_`, `_repr_png_`, `_repr_svg_`).
+Python figures aren't shown yet (pb#158): when an eval's value is a matplotlib or plotly object, a cell
+draws a new pyplot figure, or `display` gets one, the runtime writes a note to `stderr` saying so.
 
 **Figures:** a value that shows itself as `application/vnd.paperboat.figure+json` (JulixPlot's `Figure`)
 is sent as that and `text/plain` only, with no images: the app draws the scene itself and exports images

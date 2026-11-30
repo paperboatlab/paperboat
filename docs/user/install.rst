@@ -92,3 +92,6 @@ Known limitations
 - **Linux: x86_64 only**, on Fedora 40, Ubuntu 24.04, Debian 13 or newer (`What you need`_).
 - **Hubs** are Malachite's own folder format for now; other apps can't connect to one
   (`paperboat#16 <https://github.com/paperboatlab/paperboat/issues/16>`_).
+- **Python figures aren't shown yet**: a matplotlib or plotly figure in a Python cell only says so in its
+  output; for plots, use a Julia cell with JulixPlot
+  (`paperboat#158 <https://github.com/paperboatlab/paperboat/issues/158>`_).
