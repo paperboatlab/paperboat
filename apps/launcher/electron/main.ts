@@ -11,6 +11,7 @@ import {chmodSync, existsSync, rmSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir} from 'node:os';
 import {delimiter, isAbsolute, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {CliError, cliTransport} from '@paperboat/client';
 import type {CallResult} from './bridge.ts';
 
@@ -21,8 +22,19 @@ const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/
 const t = cliTransport(bin);
 const streams = new Map<number, () => void>();
 const launcherPage = join(__dirname, 'renderer', 'index.html');
-const appPages = new Set<number>();  // webContents ids of the apps' windows: never the CLI's channels
+const appPages = new Set<number>();  // webContents ids of the apps' windows
 const isLocal = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url);
+// what leaves for the browser or mail client: never file:, smb: or a custom handler a page (or sites.json) names
+const external = (url: string) => /^(https?|mailto):/i.test(url) && void shell.openExternal(url);
+const fileOf = (url: string) => {
+  try {
+    return url.startsWith('file:') ? fileURLToPath(url) : '';
+  } catch {
+    return '';  // file://<host>/…
+  }
+};
+// still the page a window was made for (an app's URL, the Launcher's file): an app's origin, the Launcher's file
+const samePage = (home: string, url: string) => home.startsWith('http') ? new URL(url).origin === new URL(home).origin : fileOf(url) === home;
 
 const appOf = (title: string) => title.split(/[\s·]/)[0].toLowerCase();
 // a window's icon: its app's mark (the kit's marks/<app>/icon.png, copied with the page), else Paperboat's
@@ -98,8 +110,15 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
   // Open in Simplicial: window.open(url, label)) is another app's page: a Paperboat window, named by the frame name
   w.webContents.setWindowOpenHandler(({url, frameName}) => {
     if (opts.app && isLocal(url) && frameName && frameName !== '_blank') window(url, {title: frameName, app: true});
-    else void shell.openExternal(url);
+    else external(url);
     return {action: 'deny'};
+  });
+  // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere
+  w.webContents.on('will-navigate', e => {
+    if (!samePage(url, e.url)) e.preventDefault(), external(e.url);
+  });
+  w.webContents.on('will-redirect', e => {
+    if (!samePage(url, e.url)) e.preventDefault();
   });
   void (url.startsWith('http') ? w.loadURL(url) : w.loadFile(url, {query: opts.query}));
   return w;
@@ -174,9 +193,9 @@ function listenForOpen() {
 // the Launcher's window, on that page: the query when it is made, launcher:goto when it is there
 const launcherWindow = (to: ReturnType<typeof goto>) => window(launcherPage, {title: 'Paperboat Launcher', query: to ?? undefined});
 
-// the Launcher page's channels: refused to an app's window
+// the Launcher page's channels: only its bundled page (the frame that sent it), never an app's window or a page elsewhere
 const launcherOnly = (e: IpcMainEvent | IpcMainInvokeEvent) => {
-  if (appPages.has(e.sender.id)) throw new Error('not for an app window');
+  if (fileOf(e.senderFrame?.url ?? '') !== launcherPage) throw new Error('not for this page');
 };
 
 // the app an `app open <app>` or `example open <id>` opens, while one is stopping: an example's from the CLI (its id's
@@ -236,7 +255,7 @@ async function docsUrl(version: string) {
 }
 ipcMain.on('launcher:docs', (e, version: unknown) => {
   launcherOnly(e);
-  void docsUrl(String(version)).then(url => shell.openExternal(url));
+  void docsUrl(String(version)).then(external);
 });
 ipcMain.handle('pb:folder', async (e, title: string) => {
   launcherOnly(e);

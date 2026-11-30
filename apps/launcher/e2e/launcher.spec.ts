@@ -174,6 +174,30 @@ test("a hub example's row Open, just after its window closed: waits out the stop
   await expect(page.getByText('Nothing is running.')).toBeVisible({timeout: 15_000});
 });
 
+test('a page leaves only for the browser or mail, never navigates off itself (pb#179, pb#180)', async () => {
+  await app.evaluate(({shell}) => {
+    const g = globalThis as {opened?: string[]};
+    g.opened = [];
+    shell.openExternal = (async (url: string) => void g.opened!.push(url)) as typeof shell.openExternal;
+  });
+  const opened = () => app.evaluate(() => (globalThis as {opened?: string[]}).opened);
+  const card = page.locator('.acard.app-demo');
+  const next = app.waitForEvent('window');
+  await card.getByRole('button', {name: 'Open'}).click();
+  const w = await next;
+  await expect(w).toHaveTitle('demo hub');
+  // an app's page (notebook output in it): only http(s) and mailto reach the system
+  await w.evaluate(() => ['file:///etc/passwd', 'smb://host/share', 'x-custom:run', 'https://example.org/', 'mailto:a@example.org'].forEach(u => window.open(u)));
+  await expect.poll(opened).toEqual(['https://example.org/', 'mailto:a@example.org']);
+  // a link elsewhere goes to the browser, the window stays; one within the app is followed
+  await w.evaluate(() => void setTimeout(() => (location.href = 'https://example.org/away')));
+  await expect.poll(opened).toContain('https://example.org/away');
+  await w.evaluate(() => void setTimeout(() => (location.href = '/?within=1')));
+  await expect.poll(() => w.url()).toBe('http://127.0.0.1:47410/?within=1');
+  await w.close();
+  await expect(page.getByText('Nothing is running.')).toBeVisible({timeout: 15_000});
+});
+
 test('stations: the list by source, one in detail, its keys run its commands', async () => {
   await page.keyboard.press('Alt+2');
   await expect(page.getByRole('group', {name: 'Built-in'})).toContainText('scratchpad');
@@ -444,4 +468,19 @@ test('window keys: the bar is the title bar, its keys act on the window', async 
   await expect(keys.getByRole('button', {name: 'Maximize'})).toBeVisible();
   await page.locator('.frame > .bar .wt').dblclick();
   expect(await app.evaluate(() => (globalThis as {asked?: string[]}).asked)).toEqual(['maximize', 'unmaximize', 'maximize']);
+});
+
+// last: it leaves Playwright waiting on a denied navigation, and reloads the Launcher's page
+test("the Launcher's window stays on its page; the bridge answers only that page (pb#180)", async () => {
+  const launcherUrl = page.url();
+  await page.evaluate(() => void setTimeout(() => (location.href = 'http://127.0.0.1:47410/')));
+  await expect.poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened?.at(-1))).toBe('http://127.0.0.1:47410/');  // to the browser
+  expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.getURL())).toBe(launcherUrl);
+  // a page elsewhere in its window (loaded by the main process, so no navigation to deny) keeps the preload's bridge
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].loadURL('data:text/html,<title>elsewhere</title>'));
+  await expect(page).toHaveTitle('elsewhere');
+  const call = (argv: string[]) => (window as unknown as {paperboat: {call: (a: string[], j: boolean, l: () => void) => Promise<unknown>}}).paperboat.call(argv, true, () => {});
+  expect(await page.evaluate(call, ['app', 'list']).then(() => 'answered', (e: Error) => e.message)).toContain('not for this page');
+  await app.evaluate(({BrowserWindow}, u) => BrowserWindow.getAllWindows()[0].loadURL(u), launcherUrl);
+  expect(await page.evaluate(call, ['app', 'list']).then(() => 'answered', (e: Error) => e.message)).toBe('answered');
 });
