@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: scripts/check_toolkits.py
   linux:
     runs-on: ubuntu-24.04
@@ -25,7 +25,7 @@ jobs:
       CC: gcc-14
       CCACHE_MAXSIZE: 500M
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with: { fetch-depth: 2 }
       - run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
       # the container tests on a pull request unless it only touched docs, the Launcher or the TS packages: they run
@@ -35,7 +35,7 @@ jobs:
         run: scripts/changed.sh "container=:!docs,:!*.md,:!apps,:!packages,:!LICENSE"
       - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache
       - run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-linux-${{ github.sha }}
@@ -45,7 +45,7 @@ jobs:
       # the runtimes' images, saved once per set of image refs: a pull, not a download from Docker Hub
       - if: steps.changes.outputs.container != 'false'
         id: images
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ runner.temp }}/images.tar
           key: podman-images-${{ hashFiles('runtimes/*/runtime.toml') }}
@@ -58,11 +58,11 @@ jobs:
       - if: steps.changes.outputs.container != 'false' && steps.images.outputs.cache-hit != 'true'
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh save "$RUNNER_TEMP/images.tar"
       - if: steps.changes.outputs.container != 'false' && steps.images.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ runner.temp }}/images.tar
           key: ${{ steps.images.outputs.cache-primary-key }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: 22
           cache: npm

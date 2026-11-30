@@ -1,0 +1,11 @@
+# Every workflow's actions are pinned to a commit (the tag in a comment, pb#182): Dependabot moves the pins, in
+# one pull request a week.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

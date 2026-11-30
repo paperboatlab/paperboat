@@ -21,10 +21,10 @@ permissions:
 jobs:
   rpm-x64:
     runs-on: ubuntu-24.04
-    container: fedora:43
+    container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
     steps:
       - run: dnf -y install git cmake ninja-build gcc-c++ rpm-build nodejs npm
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: npm ci && npm run build -w @paperboat/cli
       - run: |
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
@@ -52,16 +52,16 @@ jobs:
           dnf -y remove paperboat-cli paperboat-devel
           test ! -e $h/.local/share/paperboat/apps/demo && test ! -e $h/.local/share/paperboat/apps/demo.toml
           test ! -e $h/.local/share/applications/paperboat-demo.desktop && test -f $h/lab/notes.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with: { name: rpm-x64, path: build/*.rpm }
 
   rpm-launcher-x64:
     needs: rpm-x64  # the install check installs the CLI rpm first (Requires: paperboat-cli)
     runs-on: ubuntu-24.04
-    container: fedora:43
+    container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
     steps:
       - run: dnf -y install git nodejs npm rpm-build libxcrypt-compat  # libcrypt.so.1 for electron-builder's fpm
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: npm ci
       - name: package
         run: |  # the version and the release as the CLI's: v0.2.0-beta.1 is 0.2.0-0.beta.1, v0.2.0 0.2.0-1, main 0.2.0-0.dev
@@ -71,7 +71,7 @@ jobs:
             case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
           PAPERBOAT_PRERELEASE=$pre npm run build -w @paperboat/launcher  # its version, as the CLI's (pb#145)
           PAPERBOAT_RELEASE=${pre:+0.$pre} npm run package -w @paperboat/launcher -- --linux rpm
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with: { name: rpm-x64, path: cli }
       - name: install over the newest release's, and start
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -97,15 +97,15 @@ jobs:
           # an update runs the old package's %postun last but for %posttrans: the link the CLI finds it by stays
           dnf -y reinstall apps/launcher/release/paperboat-launcher-*.rpm
           test -x /usr/bin/paperboat-launcher
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with: { name: rpm-launcher-x64, path: apps/launcher/release/*.rpm }
 
   deb-x64:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 dpkg-dev  # dpkg-shlibdeps: the libraries it Depends on
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with: { node-version: 22, cache: npm }
       - run: npm ci && npm run build -w @paperboat/cli
       - run: |
@@ -141,15 +141,15 @@ jobs:
           sudo apt-get remove -y paperboat-cli paperboat-devel
           sudo test ! -e $h/.local/share/paperboat/apps/demo && sudo test ! -e $h/.local/share/paperboat/apps/demo.toml
           sudo test ! -e $h/.local/share/applications/paperboat-demo.desktop && sudo test -f $h/lab/notes.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with: { name: deb-x64, path: build/*.deb }
 
   deb-launcher-x64:
     needs: deb-x64  # the install check installs the CLI deb first (Depends: paperboat-cli)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - name: package
@@ -160,7 +160,7 @@ jobs:
             case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
           PAPERBOAT_PRERELEASE=$pre npm run build -w @paperboat/launcher  # its version, as the CLI's (pb#145)
           PAPERBOAT_RELEASE=${pre:+0.$pre} npm run package -w @paperboat/launcher -- --linux deb
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with: { name: deb-x64, path: cli }
       - name: install and start
         run: |
@@ -175,13 +175,13 @@ jobs:
           [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # --no-sandbox: as rpm-launcher-x64's
           sudo apt-get install -y --reinstall ./apps/launcher/release/paperboat-launcher_*.deb
           test -x /usr/bin/paperboat-launcher
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with: { name: deb-launcher-x64, path: apps/launcher/release/*.deb }
 
   macos-arm:
     runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: brew install ninja
       - run: npm ci && npm run build -w @paperboat/cli
       - run: |
@@ -214,14 +214,14 @@ jobs:
           pkgutil --files org.paperboatlab.paperboat.cli | head -5 || true
           /usr/local/bin/paperboat help >/dev/null && /usr/local/bin/paperboat toolkits
       - run: scripts/macos-finder-engines.sh  # with launchd's PATH, as from the Finder, it finds Homebrew's podman
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with: { name: macos-arm64, path: build/*.pkg }
 
   macos-launcher-arm:
     needs: macos-arm  # the CLI's pkg first, as a user installs them
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - run: npm ci
       - name: package
         env: { CSC_FOR_PULL_REQUEST: "true" }  # ad hoc (identity -): no secret, and an unsigned app doesn't start on Apple silicon
@@ -230,7 +230,7 @@ jobs:
           pre=dev; case $GITHUB_REF in refs/tags/v*) v=${GITHUB_REF_NAME#v} pre= ; case $v in *-*) pre=${v#*-} ;; esac ;; esac
           PAPERBOAT_PRERELEASE=$pre npm run build -w @paperboat/launcher  # its version, as the CLI's (pb#145)
           npm run package -w @paperboat/launcher -- --mac dmg -c.extraMetadata.version=$v
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with: { name: macos-arm64, path: cli }
       - name: install and start
         run: |
@@ -247,7 +247,7 @@ jobs:
           kill $pid; /usr/local/bin/paperboat daemon stop || true; cat "$RUNNER_TEMP/launcher.log"; exit $r
       - run: scripts/macos-launcher-update.sh cli/paperboat-*.pkg apps/launcher/release/paperboat-launcher-*-arm64.dmg  # Updates updates the app too
         env: { GH_TOKEN: "${{ github.token }}" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with: { name: macos-launcher-arm64, path: apps/launcher/release/*.dmg }
 
   # the packages as a user installs them, with the newest apps: no release is published until the user journeys pass
@@ -266,11 +266,11 @@ jobs:
     permissions: { contents: write }  # the release upload
     steps:
       # the packages only: the run also holds the journeys' reports (journeys-*), which are no release files
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with: { pattern: "rpm-*", path: dist, merge-multiple: true }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with: { pattern: "deb-*", path: dist, merge-multiple: true }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with: { pattern: "macos-*", path: dist, merge-multiple: true }
       # `paperboat update --install` checks each package against GitHub's own digest, else this file
       - run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
