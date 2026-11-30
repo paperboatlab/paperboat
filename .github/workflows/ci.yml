@@ -46,7 +46,7 @@ jobs:
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh load "$RUNNER_TEMP/images.tar"
       - name: container tests (rootless podman)
         if: steps.changes.outputs.container != 'false'
-        timeout-minutes: 20  # past its own 15 (container-test.sh), the logs of a hang; this one is for the rest
+        timeout-minutes: 25  # past its own 20 (container-test.sh), the logs of a hang; this one is for the rest
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/container-test.sh -d yes  # each case's time
       - if: steps.changes.outputs.container != 'false' && steps.images.outputs.cache-hit != 'true'
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh save "$RUNNER_TEMP/images.tar"
