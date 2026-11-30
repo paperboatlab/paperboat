@@ -51,3 +51,4 @@ its server. With the above, each can drop the guess:
   mount is `:ro` already).
 
 Any app: `example list --json`'s `root` replaces a copy of paperboat's rules for where examples live.
+
