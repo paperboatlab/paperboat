@@ -125,6 +125,7 @@ struct Rig {
     o.idle_timeout = idle;
     o.backend_order = {"podman", "native"};
     o.reinterrupt_after = std::chrono::milliseconds(50);
+    o.reinterrupt_for = std::chrono::milliseconds(400);
     manager = std::make_unique<Manager>(std::move(c), std::move(b), o, [this](const json& e) {
       std::lock_guard lock(events_mutex);
       events.push_back(e);
@@ -587,11 +588,15 @@ TEST_CASE("an interrupted request still running is interrupted again, never the 
     rig.manager->reinterrupt();
     CHECK(rig.podman->signals.size() == 1);
   }
-  SECTION("the same one goes on: again, at most 5 times") {
+  SECTION("the same one goes on: again, for a while") {
     std::ofstream(cell) << "7";
     CHECK(rig.manager->interrupt(id));
-    CHECK(again(8) == 6);
-    CHECK(!fs::exists(cell.parent_path() / "interrupting"));  // there only while one is sent
+    CHECK(again(3) == 4);
+    std::string said;
+    std::ifstream(cell.parent_path() / "interrupting") >> said;
+    CHECK(said == "sent");  // "sending" only while the signal is
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    CHECK(again(3) == 4);  // past reinterrupt_for
     CHECK(rig.podman->signals.back() == std::pair<std::string, int>(l["instance"], 2));
     CHECK(rig.saw("runtime.reinterrupted"));
   }

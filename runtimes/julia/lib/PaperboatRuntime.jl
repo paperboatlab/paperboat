@@ -634,24 +634,33 @@ function mark(s::Session, text::String)
     end
 end
 
-# A request that is told "interrupting" (the daemon sending SIGINT again to an earlier one, still on its way)
-# waits until it has landed, and drops it: it was never this one's. The daemon checks `cell` after writing
-# `interrupting`, so it either sees this request's number and sends nothing, or this request sees the file.
+# The daemon sends an interrupt again with `interrupting` saying "sending" (written before it reads `cell`)
+# and then "sent". A request writes `cell` first and reads `interrupting` after, so either the daemon sees
+# this request's number and sends nothing, or this request sees the signal coming: it waits for it, however
+# long the kill takes, and drops it, as it was never this one's.
+const KILL_TIME = 25.0  # the daemon gives `podman kill` 20 s: a "sending" older than that is a daemon that died
+
 function settle(s::Session)
     isempty(s.marker) && return
     interrupting = joinpath(dirname(s.marker), "interrupting")
-    ispath(interrupting) || return
-    for _ in 1:200  # 2 s at most
-        ispath(interrupting) || break
-        sleep(0.01)
+    said() = try
+        (read(interrupting, String), mtime(interrupting))
+    catch
+        ("", 0.0)
     end
-    sleep(0.05)  # the signal's last hop: podman's init passes it on
+    what, at = said()
+    while what == "sending" && time() - at < KILL_TIME
+        sleep(0.01)
+        what, at = said()
+    end
+    what == "sent" && time() - at < 2 || return  # none on its way
+    sleep(max(0.0, at + 0.1 - time()))  # its last hop: podman's init passes it on
     try
         reenable_sigint(() -> nothing)  # one that came lands here
     catch e
         e isa InterruptException || rethrow()
     end
-    s.pending[] = false
+    s.pending[] = false  # and one an I/O task took for a request on its way
 end
 
 # Called deferring: an interrupt lands only in the wait for the next request and in the request's own code.

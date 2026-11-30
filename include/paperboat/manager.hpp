@@ -72,6 +72,7 @@ struct ManagerOptions {
   // alone (reap removes what it doesn't hold). "": in the lease folder
   fs::path ipc;
   std::chrono::milliseconds reinterrupt_after{1000};  // the least time between the SIGINTs of one interrupt
+  std::chrono::milliseconds reinterrupt_for{30000};   // how long one interrupt is sent again (a loaded host infers slowly)
   // Check a signed manifest's image; "" = verified, else why not. Default: cosign verify.
   std::function<std::string(const Manifest&)> verify;
 };
@@ -109,7 +110,7 @@ class Manager {
   // a signal can be lost (Julia drops one that comes during type inference, pb#114).
   bool interrupt(const std::string& lease);
   // Called every second: SIGINT again to an interrupted request still running a second after the last one,
-  // up to 5 times; never to the next request (another number, or none).
+  // for up to 30 s; never to the next request (another number, or none).
   void reinterrupt();
   nlohmann::json pull(const std::string& runtime, const std::string& backend, ProcessOutputCallback progress);
   nlohmann::json volumes();             // [{runtime, project, path, exists}]: the package volumes and their projects
@@ -144,8 +145,7 @@ class Manager {
   std::set<std::string> verified_;  // digests checked by this daemon
   struct Interrupted {
     std::string cell;
-    int left;
-    std::chrono::steady_clock::time_point next;
+    std::chrono::steady_clock::time_point until, next;
   };
   std::map<std::string, Interrupted> interrupted_;  // by lease
   mutable std::mutex unlisted_mutex_;  // after mutex_ when both are held

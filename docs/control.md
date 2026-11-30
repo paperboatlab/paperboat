@@ -71,7 +71,12 @@ warm instance that ended, daemon stopping), `runtime.exited` (`exit_code`, `stat
 `runtime.reaped`, `runtime.verified`, `runtime.unverified` (`reason`), `policy.weakened` (`what`), `backend.unlisted`
 (`backend`: its `ps` failed, timed out or answered something unreadable, so its leases are left as they were, a warm one
 is not reused, and nothing is reaped; once, when that starts) and `backend.listed` (`backend`: it lists again). Meanwhile
-`ps` marks its leases `unlisted: true` and `backends` (and `status`) its `listed: false`.
+`ps` marks its leases `unlisted: true` and `backends` (and `status`) its `listed: false`. After 3 such listings in a
+row, `backend.unavailable` (`backend`, `reason`): `backends` says `available: false` with the reason, and new leases go
+to the next backend in order (often `native`, with no container around it; pass `backend` to an acquire that must
+not) or fail saying why, until a listing works again. `runtime.interrupted` (`lease`, `cell`: the request it
+ran, "" for none named, `delivered`) and `runtime.reinterrupted` (`lease`, `cell`): one sent again to a request still
+running (runtime.md).
 
 ## Runtime manifests
 

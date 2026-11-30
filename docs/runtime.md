@@ -48,10 +48,12 @@ gets it passes it on to the cell's; reading a request or writing a reply, the ru
 next wait, and one that comes before the cell starts stops it as it starts). Julia drops an interrupt
 that comes while it infers the code's types, so a runtime may name the request it runs: the number in
 `<ipc>/cell` (written whole, removed as soon as the request's code ends). While the same number is there,
-the daemon sends SIGINT again a second after the last one, up to 5 times, with `<ipc>/interrupting` present
-while it does (written before it reads `cell`, removed once the signal is sent). A request writes its number
-to `cell` before it reads `interrupting`; if that file is there, the request waits until it is gone and drops
-the signal, so a re-send never interrupts the next request.
+the daemon sends SIGINT again a second after the last one, for up to 30 s. `<ipc>/interrupting` says
+`sending` (written whole before the daemon reads `cell`) and then `sent` once the signal is (the kill can take
+up to its 20 s timeout). A request writes its number to `cell` before it reads `interrupting`: while it says
+`sending` (for less than 25 s), or `sent` in the last 2 s, the request waits for the signal and drops it,
+so a re-send never interrupts the next request. An interrupt that comes before the runtime has read the
+request, with no cell running, is dropped: a client interrupts a cell once it runs.
 A Julia loop that does none of these cannot be interrupted (a Julia limitation, true of
 its own REPL too); a client that sees no reply soon after an interrupt restarts the session (release
 the lease, acquire a new one).

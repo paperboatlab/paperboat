@@ -39,6 +39,7 @@ struct Daemon {
   fs::path extra = root / "runtimes";
   fs::path state = root / "state";
   pid_t pid = -1;
+  std::vector<std::pair<std::string, std::string>> env;  // the daemon's, over the test's
 
   Daemon() { fs::create_directories(extra); }
   ~Daemon() {
@@ -63,7 +64,7 @@ struct Daemon {
     const std::vector<std::string> argv = {std::string(PAPERBOAT_BIN_DIR) + "/paperboatd", "--socket", socket.string(), "--state",
                                            state.string(), "--runtimes", PAPERBOAT_RUNTIMES_DIR, "--runtimes",
                                            extra.string(), "--idle-exit", "0"};
-    pid = ProcessRunner::run_detached(argv, {}, {}, root / "daemon.log");
+    pid = ProcessRunner::run_detached(argv, {}, env, root / "daemon.log");
     REQUIRE(pid > 0);
     for (int i = 0; i < 100 && !fs::exists(socket); ++i) std::this_thread::sleep_for(100ms);
     REQUIRE(fs::exists(socket));

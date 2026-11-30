@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <numeric>
@@ -83,6 +84,43 @@ pb.register("gain", Gain, definition={"inputs": ["u"], "outputs": ["y"]})
 std::string text(const json& r) { return r["data"].is_object() ? r["data"].value("text/plain", "") : ""; }
 
 }  // namespace
+
+TEST_CASE("an interrupt sent again through a slow podman kill never stops the next cell (pb#114)", "[runtime]") {
+  if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
+  Daemon d;
+  // podman as the daemon runs it: `kill` takes 3 s (a loaded host), the rest as it is
+  const fs::path bin = d.root / "bin";
+  fs::create_directories(bin);
+  std::ofstream(bin / "podman") << "#!/bin/sh\n[ \"$1\" = kill ] && sleep 3\nexec " << which("podman") << " \"$@\"\n";
+  fs::permissions(bin / "podman", fs::perms::owner_all);
+  d.env = {{"PATH", bin.string() + ":" + std::getenv("PATH")}};
+  d.start();
+  auto control = d.client();
+  const json lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", "podman"}});
+  const std::string ipc = lease["ipc"];
+  RuntimeClient rt(ipc, std::chrono::seconds(180)), queued(ipc, std::chrono::seconds(180));
+  rt.request("eval", {{"code", "1"}});  // compiled: the cells below start at once
+  // Cell 1 takes its interrupts (as Julia drops one in type inference) and ends once the daemon sends one
+  // again, with that signal's kill still under way when cell 2 starts.
+  auto first = std::async(std::launch::async, [&] {
+    return text(rt.request("eval", {{"code", "while !isfile(joinpath(ENV[\"PAPERBOAT_IPC\"], \"interrupting\")); try; sleep(0.01); catch; end; end; "
+                                              "disable_sigint(() -> sleep(0.2)); 1"}}));
+  });
+  std::this_thread::sleep_for(1s);
+  CHECK(control->call("interrupt", {{"lease", lease["id"]}})["delivered"] == true);
+  auto second = std::async(std::launch::async, [&] {
+    try {
+      return text(queued.request("eval", {{"code", "sleep(5); 2"}}));
+    } catch (const RuntimeError& e) {
+      return e.type;
+    }
+  });
+  CHECK(first.get() == "1");
+  CHECK(second.get() == "2");
+  std::ifstream log(d.root / "daemon.log");
+  CHECK_THAT(std::string(std::istreambuf_iterator<char>(log), {}), ContainsSubstring("again: request"));  // the path under test
+  control->call("release", {{"lease", lease["id"]}});
+}
 
 TEST_CASE("session mode", "[runtime]") {
   const auto runtime = GENERATE(std::string("python"), std::string("julia"));
@@ -193,6 +231,20 @@ TEST_CASE("session mode", "[runtime]") {
     busy.get();
   }
 
+  // A cell says it started, and is interrupted then: on a loaded host the runtime can take seconds to
+  // read a request, and an interrupt with no cell running or sent yet is dropped.
+  std::promise<void> started;
+  const auto said_started = [&](const json& m) {
+    if (m["type"] == "stream" && m["text"].get<std::string>().find("started") != std::string::npos) started.set_value();
+  };
+  const std::string start = jl ? "println(\"started\"); sleep(0.1); " : "print('started', flush=True)\n";
+  // It must stop within 120 s: a loaded host compiles the reply path (from source on a first start) slowly.
+  const auto interrupt_once_started = [&] {
+    REQUIRE(started.get_future().wait_for(120s) == std::future_status::ready);
+    std::this_thread::sleep_for(500ms);
+    CHECK(rig.control->call("interrupt", {{"lease", rig.lease["id"]}})["delivered"] == true);  // SIGINT via the daemon
+  };
+
   SECTION("the daemon's interrupt stops a busy cell and the session lives on") {
     auto busy = std::async(std::launch::async, [&] {
       try {
@@ -201,15 +253,14 @@ TEST_CASE("session mode", "[runtime]") {
         // or Julia 1.12+ removes the allocation; and not rand(): an interrupt inside its inlined SIMD kernel
         // (Random's xoshiro_bulk_simd) can end Julia 1.11 with "Unreachable reached" (SIGILL), about once in
         // a hundred, whatever the runtime does.
-        rt.request("eval", {{"code", jl ? "while true; global spin = zeros(8); end" : "while True: pass"}});
+        rt.request("eval", {{"code", start + (jl ? "while true; global spin = zeros(8); end" : "while True: pass")}}, said_started);
         return std::string("finished");
       } catch (const RuntimeError& e) {
         return e.type;
       }
     });
-    std::this_thread::sleep_for(1500ms);
-    CHECK(rig.control->call("interrupt", {{"lease", rig.lease["id"]}})["delivered"] == true);  // SIGINT via the daemon
-    if (busy.wait_for(20s) != std::future_status::ready) {
+    interrupt_once_started();
+    if (busy.wait_for(120s) != std::future_status::ready) {
       rig.control->call("release", {{"lease", rig.lease["id"]}});  // ends the runtime, so `busy` returns
       FAIL("the interrupt did not stop the cell");
     }
@@ -242,15 +293,14 @@ TEST_CASE("session mode", "[runtime]") {
     // task, which must pass it on to the cell instead of ending the connection (malachite#29).
     auto busy = std::async(std::launch::async, [&] {
       try {
-        rt.request("eval", {{"code", jl ? "sleep(900)" : "import time\ntime.sleep(900)"}});
+        rt.request("eval", {{"code", start + (jl ? "sleep(900)" : "import time\ntime.sleep(900)")}}, said_started);
         return std::string("finished");
       } catch (const RuntimeError& e) {
         return e.type;
       }
     });
-    std::this_thread::sleep_for(1500ms);
-    CHECK(rig.control->call("interrupt", {{"lease", rig.lease["id"]}})["delivered"] == true);
-    if (busy.wait_for(20s) != std::future_status::ready) {
+    interrupt_once_started();
+    if (busy.wait_for(120s) != std::future_status::ready) {
       rig.control->call("release", {{"lease", rig.lease["id"]}});
       FAIL("the interrupt did not stop the sleeping cell");
     }

@@ -338,6 +338,9 @@ int main(int argc, char** argv) {
     if (e.value("event", "") == "backend.unlisted") log(e.value("backend", "") + " could not list its instances: their leases are left as they were, nothing is reaped");
     if (e.value("event", "") == "backend.listed") log(e.value("backend", "") + " lists its instances again");
     if (e.value("event", "") == "backend.unavailable") log(e.value("backend", "") + " is unavailable: " + e.value("reason", ""));
+    if (e.value("event", "") == "runtime.interrupted")
+      log("interrupted " + e.value("lease", "") + (e.value("cell", "").empty() ? ": no request named" : ": request " + e.value("cell", "")) +
+          (e.value("delivered", false) ? "" : " (not delivered)"));
     if (e.value("event", "") == "runtime.reinterrupted")
       log("interrupted " + e.value("lease", "") + " again: request " + e.value("cell", "") + " still runs");
     broadcast(e);
