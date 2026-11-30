@@ -281,3 +281,13 @@ digest = "sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289e
   CHECK(ProcessRunner::run_sync({"podman", "image", "exists", image}, {}, {}, 20s).ok());
   ProcessRunner::run_sync({"podman", "rmi", "-f", image}, {}, {}, 60s);  // leave the machine as it was
 }
+
+TEST_CASE("paperboat daemon stop returns once paperboatd is gone (pb#142)", "[podman]") {
+  Daemon d;
+  d.start();
+  const auto r = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "daemon", "stop"}, {},
+                                         {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()}}, 30s);
+  CHECK(r.ok());
+  CHECK(::waitpid(d.pid, nullptr, WNOHANG) == d.pid);  // exited, not about to
+  d.pid = -1;
+}

@@ -1833,6 +1833,11 @@ int paperboat_daemon(Args& a) {
       c.call("shutdown");
     } catch (const ControlError&) {
     }
+    // it answers before it stops (its runtimes first): gone once it lets go of its lock, so a daemon started next can start
+    if (const int fd = ::open((a.socket.string() + ".lock").c_str(), O_RDWR | O_CLOEXEC); fd >= 0) {
+      for (int i = 0; i < 600 && ::flock(fd, LOCK_EX | LOCK_NB) != 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      ::close(fd);
+    }
     return 0;
   }
   throw Failure("paperboat daemon status|stop", 2);
