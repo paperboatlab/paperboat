@@ -128,7 +128,7 @@ struct Args {
   std::vector<std::string> pos;              // after the command's words
   std::map<std::string, std::string> opt;    // --flag value, or "1"
   bool json_out = false;
-  fs::path socket = paths::control_socket();
+  fs::path socket;  // --socket, else paths::control_socket() (main: it can refuse)
   bool has(const std::string& k) const { return opt.contains(k); }
   std::string get(const std::string& k, const std::string& d = "") const {
     const auto it = opt.find(k);
@@ -1917,6 +1917,7 @@ int main(int argc, char** argv) {
       std::cout << "paperboat " << PAPERBOAT_VERSION << "\n";
       return 0;
     }
+    if (a.socket.empty()) a.socket = paths::control_socket();
     if (!a.cmd) {
       if (a.pos.empty() && !a.json_out) {  // no command: the TUI on a terminal, else the help
         launch_tui();

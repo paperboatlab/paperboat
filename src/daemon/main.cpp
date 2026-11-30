@@ -252,7 +252,7 @@ int listen_on(const fs::path& socket) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  fs::path socket = paths::control_socket();
+  fs::path socket;
   fs::path state = paths::home() / "state";
   std::vector<fs::path> runtime_dirs;
   long long idle_exit = 600, idle_timeout = 300;
@@ -273,6 +273,12 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
+  if (socket.empty()) try {
+      socket = paths::control_socket();
+    } catch (const std::exception& e) {
+      log(e.what());
+      return 1;
+    }
   if (!idle_timeout_set)
     if (const char* v = std::getenv("PAPERBOAT_IDLE_TIMEOUT")) idle_timeout = std::atoll(v);
 #ifdef __APPLE__

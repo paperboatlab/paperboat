@@ -14,6 +14,10 @@
 #include <random>
 #include <thread>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 using namespace paperboat;
 using Catch::Matchers::ContainsSubstring;
 using json = nlohmann::json;
@@ -431,6 +435,29 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK(fs::exists(checkout / "bin" / "serve"));  // a checkout is only unlinked
   fs::remove_all(kHome);
 }
+
+#ifndef _WIN32
+// With no XDG_RUNTIME_DIR the runtime dir is <tmp>/paperboat-<uid>, in a folder every user writes: one another user
+// made first (open to others, or a link to elsewhere) is refused, never used (pb#176).
+TEST_CASE("the runtime dir in the temporary folder is this user's alone, or refused", "[cli]") {
+  const fs::path tmp = kHome / "tmp", dir = tmp / ("paperboat-" + std::to_string(::getuid()));
+  fs::create_directories(tmp);
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_RUNTIME_DIR", ""}, {"XDG_RUNTIME_DIR", ""}, {"TMPDIR", tmp.string()}};
+  const auto fresh = cli({"session", "list", "--json"}, {}, env);
+  CHECK(fresh.ok());
+  CHECK((fs::status(dir).permissions() & fs::perms::all) == fs::perms::owner_all);
+  fs::permissions(dir, fs::perms::all);  // as one another user made would be: open to others
+  const auto open = cli({"session", "list"}, {}, env);
+  CHECK(open.exit_code == 1);
+  CHECK_THAT(open.stderr_text, ContainsSubstring("is not a folder of this user's alone"));
+  fs::remove_all(dir);
+  fs::create_directories(tmp / "elsewhere");
+  fs::permissions(tmp / "elsewhere", fs::perms::owner_all, fs::perm_options::replace);
+  fs::create_directory_symlink(tmp / "elsewhere", dir);
+  CHECK(cli({"session", "list"}, {}, env).exit_code == 1);
+  fs::remove_all(kHome);
+}
+#endif
 
 TEST_CASE("launcher: the Launcher on a page and a runtime (an app's Manage runtimes…)", "[cli]") {
   const fs::path stand_in = kHome / "launcher", seen = kHome / "launcher-page-args";
