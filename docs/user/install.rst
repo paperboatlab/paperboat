@@ -68,9 +68,11 @@ CLI, check a downloaded package before you install it:
 
 .. code-block:: sh
 
-   gh attestation verify paperboat-cli-*.x86_64.rpm --repo paperboatlab/paperboat
+   gh attestation verify paperboat-cli-*.x86_64.rpm --repo paperboatlab/paperboat \
+     --signer-workflow paperboatlab/paperboat/.github/workflows/package.yml
 
-It prints the workflow and commit when the file is the release's, and fails otherwise. Each release also
+It prints the workflow and commit when the release workflow built the file, and fails otherwise
+(``--signer-workflow`` refuses an attestation from any other workflow of the repository). Each release also
 lists the SHA-256 of its files in ``SHA256SUMS`` (``sha256sum -c SHA256SUMS --ignore-missing``). The packages
 themselves aren't signed yet.
 

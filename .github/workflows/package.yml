@@ -275,7 +275,7 @@ jobs:
       # `paperboat update --install` checks each package against GitHub's own digest, else this file
       - run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
       # build provenance of every release file, as images.yml attests the images: `gh attestation verify <file> --repo
-      # paperboatlab/paperboat` (docs/user/install.rst)
+      # paperboatlab/paperboat --signer-workflow paperboatlab/paperboat/.github/workflows/package.yml` (docs/user/install.rst)
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
         with: { subject-path: "dist/*" }
       - run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY" || gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes $(case $GITHUB_REF_NAME in *-*) echo --prerelease ;; esac)
