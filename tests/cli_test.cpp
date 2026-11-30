@@ -437,24 +437,24 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
 }
 
 #ifndef _WIN32
-// With no XDG_RUNTIME_DIR the runtime dir is <tmp>/paperboat-<uid>, in a folder every user writes: one another user
-// made first (open to others, or a link to elsewhere) is refused, never used (pb#176).
+// With no XDG_RUNTIME_DIR the runtime dir is <tmp>/paperboat-<uid>, in a folder every user writes: it is made and kept
+// closed to others, and one that is not ours (another user's, or a link to elsewhere) is refused, never used (pb#176).
 TEST_CASE("the runtime dir in the temporary folder is this user's alone, or refused", "[cli]") {
   const fs::path tmp = kHome / "tmp", dir = tmp / ("paperboat-" + std::to_string(::getuid()));
   fs::create_directories(tmp);
   const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_RUNTIME_DIR", ""}, {"XDG_RUNTIME_DIR", ""}, {"TMPDIR", tmp.string()}};
-  const auto fresh = cli({"session", "list", "--json"}, {}, env);
-  CHECK(fresh.ok());
+  CHECK(cli({"session", "list", "--json"}, {}, env).ok());
   CHECK((fs::status(dir).permissions() & fs::perms::all) == fs::perms::owner_all);
-  fs::permissions(dir, fs::perms::all);  // as one another user made would be: open to others
-  const auto open = cli({"session", "list"}, {}, env);
-  CHECK(open.exit_code == 1);
-  CHECK_THAT(open.stderr_text, ContainsSubstring("is not a folder of this user's alone"));
+  fs::permissions(dir, fs::perms::all);  // an older paperboat's was 0755
+  CHECK(cli({"session", "list", "--json"}, {}, env).ok());
+  CHECK((fs::status(dir).permissions() & fs::perms::all) == fs::perms::owner_all);
   fs::remove_all(dir);
   fs::create_directories(tmp / "elsewhere");
   fs::permissions(tmp / "elsewhere", fs::perms::owner_all, fs::perm_options::replace);
   fs::create_directory_symlink(tmp / "elsewhere", dir);
-  CHECK(cli({"session", "list"}, {}, env).exit_code == 1);
+  const auto link = cli({"session", "list"}, {}, env);
+  CHECK(link.exit_code == 1);
+  CHECK_THAT(link.stderr_text, ContainsSubstring("is not a folder of this user's"));
   fs::remove_all(kHome);
 }
 #endif

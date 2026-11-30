@@ -43,12 +43,14 @@ fs::path runtime_dir() {
 #else
   if (const auto v = env("XDG_RUNTIME_DIR"); !v.empty()) return fs::path(v) / "paperboat";
   // In the shared temporary folder another user could make it first and see or swap what goes in it (the socket, the
-  // session records, a token): it is ours alone, a folder (no link) only we can enter, or refused (pb#176).
+  // session records, a token): it is a folder (no link) of ours, closed to others (an older paperboat's 0755 is
+  // closed now), or refused (pb#176).
   const fs::path d = fs::temp_directory_path() / ("paperboat-" + std::to_string(getuid()));
   ::mkdir(d.c_str(), 0700);  // fails when it is there: checked as any
   struct stat st {};
-  if (::lstat(d.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 077) != 0)
-    throw std::runtime_error(d.string() + " is not a folder of this user's alone (mode 0700); remove it, or set XDG_RUNTIME_DIR");
+  if (::lstat(d.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid() ||
+      ((st.st_mode & 077) != 0 && ::chmod(d.c_str(), 0700) != 0))
+    throw std::runtime_error(d.string() + " is not a folder of this user's: remove it, or set XDG_RUNTIME_DIR");
   return d;
 #endif
 }
