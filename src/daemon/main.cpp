@@ -32,6 +32,7 @@
 #include <thread>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/file.h>
 #include <sys/socket.h>
@@ -400,6 +401,10 @@ int main(int argc, char** argv) {
 
   int next_client = 0;
   while (!g_stop) {
+    // Looks at g_stop twice a second: macOS's shutdown() of a listening socket doesn't end a blocked accept, so a stop
+    // waited for the next client to connect (pb#211)
+    pollfd ready{listen_fd, POLLIN, 0};
+    if (::poll(&ready, 1, 500) <= 0) continue;
     const int fd = posix::accept_cloexec(listen_fd);
     if (fd < 0) {
       if (g_stop) break;

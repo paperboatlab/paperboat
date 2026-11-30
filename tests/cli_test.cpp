@@ -249,6 +249,19 @@ TEST_CASE("package search and info read Julia's General registry, cache it, and 
   fs::remove_all(gh);
 }
 
+// `daemon stop` asks paperboatd to stop, then waits for it to be gone. On macOS paperboatd stopped only when another
+// client connected (pb#211): the stop waited its whole minute. No backend needed: paperboatd starts without one.
+TEST_CASE("daemon stop: paperboatd is gone in moments", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, env).ok());  // starts it
+  REQUIRE(cli({"daemon", "status"}).ok());
+  const auto t0 = std::chrono::steady_clock::now();
+  CHECK(cli({"daemon", "stop"}).ok());
+  CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(15));
+  CHECK(cli({"daemon", "status"}).exit_code == 1);
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("the channel is kept", "[cli]") {
   CHECK(cli({"channel"}).stdout_text == "release\n");
   CHECK(cli({"channel", "beta"}).ok());
