@@ -21,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 2 }
+      - run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
       # the container tests on a pull request only when the daemon, the runtimes or the containers changed
       - id: changes
         run: scripts/changed.sh "container=src/daemon,src/lib,include,runtimes,images,cmake,CMakeLists.txt,tests/CMakeLists.txt,tests/container_test.cpp,tests/runtime_test.cpp,tests/daemon.hpp,scripts,.github/workflows/ci.yml"
@@ -43,7 +44,7 @@ jobs:
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh load "$RUNNER_TEMP/images.tar"
       - name: container tests (rootless podman)
         if: steps.changes.outputs.container == 'true'
-        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/container-test.sh
+        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/container-test.sh -d yes  # each case's time
       - if: steps.changes.outputs.container == 'true' && steps.images.outputs.cache-hit != 'true'
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh save "$RUNNER_TEMP/images.tar"
       - if: steps.changes.outputs.container == 'true' && steps.images.outputs.cache-hit != 'true'

@@ -10,6 +10,7 @@ unless `JOBS` says otherwise (CI sets `JOBS=4`). A build goes through ccache whe
 | `sandbox.sh <dir> <command>...` | a command against a private podman store, `PAPERBOAT_RUNTIME_DIR` and `TMPDIR` under `<dir>` | around every script that runs podman or paperboatd; they refuse to run without it |
 | `container-test.sh [<catch2 args>]` | the container tests against rootless podman | `scripts/sandbox.sh ../pb-sandbox scripts/container-test.sh` |
 | `podman-images.sh save\|load <tar>` | the runtimes' images (`runtimes/*/runtime.toml`) to or from one archive | CI's image cache; locally, to fill a fresh sandbox without pulling |
+| `lint-workflows.sh [<workflow>...]` | lint `.github/workflows/*.yml`: actionlint when installed, else a YAML parse | CI, on every pull request; before you push a workflow change |
 | `changed.sh <name>=<paths>...` | whether a group of paths changed since the base (`BASE`), as `<name>=true\|false` | CI: the container tests run on a pull request only when the daemon, runtimes or containers changed |
 
 A sandbox keeps its images between runs: reuse the same `<dir>`, outside `/tmp`.
