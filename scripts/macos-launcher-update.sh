@@ -2,7 +2,7 @@
 # usage: scripts/macos-launcher-update.sh <pkg> <dmg> : macOS, with this build's pkg installed (/usr/local/bin/paperboat):
 # `paperboat update --install --yes`, as the Launcher's Updates runs it, replaces the newest release's Launcher app in
 # /Applications with <dmg>'s, beside <pkg> (pb#116). The release is a file:// one of the two; the password prompt is
-# sudo (osascript's script as the CLI builds it, without `with administrator privileges`). Needs sudo and gh.
+# sudo (osascript's script as the CLI builds it, without `with administrator privileges`). Needs sudo, gh and jq.
 set -euo pipefail
 [ "$(uname)" = Darwin ] || { echo "macos-launcher-update.sh: macOS only" >&2; exit 2; }
 [ $# = 2 ] || { sed -n 2p "$0" >&2; exit 2; }
@@ -36,7 +36,7 @@ chmod +x "$dir/prompt"
 
 PAPERBOAT_HOME="$dir/home" PAPERBOAT_RUNTIME_DIR="$dir/run" PAPERBOAT_GITHUB_API="file://$dir/gh" PAPERBOAT_UPDATE_RUNNER="$dir/prompt" \
   /usr/local/bin/paperboat update --install --yes --json | tee "$dir/out.json"
-grep -q "$(basename "$dmg")" "$dir/out.json" || { echo "the update didn't take the Launcher's dmg" >&2; exit 1; }
+jq -e --arg d "$(basename "$dmg")" '.files | index($d)' "$dir/out.json" >/dev/null || { echo "the update didn't take the Launcher's dmg" >&2; exit 1; }
 [ ! -e "$app/Contents/old-launcher" ] || { echo "$app is still the old one" >&2; exit 1; }
 [ "$(defaults read "$app/Contents/Info" CFBundleShortVersionString)" = "$want" ]
 codesign --verify --deep "$app"
