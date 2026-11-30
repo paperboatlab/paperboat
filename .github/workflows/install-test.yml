@@ -1,0 +1,40 @@
+# A release's packages installed on fresh systems by docs/user/install.rst, then a first run (pb#82):
+# scripts/install-test.sh, runnable locally (scripts/README.md). After every release tag's package run, and by hand
+# for any tag, and on a pull request that changes the test or the guide. It never gates a release: it runs once the release is published.
+name: install-test
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "release tag (default: the newest beta)", required: false }
+  workflow_run:
+    workflows: [package]
+    types: [completed]
+  pull_request:  # a change to the test or the guide: against the newest beta
+    paths: [scripts/install-test*.sh, .github/workflows/install-test.yml, docs/user/install.rst]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # a tag's package run that published its release (head_branch is the tag)
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["fedora:40", "fedora:latest", "ubuntu:24.04", "debian:13"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/install-test-container.sh "${{ matrix.image }}" "$TAG"
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag || github.event.workflow_run.head_branch }}" }
+
+  macos:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/install-test.sh "$TAG"
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag || github.event.workflow_run.head_branch }}" }

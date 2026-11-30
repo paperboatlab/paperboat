@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# usage: scripts/install-test.sh [<tag>] : install a release's packages on this fresh system the way
+# docs/user/install.rst says, then smoke-test a first run (pb#82). Linux: as root in a fresh container
+# (scripts/install-test-container.sh starts one); macOS: with sudo, on a machine with no Paperboat yet.
+# <tag> defaults to the newest beta. Each step runs even when one before it failed; the table at the end says
+# which passed. Paperboat runs with its own PAPERBOAT_HOME and PAPERBOAT_RUNTIME_DIR, its daemon stopped at the end.
+# In a container runtimes run natively (scripts/install-test-container.sh): podman is not covered there.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/user/install.rst
+repo=${GITHUB_REPOSITORY:-paperboatlab/paperboat}
+api() { curl -fsSL ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} "https://api.github.com/repos/$repo/$1"; }
+tag=${1:-$(api 'releases?per_page=30' | grep -o '"tag_name": *"v[^"]*-beta[^"]*"' | head -1 | cut -d'"' -f4)}
+[ -n "$tag" ] || { echo "install-test.sh: no beta release found" >&2; exit 2; }
+version=${tag#v}
+work=$(mktemp -d) && cd "$work"
+export PAPERBOAT_HOME=$work/home PAPERBOAT_RUNTIME_DIR=$work/run
+mkdir -m 700 "$PAPERBOAT_RUNTIME_DIR"
+pb=paperboat; [ "$(uname)" = Darwin ] && pb=/usr/local/bin/paperboat
+results=()
+step() {  # step <name> <command>...: run it, keep going, remember the result
+  echo "::group::$1"; "${@:2}"; local r=$?; echo "::endgroup::"
+  results+=("$1|$([ $r = 0 ] && echo ok || echo FAIL)"); [ $r = 0 ] || echo "FAIL: $1" >&2
+}
+finish() {
+  $pb app stop malachite >/dev/null 2>&1; $pb daemon stop >/dev/null 2>&1
+  [ -f "$PAPERBOAT_RUNTIME_DIR/paperboatd.log" ] && { echo "::group::paperboatd.log"; tail -50 "$PAPERBOAT_RUNTIME_DIR/paperboatd.log"; echo "::endgroup::"; }
+  local os; os=$( (. /etc/os-release 2>/dev/null && echo "$ID $VERSION_ID") || echo "macOS $(sw_vers -productVersion)")
+  local table; table=$(printf '| %s · %s | |\n| --- | --- |\n' "$os" "$tag"; printf '| %s |\n' "${results[@]/|/ | }")
+  printf '\n%s\n' "$table"; [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n\n' "$table" >>"$GITHUB_STEP_SUMMARY"
+  printf '%s\n' "${results[@]}" | grep -q '|FAIL$' && exit 1; exit 0
+}
+trap finish EXIT
+
+download() {  # the release's assets matching a pattern, into the current folder
+  local urls u; urls=$(api "releases/tags/$tag" | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 | grep -E "$1")
+  [ -n "$urls" ] || { echo "$tag has no assets matching $1" >&2; return 1; }
+  for u in $urls; do echo "${u##*/}"; curl -fsSLO "$u" || return 1; done
+}
+
+# the guide's code block after a line (its **Fedora** or **Ubuntu** paragraph), as it is written
+guide_block() { awk -v h="$1" 'index($0, h) == 1 {f = 1; next} f && /code-block/ {c = 1; next}
+  c && /^   / {print substr($0, 4); n++; next} c && n && !/^$/ {exit}' "$guide"; }
+
+install_linux() {
+  . /etc/os-release
+  local block pat
+  case "$ID" in
+    fedora) block=$(guide_block '**Fedora**') pat='\.x86_64\.rpm$' ;;
+    *) block=$(guide_block '**Ubuntu**') pat='_amd64\.deb$' ;;  # Debian: the deb, as the guide's Ubuntu lines
+  esac
+  download "$pat" || return 1
+  echo "$block"; [ -n "$block" ] || { echo "no install lines in $guide" >&2; return 1; }
+  # a container's root has no sudo and its package manager would ask: what a user types yes to
+  bash -euxc "$(command -v sudo >/dev/null || echo 'sudo() { "$@"; }')
+$block"
+}
+
+install_macos() {
+  download '(-Darwin\.pkg|-arm64\.dmg)$' || return 1
+  sudo installer -pkg paperboat-*-Darwin.pkg -target / || return 1
+  hdiutil attach paperboat-launcher-*-arm64.dmg -mountpoint "$work/dmg" -nobrowse || return 1
+  sudo rm -rf /Applications/paperboat-launcher.app && sudo cp -R "$work/dmg/paperboat-launcher.app" /Applications/
+  local r=$?; hdiutil detach "$work/dmg"; return $r
+}
+
+daemon_cycle() {  # it starts when needed (a runtime list), answers, and stops
+  $pb runtime list && $pb daemon status | grep -F "${work##*/}/run" && $pb daemon stop &&
+    ! $pb daemon status
+}
+
+example_open() {  # an example opened without a window: its app's server answers its URL
+  local id out url
+  id=$($pb example list --app malachite --json | grep -o '"id": *"[^"]*"' | head -1 | cut -d'"' -f4)
+  [ -n "$id" ] || { echo "no malachite example" >&2; return 1; }
+  out=$($pb example open "$id" --no-open --json) || { echo "$out"; return 1; }
+  url=$(echo "$out" | grep -o '"url": *"[^"]*"' | tail -1 | cut -d'"' -f4)
+  echo "$id: $url"; curl -fsS -o /dev/null -w '%{http_code}\n' "$url"
+}
+
+launcher_starts() {  # macOS: opened as from the Finder (launchd's PATH), it reaches the CLI
+  local app=/Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher r=1
+  "$app" --version || return 1
+  env -i HOME="$HOME" PAPERBOAT_HOME="$PAPERBOAT_HOME" PAPERBOAT_RUNTIME_DIR="$PAPERBOAT_RUNTIME_DIR" "$app" >"$work/launcher.log" 2>&1 &
+  local pid=$!
+  for _ in $(seq 60); do pgrep -f '^/usr/local/bin/paperboat' >/dev/null && { r=0; break; }; sleep 1; done
+  kill $pid; cat "$work/launcher.log"; return $r
+}
+
+if [ "$(uname)" = Darwin ]; then step install install_macos; else step install install_linux; fi
+step version sh -c "$pb --version | grep -Fx 'paperboat $version'"
+step daemon daemon_cycle
+step 'channel beta' $pb channel beta
+for app in simplicial malachite articula julix; do
+  if [ "$app$(uname)" = simplicialDarwin ]; then results+=("app install simplicial|skip: no macOS release (install.rst)")
+  else step "app install $app" $pb app install "$app"; fi
+done
+step 'example open' example_open
+if [ "$(uname)" = Darwin ]; then step 'launcher starts' launcher_starts
+else step 'launcher --version' paperboat-launcher --no-sandbox --version; fi  # --no-sandbox: root, no user namespaces
+step 'app uninstall --all' $pb app uninstall --all
