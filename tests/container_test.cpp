@@ -153,6 +153,9 @@ TEST_CASE("omc says a write into a read-only project is refused and why", "[podm
   CHECK(error.ends_with(")\n\""));  // still one string literal
   CHECK(eval("writeFile(\"/x.txt\", \"a\")") == "false");  // outside the project: omc's own words only
   CHECK(eval("getErrorString()") == "\"Error: Error writing to file /x.txt.\n\"");
+  // a sibling whose path only starts with the project's (a copy) is not the project
+  CHECK(eval("writeFile(getEnvironmentVar(\"PAPERBOAT_PROJECT\") + \"-copy/x.txt\", \"a\")") == "false");
+  CHECK_THAT(eval("getErrorString()"), !ContainsSubstring("is read-only"));
   CHECK_FALSE(fs::exists(project / "x.txt"));
   c->call("release", {{"lease", lease["id"]}});
 }

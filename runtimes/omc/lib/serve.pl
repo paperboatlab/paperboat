@@ -88,7 +88,7 @@ sub readonly_hint {
   my $hint = " (the project $project is read-only: it is an example; copy it to change it, or write under the working directory, "
            . POSIX::getcwd() . ')';
   my $denied = qr/Error writing to file|Permission denied|Read-only file system/;
-  $out =~ s{^(.*?)("?[,;]?)$}{ my ($line, $end) = ($1, $2); $line =~ /\Q$project\E/ && $line =~ $denied ? "$line$hint$end" : "$line$end" }mge;
+  $out =~ s{^(.*?)("?[,;]?)$}{ my ($line, $end) = ($1, $2); $line =~ m{\Q$project\E(?=[/\s"':]|$)} && $line =~ $denied ? "$line$hint$end" : "$line$end" }mge;
   return $out;
 }
 
