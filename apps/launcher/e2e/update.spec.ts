@@ -49,8 +49,9 @@ test.beforeAll(async () => {
   });
   mkdirSync(join(home, 'github/repos/paperboatlab/paperboat'), {recursive: true});
   writeFileSync(join(home, 'github/repos/paperboatlab/paperboat/releases'), JSON.stringify([{tag_name: 'v99.0.0', html_url: 'https://example.org/v99', assets}]));
-  // the stand-in for pkexec: records the command, exits with what stub-exit says (126: the password dialog dismissed)
-  writeFileSync(join(home, 'stub'), `#!/bin/sh\necho "$@" >> ${said}\nexit $(cat ${exitFile} 2>/dev/null || echo 0)\n`);
+  // the stand-in for pkexec: records the package manager and the packages (pkexec /bin/sh -c <script> sh dnf <file> <sha>…),
+  // exits with what stub-exit says (126: the password dialog dismissed)
+  writeFileSync(join(home, 'stub'), `#!/bin/sh\necho "$1 $6 $7 $9 \${11}" >> ${said}\nexit $(cat ${exitFile} 2>/dev/null || echo 0)\n`);
   chmodSync(join(home, 'stub'), 0o755);
   app = await electron.launch({
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
@@ -104,7 +105,7 @@ test('update now, the password refused: nothing changed, and it says so', async 
   await inWindow();
   await shot('cancelled');
   const cache = join(home, 'cache/updates/99.0.0');
-  expect(readFileSync(said, 'utf8').trim()).toBe(`pkexec dnf install -y ${['paperboat-cli-99.0.0-1.x86_64.rpm', 'paperboat-devel-99.0.0-1.x86_64.rpm', 'paperboat-launcher-99.0.0.x86_64.rpm'].map(f => join(cache, f)).join(' ')}`);
+  expect(readFileSync(said, 'utf8').trim()).toBe(`pkexec dnf ${['paperboat-cli-99.0.0-1.x86_64.rpm', 'paperboat-devel-99.0.0-1.x86_64.rpm', 'paperboat-launcher-99.0.0.x86_64.rpm'].map(f => join(cache, f)).join(' ')}`);
   rmSync(said);
   await toast().getByRole('button', {name: 'Dismiss'}).click();
 });
