@@ -1,4 +1,5 @@
 #include "paperboat/process.hpp"
+#include "posix.hpp"
 
 #include <algorithm>
 #include <array>
@@ -75,37 +76,36 @@ void process_buffer_lines(std::string& buffer, std::string_view stream_name, con
   }
 }
 
-// In a forked child: move to `cwd`, then replace the process with `args`. Never returns.
-[[noreturn]] void exec_child(const std::vector<std::string>& args, const fs::path& cwd, const Env& env) {
+// A command line and its environment, made before fork: the forked child of a threaded process (paperboatd) may
+// only call async-signal-safe functions, so it allocates nothing.
+struct Exec {
+  std::vector<std::string> args, env_strings;
+  std::vector<char*> argv, envp;
+  Exec(const std::vector<std::string>& a, const Env& env) : args(a), env_strings(prepare_env(env)) {
+    for (auto& x : args) argv.push_back(x.data());
+    argv.push_back(nullptr);
+    for (auto& x : env_strings) envp.push_back(x.data());
+    envp.push_back(nullptr);
+  }
+};
+
+// In a forked child: move to `cwd`, then replace the process with `e`. Never returns.
+[[noreturn]] void exec_child(const Exec& e, const fs::path& cwd) {
   // A signal mask and ignored signals survive exec: a parent that blocks SIGINT for a signal thread,
   // or ignores SIGPIPE, would hand both to every child (a runtime that can never be interrupted).
   sigset_t none;
   sigemptyset(&none);
   sigprocmask(SIG_SETMASK, &none, nullptr);
   for (int s : {SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGQUIT}) signal(s, SIG_DFL);
-  if (!cwd.empty()) {
-    std::error_code ec;
-    fs::current_path(cwd, ec);
-  }
-
-  std::vector<std::string> env_strings = prepare_env(env);
-  std::vector<char*> envp;
-  envp.reserve(env_strings.size() + 1);
-  for (auto& s : env_strings) envp.push_back(s.data());
-  envp.push_back(nullptr);
-
-  std::vector<char*> argv;
-  argv.reserve(args.size() + 1);
-  for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
-  argv.push_back(nullptr);
-
+  if (!cwd.empty() && chdir(cwd.c_str()) != 0) {
+  }  // as before: a folder that isn't there leaves the working directory as it was
 #ifdef __APPLE__
   // macOS has no execvpe: we are the forked child, so swap in the new environment and let
   // execvp search PATH
-  environ = envp.data();
-  execvp(argv[0], argv.data());
+  environ = const_cast<char**>(e.envp.data());
+  execvp(e.argv[0], e.argv.data());
 #else
-  execvpe(argv[0], argv.data(), envp.data());
+  execvpe(e.argv[0], e.argv.data(), e.envp.data());
 #endif
   _exit(127);
 }
@@ -125,9 +125,16 @@ struct Pipes {
 // Fork `args` in its own process group with stdout and stderr on pipes. Returns the child
 // pid and the read ends (non-blocking), or -1.
 pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, const Env& env, Pipes& pipes) {
+  const Exec e(args, env);
+  // close-on-exec: a child another thread forks meanwhile must not keep our write ends (we would wait for its end)
   int pipe_out[2];
   int pipe_err[2];
-  if (pipe(pipe_out) != 0 || pipe(pipe_err) != 0) return -1;
+  if (posix::pipe_cloexec(pipe_out) != 0) return -1;
+  if (posix::pipe_cloexec(pipe_err) != 0) {
+    close(pipe_out[0]);
+    close(pipe_out[1]);
+    return -1;
+  }
 
   pid_t pid = fork();
   if (pid < 0) {
@@ -147,7 +154,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     dup2(pipe_err[1], STDERR_FILENO);
     close(pipe_out[1]);
     close(pipe_err[1]);
-    exec_child(args, cwd, env);
+    exec_child(e, cwd);
   }
 
   close(pipe_out[1]);
@@ -337,6 +344,11 @@ int ProcessRunner::run_detached(
     const fs::path& log_file,
     const std::function<void()>& in_child) {
   if (args.empty()) return -1;
+  const Exec e(args, env);
+  if (!log_file.empty()) {
+    std::error_code ec;
+    fs::create_directories(log_file.parent_path(), ec);
+  }
 
   pid_t pid = fork();
   if (pid < 0) return -1;
@@ -355,11 +367,7 @@ int ProcessRunner::run_detached(
   }
 
   int out_fd = -1;
-  if (!log_file.empty()) {
-    std::error_code ec;
-    fs::create_directories(log_file.parent_path(), ec);
-    out_fd = open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
-  }
+  if (!log_file.empty()) out_fd = open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
   if (out_fd < 0) {
     out_fd = open("/dev/null", O_WRONLY);
   }
@@ -371,7 +379,7 @@ int ProcessRunner::run_detached(
   }
 
   if (in_child) in_child();
-  exec_child(args, cwd, env);
+  exec_child(e, cwd);
 }
 
 bool ProcessRunner::is_alive(int pid) {

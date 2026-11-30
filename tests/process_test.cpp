@@ -162,6 +162,29 @@ TEST_CASE("process: run_detached logs to a file, and a detached process can be f
 }
 
 #ifndef _WIN32
+// paperboatd forks from several threads: a child started while a run_sync reads its pipes must not get them (a write
+// end it kept would hold that run_sync until the child ended, pb#173). Its descriptors are the same either way.
+TEST_CASE("process: a child forked meanwhile gets none of run_sync's pipes") {
+  const fs::path dir = fs::temp_directory_path() / ("pb_fds_" + std::to_string(::getpid()));
+  fs::create_directories(dir);
+  const auto fds = [&](const std::string& name) {  // the descriptors a detached child has, as it lists them
+    const int pid = ProcessRunner::run_detached({"ls", "/dev/fd"}, {}, {}, dir / name);
+    int st = 0;
+    ::waitpid(pid, &st, 0);
+    std::ifstream in(dir / name);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  const std::string alone = fds("alone");
+  std::thread busy([] { CHECK(ProcessRunner::run_sync(sh("sleep 1", ""), {}, {}, 20s).ok()); });
+  std::this_thread::sleep_for(200ms);  // run_sync is reading its pipes
+  const std::string meanwhile = fds("meanwhile");
+  busy.join();
+  CHECK(meanwhile == alone);
+  fs::remove_all(dir);
+}
+#endif
+
+#ifndef _WIN32
 // A group's leader that its parent reaps a moment after it ends, as launchd reaps a stopped app's server: killed means
 // gone, never a zombie still answering (macOS stopped counting it in the group first: `app stop` returned early, pb#131)
 TEST_CASE("process: kill_pgid returns once the group's leader is gone") {
