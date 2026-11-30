@@ -63,6 +63,9 @@ export function splitWords(line: string): string[] {
   return words;
 }
 
+/** One word for a command line, as splitWords reads it back: no backslash escapes, so a `"` goes in single quotes. */
+export const quoteWord = (s: string) => `"${s.replaceAll('"', `"'"'"`)}"`;
+
 /** The command the words start with (longest name or alias, as the CLI parses) and how many words it took. */
 export function findCommand(commands: Command[], words: string[]): {cmd: Command; used: number} | null {
   let best: {cmd: Command; used: number} | null = null;

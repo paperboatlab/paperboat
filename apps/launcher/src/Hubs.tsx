@@ -6,7 +6,7 @@ import {useCallback, useEffect, useState} from 'react';
 import {Dialog, Icon, Key, Tabs, Tag} from '@paperboatlab/ui';
 import {HubMark, HubSettings, PLACE_NAMES, hubStatus, type Hub as KitHub, type HubPlace} from '@paperboatlab/ui/hub';
 import {isOpening, useOpening} from '@paperboatlab/ui/workspace';
-import type {Client, Session} from '@paperboat/client/browser';
+import {quoteWord as q, type Client, type Session} from '@paperboat/client/browser';
 import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
 
@@ -18,7 +18,6 @@ interface Shown extends HubInfo {author: string; created: string; keep: '90d' | 
 interface Version {id: string; time: string; author: string; what: string}
 type Ask = {title: string; note?: string; label?: string; value?: string; ok: string; danger?: boolean; run: (v: string) => void};
 
-const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
 const size = (b: number) => (b < 1e6 ? `${Math.round(b / 1e3)} kB` : b < 1e9 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1e9).toFixed(1)} GB`);
 const when = (t: string) => t.slice(0, 16).replace('T', ' ');
 const kit = (h: HubInfo): KitHub => ({id: h.id, name: h.name, place: h.place, path: h.shown, missing: h.missing});

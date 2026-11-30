@@ -3,7 +3,7 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {Dialog, Key, Pill, Segmented, Tag} from '@paperboatlab/ui';
-import type {Client} from '@paperboat/client/browser';
+import {quoteWord as q, type Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act} from './act.ts';
 import {reopen} from './Apps.tsx';
@@ -13,7 +13,6 @@ import {bridge} from './bridge.ts';
 interface Station {name: string; description: string; dir: string; language: string; port: number; source: 'builtin' | 'installed'}
 type Lang = 'cpp' | 'python' | 'julia';
 
-const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 const SHORT: Record<string, string> = {cpp: 'c++', python: 'py', julia: 'jl'};
 const LANG: Record<string, string> = {cpp: 'C++', python: 'Python', julia: 'Julia'};

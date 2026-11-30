@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {complete, edit, findCommand, fuzzy, ghost, splitWords, usage, type Sources} from '../src/completion.ts';
+import {complete, edit, findCommand, fuzzy, ghost, quoteWord, splitWords, usage, type Sources} from '../src/completion.ts';
 import type {Command} from '../src/types.ts';
 
 const cmd = (id: string, name: string, args = '', alias: string[] = []): Command => ({id, name, args, desc: id, group: 'G', app: '', alias, tui: false});
@@ -24,6 +24,11 @@ test('fuzzy: prefix beats substring beats subsequence', () => {
 });
 
 test('splitWords groups quotes', () => assert.deepEqual(splitWords(`app open malachite "my hub"`), ['app', 'open', 'malachite', 'my hub']));
+
+test('quoteWord round-trips through splitWords', () => {
+  for (const w of ['My "lab" hub', `it's`, `"'"`, '', 'a\\b', ' two  spaces '])
+    assert.deepEqual(splitWords(`hub new ${quoteWord(w)} --x`), ['hub', 'new', w, '--x']);
+});
 
 test('findCommand takes the longest name or alias, as the CLI parses', () => {
   assert.equal(findCommand(commands, ['app', 'open', 'x'])?.cmd.id, 'app.open');
