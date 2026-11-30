@@ -130,6 +130,7 @@ TEST_CASE("update: the install asks for the password the system's way, the paths
   CHECK(std::vector<std::string>(rpm.begin() + 4, rpm.end()) == std::vector<std::string>{"sh", "dnf", "/home/u/cache/a b.rpm", h1, "/home/u/cache/c.rpm", h2});
   CHECK_THAT(rpm[3], ContainsSubstring("sha256sum \"$c\""));
   CHECK_THAT(rpm[3], ContainsSubstring("\"$m\" install -y \"$d\"/*"));
+  CHECK_THAT(rpm[3], ContainsSubstring("no package manager found"));  // not 127, which pkexec means as a cancel
   const auto deb = install_argv(parse_system("deb x86_64 cli"), {"/c/x.deb"}, {h1});
   CHECK(std::vector<std::string>(deb.begin() + 4, deb.end()) == std::vector<std::string>{"sh", "apt-get", "/c/x.deb", h1});
   CHECK_THROWS(install_argv(parse_system("rpm x86_64 cli"), rpms, {h1}));  // a SHA-256 each

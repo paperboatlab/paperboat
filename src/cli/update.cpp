@@ -218,9 +218,11 @@ launcher() { echo "the Launcher's app was not updated: $1" >&2; exit 10; }
 
 // Run as root by pkexec: $1 dnf or apt-get, then each package and its SHA-256. As kMacInstall, each is copied into
 // root's own folder and checked there (the user's cache could change while the prompt is open), and only the copies
-// are installed. Never exit 126 or 127, pkexec's cancel.
+// are installed. Never exit 126 or 127, pkexec's cancel (a missing dnf or apt-get would: it says so instead).
 const char* const kLinuxInstall = R"sh(set -e
-m=$1 d=$(mktemp -d)
+m=$1
+command -v "$m" >/dev/null || { echo "no package manager found: $m isn't installed" >&2; exit 4; }
+d=$(mktemp -d)
 shift
 trap 'rm -rf "$d"' EXIT
 while [ $# -ge 2 ]; do
