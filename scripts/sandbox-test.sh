@@ -54,6 +54,14 @@ with() { "${bare[@]}" scripts/sandbox.sh -- env "$@" scripts/sandbox.sh --check 
 # a sandbox that holds your home: every one of your places would be "in" it
 ! with PAPERBOAT_SANDBOX="$(dirname "$me")" PAPERBOAT_HOME="$me/.local/share/paperboat" || fail "--check took a sandbox holding your home"
 ! with PAPERBOAT_SANDBOX=/ || fail "--check took / as a sandbox"
+! "${bare[@]}" scripts/sandbox.sh "$t/cache/pbs" true 2>/dev/null || fail "a sandbox that is pbs itself, not a folder in it, was let through"
+! "${bare[@]}" scripts/sandbox.sh "$me/.cache/pbs" true 2>/dev/null || fail "~/.cache/pbs itself was let through as a sandbox"
+# relative values: what they name depends on the folder a test runs in
+! with PAPERBOAT_HOME=home || fail "--check took a relative PAPERBOAT_HOME"
+! with PAPERBOAT_LAUNCHER_SOCKET=run/l.sock || fail "--check took a relative PAPERBOAT_* path"
+# another podman or docker service: its store, whatever GraphRoot says
+! with CONTAINER_CONNECTION=default || fail "--check took CONTAINER_CONNECTION"
+! with DOCKER_HOST=unix:///run/user/$uid/podman/podman.sock || fail "--check took DOCKER_HOST"
 # any other PAPERBOAT_* path of yours: refused by --check, and dropped by -- (a running Launcher's socket)
 ! with PAPERBOAT_LAUNCHER_SOCKET="$me/.local/share/paperboat/launcher/launcher.sock" || fail "--check took your Launcher's socket"
 [ -z "$("${bare[@]}" PAPERBOAT_LAUNCHER_SOCKET=/run/user/$uid/l.sock PAPERBOAT_DATA_DIR="$me/x" scripts/sandbox.sh -- sh -c 'echo $PAPERBOAT_LAUNCHER_SOCKET$PAPERBOAT_DATA_DIR')" ] ||
