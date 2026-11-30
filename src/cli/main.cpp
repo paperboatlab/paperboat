@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "paperboat/backend.hpp"
+#include "paperboat/catalog.hpp"
 #include "paperboat/control.hpp"
 #include "paperboat/manifest.hpp"
 #include "paperboat/paths.hpp"
@@ -723,10 +724,16 @@ int paperboat_launcher(Args& a) {
 }
 
 // The runtimes an app uses, pulled now so its first cell doesn't wait; they would be pulled when needed anyway.
+// One the catalog doesn't offer (none by that name, or enabled = false) is skipped, said so.
 void pull_runtimes(Args& a, const toml::table& e) {
+  const Catalog catalog = default_catalog();
   if (const auto* rts = e["runtimes"].as_array())
     for (const auto& r : *rts) {
       const std::string rt = r.value_or(std::string());
+      if (!catalog.resolve(rt)) {
+        std::cerr << "paperboat: " << rt << " skipped: this Paperboat doesn't offer it\n";
+        continue;
+      }
       try {
         if (!a.json_out) std::cerr << "pulling " << rt << "…\n";
         daemon(a).call("pull", {{"runtime", rt}});

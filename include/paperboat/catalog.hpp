@@ -1,6 +1,7 @@
 #pragma once
 
-// The runtimes this host knows: every runtime.toml (or <name>.runtime.toml) in the catalog folders.
+// The runtimes this host knows: every runtime.toml (or <name>.runtime.toml) in the catalog folders,
+// except those with enabled = false.
 // Folders, in order: the ones shipped with paperboat (share/paperboat/runtimes), the user's
 // ($PAPERBOAT_HOME/runtimes), $PAPERBOAT_RUNTIMES_PATH (':'-separated), and any an app or toolkit adds.
 

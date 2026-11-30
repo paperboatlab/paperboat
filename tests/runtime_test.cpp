@@ -1,13 +1,15 @@
 // paperboat-runtime/0 conformance: the same checks against every runtime library (Julia, Python) on
-// every backend this host has (podman, native). Each combination is skipped with a message when its
-// backend or interpreter is missing.
+// every backend this host has (podman, native). Each combination is skipped with a message when the
+// shipped catalog doesn't have the runtime, or its backend or interpreter is missing.
 
 #include "daemon.hpp"
+#include "paperboat/catalog.hpp"
 #include "paperboat/runtime.hpp"
 #include "paperboat/sandbox.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -26,9 +28,29 @@ using json = nlohmann::json;
 
 namespace {
 
+const Catalog& shipped() {
+  static const Catalog c = [] {
+    Catalog shipped;
+    shipped.add_dir(PAPERBOAT_RUNTIMES_DIR);
+    return shipped;
+  }();
+  return c;
+}
+
+// The shipped runtimes that serve paperboat-runtime/0 sessions: the cases any of them passes run on each.
+std::vector<std::string> sessions() {
+  std::vector<std::string> out;
+  for (const auto& m : shipped().all())
+    if (m.protocol == "paperboat-runtime/0" && m.has_mode("session")) out.push_back(m.name);
+  return out;
+}
+
+// A runtime the shipped catalog has, on a backend this host has (podman, or the runtime's native interpreter).
 bool usable(const std::string& runtime, const std::string& backend) {
+  const Manifest* m = shipped().resolve(runtime);
+  if (!m) return false;
   if (backend == "podman") return podman_ok();
-  return !which(runtime == "julia" ? "julia" : "python3").empty();
+  return !which(m->native_requires).empty();
 }
 
 // A lease and a client for one (runtime, backend, mode).
@@ -670,14 +692,15 @@ TEST_CASE("julia: a session has include and eval", "[runtime]") {
 
 // pb#90: a long PAPERBOAT_HOME (here the state folder) leaves the lease's socket short enough to connect to.
 TEST_CASE("a long state folder still gives a socket the runtime can listen on", "[runtime]") {
+  const auto runtime = GENERATE(from_range(sessions()));
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
-  INFO("python on " << backend);
+  if (!usable(runtime, backend)) SKIP(runtime + " on " + backend + " is not available here");
+  INFO(runtime << " on " << backend);
   Daemon d;
   d.state = d.root / std::string(100, 'h') / "state";
   d.start();
   auto control = d.client();
-  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}});
+  const json lease = control->call("acquire", {{"runtime", runtime}, {"mode", "session"}, {"backend", backend}});
   CHECK((fs::path(lease["ipc"].get<std::string>()) / "runtime.sock").string().size() < 108);
   RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
   CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
@@ -721,14 +744,15 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
 
 // pb#111 review: each daemon's lease sockets are its own, even with another daemon's socket in the same folder.
 TEST_CASE("two daemons with sockets in one folder keep their leases' sockets apart", "[runtime]") {
+  const auto runtime = GENERATE(from_range(sessions()));
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
-  INFO("python on " << backend);
+  if (!usable(runtime, backend)) SKIP(runtime + " on " + backend + " is not available here");
+  INFO(runtime << " on " << backend);
   Daemon a, b;
   b.socket = a.socket.parent_path() / "b.sock";
   a.start();
   auto control = a.client();
-  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}});
+  const json lease = control->call("acquire", {{"runtime", runtime}, {"mode", "session"}, {"backend", backend}});
   RuntimeClient(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
   b.start();  // reaps what isn't its own
   RuntimeClient again(lease["ipc"].get<std::string>(), std::chrono::seconds(5));

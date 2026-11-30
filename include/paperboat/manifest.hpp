@@ -31,6 +31,7 @@ struct Limits {
 
 struct Manifest {
   std::string name, version, protocol;
+  bool enabled = true;  // false: the catalog skips it (a runtime kept in the tree, not offered)
   std::vector<std::string> modes;  // station | session | exec (exec: the caller supplies the command)
 
   std::string image_ref;     // "ghcr.io/paperboatlab/paperboat-runtime-julia:1.11.6-r1"

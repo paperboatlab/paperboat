@@ -114,7 +114,7 @@ test('update now, installed: the restart says what it ends, then restarts paperb
   // a runtime at work in paperboatd (an app's kernel): restarting the old paperboatd ends it
   execFileSync(bin, ['runtime', 'list'], {env: {...env, PAPERBOAT_BACKENDS: 'native'}});
   holder = connect(join(home, 'run', 'control.sock')).on('data', () => {}).on('error', () => {});
-  holder.write(JSON.stringify({id: 1, op: 'acquire', args: {runtime: 'python@3.12', mode: 'session', backend: 'native', owner: 'demo', project}}) + '\n');
+  holder.write(JSON.stringify({id: 1, op: 'acquire', args: {runtime: 'demo@1.0', mode: 'session', backend: 'native', owner: 'demo', project}}) + '\n');
   await page.keyboard.press('Alt+3');
   await expect(page.getByRole('banner').locator('.pill.live')).toContainText('1 running');
   await page.keyboard.press('Alt+1');
@@ -137,7 +137,7 @@ test('update now, installed: the restart says what it ends, then restarts paperb
   await toast().getByRole('button', {name: 'Restart'}).click();
   const ask = page.getByRole('dialog', {name: 'Restart for Paperboat 99.0.0'});
   await expect(ask).toContainText('paperboatd still runs the version before');
-  await expect(ask).toContainText(`python 3.12 for demo on ${project}`);
+  await expect(ask).toContainText(`demo 1.0 for demo on ${project}`);
   await shot('restart');
   await ask.getByRole('button', {name: 'Cancel'}).click();
   await expect(ask).toHaveCount(0);

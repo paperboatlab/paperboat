@@ -94,7 +94,8 @@ Read by ``paperboatd`` (``src/lib/manifest.cpp``; any ``runtime.toml`` or ``*.ru
 the catalog). From the Julia one:
 
 - top: ``name``, ``version``, ``protocol`` (``paperboat-runtime/0``), ``modes`` (``session``,
-  ``station``, ``exec``)
+  ``station``, ``exec``), ``enabled`` (``false`` keeps a runtime in the tree without offering it:
+  the catalog skips it, so ``runtime list``, apps and the Launcher don't see it; default ``true``)
 - ``[image]``: ``ref``, ``digest`` (pinned), ``arch``
 - ``[entry]``: the command per mode, with ``{lib}`` and ``{ipc}`` filled in
 - ``[env]``, ``[limits]`` (``memory``, ``cpus``, ``pids``), ``[capabilities]``

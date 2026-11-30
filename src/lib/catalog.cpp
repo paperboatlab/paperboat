@@ -24,7 +24,7 @@ void Catalog::add_dir(const fs::path& dir) {
   std::ranges::sort(files);  // a stable order, so "a later one replaces" means something
   for (const auto& f : files) {
     try {
-      add(load_manifest(f));
+      if (Manifest m = load_manifest(f); m.enabled) add(std::move(m));
     } catch (const ManifestError& e) {
       errors_.emplace_back(e.what());
     }

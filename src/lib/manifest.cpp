@@ -101,7 +101,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     fail(source, "toml", msg.str());
   }
   for (const auto& [k, v] : t) {
-    static const std::vector<std::string> known = {"name", "version", "protocol", "modes", "image", "entry", "mounts",
+    static const std::vector<std::string> known = {"name", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
                                                    "env", "limits", "capabilities", "native", "healthcheck"};
     if (std::ranges::find(known, std::string(k.str())) == known.end()) fail(source, std::string(k.str()), "unknown key");
   }
@@ -114,6 +114,10 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   m.version = str(t, "version", source, true);
   if (numbers(m.version).empty()) fail(source, "version", "must start with a number (\"1.11.6\")");
   m.protocol = str(t, "protocol", source, true);
+  if (const auto* e = t.get("enabled")) {
+    if (!e->is_boolean()) fail(source, "enabled", "true or false");
+    m.enabled = e->value_or(true);
+  }
   m.modes = strings(t.get("modes"), source, "modes");
   if (m.modes.empty()) fail(source, "modes", "at least one of station, session, exec");
   for (const auto& mode : m.modes)

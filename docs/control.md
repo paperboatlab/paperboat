@@ -82,7 +82,8 @@ running (runtime.md).
 ## Runtime manifests
 
 `runtime.toml` (or `<name>.runtime.toml`) in a catalog folder: the shipped `share/paperboat/runtimes`,
-`$PAPERBOAT_HOME/runtimes`, `$PAPERBOAT_RUNTIMES_PATH`, and `paperboatd --runtimes DIR`.
+`$PAPERBOAT_HOME/runtimes`, `$PAPERBOAT_RUNTIMES_PATH`, and `paperboatd --runtimes DIR`. One with
+`enabled = false` is skipped: it stays in the tree, but nothing offers or starts it.
 
 ```toml
 name     = "julia"                 # lowercase, digits, '-'

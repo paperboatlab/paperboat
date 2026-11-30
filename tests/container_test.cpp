@@ -46,20 +46,16 @@ std::pair<int, std::string> exec(ControlClient& c, json args) {
 }
 
 const char* kProbe = R"(
-import os, socket
-def attempt(name, f):
-    try:
-        f(); print(name, "allowed")
-    except Exception as e:
-        print(name, "denied", type(e).__name__)
-attempt("network", lambda: socket.create_connection(("1.1.1.1", 53), timeout=2))
-attempt("rootfs", lambda: open("/etc/pb-probe", "w"))
-attempt("project-write", lambda: open("/work/project/new.txt", "w"))
-attempt("ipc-write", lambda: open("/run/pb/ok", "w").write("x"))
-attempt("work-write", lambda: open("/work/out/ok", "w").write("x"))
-attempt("tmp-write", lambda: open("/tmp/ok", "w").write("x"))
-print("project-read", open("/work/project/data.txt").read().strip())
-print("uid", os.getuid(), "caps", open("/proc/self/status").read().split("CapEff:")[1].split()[0])
+using Sockets
+attempt(name, f) = try f(); println(name, " allowed") catch e; println(name, " denied ", typeof(e)) end
+attempt("network", () -> connect(ip"1.1.1.1", 53))
+attempt("rootfs", () -> open("/etc/pb-probe", "w"))
+attempt("project-write", () -> open("/work/project/new.txt", "w"))
+attempt("ipc-write", () -> write("/run/pb/ok", "x"))
+attempt("work-write", () -> write("/work/out/ok", "x"))
+attempt("tmp-write", () -> write("/tmp/ok", "x"))
+println("project-read ", strip(read("/work/project/data.txt", String)))
+println("uid ", ccall(:getuid, UInt32, ()), " caps ", split(split(read("/proc/self/status", String), "CapEff:")[2])[1])
 )";
 
 }  // namespace
@@ -72,7 +68,7 @@ TEST_CASE("isolation defaults hold inside a real container", "[podman]") {
   fs::create_directories(project);
   std::ofstream(project / "data.txt") << "42\n";
   auto c = d.client();
-  const auto [code, out] = exec(*c, {{"runtime", "python"}, {"project", project.string()}, {"command", {"python3", "-c", kProbe}}});
+  const auto [code, out] = exec(*c, {{"runtime", "julia"}, {"project", project.string()}, {"command", {"julia", "--startup-file=no", "-e", kProbe}}});
   INFO(out << d.log());
   CHECK(code == 0);
   CHECK_THAT(out, ContainsSubstring("network denied"));
@@ -87,14 +83,13 @@ TEST_CASE("isolation defaults hold inside a real container", "[podman]") {
   CHECK_FALSE(fs::exists(project / "new.txt"));
 }
 
-TEST_CASE("julia, python and omc run from their pinned images", "[podman]") {
+TEST_CASE("julia and omc run from their pinned images", "[podman]") {
   NEED_PODMAN();
   Daemon d;
   d.start();
   auto c = d.client();
   CHECK_THAT(exec(*c, {{"runtime", "julia@1.11"}, {"command", {"julia", "--startup-file=no", "-e", "println(VERSION)"}}}).second,
              ContainsSubstring("1.11.9"));
-  CHECK_THAT(exec(*c, {{"runtime", "python@3.12"}, {"command", {"python3", "-V"}}}).second, ContainsSubstring("3.12"));
   CHECK_THAT(exec(*c, {{"runtime", "omc"}, {"command", {"omc", "--version"}}}).second, ContainsSubstring("1.27.1"));
 }
 
@@ -165,7 +160,7 @@ TEST_CASE("a crashing runtime fails its lease with its exit code", "[podman]") {
   Daemon d;
   d.start();
   auto c = d.client();
-  const auto [code, out] = exec(*c, {{"runtime", "python"}, {"command", {"python3", "-c", "import os; print('bye', flush=True); os._exit(3)"}}});
+  const auto [code, out] = exec(*c, {{"runtime", "julia"}, {"command", {"sh", "-c", "echo bye; exit 3"}}});
   CHECK(code == 3);
   CHECK_THAT(out, ContainsSubstring("bye"));
 }
@@ -177,7 +172,7 @@ TEST_CASE("a client that goes away releases its runtime", "[podman]") {
   std::string lease;
   {
     auto c = d.client();
-    lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
+    lease = c->call("acquire", {{"runtime", "julia"}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
     REQUIRE(containers("paperboat.lease=" + lease).size() == 1);
   }  // the connection closes here
   CHECK(eventually([&] { return containers("paperboat.lease=" + lease).empty(); }));
@@ -189,7 +184,7 @@ TEST_CASE("no orphan after kill -9 of the daemon", "[podman]") {
   d.start();
   auto c = d.client();
   const std::string lease =
-      c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
+      c->call("acquire", {{"runtime", "julia"}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
   REQUIRE(containers("paperboat.lease=" + lease).size() == 1);
   d.kill9();
   INFO(d.log());
@@ -203,7 +198,7 @@ TEST_CASE("a new daemon reaps instances of a daemon that is gone", "[podman]") {
   const std::string tag = "paperboat.test=" + d.root.filename().string();
   const std::string stale = paths::boot_id() + ":999999999";
   const auto r = ProcessRunner::run_sync({"podman", "run", "-d", "--label", "paperboat.daemon=" + stale, "--label", tag,
-                                          "--network=none", "docker.io/library/python:3.12-slim", "sleep", "300"},
+                                          "--network=none", "docker.io/library/julia:1.11.9-bookworm", "sleep", "300"},
                                          {}, {}, 60s);
   REQUIRE(r.ok());
   REQUIRE(containers(tag).size() == 1);
@@ -216,17 +211,17 @@ TEST_CASE("a new daemon reaps instances of a daemon that is gone", "[podman]") {
 TEST_CASE("a runtime added by file alone runs, with no daemon change", "[podman]") {
   NEED_PODMAN();
   Daemon d;
-  // Same image as python, a new name, a station mode with its own entry.
+  // Same image as julia, a new name, a station mode with its own entry.
   std::ofstream(d.extra / "echo.runtime.toml") << R"toml(
 name = "echo"
 version = "0.1"
 protocol = "paperboat-runtime/0"
 modes = ["station"]
 [image]
-ref = "docker.io/library/python:3.12-slim"
-digest = "sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b"
+ref = "docker.io/library/julia:1.11.9-bookworm"
+digest = "sha256:d291bad1d6ceb1c41571d50c3f382b9fa3588473d8564ef817675958f2dbb753"
 [entry]
-station = ["python3", "-c", "open('{ipc}/hello', 'w').write('{lease}'); import time; time.sleep(300)"]
+station = ["sh", "-c", "printf %s {lease} > {ipc}/hello; exec sleep 300"]
 )toml";
   d.start();
   auto c = d.client();
@@ -249,7 +244,7 @@ TEST_CASE("stats come from the backend", "[podman]") {
   d.start();
   auto c = d.client();
   const std::string lease =
-      c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
+      c->call("acquire", {{"runtime", "julia"}, {"mode", "exec"}, {"command", {"sleep", "300"}}})["id"].get<std::string>();
   const json s = c->call("stats", {{"lease", lease}})["stats"];
   INFO(s.dump());
   CHECK(s["memory_bytes"].get<long long>() > 0);

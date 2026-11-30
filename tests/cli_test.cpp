@@ -260,7 +260,7 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   fs::create_directories(p1);
   fs::create_directories(p2);
   std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\ndescription = \"A demo\"\n"
-                                       "launch = \"bin/serve\"\nport = 47210\n"
+                                       "launch = \"bin/serve\"\nport = 47210\nruntimes = [\"nope@1\"]\n"
                                        "[[apps]]\nname = \"broken\"\nlaunch = \"bin/fail\"\nport = 47300\n";
   std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
   std::ofstream(checkout / "bin" / "fail") << "#!/bin/sh\necho cannot start: no hub here\nexit 3\n";
@@ -270,7 +270,9 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
 
   CHECK(run({"app", "open", "demo", p1.string(), "--no-open"}).exit_code == 2);  // not installed
   CHECK(run({"app", "install", "demo", "--from", p1.string()}).exit_code == 2);  // not a checkout of demo
-  REQUIRE(run({"app", "install", "demo", "--from", checkout.string()}).ok());
+  const auto installed = run({"app", "install", "demo", "--from", checkout.string()});
+  REQUIRE(installed.ok());
+  CHECK_THAT(installed.stderr_text, ContainsSubstring("nope@1 skipped: this Paperboat doesn't offer it"));  // not in the catalog: no pull
   CHECK(json::parse(run({"apps", "--json"}).stdout_text)[0]["installed"]["from"] == fs::canonical(checkout).string());
 #ifdef __linux__
   const fs::path entry = kHome / "xdg" / "applications" / "paperboat-demo.desktop";  // an app of the desktop

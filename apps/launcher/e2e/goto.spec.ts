@@ -25,7 +25,7 @@ const again = (...more: string[]) =>
 const on = (label: string) => expect(page.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-current', 'page');
 
 test.beforeAll(async () => {
-  app = await electron.launch({args: args('--page', 'runtimes', '--runtime', 'python'), env});
+  app = await electron.launch({args: args('--page', 'runtimes', '--runtime', 'omc'), env});
   page = await app.firstWindow();
 });
 
@@ -38,9 +38,9 @@ test.afterAll(async () => {
   rmSync(home, {recursive: true, force: true});
 });
 
-test('a first start with --page runtimes --runtime python lands there', async () => {
+test('a first start with --page runtimes --runtime omc lands there', async () => {
   await on('Runtimes');
-  await expect(page.locator('.dname')).toContainText('python');
+  await expect(page.locator('.dname')).toContainText('omc');
 });
 
 test('a second start takes the running Launcher to its page and runtime', async () => {

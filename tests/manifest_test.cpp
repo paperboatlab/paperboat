@@ -97,6 +97,7 @@ TEST_CASE("a runtime is added by file alone", "[catalog]") {
   std::ofstream(dir / "tiny" / "runtime.toml") << kMinimal;
   std::ofstream(dir / "newer.runtime.toml") << std::string(kMinimal).replace(std::string(kMinimal).find("1.2.3"), 5, "1.10.0");
   std::ofstream(dir / "broken.runtime.toml") << "name = ";
+  std::ofstream(dir / "off.runtime.toml") << "enabled = false\n" << std::string(kMinimal).replace(std::string(kMinimal).find("tiny"), 4, "off");
   Catalog c;
   c.add_dir(dir);
   REQUIRE(c.all().size() == 2);
@@ -105,6 +106,8 @@ TEST_CASE("a runtime is added by file alone", "[catalog]") {
   CHECK(c.resolve("tiny@1.2")->version == "1.2.3");
   CHECK(c.resolve("tiny@2") == nullptr);
   CHECK(c.resolve("other") == nullptr);
+  CHECK(c.resolve("off") == nullptr);  // enabled = false: kept in the tree, not offered
+  CHECK_THROWS_WITH(parse_manifest("enabled = \"no\"\n" + std::string(kMinimal)), ContainsSubstring("enabled"));
   fs::remove_all(dir);
 }
 
@@ -112,12 +115,12 @@ TEST_CASE("the shipped runtimes parse and are pinned", "[catalog]") {
   Catalog c;
   c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
   CHECK(c.errors().empty());
-  for (const char* name : {"julia", "python", "omc"}) {
-    const Manifest* m = c.resolve(name);
-    REQUIRE(m);
-    CHECK(m->pinned());
-    CHECK(m->has_mode("exec"));
-    CHECK_FALSE(m->native_requires.empty());
+  REQUIRE_FALSE(c.all().empty());
+  for (const Manifest& m : c.all()) {
+    INFO(m.name);
+    CHECK(m.pinned());
+    CHECK(m.has_mode("exec"));
+    CHECK_FALSE(m.native_requires.empty());
   }
 }
 

@@ -27,7 +27,7 @@ const answerFolder = (dir: string) =>
 
 test.beforeAll(async () => {
   for (const d of [join(checkout, 'bin'), project, data]) mkdirSync(d, {recursive: true});
-  writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["python@3.12"]\nlaunch = "bin/serve"\nport = 47410\n');
+  writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47410\n');
   writeFileSync(join(checkout, 'bin/serve'), '#!/bin/sh\n# no folder (the Start page): serve the demo hub anyway\n[ "$1" = --port ] && set -- "' + project + '" "$@"\n' +
     // slow to stop, as a real app that saves on SIGTERM: a stop still running when the next Open comes (pb#99)
     'trap "sleep 2; exit" TERM\npython3 -m http.server "$3" --bind 127.0.0.1 --directory "$1" & wait; wait\n');
@@ -86,7 +86,7 @@ test.afterAll(async () => {
 test('apps: install a checkout, open it in its own window, stop it', async () => {
   const card = page.locator('.acard.app-demo');
   await expect(card).toContainText('available');
-  await expect(card).toContainText('python 3.12');
+  await expect(card).toContainText('demo 1.0');
   await expect(page.locator('.phead .count')).toContainText('GitHub limit reached, retrying at');
   await shot('apps');
   await answerFolder(checkout);
@@ -219,8 +219,8 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await page.keyboard.press('Alt+3');
   await expect(page.locator('.kr', {hasText: 'julia'})).toBeVisible();
   await expect(page.locator('.backends')).toContainText('native');
-  await page.locator('.kr', {hasText: 'python'}).click();
-  await expect(page.locator('.dname')).toContainText('python');
+  await page.locator('.kr', {hasText: 'demo'}).click();
+  await expect(page.locator('.dname')).toContainText('demo');
   await page.getByRole('tab', {name: /Image/}).click();
   await expect(page.locator('.facts2')).toContainText('paperboat-runtime/0');
   await shot('runtimes');
@@ -258,8 +258,8 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   const held = connect(join(home, 'run', 'control.sock'));
   // the third with its sandbox weakened every way, as approved: its long Isolation tag shows, and wraps, at every width
   for (const [id, owner, policy] of [[1, 'julix-e2e-held', {}], [2, 'a-rather-long-owner-name-that-is-not-an-app-at-all-really', {}], [3, 'julix-e2e-open', {network: true, devices: ['/dev/null', '/dev/zero'], gpu: true, ipc_host: true, writable_project: true}]] as const)
-    held.write(JSON.stringify({id, op: 'acquire', args: {runtime: 'python@3.12', mode: 'session', owner, project: deep, policy}}) + '\n');
-  await page.locator('.kr', {hasText: 'python'}).click();
+    held.write(JSON.stringify({id, op: 'acquire', args: {runtime: 'demo@1.0', mode: 'session', owner, project: deep, policy}}) + '\n');
+  await page.locator('.kr', {hasText: 'demo'}).click();
   await page.getByRole('tab', {name: /Running/}).click();
   const card = page.locator('.dbody .card').first();
   await expect(card.locator('table.t tbody tr')).toHaveCount(3);
