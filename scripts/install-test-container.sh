@@ -13,5 +13,5 @@ summary=(); [ -z "${GITHUB_STEP_SUMMARY:-}" ] || summary=(-v "$GITHUB_STEP_SUMMA
 exec $engine run --rm --security-opt label=disable -v "$root:/src:ro" -e GH_TOKEN -e GITHUB_REPOSITORY -e DEBIAN_FRONTEND=noninteractive \
   -e PAPERBOAT_BACKENDS=native "${summary[@]}" "$image" bash -c '
   if command -v dnf >/dev/null; then echo assumeyes=True >> /etc/dnf/dnf.conf
-  else echo "APT::Get::Assume-Yes \"true\";" > /etc/apt/apt.conf.d/90yes && apt-get update -q && apt-get install -q curl ca-certificates; fi
+  else printf "APT::Get::Assume-Yes \"true\";\nAcquire::Retries \"5\";\n" > /etc/apt/apt.conf.d/90yes && apt-get update -q && apt-get install -q curl ca-certificates; fi
   exec /src/scripts/install-test.sh "$@"' - $tag
