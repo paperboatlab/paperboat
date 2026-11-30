@@ -165,6 +165,7 @@ jobs:
           ls apps/launcher/release/paperboat-launcher_*_amd64.deb  # the name update --install picks
           sudo apt-get update && sudo apt-get install -y ./cli/paperboat-cli_*.deb ./cli/paperboat-devel_*.deb ./apps/launcher/release/paperboat-launcher_*.deb
           dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -qF "paperboat-cli (= $(dpkg-query -W -f '${Version}' paperboat-cli))"
+          dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -qF 'libasound2t64 | libasound2'  # Electron's ALSA (pb#147)
           # a beta upgrades to the next beta and to the final
           dpkg --compare-versions 0.2.0-0.beta.9 lt 0.2.0-0.beta.10 && dpkg --compare-versions 0.2.0-0.beta.10 lt 0.2.0-1
           test -f /usr/share/applications/paperboat-launcher.desktop

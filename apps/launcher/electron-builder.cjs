@@ -54,7 +54,7 @@ module.exports = {
   },
   deb: {
     packageName: 'paperboat-launcher', vendor: 'Paperboat Lab',
-    depends: ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', `paperboat-cli (= ${cli})`],
+    depends: ['libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0', 'libasound2t64 | libasound2', `paperboat-cli (= ${cli})`],
     fpm: ['--iteration', release],
     artifactName: `paperboat-launcher_\${version}-${release}_\${arch}.\${ext}`,
   },
