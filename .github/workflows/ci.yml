@@ -25,6 +25,7 @@ jobs:
       # the container tests on a pull request unless it only touched docs, the Launcher or the TS packages: they run
       # the daemon, the CLI (`paperboat package add`), the runtimes and the build, so anything else counts
       - id: changes
+        continue-on-error: true  # if it fails, its output is empty and the container tests run: never skipped by an error
         run: scripts/changed.sh "container=:!docs,:!*.md,:!apps,:!packages,:!LICENSE"
       - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache
       - uses: actions/cache@v4
@@ -35,7 +36,7 @@ jobs:
       - run: scripts/build.sh
       - run: scripts/test.sh
       # the runtimes' images, saved once per set of image refs: a pull, not a download from Docker Hub
-      - if: steps.changes.outputs.container == 'true'
+      - if: steps.changes.outputs.container != 'false'
         id: images
         uses: actions/cache/restore@v4
         with:
@@ -44,11 +45,11 @@ jobs:
       - if: steps.images.outputs.cache-hit == 'true'
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh load "$RUNNER_TEMP/images.tar"
       - name: container tests (rootless podman)
-        if: steps.changes.outputs.container == 'true'
+        if: steps.changes.outputs.container != 'false'
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/container-test.sh -d yes  # each case's time
-      - if: steps.changes.outputs.container == 'true' && steps.images.outputs.cache-hit != 'true'
+      - if: steps.changes.outputs.container != 'false' && steps.images.outputs.cache-hit != 'true'
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh save "$RUNNER_TEMP/images.tar"
-      - if: steps.changes.outputs.container == 'true' && steps.images.outputs.cache-hit != 'true'
+      - if: steps.changes.outputs.container != 'false' && steps.images.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/images.tar
