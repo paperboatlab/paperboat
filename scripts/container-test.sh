@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# usage: scripts/sandbox.sh <dir> scripts/container-test.sh [<catch2 args>...] : the container tests against rootless podman, in a sandbox only
+# usage: scripts/container-test.sh [<catch2 args>...] : the container tests against rootless podman, in a sandbox only
+# (the one you are in, else this checkout's own: scripts/sandbox.sh --)
 # A hang fails fast (pb#79): past CONTAINER_TEST_TIMEOUT (20m; CI takes 6-9) they get SIGABRT, on which Catch2 names the test, its
 # section and the last line that passed; then the logs of the daemon and runtimes it was waiting on, and that daemon ends.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+[ -n "${PAPERBOAT_SANDBOX:-}" ] || exec scripts/sandbox.sh -- scripts/container-test.sh "$@"
 scripts/sandbox.sh --check
 dir=${BUILD_DIR:-build}
 [ -x "$dir/tests/paperboat_container_tests" ] || { echo "container-test.sh: no $dir/tests/paperboat_container_tests: run scripts/build.sh first" >&2; exit 1; }

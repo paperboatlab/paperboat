@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
-# usage: scripts/sandbox.sh <dir> <command>... | scripts/sandbox.sh --check : run a command against a private podman and paperboatd under <dir>
+# usage: scripts/sandbox.sh <dir> <command>... | scripts/sandbox.sh -- <command>... | scripts/sandbox.sh --check : run a command against a private podman and paperboatd under <dir>
 # <dir> gets its own podman store, PAPERBOAT_RUNTIME_DIR, PAPERBOAT_HOME, XDG_DATA_HOME, XDG_STATE_HOME, XDG_CONFIG_HOME
-# and TMPDIR, and XDG_RUNTIME_DIR is a folder of its own (/run/user/<uid>/pb-sandbox/<id>): nothing touches your own
+# and TMPDIR, a HOME (new hubs' ~/Documents/paperboat, XDG_DOCUMENTS_DIR), and XDG_RUNTIME_DIR is a folder of its own (/run/user/<uid>/pb-sandbox/<id>): nothing touches your own
 # containers, images, daemon or Paperboat data. --check (what the podman and paperboatd scripts call first) fails unless all of them are in one.
+# -- (what `npm test` and the test scripts use): the sandbox you are in, else this checkout's own in ~/.cache/pbs/<id>.
 set -euo pipefail
-vars=(PAPERBOAT_RUNTIME_DIR PAPERBOAT_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME TMPDIR)
+vars=(PAPERBOAT_RUNTIME_DIR PAPERBOAT_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME TMPDIR HOME XDG_DOCUMENTS_DIR)
+# your home from the user database: in a sandbox HOME is the sandbox's
+me=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6) || true
+me=${me:-$HOME}
 # your own places, whatever the environment says: a sandbox must be none of them and inside none of them
-owned=("$HOME" "$HOME/.local" "$HOME/.config" "/run/user/$(id -u)" /tmp /var/tmp /)
+owned=("$me" "$me/.local" "$me/.config" "$me/Documents" "/run/user/$(id -u)" /tmp /var/tmp /)
+# PAPERBOAT_* it doesn't set itself: only these, programs and inputs a test runs or reads; every other one is dropped
+# (a running Launcher's socket, your own data folders) and --check refuses a path in one outside the sandbox
+keep=(PAPERBOATD PAPERBOAT_BIN PAPERBOAT_EXAMPLES_DIR)
+kept() { case " ${keep[*]} PAPERBOAT_SANDBOX " in *" $1 "*) return 0 ;; esac; return 1; }
 
 inside() { case $(realpath -m "$1")/ in "$(realpath -m "$2")"/*) return 0 ;; esac; return 1; }
-private() {  # a sandbox dir: not one of yours, nor in ~/.local, ~/.config or your runtime dir
+private() {  # a sandbox dir: not one of yours, nor in ~/.local, ~/.config, ~/Documents or your runtime dir, nor above your home
   local d; d=$(realpath -m "$1")
   for o in "${owned[@]}"; do [ "$d" != "$(realpath -m "$o")" ] || return 1; done
-  for o in "$HOME/.local" "$HOME/.config" "/run/user/$(id -u)"; do ! inside "$d" "$o" || return 1; done
+  for o in "$me/.local" "$me/.config" "$me/Documents" "/run/user/$(id -u)"; do ! inside "$d" "$o" || return 1; done
+  for o in "$me" "/run/user/$(id -u)"; do ! inside "$o" "$d" || return 1; done  # /home would hold all of yours
 }
 
 if [ "${1:-}" = --check ]; then
@@ -22,11 +31,18 @@ if [ "${1:-}" = --check ]; then
   for v in "${vars[@]}"; do
     [ -n "${!v:-}" ] && inside "${!v}" "$sb" || fail "$v (${!v:-unset}) is not in the sandbox $sb"
   done
+  # where Malachite and Articula put new hubs and copies unless told: never your own Documents
+  hubs=$HOME/Documents/paperboat
+  inside "$hubs" "$sb" && ! inside "$hubs" "$me/Documents" || fail "the hub place ($hubs) is not in the sandbox"
   rt=${XDG_RUNTIME_DIR:-unset}
   inside "$rt" "$sb" || inside "$rt" "/run/user/$(id -u)/pb-sandbox" ||
     fail "XDG_RUNTIME_DIR ($rt) is neither in the sandbox nor in /run/user/$(id -u)/pb-sandbox"
   [ -n "${CONTAINERS_STORAGE_CONF:-}" ] && inside "$CONTAINERS_STORAGE_CONF" "$sb" || fail "CONTAINERS_STORAGE_CONF is not the sandbox's"
   [ -z "${CONTAINER_HOST:-}" ] || fail "CONTAINER_HOST is set: podman would use that service's store"
+  for v in $(compgen -e | grep '^PAPERBOAT_'); do
+    kept "$v" && continue
+    case ${!v} in */*) inside "${!v}" "$sb" || fail "$v (${!v}) is not in the sandbox" ;; esac
+  done
   if command -v podman >/dev/null; then
     graph=$(podman info --format '{{.Store.GraphRoot}}')
     inside "$graph" "$sb" || fail "podman's store ($graph) is not in the sandbox"
@@ -34,10 +50,17 @@ if [ "${1:-}" = --check ]; then
   exit 0
 fi
 
+if [ "${1:-}" = -- ]; then
+  # kept between runs (its images) and off /tmp (they don't fit); one per checkout, so two never share a paperboatd;
+  # a short path: a lease's socket in TMPDIR must fit in 108 bytes
+  shift
+  checkout=$(cd "$(dirname "$0")/.." && pwd -P)
+  set -- "${PAPERBOAT_SANDBOX:-${XDG_CACHE_HOME:-$HOME/.cache}/pbs/$(printf %s "$checkout" | sha256sum | cut -c1-8)}" "$@"
+fi
 [ $# -ge 2 ] || { sed -n 2p "$0" >&2; exit 2; }
 dir=$(realpath -m "$1"); shift
 private "$dir" || { echo "sandbox.sh: $dir can't be a sandbox (one of your own places)" >&2; exit 2; }
-mkdir -p "$dir"/{storage,tmp,paperboat,home,data,state,config}
+mkdir -p "$dir"/{storage,tmp,paperboat,home,data,state,config,user/Documents}
 chmod 700 "$dir/paperboat"
 # podman's runtime files: a folder of the sandbox's own in /run/user/<uid>, the one place SELinux and AppArmor let
 # pasta open a network namespace; in <dir> where there is none
@@ -51,14 +74,21 @@ rootless_storage_path = "$dir/storage"  # shortcut: rootless only (podman 4 igno
 runroot = "$run/containers"
 CONF
 # cgroupfs and a file for events: the private XDG_RUNTIME_DIR has no session bus for systemd's
+# locks in tmp_dir, not /dev/shm/libpod_rootless_lock_<uid>: shared with your podman and every other sandbox's, two
+# starting at once fail ("failed to create 2048 locks: file exists")
 cat > "$dir/containers.conf" <<CONF
 [engine]
 tmp_dir = "$run/libpod"
 cgroup_manager = "cgroupfs"
 events_logger = "file"
+lock_type = "file"
 CONF
+# the desktop's Wayland socket, in your runtime dir, by its full path: an e2e's Electron still finds its display
+case ${WAYLAND_DISPLAY:-/} in /*) ;; *) [ -z "${XDG_RUNTIME_DIR:-}" ] || export WAYLAND_DISPLAY=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ;; esac
+for v in $(compgen -e | grep '^PAPERBOAT_'); do kept "$v" || unset "$v"; done
 export PAPERBOAT_SANDBOX=$dir CONTAINERS_STORAGE_CONF=$dir/storage.conf CONTAINERS_CONF_OVERRIDE=$dir/containers.conf
 export PAPERBOAT_RUNTIME_DIR=$dir/paperboat PAPERBOAT_HOME=$dir/home TMPDIR=$dir/tmp XDG_RUNTIME_DIR=$run
 export XDG_DATA_HOME=$dir/data XDG_STATE_HOME=$dir/state XDG_CONFIG_HOME=$dir/config
+export HOME=$dir/user XDG_DOCUMENTS_DIR=$dir/user/Documents  # a test's new hub lands in ~/Documents/paperboat
 unset CONTAINER_HOST DBUS_SESSION_BUS_ADDRESS
 exec "$@"

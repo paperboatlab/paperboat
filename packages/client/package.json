@@ -15,7 +15,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts"
+    "test": "../../scripts/sandbox.sh -- nice -n 15 node --test --test-concurrency=2 test/*.test.ts"
   },
   "peerDependencies": {
     "react": ">=19"

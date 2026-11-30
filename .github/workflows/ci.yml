@@ -28,6 +28,7 @@ jobs:
         continue-on-error: true  # if it fails, its output is empty and the container tests run: never skipped by an error
         run: scripts/changed.sh "container=:!docs,:!*.md,:!apps,:!packages,:!LICENSE"
       - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache
+      - run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ccache

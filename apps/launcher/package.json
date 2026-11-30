@@ -16,7 +16,7 @@
     "start": "electron .",
     "package": "electron-builder --config electron-builder.cjs",
     "typecheck": "tsc --noEmit",
-    "e2e": "playwright test -c e2e/playwright.config.ts"
+    "e2e": "../../scripts/sandbox.sh -- nice -n 15 playwright test -c e2e/playwright.config.ts"
   },
   "devDependencies": {
     "@paperboat/client": "*",
