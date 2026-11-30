@@ -33,11 +33,12 @@ tests/               unit tests, and container tests against real podman
 What to install first, and every repository's checks: [docs/building.md](docs/building.md).
 
 ```sh
-cmake -S . -B build -G Ninja && ninja -C build
-./build/tests/paperboat_tests              # unit
-./build/tests/paperboat_cli_tests          # the CLI against its registry
-./build/tests/paperboat_container_tests    # needs podman; skipped without it
+scripts/build.sh                           # cmake and ninja into build/, through ccache if installed
+scripts/test.sh                            # unit, and the CLI against its registry
+scripts/sandbox.sh ../pb-sandbox scripts/container-test.sh   # needs podman; a private store, never yours
 ```
+
+What CI runs, as scripts you can run the same way: [scripts/README.md](scripts/README.md).
 
 ## Run
 

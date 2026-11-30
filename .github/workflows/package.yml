@@ -11,6 +11,10 @@ on:
     tags: ["v*"]
   pull_request:
 
+concurrency:  # a newer push cancels a pull request's run; main's, a tag's and a release's never are
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read  # the release job alone writes (the upload)
 

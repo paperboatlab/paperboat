@@ -1,22 +1,56 @@
 name: ci
+# The logic is in scripts/ (scripts/README.md), runnable locally with the same flags.
 on:
   push:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      JOBS: 4  # the runner's cores; scripts default to 2 locally
+      CXX: g++-14
+      CC: gcc-14
+      CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++-14
-      - run: ninja -C build
-      - run: ./build/tests/paperboat_tests
+        with: { fetch-depth: 2 }
+      # the container tests on a pull request only when the daemon, the runtimes or the containers changed
+      - id: changes
+        run: scripts/changed.sh "container=src/daemon,src/lib,include,runtimes,images,cmake,CMakeLists.txt,tests/CMakeLists.txt,tests/container_test.cpp,tests/runtime_test.cpp,tests/daemon.hpp,scripts,.github/workflows/ci.yml"
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
+      - run: scripts/build.sh
+      - run: scripts/test.sh
+      # the runtimes' images, saved once per set of image refs: a pull, not a download from Docker Hub
+      - if: steps.changes.outputs.container == 'true'
+        id: images
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/images.tar
+          key: podman-images-${{ hashFiles('runtimes/*/runtime.toml') }}
+      - if: steps.images.outputs.cache-hit == 'true'
+        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh load "$RUNNER_TEMP/images.tar"
       - name: container tests (rootless podman)
-        run: ./build/tests/paperboat_container_tests
-      - run: ./build/tests/paperboat_cli_tests
+        if: steps.changes.outputs.container == 'true'
+        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/container-test.sh
+      - if: steps.changes.outputs.container == 'true' && steps.images.outputs.cache-hit != 'true'
+        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh save "$RUNNER_TEMP/images.tar"
+      - if: steps.changes.outputs.container == 'true' && steps.images.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/images.tar
+          key: ${{ steps.images.outputs.cache-primary-key }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22

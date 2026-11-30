@@ -74,10 +74,8 @@ simplicial/  articula/  julix/  malachite/
 **`paperboat`**
 
 ```sh
-cmake -S . -B build -G Ninja && ninja -C build
-./build/tests/paperboat_tests
-./build/tests/paperboat_cli_tests
-./build/tests/paperboat_container_tests       # needs podman
+scripts/build.sh && scripts/test.sh           # scripts/README.md: what CI runs
+scripts/sandbox.sh ../pb-sandbox scripts/container-test.sh   # needs podman; its own store, never yours
 npm ci
 npm run typecheck -w @paperboat/client && npm test -w @paperboat/client
 npm run typecheck -w @paperboat/cli && npm test -w @paperboat/cli && npm run build -w @paperboat/cli

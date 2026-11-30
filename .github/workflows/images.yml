@@ -10,6 +10,10 @@ on:
     - cron: "17 4 * * 1"
   workflow_dispatch:
 
+concurrency:  # a newer push cancels a pull request's run; main's, a tag's and a release's never are
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   list:
     runs-on: ubuntu-24.04
