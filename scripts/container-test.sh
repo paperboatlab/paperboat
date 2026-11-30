@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
 # usage: scripts/sandbox.sh <dir> scripts/container-test.sh [<catch2 args>...] : the container tests against rootless podman, in a sandbox only
+# A hang fails fast (pb#79): past CONTAINER_TEST_TIMEOUT (15m) they get SIGABRT, on which Catch2 names the test, its
+# section and the last line that passed; then the logs of the daemon and runtimes it was waiting on, and that daemon ends.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/sandbox.sh --check
 dir=${BUILD_DIR:-build}
 [ -x "$dir/tests/paperboat_container_tests" ] || { echo "container-test.sh: no $dir/tests/paperboat_container_tests: run scripts/build.sh first" >&2; exit 1; }
-nice -n 15 "$dir/tests/paperboat_container_tests" "$@"
+code=0
+timeout -s ABRT -k 30s "${CONTAINER_TEST_TIMEOUT:-15m}" nice -n 15 "$dir/tests/paperboat_container_tests" "$@" || code=$?
+if [ $code -eq 124 ]; then
+  echo "container-test.sh: still running after ${CONTAINER_TEST_TIMEOUT:-15m}: stopped. Its daemon's and runtimes' logs:" >&2
+  for f in "${TMPDIR:-/tmp}"/pb-ct-*/daemon.log "${TMPDIR:-/tmp}"/pb-ct-*/state/leases/*/log.txt; do
+    [ -f "$f" ] && { echo "== $f"; tail -n 60 "$f"; } >&2
+  done
+  pkill -f "paperboatd --socket ${TMPDIR:-/tmp}/pb-ct-" || true  # its daemon, whose cleaner ends its containers
+fi
+exit $code
