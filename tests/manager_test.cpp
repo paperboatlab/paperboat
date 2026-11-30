@@ -109,6 +109,7 @@ struct Rig {
   Fake* native = nullptr;
   std::vector<json> events;
   std::mutex events_mutex;
+  std::function<void(const json&)> on_event;  // on the emitting thread, before the event is kept
   std::unique_ptr<Manager> manager;
   fs::path state = fs::temp_directory_path() / ("pb-manager-test-" + std::to_string(std::rand()));
 
@@ -132,6 +133,7 @@ struct Rig {
     o.reinterrupt_after = std::chrono::milliseconds(50);
     o.reinterrupt_for = std::chrono::milliseconds(400);
     manager = std::make_unique<Manager>(std::move(c), std::move(b), o, [this](const json& e) {
+      if (on_event) on_event(e);
       std::lock_guard lock(events_mutex);
       events.push_back(e);
     });
@@ -700,4 +702,32 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   CHECK_FALSE(fs::exists(pa["deps"].get<std::string>()));
   CHECK_FALSE(fs::exists(ro["deps"].get<std::string>()));
   fs::remove_all(o.state);
+}
+
+// The sink can block (a client that stops reading): the manager never holds its lock while it emits (pb#174).
+// Each event asks the manager something from another thread: answered at once, or the lock was held.
+TEST_CASE("events are emitted with the manager's lock let go", "[manager]") {
+  Rig rig;
+  std::vector<std::string> held;
+  std::vector<std::future<bool>> asks;
+  rig.on_event = [&](const json& e) {
+    auto ask = std::async(std::launch::async, [&] { return rig.manager->empty(); });
+    if (ask.wait_for(std::chrono::seconds(1)) == std::future_status::timeout) held.push_back(e["event"]);
+    asks.push_back(std::move(ask));
+  };
+  auto weak = rig.req();
+  weak.policy.network = true;
+  const json a = rig.manager->acquire(weak, 1);                 // policy.weakened, runtime.started
+  CHECK(rig.manager->acquire(weak, 2)["id"] == a["id"]);        // lease.acquired
+  rig.manager->release(a["id"], 2);                             // lease.released
+  rig.podman->fail_next = true;
+  CHECK_THROWS(rig.manager->acquire(rig.req("julia", "session"), 1));  // runtime.failed
+  const json s = rig.manager->acquire(rig.req("julia", "session"), 1);
+  rig.podman->running.erase(s["instance"].get<std::string>());  // it ends on its own
+  rig.manager->tick();                                          // runtime.exited
+  for (const char* e : {"policy.weakened", "runtime.started", "lease.acquired", "lease.released", "runtime.failed", "runtime.exited"})
+    CHECK(rig.saw(e));
+  CHECK(held.empty());
+  for (auto& x : asks) x.wait();
+  rig.on_event = nullptr;
 }

@@ -132,6 +132,22 @@ class Manager {
   // b.list(), saying once when the backend stops or starts answering (backend.unlisted, backend.listed)
   std::optional<std::vector<Instance>> listing(Backend& b);
   void emit(Event e);
+  // The events of a section that holds mutex_, emitted once it is let go: the sink can block (a client that stops
+  // reading) and must never hold the lock while it does (pb#174). Emits what it has when it goes out of scope.
+  struct Later {
+    Manager& m;
+    std::vector<Event> events;
+    void operator()(Event e) { events.push_back(std::move(e)); }
+    void flush() {
+      for (auto& e : std::exchange(events, {})) m.emit(std::move(e));
+    }
+    ~Later() {
+      try {
+        flush();
+      } catch (...) {
+      }
+    }
+  };
 
   Catalog catalog_;
   std::vector<std::unique_ptr<Backend>> backends_;

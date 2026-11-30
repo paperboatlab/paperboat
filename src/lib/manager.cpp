@@ -131,6 +131,7 @@ Backend* Manager::pick_backend(const Manifest& m, const std::string& want, std::
 }
 
 json Manager::acquire(const AcquireRequest& req, int client) {
+  Later later{*this, {}};  // declared first: emits after the lock is let go
   std::unique_lock lock(mutex_);
   const Manifest* m = catalog_.resolve(req.runtime);
   if (!m) {
@@ -211,7 +212,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
         throw std::runtime_error(error);
       }
       lease->state = "running";
-      emit({{"event", "lease.acquired"}, {"lease", lease->id}, {"runtime", lease->runtime}, {"reused", true}});
+      later({{"event", "lease.acquired"}, {"lease", lease->id}, {"runtime", lease->runtime}, {"reused", true}});
       return to_json(*lease);
     }
   }
@@ -297,11 +298,12 @@ json Manager::acquire(const AcquireRequest& req, int client) {
                                                                   ReadOnlyProject::mechanism() + ")"
                                                             : "native: environment cleaned, no sandbox"}
                     : isolation_flags(spec, backend->name(), availability_[backend->name()].selinux);
-  for (const auto& w : req.policy.weakened()) emit({{"event", "policy.weakened"}, {"lease", l.id}, {"runtime", l.runtime}, {"what", w}});
+  for (const auto& w : req.policy.weakened()) later({{"event", "policy.weakened"}, {"lease", l.id}, {"runtime", l.runtime}, {"what", w}});
   leases_[l.id] = std::move(lease);
 
   // Pull and start outside the lock: a pull can take minutes, a start about a second.
   lock.unlock();
+  later.flush();
   std::string error, verified;
   Instance instance;
   try {
@@ -318,9 +320,12 @@ json Manager::acquire(const AcquireRequest& req, int client) {
       const std::string problem = known ? "" : (options_.verify ? options_.verify : verify_with_cosign)(*m);
       if (problem.empty()) {
         verified = "signature";
-        std::lock_guard vlock(mutex_);
-        if (!known) emit({{"event", "runtime.verified"}, {"runtime", m->id()}, {"digest", m->image_digest}});
-        verified_.insert(m->image_digest);
+        bool fresh;
+        {
+          std::lock_guard vlock(mutex_);
+          fresh = verified_.insert(m->image_digest).second;
+        }
+        if (fresh) emit({{"event", "runtime.verified"}, {"runtime", m->id()}, {"digest", m->image_digest}});
       } else if (req.allow_unverified) {
         verified = "skipped";
         emit({{"event", "runtime.unverified"}, {"runtime", m->id()}, {"reason", problem}});
@@ -344,7 +349,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   if (!error.empty()) {
     done.state = "failed";
     done.error = error;
-    emit({{"event", "runtime.failed"}, {"lease", done.id}, {"runtime", done.runtime}, {"error", error}});
+    later({{"event", "runtime.failed"}, {"lease", done.id}, {"runtime", done.runtime}, {"error", error}});
     std::error_code ec;
     fs::remove_all(done.dir, ec);
     fs::remove_all(done.ipc, ec);
@@ -357,8 +362,8 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   done.verified = verified;
   done.state = "running";
   started_.notify_all();
-  emit({{"event", "runtime.started"}, {"lease", done.id}, {"runtime", done.runtime}, {"backend", done.backend},
-        {"instance", done.instance.name}, {"mode", done.mode}, {"owner", done.owner}});
+  later({{"event", "runtime.started"}, {"lease", done.id}, {"runtime", done.runtime}, {"backend", done.backend},
+         {"instance", done.instance.name}, {"mode", done.mode}, {"owner", done.owner}});
   return to_json(done);
 }
 
@@ -412,13 +417,14 @@ void Manager::stop_lease(Lease& l, const std::string& why) {
 }
 
 void Manager::release(const std::string& id, int client, bool stop) {
+  Later later{*this, {}};
   std::unique_ptr<Lease> gone;
   {
     std::lock_guard lock(mutex_);
     const auto it = leases_.find(id);
     if (it == leases_.end() || !it->second->holders.erase(client)) return;
     Lease& l = *it->second;
-    emit({{"event", "lease.released"}, {"lease", l.id}, {"runtime", l.runtime}, {"holders", l.holders.size()}});
+    later({{"event", "lease.released"}, {"lease", l.id}, {"runtime", l.runtime}, {"holders", l.holders.size()}});
     if (!l.holders.empty()) return;
     if (!stop && l.mode == "station" && l.state == "running" && options_.idle_timeout.count() > 0) {
       l.state = "idle";
@@ -428,6 +434,7 @@ void Manager::release(const std::string& id, int client, bool stop) {
     gone = std::move(it->second);
     leases_.erase(it);
   }
+  later.flush();
   stop_lease(*gone, "released");
 }
 
@@ -509,6 +516,7 @@ void Manager::tick() {
   for (auto& e : ended) {
     Backend* b = backend_named(e.backend);
     const std::string log = b ? b->logs(e.instance.name, 200) : "";
+    Later later{*this, {}};
     {
       std::lock_guard lock(mutex_);
       if (const auto it = leases_.find(e.lease); it != leases_.end() && it->second->state == "running") {
@@ -518,10 +526,11 @@ void Manager::tick() {
         l->error = l->state == "exited" ? "" : l->runtime + " exited" + (e.code >= 0 ? " with code " + std::to_string(e.code) : "") +
                    (e.code == 137 ? " (killed: out of memory or SIGKILL)" : "");
         l->last_log = log;
-        emit({{"event", "runtime.exited"}, {"lease", e.lease}, {"runtime", l->runtime}, {"exit_code", e.code},
-              {"state", l->state}, {"error", l->error}});
+        later({{"event", "runtime.exited"}, {"lease", e.lease}, {"runtime", l->runtime}, {"exit_code", e.code},
+               {"state", l->state}, {"error", l->error}});
       }
     }
+    later.flush();
     if (b) {
       b->stop(e.instance.name);
       if (on_instance) on_instance(e.instance, *b, false);
@@ -704,6 +713,7 @@ void Manager::reinterrupt() {
   for (const auto& a : again) {
     std::string cell;
     signal_cell(a.ipc, a.backend, a.name, a.cell, cell);  // never to a request that ended, nor the next
+    Later later{*this, {}};
     std::lock_guard lock(mutex_);
     const auto it = interrupted_.find(a.lease);
     if (it == interrupted_.end() || it->second.cell != a.cell) continue;  // interrupted again meanwhile: that one counts
@@ -712,7 +722,7 @@ void Manager::reinterrupt() {
       continue;
     }
     it->second.next = Clock::now() + options_.reinterrupt_after;
-    emit({{"event", "runtime.reinterrupted"}, {"lease", a.lease}, {"cell", a.cell}});
+    later({{"event", "runtime.reinterrupted"}, {"lease", a.lease}, {"cell", a.cell}});
   }
 }
 

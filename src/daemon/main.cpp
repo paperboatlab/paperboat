@@ -36,6 +36,7 @@
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -112,14 +113,23 @@ bool daemon_alive(const std::string& id) {
 
 // --- clients ---
 
+// A client's writes time out (SO_SNDTIMEO, set at accept): one that stops reading is dropped then, its leases released,
+// never a thread (or the events of every other client) held up for good (pb#174).
+constexpr int kSendTimeoutS = 5;
+
 struct Client {
   int id = 0;
   int fd = -1;
   std::mutex write;
   bool subscribed = false;
+  bool gone = false;  // a write failed: nothing more is sent, and its reader ends
   bool send(const json& j) {
     std::lock_guard lock(write);
-    return write_json_line(fd, j);
+    if (gone) return false;
+    if (write_json_line(fd, j)) return true;
+    gone = true;
+    ::shutdown(fd, SHUT_RDWR);  // serve_client's read ends: the client is dropped as one that went away
+    return false;
   }
 };
 
@@ -405,6 +415,8 @@ int main(int argc, char** argv) {
       if (g_stop) break;
       continue;
     }
+    const timeval send_timeout{kSendTimeoutS, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof send_timeout);
     auto c = std::make_shared<Client>();
     c->id = ++next_client;
     c->fd = fd;

@@ -311,3 +311,34 @@ TEST_CASE("paperboat daemon stop returns once paperboatd is gone (pb#142)", "[po
   CHECK(::waitpid(d.pid, nullptr, WNOHANG) == d.pid);  // exited, not about to
   d.pid = -1;
 }
+
+// A subscriber that stops reading (a paused `runtime events | less`, a Launcher stuck in a dialog) filled its socket,
+// and paperboatd sent it events while holding its lock: every request of every client then waited for good (pb#174).
+// Each weakened device is an event, so one acquire sends it far more than its socket holds. A native runtime: no podman.
+TEST_CASE("a subscriber that stops reading holds up no one", "[podman]") {
+  Daemon d;
+  d.env = {{"PAPERBOAT_BACKENDS", "native"}};
+  std::ofstream(d.extra / "shell.runtime.toml") << "name = \"shell\"\nversion = \"1.0\"\nprotocol = \"paperboat-runtime/0\"\n"
+                                                    "modes = [\"exec\"]\n[native]\nrequires = \"sh\"\n";
+  d.start();
+  auto stalled = d.client();
+  stalled->call("subscribe");  // and never reads again
+  json devices = json::array();
+  for (int i = 0; i < 128; ++i) devices.push_back("/dev/null-" + std::to_string(i) + std::string(8000, 'x'));
+  std::atomic<bool> answered = false;
+  std::thread busy([&] {
+    auto c = d.client();
+    c->timeout(30000);  // a daemon that never answers fails the test, never hangs it
+    try {
+      const json l = c->call("acquire", {{"runtime", "shell"}, {"mode", "exec"}, {"command", {"true"}}, {"policy", {{"devices", devices}}}});
+      answered = l.contains("id");
+    } catch (const std::exception&) {
+    }
+  });
+  std::this_thread::sleep_for(1s);  // the acquire is sending its events
+  auto other = d.client();
+  other->timeout(3000);
+  CHECK_NOTHROW(other->call("ps"));  // the lock is free while events go out
+  busy.join();
+  CHECK(answered);  // and the stalled subscriber was dropped, so the acquire got its answer
+}
