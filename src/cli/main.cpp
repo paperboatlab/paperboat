@@ -1828,14 +1828,18 @@ int paperboat_daemon(Args& a) {
     }
   }
   if (sub == "stop") {
+    pid_t pid = 0;
     try {
       ControlClient c(a.socket, false);
+      pid = c.call("hello")["pid"].get<pid_t>();
       c.call("shutdown");
     } catch (const ControlError&) {
     }
-    // it answers before it stops (its runtimes first): gone once it lets go of its lock, so a daemon started next can start
-    if (const int fd = ::open((a.socket.string() + ".lock").c_str(), O_RDWR | O_CLOEXEC); fd >= 0) {
-      for (int i = 0; i < 600 && ::flock(fd, LOCK_EX | LOCK_NB) != 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // it answers before it stops (its runtimes first): wait until it is gone, or has let go of its lock (exited, not yet
+    // reaped), so a daemon started next can start; a client of the old one may already have started that next one
+    if (const int fd = pid > 0 ? ::open((a.socket.string() + ".lock").c_str(), O_RDWR | O_CLOEXEC) : -1; fd >= 0) {
+      for (int i = 0; i < 600 && ::kill(pid, 0) == 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
       ::close(fd);
     }
     return 0;
