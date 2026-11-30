@@ -13,6 +13,9 @@ What you need
   for the deb): **Fedora 40** or newer (rpm), **Ubuntu 24.04** or newer, or **Debian 13** or newer (deb).
   Ubuntu 22.04 and Debian 12 are too old: their package manager refuses the packages.
 - **macOS**: Apple silicon (arm64).
+- **Node.js 22.18** or newer: Malachite, Julix and the terminal UI run on it. Fedora 42 and newer have it;
+  for Fedora 40 and 41, Ubuntu and Debian the lines below add `NodeSource's <https://nodesource.com/>`_ (their
+  own is older). On macOS: ``brew install node`` or the installer from `nodejs.org <https://nodejs.org/>`_.
 - **Podman** (or Docker) runs the Julia, Python and OpenModelica runtimes in containers. The packages
   suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or
   OpenModelica on your ``PATH``.
@@ -25,18 +28,26 @@ Each release has three packages per system: ``paperboat-cli`` (``paperboat`` and
 package; the CLI needs it) and ``paperboat-launcher`` (the Launcher). Install all three from the same
 release.
 
+**Fedora 40 and 41**, first (their Node.js is older than 22.18):
+
+.. code-block:: sh
+
+   curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash -
+
 **Fedora** (rpm):
 
 .. code-block:: sh
 
-   sudo dnf install podman
+   sudo dnf install podman nodejs
    sudo dnf install ./paperboat-cli-*.x86_64.rpm ./paperboat-devel-*.x86_64.rpm ./paperboat-launcher-*.x86_64.rpm
 
 **Ubuntu** (deb):
 
 .. code-block:: sh
 
-   sudo apt install podman
+   sudo apt install curl podman
+   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -
+   sudo apt install nodejs
    sudo apt install ./paperboat-cli_*_amd64.deb ./paperboat-devel_*_amd64.deb ./paperboat-launcher_*_amd64.deb
 
 **macOS**: open ``paperboat-<version>-Darwin.pkg`` (the CLI, into ``/usr/local``), then

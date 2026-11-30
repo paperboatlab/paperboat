@@ -45,7 +45,7 @@ install_linux() {
   . /etc/os-release
   local block pat
   case "$ID" in
-    fedora) block=$(guide_block '**Fedora**') pat='\.x86_64\.rpm$' ;;
+    fedora) block=$( ([ "$VERSION_ID" -ge 42 ] || guide_block '**Fedora 40 and 41**'); guide_block '**Fedora**') pat='\.x86_64\.rpm$' ;;
     *) block=$(guide_block '**Ubuntu**') pat='_amd64\.deb$' ;;  # Debian: the deb, as the guide's Ubuntu lines
   esac
   download "$pat" || return 1
