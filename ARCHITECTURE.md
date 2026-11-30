@@ -139,7 +139,10 @@ flowchart LR
   asks (`--yes` is the answer; without a terminal it refuses), downloads to `<home>/cache/updates/<version>/` with its
   progress on stderr, checks each file's SHA-256 against GitHub's asset digest (else the release's `SHA256SUMS`; neither:
   refused), then runs `pkexec dnf|apt-get install -y <paths>` or `osascript … with administrator privileges` around
-  `installer -pkg <path> -target /` and, with the dmg, its app copied in place of the Launcher's (one password prompt). A dismissed or refused password prompt (pkexec 126/127, osascript -128) is `cancelled: true`,
+  `installer -pkg <path> -target /` and, with the dmg, its app copied in place of the Launcher's (one password prompt;
+  root copies each file into its own folder and checks the SHA-256 there again, and keeps the old app until the new one
+  is in; a dmg step that fails after the pkg is in says so, `installed` set, and the Launcher restarts after an update
+  that replaced its app). A dismissed or refused password prompt (pkexec 126/127, osascript -128) is `cancelled: true`,
   nothing changed. `--json` returns `installed`, `files` and `daemon` (`version`, `older`, its `instances`).
   `$PAPERBOAT_UPDATE_SYSTEM` (`rpm x86_64 cli devel`) and `$PAPERBOAT_UPDATE_RUNNER` (run in front of the install command)
   are the tests' stand-ins. The Launcher's side (`apps/launcher/src/Updates.tsx`, words in `update.ts`): Check for updates

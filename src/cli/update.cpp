@@ -192,30 +192,44 @@ std::string sha256_file(const std::filesystem::path& file) {
   return h.hex();
 }
 
-// $1 the pkg, $2 the Launcher's dmg if it updates too: its app replaces the one in /Applications (pb#116)
-const char* const kMacInstall = R"(set -e
-/usr/sbin/installer -pkg "$1" -target /
-[ $# -gt 1 ] || exit 0
-app=/Applications/paperboat-launcher.app m=$(/usr/bin/mktemp -d)
-trap '/usr/bin/hdiutil detach -quiet "$m" 2>/dev/null || :; /bin/rmdir "$m" || :; /bin/rm -rf "$app.new"' EXIT
-/usr/bin/hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$m" "$2"
-/bin/rm -rf "$app.new"
-/usr/bin/ditto "$m/paperboat-launcher.app" "$app.new"
-/bin/rm -rf "$app"
-/bin/mv "$app.new" "$app"
-)";
+// Run as root after the password prompt: $1 the pkg and $2 its SHA-256, then $3 the Launcher's dmg and $4 its SHA-256
+// if it updates too (pb#116). Each is copied into root's own folder and checked there, since the user's cache could be
+// changed while the prompt is open (neither is signed); the dmg's app replaces /Applications', the old one kept until
+// the new is in. Once the pkg is in, a failure says "the Launcher's app was not updated" (exit 10): the CLI is new.
+const char* const kMacInstall = R"sh(set -e
+d=$(/usr/bin/mktemp -d) app=/Applications/paperboat-launcher.app
+trap '/usr/bin/hdiutil detach -quiet "$d/mnt" 2>/dev/null || :; /bin/rm -rf "$d" "$app.new"' EXIT
+take() {
+  /bin/cp "$1" "$d/$3"
+  [ "$(/usr/bin/shasum -a 256 "$d/$3" | /usr/bin/cut -d' ' -f1)" = "$2" ] || { echo "$1 changed after it was checked: nothing installed" >&2; exit 3; }
+}
+take "$1" "$2" p.pkg
+[ $# -lt 3 ] || take "$3" "$4" l.dmg
+/usr/sbin/installer -pkg "$d/p.pkg" -target /
+[ $# -gt 2 ] || exit 0
+launcher() { echo "the Launcher's app was not updated: $1" >&2; exit 10; }
+/bin/mkdir "$d/mnt" && /usr/bin/hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$d/mnt" "$d/l.dmg" >/dev/null || launcher "its dmg didn't open"
+/bin/rm -rf "$app.new" "$app.old"
+/usr/bin/ditto "$d/mnt/paperboat-launcher.app" "$app.new" || launcher "it couldn't be copied"
+[ ! -e "$app" ] || /bin/mv "$app" "$app.old" || launcher "the old one couldn't be moved aside"
+/bin/mv "$app.new" "$app" || { [ ! -e "$app.old" ] || /bin/mv "$app.old" "$app"; launcher "the new one couldn't be moved in"; }
+/bin/rm -rf "$app.old"
+)sh";
 
-std::vector<std::string> install_argv(const System& sys, const std::vector<std::filesystem::path>& files) {
+std::vector<std::string> install_argv(const System& sys, const std::vector<std::filesystem::path>& files, const std::vector<std::string>& sha256) {
   std::vector<std::string> argv;
   if (sys.kind == "rpm") argv = {"pkexec", "dnf", "install", "-y"};
   else if (sys.kind == "deb") argv = {"pkexec", "apt-get", "install", "-y"};
   else if (sys.kind == "pkg") {
     if (files.empty() || files.size() > 2) throw std::runtime_error("macOS installs one .pkg, and the Launcher's .dmg");
+    if (sha256.size() != files.size()) throw std::runtime_error("macOS checks each file's SHA-256 again as root");
     // The pkg, then the dmg's app in place of the Launcher's, behind one password prompt. The script and the paths
     // are arguments of the AppleScript, each `quoted form of`: nothing of them reaches the shell unquoted.
     argv = {"osascript", "-e", "on run argv", "-e", "set c to \"/bin/sh -c \" & quoted form of (item 1 of argv) & \" sh\"", "-e",
             "repeat with a in rest of argv", "-e", "set c to c & \" \" & quoted form of (a as text)", "-e", "end repeat", "-e",
             "do shell script c with administrator privileges", "-e", "end run", kMacInstall};
+    for (std::size_t i = 0; i < files.size(); ++i) argv.push_back(std::filesystem::absolute(files[i]).string()), argv.push_back(sha256[i]);
+    return argv;
   } else throw std::runtime_error("no installer for packages of kind " + sys.kind);
   for (const auto& f : files) argv.push_back(std::filesystem::absolute(f).string());  // dnf and apt take a path, not a name
   return argv;
@@ -223,7 +237,10 @@ std::vector<std::string> install_argv(const System& sys, const std::vector<std::
 
 Outcome outcome(const System& sys, int exit_code, std::string_view err) {
   if (exit_code == 0) return Outcome::installed;
-  if (sys.kind == "pkg") return err.find("-128") != std::string_view::npos ? Outcome::cancelled : Outcome::failed;
+  if (sys.kind == "pkg")
+    return err.find("-128") != std::string_view::npos ? Outcome::cancelled
+           : err.find("the Launcher's app was not updated") != std::string_view::npos ? Outcome::launcher_failed
+                                                                                        : Outcome::failed;
   return exit_code == 126 || exit_code == 127 ? Outcome::cancelled : Outcome::failed;
 }
 

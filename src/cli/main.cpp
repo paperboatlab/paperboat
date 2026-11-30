@@ -1618,6 +1618,14 @@ std::string megabytes(std::int64_t n) {
   return o.str();
 }
 
+// curl for a release's file: https only, redirects too, unless $PAPERBOAT_GITHUB_API stands in for GitHub (the tests' file://)
+std::vector<std::string> release_curl(std::initializer_list<std::string> args) {
+  std::vector<std::string> c{"curl", "-fsSL"};
+  if (const char* api = std::getenv("PAPERBOAT_GITHUB_API"); !api || !*api) c.insert(c.end(), {"--proto", "=https", "--proto-redir", "=https"});
+  c.insert(c.end(), args);
+  return c;
+}
+
 // curl `f` to `to` (`to`.part until it is whole), saying how far on stderr: a line at each tenth.
 void download(const update::Asset& f, const fs::path& to) {
   fs::path part = to;
@@ -1627,7 +1635,7 @@ void download(const update::Asset& f, const fs::path& to) {
   ProcessResult r;
   std::atomic<bool> done{false};
   std::jthread t([&] {
-    r = ProcessRunner::run_sync({"curl", "-fsSL", "--retry", "2", "--max-time", "1800", "-o", part.string(), f.url}, {}, {}, std::chrono::seconds(1900));
+    r = ProcessRunner::run_sync(release_curl({"--retry", "2", "--max-time", "1800", "-o", part.string(), f.url}), {}, {}, std::chrono::seconds(1900));
     done = true;
   });
   std::cerr << "downloading " << f.name << (f.size ? ": 0.0 of " + megabytes(f.size) + " MB" : "") << "\n";
@@ -1682,7 +1690,7 @@ std::map<std::string, std::string> release_sums(const std::vector<update::Asset>
   if (std::ranges::all_of(want, [](const update::Asset& f) { return !update::expected_sha256(f, {}).empty(); })) return {};
   const auto it = std::ranges::find(files, std::string("SHA256SUMS"), &update::Asset::name);
   if (it == files.end()) return {};
-  const auto r = ProcessRunner::run_sync({"curl", "-fsSL", "--max-time", "60", it->url}, {}, {}, std::chrono::seconds(70));
+  const auto r = ProcessRunner::run_sync(release_curl({"--max-time", "60", it->url}), {}, {}, std::chrono::seconds(70));
   if (!r.ok()) throw Failure("could not download the release's SHA256SUMS");
   return update::parse_sums(r.stdout_text);
 }
@@ -1733,15 +1741,20 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
     got.push_back(to);
   }
 
-  const auto argv = update::install_argv(sys, got);
+  std::vector<std::string> sha256;
+  for (const auto& f : want) sha256.push_back(update::expected_sha256(f, sums));
+  const auto argv = update::install_argv(sys, got, sha256);
   std::cerr << "installing: " << argv[0] << " asks for your password\n";
-  const auto [code, said] = run_installer(argv, terminal);
+  const auto [code, said] = run_installer(argv, terminal && sys.kind != "pkg");  // osascript asks in a dialog: its words are read
   switch (update::outcome(sys, code, said)) {
     case update::Outcome::cancelled:
       throw Failure("cancelled: nothing was installed, Paperboat " PAPERBOAT_VERSION " is as it was", 1, {{"cancelled", true}});
     case update::Outcome::failed:
       throw Failure("the install failed (" + argv[0] + " " + argv[1] + " exited " + std::to_string(code) + "), Paperboat " PAPERBOAT_VERSION " is as it was" +
                     (said.empty() ? "" : ":\n" + said));
+    case update::Outcome::launcher_failed:
+      throw Failure("Paperboat " + version + " is installed, but the Launcher's app was not updated (the old one is kept); try the update again:\n" + said,
+                    1, {{"installed", version}});
     case update::Outcome::installed:
       break;
   }

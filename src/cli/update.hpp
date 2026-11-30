@@ -51,9 +51,11 @@ std::string sha256_file(const std::filesystem::path& file);
 // The command that installs `files` as root, asking for the password the system's way: pkexec (polkit's
 // dialog) for dnf and apt-get, the administrator authorization (osascript … with administrator privileges)
 // for macOS's installer and the Launcher's app from its dmg. Paths go as arguments, never through a shell.
-std::vector<std::string> install_argv(const System& sys, const std::vector<std::filesystem::path>& files);
+// macOS checks each file against `sha256` (hex, one per file) again as root, on its own copy, before installing it.
+std::vector<std::string> install_argv(const System& sys, const std::vector<std::filesystem::path>& files, const std::vector<std::string>& sha256 = {});
 
-enum class Outcome { installed, cancelled, failed };
+// launcher_failed: macOS installed the pkg, but the Launcher's app from the dmg didn't replace the old one (kept)
+enum class Outcome { installed, cancelled, failed, launcher_failed };
 // pkexec exits 126 when the dialog is dismissed and 127 when the password is refused: nothing ran. osascript
 // says "User canceled. (-128)".
 Outcome outcome(const System& sys, int exit_code, std::string_view err);

@@ -80,8 +80,12 @@ export function useUpdates({client, show, launcher, auto, onAbout}: {client: Cli
     const r = job.result as Installed;
     if (!r.installed) return void show({id, ...checkWords(r), state: 'done'});
     onAbout();
-    offerRestart({version: r.installed, needs: restartNeeds(r.installed, launcher, r.daemon?.version)});
-  }, [client, show, launcher, onAbout, offerRestart]);
+    // macOS replaced this app's own bundle (pb#116): restart now, asking first only when that ends running work
+    const replaced = !!r.files?.some(f => f.endsWith('.dmg')), needs = restartNeeds(r.installed, launcher, r.daemon?.version);
+    const a = {version: r.installed, needs: {...needs, launcher: needs.launcher || replaced}};
+    offerRestart(a);
+    if (replaced) restart(a);
+  }, [client, show, launcher, onAbout, offerRestart, restart]);
 
   /** `manual`: Check for updates (always says); else "Check and ask" (says only of a version not put off). */
   const check = useCallback(async (manual: boolean) => {
