@@ -40,4 +40,5 @@ list           = '''[ -d "$L" ] && for d in "$L"/*/; do d=${d%/}; d=${d##*/}; ec
 
 [native]
 requires = "omc"
-entry.session = ["perl", "{lib}/serve.pl", "{ipc}/runtime.sock"]
+# --native: refused where other users could reach omc's TCP port (serve.pl)
+entry.session = ["perl", "{lib}/serve.pl", "{ipc}/runtime.sock", "--native"]

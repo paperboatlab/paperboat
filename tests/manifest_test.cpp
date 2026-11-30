@@ -1,11 +1,13 @@
 #include "paperboat/backend.hpp"
 #include "paperboat/catalog.hpp"
 #include "paperboat/manifest.hpp"
+#include "paperboat/process.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <tuple>
 
@@ -269,6 +271,28 @@ entry.session = ["sh", "{lib}/x"]
   CHECK(cmd.back() == "/state/lib/n/x");
   spec.shared_deps = "/state/deps/shared";  // a read-only lease of a shared runtime
   CHECK(has(b->command(spec), "DEPOT=/state/deps/n:/state/deps/shared:"));
+}
+
+// omc's server is unauthenticated TCP on the loopback: natively, only where no one else uses the computer (pb#184)
+TEST_CASE("native omc is refused where other users could reach its port", "[catalog]") {
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest* m = c.resolve("omc");
+  REQUIRE(m);
+  REQUIRE(m->native_entry.at("session").back() == "--native");  // the container's entry has no --native
+  CHECK(std::ranges::find(m->entry.at("session"), "--native") == m->entry.at("session").end());
+  if (!ProcessRunner::run_sync({"perl", "-MJSON::PP", "-e", "1"}).ok()) SKIP("no perl with its core modules (omc's image has one)");
+  const std::string serve = std::string(PAPERBOAT_SOURCE_RUNTIMES) + "/omc/lib/serve.pl", sock = (std::filesystem::temp_directory_path() / "pb-omc-test.sock").string();
+  const auto run = [&](std::vector<std::string> args, const std::string& others) {
+    args.insert(args.begin(), {"perl", serve, sock});
+    return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_OTHER_USERS", others}, {"PAPERBOAT_OMC", "/bin/false"}}, std::chrono::seconds(30));
+  };
+  const auto shared = run({"--native"}, "alice bob");
+  CHECK(shared.exit_code != 0);
+  CHECK_THAT(shared.stderr_text, ContainsSubstring("other users of this computer (alice, bob)"));
+  // alone, or in a container: on to omc (here one that exits at once)
+  CHECK_THAT(run({"--native"}, "").stderr_text, ContainsSubstring("omc exited at start"));
+  CHECK_THAT(run({}, "alice").stderr_text, ContainsSubstring("omc exited at start"));
 }
 
 TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte for byte", "[catalog]") {

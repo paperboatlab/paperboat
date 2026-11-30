@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # The OpenModelica runtime: paperboat-runtime/0 session mode in front of omc's own interactive server.
 #
-#   perl serve.pl <socket>        (the mode is always session; exec runs omc directly)
+#   perl serve.pl <socket> [--native]   (the mode is always session; exec runs omc directly)
 #
 # omc listens on ZeroMQ over TCP only, which a --network=none container cannot offer the host. So this
 # starts `omc --interactive=zmq` on the container's loopback and speaks to it as a ZeroMQ REQ peer (ZMTP 3,
@@ -21,9 +21,31 @@ use JSON::PP;
 use Encode ();
 use POSIX ();
 
-my $path = shift @ARGV or die "usage: serve.pl <socket>\n";
+my $path = shift @ARGV or die "usage: serve.pl <socket> [--native]\n";
+my $native = grep { $_ eq '--native' } @ARGV;
 my $json = JSON::PP->new->utf8->canonical;
 $| = 1;
+
+# Natively, omc's ZeroMQ server is on the host's loopback with no authentication: any user of this computer could
+# connect and run system(...) as you (pb#184). In a container it is the container's own (--network=none). So natively
+# it runs only where no one else uses the computer: an account of a person's (/etc/passwd or a directory, with a login
+# shell) or another user's processes running.
+sub other_users {
+  return grep { length } split /[\s,]+/, $ENV{PAPERBOAT_OTHER_USERS} if defined $ENV{PAPERBOAT_OTHER_USERS};   # the tests' stand-in
+  my $first = $^O eq 'darwin' ? 501 : 1000;   # a person's first uid; up to 60000 (nobody, subordinate and dynamic uids above)
+  my $person = sub { my $u = shift; $u >= $first && $u < 60000 && $u != $< };
+  my %who;
+  while (my @pw = getpwent()) { $who{$pw[0]} = 1 if $person->($pw[2]) && ($pw[8] // '') !~ m{/(nologin|false)\z} }
+  endpwent();
+  if (opendir my $d, '/proc') {
+    for (grep /^\d+\z/, readdir $d) { my $uid = (stat "/proc/$_")[4]; $who{scalar(getpwuid $uid) // $uid} = 1 if defined $uid && $person->($uid) }
+  }
+  return sort keys %who;
+}
+if ($native and my @others = other_users()) {
+  die "omc can't run natively here: its server listens on 127.0.0.1 with no password, and other users of this computer ("
+    . join(', ', @others) . ") could run commands as you through it. Run it in a container: with podman installed, that is the default backend\n";
+}
 
 # ── omc ──
 my $port = do { my $s = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1) or die "no free port: $!\n"; my $p = $s->sockport; close $s; $p };
