@@ -38,7 +38,8 @@ SH
 chmod +x "$dir/prompt"
 update() { PAPERBOAT_HOME="$dir/home" PAPERBOAT_RUNTIME_DIR="$dir/run" PAPERBOAT_GITHUB_API="file://$dir/gh" PAPERBOAT_UPDATE_RUNNER="$dir/prompt" \
   /usr/local/bin/paperboat update --install --yes --json | tee "$dir/out.json"; }
-old() { [ -e "$app/Contents/old-launcher" ] || { echo "$1: $app isn't the old one any more" >&2; exit 1; }; codesign --verify --deep "$app"; }
+# the marker breaks the old app's seal, so no codesign here: its executable is all there
+old() { [ -e "$app/Contents/old-launcher" ] && [ -x "$app/Contents/MacOS/paperboat-launcher" ] || { echo "$1: $app isn't the old one, whole" >&2; exit 1; }; }
 when() { pkgutil --pkg-info org.paperboatlab.paperboat.cli | sed -n 's/^install-time: //p'; }
 
 # a file changed after the CLI checked it is never installed: root checks its own copy
