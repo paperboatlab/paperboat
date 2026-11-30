@@ -758,11 +758,13 @@ function shm!(st::Station, path::String, capacity::Int)
     slot = (64 + 8capacity + 63) ÷ 64 * 64
     mem = open(io -> Mmap.mmap(io, Vector{UInt8}, 2slot), full, "r+")
     st.channel = mem
-    Threads.@spawn :default fast_loop(st, mem, slot, capacity)
+    # the seq as `shm` finds it, not as the loop does once it runs: the client's first call may come before (pb#79)
+    seen = GC.@preserve mem load_acq(Ptr{UInt32}(pointer(mem)))
+    Threads.@spawn :default fast_loop(st, mem, slot, capacity, seen)
     Dict{String,Any}()
 end
 
-function fast_loop(st::Station, mem::Vector{UInt8}, slot::Int, capacity::Int)
+function fast_loop(st::Station, mem::Vector{UInt8}, slot::Int, capacity::Int, seen::UInt32)
     GC.@preserve mem begin
         base = pointer(mem)
         req_seq, rep_seq = Ptr{UInt32}(base), Ptr{UInt32}(base + slot)
@@ -770,7 +772,6 @@ function fast_loop(st::Station, mem::Vector{UInt8}, slot::Int, capacity::Int)
         rep_status, rep_n = Ptr{UInt32}(base + slot + 4), Ptr{UInt32}(base + slot + 8)
         req_vals = unsafe_wrap(Array, Ptr{Float64}(base + 64), capacity)
         rep_vals = unsafe_wrap(Array, Ptr{Float64}(base + slot + 64), capacity)
-        seen = load_acq(req_seq)
         while true
             spins = 0
             while (now = load_acq(req_seq)) == seen

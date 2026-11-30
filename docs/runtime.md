@@ -160,7 +160,8 @@ request slot (offset 0)        reply slot (offset slot)
                                 64  f64[n] outputs
 ```
 
-The client writes the inputs, then `seq` (release); the runtime waits for `seq` to change (a short
+The client writes the inputs, then `seq` (release); the runtime waits for `seq` to change from what
+it was when `shm` came (0 in a new file; a call may follow `shm`'s reply at once) (a short
 spin, then `FUTEX_WAIT` on the shared word), calls the method with a `Vector{Float64}` / `list[float]`
 and answers in the reply slot the same way. `seq = 0xFFFFFFFF` closes the channel. Little-endian,
 x86-64 and arm64. Measured: ~7 µs a call across a container with futex wake, ~1 µs spinning (RFC §3).

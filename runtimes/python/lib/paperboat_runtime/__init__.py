@@ -330,9 +330,11 @@ class FastChannel(threading.Thread):
         self.rep_n = ctypes.c_uint32.from_address(base + self.slot + 8)
         self.rep_vals = (ctypes.c_double * capacity).from_address(base + self.slot + 64)
         self.station, self.conn = station, conn
+        # the seq as `shm` finds it, not as run() does once the thread runs: the client's first call may come before (pb#79)
+        self.seen = self.req_seq.value
 
     def run(self):
-        seen = self.req_seq.value
+        seen = self.seen
         while True:
             spins = 0
             while self.req_seq.value == seen:

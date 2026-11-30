@@ -432,10 +432,15 @@ TEST_CASE("station mode", "[runtime]") {
   CHECK(logs[0]["level"] == "warn");
 
   SECTION("the shared-memory fast path") {
-    rt.open_fast(64);
     const int h = rt.bind(g, "step");
     const std::vector<double> in = {1, 2, 3, 4};
-    CHECK(rt.call_fast(h, in) == std::vector<double>{2, 4, 6, 8});
+    rt.open_fast(64);  // and the first call at once: not taken for one already answered, before its loop ran (pb#79)
+    auto first = std::async(std::launch::async, [&] { return rt.call_fast(h, in); });
+    if (first.wait_for(60s) != std::future_status::ready) {
+      rig.control->call("release", {{"lease", rig.lease["id"]}});  // ends the runtime, so the call returns
+      FAIL("the first fast call was never answered");
+    }
+    CHECK(first.get() == std::vector<double>{2, 4, 6, 8});
     std::vector<double> out, us;
     for (int i = 0; i < 2000; ++i) {
       const auto t0 = std::chrono::steady_clock::now();
