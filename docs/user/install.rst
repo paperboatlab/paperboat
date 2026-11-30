@@ -1,34 +1,93 @@
 Install, channels and known limitations
 =======================================
 
-How to install Paperboat on each system, the update channels (Release, Beta, Dev) and what each
-gets, and what does not work yet. This page is written under
-`paperboat#84 <https://github.com/paperboatlab/paperboat/issues/84>`_; until then the
-`download page <https://paperboatlab.org/download/>`_ has the packages.
+How to install Paperboat on Fedora, Ubuntu and macOS, the update channels and how updating works, and
+what does not work yet. The packages are on the
+`releases page <https://github.com/paperboatlab/paperboat/releases>`_ (and the
+`download page <https://paperboatlab.org/download/>`_).
 
-.. note:: Not written yet: paperboat#84.
+What you need
+-------------
+
+- **Linux** (x86_64): Fedora (rpm) or Ubuntu and Debian (deb). **macOS**: Apple silicon (arm64).
+- **Podman** (or Docker) runs the Julia, Python and OpenModelica runtimes in containers. The packages
+  suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or
+  OpenModelica on your ``PATH``.
+- **Simplicial's Linux release** needs a glibc and a libstdc++ as new as **Ubuntu 24.04**'s or
+  **Fedora 40**'s. On an older system, Simplicial does not start; the platform itself still does.
 
 Install
 -------
 
-.. note:: TODO (paperboat#84): the Launcher and the ``paperboat`` CLI per target (Linux packages,
-   macOS, Windows), what the first start pulls (runtimes, on first use), and Podman or Docker.
+Each release has three packages per system: ``paperboat-cli`` (``paperboat`` and the daemon
+``paperboatd``, with the runtimes and the registries), ``paperboat-devel`` (headers and the CMake
+package; the CLI needs it) and ``paperboat-launcher`` (the Launcher). Install all three from the same
+release.
 
-.. note:: Screenshot needed: ``paperboat-download-light.webp`` (and ``-dark``): the download page.
+**Fedora** (rpm):
+
+.. code-block:: sh
+
+   sudo dnf install podman
+   sudo dnf install ./paperboat-cli-*.x86_64.rpm ./paperboat-devel-*.x86_64.rpm ./paperboat-launcher-*.x86_64.rpm
+
+**Ubuntu** (deb):
+
+.. code-block:: sh
+
+   sudo apt install podman
+   sudo apt install ./paperboat-cli_*_amd64.deb ./paperboat-devel_*_amd64.deb ./paperboat-launcher_*_amd64.deb
+
+**macOS**: open ``paperboat-<version>-Darwin.pkg`` (the CLI, into ``/usr/local``), then
+``paperboat-launcher-<version>-arm64.dmg`` and drag **paperboat-launcher** to Applications. Containers on macOS
+can't run sessions yet (see `Known limitations`_), so install the runtimes you use natively.
+
+First start
+~~~~~~~~~~~
+
+Open **Paperboat** from the applications menu (or run ``paperboat launcher``). The daemon starts on
+first use; a runtime's container image is pulled the first time an app asks for that runtime, so the
+first run of each takes longer.
+
+Install the apps from the Launcher's **Apps** page (**Install**), or from a terminal:
+
+.. code-block:: sh
+
+   paperboat app install simplicial
+
+An app installs the newest release on your channel, with the runtimes it uses.
 
 Update channels
 ---------------
 
-Facts from the code (``paperboat channel``, the Launcher's Settings › Launcher):
+- **release** (the default): tested versions only.
+- **beta**: pre-releases too, the next version early.
+- **dev**: every change on main; there is no package, you build it from a checkout
+  (:doc:`../technical/building`).
 
-- **Release**: tested versions (the default). **Beta**: the next version early. **Dev**: every
-  change on main.
-- ``paperboat channel [release|beta|dev]`` shows or sets it; it is kept in
-  ``<PAPERBOAT_HOME>/config.toml`` as ``channel``.
+``paperboat channel`` shows the channel and ``paperboat channel beta`` sets it (kept in
+``<PAPERBOAT_HOME>/config.toml`` as ``channel``); the Launcher has it in **Settings › Launcher**. The
+channel decides both which Paperboat release an update offers and which release ``app install`` picks.
 
-.. note:: TODO (paperboat#84): what moving between channels does to installed apps.
+Updating
+~~~~~~~~
+
+``paperboat update`` says whether a newer release is on your channel. ``paperboat update --install``
+downloads its packages, checks each against the release's SHA-256, and installs them with your system's
+installer, which asks for your password. In the Launcher, **Check for updates** (in About, and in
+**Settings › Launcher**) does the same, and **Automatic updates** there checks at start and every six
+hours, and asks before it installs. Once the packages are installed, the Launcher asks for a restart: the open Launcher and the
+running ``paperboatd`` are still the old version until then, and restarting the daemon ends the
+runtimes it runs.
 
 Known limitations
 -----------------
 
-.. note:: TODO (paperboat#84): the list, per system and per app.
+- **No Windows build** yet (`paperboat#3 <https://github.com/paperboatlab/paperboat/issues/3>`_).
+- **macOS: runtimes in containers**. Podman and Docker run in a Linux VM there, and a runtime's socket
+  does not cross it, so sessions and stations run natively (``PAPERBOAT_BACKENDS=native``)
+  (`paperboat#1 <https://github.com/paperboatlab/paperboat/issues/1>`_).
+- **macOS: no Simplicial release yet**; Simplicial runs on Linux.
+- **Linux: x86_64 only**, and Simplicial needs Ubuntu 24.04 or Fedora 40 or newer (`What you need`_).
+- **Hubs** are Malachite's own folder format for now; other apps can't connect to one
+  (`paperboat#16 <https://github.com/paperboatlab/paperboat/issues/16>`_).

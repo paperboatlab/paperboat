@@ -32,6 +32,7 @@ const bridge: Bridge = {
   pickFolder: title => ipcRenderer.invoke('pb:folder', title),
   reveal: path => ipcRenderer.send('app:reveal', path),
   relaunch: () => ipcRenderer.send('launcher:relaunch'),
+  openDocs: version => ipcRenderer.send('launcher:docs', version),
   onGoto(fn) {
     const on = (_e: unknown, to: Goto) => fn(to);
     ipcRenderer.on('launcher:goto', on);

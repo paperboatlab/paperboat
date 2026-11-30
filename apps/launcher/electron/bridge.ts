@@ -23,6 +23,8 @@ export interface Bridge {
   reveal(path: string): void;
   /** Quit and start again (Paperboat was updated: pb#61); every window closes the way it does on quit. */
   relaunch(): void;
+  /** The site's manual for Paperboat `version` (pb#62), in the browser. */
+  openDocs(version: string): void;
   /** `fn` on every `--page <page> [--runtime <name>]` a second start hands the running Launcher; returns stop. */
   onGoto(fn: (to: Goto) => void): () => void;
 }

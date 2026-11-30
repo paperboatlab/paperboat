@@ -30,6 +30,7 @@ const OWN: Credit[] = [
 const KEYS = (pages: {label: string; keys?: string}[]): Command[] => [
   {id: 'search', label: 'Commands', menu: 'launcher', group: 'k', shortcut: 'Ctrl K', run: () => {}},
   {id: 'settings', label: 'Settings', menu: 'launcher', group: 'k', shortcut: 'Ctrl ,', run: () => {}},
+  {id: 'help', label: 'Documentation', menu: 'launcher', group: 'k', shortcut: 'F1', run: () => {}},
   ...pages.map(p => ({id: `go:${p.label}`, label: p.label, menu: 'pages', group: 'p', shortcut: p.keys?.replace('+', ' '), run: () => {}})),
 ];
 
@@ -99,6 +100,7 @@ export function App({client}: {client: Client}) {
   const pages = base.map((p, i) => ({...p, keys: `Alt+${i + 1}`}));
   const checkUpdates = () => void updates.check(true);
   const openAbout = () => (loadAbout(), setAboutOpen(true));
+  const openDocs = () => bridge().openDocs(about?.paperboat ?? pkg.version);
 
   // Ctrl+K: every command of the registry. One with nothing to fill in runs; else the Console gets it.
   const items: SearchItem[] = useMemo(
@@ -120,9 +122,10 @@ export function App({client}: {client: Client}) {
             },
           }),
         ),
+      {id: 'docs', label: 'Documentation', detail: 'The manual on the site, for this version', group: 'Paperboat', shortcut: 'F1', icon: 'question', run: openDocs},
       {id: 'about', label: 'About Paperboat', group: 'Paperboat', icon: 'info', run: openAbout},
     ],
-    [state.commands, pages.length, act],
+    [state.commands, pages.length, act, about],
   );
 
   useEffect(() => {
@@ -133,6 +136,9 @@ export function App({client}: {client: Client}) {
       } else if (chordMatches({key: ',', ctrl: true}, e)) {
         e.preventDefault();
         setSettings('general');
+      } else if (e.key === 'F1') {
+        e.preventDefault();
+        openDocs();
       } else if (e.altKey && /^[1-6]$/.test(e.key) && pages[+e.key - 1]) {
         e.preventDefault();
         setPage(pages[+e.key - 1].id as Page);
@@ -140,7 +146,7 @@ export function App({client}: {client: Client}) {
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [pages]);
+  }, [pages, about]);
 
   const running = state.instances.filter(l => l.state === 'running' || l.state === 'starting').length;
   return (
@@ -162,8 +168,8 @@ export function App({client}: {client: Client}) {
       </header>
 
       <Rail label="Launcher pages" pages={pages} page={page} onPage={p => setPage(p as Page)} wide={wide} onWide={setWide}
-        foot={[{id: 'search', label: 'Commands', icon: 'search', keys: 'Ctrl+K'}, {id: 'settings', label: 'Settings', icon: 'a-settings', keys: 'Ctrl+,'}, {id: 'about', label: 'About', icon: 'info'}]}
-        onFoot={id => (id === 'about' ? openAbout() : id === 'settings' ? setSettings('general') : setSearch(true))} />
+        foot={[{id: 'search', label: 'Commands', icon: 'search', keys: 'Ctrl+K'}, {id: 'settings', label: 'Settings', icon: 'a-settings', keys: 'Ctrl+,'}, {id: 'help', label: 'Help', icon: 'question', keys: 'F1'}, {id: 'about', label: 'About', icon: 'info'}]}
+        onFoot={id => (id === 'about' ? openAbout() : id === 'help' ? openDocs() : id === 'settings' ? setSettings('general') : setSearch(true))} />
 
       <main className="pages">
         {page === 'apps' && <Apps client={client} act={act} show={show} />}
