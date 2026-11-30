@@ -79,7 +79,7 @@ example_open() {  # an example opened without a window: its app's server answers
 
 launcher_starts() {  # macOS: opened as from the Finder (launchd's PATH), it reaches the CLI
   local app=/Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher r=1
-  "$app" --version || return 1
+  "$app" --version | grep -Fx "$version" || { "$app" --version; return 1; }  # About's version: the CLI's
   env -i HOME="$HOME" PAPERBOAT_HOME="$PAPERBOAT_HOME" PAPERBOAT_RUNTIME_DIR="$PAPERBOAT_RUNTIME_DIR" "$app" >"$work/launcher.log" 2>&1 &
   local pid=$!
   for _ in $(seq 60); do pgrep -f '^/usr/local/bin/paperboat' >/dev/null && { r=0; break; }; sleep 1; done
@@ -96,5 +96,5 @@ for app in simplicial malachite articula julix; do
 done
 step 'example open' example_open
 if [ "$(uname)" = Darwin ]; then step 'launcher starts' launcher_starts
-else step 'launcher --version' paperboat-launcher --no-sandbox --version; fi  # --no-sandbox: root, no user namespaces
+else step 'launcher --version' sh -c "paperboat-launcher --no-sandbox --version | tee /dev/stderr | grep -Fx '$version'"; fi  # --no-sandbox: root
 step 'app uninstall --all' $pb app uninstall --all
