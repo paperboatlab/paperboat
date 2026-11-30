@@ -50,7 +50,7 @@ TEST_CASE("Landlock: the project can be read, not written; the rest stays writab
       "echo ok > " + (root / "examples" / "beside-file").string() + " ; true";
   int pid = -1;
   {
-    ReadOnlyProject sandbox(project, {work});
+    ReadOnlyProject sandbox({project}, {work});
     pid = ProcessRunner::run_detached({"sh", "-c", script}, project, {}, log, sandbox.in_child());
   }
   REQUIRE(pid > 0);
@@ -74,14 +74,46 @@ TEST_CASE("Landlock: the project can be read, not written; the rest stays writab
   CHECK_FALSE(fs::exists(root / "examples" / "beside-file"));
   fs::remove_all(root);
 }
+
+TEST_CASE("Landlock: a shared package volume is read-only too; the lease's own beside it is not", "[sandbox]") {
+  std::string why;
+  if (ReadOnlyProject::mechanism(&why).empty()) SKIP(why);
+  const fs::path root = fs::temp_directory_path() / ("pb-sandbox-" + std::to_string(std::random_device{}()));
+  const fs::path project = root / "example", shared = root / "deps" / "shared", own = root / "deps" / "abc-ro", log = root / "log.txt";
+  for (const auto& d : {project, shared / "packages", own}) fs::create_directories(d);
+  std::ofstream(shared / "packages" / "P.jl") << "p\n";
+  const std::string script = "cat " + (shared / "packages" / "P.jl").string() + "; "
+                             "echo x > " + (shared / "from-readonly").string() + " && echo wrote-shared; "
+                             "rm -f " + (shared / "packages" / "P.jl").string() + " && echo removed-shared; "
+                             "echo x > " + (own / "f").string() + " && echo wrote-own; true";
+  int pid = -1;
+  {
+    ReadOnlyProject sandbox({project, shared}, {own});
+    pid = ProcessRunner::run_detached({"sh", "-c", script}, project, {}, log, sandbox.in_child());
+  }
+  REQUIRE(pid > 0);
+  int status = 0;
+  ::waitpid(pid, &status, 0);
+  const std::string out = slurp(log);
+  INFO(out);
+  CHECK_THAT(out, ContainsSubstring("p"));  // read
+  CHECK_THAT(out, !ContainsSubstring("wrote-shared"));
+  CHECK_THAT(out, !ContainsSubstring("removed-shared"));
+  CHECK_FALSE(fs::exists(shared / "from-readonly"));
+  CHECK(slurp(shared / "packages" / "P.jl") == "p\n");
+  CHECK_THAT(out, ContainsSubstring("wrote-own"));
+  fs::remove_all(root);
+}
 #endif
 
 TEST_CASE("sandbox-exec's profile denies writes under the project, then allows the lease's folders", "[sandbox]") {
-  const auto p = sandbox_exec_prefix("/Users/u/ex \"q\"", {"/Users/u/state/work", "", "/Users"});
+  const auto p = sandbox_exec_prefix({"/Users/u/ex \"q\"", "/Users/u/state/deps/shared"}, {"/Users/u/state/work", "", "/Users", "/Users/u/state"});
   REQUIRE(p.size() == 3);
   CHECK(p[0] == "/usr/bin/sandbox-exec");
   CHECK(p[1] == "-p");
   CHECK_THAT(p[2], ContainsSubstring("(allow default)(deny file-write* (subpath \"/Users/u/ex \\\"q\\\"\"))"));
   CHECK_THAT(p[2], ContainsSubstring("(allow file-write* (subpath \"/Users/u/state/work\"))"));
+  CHECK_THAT(p[2], ContainsSubstring("(deny file-write* (subpath \"/Users/u/state/deps/shared\"))"));  // a shared package volume
   CHECK_THAT(p[2], !ContainsSubstring("(subpath \"/Users\")"));  // one that holds the project is never allowed
+  CHECK_THAT(p[2], !ContainsSubstring("(subpath \"/Users/u/state\")"));  // nor one that holds the shared volume
 }

@@ -288,6 +288,8 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   // The deps volume is the project's, shared by every instance of the runtime for it: ":z" too. ":Z" relabels
   // it for the newest instance alone, and the one already running loses its packages (pb#168).
   if (!spec.deps.empty()) a.insert(a.end(), {"-v", spec.deps.string() + ":" + m.mounts.at("deps") + ":rw" + (own.empty() ? "" : ",z")});
+  // every project's packages: a read-only lease (always with a project, so never relabelled) reads them only
+  if (!spec.shared_deps.empty()) a.insert(a.end(), {"-v", spec.shared_deps.string() + ":" + m.mounts.at("shared_deps") + ":ro"});
   if (!spec.work.empty()) a.insert(a.end(), {"-v", spec.work.string() + ":" + m.mounts.at("work") + ":rw" + own});
   if (!spec.ipc.empty()) a.insert(a.end(), {"-v", spec.ipc.string() + ":" + m.mounts.at("ipc") + ":rw" + own});
   // The library is the daemon's copy, shared by every instance of the runtime: ":z", not ":Z".

@@ -9,6 +9,8 @@
 
 #include "paperboat/sandbox.hpp"
 
+#include <algorithm>
+
 #include <cerrno>
 #include <cstring>
 #include <stdexcept>
@@ -86,7 +88,7 @@ std::string ReadOnlyProject::mechanism(std::string* why) {
   return no.empty() ? "Landlock" : "";
 }
 
-ReadOnlyProject::ReadOnlyProject(const fs::path& project_in, const std::vector<fs::path>& writable) {
+ReadOnlyProject::ReadOnlyProject(const std::vector<fs::path>& readonly_in, const std::vector<fs::path>& writable) {
   std::string why;
   if (mechanism(&why).empty()) throw std::runtime_error(why);
   const int v = abi();
@@ -110,23 +112,23 @@ ReadOnlyProject::ReadOnlyProject(const fs::path& project_in, const std::vector<f
     ::close(fd);
   };
 
-  const fs::path project = canonical_or_self(project_in);
-  // Every entry beside the way down to the project. A symbolic link is skipped: what it points at is
-  // granted (or not) where it really is, and one that points into the project must not open it.
-  fs::path at = project.root_path();
-  const fs::path down = project.relative_path();
-  for (auto part = down.begin(); part != down.end(); ++part) {
+  std::vector<fs::path> readonly;
+  for (const auto& r : readonly_in) readonly.push_back(canonical_or_self(r));
+  const auto holds = [&](const fs::path& p) { return std::ranges::any_of(readonly, [&](const fs::path& r) { return within(r, p); }); };
+  // Every entry beside the ways down to the read-only folders. A symbolic link is skipped: what it points at
+  // is granted (or not) where it really is, and one that points into the project must not open it.
+  const std::function<void(const fs::path&)> walk = [&](const fs::path& at) {
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(at, ec)) {
-      if (e.path().filename() == *part) continue;
       std::error_code lec;
       if (e.is_symlink(lec)) continue;
-      grant(e.path());
+      if (!holds(e.path())) grant(e.path());
+      else if (std::ranges::find(readonly, e.path()) == readonly.end()) walk(e.path());
     }
-    at /= *part;
-  }
+  };
+  if (!readonly.empty()) walk(readonly.front().root_path());
   for (const auto& w : writable)
-    if (!w.empty() && !within(project, canonical_or_self(w))) grant(canonical_or_self(w));  // never one that holds the project
+    if (!w.empty() && !holds(canonical_or_self(w))) grant(canonical_or_self(w));  // never one that holds a read-only folder
 }
 
 ReadOnlyProject::~ReadOnlyProject() {
@@ -155,7 +157,7 @@ std::string ReadOnlyProject::mechanism(std::string* why) {
   return ok ? "sandbox-exec" : "";
 }
 
-ReadOnlyProject::ReadOnlyProject(const fs::path&, const std::vector<fs::path>&) {
+ReadOnlyProject::ReadOnlyProject(const std::vector<fs::path>&, const std::vector<fs::path>&) {
   std::string why;
   if (mechanism(&why).empty()) throw std::runtime_error(why);
 }
@@ -171,7 +173,7 @@ std::string ReadOnlyProject::mechanism(std::string* why) {
   return "";
 }
 
-ReadOnlyProject::ReadOnlyProject(const fs::path&, const std::vector<fs::path>&) {
+ReadOnlyProject::ReadOnlyProject(const std::vector<fs::path>&, const std::vector<fs::path>&) {
   std::string why;
   mechanism(&why);
   throw std::runtime_error(why);
@@ -183,7 +185,7 @@ std::function<void()> ReadOnlyProject::in_child() const { return nullptr; }
 
 #endif
 
-std::vector<std::string> sandbox_exec_prefix(const fs::path& project, const std::vector<fs::path>& writable) {
+std::vector<std::string> sandbox_exec_prefix(const std::vector<fs::path>& readonly, const std::vector<fs::path>& writable) {
   auto quoted = [](const fs::path& p) {
     std::string out = "\"";
     for (const char c : canonical_or_self(p).string()) {
@@ -192,10 +194,11 @@ std::vector<std::string> sandbox_exec_prefix(const fs::path& project, const std:
     }
     return out + "\"";
   };
-  // The last rule that matches wins: everything, then not the project, then the lease's folders again.
-  std::string profile = "(version 1)(allow default)(deny file-write* (subpath " + quoted(project) + "))";
+  // The last rule that matches wins: everything, then not the read-only folders, then the lease's folders again.
+  std::string profile = "(version 1)(allow default)";
+  for (const auto& r : readonly) profile += "(deny file-write* (subpath " + quoted(r) + "))";
   for (const auto& w : writable)
-    if (!w.empty() && !within(canonical_or_self(project), canonical_or_self(w)))
+    if (!w.empty() && std::ranges::none_of(readonly, [&](const fs::path& r) { return within(canonical_or_self(r), canonical_or_self(w)); }))
       profile += "(allow file-write* (subpath " + quoted(w) + "))";
   return {"/usr/bin/sandbox-exec", "-p", profile};
 }

@@ -30,6 +30,11 @@ const std::vector<std::string> kScrubbed = {"PYTHONPATH", "PYTHONHOME", "PYTHONS
                                             "JULIA_PROJECT", "JULIA_DEPOT_PATH", "JULIA_LOAD_PATH", "LD_LIBRARY_PATH",
                                             "LD_PRELOAD", "DYLD_LIBRARY_PATH"};
 
+// A read-only lease reads, never writes, its project and a shared package volume behind its own.
+std::vector<fs::path> readonly_of(const LaunchSpec& spec) {
+  return spec.shared_deps.empty() ? std::vector<fs::path>{spec.project} : std::vector<fs::path>{spec.project, spec.shared_deps};
+}
+
 // The folders a read-only project's runtime may still write: the lease's own, and the temporary folder
 // (unless it holds the project: then TMPDIR is the work folder).
 std::vector<fs::path> writable_of(const LaunchSpec& spec) {
@@ -78,7 +83,7 @@ class NativeBackend final : public Backend {
     const Manifest& m = *spec.manifest;
     std::vector<std::string> a;
 #ifdef __APPLE__
-    if (spec.readonly) a = sandbox_exec_prefix(spec.project, writable_of(spec));
+    if (spec.readonly) a = sandbox_exec_prefix(readonly_of(spec), writable_of(spec));
 #endif
     a.push_back("env");
     for (const auto& k : kScrubbed) a.insert(a.end(), {"-u", k});
@@ -94,7 +99,11 @@ class NativeBackend final : public Backend {
       std::string value = v;
       for (const auto& [mount, inside] : m.mounts) {
         const std::string host = mount == "ipc" ? spec.ipc.string() : mount == "project" ? spec.project.string()
-                                 : mount == "deps" ? spec.deps.string() : mount == "lib" ? spec.lib.string() : spec.work.string();
+                                 : mount == "deps" ? spec.deps.string() : mount == "lib" ? spec.lib.string()
+                                 : mount == "shared_deps" ? spec.shared_deps.string() : spec.work.string();
+        // a folder this lease hasn't (the shared volume, when its own is the shared one) leaves a path list
+        if (host.empty())
+          for (auto at = value.find(inside + ":"); at != std::string::npos; at = value.find(inside + ":")) value.erase(at, inside.size() + 1);
         for (auto at = value.find(inside); at != std::string::npos; at = value.find(inside, at + host.size()))
           value.replace(at, inside.size(), host);
       }
@@ -127,7 +136,7 @@ class NativeBackend final : public Backend {
     // A read-only project: Landlock on Linux (the ruleset lives until the child has restricted itself),
     // sandbox-exec on macOS (already in argv). Neither: refused, never run with a writable project.
     std::unique_ptr<ReadOnlyProject> sandbox;
-    if (spec.readonly) sandbox = std::make_unique<ReadOnlyProject>(spec.project, writable_of(spec));
+    if (spec.readonly) sandbox = std::make_unique<ReadOnlyProject>(readonly_of(spec), writable_of(spec));
     const int pid = ProcessRunner::run_detached(argv, spec.work.empty() ? fs::path() : spec.work, {}, spec.log,
                                                 sandbox ? sandbox->in_child() : nullptr);
     if (pid <= 0) throw std::runtime_error("could not start " + m.id() + " natively");

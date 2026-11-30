@@ -41,6 +41,7 @@ struct Fake final : Backend {
     Instance i{name_, s.name, "running", -1, 1, s.labels};
     running[s.name] = i;
     readonly[s.name] = s.readonly;
+    shared_deps[s.name] = s.shared_deps;
     ++starts;
     return i;
   }
@@ -82,6 +83,7 @@ struct Fake final : Backend {
   std::mutex mu;
   std::map<std::string, Instance> running;
   std::map<std::string, bool> readonly;  // what each start was asked for
+  std::map<std::string, fs::path> shared_deps;
   std::vector<std::string> stopped;
   int starts = 0, pulls = 0;
   bool fail_next = false;
@@ -96,7 +98,7 @@ Manifest manifest(const std::string& name, bool pinned = true, std::vector<std::
   m.image_ref = "example.org/" + name + ":1.0.0";
   if (pinned) m.image_digest = "sha256:" + std::string(64, 'a');
   m.entry = {{"station", {"serve"}}, {"session", {"repl"}}};
-  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"work", "/work/out"}, {"ipc", "/run/pb"}};
+  m.mounts = {{"project", "/work/project"}, {"deps", "/work/deps"}, {"shared_deps", "/work/shared-deps"}, {"work", "/work/out"}, {"ipc", "/run/pb"}};
   m.native_requires = "sh";
   m.native_entry = {{"station", {"sh"}}};
   return m;
@@ -529,6 +531,11 @@ TEST_CASE("a read-only project's container: the project :ro, the work folder the
   CHECK(*(wd + 1) == "/work/out");
   const auto cmd = make_oci_backend("podman", "/usr/bin/podman")->command(s);
   CHECK(std::ranges::find(cmd, "PAPERBOAT_READONLY=1") != cmd.end());
+  s.deps = "/state/deps/julia-1-11/abc-ro";
+  s.shared_deps = "/state/deps/julia-1-11/shared";
+  const auto sf = isolation_flags(s, "podman", false);
+  CHECK(std::ranges::find(sf, "/state/deps/julia-1-11/abc-ro:/work/deps:rw") != sf.end());
+  CHECK(std::ranges::find(sf, "/state/deps/julia-1-11/shared:/work/shared-deps:ro") != sf.end());  // every project's: read only
   s.readonly = false;
   const auto plain = isolation_flags(s, "podman", false);
   CHECK(std::ranges::find(plain, "--workdir") == plain.end());
@@ -643,6 +650,7 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   c.add(manifest("python"));
   std::vector<std::unique_ptr<Backend>> b;
   b.push_back(std::make_unique<Fake>("podman"));
+  auto* fake = static_cast<Fake*>(b.back().get());
   ManagerOptions o;
   o.daemon_id = "boot:42";
   o.state = fs::temp_directory_path() / ("pb-manager-shared-" + std::to_string(std::rand()));
@@ -651,17 +659,27 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   const fs::path a = o.state / "a", bb = o.state / "b";
   fs::create_directories(a);
   fs::create_directories(bb);
-  const auto lease = [&](const std::string& runtime, const fs::path& project) {
+  const auto lease = [&](const std::string& runtime, const fs::path& project, bool readonly = false) {
     AcquireRequest r;
     r.runtime = runtime;
     r.mode = "session";
     r.project = project;
+    r.readonly = readonly;
     return manager.acquire(r, 1);
   };
   const json ja = lease("julia", a), jb = lease("julia", bb), jb2 = lease("julia", bb), pa = lease("python", a), pb = lease("python", bb);
   CHECK(ja["deps"] == jb["deps"]);  // one Julia depot for both folders
   CHECK(fs::path(ja["deps"].get<std::string>()).filename() == "shared");
   CHECK(pa["deps"] != pb["deps"]);  // Python's stay one each
+  // a read-only lease (an example) writes a volume of its own, with the shared one read-only behind it
+  const json ro = lease("julia", a, true);
+  CHECK(ro["deps"] != ja["deps"]);
+  CHECK(fake->shared_deps.at(ro["instance"].get<std::string>()) == fs::path(ja["deps"].get<std::string>()));
+  CHECK(fake->shared_deps.at(ja["instance"].get<std::string>()).empty());
+  // a project's own volume from before its runtime shared them: nothing uses it, so prune removes it
+  const fs::path old = fs::path(ja["deps"].get<std::string>()).parent_path() / "0ld";
+  fs::create_directories(old);
+  std::ofstream(old / "project.txt") << fs::canonical(bb).string() << "\n";
   // volumes: a row per project the shared one serves (each once), as for one's own
   std::vector<std::string> served;
   for (const auto& v : manager.volumes())
@@ -672,10 +690,14 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   std::ranges::sort(served);
   CHECK(served == std::vector<std::string>{fs::canonical(a).string(), fs::canonical(bb).string()});
   // a project gone: its own volume goes with prune, the shared one stays
-  for (const auto& l : {ja, jb, jb2, pa, pb}) manager.release(l["id"].get<std::string>(), 1);
+  for (const auto& l : {ja, jb, jb2, pa, pb, ro}) manager.release(l["id"].get<std::string>(), 1);
+  manager.prune(false);
+  CHECK(fs::exists(ro["deps"].get<std::string>()));  // a read-only lease's, of a folder still there, stays
+  CHECK_FALSE(fs::exists(old));
   fs::remove_all(a);
   manager.prune(false);
   CHECK(fs::exists(ja["deps"].get<std::string>()));
   CHECK_FALSE(fs::exists(pa["deps"].get<std::string>()));
+  CHECK_FALSE(fs::exists(ro["deps"].get<std::string>()));
   fs::remove_all(o.state);
 }

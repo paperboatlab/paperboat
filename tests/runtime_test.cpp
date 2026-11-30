@@ -695,6 +695,14 @@ TEST_CASE("a read-only project can be read but never written", "[runtime]") {
     }
     CHECK_FALSE(fs::exists(rig.project / "new.txt"));
     CHECK_FALSE(fs::exists(rig.project / "sub"));
+    if (jl) {  // pb#167: the package volume every project shares is read, never written, by an example
+      const fs::path shared = fs::path(rig.lease["deps"].get<std::string>()).parent_path() / "shared";
+      CHECK(text(rt.request("eval", {{"code", "isdir(DEPOT_PATH[2])"}})) == "true");
+      CHECK_THROWS(rt.request("eval", {{"code", "touch(joinpath(DEPOT_PATH[2], \"from-readonly\"))"}}));
+      CHECK_FALSE(fs::exists(shared / "from-readonly"));
+      rt.request("eval", {{"code", "touch(joinpath(DEPOT_PATH[1], \"mine\"))"}});  // its own volume, first
+      CHECK(fs::exists(fs::path(rig.lease["deps"].get<std::string>()) / "mine"));
+    }
     std::ifstream helper(rig.project / "helper.py");
     CHECK(std::string(std::istreambuf_iterator<char>(helper), {}) == "TWO = 2\n");
   }

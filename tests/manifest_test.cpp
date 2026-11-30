@@ -251,7 +251,7 @@ modes = ["session"]
 [env]
 HOME = "/tmp"
 USER = "omc"
-DEPOT = "/work/deps:"
+DEPOT = "/work/deps:/work/shared-deps:"
 [native]
 requires = "sh"
 entry.session = ["sh", "{lib}/x"]
@@ -265,8 +265,10 @@ entry.session = ["sh", "{lib}/x"]
   const auto cmd = b->command(spec);
   CHECK_FALSE(has(cmd, "HOME=/tmp"));
   CHECK_FALSE(has(cmd, "USER=omc"));
-  CHECK(has(cmd, "DEPOT=/state/deps/n:"));  // container paths become host paths
+  CHECK(has(cmd, "DEPOT=/state/deps/n:"));  // container paths become host paths; no shared volume: no entry
   CHECK(cmd.back() == "/state/lib/n/x");
+  spec.shared_deps = "/state/deps/shared";  // a read-only lease of a shared runtime
+  CHECK(has(b->command(spec), "DEPOT=/state/deps/n:/state/deps/shared:"));
 }
 
 TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte for byte", "[catalog]") {

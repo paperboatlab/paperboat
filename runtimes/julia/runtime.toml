@@ -1,7 +1,8 @@
 # Julia 1.11. The image holds the toolchain only; packages live in the deps volume (/work/deps, first on
 # JULIA_DEPOT_PATH; the trailing ":" keeps the image's own depot behind it), one for every project ([deps] shared),
 # as ~/.julia is: what one folder installed and precompiled (JulixPlot, the runtime's own image), the next finds.
-# Each project's environment (Project.toml, Manifest.toml) stays in its folder.
+# Each project's environment (Project.toml, Manifest.toml) stays in its folder. A read-only lease (an example) has a
+# volume of its own first and the shared one read-only behind it (/work/shared-deps): it never changes every project's.
 # session and station speak paperboat-runtime/0 through lib/ (the PaperboatRuntime package, stdlib only),
 # which the daemon mounts at /opt/pb. Its precompiled image goes in the deps volume (lib/serve.jl).
 name     = "julia"
@@ -20,7 +21,7 @@ station = ["julia", "--startup-file=no", "--threads=2", "{lib}/serve.jl", "{ipc}
 
 [env]
 HOME             = "/tmp"
-JULIA_DEPOT_PATH = "/work/deps:"
+JULIA_DEPOT_PATH = "/work/deps:/work/shared-deps:"  # a read-only lease: its own, then the shared one
 GKSwstype        = "100"         # GR (Plots) draws headless, never opening a window
 
 [deps]

@@ -16,9 +16,10 @@ namespace fs = std::filesystem;
 
 class ReadOnlyProject {
  public:
-  // `writable`: folders that stay writable even inside the project (the lease's work, deps, ipc).
+  // `readonly`: the project, and any other folder the lease reads only (a shared package volume).
+  // `writable`: folders that stay writable even inside them (the lease's work, deps, ipc).
   // Throws std::runtime_error saying what this host lacks.
-  ReadOnlyProject(const fs::path& project, const std::vector<fs::path>& writable);
+  ReadOnlyProject(const std::vector<fs::path>& readonly, const std::vector<fs::path>& writable);
   ~ReadOnlyProject();
   ReadOnlyProject(const ReadOnlyProject&) = delete;
   ReadOnlyProject& operator=(const ReadOnlyProject&) = delete;
@@ -33,8 +34,8 @@ class ReadOnlyProject {
   int ruleset_ = -1;
 };
 
-// macOS: the argv prefix that runs a command under a sandbox-exec profile denying writes to the project
+// macOS: the argv prefix that runs a command under a sandbox-exec profile denying writes to `readonly`
 // (and allowing them again in `writable`). Pure, so a test can read it anywhere.
-std::vector<std::string> sandbox_exec_prefix(const fs::path& project, const std::vector<fs::path>& writable);
+std::vector<std::string> sandbox_exec_prefix(const std::vector<fs::path>& readonly, const std::vector<fs::path>& writable);
 
 }  // namespace paperboat

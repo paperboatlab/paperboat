@@ -104,14 +104,15 @@ station = ["julia", "--startup-file=no", "--threads=2", "{lib}/serve.jl", "{ipc}
 [mounts]                           # defaults shown
 project = "/work/project"
 deps    = "/work/deps"
+shared_deps = "/work/shared-deps"  # a read-only lease of a [deps] shared runtime: the shared volume, read-only
 work    = "/work/out"
 ipc     = "/run/pb"
 
 [env]
-JULIA_DEPOT_PATH = "/work/deps:"
+JULIA_DEPOT_PATH = "/work/deps:/work/shared-deps:"  # natively, a lease without the second loses that entry
 
-[deps]                             # optional: one package volume for every project (a Julia depot), not one each
-shared = true
+[deps]                             # optional: one package volume for every project (a Julia depot), not one each;
+shared = true                      # a read-only lease gets its own first, the shared one read-only at mounts.shared_deps
 
 [limits]
 memory = "4g"
@@ -134,5 +135,5 @@ Placeholders in `entry`: `{ipc}`, `{project}`, `{deps}`, `{work}`, `{lib}` (cont
 paths for native), `{lease}` (the instance name), `{runtime}` (native: the manifest's folder).
 `<manifest folder>/lib/`, when present, is the runtime library: copied by the daemon and mounted
 read-only at `mounts.lib` (default `/opt/pb`). The runtime gets `PAPERBOAT_IPC`, `PAPERBOAT_MODE`,
-`PAPERBOAT_DEPS` (the project's package volume, or the runtime's shared one), with a project `PAPERBOAT_PROJECT`, and with a
+`PAPERBOAT_DEPS` (the project's package volume, or the runtime's shared one; a read-only lease's own), with a project `PAPERBOAT_PROJECT`, and with a
 read-only one `PAPERBOAT_READONLY=1`.
