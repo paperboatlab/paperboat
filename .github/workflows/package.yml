@@ -207,6 +207,7 @@ jobs:
           sudo installer -pkg build/paperboat-*.pkg -target /
           pkgutil --files org.paperboatlab.paperboat.cli | head -5 || true
           /usr/local/bin/paperboat help >/dev/null && /usr/local/bin/paperboat toolkits
+      - run: scripts/macos-finder-engines.sh  # with launchd's PATH, as from the Finder, it finds Homebrew's podman
       - uses: actions/upload-artifact@v4
         with: { name: macos-arm64, path: build/*.pkg }
 

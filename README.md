@@ -60,6 +60,14 @@ What CI runs, as scripts you can run the same way: [scripts/README.md](scripts/R
 the daemon, runtimes, registries) and `paperboat-devel` (headers, library, `find_package(paperboat)`);
 the CLI requires devel. CI builds rpm and deb x86_64 and macOS arm64, and the Launcher's rpm, deb and dmg ([package.yml](.github/workflows/package.yml)).
 
+On macOS the pkg and the dmg aren't notarized yet, so Gatekeeper quarantines them when downloaded: clear that before
+opening them (the Launcher's app, once copied out of the dmg, too), or macOS says they can't be opened or are damaged.
+
+```sh
+xattr -d com.apple.quarantine ~/Downloads/paperboat-*.pkg ~/Downloads/paperboat-launcher-*.dmg
+xattr -dr com.apple.quarantine /Applications/paperboat-launcher.app
+```
+
 ## License
 
 GPL-3.0 (see LICENSE)
