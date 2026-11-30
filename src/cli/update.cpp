@@ -1,5 +1,6 @@
 #include "update.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <fstream>
@@ -128,15 +129,21 @@ std::vector<Asset> choose(const std::vector<Asset>& files, const System& sys) {
   if (sys.kind.empty() || sys.parts.empty()) throw std::runtime_error("Paperboat isn't installed from a package here");
   std::vector<Asset> out;
   if (sys.kind == "pkg") {
-    // one .pkg holds cli and devel; it is built for Apple silicon (package.yml's macos-arm)
+    // one .pkg holds cli and devel, and the Launcher is the dmg's app; both are built for Apple silicon (package.yml's macos-arm)
     for (const auto& f : files)
       if (f.name.starts_with("paperboat-") && f.name.ends_with(".pkg")) {
         const bool for_this = sys.arch == "arm64" || f.name.find(sys.arch) != std::string::npos || f.name.find("universal") != std::string::npos;
         if (!for_this) throw std::runtime_error("the release's macOS package is for Apple silicon, not " + sys.arch);
         out.push_back(f);
-        return out;
+        break;
       }
-    throw std::runtime_error("the release has no macOS package");
+    if (out.empty()) throw std::runtime_error("the release has no macOS package");
+    if (has_part(sys, "launcher")) {
+      const auto dmg = std::ranges::find_if(files, [](const Asset& f) { return f.name.starts_with("paperboat-launcher-") && f.name.ends_with("-arm64.dmg"); });
+      if (dmg == files.end()) throw std::runtime_error("the release has no dmg of paperboat-launcher");
+      out.push_back(*dmg);
+    }
+    return out;
   }
   if (sys.kind != "rpm" && sys.kind != "deb") throw std::runtime_error("no packages of kind " + sys.kind);
   for (const std::string part : {"cli", "devel", "launcher"}) {
@@ -185,16 +192,30 @@ std::string sha256_file(const std::filesystem::path& file) {
   return h.hex();
 }
 
+// $1 the pkg, $2 the Launcher's dmg if it updates too: its app replaces the one in /Applications (pb#116)
+const char* const kMacInstall = R"(set -e
+/usr/sbin/installer -pkg "$1" -target /
+[ $# -gt 1 ] || exit 0
+app=/Applications/paperboat-launcher.app m=$(/usr/bin/mktemp -d)
+trap '/usr/bin/hdiutil detach -quiet "$m" 2>/dev/null || :; /bin/rmdir "$m" || :; /bin/rm -rf "$app.new"' EXIT
+/usr/bin/hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$m" "$2"
+/bin/rm -rf "$app.new"
+/usr/bin/ditto "$m/paperboat-launcher.app" "$app.new"
+/bin/rm -rf "$app"
+/bin/mv "$app.new" "$app"
+)";
+
 std::vector<std::string> install_argv(const System& sys, const std::vector<std::filesystem::path>& files) {
   std::vector<std::string> argv;
   if (sys.kind == "rpm") argv = {"pkexec", "dnf", "install", "-y"};
   else if (sys.kind == "deb") argv = {"pkexec", "apt-get", "install", "-y"};
   else if (sys.kind == "pkg") {
-    if (files.size() != 1) throw std::runtime_error("macOS installs one .pkg");
-    // `quoted form of` the path, an argument of the script: nothing of it reaches the shell unquoted
-    return {"osascript", "-e", "on run argv", "-e",
-            "do shell script \"/usr/sbin/installer -pkg \" & quoted form of (item 1 of argv) & \" -target /\" with administrator privileges",
-            "-e", "end run", std::filesystem::absolute(files[0]).string()};
+    if (files.empty() || files.size() > 2) throw std::runtime_error("macOS installs one .pkg, and the Launcher's .dmg");
+    // The pkg, then the dmg's app in place of the Launcher's, behind one password prompt. The script and the paths
+    // are arguments of the AppleScript, each `quoted form of`: nothing of them reaches the shell unquoted.
+    argv = {"osascript", "-e", "on run argv", "-e", "set c to \"/bin/sh -c \" & quoted form of (item 1 of argv) & \" sh\"", "-e",
+            "repeat with a in rest of argv", "-e", "set c to c & \" \" & quoted form of (a as text)", "-e", "end repeat", "-e",
+            "do shell script c with administrator privileges", "-e", "end run", kMacInstall};
   } else throw std::runtime_error("no installer for packages of kind " + sys.kind);
   for (const auto& f : files) argv.push_back(std::filesystem::absolute(f).string());  // dnf and apt take a path, not a name
   return argv;

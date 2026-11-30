@@ -1600,6 +1600,7 @@ update::System this_system() {
 #ifdef __APPLE__
   if (!fs::equivalent(paths::exe_dir(), "/usr/local/bin", ec)) return s;
   if (ProcessRunner::run_sync({"pkgutil", "--pkg-info", "org.paperboatlab.paperboat.cli"}).ok()) s.kind = "pkg", s.parts = {"cli", "devel"};
+  if (!s.kind.empty() && fs::exists("/Applications/paperboat-launcher.app", ec)) s.parts.push_back("launcher");  // the dmg's (pb#116)
 #else
   if (!fs::equivalent(paths::exe_dir(), "/usr/bin", ec)) return s;
   for (const std::string p : {"cli", "devel", "launcher"}) {

@@ -74,6 +74,9 @@ TEST_CASE("update: on Ubuntu the debs, on macOS the pkg, never the Launcher's dm
         std::vector<std::string>{"paperboat-cli-0.2.0-0.beta.19.x86_64.rpm", "paperboat-devel-0.2.0-0.beta.19.x86_64.rpm",
                                  "paperboat-launcher-0.2.0-0.beta.19.x86_64.rpm"});
   CHECK(names(choose(release, parse_system("pkg arm64 cli devel"))) == std::vector<std::string>{"paperboat-0.2.0-beta.19-Darwin.pkg"});
+  // the Launcher's app from the dmg updates with the pkg (pb#116)
+  CHECK(names(choose(release, parse_system("pkg arm64 cli devel launcher"))) ==
+        std::vector<std::string>{"paperboat-0.2.0-beta.19-Darwin.pkg", "paperboat-launcher-0.2.0-beta.19-arm64.dmg"});
 }
 
 TEST_CASE("update: a release without this system's package installs nothing, and says so", "[update]") {
@@ -81,6 +84,7 @@ TEST_CASE("update: a release without this system's package installs nothing, and
   CHECK_THROWS_WITH(choose(kRelease, parse_system("deb x86_64 cli devel launcher")), ContainsSubstring("paperboat-launcher"));
   CHECK_THROWS_WITH(choose(kRelease, parse_system("pkg x86_64 cli devel")), ContainsSubstring("Apple silicon"));
   CHECK_THROWS_WITH(choose({}, parse_system("pkg arm64 cli devel")), ContainsSubstring("no macOS package"));
+  CHECK_THROWS_WITH(choose(kRelease, parse_system("pkg arm64 cli devel launcher")), ContainsSubstring("no dmg of paperboat-launcher"));
   CHECK_THROWS(choose(kRelease, parse_system("")));                // a build from source
   CHECK_THROWS(choose(kRelease, parse_system("rpm x86_64")));      // nothing of ours installed
 }
@@ -124,10 +128,16 @@ TEST_CASE("update: the install asks for the password the system's way, the paths
   const auto mac = install_argv(parse_system("pkg arm64 cli devel"), {"/Users/u/it's here/p.pkg"});
   CHECK(mac.front() == "osascript");
   CHECK(mac.back() == "/Users/u/it's here/p.pkg");  // an argument of the script, never spliced into it
-  CHECK_THAT(mac[4], ContainsSubstring("quoted form of (item 1 of argv)"));
-  CHECK_THAT(mac[4], ContainsSubstring("with administrator privileges"));
-  CHECK_THAT(mac[4], ContainsSubstring("/usr/sbin/installer -pkg"));
-  CHECK_THROWS(install_argv(parse_system("pkg arm64 cli"), {"a.pkg", "b.pkg"}));
+  std::string script;
+  for (const auto& w : mac) script += w + "\n";
+  CHECK_THAT(script, ContainsSubstring("quoted form of (a as text)"));
+  CHECK_THAT(script, ContainsSubstring("with administrator privileges"));
+  CHECK_THAT(mac[mac.size() - 2], ContainsSubstring("/usr/sbin/installer -pkg \"$1\""));
+  // and the Launcher's dmg after it, in the same prompt (pb#116)
+  const auto both = install_argv(parse_system("pkg arm64 cli devel launcher"), {"/c/p.pkg", "/c/l.dmg"});
+  CHECK(std::vector<std::string>(both.end() - 2, both.end()) == std::vector<std::string>{"/c/p.pkg", "/c/l.dmg"});
+  CHECK_THAT(both[both.size() - 3], ContainsSubstring("/Applications/paperboat-launcher.app"));
+  CHECK_THROWS(install_argv(parse_system("pkg arm64 cli"), {"a.pkg", "b.dmg", "c.pkg"}));
   CHECK_THROWS(install_argv(parse_system(""), rpms));
 }
 
