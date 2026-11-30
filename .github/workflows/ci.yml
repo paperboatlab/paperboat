@@ -10,6 +10,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  toolkits:  # toolkits.toml's blocks are what each toolkit ships, less Simplicial's built-ins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check_toolkits.py
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -22,7 +28,6 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 2 }
       - run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
-      - run: scripts/check_toolkits.py  # toolkits.toml's blocks are what each toolkit ships
       # the container tests on a pull request unless it only touched docs, the Launcher or the TS packages: they run
       # the daemon, the CLI (`paperboat package add`), the runtimes and the build, so anything else counts
       - id: changes
