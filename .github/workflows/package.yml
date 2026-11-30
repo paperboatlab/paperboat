@@ -202,6 +202,9 @@ jobs:
           sudo installer -pkg build/paperboat-*.pkg -target /
           /usr/local/bin/paperboat --version | grep -qx "paperboat $v${pre:+-$pre}"
           pkgutil --pkg-info org.paperboatlab.paperboat.cli | grep -qx "version: $v${pre:+-$pre}"
+      # and over the pkgs users have: the newest release's, and the last with a plain 0.2.0 receipt
+      - run: scripts/macos-pkg-upgrade.sh build/paperboat-*-Darwin.pkg
+        env: { GH_TOKEN: "${{ github.token }}" }
       - name: install and use
         run: |
           sudo installer -pkg build/paperboat-*.pkg -target /
