@@ -25,7 +25,7 @@ chmod 700 "$dir/paperboat"
 cat > "$dir/storage.conf" <<CONF
 [storage]
 driver = "overlay"
-graphroot = "$dir/storage"
+rootless_storage_path = "$dir/storage"  # shortcut: rootless only (podman 4 ignores graphroot then); graphroot for root
 runroot = "$dir/run"
 CONF
 cat > "$dir/containers.conf" <<CONF
