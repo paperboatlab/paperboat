@@ -25,6 +25,19 @@ memory = "8g"
 cpus   = 4
 pids   = 1024
 
+
+# `paperboat package`: Modelica libraries through omc's package manager into ~/.openmodelica/libraries (HOME is the
+# package volume in the image; natively the user's own). omc can't uninstall: remove deletes the folders.
+[packages]
+registry       = "OpenModelica index"
+run            = ["sh", "-c", "{script}"]
+start          = '''L="$HOME/.openmodelica/libraries"; '''
+add            = '''printf '%s\n' 'if not installPackage({name}, "", exactMatch=false) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''
+add_version    = '''printf '%s\n' 'if not installPackage({name}, "{version}", exactMatch=true) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''
+remove         = '''ls -d "$L/{name} "* >/dev/null 2>&1 || { echo 'no {name} installed'; exit 1; }; rm -rf "$L/{name} "* || exit 1; '''
+remove_version = '''ls -d "$L/{name} {version}"* >/dev/null 2>&1 || { echo 'no {name} {version} installed'; exit 1; }; rm -rf "$L/{name} {version}"* || exit 1; '''
+list           = '''[ -d "$L" ] && for d in "$L"/*/; do d=${d%/}; d=${d##*/}; echo "PKG ${d%% *} ${d#* }"; done; exit 0'''
+
 [native]
 requires = "omc"
 entry.session = ["perl", "{lib}/serve.pl", "{ipc}/runtime.sock"]

@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <fstream>
+#include <tuple>
 
 using namespace paperboat;
 using Catch::Matchers::ContainsSubstring;
+using json = nlohmann::json;
 
 namespace {
 
@@ -26,6 +28,53 @@ station = ["tiny", "--serve", "{ipc}/control.sock", "--lease={lease}"]
 )";
 
 bool has(const std::vector<std::string>& v, const std::string& s) { return std::ranges::find(v, s) != v.end(); }
+
+// The CLI's package commands before they moved into runtime.toml (pb main 9ad60aa), verbatim: the manifests must give the same.
+std::pair<std::vector<std::string>, json> before(const std::string& lang, const std::string& op, const std::string& name, const std::string& version, bool url) {
+  json policy = json::object();
+  std::vector<std::string> cmd;
+  if (lang == "julia") {
+    // the project's Project.toml/Manifest.toml change, so the project is writable for add and remove
+    std::string body = "import Pkg; Pkg.activate(ENV[\"PAPERBOAT_PROJECT\"]; io=devnull); ";
+    if (op == "add") {
+      body += url ? "Pkg.add(url=\"" + name + "\"); "
+                  : "Pkg.add(Pkg.PackageSpec(name=\"" + name + "\"" + (version.empty() ? "" : ", version=\"" + version + "\"") + ")); ";
+      policy = {{"network", true}, {"writable_project", true}};
+    } else if (op == "remove") {
+      body += "Pkg.offline(true); Pkg.rm(\"" + name + "\"); ";
+      policy = {{"writable_project", true}};
+    }
+    body += "for p in values(Pkg.dependencies()); p.is_direct_dep && println(\"PKG \", p.name, \" \", something(p.version, \"\")); end";
+    cmd = {"julia", "--startup-file=no", "-e", body};
+  } else if (lang == "omc") {
+    // Modelica libraries: omc's package manager into ~/.openmodelica/libraries (HOME is the package
+    // volume in the image; natively the user's own). omc can't uninstall: remove deletes the folders.
+    std::string body = "L=\"$HOME/.openmodelica/libraries\"; ";
+    if (op == "add") {
+      body += "printf '%s\\n' 'if not installPackage(" + name + ", \"" + version + "\", exactMatch=" + (version.empty() ? "false" : "true") +
+              ") then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; ";
+      policy = {{"network", true}};
+    } else if (op == "remove") {
+      const std::string glob = "\"$L/" + name + " " + version + "\"*";
+      body += "ls -d " + glob + " >/dev/null 2>&1 || { echo 'no " + name + (version.empty() ? "" : " " + version) + " installed'; exit 1; }; rm -rf " + glob + " || exit 1; ";
+    }
+    body += "[ -d \"$L\" ] && for d in \"$L\"/*/; do d=${d%/}; d=${d##*/}; echo \"PKG ${d%% *} ${d#* }\"; done; exit 0";
+    cmd = {"sh", "-c", body};
+  } else {
+    // a venv in the project's package volume, made inside the image so wheels match its libc
+    std::string body = "V=\"$PAPERBOAT_DEPS/venv\"; ";
+    if (op == "add") {
+      body += "[ -x \"$V/bin/python\" ] || python3 -m venv \"$V\" || exit 1; \"$V/bin/python\" -m pip install --disable-pip-version-check -q \"" +
+              name + (version.empty() ? "" : "==" + version) + "\" || exit 1; ";
+      policy = {{"network", true}};
+    } else if (op == "remove") {
+      body += "\"$V/bin/python\" -m pip uninstall -y -q \"" + name + "\" || exit 1; ";
+    }
+    body += "[ -x \"$V/bin/python\" ] && \"$V/bin/python\" -m pip list --not-required --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'; exit 0";
+    cmd = {"sh", "-c", body};
+  }
+  return {cmd, policy};
+}
 
 }  // namespace
 
@@ -217,4 +266,27 @@ entry.session = ["sh", "{lib}/x"]
   CHECK_FALSE(has(cmd, "USER=omc"));
   CHECK(has(cmd, "DEPOT=/state/deps/n:"));  // container paths become host paths
   CHECK(cmd.back() == "/state/lib/n/x");
+}
+
+TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte for byte", "[catalog]") {
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  for (const char* lang : {"julia", "omc", "python"}) {
+    const Manifest* m = c.resolve(lang);
+    REQUIRE(m);
+    REQUIRE(m->packages);
+    for (const auto& [op, name, version, url] : std::vector<std::tuple<std::string, std::string, std::string, bool>>{
+             {"list", "", "", false}, {"add", "Pkg_1", "", false}, {"add", "Pkg_1", "1.2.3", false}, {"remove", "Pkg_1", "", false},
+             {"remove", "Pkg_1", "1.2.3", false}, {"add", "https://example.org/x/Tiny.jl.git", "", true}}) {
+      if (url && std::string(lang) != "julia") continue;  // only Pkg adds from a URL
+      INFO(lang << " " << op << " " << name << "@" << version);
+      const auto [cmd, policy] = package_command(*m->packages, op, name, version, url);
+      const auto [cmd0, policy0] = before(lang, op, name, version, url);
+      CHECK(cmd == cmd0);
+      CHECK(policy == policy0);
+    }
+  }
+  CHECK(c.resolve("julia")->packages->scripts.contains("add_url"));
+  CHECK_FALSE(c.resolve("python")->packages->scripts.contains("add_url"));
+  CHECK(c.resolve("python")->packages->note.find("aren't recorded in the project") != std::string::npos);
 }

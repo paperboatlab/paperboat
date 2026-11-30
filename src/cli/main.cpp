@@ -1335,12 +1335,16 @@ int runtime_events(Args& a) {
   return 0;
 }
 
-// ── packages: Julia's Pkg in the project, a venv or omc's libraries in the project's package volume ──
+// ── packages: each runtime's [packages] scripts (its runtime.toml), run in the project's package volume ──
 
-std::string language(const std::string& runtime) {
-  const std::string name = runtime.substr(0, runtime.find('@'));
-  if (name == "julia" || name == "python" || name == "omc") return name;
-  throw Failure("packages are for the julia, python and omc runtimes, not " + name, 2);
+// The runtime's manifest, when it has [packages]; else what does.
+Manifest with_packages(const std::string& runtime) {
+  const Catalog catalog = default_catalog();
+  if (const Manifest* m = catalog.resolve(runtime); m && m->packages) return *m;
+  std::string names;
+  for (const auto& m : catalog.all())
+    if (m.packages) names += (names.empty() ? "" : ", ") + m.name;
+  throw Failure("packages are for the " + names + " runtimes, not " + runtime.substr(0, runtime.find('@')), 2);
 }
 
 // "Plots@1.40" -> ("Plots", "1.40")
@@ -1361,10 +1365,11 @@ int packages(Args& a, const std::string& op) {
   if (runtime.empty() || !a.has("--project")) throw Failure("usage: paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   const fs::path project = fs::absolute(a.get("--project"));
   if (!fs::is_directory(project)) throw Failure("no project folder " + project.string(), 2);
-  const std::string lang = language(runtime);
+  const Manifest m = with_packages(runtime);
+  const Packages& pk = *m.packages;
   std::string name, version;
-  // Julia adds from a git URL too, as Pkg does; it goes into the script, so only a URL's characters
-  const bool url = lang == "julia" && op == "add" && a.arg(1).find("://") != std::string::npos;
+  // a git URL too where the runtime adds from one, as Pkg does; it goes into the script, so only a URL's characters
+  const bool url = pk.scripts.contains("add_url") && op == "add" && a.arg(1).find("://") != std::string::npos;
   if (url) {
     name = a.arg(1);
     if (!std::ranges::all_of(name, [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || std::string("._-+~:/%@").find(ch) != std::string::npos; }))
@@ -1373,48 +1378,7 @@ int packages(Args& a, const std::string& op) {
     std::tie(name, version) = spec(a.arg(1));
     if (!safe_name(name) || (!version.empty() && !safe_name(version))) throw Failure("which package? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   }
-  json policy = json::object();
-  std::vector<std::string> cmd;
-  if (lang == "julia") {
-    // the project's Project.toml/Manifest.toml change, so the project is writable for add and remove
-    std::string body = "import Pkg; Pkg.activate(ENV[\"PAPERBOAT_PROJECT\"]; io=devnull); ";
-    if (op == "add") {
-      body += url ? "Pkg.add(url=\"" + name + "\"); "
-                  : "Pkg.add(Pkg.PackageSpec(name=\"" + name + "\"" + (version.empty() ? "" : ", version=\"" + version + "\"") + ")); ";
-      policy = {{"network", true}, {"writable_project", true}};
-    } else if (op == "remove") {
-      body += "Pkg.offline(true); Pkg.rm(\"" + name + "\"); ";
-      policy = {{"writable_project", true}};
-    }
-    body += "for p in values(Pkg.dependencies()); p.is_direct_dep && println(\"PKG \", p.name, \" \", something(p.version, \"\")); end";
-    cmd = {"julia", "--startup-file=no", "-e", body};
-  } else if (lang == "omc") {
-    // Modelica libraries: omc's package manager into ~/.openmodelica/libraries (HOME is the package
-    // volume in the image; natively the user's own). omc can't uninstall: remove deletes the folders.
-    std::string body = "L=\"$HOME/.openmodelica/libraries\"; ";
-    if (op == "add") {
-      body += "printf '%s\\n' 'if not installPackage(" + name + ", \"" + version + "\", exactMatch=" + (version.empty() ? "false" : "true") +
-              ") then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; ";
-      policy = {{"network", true}};
-    } else if (op == "remove") {
-      const std::string glob = "\"$L/" + name + " " + version + "\"*";
-      body += "ls -d " + glob + " >/dev/null 2>&1 || { echo 'no " + name + (version.empty() ? "" : " " + version) + " installed'; exit 1; }; rm -rf " + glob + " || exit 1; ";
-    }
-    body += "[ -d \"$L\" ] && for d in \"$L\"/*/; do d=${d%/}; d=${d##*/}; echo \"PKG ${d%% *} ${d#* }\"; done; exit 0";
-    cmd = {"sh", "-c", body};
-  } else {
-    // a venv in the project's package volume, made inside the image so wheels match its libc
-    std::string body = "V=\"$PAPERBOAT_DEPS/venv\"; ";
-    if (op == "add") {
-      body += "[ -x \"$V/bin/python\" ] || python3 -m venv \"$V\" || exit 1; \"$V/bin/python\" -m pip install --disable-pip-version-check -q \"" +
-              name + (version.empty() ? "" : "==" + version) + "\" || exit 1; ";
-      policy = {{"network", true}};
-    } else if (op == "remove") {
-      body += "\"$V/bin/python\" -m pip uninstall -y -q \"" + name + "\" || exit 1; ";
-    }
-    body += "[ -x \"$V/bin/python\" ] && \"$V/bin/python\" -m pip list --not-required --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'; exit 0";
-    cmd = {"sh", "-c", body};
-  }
+  const auto [cmd, policy] = package_command(pk, op, name, version, url);
   if (!a.json_out && op != "list")
     std::cerr << (op == "add" ? "adding " : "removing ") << a.arg(1) << (op == "add" ? " to " : " from ") << project.string() << " (" << runtime
               << (op == "add" ? ", network allowed for this step" : "") << ")…\n";
@@ -1431,7 +1395,9 @@ int packages(Args& a, const std::string& op) {
       l >> n >> v;
       pkgs.push_back({{"name", n}, {"version", v}});
     }
-  if (a.json_out) return print_json({{"runtime", runtime}, {"project", project.string()}, {"packages", pkgs}}), 0;
+  const std::string note = op == "add" ? pk.note : "";
+  if (a.json_out) return print_json({{"runtime", runtime}, {"project", project.string()}, {"packages", pkgs}, {"note", note}}), 0;
+  if (!note.empty()) std::cerr << note << "\n";
   if (pkgs.empty()) return std::cout << "No packages in " << project.string() << ".\n", 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& p : pkgs) rows.push_back({p["name"], p["version"]});
@@ -1441,7 +1407,7 @@ int packages(Args& a, const std::string& op) {
 
 // The folders with a package volume of `runtime` (all with none) whose folder still exists: Packages lists them.
 int package_folders(Args& a) {
-  const std::string rt = a.arg(0).empty() ? "" : language(a.arg(0));
+  const std::string rt = a.arg(0).empty() ? "" : with_packages(a.arg(0)).name;
   json out = json::array();
   for (const auto& v : daemon(a).call("volumes"))
     if (v["exists"].get<bool>() && (rt.empty() || v["runtime"].get<std::string>().starts_with(rt + "-"))) out.push_back(v);
@@ -1504,8 +1470,10 @@ std::string lower(std::string s) {
   return s;
 }
 
+// search and info: the runtimes whose [packages] search is Julia's General (the only registry client here)
 void julia_only(const std::string& runtime) {
-  if (language(runtime) != "julia") throw Failure("the registry is Julia's General; add a " + language(runtime) + " package by its name (paperboat package add)", 2);
+  const Manifest m = with_packages(runtime);
+  if (m.packages->search != "julia-general") throw Failure("the registry is Julia's General; add a " + m.name + " package by its name (paperboat package add)", 2);
 }
 
 // Names that hold the query: those that start with it first, then the shorter; the first 50.

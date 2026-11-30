@@ -9,6 +9,7 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -27,6 +28,20 @@ struct Limits {
   std::string memory;  // "4g"; "" = backend default
   double cpus = 0;     // 0 = no limit
   int pids = 0;        // 0 = backend default
+};
+
+// [packages]: how `paperboat package` adds, removes and lists a project's packages; a runtime without it has none.
+// The command is `run` with {script} = start + the op's part + list, each with {name} and {version} filled in.
+struct Packages {
+  std::string registry = "registry";  // what the Launcher calls where packages come from ("General")
+  std::string source;                 // where that is, beside it
+  std::string search;                 // the CLI's registry client for `package search|info` ("julia-general"); "": by name only
+  std::string note;                   // said after each add
+  std::vector<std::pair<std::string, std::string>> shelf;  // {name, note}: a few to start from
+  bool writes_project = false;        // add and remove change the project's own files: it is writable for them
+  std::vector<std::string> run;
+  // start, list, add, add_version (a version given), add_url (a URL given: allowed only with it), remove, remove_version
+  std::map<std::string, std::string> scripts;
 };
 
 struct Manifest {
@@ -55,6 +70,8 @@ struct Manifest {
   std::string native_requires;
   std::map<std::string, std::vector<std::string>> native_entry;
 
+  std::optional<Packages> packages;
+
   std::chrono::seconds hello_timeout{30};
   fs::path source;  // the file it was read from
 
@@ -65,6 +82,11 @@ struct Manifest {
   bool has_mode(std::string_view mode) const;
   fs::path lib_dir() const { return source.parent_path() / "lib"; }  // may not exist
 };
+
+// What `paperboat package <op>` (add, remove, list) runs for `name` (a URL when `url`) and the policy it needs:
+// the network for an add only, the project writable for add and remove where writes_project.
+std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
+                                                                    const std::string& version, bool url);
 
 // Parse a runtime.toml. Every error names the file and the key.
 Manifest parse_manifest(std::string_view toml, const fs::path& source = "<memory>");

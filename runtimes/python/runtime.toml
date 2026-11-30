@@ -28,6 +28,20 @@ pids   = 512
 transports    = ["shm", "uds", "stdio"]
 granularities = ["step", "segment", "block"]
 
+
+# `paperboat package`: a venv in the project's package volume, made inside the image so wheels match its libc. Not
+# recorded in the project yet (pb#158), so the note says so.
+[packages]
+registry       = "PyPI"
+source         = "pypi.org"
+note           = "Python packages aren't recorded in the project yet: they are installed for this folder on this computer only, so a copy of it elsewhere needs them added again."
+run            = ["sh", "-c", "{script}"]
+start          = '''V="$PAPERBOAT_DEPS/venv"; '''
+add            = '''[ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; "$V/bin/python" -m pip install --disable-pip-version-check -q "{name}" || exit 1; '''
+add_version    = '''[ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; "$V/bin/python" -m pip install --disable-pip-version-check -q "{name}=={version}" || exit 1; '''
+remove         = '''"$V/bin/python" -m pip uninstall -y -q "{name}" || exit 1; '''
+list           = '''[ -x "$V/bin/python" ] && "$V/bin/python" -m pip list --not-required --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'; exit 0'''
+
 [native]
 requires = "python3"
 entry.session = ["python3", "-u", "{lib}/serve.py", "{ipc}/runtime.sock", "session"]

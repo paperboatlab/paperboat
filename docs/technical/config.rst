@@ -102,6 +102,14 @@ the catalog). From the Julia one:
   (``transports``, ``granularities``), ``[healthcheck]`` (``hello_timeout``)
 - ``[native]``: ``requires`` (the program on the host) and ``entry.<mode>``, to run without a
   container
+- ``[packages]``: how ``paperboat package`` adds, removes and lists a project's packages; a runtime
+  without it has none. ``run`` (the command, ``{script}`` filled in) runs ``start`` + the op's part
+  (``add``, ``add_version`` when a version is given, ``add_url`` for a URL, which only a runtime with it
+  accepts, ``remove``, ``remove_version``) + ``list``, with ``{name}`` and ``{version}`` filled in; ``list``
+  prints ``PKG <name> <version>`` lines. ``writes_project`` makes the project writable for add and remove
+  (Julia's Project.toml). What the Launcher shows: ``registry`` (its name), ``source``, ``shelf`` (``{name,
+  note}`` to start from), ``search`` (``julia-general``: the CLI searches General), and ``note``, said
+  after each add.
 
 .. note:: TODO: every key with its type and default, from ``manifest.cpp``.
 

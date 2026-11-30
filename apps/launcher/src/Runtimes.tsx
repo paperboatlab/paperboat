@@ -67,10 +67,10 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
             <span className="bend">{usable(rt) && <Key onClick={() => void act(`runtime pull ${rt.name}`, `Pulling ${rt.name}`)}>{ready(rt) ? 'Pull again' : 'Pull'}</Key>}</span>
           </div>
           <Tabs label="Runtime" value={view} onChange={setView}
-            tabs={[{value: 'running', label: 'Running', count: leases.filter(alive).length}, {value: 'packages', label: 'Packages'}, {value: 'image', label: 'Image'}, {value: 'events', label: 'Events'}]} />
+            tabs={[{value: 'running', label: 'Running', count: leases.filter(alive).length}, ...(packagesOf(rt) ? [{value: 'packages' as const, label: 'Packages'}] : []), {value: 'image', label: 'Image'}, {value: 'events', label: 'Events'}]} />
           <div className="scroll"><div className="dbody">
             {view === 'running' && <Running client={client} act={act} leases={leases} />}
-            {view === 'packages' && <Packages client={client} act={act} rt={rt} />}
+            {view === 'packages' && packagesOf(rt) && <Packages client={client} act={act} rt={rt} />}
             {view === 'image' && <Image act={act} rt={rt} />}
             {view === 'events' && <Events events={events} />}
           </div></div>
@@ -139,21 +139,14 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
 
 // The kit's PackagePanel: environment = `package list`, add = `package add`, remove = `package remove`; an add
 // downloads and precompiles (minutes, at times): `act`'s toast turns into its end, so the view can change meanwhile.
-// Julia's registry is General through the CLI (`package search|info julia`, cached a day; Julix sends its users
-// here); the others add by name. A shelf to start from before a search.
-const REGISTRY: Record<string, {title: string; source?: string; search?: boolean; shelf: RegistryItem[]}> = {
-  python: {title: 'PyPI', source: 'pypi.org', shelf: []},
-  omc: {title: 'OpenModelica index', shelf: []},
-  julia: {title: 'General', source: 'github.com/JuliaRegistries', search: true, shelf: [
-    {name: 'Plots', note: 'plots through backends (shown as images)'}, {name: 'CairoMakie', note: 'Makie, drawn with Cairo (shown as images)'},
-    {name: 'DataFrames', note: 'tables'}, {name: 'CSV', note: 'read and write CSV'}, {name: 'Optim', note: 'optimisation'},
-    {name: 'DifferentialEquations', note: 'ODEs, SDEs, DAEs'}, {name: 'ControlSystems', note: 'LTI systems, Bode, step'},
-  ]},
-};
+// What it says of the registry comes from the runtime's [packages] (runtime.toml): its name, a shelf to start from,
+// and whether the CLI searches it (`package search|info`, Julia's General, cached a day; Julix sends its users here);
+// else packages add by name. A runtime without [packages] has no Packages tab.
+type Pkgs = {registry: string; source: string; search: boolean; note: string; shelf: RegistryItem[]};
+const packagesOf = (rt: Runtime) => rt.packages as Pkgs | null | undefined;
 /** `package info julia <name> --json` */
 interface Info {name: string; uuid: string; url: string; latest: string; versions: string[]; version_count: number; description: string; stars: number | null; topics: string[]}
 type Folder = {dir: string; label: string; meta?: string};
-const NONE = {title: 'registry', shelf: [] as RegistryItem[], source: undefined, search: false};
 
 // Packages are per folder (each its own package volume): the hubs (Malachite's `hub list`, absent without it), the
 // folders of running sessions and instances, those that have packages already; or any other.
@@ -186,7 +179,7 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
   const [rev, setRev] = useState(0);
   const pickRef = useRef<HTMLSpanElement>(null);
   const folders = useFolders(client, rt.name, rev);
-  const reg = REGISTRY[rt.name] ?? NONE;
+  const reg = packagesOf(rt)!;
   const load = (dir: string) => {
     setPkgs(null);
     setError('');
@@ -218,7 +211,7 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
       const j = await client.run(`package search ${rt.name} ${q}`);
       if (j.state === 'done') {
         const r = j.result as {total: number; results: {name: string}[]; stale: boolean};
-        setOffline(r.stale ? 'offline: the last copy of General' : '');
+        setOffline(r.stale ? `offline: the last copy of ${reg.registry}` : '');
         return {results: r.results, total: r.total};
       }
       setOffline((j.error ?? 'offline').split(' (')[0]);
@@ -226,7 +219,7 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
     }
     const results = [typed(q), ...reg.shelf.filter(i => i.name !== q && `${i.name} ${i.note}`.toLowerCase().includes(q.toLowerCase()))];
     return {results, total: results.length};
-  }, [client, rt.name, reg]);
+  }, [client, rt.name]);  // not reg: each runtimes poll brings a new copy of the same [packages]
   const detail = async (name: string) => {
     const j = await client.run(`package info ${rt.name} ${q(name)}`);
     if (j.state !== 'done') throw new Error(j.error ?? 'failed');
@@ -249,10 +242,10 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
         <PackagePanel runtime={null} busy={busy} error={error} output={output} loading={error ? undefined : 'reading the packages'}
           environment={pkgs && {title: 'environment', path: home(project), tags: ['an add reaches the network, for that step only'], packages: pkgs, empty: 'No packages in this folder yet. Add one from the registry.',
             actions: [{label: 'Reload', run: () => load(project)}], remove: name => void change('remove', name)}}
-          registry={{title: reg.title, source: offline || reg.source, items: reg.shelf, search, detail: reg.search ? detail : undefined, add: name => void change('add', name),
-            itemsLabel: reg.search ? 'to start with; or search General, or type name@version' : 'type a name, or name@version'}} />
+          registry={{title: reg.registry, source: offline || reg.source || undefined, items: reg.shelf, search, detail: reg.search ? detail : undefined, add: name => void change('add', name),
+            itemsLabel: reg.search ? `to start with; or search ${reg.registry}, or type name@version` : 'type a name, or name@version'}} />
       )}
-      {pkgs && <div className="cfoot">a running kernel loads new ones after a restart</div>}
+      {pkgs && <div className="cfoot">a running kernel loads new ones after a restart{reg.note && <><br />{reg.note}</>}</div>}
     </div>
   );
 }

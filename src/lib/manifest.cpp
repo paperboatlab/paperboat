@@ -102,7 +102,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   }
   for (const auto& [k, v] : t) {
     static const std::vector<std::string> known = {"name", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
-                                                   "env", "limits", "capabilities", "native", "healthcheck"};
+                                                   "env", "limits", "capabilities", "native", "packages", "healthcheck"};
     if (std::ranges::find(known, std::string(k.str())) == known.end()) fail(source, std::string(k.str()), "unknown key");
   }
 
@@ -169,6 +169,35 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     m.native_entry = entries((*native)["entry"].as_table(), source, "native.entry");
   }
   if (m.image_ref.empty() && m.native_requires.empty()) fail(source, "image", "a runtime needs an [image] or a [native] recipe");
+  if (const auto* p = t["packages"].as_table()) {
+    static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "remove", "remove_version"};
+    Packages pk;
+    for (const auto& [k, v] : *p) {
+      const std::string key(k.str()), at = "packages." + key;
+      if (std::ranges::find(parts, key) != parts.end()) pk.scripts[key] = str(*p, key, source, true);
+      else if (key == "registry") pk.registry = str(*p, key, source, true);
+      else if (key == "source") pk.source = str(*p, key, source, true);
+      else if (key == "search") pk.search = str(*p, key, source, true);
+      else if (key == "note") pk.note = str(*p, key, source, true);
+      else if (key == "run") pk.run = strings(&v, source, at);
+      else if (key == "writes_project") {
+        if (!v.is_boolean()) fail(source, at, "true or false");
+        pk.writes_project = v.value_or(false);
+      } else if (key == "shelf") {
+        const auto* arr = v.as_array();
+        if (!arr) fail(source, at, "an array of {name, note}");
+        for (const auto& item : *arr) {
+          const auto* i = item.as_table();
+          if (!i) fail(source, at, "an array of {name, note}");
+          pk.shelf.emplace_back(str(*i, "name", source, true), str(*i, "note", source, false));
+        }
+      } else fail(source, at, "unknown key");
+    }
+    if (pk.run.empty()) fail(source, "packages.run", "missing");
+    for (const char* k : {"add", "remove", "list"})
+      if (!pk.scripts.contains(k)) fail(source, std::string("packages.") + k, "missing");
+    m.packages = std::move(pk);
+  }
   if (const auto* hc = t["healthcheck"].as_table())
     m.hello_timeout = duration(str(*hc, "hello_timeout", source, false, "30s"), source, "healthcheck.hello_timeout");
   return m;
@@ -198,7 +227,29 @@ nlohmann::json to_json(const Manifest& m) {
           {"limits", {{"memory", m.limits.memory}, {"cpus", m.limits.cpus}, {"pids", m.limits.pids}}},
           {"transports", m.transports},
           {"granularities", m.granularities},
+          // what a client shows of [packages] (the scripts are the CLI's)
+          {"packages", m.packages ? nlohmann::json{{"registry", m.packages->registry}, {"source", m.packages->source},
+                                                   {"search", !m.packages->search.empty()}, {"note", m.packages->note}, {"shelf", [&] {
+                                                     nlohmann::json shelf = nlohmann::json::array();
+                                                     for (const auto& [n, note] : m.packages->shelf) shelf.push_back({{"name", n}, {"note", note}});
+                                                     return shelf;
+                                                   }()}}
+                                  : nullptr},
           {"source", m.source.string()}};
+}
+
+std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
+                                                                    const std::string& version, bool url) {
+  nlohmann::json policy = nlohmann::json::object();
+  if (op == "add") policy["network"] = true;
+  if (op != "list" && pk.writes_project) policy["writable_project"] = true;
+  std::string script = pk.scripts.contains("start") ? pk.scripts.at("start") : "";
+  if (op != "list") {
+    const std::string part = url ? "add_url" : version.empty() || !pk.scripts.contains(op + "_version") ? op : op + "_version";
+    script += expand({pk.scripts.at(part)}, {{"name", name}, {"version", version}})[0];
+  }
+  script += pk.scripts.at("list");
+  return {expand(pk.run, {{"script", script}}), policy};
 }
 
 int compare_versions(std::string_view a, std::string_view b) {

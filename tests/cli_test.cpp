@@ -236,6 +236,10 @@ TEST_CASE("package search and info read Julia's General registry, cache it, and 
   CHECK(json::parse(cli({"package", "search", "julia", "plot", "--refresh", "--json"}, {}, {gone}).stdout_text)["stale"] == true);
   CHECK(cli({"package", "info", "julia", "Frobnicate"}, {}, {api}).exit_code == 2);
   CHECK(cli({"package", "search", "python", "numpy"}).exit_code == 2);  // the others add by name
+  // which runtimes have packages: those whose runtime.toml has [packages]
+  const auto none = cli({"package", "list", "nosuch", "--project", fs::temp_directory_path().string()});
+  CHECK(none.exit_code == 2);
+  CHECK_THAT(none.stderr_text, ContainsSubstring("packages are for the julia, omc, python runtimes, not nosuch"));
   fs::remove_all(kHome / "cache");
   const auto off = cli({"package", "search", "julia", "data", "--json"}, {}, {gone});
   CHECK(off.exit_code == 1);
