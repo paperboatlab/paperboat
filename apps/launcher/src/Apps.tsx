@@ -46,7 +46,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
   }
   async function from(a: App) {
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
-    if (folder) await act(`app install ${a.name} --from "${folder}"`, `Installing ${a.label} from ${home(folder)}`);
+    if (folder) await act(`app install ${a.name} --from ${q(folder)}`, `Installing ${a.label} from ${home(folder)}`);
   }
   async function showLogs(id: string) {
     const job = await client.run(`session logs ${id}`);

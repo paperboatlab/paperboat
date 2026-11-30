@@ -4,7 +4,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppMark, APPS, Icon, Key, Menu, Pill, RuntimeMark, Spinner, Tabs, Tag, type MenuEntry} from '@paperboatlab/ui';
 import {PackagePanel, type InstalledPackage, type RegistryItem} from '@paperboatlab/ui/packages';
-import type {Client, Lease, Runtime} from '@paperboat/client/browser';
+import {quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
 import type {Act} from './act.ts';
@@ -190,7 +190,7 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
   const load = (dir: string) => {
     setPkgs(null);
     setError('');
-    void client.run(`package list ${rt.name} --project "${dir}"`).then(j =>
+    void client.run(`package list ${rt.name} --project ${q(dir)}`).then(j =>
       j.state === 'done' ? setPkgs((j.result as {packages: InstalledPackage[]}).packages ?? []) : setError(j.error ?? 'failed'));
   };
   const open = (dir: string) => (setProject(dir), setOutput(''), load(dir));
@@ -204,7 +204,7 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
     if (!project) return;
     const what = `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
-    const job = await act(`package ${op} ${rt.name} ${pkg} --project "${project}"`, `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`);
+    const job = await act(`package ${op} ${rt.name} ${q(pkg)} --project ${q(project)}`, `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`);
     setOutput([...job.output, String(job.result ?? job.error ?? '')].join('\n').trim());
     setBusy('');
     load(project);
@@ -228,7 +228,7 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
     return {results, total: results.length};
   }, [client, rt.name, reg]);
   const detail = async (name: string) => {
-    const j = await client.run(`package info ${rt.name} ${name}`);
+    const j = await client.run(`package info ${rt.name} ${q(name)}`);
     if (j.state !== 'done') throw new Error(j.error ?? 'failed');
     const p = j.result as Info;
     return {name: p.name, latest: p.latest, description: p.description, repo: p.url, versions: p.versions, id: p.uuid,
