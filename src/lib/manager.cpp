@@ -159,11 +159,17 @@ json Manager::acquire(const AcquireRequest& req, int client) {
     project = fs::canonical(req.project, ec);
     if (ec || !fs::is_directory(project)) throw std::runtime_error("project folder not found: " + req.project.string());
   }
-  if (req.readonly && !req.work.empty()) {  // the work folder is writable: it can't be the project or hold it
+  if (req.readonly && !req.work.empty()) {  // the work folder is writable: it can't be the project, hold it or be in it
     std::error_code ec;
-    const fs::path r = project.lexically_relative(fs::weakly_canonical(req.work, ec));
-    if (!r.empty() && *r.begin() != "..")
+    const fs::path work = fs::weakly_canonical(req.work, ec);
+    const auto within = [](const fs::path& inner, const fs::path& outer) {
+      const fs::path r = inner.lexically_relative(outer);
+      return !r.empty() && *r.begin() != "..";
+    };
+    if (within(project, work))
       throw std::runtime_error("the work folder " + req.work.string() + " holds the read-only project; give it a folder of its own");
+    if (within(work, project))
+      throw std::runtime_error("the work folder " + req.work.string() + " is inside the read-only project; give it a folder of its own");
   }
 
   std::ostringstream key;

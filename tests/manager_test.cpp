@@ -490,6 +490,9 @@ TEST_CASE("a read-only project is asked of the backend, kept apart, and never wr
   auto over = ro;
   over.work = rig.state;  // holds the example
   CHECK_THROWS_WITH(rig.manager->acquire(over, 1), ContainsSubstring("holds the read-only project"));
+  auto inside = ro;
+  inside.work = ex / "out";  // writable, so the project would be (pb#175)
+  CHECK_THROWS_WITH(rig.manager->acquire(inside, 1), ContainsSubstring("inside the read-only project"));
   auto none = rig.req();
   none.readonly = true;
   CHECK_THROWS_WITH(rig.manager->acquire(none, 1), ContainsSubstring("needs a project"));
