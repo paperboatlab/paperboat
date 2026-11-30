@@ -28,6 +28,11 @@ Each release has three packages per system: ``paperboat-cli`` (``paperboat`` and
 package; the CLI needs it) and ``paperboat-launcher`` (the Launcher). Install all three from the same
 release.
 
+The ``curl … | sudo bash -`` lines below run NodeSource's setup script as root: it adds NodeSource's package
+repository and its signing key, so your package manager installs and updates Node.js 22 from there. To read
+the script first, open its URL in a browser, or save it with ``curl -fsSL -o setup.sh <url>`` and run
+``sudo bash setup.sh``.
+
 **Fedora 40 and 41**, first (their Node.js is older than 22.18):
 
 .. code-block:: sh
@@ -41,7 +46,7 @@ release.
    sudo dnf install podman nodejs
    sudo dnf install ./paperboat-cli-*.x86_64.rpm ./paperboat-devel-*.x86_64.rpm ./paperboat-launcher-*.x86_64.rpm
 
-**Ubuntu** (deb):
+**Ubuntu** and **Debian** (deb; the ``curl`` line adds NodeSource's repository, as above):
 
 .. code-block:: sh
 

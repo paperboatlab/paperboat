@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  linux:
+  install-linux:  # not "linux": that is ci's required check
     # a tag's package run that published its release (head_branch is the tag)
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-24.04
@@ -30,7 +30,7 @@ jobs:
       - run: scripts/install-test-container.sh "${{ matrix.image }}" "$TAG"
         env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag || github.event.workflow_run.head_branch }}" }
 
-  macos:
+  install-macos:
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: macos-15
     timeout-minutes: 30
