@@ -56,9 +56,10 @@ daemon enforces it on every backend, and passes over a backend that can't:
 
 It needs a `project` and can't go with `policy.writable_project` (both refused with an error). Writes
 go to the lease's work folder, the runtime's working directory on every backend, so `open("out.csv",
-"w")` works and lands in the lease's `work`. A write into the project fails, and the Julia and Python
+"w")` works and lands in the lease's `work`. A write into the project fails, and the Julia, Python and omc
 runtimes add to the error: `(the project <path> is read-only: it is an example; copy it to change it, or
-write under the working directory, <work>)`. A station-mode instance on a read-only project is never
+write under the working directory, <work>)`. omc adds it to each line of its reply that names the project
+and says it couldn't write there, inside that line's string. A station-mode instance on a read-only project is never
 the one on the same folder without it (the key includes `readonly`). The lease's `isolation` says
 `native: environment cleaned, project read-only (Landlock)` (or `sandbox-exec`) natively, and the
 runtime gets `PAPERBOAT_READONLY=1`.

@@ -73,7 +73,23 @@ sub omc {   # one expression (characters), omc's reply (characters) with its tra
     last unless $fl & 1;
   }
   $out =~ s/[\r\n]+\z//;
-  return Encode::decode('UTF-8', $out);   # bytes that aren't UTF-8 (a Latin-1 file's comment) become U+FFFD
+  return readonly_hint(Encode::decode('UTF-8', $out));   # bytes that aren't UTF-8 (a Latin-1 file's comment) become U+FFFD
+}
+
+# A write into a read-only project ($PAPERBOAT_READONLY, an example: pb#85) says so and what to do, as the Julia and
+# Python runtimes do (pb#90). omc says "Error writing to file <path>.", a model's own code "<path>: Permission
+# denied" (Landlock) or "Read-only file system" (`:ro`); each such line naming the project gets the words, inside
+# its string literal, before its closing quote.
+sub readonly_hint {
+  my $out = shift;
+  my $project = $ENV{PAPERBOAT_PROJECT} // '';
+  return $out unless $ENV{PAPERBOAT_READONLY} && $project ne '';
+  $project =~ s{/+\z}{};
+  my $hint = " (the project $project is read-only: it is an example; copy it to change it, or write under the working directory, "
+           . POSIX::getcwd() . ')';
+  my $denied = qr/Error writing to file|Permission denied|Read-only file system/;
+  $out =~ s{^(.*?)("?[,;]?)$}{ my ($line, $end) = ($1, $2); $line =~ /\Q$project\E/ && $line =~ $denied ? "$line$hint$end" : "$line$end" }mge;
+  return $out;
 }
 
 my $version = omc('getVersion()');

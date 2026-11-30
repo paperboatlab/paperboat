@@ -134,6 +134,29 @@ TEST_CASE("omc's text is UTF-8 both ways", "[podman]") {
   c->call("release", {{"lease", lease["id"]}});
 }
 
+TEST_CASE("omc says a write into a read-only project is refused and why", "[podman]") {
+  // pb#90: omc's "Error writing to file <path>." into an example carried no hint, so each client added its own.
+  NEED_PODMAN();
+  Daemon d;
+  d.start();
+  const fs::path project = d.root / "project";
+  fs::create_directories(project);
+  auto c = d.client();
+  const json lease = c->call("acquire", {{"runtime", "omc"}, {"mode", "session"}, {"owner", "test"}, {"project", project.string()},
+                                         {"readonly", true}});
+  RuntimeClient rt(lease["ipc"].get<std::string>(), 5min);
+  const auto eval = [&](const std::string& code) { return rt.request("eval", {{"code", code}})["data"]["text/plain"].get<std::string>(); };
+  CHECK(eval("writeFile(getEnvironmentVar(\"PAPERBOAT_PROJECT\") + \"/x.txt\", \"a\")") == "false");
+  const std::string error = eval("getErrorString()");
+  CHECK_THAT(error, ContainsSubstring("x.txt. (the project "));
+  CHECK_THAT(error, ContainsSubstring(" is read-only: it is an example; copy it to change it, or write under the working directory, "));
+  CHECK(error.ends_with(")\n\""));  // still one string literal
+  CHECK(eval("writeFile(\"/x.txt\", \"a\")") == "false");  // outside the project: omc's own words only
+  CHECK(eval("getErrorString()") == "\"Error: Error writing to file /x.txt.\n\"");
+  CHECK_FALSE(fs::exists(project / "x.txt"));
+  c->call("release", {{"lease", lease["id"]}});
+}
+
 TEST_CASE("a crashing runtime fails its lease with its exit code", "[podman]") {
   NEED_PODMAN();
   Daemon d;
