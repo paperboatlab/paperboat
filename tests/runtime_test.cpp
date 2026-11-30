@@ -197,10 +197,11 @@ TEST_CASE("session mode", "[runtime]") {
     auto busy = std::async(std::launch::async, [&] {
       try {
         // Julia: a loop that allocates (a GC safepoint); one that never allocates or yields cannot be
-        // interrupted by any signal in Julia 1.11, and the client restarts the session instead. Not rand():
-        // an interrupt inside its inlined SIMD kernel (Random's xoshiro_bulk_simd) can end Julia 1.11 with
-        // "Unreachable reached" (SIGILL), about once in a hundred, whatever the runtime does.
-        rt.request("eval", {{"code", jl ? "let v = Float64[]; while true; v = zeros(8); end; end" : "while True: pass"}});
+        // interrupted by any signal in Julia 1.11, and the client restarts the session instead. Into a global,
+        // or Julia 1.12+ removes the allocation; and not rand(): an interrupt inside its inlined SIMD kernel
+        // (Random's xoshiro_bulk_simd) can end Julia 1.11 with "Unreachable reached" (SIGILL), about once in
+        // a hundred, whatever the runtime does.
+        rt.request("eval", {{"code", jl ? "while true; global spin = zeros(8); end" : "while True: pass"}});
         return std::string("finished");
       } catch (const RuntimeError& e) {
         return e.type;

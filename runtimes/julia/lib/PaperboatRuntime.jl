@@ -213,16 +213,31 @@ deferring(f) = disable_sigint(() -> task_local_storage(f, DEFERRED, true))
 "f() where SIGINT can land, in a task that otherwise defers it."
 interruptible(f) = get(task_local_storage(), DEFERRED, false) ? reenable_sigint(() -> task_local_storage(f, DEFERRED, false)) : f()
 
-"The root task running a request: an interrupt there is the request's own."
-in_request() = (s = SESSION[]; s !== nothing && current_task() === ROOT[] && s.running[])
+"The root task in a request's own code: an interrupt there is the request's."
+in_request() = (s = SESSION[]; s !== nothing && current_task() === ROOT[] && s.in_code[])
 
 function forward_interrupt()
     r, s = ROOT[], SESSION[]
     (r === nothing || s === nothing || istaskdone(r)) && return
-    if s.running[]
+    if s.in_code[]  # the request's own code, waiting (sleep, I/O): woken with it
         r === current_task() || schedule(r, InterruptException(); error = true)
-    elseif isready(s.jobs)
-        s.pending[] = true  # a request on its way to the root task: it stops as it starts
+    elseif s.running[] || isready(s.jobs)
+        s.pending[] = true  # a request being set up or on its way: it stops as its code starts
+    end
+end
+
+"The request's own code, on the root task: where an interrupt lands, and one held for it as it starts."
+function request_code(f)
+    s = SESSION[]
+    s === nothing && return interruptible(f)
+    interruptible() do
+        s.in_code[] = true
+        try
+            s.pending[] && (s.pending[] = false; throw(InterruptException()))
+            f()
+        finally
+            s.in_code[] = false
+        end
     end
 end
 
@@ -381,7 +396,8 @@ mutable struct Session
     mod::Module
     jobs::Channel{Any}
     running::Threads.Atomic{Bool}
-    pending::Threads.Atomic{Bool}  # an interrupt for the request on its way to the root task
+    pending::Threads.Atomic{Bool}  # an interrupt for the request on its way, or being set up
+    in_code::Threads.Atomic{Bool}  # the root task is in the request's own code (`request_code`)
     marker::String                 # holds the running request's number for the daemon, which interrupts it again if it goes on (pb#114)
     count::Int
 end
@@ -397,7 +413,7 @@ function newmodule()
     end)
     m
 end
-Session(mod::Module, marker::String = "") = Session(mod, Channel{Any}(Inf), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false), marker, 0)
+Session(mod::Module, marker::String = "") = Session(mod, Channel{Any}(Inf), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false), marker, 0)
 
 # The cell's output streams to the client while `f` runs; its displays go there too. Called deferring:
 # only `f`, the cell's own code, can be interrupted. Julia drops an interrupt that lands in type inference,
@@ -416,7 +432,7 @@ function capturing(f, conn::Connection, id)
     end
     done = false
     try
-        value = interruptible(f)
+        value = request_code(f)
         done = true
         return value
     finally
@@ -655,6 +671,7 @@ function main_loop(s::Session)
             (false, e, catch_backtrace())
         finally
             s.running[] = false
+            s.pending[] = false  # it came as the request ended: for none
             mark(s, "")  # at once, not after the reply is made: the daemon interrupts again while it is there
         end
         ok, value, bt = outcome
@@ -824,9 +841,9 @@ function serve_connection(io, mode::String, session, stop::Threads.Event)
                 ok(debug_op(session, args))
             elseif session !== nothing && op == "complete"
                 code, pos = String(args["code"]), Int(args["pos"])
-                put!(session.jobs, (conn, id, () -> interruptible(() -> complete(session, code, pos))))
+                put!(session.jobs, (conn, id, () -> request_code(() -> complete(session, code, pos))))
             elseif session !== nothing && op == "variables"
-                put!(session.jobs, (conn, id, () -> interruptible(() -> variables(session))))
+                put!(session.jobs, (conn, id, () -> request_code(() -> variables(session))))
             elseif session !== nothing && op == "reset"
                 put!(session.jobs, (conn, id, () -> (session.mod = newmodule(); Dict())))
             elseif station !== nothing && op == "load"
