@@ -126,19 +126,16 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
   let home = url;  // the page the window is on: a morph moves an app's window to another app's (below)
   if (opts.app) {
     const id = w.webContents.id;
-    let current = appOf(opts.title);  // the app the window shows; its page's title names it
+    let current = appOf(opts.title);  // the app the window shows: its name as opened, then as a morph says
     appPages.add(id);
     origins.set(id, new URL(url).origin);
     w.on('closed', () => {
       const origin = origins.get(id)!;
       appPages.delete(id), origins.delete(id), lastClosed(current, origin);
     });
-    // the title follows the page (Electron's own), and the window's icon its app; the dock group stays the
-    // app the window was opened as (Chromium fixes the app id when it makes the window)
-    w.webContents.on('page-title-updated', (_e, title) => {
-      if (appOf(title) !== current) current = appOf(title), w.setIcon(iconFor(title));
-    });
-    // a morph: the window is now another app's; the one it left keeps running a while (morphedAway)
+    // a morph (the kit's ?morph=<app>): the window is now that app's; the one it left keeps running a while
+    // (morphedAway). The title follows the page (Electron's own) and the window's icon the app; the dock group
+    // stays the app the window was opened as (Chromium fixes the app id when it makes the window)
     w.webContents.on('did-navigate', (_e, to) => {
       const was = origins.get(id)!, origin = new URL(to).origin;
       if (origin === was) return;
@@ -146,6 +143,8 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
       origins.set(id, origin);
       clearTimeout(leftBehind.get(origin)?.timer), leftBehind.delete(origin);  // back before its time: it stays
       morphedAway(current, was);
+      const next = new URL(to).searchParams.get('morph') ?? '';
+      if (/^[a-z][a-z0-9-]*$/.test(next)) current = next, w.setIcon(iconFor(next));
     });
     // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it
     w.webContents.on('will-prevent-unload', e => {
@@ -163,11 +162,13 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
   });
   // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere. An app's
   // window may go to another app's local page (a morph, paperboat-ui#116), as it may open one (above)
+  let going = home;  // where a navigation is going: a redirect may stay on its page, never go off it (pb#180)
   w.webContents.on('will-navigate', e => {
     if (!samePage(home, e.url) && !(opts.app && isLocal(e.url))) e.preventDefault(), external(e.url);
+    else going = e.url;
   });
   w.webContents.on('will-redirect', e => {
-    if (!samePage(home, e.url)) e.preventDefault();
+    if (!samePage(home, e.url) && !samePage(going, e.url)) e.preventDefault();
   });
   void (url.startsWith('http') ? w.loadURL(url) : w.loadFile(url, {query: opts.query}));
   return w;

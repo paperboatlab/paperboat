@@ -36,7 +36,8 @@ test.beforeAll(async () => {
   for (const name of ['alpha', 'beta']) {
     const dir = join(home, name);
     mkdirSync(dir);
-    writeFileSync(join(dir, 'index.html'), `<!doctype html><meta charset="utf-8"><title>${name[0].toUpperCase() + name.slice(1)} · hub</title><p>${name}</p>`);
+    // titled as the apps title themselves, the workspace first: the window's app is never read from it
+    writeFileSync(join(dir, 'index.html'), `<!doctype html><meta charset="utf-8"><title>lab · ${name[0].toUpperCase() + name.slice(1)}</title><p>${name}</p>`);
     ports[name] = await freePort();
     servers.push(spawn('python3', ['-m', 'http.server', String(ports[name]), '--bind', '127.0.0.1', '--directory', dir], {stdio: 'ignore'}));
   }
@@ -54,10 +55,10 @@ test.afterAll(async () => {
 
 test('a morph: the window goes to the other app and follows it; the one it left stops after keepMinutes', async () => {
   const w = await app.firstWindow();
-  await expect(w).toHaveTitle('Alpha · hub');
-  await w.evaluate(to => location.assign(`${to}?open=a.md&morph=1`), url('beta'));
-  await expect.poll(() => w.url()).toBe(`${url('beta')}?open=a.md&morph=1`);
-  await expect(w).toHaveTitle('Beta · hub');
+  await expect(w).toHaveTitle('lab · Alpha');
+  await w.evaluate(to => location.assign(`${to}?open=a.md&morph=beta`), url('beta'));
+  await expect.poll(() => w.url()).toBe(`${url('beta')}?open=a.md&morph=beta`);
+  await expect(w).toHaveTitle('lab · Beta');
   expect(app.windows()).toHaveLength(1);
   expect(stopped()).toBe('');  // kept running for now
   await expect.poll(stopped, {timeout: 15_000}).toBe(`session stop alpha-${ports.alpha}\n`);
@@ -66,10 +67,10 @@ test('a morph: the window goes to the other app and follows it; the one it left 
 test('back within keepMinutes: the app it left keeps running', async () => {
   writeFileSync(stops, '');
   const w = app.windows()[0];
-  await w.evaluate(to => location.assign(to), url('alpha'));
-  await expect(w).toHaveTitle('Alpha · hub');
-  await w.evaluate(to => location.assign(to), url('beta'));  // beta left, then back before its 3 s
-  await expect(w).toHaveTitle('Beta · hub');
+  await w.evaluate(to => location.assign(`${to}?morph=alpha`), url('alpha'));
+  await expect(w).toHaveTitle('lab · Alpha');
+  await w.evaluate(to => location.assign(`${to}?morph=beta`), url('beta'));  // beta left, then back before its 3 s
+  await expect(w).toHaveTitle('lab · Beta');
   await new Promise(r => setTimeout(r, 4500));
   expect(stopped()).toBe(`session stop alpha-${ports.alpha}\n`);  // alpha's stop, after its 3 s; beta's none
 });
@@ -78,8 +79,15 @@ test('New window: a named window.open still opens a second window', async () => 
   const w = app.windows()[0];
   const opened = app.waitForEvent('window');
   await w.evaluate(to => void window.open(to, 'Alpha'), url('alpha'));
-  await expect(await opened).toHaveTitle('Alpha · hub');
+  await expect(await opened).toHaveTitle('lab · Alpha');
   expect(app.windows()).toHaveLength(2);
+});
+
+test('closing the window stops the app it shows now, by its name', async () => {
+  writeFileSync(stops, '');
+  const w = app.windows().find(x => x.url().startsWith(url('beta')))!;  // the morphed window, on beta (morph=beta)
+  await w.close();
+  await expect.poll(stopped, {timeout: 15_000}).toBe(`session stop beta-${ports.beta}\n`);
 });
 
 test('a page still cannot navigate off to a site', async () => {
