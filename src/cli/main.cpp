@@ -812,6 +812,7 @@ int app_list(Args& a) {
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
     // the file types it owns (paperboat-ui#116): bare extensions, lower case, each in one app's entry only
+    if (e["opens"] && !e["opens"].as_array()) throw Failure("apps.toml: " + name + "'s opens is a list: opens = [\"md\"]");
     if (const auto* o = e["opens"].as_array())
       for (const auto& x : *o) {
         const auto ext = x.value<std::string>();

@@ -97,6 +97,7 @@ TEST_CASE("apps.toml opens: a bad extension or one in two apps fails, saying whi
   CHECK_THAT(error(R"([".psf"])"), ContainsSubstring("b's opens has \".psf\""));
   CHECK_THAT(error(R"(["PSF"])"), ContainsSubstring("lower case"));
   CHECK_THAT(error("[3]"), ContainsSubstring("a value that isn't a string"));
+  CHECK_THAT(error(R"("md")"), ContainsSubstring("b's opens is a list"));  // a string alone is no list
   CHECK(with("[3]").exit_code != 0);
   fs::remove_all(data);
 }
