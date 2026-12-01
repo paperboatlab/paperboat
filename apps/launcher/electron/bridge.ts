@@ -29,6 +29,8 @@ export interface Bridge {
   onGoto(fn: (to: Goto) => void): () => void;
   /** `fn` when a session this Launcher stopped (an app's last window closed) has ended; returns stop. */
   onSessions(fn: () => void): () => void;
+  /** `fn` with settings.json as it is, each time it changes (any app, the Launcher, a hand edit); returns stop. */
+  onSettings(fn: (raw: unknown) => void): () => void;
 }
 
 /** Where the Launcher's page goes (`paperboat launcher --page runtimes --runtime julia`). */

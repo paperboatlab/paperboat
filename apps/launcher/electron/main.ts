@@ -7,7 +7,7 @@
 
 import {app, BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
 import {spawn} from 'node:child_process';
-import {chmodSync, existsSync, readFileSync, rmSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch} from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir} from 'node:os';
 import {delimiter, isAbsolute, join} from 'node:path';
@@ -112,6 +112,21 @@ function morphedAway(origin: string) {
   if (ms <= 0) return stop();
   leftBehind.set(origin, setTimeout(stop, ms));
 }
+// settings.json (paperboat-ui#124) changed, by any app, the Launcher or a hand edit: the Launcher's own windows take it
+// at once (an app's window hears it from its own server); once its writes settle
+let settingsSoon: NodeJS.Timeout | undefined;
+const sendSettings = () => {
+  let raw: unknown = {};
+  try { raw = JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8')); } catch { /* none yet, or mid-write: the next change sends it */ }
+  for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:settings', raw);
+};
+try {
+  mkdirSync(PAPERBOAT_HOME, {recursive: true});
+  watch(PAPERBOAT_HOME, (_e, f) => {
+    if (f === 'settings.json') clearTimeout(settingsSoon), (settingsSoon = setTimeout(sendSettings, 100));
+  }).on('error', () => {});
+} catch { /* no home to watch: settings show as read at start */ }
+
 app.on('before-quit', () => {
   for (const [origin, timer] of leftBehind) clearTimeout(timer), leftBehind.delete(origin), lastClosed(origin);
 });

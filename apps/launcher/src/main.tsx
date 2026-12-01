@@ -5,12 +5,14 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createClient} from '@paperboat/client/browser';
 import {App} from './App.tsx';
-import {bridgeTransport} from './bridge.ts';
+import {loadSettings} from '@paperboatlab/ui/workspace';
+import {bridgeTransport, settingsIO} from './bridge.ts';
 
 document.documentElement.dataset.app = 'paperboat';
 const client = createClient(bridgeTransport());
-createRoot(document.getElementById('root')!).render(
+// the settings first (theme, size: the first frame has them), then the Launcher
+void loadSettings(settingsIO).then(settings => createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App client={client} />
+    <App client={client} settings={settings} />
   </StrictMode>,
-);
+));

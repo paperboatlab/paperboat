@@ -1,6 +1,7 @@
 // The page's transport: the main process runs the CLI (electron/main.ts) through window.paperboat.
 import {CliError, type Transport} from '@paperboat/client/browser';
 import type {Bridge} from '../electron/bridge.ts';
+import type {SettingsIO} from '@paperboatlab/ui/workspace';
 
 declare global {
   interface Window {
@@ -9,6 +10,13 @@ declare global {
 }
 
 export const bridge = () => window.paperboat;
+
+/** settings.json through the CLI (`paperboat settings`, `settings set`: its lock), live as main pushes it. */
+export const settingsIO: SettingsIO = {
+  get: () => bridgeTransport().call(['settings']),
+  put: patch => bridgeTransport().call(['settings', 'set', JSON.stringify(patch)]),
+  watch: on => window.paperboat.onSettings(on),
+};
 
 export function bridgeTransport(b: Bridge = window.paperboat): Transport {
   return {

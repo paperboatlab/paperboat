@@ -3,7 +3,7 @@
 // @paperboat/client: every key runs a command line, the CLI's own words.
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {About, AppMark, Key, Notifications, Pill, Rail, ScaleSetting, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, ThemeSetting, Toasts, WindowKeys, chordMatches, isScale, isTheme, readStored, useScale, useTheme, useToasts, writeStored, type Command, type Scale, type RailItem, type Credit, type SearchItem, type Theme} from '@paperboatlab/ui';
+import {About, AppMark, AppSettings, GeneralSettings, Key, Notifications, Pill, Rail, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, Toasts, WindowKeys, chordMatches, readStored, useScale, useTheme, useToasts, writeStored, type Command, type RailItem, type Credit, type SearchItem} from '@paperboatlab/ui';
 import type {Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
@@ -11,7 +11,9 @@ import {makeAct} from './act.ts';
 import {bridge} from './bridge.ts';
 import {Apps} from './Apps.tsx';
 import {useUpdates} from './Updates.tsx';
-import {isAutoUpdate, type AutoUpdate} from './update.ts';
+import type {AutoUpdate} from './update.ts';
+import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
+import {settingsIO} from './bridge.ts';
 import {Console} from './Console.tsx';
 import {Hubs} from './Hubs.tsx';
 import {Runtimes} from './Runtimes.tsx';
@@ -40,14 +42,14 @@ const query = new URLSearchParams(location.search);
 const first: Goto = {page: query.get('page') ?? 'apps', runtime: query.get('runtime') ?? undefined};
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
-export function App({client}: {client: Client}) {
+export function App({client, settings: loaded}: {client: Client; settings: LoadedSettings}) {
   const state = useStore(client, s => s);
-  const [theme, setTheme] = useState<Theme>(() => readStored('paperboat.theme', isTheme) ?? 'system');
-  useTheme(theme);
-  const [scale, setScale] = useState<Scale>(() => readStored('paperboat.scale', isScale) ?? 1);
-  useScale(scale);
+  // every app's settings ($PAPERBOAT_HOME/settings.json through the kit's schema), live: a change anywhere shows here
+  const [shared, set] = useSettings(settingsIO, loaded);
+  useTheme(shared.theme);
+  useScale(shared.scale);
+  const auto = shared['launcher.updates'] as AutoUpdate;
   const [wide, setWide] = useState(() => readStored('paperboat.launcher.rail.wide', isBool) ?? false);
-  const [auto, setAuto] = useState<AutoUpdate>(() => readStored('paperboat.launcher.updates', isAutoUpdate) ?? 'off');
   const [page, setPage] = useState<Page>(isPage(first.page) ? first.page : 'apps');
   const [want, setWant] = useState<Goto>(first);  // the runtime Runtimes opens on, from the same command line
   const [search, setSearch] = useState(false);
@@ -58,10 +60,7 @@ export function App({client}: {client: Client}) {
   const notes = useToasts();
   const {toasts, show, dismiss} = notes;
   const act = useMemo(() => makeAct(client, show), [client, show]);
-  useEffect(() => writeStored('paperboat.theme', theme), [theme]);
-  useEffect(() => writeStored('paperboat.scale', scale), [scale]);
   useEffect(() => writeStored('paperboat.launcher.rail.wide', wide), [wide]);
-  useEffect(() => writeStored('paperboat.launcher.updates', auto), [auto]);
 
   useEffect(() => {
     void client.refresh({runtimes: true});
@@ -189,21 +188,21 @@ export function App({client}: {client: Client}) {
       )}
       {settings && (
         <Settings app="Launcher" page={settings} onClose={() => setSettings(null)} pages={[
-          {id: 'general', label: 'General', icon: 'settings-gear', body: <><ThemeSetting theme={theme} onTheme={setTheme} /><ScaleSetting scale={scale} onScale={setScale} /></>},
+          {id: 'general', label: 'General', icon: 'settings-gear', body: <GeneralSettings settings={shared} set={set} />},
           {id: 'launcher', label: 'Launcher', icon: 'mark-paperboat', body: (
+            <>
+            <AppSettings app="launcher" settings={shared} set={set} />
             <SettingsSection title="Updates">
               <SettingRow label="Update channel" hint="Release: tested versions. Beta: the next version early. Dev: every change on main">
                 <Segmented label="Update channel" value={(about?.channel ?? 'release') as 'release' | 'beta' | 'dev'}
                   options={[{value: 'release', label: 'Release'}, {value: 'beta', label: 'Beta'}, {value: 'dev', label: 'Dev'}]}
                   onChange={ch => void act(`channel ${ch}`, `Channel ${ch}`, {quiet: true}).then(loadAbout)} />
               </SettingRow>
-              <SettingRow label="Automatic updates" hint="Check and ask: looks for a newer release at start and every six hours, and asks before it installs. Nothing installs on its own">
-                <Segmented label="Automatic updates" value={auto} options={[{value: 'off', label: 'Off'}, {value: 'ask', label: 'Check and ask'}]} onChange={setAuto} />
-              </SettingRow>
               <SettingRow label="Version" hint={about ? `paperboat ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : undefined}>
                 <Key size="sm" icon="cloud-download" onClick={checkUpdates}>Check for updates</Key>
               </SettingRow>
             </SettingsSection>
+            </>
           )},
           {id: 'shortcuts', label: 'Shortcuts', icon: 'keys', body: <ShortcutList commands={KEYS(pages)} menus={[{id: 'launcher', label: 'Launcher'}, {id: 'pages', label: 'Pages'}]} />},
         ]} />

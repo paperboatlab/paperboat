@@ -38,6 +38,11 @@ const bridge: Bridge = {
     ipcRenderer.on('launcher:sessions', on);
     return () => void ipcRenderer.off('launcher:sessions', on);
   },
+  onSettings(fn) {
+    const on = (_e: unknown, raw: unknown) => fn(raw);
+    ipcRenderer.on('launcher:settings', on);
+    return () => void ipcRenderer.off('launcher:settings', on);
+  },
   onGoto(fn) {
     const on = (_e: unknown, to: Goto) => fn(to);
     ipcRenderer.on('launcher:goto', on);

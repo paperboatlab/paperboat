@@ -22,7 +22,6 @@ export interface Installed extends Check {
 
 /** Settings › Launcher › Automatic updates: never installs on its own. */
 export type AutoUpdate = 'off' | 'ask';
-export const isAutoUpdate = (v: unknown): v is AutoUpdate => v === 'off' || v === 'ask';
 /** "Check and ask" looks this often (and once at start). */
 export const CHECK_EVERY_MS = 6 * 3600_000;
 
