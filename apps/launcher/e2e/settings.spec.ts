@@ -3,6 +3,7 @@
 // shows here at once, no restart.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
+import {execFileSync} from 'node:child_process';
 import {existsSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tempHome} from './home.ts';
@@ -24,6 +25,11 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  // the Launcher starts paperboatd (its pages ask for runtimes): stopped here, as launcher.spec does, or teardown waits on it
+  for (const argv of [['session', 'stop', '--all'], ['daemon', 'stop']])
+    try {
+      execFileSync(bin, argv, {env, timeout: 15_000});
+    } catch {}
   await Promise.race([app?.close(), new Promise(r => setTimeout(r, 15_000))]);
   rmSync(home, {recursive: true, force: true});
 });
