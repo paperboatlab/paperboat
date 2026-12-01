@@ -1606,11 +1606,25 @@ int package_info(Args& a) {
 // per key) and a reader can tell the newer of two copies. Nothing is ever written over a file it can't read.
 fs::path settings_file() { return paths::home() / "settings.json"; }
 // The file as it is: {} when there is none; a file that isn't a JSON object is no settings (`broken`).
+// JSON nested no deeper than any setting (64): deeper is no settings (`deep`), refused before it is built (parsing one
+// 100 000 deep overran the stack)
+json parse_settings_json(const std::string& text, bool* deep = nullptr) {
+  struct TooDeep {};
+  try {
+    return json::parse(text, [](int depth, json::parse_event_t, json&) {
+      if (depth > 64) throw TooDeep{};
+      return true;
+    }, false);
+  } catch (const TooDeep&) {
+    if (deep) *deep = true;
+    return json::value_t::discarded;
+  }
+}
 json read_settings(bool* broken = nullptr) {
   std::ifstream in(settings_file());
   if (!in) return json::object();
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  json j = json::parse(text, nullptr, false);
+  json j = parse_settings_json(text);
   if (broken) *broken = !j.is_object() && text.find_first_not_of(" \t\r\n") != std::string::npos;
   return j.is_object() ? j : json::object();
 }
@@ -1638,11 +1652,9 @@ void write_whole(const fs::path& to, const std::string& text) {
 int paperboat_settings(Args& a) {
   if (a.arg(0) == "set") {
     const std::string text = !a.arg(1).empty() ? a.arg(1) : std::string(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
-    // a value nested past any setting's (64 deep) is refused before it is read: parsing one 100 000 deep overran the stack
-    const json patch = json::parse(text, [](int depth, json::parse_event_t, json&) {
-      if (depth > 64) throw Failure("settings set: a patch nested more than 64 deep", 2);
-      return true;
-    }, false);
+    bool deep = false;
+    const json patch = parse_settings_json(text, &deep);
+    if (deep) throw Failure("settings set: a patch nested more than 64 deep", 2);
     if (!patch.is_object()) throw Failure("settings set takes a JSON object (argument or stdin): the settings that changed", 2);
     const FileLock lock(paths::home() / "settings.json.lock");
     // with the lock held no writer is mid-write: a temp file still here is one a killed writer left

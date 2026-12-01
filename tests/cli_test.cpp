@@ -152,6 +152,15 @@ TEST_CASE("settings: nothing written over a file it can't read, nor a cut file o
   const auto deep = cli_sh(R"("$1" settings set < "$2")", {(kHome / "patch.json").string()});
   CHECK(deep.exit_code == 2);
   CHECK_THAT(deep.stderr_text + deep.stdout_text, ContainsSubstring("nested more than 64 deep"));
+  // a hand-edited file nested 100 000 deep: read as none (never a crash), kept aside by the next write
+  std::ofstream(file) << "{\"a\":" << std::string(100000, '[') << std::string(100000, ']') << "}";
+  const auto deep_read = cli({"settings"});
+  CHECK(deep_read.exit_code == 0);
+  CHECK(json::parse(deep_read.stdout_text) == json::object());
+  CHECK(cli({"settings", "set", R"({"scale": 1})"}).exit_code != 0);   // "isn't JSON: kept as …"
+  CHECK_FALSE(fs::exists(file));
+  for (const auto& e : fs::directory_iterator(kHome))
+    if (e.path().filename().string().starts_with("settings.json.bad-")) fs::remove(e.path());
   fs::remove(file);
   fs::remove(kHome / "patch.json");
 }
