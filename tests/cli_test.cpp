@@ -12,6 +12,8 @@
 #include <fstream>
 #include <sstream>
 #include <random>
+#include <regex>
+#include <set>
 #include <thread>
 
 #ifndef _WIN32
@@ -82,6 +84,23 @@ TEST_CASE("unknown commands and apps fail cleanly", "[cli]") {
   CHECK_THAT(cli({"app", "open", "malachite"}).stderr_text, ContainsSubstring("paperboat app install malachite"));
 }
 
+TEST_CASE("apps.toml opens: a bad extension or one in two apps fails, saying which", "[cli]") {
+  const fs::path data = kHome / "opens-data";
+  fs::create_directories(data);
+  const auto with = [&](const std::string& opens) {
+    std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"a\"\nlabel = \"A\"\nopens = [\"md\"]\n[[apps]]\nname = \"b\"\nlabel = \"B\"\nopens = " << opens << "\n";
+    return cli({"app", "list", "--json"}, data);
+  };
+  CHECK(json::parse(with(R"(["psf", "pst"])").stdout_text)[1]["opens"] == json::array({"psf", "pst"}));
+  const auto error = [&](const std::string& opens) { return json::parse(with(opens).stdout_text)["error"].get<std::string>(); };
+  CHECK_THAT(error(R"(["md"])"), ContainsSubstring(".md is in both a's and b's opens"));
+  CHECK_THAT(error(R"([".psf"])"), ContainsSubstring("b's opens has \".psf\""));
+  CHECK_THAT(error(R"(["PSF"])"), ContainsSubstring("lower case"));
+  CHECK_THAT(error("[3]"), ContainsSubstring("a value that isn't a string"));
+  CHECK(with("[3]").exit_code != 0);
+  fs::remove_all(data);
+}
+
 TEST_CASE("the registries: the apps, the five toolkits", "[cli]") {
   const auto apps = json::parse(cli({"apps", "--json"}).stdout_text);
   REQUIRE(apps.size() >= 3);
@@ -94,6 +113,12 @@ TEST_CASE("the registries: the apps, the five toolkits", "[cli]") {
     CHECK(a["opens"].is_array());
   }
   CHECK(apps[0]["opens"] == json::array({"md"}));  // who opens a file comes from the manifest (paperboat-ui#116)
+  std::set<std::string> seen;  // the shipped registry: bare lower-case extensions, each in one app only
+  for (const auto& a : apps)
+    for (const auto& x : a["opens"]) {
+      CHECK(std::regex_match(x.get<std::string>(), std::regex("[a-z0-9]+")));
+      CHECK(seen.insert(x.get<std::string>()).second);
+    }
   const auto t = json::parse(cli({"toolkits", "--json"}).stdout_text);
   REQUIRE(t.size() == 5);
   for (const auto& k : t)  // the base toolkit is built into Simplicial; the optional ones are their own repositories
