@@ -105,6 +105,49 @@ TEST_CASE("settings: a patch merged under a lock (null drops a key); twenty writ
   fs::remove(file);
 }
 
+// `script` in sh with the CLI's environment ($1 the CLI, then `args`): for stdin and limits cli() can't give
+ProcessResult cli_sh(const std::string& script, std::vector<std::string> args = {}) {
+  args.insert(args.begin(), {"sh", "-c", script, "sh", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"});
+  return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()},
+                                            {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}}, std::chrono::seconds(30));
+}
+
+TEST_CASE("settings: nothing written over a file it can't read, nor a cut file on a failed write; a patch on stdin", "[cli]") {
+  const fs::path file = kHome / "settings.json";
+  fs::create_directories(kHome);
+  // a file that isn't JSON: refused, kept aside as settings.json.bad-<time>, never overwritten; the next change starts afresh
+  std::ofstream(file) << R"({"theme": "dark", "editor.keymap": "vim",)";
+  const auto r = cli({"settings", "set", R"({"scale": 1.25})"});
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text + r.stdout_text, ContainsSubstring("isn't JSON: kept as"));
+  CHECK_FALSE(fs::exists(file));
+  int kept = 0;
+  for (const auto& e : fs::directory_iterator(kHome))
+    if (e.path().filename().string().starts_with("settings.json.bad-")) {
+      ++kept;
+      std::ifstream in(e.path());
+      CHECK(std::string((std::istreambuf_iterator<char>(in)), {}) == R"({"theme": "dark", "editor.keymap": "vim",)");
+      fs::remove(e.path());
+    }
+  CHECK(kept == 1);
+  CHECK(json::parse(cli({"settings", "set", R"({"scale": 1.25})"}).stdout_text)["scale"] == 1.25);
+  // a write cut short (a full disk: here a file size limit) leaves the file as it was, and says so
+  const std::string before = [&] { std::ifstream in(file); return std::string((std::istreambuf_iterator<char>(in)), {}); }();
+  const std::string big = json{{"editor.themes", {{"mine", {{"base", std::string(4000, 'x')}}}}}}.dump();
+  const auto cut = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" settings set "$2")", {big});
+  CHECK(cut.exit_code != 0);
+  CHECK_THAT(cut.stderr_text + cut.stdout_text, ContainsSubstring("the file stays as it was"));
+  { std::ifstream in(file); CHECK(std::string((std::istreambuf_iterator<char>(in)), {}) == before); }
+  // stdin, past any argument's limit (128 KiB)
+  const std::string huge = json{{"editor.themes", {{"mine", {{"base", std::string(200000, 'y')}}}}}}.dump();
+  std::ofstream(kHome / "patch.json") << huge;
+  const auto in = cli_sh(R"("$1" settings set < "$2")", {(kHome / "patch.json").string()});
+  CHECK(in.exit_code == 0);
+  CHECK(json::parse(cli({"settings"}).stdout_text)["editor.themes"]["mine"]["base"].get<std::string>().size() == 200000);
+  fs::remove(file);
+  fs::remove(kHome / "patch.json");
+}
+
 TEST_CASE("apps.toml opens: a bad extension or one in two apps fails, saying which", "[cli]") {
   const fs::path data = kHome / "opens-data";
   fs::create_directories(data);

@@ -637,7 +637,11 @@ struct FileLock {
     std::error_code ec;
     fs::create_directories(lock.parent_path(), ec);
     fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (fd >= 0) ::flock(fd, LOCK_EX);
+    if (fd < 0 || ::flock(fd, LOCK_EX) != 0) {   // unlocked, two writers would lose each other's work
+      const std::string why = std::strerror(errno);
+      if (fd >= 0) ::close(fd);
+      throw Failure("can't lock " + lock.string() + ": " + why);
+    }
   }
   ~FileLock() { if (fd >= 0) ::close(fd); }
   FileLock(const FileLock&) = delete;
@@ -1596,32 +1600,63 @@ int package_info(Args& a) {
 // ── Paperboat ──
 
 // settings.json (paperboat-ui#124): every app's and the Launcher's settings; the kit's schema says what each is.
-// `settings` prints it; `settings set <json>` merges a patch (its keys; null drops one) over the file as it is, under a
-// lock, with `rev` one more, written whole and renamed. The one writer every app's server and the Launcher use, so two
-// changes at once both land (last writer wins per key) and a reader can tell the newer of two copies.
+// `settings` prints it; `settings set [<json>]` merges a patch (the argument, else stdin: no size limit; its keys, any
+// JSON value, null drops one) over the file as it is, under a lock, with `rev` one more, written whole, synced and
+// renamed. The one writer every app's server and the Launcher use, so two changes at once both land (last writer wins
+// per key) and a reader can tell the newer of two copies. Nothing is ever written over a file it can't read.
 fs::path settings_file() { return paths::home() / "settings.json"; }
-json read_settings() {
+// The file as it is: {} when there is none; a file that isn't a JSON object is no settings (`broken`).
+json read_settings(bool* broken = nullptr) {
   std::ifstream in(settings_file());
-  json j = in ? json::parse(in, nullptr, false) : json::object();
+  if (!in) return json::object();
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  json j = json::parse(text, nullptr, false);
+  if (broken) *broken = !j.is_object() && text.find_first_not_of(" \t\r\n") != std::string::npos;
   return j.is_object() ? j : json::object();
+}
+// `text` to `to`, all of it or nothing: a temp file written, synced and closed, each checked, then renamed over.
+void write_whole(const fs::path& to, const std::string& text) {
+  const fs::path tmp = to.string() + "." + std::to_string(::getpid()) + ".tmp";
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  bool ok = fd >= 0;
+  for (std::size_t at = 0; ok && at < text.size();) {
+    const ssize_t n = ::write(fd, text.data() + at, text.size() - at);
+    if (n < 0 && errno == EINTR) continue;
+    ok = n > 0;
+    if (ok) at += static_cast<std::size_t>(n);
+  }
+  ok = ok && ::fsync(fd) == 0;
+  const std::string why = std::strerror(errno);
+  if (fd >= 0 && ::close(fd) != 0) ok = false;
+  std::error_code ec;
+  if (ok) fs::rename(tmp, to, ec);
+  if (!ok || ec) {
+    fs::remove(tmp, ec);
+    throw Failure("can't write " + to.string() + ": " + (ok ? ec.message() : why) + "; the file stays as it was");
+  }
 }
 int paperboat_settings(Args& a) {
   if (a.arg(0) == "set") {
-    const json patch = json::parse(a.arg(1), nullptr, false);
-    if (!patch.is_object()) throw Failure("settings set takes a JSON object: the settings that changed", 2);
+    const std::string text = !a.arg(1).empty() ? a.arg(1) : std::string(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
+    const json patch = json::parse(text, nullptr, false);
+    if (!patch.is_object()) throw Failure("settings set takes a JSON object (argument or stdin): the settings that changed", 2);
     const FileLock lock(paths::home() / "settings.json.lock");
-    json s = read_settings();
+    bool broken = false;
+    json s = read_settings(&broken);
+    if (broken) {   // someone's settings, unreadable: kept aside, never written over; the next change starts afresh
+      const fs::path kept = settings_file().string() + ".bad-" + std::to_string(std::time(nullptr));
+      fs::rename(settings_file(), kept);
+      throw Failure(settings_file().string() + " isn't JSON: kept as " + kept.string() + ", nothing written; change the setting again to start a new file");
+    }
     for (const auto& [k, v] : patch.items())
       if (k == "version" || k == "rev") continue;
       else if (v.is_null()) s.erase(k);
       else s[k] = v;   // a value of any kind (the editor's own themes are a table): the kit's schema checks them
     s["version"] = 1;
     s["rev"] = (s.contains("rev") && s["rev"].is_number_integer() ? s["rev"].get<std::int64_t>() : 0) + 1;
-    const fs::path tmp = settings_file().string() + "." + std::to_string(::getpid()) + ".tmp";
-    std::ofstream(tmp) << s.dump(2) << "\n";
-    fs::rename(tmp, settings_file());
+    write_whole(settings_file(), s.dump(2) + "\n");
   } else if (!a.arg(0).empty()) {
-    throw Failure("paperboat settings [set <json>]", 2);
+    throw Failure("paperboat settings [set [<json>]]", 2);
   }
   print_json(read_settings());
   return 0;

@@ -235,7 +235,7 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.settings"
 name = "settings"
-args = "[set <json>]"
+args = "[set [<json>]]"
 desc = "Every app's settings (settings.json); set merges the ones given"
 group = "Paperboat"
 
