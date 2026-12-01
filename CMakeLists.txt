@@ -15,15 +15,18 @@ include(GNUInstallDirs)
 option(PAPERBOAT_BUILD_TESTS "Build the Catch2 tests" ${PROJECT_IS_TOP_LEVEL})
 
 include(FetchContent)
-# The system's first (json-devel, nlohmann-json3-dev, brew's nlohmann-json); else the release, its URL given three times:
-# ExternalProject tries each in turn, so a failed download (GitHub's asset store answering 618, pb#218) is tried again
+# The system's first (json-devel, nlohmann-json3-dev, brew's nlohmann-json); else the release, from three URLs:
+# ExternalProject tries each in turn, so a failed download (GitHub's asset store answering 618, pb#218) is tried again.
+# They differ (?try=N), as it skips a URL that failed once; DOWNLOAD_NAME keeps the file's .tar.xz
 set(PAPERBOAT_JSON_URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz)
 FetchContent_Declare(nlohmann_json
-  URL ${PAPERBOAT_JSON_URL} ${PAPERBOAT_JSON_URL} ${PAPERBOAT_JSON_URL}
+  URL ${PAPERBOAT_JSON_URL}?try=1 ${PAPERBOAT_JSON_URL}?try=2 ${PAPERBOAT_JSON_URL}?try=3
+  DOWNLOAD_NAME json.tar.xz
   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
   FIND_PACKAGE_ARGS 3.11)
 FetchContent_Declare(tomlplusplus
   URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.4.0.tar.gz
+  URL_HASH SHA256=8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155
   FIND_PACKAGE_ARGS 3.4)
 FetchContent_MakeAvailable(nlohmann_json tomlplusplus)
 
@@ -102,8 +105,10 @@ if(APPLE)  # no system nlohmann_json to depend on: the devel package carries its
   set(json_include ${nlohmann_json_SOURCE_DIR}/include)
   if(NOT nlohmann_json_SOURCE_DIR)
     get_target_property(json_include nlohmann_json::nlohmann_json INTERFACE_INCLUDE_DIRECTORIES)
+    list(GET json_include 0 json_include)  # it can hold more than one folder
   endif()
-  install(DIRECTORY ${json_include}/nlohmann DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
+  file(REAL_PATH "${json_include}/nlohmann" json_dir)  # Homebrew's include/nlohmann is a link into its Cellar
+  install(DIRECTORY "${json_dir}" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
 endif()
 
 # ── packages: rpm and deb (x86_64) and a macOS .pkg (arm64); Windows is a pb issue ──
@@ -159,6 +164,7 @@ include(CPack)
 if(PAPERBOAT_BUILD_TESTS)
   FetchContent_Declare(Catch2
     URL https://github.com/catchorg/Catch2/archive/refs/tags/v3.16.1.tar.gz
+    URL_HASH SHA256=d16bd1b8b2364918bd472cb216394acb93bde6784890df0d91bccfb3f28d777d
     FIND_PACKAGE_ARGS 3)
   FetchContent_MakeAvailable(Catch2)
   enable_testing()
