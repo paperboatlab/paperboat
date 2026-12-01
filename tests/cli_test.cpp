@@ -84,15 +84,15 @@ TEST_CASE("unknown commands and apps fail cleanly", "[cli]") {
   CHECK_THAT(cli({"app", "open", "malachite"}).stderr_text, ContainsSubstring("paperboat app install malachite"));
 }
 
-TEST_CASE("settings: a patch merged under a lock; twenty writers at once all land, rev counts them", "[cli]") {
+TEST_CASE("settings: a patch merged under a lock (null drops a key); twenty writers at once all land, rev counts them", "[cli]") {
   const fs::path file = kHome / "settings.json";
   fs::create_directories(kHome);
   std::ofstream(file) << R"({"version": 1, "theme": "dark", "launcher": {"tray": true}})";
-  const json one = json::parse(cli({"settings", "set", R"({"scale": 1.25, "nested": {"x": 1}, "rev": 99})"}).stdout_text);
-  CHECK(one["theme"] == "dark");          // what it doesn't name stays
-  CHECK(one["launcher"]["tray"] == true);
+  const json one = json::parse(cli({"settings", "set", R"({"scale": 1.25, "editor.themes": {"mine": {"base": "fleet"}}, "theme": null, "rev": 99})"}).stdout_text);
+  CHECK_FALSE(one.contains("theme"));     // null drops a key
+  CHECK(one["launcher"]["tray"] == true); // what it doesn't name stays
   CHECK(one["scale"] == 1.25);
-  CHECK_FALSE(one.contains("nested"));    // plain values only
+  CHECK(one["editor.themes"]["mine"]["base"] == "fleet");  // a table too
   CHECK(one["rev"] == 1);                 // the file's own count, never the patch's
   CHECK(cli({"settings", "set", "[1]"}).exit_code == 2);
   std::vector<std::thread> writers;

@@ -1596,7 +1596,7 @@ int package_info(Args& a) {
 // ── Paperboat ──
 
 // settings.json (paperboat-ui#124): every app's and the Launcher's settings; the kit's schema says what each is.
-// `settings` prints it; `settings set <json>` merges a patch (its keys, plain values) over the file as it is, under a
+// `settings` prints it; `settings set <json>` merges a patch (its keys; null drops one) over the file as it is, under a
 // lock, with `rev` one more, written whole and renamed. The one writer every app's server and the Launcher use, so two
 // changes at once both land (last writer wins per key) and a reader can tell the newer of two copies.
 fs::path settings_file() { return paths::home() / "settings.json"; }
@@ -1612,7 +1612,9 @@ int paperboat_settings(Args& a) {
     const FileLock lock(paths::home() / "settings.json.lock");
     json s = read_settings();
     for (const auto& [k, v] : patch.items())
-      if (k != "version" && k != "rev" && (v.is_string() || v.is_number() || v.is_boolean())) s[k] = v;
+      if (k == "version" || k == "rev") continue;
+      else if (v.is_null()) s.erase(k);
+      else s[k] = v;   // a value of any kind (the editor's own themes are a table): the kit's schema checks them
     s["version"] = 1;
     s["rev"] = (s.contains("rev") && s["rev"].is_number_integer() ? s["rev"].get<std::int64_t>() : 0) + 1;
     const fs::path tmp = settings_file().string() + "." + std::to_string(::getpid()) + ".tmp";
