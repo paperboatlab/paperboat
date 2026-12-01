@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""usage: scripts/check_toolkits.py [toolkits.toml] : each optional toolkit's `blocks` is what its repository ships
+"""usage: scripts/check_toolkits.py [toolkits.toml] : each optional toolkit's `blocks` is what its repository ships,
+and each of its `commits` is what its release tag points at
 
 A toolkit's blocks are its folders src/<package>/<block>/<block>.cpp and the types a package's blocks.toml
 defines (as `paperboat toolkit info` reads them), less the types Simplicial has built in: a flow missing one
 of those never asks for the toolkit. Clones Simplicial ($SIMPLICIAL_REF, default main) and each toolkit's
 `repo` (default branch), so the registry can't drift from them. Exits 1 and prints the right list on a mismatch.
+A pinned tag gone or moved fails too (Simplicial would refuse the install); a release tag not pinned is only noted.
 """
 
 import os
@@ -28,6 +30,28 @@ def blocks(src: Path) -> set[str]:
     return out
 
 
+def tag_commits(url: str) -> dict[str, str]:
+    """Each tag's commit: an annotated tag's peeled ^{} line wins over its tag object."""
+    out: dict[str, str] = {}
+    listing = subprocess.run(["git", "ls-remote", "--tags", url], check=True, capture_output=True, text=True).stdout
+    for line in listing.splitlines():
+        sha, ref = line.split()
+        tag = ref.removeprefix("refs/tags/")
+        if tag.endswith("^{}"):
+            out[tag[:-3]] = sha
+        else:
+            out.setdefault(tag, sha)
+    return out
+
+
+def pins_differ(pinned: dict[str, str], tags: dict[str, str]) -> list[str]:
+    return [f"{t}: pinned {c}, the tag is {tags.get(t, 'gone')}" for t, c in sorted(pinned.items()) if tags.get(t) != c]
+
+
+assert pins_differ({"v1": "a", "v2": "b", "v3": "c"}, {"v1": "a", "v2": "x"}) == \
+    ["v2: pinned b, the tag is x", "v3: pinned c, the tag is gone"]
+
+
 def main() -> int:
     registry = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "toolkits.toml")
     entries = tomllib.loads(registry.read_text())["toolkits"]
@@ -40,6 +64,12 @@ def main() -> int:
                 continue
             repo = clone(e["repo"], Path(tmp) / e["name"])
             want = sorted(blocks(repo / "engine/toolkit" / e["name"] / "src") - builtin)
+            tags = tag_commits(e["repo"])
+            if bad := pins_differ(e.get("commits", {}), tags):
+                failed += 1
+                print(f"{e['name']}: [toolkits.commits] isn't what the tags point at:", *bad, sep="\n  ", file=sys.stderr)
+            if loose := sorted(t for t in tags if t.startswith("v") and t not in e.get("commits", {})):
+                print(f"{e['name']}: not pinned, so Simplicial won't install it: {', '.join(loose)}")
             have = e.get("blocks", [])
             if sorted(have) == want:
                 print(f"{e['name']}: {len(want)} blocks, as it ships")

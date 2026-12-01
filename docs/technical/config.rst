@@ -86,6 +86,9 @@ or on ``PATH``, else in a ``paperboat`` checkout next to its own. One ``[[toolki
 - ``blocks``: the block types it adds to Simplicial's built-ins, so a flow missing one names the
   toolkit to install. ``scripts/check_toolkits.py`` (CI) keeps it to what the toolkit's repository
   ships.
+- ``[toolkits.commits]``: each release tag's commit (``"v0.3.0" = "<sha>"``). Simplicial offers and
+  installs only a pinned tag from ``repo``, and refuses a clone whose ``HEAD`` isn't that commit, so a
+  moved tag never builds into the engine. ``scripts/check_toolkits.py`` checks each pin against the tag.
 
 A runtime: ``runtimes/<name>/runtime.toml``
 -------------------------------------------

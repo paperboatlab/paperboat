@@ -5,6 +5,9 @@
 # commands need Simplicial installed. kind: base (every station has it) or optional. needs: the toolkits it
 # builds against, installed first. blocks: the block types it adds to Simplicial's built-ins, so a flow missing
 # one names the toolkit to install (scripts/check_toolkits.py keeps it to what the toolkit ships).
+# [toolkits.commits]: each release tag's commit. Simplicial installs only a pinned tag, and refuses a clone whose
+# HEAD isn't its commit, so a moved tag never builds into the engine (simplicial#170). A new release adds its line
+# here (git ls-remote --tags <repo>, the ^{} commit of an annotated tag); check_toolkits.py checks each one.
 
 [[toolkits]]
 name = "base"
@@ -23,12 +26,23 @@ blocks = ["backlash", "biquad", "bode", "c2d", "controllability", "discrete_deri
           "moving_average", "mpc", "nmpc", "notch", "observability", "observer", "place", "quantizer",
           "rate_limiter", "rhs", "second_order", "state_feedback", "tapped_delay", "washout"]
 
+[toolkits.commits]
+"v0.1.0" = "da06e785a07f0da3cd71fc3baa849bf5796542a3"
+"v0.1.1" = "2c805ddbbd07be4e1fe3ff1215bedce9ede40e70"
+"v0.1.2" = "d6a3eba8c11997d37a4715aac42539d9c6d56b33"
+"v0.2.0" = "754c7e690183eb3b477d8e55329bc5a17169a36b"
+"v0.3.0" = "2683bf8346f6ea38716ce2775d3378432722e779"
+
 [[toolkits]]
 name = "optimization"
 kind = "optional"
 repo = "https://github.com/paperboatlab/simplicial-toolkit-optimization.git"
 description = "Linear, quadratic and nonlinear programming blocks (OSQP, Ipopt)."
 blocks = ["lp", "nlp", "qp"]
+
+[toolkits.commits]
+"v0.1.0" = "cf4d7898c119298ec79896607edb66c9a39e1360"
+"v0.1.1" = "4fb48b07af4a0797471ce548675a433bfa3111fd"
 
 [[toolkits]]
 name = "opencv"
@@ -41,9 +55,19 @@ blocks = ["absdiff", "adaptive_threshold", "background", "bitwise", "blend", "bl
           "median", "normalize", "open", "resize", "rotate", "save", "sobel", "stats", "template_match",
           "view"]
 
+[toolkits.commits]
+"v0.1.0" = "f97ce82222540c918b12ecbdc9eb7b8bf25c1bcc"
+"v0.2.0" = "2951b920b34ec9b5bc351ee00ef0410532457f29"
+"v0.2.1" = "fa94d61003a01d1a531e74997404d240ec325422"
+"v0.2.2" = "509bdabdfcbbf1dbe7736e626677b5aecbc47243"
+
 [[toolkits]]
 name = "meshop"
 kind = "optional"
 repo = "https://github.com/paperboatlab/simplicial-toolkit-meshop.git"
 description = "Triangle mesh blocks on VCGlib (GPL-3.0): load, save, stats and a print check."
 blocks = ["check", "import", "load", "mesh", "save", "stats"]
+
+[toolkits.commits]
+"v0.1.0" = "50c3eb75915516a1d59b503e33d348524ed9a14f"
+"v0.1.1" = "6f23ae108e1d350221941156c6bd77948fa36f70"

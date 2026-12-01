@@ -34,5 +34,7 @@ To have it listed (``toolkit install <name>``, the Launcher's Toolkits page, its
 1. Add a ``[[toolkits]]`` entry to this repository's ``toolkits.toml`` (:doc:`config`): ``name``,
    ``kind = "optional"``, ``repo``, ``description``, and ``needs`` and ``blocks`` as they apply.
    ``scripts/check_toolkits.py`` prints the ``blocks`` it ships. It is the only registry.
+   Each release adds its tag's commit under ``[toolkits.commits]``: Simplicial installs only a
+   pinned tag (the check names the tags not pinned yet).
 2. Give the repository ``engine/toolkit/<name>/docs/index.rst``: the site builds a page per block
    from the catalog, with each block's ``doc.rst`` as its prose.
