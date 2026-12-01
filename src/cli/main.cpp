@@ -1638,9 +1638,19 @@ void write_whole(const fs::path& to, const std::string& text) {
 int paperboat_settings(Args& a) {
   if (a.arg(0) == "set") {
     const std::string text = !a.arg(1).empty() ? a.arg(1) : std::string(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
-    const json patch = json::parse(text, nullptr, false);
+    // a value nested past any setting's (64 deep) is refused before it is read: parsing one 100 000 deep overran the stack
+    const json patch = json::parse(text, [](int depth, json::parse_event_t, json&) {
+      if (depth > 64) throw Failure("settings set: a patch nested more than 64 deep", 2);
+      return true;
+    }, false);
     if (!patch.is_object()) throw Failure("settings set takes a JSON object (argument or stdin): the settings that changed", 2);
     const FileLock lock(paths::home() / "settings.json.lock");
+    // with the lock held no writer is mid-write: a temp file still here is one a killed writer left
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(paths::home(), ec)) {
+      const std::string n = e.path().filename().string();
+      if (n.starts_with("settings.json.") && n.ends_with(".tmp")) fs::remove(e.path(), ec);
+    }
     bool broken = false;
     json s = read_settings(&broken);
     if (broken) {   // someone's settings, unreadable: kept aside, never written over; the next change starts afresh

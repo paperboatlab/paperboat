@@ -144,6 +144,14 @@ TEST_CASE("settings: nothing written over a file it can't read, nor a cut file o
   const auto in = cli_sh(R"("$1" settings set < "$2")", {(kHome / "patch.json").string()});
   CHECK(in.exit_code == 0);
   CHECK(json::parse(cli({"settings"}).stdout_text)["editor.themes"]["mine"]["base"].get<std::string>().size() == 200000);
+  // a killed writer's temp file goes with the next write; a patch nested 100 000 deep is refused, never a crash
+  std::ofstream(kHome / "settings.json.4242.tmp") << "{\"cut";
+  CHECK(cli({"settings", "set", R"({"scale": 1})"}).exit_code == 0);
+  CHECK_FALSE(fs::exists(kHome / "settings.json.4242.tmp"));
+  std::ofstream(kHome / "patch.json") << "{\"a\":" << std::string(100000, '[') << std::string(100000, ']') << "}";
+  const auto deep = cli_sh(R"("$1" settings set < "$2")", {(kHome / "patch.json").string()});
+  CHECK(deep.exit_code == 2);
+  CHECK_THAT(deep.stderr_text + deep.stdout_text, ContainsSubstring("nested more than 64 deep"));
   fs::remove(file);
   fs::remove(kHome / "patch.json");
 }
