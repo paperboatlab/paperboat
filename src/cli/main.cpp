@@ -807,13 +807,15 @@ int app_list(Args& a) {
       available = rel.is_null() ? json(false) : rel["version"];
     } catch (const Failure&) {
     }
-    json rts = json::array();
+    json rts = json::array(), opens = json::array();
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
+    if (const auto* o = e["opens"].as_array())
+      for (const auto& x : *o) opens.push_back(x.value_or(std::string()));
     out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())},
                    {"description", e["description"].value_or(std::string())}, {"installed", installed(name)},
                    {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })},
-                   {"runtimes", rts}, {"repo", e["repo"].value_or(std::string())}, {"available", available}, {"stale", stale}});
+                   {"runtimes", rts}, {"opens", opens}, {"repo", e["repo"].value_or(std::string())}, {"available", available}, {"stale", stale}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;

@@ -91,7 +91,9 @@ TEST_CASE("the registries: the apps, the five toolkits", "[cli]") {
   for (const auto& a : apps) {
     CHECK(a["installed"].is_null());
     CHECK(a["label"].is_string());
+    CHECK(a["opens"].is_array());
   }
+  CHECK(apps[0]["opens"] == json::array({"md"}));  // who opens a file comes from the manifest (paperboat-ui#116)
   const auto t = json::parse(cli({"toolkits", "--json"}).stdout_text);
   REQUIRE(t.size() == 5);
   for (const auto& k : t)  // the base toolkit is built into Simplicial; the optional ones are their own repositories

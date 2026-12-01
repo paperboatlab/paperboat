@@ -13,6 +13,8 @@
 #                so the next app takes 30475; up to 30499. Further folders of any app
 #                take the first free port in 30500-30599
 #   commands     words it adds: before it is installed, `paperboat <word>` says to install it
+#   opens        the file types it owns (extensions, no dot): another app opens such a file in it, by a morph
+#                of the window or in a new window (paperboat-ui#116)
 
 [[apps]]
 name        = "malachite"
@@ -23,6 +25,7 @@ runtimes    = ["julia@1.11", "python@3.12"]
 launch      = "bin/malachite"
 port        = 30474
 commands    = []
+opens       = ["md"]
 
 [[apps]]
 name        = "julix"
@@ -33,6 +36,7 @@ runtimes    = ["julia@1.11"]
 launch      = "bin/julix"
 port        = 30473
 commands    = []
+opens       = ["jl", "mx"]
 
 [[apps]]
 name        = "articula"
@@ -43,6 +47,7 @@ runtimes    = ["omc@1.27"]
 launch      = "bin/articula"
 port        = 30472
 commands    = []
+opens       = ["mo", "fmu"]
 
 # Its release carries bin/simplicial and the engine (Linux x86_64); `station` and `run` come with its
 # commands.toml. Its stations use 51301 and up.
@@ -55,3 +60,4 @@ runtimes    = []
 launch      = "bin/simplicial"
 port        = 30471
 commands    = ["station", "run"]
+opens       = ["psf", "pst"]
