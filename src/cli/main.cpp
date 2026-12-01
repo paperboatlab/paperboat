@@ -1658,9 +1658,16 @@ int paperboat_settings(Args& a) {
       fs::rename(settings_file(), kept);
       throw Failure(settings_file().string() + " isn't JSON: kept as " + kept.string() + ", nothing written; change the setting again to start a new file");
     }
+    // "$fill": true: a one-time move from an app's old place (paperboat-ui#124), merged under this same lock: only keys
+    // the file hasn't, a table's names it hasn't (the editor's own themes); what is there, whoever put it, stays
+    const bool fill = patch.value("$fill", false);
     for (const auto& [k, v] : patch.items())
-      if (k == "version" || k == "rev") continue;
-      else if (v.is_null()) s.erase(k);
+      if (k == "version" || k == "rev" || k == "$fill") continue;
+      else if (fill && s.contains(k)) {
+        if (s[k].is_object() && v.is_object())
+          for (const auto& [name, t] : v.items())
+            if (!s[k].contains(name)) s[k][name] = t;
+      } else if (v.is_null()) s.erase(k);
       else s[k] = v;   // a value of any kind (the editor's own themes are a table): the kit's schema checks them
     s["version"] = 1;
     s["rev"] = (s.contains("rev") && s["rev"].is_number_integer() ? s["rev"].get<std::int64_t>() : 0) + 1;

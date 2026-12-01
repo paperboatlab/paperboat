@@ -156,6 +156,31 @@ TEST_CASE("settings: nothing written over a file it can't read, nor a cut file o
   fs::remove(kHome / "patch.json");
 }
 
+TEST_CASE("settings set with $fill: only what the file hasn't, a table merged by name, in one locked write", "[cli]") {
+  const fs::path file = kHome / "settings.json";
+  fs::create_directories(kHome);
+  std::ofstream(file) << R"({"version": 1, "editor.keymap": "vim", "editor.themes": {"mine": {"base": "fleet"}}})";
+  const json s = json::parse(cli({"settings", "set", R"({"$fill": true, "editor.keymap": "helix", "editor.lineHeight": 24,
+    "editor.themes": {"mine": {"base": "paperboat"}, "paper2": {"base": "paperboat"}}, "moved.malachite.toml": true})"}).stdout_text);
+  CHECK(s["editor.keymap"] == "vim");                              // there already: stays
+  CHECK(s["editor.lineHeight"] == 24);                             // missing: filled
+  CHECK(s["editor.themes"]["mine"]["base"] == "fleet");            // a name there stays
+  CHECK(s["editor.themes"]["paper2"]["base"] == "paperboat");      // a new name joins
+  CHECK(s["moved.malachite.toml"] == true);                        // marked in the same write
+  CHECK_FALSE(s.contains("$fill"));
+  // two apps moving at once: both land (the lock), each table name kept
+  std::vector<std::thread> both;
+  for (const std::string name : {"a", "b"})
+    both.emplace_back([name] { cli({"settings", "set", json{{"$fill", true}, {"editor.themes", {{name, {{"base", "fleet"}}}}}, {"moved." + name, true}}.dump()}); });
+  for (auto& t : both) t.join();
+  const json after = json::parse(cli({"settings"}).stdout_text);
+  CHECK(after["editor.themes"].contains("a"));
+  CHECK(after["editor.themes"].contains("b"));
+  CHECK(after["moved.a"] == true);
+  CHECK(after["moved.b"] == true);
+  fs::remove(file);
+}
+
 TEST_CASE("apps.toml opens: a bad extension or one in two apps fails, saying which", "[cli]") {
   const fs::path data = kHome / "opens-data";
   fs::create_directories(data);
