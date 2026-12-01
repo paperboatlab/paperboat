@@ -59,9 +59,28 @@ const entryOf = (app: string) => {
 // the stop lands on the new server of the same <app>-<port>.
 const origins = new Map<number, string>();  // app windows: webContents id → the page's origin
 const stopping = new Map<string, Promise<unknown>>();  // app → its session stop, until that exits
-function lastClosed(app: string, origin: string) {
+// the session each origin is (its server's): a window opened on one is `<app>-<port>` by the name it was opened with;
+// one a window navigated to (a morph, a link, Back) is the session `paperboat session list` has on that port, or
+// none (a server that isn't a session stays). Never a page's title: apps title themselves "<workspace> · App".
+type Session = {id: string; app: string} | null;
+const sessionAt = new Map<string, Promise<Session>>();
+const openedAs = (origin: string, app: string) => sessionAt.set(origin, Promise.resolve({id: `${app}-${new URL(origin).port}`, app}));
+function sessionOf(origin: string) {
+  if (!sessionAt.has(origin))
+    sessionAt.set(origin, t.call(['session', 'list'], () => {}, true).then(list => {
+      const s = (Array.isArray(list) ? list : []).find((x: {port?: unknown}) => String(x.port) === new URL(origin).port);
+      return s ? {id: String(s.id), app: String(s.app)} : null;
+    }, () => null));
+  return sessionAt.get(origin)!;
+}
+function lastClosed(origin: string) {
   if ([...origins.values()].includes(origin)) return;
-  const p = spawn(bin, ['session', 'stop', `${app}-${new URL(origin).port}`], {detached: true, stdio: 'ignore'});
+  const known = sessionAt.get(origin);
+  sessionAt.delete(origin);
+  void known?.then(s => s && stopSession(s));
+}
+function stopSession({id, app}: {id: string; app: string}) {
+  const p = spawn(bin, ['session', 'stop', id], {detached: true, stdio: 'ignore'});
   p.unref();
   // after any stop of the app still running too: two of its sessions may end together
   const done: Promise<unknown> = Promise.all([stopping.get(app), new Promise(r => p.on('exit', r).on('error', r))])
@@ -85,16 +104,16 @@ const keepMinutes = () => {
     return keepMinutesOf(null);  // no settings.json yet, or a broken one
   }
 };
-const leftBehind = new Map<string, {app: string; timer: NodeJS.Timeout}>();  // origin → its delayed stop
-function morphedAway(app: string, origin: string) {
-  clearTimeout(leftBehind.get(origin)?.timer);
-  const stop = () => (leftBehind.delete(origin), lastClosed(app, origin));
+const leftBehind = new Map<string, NodeJS.Timeout>();  // origin → its delayed stop
+function morphedAway(origin: string) {
+  clearTimeout(leftBehind.get(origin));
+  const stop = () => (leftBehind.delete(origin), lastClosed(origin));
   const ms = keepMinutes() * 60_000;
   if (ms <= 0) return stop();
-  leftBehind.set(origin, {app, timer: setTimeout(stop, ms)});
+  leftBehind.set(origin, setTimeout(stop, ms));
 }
 app.on('before-quit', () => {
-  for (const [origin, l] of leftBehind) clearTimeout(l.timer), leftBehind.delete(origin), lastClosed(l.app, origin);
+  for (const [origin, timer] of leftBehind) clearTimeout(timer), leftBehind.delete(origin), lastClosed(origin);
 });
 
 // a window's least size at Default; the scale widens it (win:zoom)
@@ -126,25 +145,24 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
   let home = url;  // the page the window is on: a morph moves an app's window to another app's (below)
   if (opts.app) {
     const id = w.webContents.id;
-    let current = appOf(opts.title);  // the app the window shows: its name as opened, then as a morph says
     appPages.add(id);
     origins.set(id, new URL(url).origin);
+    if (!sessionAt.has(new URL(url).origin)) openedAs(new URL(url).origin, appOf(opts.title));
     w.on('closed', () => {
       const origin = origins.get(id)!;
-      appPages.delete(id), origins.delete(id), lastClosed(current, origin);
+      appPages.delete(id), origins.delete(id), lastClosed(origin);
     });
-    // a morph (the kit's ?morph=<app>): the window is now that app's; the one it left keeps running a while
-    // (morphedAway). The title follows the page (Electron's own) and the window's icon the app; the dock group
+    // another app's page (a morph, a link, Back): the window is now that app's; the one it left keeps running a
+    // while (morphedAway). The title follows the page (Electron's own) and the window's icon the app; the dock group
     // stays the app the window was opened as (Chromium fixes the app id when it makes the window)
     w.webContents.on('did-navigate', (_e, to) => {
       const was = origins.get(id)!, origin = new URL(to).origin;
       if (origin === was) return;
       home = to;
       origins.set(id, origin);
-      clearTimeout(leftBehind.get(origin)?.timer), leftBehind.delete(origin);  // back before its time: it stays
-      morphedAway(current, was);
-      const next = new URL(to).searchParams.get('morph') ?? '';
-      if (/^[a-z][a-z0-9-]*$/.test(next)) current = next, w.setIcon(iconFor(next));
+      clearTimeout(leftBehind.get(origin)), leftBehind.delete(origin);  // back before its time: it stays
+      morphedAway(was);
+      void sessionOf(origin).then(s => s && !w.isDestroyed() && w.setIcon(iconFor(s.app)));
     });
     // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it
     w.webContents.on('will-prevent-unload', e => {

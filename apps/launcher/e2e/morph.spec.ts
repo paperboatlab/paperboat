@@ -31,14 +31,16 @@ const settings = (s: object) => writeFileSync(join(home, 'settings.json'), JSON.
 let app: ElectronApplication;
 
 test.beforeAll(async () => {
-  writeFileSync(cli, `#!/bin/sh\necho "$*" >> '${stops}'\necho '{}'\n`);
+  for (const name of ['alpha', 'beta']) ports[name] = await freePort();
+  // the sessions on those ports, as paperboat session list has them; every other call written down
+  const list = JSON.stringify(Object.entries(ports).map(([a, port]) => ({id: `${a}-${port}`, app: a, port})));
+  writeFileSync(cli, `#!/bin/sh\ncase "$1 $2" in\n  "session list") echo '${list}' ;;\n  *) echo "$*" >> '${stops}'; echo '{}' ;;\nesac\n`);
   chmodSync(cli, 0o755);
   for (const name of ['alpha', 'beta']) {
     const dir = join(home, name);
     mkdirSync(dir);
     // titled as the apps title themselves, the workspace first: the window's app is never read from it
     writeFileSync(join(dir, 'index.html'), `<!doctype html><meta charset="utf-8"><title>lab · ${name[0].toUpperCase() + name.slice(1)}</title><p>${name}</p>`);
-    ports[name] = await freePort();
     servers.push(spawn('python3', ['-m', 'http.server', String(ports[name]), '--bind', '127.0.0.1', '--directory', dir], {stdio: 'ignore'}));
   }
   for (const name of Object.keys(ports))
@@ -75,6 +77,18 @@ test('back within keepMinutes: the app it left keeps running', async () => {
   expect(stopped()).toBe(`session stop alpha-${ports.alpha}\n`);  // alpha's stop, after its 3 s; beta's none
 });
 
+test('a plain link and Back, no morph named: the app left is the one on the port it left, stopped after keepMinutes', async () => {
+  writeFileSync(stops, '');
+  const w = app.windows()[0];  // on beta
+  await w.evaluate(to => location.assign(to), url('alpha'));  // a link to another app's page
+  await expect(w).toHaveTitle('lab · Alpha');
+  await expect.poll(stopped, {timeout: 15_000}).toBe(`session stop beta-${ports.beta}\n`);
+  writeFileSync(stops, '');
+  await w.goBack();  // Back: beta again
+  await expect(w).toHaveTitle('lab · Beta');
+  await expect.poll(stopped, {timeout: 15_000}).toBe(`session stop alpha-${ports.alpha}\n`);
+});
+
 test('New window: a named window.open still opens a second window', async () => {
   const w = app.windows()[0];
   const opened = app.waitForEvent('window');
@@ -83,7 +97,7 @@ test('New window: a named window.open still opens a second window', async () => 
   expect(app.windows()).toHaveLength(2);
 });
 
-test('closing the window stops the app it shows now, by its name', async () => {
+test('closing the window stops the session on the port it shows now', async () => {
   writeFileSync(stops, '');
   const w = app.windows().find(x => x.url().startsWith(url('beta')))!;  // the morphed window, on beta (morph=beta)
   await w.close();
