@@ -214,7 +214,9 @@ jobs:
           pkgutil --files org.paperboatlab.paperboat.cli | head -5 || true
           /usr/local/bin/paperboat help >/dev/null && /usr/local/bin/paperboat toolkits
           # the devel part carries json's header itself: a real folder, nothing else of Homebrew's (pb#218)
-          test -f /usr/local/include/nlohmann/json.hpp && ! test -L /usr/local/include/nlohmann && ! test -e /usr/local/include/include
+          test -f /usr/local/include/nlohmann/json.hpp
+          test ! -L /usr/local/include/nlohmann
+          test ! -e /usr/local/include/include
           printf '#include <nlohmann/json.hpp>\nint main() { return nlohmann::json::parse("1").get<int>() - 1; }\n' |
             c++ -std=c++20 -x c++ - -o "$RUNNER_TEMP/json" && "$RUNNER_TEMP/json"
       - run: scripts/macos-finder-engines.sh  # with launchd's PATH, as from the Finder, it finds Homebrew's podman
