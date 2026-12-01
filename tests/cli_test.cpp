@@ -84,6 +84,27 @@ TEST_CASE("unknown commands and apps fail cleanly", "[cli]") {
   CHECK_THAT(cli({"app", "open", "malachite"}).stderr_text, ContainsSubstring("paperboat app install malachite"));
 }
 
+TEST_CASE("settings: a patch merged under a lock; twenty writers at once all land, rev counts them", "[cli]") {
+  const fs::path file = kHome / "settings.json";
+  fs::create_directories(kHome);
+  std::ofstream(file) << R"({"version": 1, "theme": "dark", "launcher": {"tray": true}})";
+  const json one = json::parse(cli({"settings", "set", R"({"scale": 1.25, "nested": {"x": 1}, "rev": 99})"}).stdout_text);
+  CHECK(one["theme"] == "dark");          // what it doesn't name stays
+  CHECK(one["launcher"]["tray"] == true);
+  CHECK(one["scale"] == 1.25);
+  CHECK_FALSE(one.contains("nested"));    // plain values only
+  CHECK(one["rev"] == 1);                 // the file's own count, never the patch's
+  CHECK(cli({"settings", "set", "[1]"}).exit_code == 2);
+  std::vector<std::thread> writers;
+  for (int i = 0; i < 20; ++i)
+    writers.emplace_back([i] { cli({"settings", "set", json{{"k" + std::to_string(i), i}}.dump()}); });
+  for (auto& w : writers) w.join();
+  const json all = json::parse(cli({"settings"}).stdout_text);
+  for (int i = 0; i < 20; ++i) CHECK(all["k" + std::to_string(i)] == i);
+  CHECK(all["rev"] == 21);
+  fs::remove(file);
+}
+
 TEST_CASE("apps.toml opens: a bad extension or one in two apps fails, saying which", "[cli]") {
   const fs::path data = kHome / "opens-data";
   fs::create_directories(data);

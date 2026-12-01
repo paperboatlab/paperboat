@@ -630,17 +630,21 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
 // One look-up-and-start of an app at a time (pb#110): two `app open`s at once (a double click on Open) both took its
 // free port, and the one whose server couldn't bind wrote the record, hiding the other's server. Held until scope end:
 // a slow start holds every open of that app (any folder) for up to its 30 s to listen.
-struct AppLock {
+// One holder at a time, across processes: an flock on `lock`, held until scope end.
+struct FileLock {
   int fd;
-  explicit AppLock(const std::string& app) {
+  explicit FileLock(const fs::path& lock) {
     std::error_code ec;
-    fs::create_directories(sessions_dir(), ec);
-    fd = ::open((sessions_dir() / (app + ".lock")).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    fs::create_directories(lock.parent_path(), ec);
+    fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (fd >= 0) ::flock(fd, LOCK_EX);
   }
-  ~AppLock() { if (fd >= 0) ::close(fd); }
-  AppLock(const AppLock&) = delete;
-  AppLock& operator=(const AppLock&) = delete;
+  ~FileLock() { if (fd >= 0) ::close(fd); }
+  FileLock(const FileLock&) = delete;
+  FileLock& operator=(const FileLock&) = delete;
+};
+struct AppLock : FileLock {
+  explicit AppLock(const std::string& app) : FileLock(sessions_dir() / (app + ".lock")) {}
 };
 
 // A session's whole process group, then its record.
@@ -1591,6 +1595,36 @@ int package_info(Args& a) {
 
 // ── Paperboat ──
 
+// settings.json (paperboat-ui#124): every app's and the Launcher's settings; the kit's schema says what each is.
+// `settings` prints it; `settings set <json>` merges a patch (its keys, plain values) over the file as it is, under a
+// lock, with `rev` one more, written whole and renamed. The one writer every app's server and the Launcher use, so two
+// changes at once both land (last writer wins per key) and a reader can tell the newer of two copies.
+fs::path settings_file() { return paths::home() / "settings.json"; }
+json read_settings() {
+  std::ifstream in(settings_file());
+  json j = in ? json::parse(in, nullptr, false) : json::object();
+  return j.is_object() ? j : json::object();
+}
+int paperboat_settings(Args& a) {
+  if (a.arg(0) == "set") {
+    const json patch = json::parse(a.arg(1), nullptr, false);
+    if (!patch.is_object()) throw Failure("settings set takes a JSON object: the settings that changed", 2);
+    const FileLock lock(paths::home() / "settings.json.lock");
+    json s = read_settings();
+    for (const auto& [k, v] : patch.items())
+      if (k != "version" && k != "rev" && (v.is_string() || v.is_number() || v.is_boolean())) s[k] = v;
+    s["version"] = 1;
+    s["rev"] = (s.contains("rev") && s["rev"].is_number_integer() ? s["rev"].get<std::int64_t>() : 0) + 1;
+    const fs::path tmp = settings_file().string() + "." + std::to_string(::getpid()) + ".tmp";
+    std::ofstream(tmp) << s.dump(2) << "\n";
+    fs::rename(tmp, settings_file());
+  } else if (!a.arg(0).empty()) {
+    throw Failure("paperboat settings [set <json>]", 2);
+  }
+  print_json(read_settings());
+  return 0;
+}
+
 int paperboat_channel(Args& a) {
   const std::string want = a.arg(0);
   if (!want.empty()) {
@@ -1949,7 +1983,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return packages(a, "list"); }},
       {"package.add", [](Args& a) { return packages(a, "add"); }}, {"package.remove", [](Args& a) { return packages(a, "remove"); }},
       {"package.folders", package_folders}, {"package.search", package_search}, {"package.info", package_info},
-      {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.daemon", paperboat_daemon},
+      {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};
   return h;
 }
