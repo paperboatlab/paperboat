@@ -7,12 +7,13 @@
 
 import {app, BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
 import {spawn} from 'node:child_process';
-import {chmodSync, existsSync, rmSync} from 'node:fs';
+import {chmodSync, existsSync, readFileSync, rmSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir} from 'node:os';
 import {delimiter, isAbsolute, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {CliError, cliTransport} from '@paperboat/client';
+import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import type {CallResult} from './bridge.ts';
 
 // The CLI: $PAPERBOAT_BIN, else on PATH, else where the macOS pkg puts it: an app opened from Finder or the Dock has
@@ -72,6 +73,30 @@ function lastClosed(app: string, origin: string) {
   stopping.set(app, done);
 }
 
+// Morph mode (paperboat-ui#116): an app's window that turns into another app leaves its server running for the
+// settings' keepMinutes, so coming back is quick (`app open` hands back the running session); then, if no window
+// has come back to it, it stops as on close. Quitting stops what is left at once.
+const PAPERBOAT_HOME = process.env.PAPERBOAT_HOME || (process.platform === 'win32' && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'paperboat')
+  : join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'paperboat'));
+const keepMinutes = () => {
+  try {
+    return keepMinutesOf(JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8')));
+  } catch {
+    return keepMinutesOf(null);  // no settings.json yet, or a broken one
+  }
+};
+const leftBehind = new Map<string, {app: string; timer: NodeJS.Timeout}>();  // origin → its delayed stop
+function morphedAway(app: string, origin: string) {
+  clearTimeout(leftBehind.get(origin)?.timer);
+  const stop = () => (leftBehind.delete(origin), lastClosed(app, origin));
+  const ms = keepMinutes() * 60_000;
+  if (ms <= 0) return stop();
+  leftBehind.set(origin, {app, timer: setTimeout(stop, ms)});
+}
+app.on('before-quit', () => {
+  for (const [origin, l] of leftBehind) clearTimeout(l.timer), leftBehind.delete(origin), lastClosed(l.app, origin);
+});
+
 // a window's least size at Default; the scale widens it (win:zoom)
 const MIN_WIDTH = 960, MIN_HEIGHT = 600;
 
@@ -98,11 +123,30 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
   const tell = () => !w.webContents.isDestroyed() && w.webContents.send('win:maximized', w.isMaximized());
   w.on('maximize', tell);
   w.on('unmaximize', tell);
+  let home = url;  // the page the window is on: a morph moves an app's window to another app's (below)
   if (opts.app) {
-    const id = w.webContents.id, origin = new URL(url).origin;
+    const id = w.webContents.id;
+    let current = appOf(opts.title);  // the app the window shows; its page's title names it
     appPages.add(id);
-    origins.set(id, origin);
-    w.on('closed', () => (appPages.delete(id), origins.delete(id), lastClosed(appOf(opts.title), origin)));
+    origins.set(id, new URL(url).origin);
+    w.on('closed', () => {
+      const origin = origins.get(id)!;
+      appPages.delete(id), origins.delete(id), lastClosed(current, origin);
+    });
+    // the title follows the page (Electron's own), and the window's icon its app; the dock group stays the
+    // app the window was opened as (Chromium fixes the app id when it makes the window)
+    w.webContents.on('page-title-updated', (_e, title) => {
+      if (appOf(title) !== current) current = appOf(title), w.setIcon(iconFor(title));
+    });
+    // a morph: the window is now another app's; the one it left keeps running a while (morphedAway)
+    w.webContents.on('did-navigate', (_e, to) => {
+      const was = origins.get(id)!, origin = new URL(to).origin;
+      if (origin === was) return;
+      home = to;
+      origins.set(id, origin);
+      clearTimeout(leftBehind.get(origin)?.timer), leftBehind.delete(origin);  // back before its time: it stays
+      morphedAway(current, was);
+    });
     // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it
     w.webContents.on('will-prevent-unload', e => {
       const close = dialog.showMessageBoxSync(w, {type: 'question', buttons: ['Keep open', 'Close anyway'], defaultId: 0, cancelId: 0,
@@ -117,12 +161,13 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
     else external(url);
     return {action: 'deny'};
   });
-  // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere
+  // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere. An app's
+  // window may go to another app's local page (a morph, paperboat-ui#116), as it may open one (above)
   w.webContents.on('will-navigate', e => {
-    if (!samePage(url, e.url)) e.preventDefault(), external(e.url);
+    if (!samePage(home, e.url) && !(opts.app && isLocal(e.url))) e.preventDefault(), external(e.url);
   });
   w.webContents.on('will-redirect', e => {
-    if (!samePage(url, e.url)) e.preventDefault();
+    if (!samePage(home, e.url)) e.preventDefault();
   });
   void (url.startsWith('http') ? w.loadURL(url) : w.loadFile(url, {query: opts.query}));
   return w;
