@@ -30,6 +30,9 @@ test.afterAll(async () => {
     try {
       execFileSync(bin, argv, {env, timeout: 15_000});
     } catch {}
+  // ended outright, as update.spec does: a Launcher this file started never outlives it (on CI one left behind held the
+  // worker's teardown five minutes)
+  app?.process().kill();
   await Promise.race([app?.close(), new Promise(r => setTimeout(r, 15_000))]);
   rmSync(home, {recursive: true, force: true});
 });
