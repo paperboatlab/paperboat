@@ -667,6 +667,10 @@ function settle(s::Session)
     s.pending[] = false  # and one an I/O task took for a request on its way
 end
 
+# An eval's interrupt comes wrapped in a LoadError, one per include deep: its traceback, symbolized through the
+# scheduler's C frames, took seconds, and a client restarts a session that doesn't answer soon (pb#236)
+interrupt_of(e) = e isa LoadError ? interrupt_of(e.error) : e isa InterruptException
+
 # Called deferring: an interrupt lands only in the wait for the next request and in the request's own code.
 function main_loop(s::Session)
     while true
@@ -688,9 +692,8 @@ function main_loop(s::Session)
             mark(s, "")  # at once, not after the reply is made: the daemon interrupts again while it is there
         end
         ok, value, bt = outcome
-        # an eval's comes wrapped (include_string); its traceback, symbolized through the scheduler's C frames, took seconds
         reply = ok ? Dict("id" => id, "ok" => true, "result" => value) :
-                (value isa LoadError ? value.error : value) isa InterruptException ?
+                interrupt_of(value) ?
                 Dict("id" => id, "ok" => false, "error" => Dict("type" => "InterruptException", "message" => "interrupted", "traceback" => "")) :
                 Dict("id" => id, "ok" => false, "error" => errdict(value, bt))
         send(conn, reply)

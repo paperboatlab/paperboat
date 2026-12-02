@@ -379,21 +379,29 @@ TEST_CASE("session mode", "[runtime]") {
   SECTION("the daemon's interrupt stops a cell that waits (a sleep loop), and the connection lives on") {
     // Julia throws the interrupt in whatever task thread 1 is in: while the cell sleeps that is an I/O
     // task, which must pass it on to the cell instead of ending the connection (malachite#29).
-    auto busy = std::async(std::launch::async, [&] {
-      try {
-        rt.request("eval", {{"code", start + (jl ? "while true; sleep(0.1); end" : "import time\nwhile True: time.sleep(0.1)")}}, said_started);
-        return std::string("finished");
-      } catch (const RuntimeError& e) {
-        return e.type + ": " + e.what() + (e.traceback.empty() ? "" : " with a traceback");
+    const std::string loop = jl ? "while true; sleep(0.1); end" : "import time\nwhile True: time.sleep(0.1)";
+    std::ofstream(rig.project / "loop.jl") << loop << "\n";
+    // Julia: in an include'd file too, where the interrupt comes wrapped once more (pb#236)
+    for (const std::string& code : jl ? std::vector<std::string>{loop, "include(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"loop.jl\"))"}
+                                      : std::vector<std::string>{loop}) {
+      INFO(code);
+      started = {};
+      auto busy = std::async(std::launch::async, [&] {
+        try {
+          rt.request("eval", {{"code", start + code}}, said_started);
+          return std::string("finished");
+        } catch (const RuntimeError& e) {
+          return e.type + ": " + e.what() + (e.traceback.empty() ? "" : " with a traceback");
+        }
+      });
+      interrupt_once_started();
+      if (busy.wait_for(120s) != std::future_status::ready) {
+        rig.control->call("release", {{"lease", rig.lease["id"]}});
+        FAIL("the interrupt did not stop the sleeping cell");
       }
-    });
-    interrupt_once_started();
-    if (busy.wait_for(120s) != std::future_status::ready) {
-      rig.control->call("release", {{"lease", rig.lease["id"]}});
-      FAIL("the interrupt did not stop the sleeping cell");
+      CHECK(busy.get() == interrupted);
+      CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
     }
-    CHECK(busy.get() == interrupted);
-    CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
   }
 
   SECTION("debug: a breakpoint, locals, step over, eval in the frame, continue; stop") {
