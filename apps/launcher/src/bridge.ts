@@ -13,9 +13,11 @@ export const bridge = () => window.paperboat;
 
 /** settings.json through the CLI (`paperboat settings`, `settings set`: its lock), live as main pushes it. */
 export const settingsIO: SettingsIO = {
-  get: () => bridgeTransport().call(['settings']),
-  put: patch => bridgeTransport().call(['settings', 'set', JSON.stringify(patch)]),
+  get: () => window.paperboat.settingsGet(),
+  put: patch => window.paperboat.settingsSet(patch),
   watch: on => window.paperboat.onSettings(on),
+  // the page going: main runs the CLI (it outlives the page), nothing waited for
+  flush: patch => window.paperboat.settingsFlush(patch),
 };
 
 export function bridgeTransport(b: Bridge = window.paperboat): Transport {

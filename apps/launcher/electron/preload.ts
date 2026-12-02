@@ -38,6 +38,9 @@ const bridge: Bridge = {
     ipcRenderer.on('launcher:sessions', on);
     return () => void ipcRenderer.off('launcher:sessions', on);
   },
+  settingsGet: () => ipcRenderer.invoke('settings:get'),
+  settingsSet: patch => ipcRenderer.invoke('settings:set', patch),
+  settingsFlush: patch => ipcRenderer.send('settings:flush', patch),
   onSettings(fn) {
     const on = (_e: unknown, raw: unknown) => fn(raw);
     ipcRenderer.on('launcher:settings', on);

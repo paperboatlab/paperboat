@@ -3,7 +3,7 @@
 // shows here at once, no restart.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import {existsSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tempHome} from './home.ts';
@@ -59,4 +59,21 @@ test('a change made elsewhere (another app, a hand edit) shows at once', async (
   writeFileSync(`${file}.other`, JSON.stringify({...s, theme: 'light', rev: s.rev + 1}));
   renameSync(`${file}.other`, file);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
+test('a write that gets no answer in 10 s (its lock held) is killed: the page shows the file, nothing lands later', async () => {
+  test.setTimeout(60_000);
+  // another writer holds settings.json's lock (flock, as the CLI takes it) for 14 s
+  const holder = spawn('flock', [join(home, 'settings.json.lock'), 'sleep', '14'], {stdio: 'ignore'});
+  await new Promise(r => setTimeout(r, 300));
+  await page.keyboard.press('Control+Comma');
+  const settings = page.getByRole('dialog', {name: 'Settings'});
+  await settings.getByRole('radio', {name: 'Morph in this window'}).click();   // the file says window
+  await expect(settings.getByRole('radio', {name: 'Morph in this window'})).toBeChecked();
+  // past 10 s and the kit's 15 s: failed, back to what the file holds
+  await expect(settings.getByRole('radio', {name: 'New window'})).toBeChecked({timeout: 20_000});
+  await new Promise(r => holder.on('exit', r));   // the lock let go: the killed write never comes after
+  await new Promise(r => setTimeout(r, 1500));
+  expect(read().open).toBe('window');
+  await page.keyboard.press('Escape');
 });
