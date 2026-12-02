@@ -81,7 +81,8 @@ the lease, acquire a new one).
 
 A session's namespace has `include` and `eval` (Julia: a relative `include` resolves against the including
 file, else the working folder). An error's `traceback` has the user's frames only, none of the runtime's;
-an interrupted eval fails with `InterruptException` (Julia) or `KeyboardInterrupt` (Python). Python adds the
+an interrupted eval fails at once with `InterruptException` (Julia) or `KeyboardInterrupt` (Python), message
+`interrupted` and no traceback. Python adds the
 package volume's venv before each eval, so a `package add` during a session needs no restart.
 
 `data` always has `text/plain`; it adds `text/html`, `image/png` (base64) or `image/svg+xml` when the

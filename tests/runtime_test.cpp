@@ -329,6 +329,10 @@ TEST_CASE("session mode", "[runtime]") {
     CHECK(rig.control->call("interrupt", {{"lease", rig.lease["id"]}})["delivered"] == true);  // SIGINT via the daemon
   };
 
+  // answered at once, with no traceback: Julia's, symbolized through the scheduler's C frames, took seconds, and
+  // a client restarts a session that doesn't answer soon (Julix after 3 s)
+  const std::string interrupted = jl ? "InterruptException: interrupted" : "KeyboardInterrupt: interrupted";
+
   SECTION("the daemon's interrupt stops a busy cell and the session lives on") {
     auto busy = std::async(std::launch::async, [&] {
       try {
@@ -340,7 +344,7 @@ TEST_CASE("session mode", "[runtime]") {
         rt.request("eval", {{"code", start + (jl ? "while true; global spin = zeros(8); end" : "while True: pass")}}, said_started);
         return std::string("finished");
       } catch (const RuntimeError& e) {
-        return e.type;
+        return e.type + ": " + e.what() + (e.traceback.empty() ? "" : " with a traceback");
       }
     });
     interrupt_once_started();
@@ -348,7 +352,7 @@ TEST_CASE("session mode", "[runtime]") {
       rig.control->call("release", {{"lease", rig.lease["id"]}});  // ends the runtime, so `busy` returns
       FAIL("the interrupt did not stop the cell");
     }
-    CHECK(busy.get() == (jl ? "InterruptException" : "KeyboardInterrupt"));
+    CHECK(busy.get() == interrupted);
     // the daemon sends an interrupt again only while the same cell runs (pb#114): never to this one
     CHECK(text(rt.request("eval", {{"code", jl ? "sleep(2.5); 1 + 1" : "import time; time.sleep(2.5); 1 + 1"}})) == "2");
   }
@@ -372,15 +376,15 @@ TEST_CASE("session mode", "[runtime]") {
     CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
   }
 
-  SECTION("the daemon's interrupt stops a cell that waits (sleep), and the connection lives on") {
+  SECTION("the daemon's interrupt stops a cell that waits (a sleep loop), and the connection lives on") {
     // Julia throws the interrupt in whatever task thread 1 is in: while the cell sleeps that is an I/O
     // task, which must pass it on to the cell instead of ending the connection (malachite#29).
     auto busy = std::async(std::launch::async, [&] {
       try {
-        rt.request("eval", {{"code", start + (jl ? "sleep(900)" : "import time\ntime.sleep(900)")}}, said_started);
+        rt.request("eval", {{"code", start + (jl ? "while true; sleep(0.1); end" : "import time\nwhile True: time.sleep(0.1)")}}, said_started);
         return std::string("finished");
       } catch (const RuntimeError& e) {
-        return e.type;
+        return e.type + ": " + e.what() + (e.traceback.empty() ? "" : " with a traceback");
       }
     });
     interrupt_once_started();
@@ -388,7 +392,7 @@ TEST_CASE("session mode", "[runtime]") {
       rig.control->call("release", {{"lease", rig.lease["id"]}});
       FAIL("the interrupt did not stop the sleeping cell");
     }
-    CHECK(busy.get() == (jl ? "InterruptException" : "KeyboardInterrupt"));
+    CHECK(busy.get() == interrupted);
     CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
   }
 

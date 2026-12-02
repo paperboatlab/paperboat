@@ -688,8 +688,9 @@ function main_loop(s::Session)
             mark(s, "")  # at once, not after the reply is made: the daemon interrupts again while it is there
         end
         ok, value, bt = outcome
+        # an eval's comes wrapped (include_string); its traceback, symbolized through the scheduler's C frames, took seconds
         reply = ok ? Dict("id" => id, "ok" => true, "result" => value) :
-                value isa InterruptException ?
+                (value isa LoadError ? value.error : value) isa InterruptException ?
                 Dict("id" => id, "ok" => false, "error" => Dict("type" => "InterruptException", "message" => "interrupted", "traceback" => "")) :
                 Dict("id" => id, "ok" => false, "error" => errdict(value, bt))
         send(conn, reply)
