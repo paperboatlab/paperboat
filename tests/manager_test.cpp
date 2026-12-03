@@ -129,6 +129,7 @@ struct Rig {
   std::function<void(const json&)> on_event;  // on the emitting thread, before the event is kept
   std::unique_ptr<Manager> manager;
   fs::path state = temp_dir("pb-manager-test-");
+  std::chrono::steady_clock::time_point clock = std::chrono::steady_clock::now();  // re-interrupts': moved by the test alone
 
   explicit Rig(std::chrono::seconds idle = std::chrono::seconds(300), bool podman_ok = true, bool images = true) {
     Catalog c;
@@ -149,6 +150,7 @@ struct Rig {
     o.backend_order = {"podman", "native"};
     o.reinterrupt_after = std::chrono::milliseconds(50);
     o.reinterrupt_for = std::chrono::milliseconds(400);
+    o.now = [this] { return clock; };
     manager = std::make_unique<Manager>(std::move(c), std::move(b), o, [this](const json& e) {
       if (on_event) on_event(e);
       std::lock_guard lock(events_mutex);
@@ -626,7 +628,7 @@ TEST_CASE("an interrupted request still running is interrupted again, never the 
   const fs::path cell = fs::path(l["ipc"].get<std::string>()) / "cell";  // the runtime's: the request it runs
   const auto again = [&](int times) {
     for (int i = 0; i < times; ++i) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(60));
+      rig.clock += std::chrono::milliseconds(60);
       rig.manager->reinterrupt();
     }
     return rig.podman->signals.size();
@@ -639,7 +641,12 @@ TEST_CASE("an interrupted request still running is interrupted again, never the 
     std::ofstream(cell) << "7";
     CHECK(rig.manager->interrupt(id));
     rig.manager->reinterrupt();
+    rig.clock += std::chrono::milliseconds(49);
+    rig.manager->reinterrupt();
     CHECK(rig.podman->signals.size() == 1);
+    rig.clock += std::chrono::milliseconds(1);
+    rig.manager->reinterrupt();
+    CHECK(rig.podman->signals.size() == 2);  // at it
   }
   SECTION("the same one goes on: again, for a while") {
     std::ofstream(cell) << "7";
@@ -650,7 +657,7 @@ TEST_CASE("an interrupted request still running is interrupted again, never the 
     std::ifstream(cell.parent_path() / "interrupting") >> said >> n;
     CHECK(said == "sent");  // "sending" only while the signal is
     CHECK(n == 4);          // the first interrupt and each re-send, counted
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    rig.clock += std::chrono::milliseconds(400);
     CHECK(again(3) == 4);  // past reinterrupt_for
     CHECK(rig.podman->signals.back() == std::pair<std::string, int>(l["instance"], 2));
     CHECK(rig.saw("runtime.reinterrupted"));

@@ -677,8 +677,10 @@ bool Manager::interrupt(const std::string& id) {
   const bool delivered = signal_cell(ipc, backend, name, "", cell);
   emit({{"event", "runtime.interrupted"}, {"lease", id}, {"cell", cell}, {"delivered", delivered}});
   std::lock_guard lock(mutex_);
-  if (delivered && !cell.empty())
-    interrupted_[id] = {cell, Clock::now() + options_.reinterrupt_for, Clock::now() + options_.reinterrupt_after};
+  if (delivered && !cell.empty()) {
+    const auto now = options_.now();
+    interrupted_[id] = {cell, now + options_.reinterrupt_for, now + options_.reinterrupt_after};
+  }
   return delivered;
 }
 
@@ -720,11 +722,11 @@ void Manager::reinterrupt() {
     std::lock_guard lock(mutex_);
     for (auto it = interrupted_.begin(); it != interrupted_.end();) {
       const auto l = leases_.find(it->first);
-      if (l == leases_.end() || l->second->state != "running" || Clock::now() >= it->second.until) {
+      if (l == leases_.end() || l->second->state != "running" || options_.now() >= it->second.until) {
         it = interrupted_.erase(it);
         continue;
       }
-      if (Clock::now() >= it->second.next) again.push_back({it->first, it->second.cell, l->second->backend, l->second->instance.name, l->second->ipc});
+      if (options_.now() >= it->second.next) again.push_back({it->first, it->second.cell, l->second->backend, l->second->instance.name, l->second->ipc});
       ++it;
     }
   }
@@ -739,7 +741,7 @@ void Manager::reinterrupt() {
       interrupted_.erase(it);
       continue;
     }
-    it->second.next = Clock::now() + options_.reinterrupt_after;
+    it->second.next = options_.now() + options_.reinterrupt_after;
     later({{"event", "runtime.reinterrupted"}, {"lease", a.lease}, {"cell", a.cell}});
   }
 }

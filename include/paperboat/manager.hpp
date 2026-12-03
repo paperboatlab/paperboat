@@ -73,6 +73,8 @@ struct ManagerOptions {
   fs::path ipc;
   std::chrono::milliseconds reinterrupt_after{1000};  // the least time between the SIGINTs of one interrupt
   std::chrono::milliseconds reinterrupt_for{30000};   // how long one interrupt is sent again (a loaded host infers slowly)
+  // The clock those two are timed by: tests drive it rather than sleep (pb#241)
+  std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now;
   // Check a signed manifest's image; "" = verified, else why not. Default: cosign verify.
   std::function<std::string(const Manifest&)> verify;
 };
