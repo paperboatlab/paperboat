@@ -82,6 +82,10 @@ TEST_CASE("unknown commands and apps fail cleanly", "[cli]") {
   CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat help lists them"));
   CHECK_THAT(cli({"app", "install", "frobnicator"}).stderr_text, ContainsSubstring("no app named frobnicator"));
   CHECK_THAT(cli({"app", "open", "malachite"}).stderr_text, ContainsSubstring("paperboat app install malachite"));
+  // every first word an app's commands.toml adds is in its apps.toml `commands`: Articula's Export station runs
+  // `paperboat pack`, and without Simplicial that must say to install it
+  for (const char* w : {"station", "run", "build", "deps", "check", "pack", "new", "open"})
+    CHECK_THAT(cli({w, "x"}).stderr_text, ContainsSubstring("paperboat app install simplicial"));
 }
 
 TEST_CASE("settings: a patch merged under a lock (null drops a key); twenty writers at once all land, rev counts them", "[cli]") {

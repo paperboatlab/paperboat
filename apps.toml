@@ -49,8 +49,8 @@ port        = 30472
 commands    = []
 opens       = ["mo", "fmu"]
 
-# Its release carries bin/simplicial and the engine (Linux x86_64); `station` and `run` come with its
-# commands.toml. Its stations use 51301 and up.
+# Its release carries bin/simplicial and the engine (Linux x86_64); `station`, `run`, `pack` and the rest come with
+# its commands.toml (every first word it adds is listed here). Its stations use 51301 and up.
 [[apps]]
 name        = "simplicial"
 label       = "Simplicial"
@@ -59,5 +59,5 @@ description = "Visual flow, station and block-diagram simulation"
 runtimes    = []
 launch      = "bin/simplicial"
 port        = 30471
-commands    = ["station", "run"]
+commands    = ["station", "run", "build", "deps", "check", "pack", "new", "open"]
 opens       = ["psf", "pst"]
