@@ -96,6 +96,12 @@ test("the kit's faces: the interface in Schibsted Grotesk, code in IBM Plex Mono
   expect(faces.loaded).toEqual([1, 1]);
 });
 
+test("the Launcher's name, an app's name and a card's head are the body face, never Funnel Display (paperboat-ui#150)", async () => {
+  await expect(page.locator('.acard .an').first()).toBeVisible();
+  const faces = await page.evaluate(() => ['.wm', '.wt', '.acard .an', '.chead b'].map((s) => getComputedStyle(document.querySelector(s)!).fontFamily));
+  for (const f of faces) expect(f).toMatch(/^"?Schibsted Grotesk"?,/);
+});
+
 test('apps: install a checkout, open it in its own window, stop it', async () => {
   const card = page.locator('.acard.app-demo');
   await expect(card).toContainText('available');
