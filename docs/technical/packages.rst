@@ -145,8 +145,8 @@ Paperboat clones a git source itself:
 - with git's ``ext`` transport off, and ``file://`` only when you typed it;
 - into ``<PAPERBOAT_HOME>/cache/addons/``.
 
-A checkout with a link that points outside it (``key -> ~/.ssh/id_ed25519``, or ``../../x``) is
-refused before any handler sees it, because a handler copying the checkout would carry what the link
+A checkout or a folder with a link that points outside it (``key -> ~/.ssh/id_ed25519``, or
+``../../x``) is refused before any handler sees it, because a handler copying the checkout would carry what the link
 points at. Links that stay inside are fine. The checkout is handed to the handler and removed once it
 has installed, or when anything fails, a timed-out clone included. The commit is recorded. Adding the
 same ``url@tag`` again says so when the tag has moved since.

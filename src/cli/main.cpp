@@ -1825,9 +1825,9 @@ std::string fetch_git(const std::string& url, const std::string& tag, const fs::
   return commit;
 }
 
-// A checkout must not link outside itself: a handler copying it would carry what the link points at (an ssh key, say).
-// Links that stay inside are kept.
-void refuse_links_out(const fs::path& dir) {
+// A checkout or a folder must not link outside itself: a handler copying it would carry what the link points at (an ssh
+// key, say). Links that stay inside are kept. `what`: "repository" or "folder".
+void refuse_links_out(const fs::path& dir, const std::string& what) {
   const fs::path root = fs::canonical(dir);
   for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {  // never into a link
     if (!it->is_symlink()) continue;
@@ -1836,8 +1836,8 @@ void refuse_links_out(const fs::path& dir) {
     const fs::path to = fs::weakly_canonical(it->path().parent_path() / link, ec);
     const fs::path rel = to.lexically_relative(root);
     if (ec || rel.empty() || *rel.begin() == "..")
-      throw Failure("the repository links outside itself (" + it->path().lexically_relative(root).string() + " → " + link.string() +
-                        "), so nothing was installed: it links outside the repository",
+      throw Failure("the " + what + " links outside itself (" + it->path().lexically_relative(root).string() + " → " + link.string() +
+                        "), so nothing was installed: it links outside the " + what,
                     2);
   }
 }
@@ -1925,8 +1925,9 @@ int addon_add(Args& a) {
     if (git) {
       cleanup.p = stage;  // armed first: a failed or timed-out clone leaves nothing
       commit = fetch_git(url, tag, stage), dir = stage;
-      refuse_links_out(stage);
+      refuse_links_out(stage, "repository");
     }
+    if (folder) refuse_links_out(dir, "folder");
     if (const int code = run_handler(h, h.install, name, dir); code != 0)
       throw Failure(h.by + " could not install " + kind + " " + name + " (exit " + std::to_string(code) + ")", 1);
   }

@@ -1223,6 +1223,17 @@ TEST_CASE("addon add from git: a checkout that links outside itself is refused b
     CHECK(addons().empty());
     CHECK(fs::is_empty(kHome / "cache" / "addons"));
   }
+  // the same for a folder: the handler copies it, so a link out would carry what it points at (review of pb#269)
+  const fs::path folder = kHome / "src" / "folder-link";
+  fs::remove_all(folder);
+  fs::create_directories(folder);
+  std::ofstream(folder / "kit.toml") << "name = \"folder-link\"\n";
+  fs::create_symlink(secret, folder / "key");
+  const auto f = cli({"addon", "add", "demo-kit", folder.string()});
+  CHECK(f.exit_code == 2);
+  CHECK_THAT(f.stderr_text, ContainsSubstring("links outside"));
+  CHECK_FALSE(fs::exists(kHome / "demo-got-folder-link"));
+  CHECK(addons().empty());
   // a link that stays inside is fine
   const auto r = cli({"addon", "add", "demo-kit", make("inner-link", fs::path("..") / "kit.toml")});
   INFO(r.stderr_text);
