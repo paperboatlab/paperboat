@@ -74,8 +74,9 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
 **Paid fields.** ``package.entitlement`` (``publisher/product``, one or a list), ``package.editions``,
 an add-on's ``edition`` and ``store`` sources are read and checked now. They do nothing until paid
 packages are switched on (pb#262). A gated add-on (a store source or an edition) needs
-``package.entitlement``. Paperboat and every app are free. Only paperboatlab sells packages; anyone
-else publishes free packages only (the open-core charter, ``CHARTER.md``).
+``package.entitlement``. Paperboat and every app are free to use. paperboatlab sells paid packages and
+services; only paperboatlab sells packages, and anyone else publishes free packages only (the
+open-core charter, ``CHARTER.md``).
 
 **What is refused.** Paperboat refuses an unknown key (a typo, or a newer format), an unpinned
 source, a path that leaves the package, a range the version rule can't read, a package that depends

@@ -1,8 +1,8 @@
 # The open-core charter
 
-Paperboat and every Paperboat app are free. Some Paperboat packages will be paid, and only paperboatlab sells them
-(pb#252, pb#262). This charter says what stays open and free. It binds paperboatlab, and it holds for every version of
-Paperboat that ships it.
+Paperboat and every Paperboat app are free to use. paperboatlab sells paid packages and services, and only paperboatlab
+sells packages (pb#252, pb#262). This charter says what stays open and free. It binds paperboatlab, and it holds for
+every version of Paperboat that ships it.
 
 1. **The core is open.** The core stays under the GPL-3.0:
    - this repository: the `paperboat` CLI, `paperboatd`, the runtimes, the Launcher and the terminal UI;
@@ -11,8 +11,9 @@ Paperboat that ships it.
 
    A licence exception may be added so that paperboatlab's paid packages can be closed plugins. It will never be
    used to close the core.
-2. **Using Paperboat is free.** Every app and the core are free to use, for anyone and for any work, with no paid
-   tier, plan or subscription for using them. What is sold is paperboatlab's own paid packages, never the apps.
+2. **Using Paperboat is free.** Every app and the core are free to use, for any work; no tier ever gates using an app.
+   paperboatlab sells paid packages and services (for example specialised toolkits, codegen targets, cloud sync and
+   live collaboration).
 3. **Free stays free.**
    - Nothing that is free today becomes paid later: no feature, command, app, toolkit or package.
    - A free package never needs an account, a sign-in or a network check.

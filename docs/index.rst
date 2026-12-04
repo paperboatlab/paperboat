@@ -9,8 +9,8 @@ manual is on its site: `Simplicial <https://paperboatlab.org/apps/simplicial/>`_
 `Malachite <https://paperboatlab.org/apps/malachite/>`_, `Julix <https://paperboatlab.org/apps/julix/>`_
 and `Articula <https://paperboatlab.org/apps/articula/>`_.
 
-Paperboat and every app are free and open source. Some packages will be paid, and only paperboatlab
-sells them. The `open-core charter <https://github.com/paperboatlab/paperboat/blob/main/CHARTER.md>`_
+Paperboat and every app are free and open source, and free to use for any work. paperboatlab sells
+paid packages and services, and only paperboatlab sells packages. The `open-core charter <https://github.com/paperboatlab/paperboat/blob/main/CHARTER.md>`_
 says what stays open and free.
 
 .. note:: Both manuals are an outline for now: each page says what it will cover. They are filled
