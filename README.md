@@ -72,4 +72,4 @@ xattr -dr com.apple.quarantine /Applications/paperboat-launcher.app
 
 ## License
 
-GPL-3.0 (see LICENSE). What stays open and free whatever is sold: [CHARTER.md](CHARTER.md).
+GPL-3.0 (see LICENSE). Paperboat and every app are free; only paperboatlab sells packages. What stays open and free: [CHARTER.md](CHARTER.md).
