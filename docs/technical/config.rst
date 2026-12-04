@@ -90,6 +90,21 @@ or on ``PATH``, else in a ``paperboat`` checkout next to its own. One ``[[toolki
   installs only a pinned tag from ``repo``, and refuses a clone whose ``HEAD`` isn't that commit, so a
   moved tag never builds into the engine. ``scripts/check_toolkits.py`` checks each pin against the tag.
 
+The platform's add-on kinds: ``kinds.toml``
+-------------------------------------------
+
+The add-on kinds Paperboat itself installs for packages (:doc:`packages`): ``app`` and ``runtime``.
+Installed beside ``apps.toml``. One ``[[handles]]`` each, with these keys:
+
+- ``kind`` and ``label``;
+- ``scope``: ``user``;
+- ``via``: how the platform installs it. ``app`` links a folder, as ``app install --from`` does.
+  ``runtime`` copies a ``runtime.toml`` into ``<PAPERBOAT_HOME>/runtimes/<name>/``.
+
+Every other kind is declared by whoever installs it: a runtime's ``[packages] kind``, or an installed
+app's ``<PAPERBOAT_HOME>/apps/<app>/addons.toml``. An app's ``[[handles]]`` adds ``install``,
+``remove``, ``list`` and ``after`` (:doc:`packages`).
+
 A runtime: ``runtimes/<name>/runtime.toml``
 -------------------------------------------
 
@@ -106,7 +121,8 @@ the catalog). From the Julia one:
 - ``[native]``: ``requires`` (the program on the host) and ``entry.<mode>``, to run without a
   container
 - ``[packages]``: how ``paperboat package`` adds, removes and lists a project's packages; a runtime
-  without it has none. ``run`` (the command, ``{script}`` filled in) runs ``start`` + the op's part
+  without it has none. ``kind`` is the add-on kind it installs for Paperboat packages
+  (``julia-package``; :doc:`packages`). ``run`` (the command, ``{script}`` filled in) runs ``start`` + the op's part
   (``add``, ``add_version`` when a version is given, ``add_url`` for a URL, which only a runtime with it
   accepts, ``remove``, ``remove_version``) + ``list``, with ``{name}`` and ``{version}`` filled in; ``list``
   prints ``PKG <name> <version>`` lines. ``writes_project`` makes the project writable for add and remove

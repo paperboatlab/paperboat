@@ -33,6 +33,7 @@ struct Limits {
 // [packages]: how `paperboat package` adds, removes and lists a project's packages; a runtime without it has none.
 // The command is `run` with {script} = start + the op's part + list, each with {name} and {version} filled in.
 struct Packages {
+  std::string kind;  // the add-on kind it installs for packages (pb#253): "julia-package"; "" = none. Data, never named in code
   std::string registry = "registry";  // what the Launcher calls where packages come from ("General")
   std::string source;                 // where that is, beside it
   std::string search;                 // the CLI's registry client for `package search|info` ("julia-general"); "": by name only

@@ -26,6 +26,10 @@ flowchart LR
 
 - `include/paperboat/manifest.hpp`, `src/lib/manifest.cpp`: `Manifest` (one runtime.toml),
   `parse_manifest`, version matching, `{placeholder}` expansion.
+- `version.hpp`, `src/lib/version.cpp`: `fits`, the one version rule for packages and add-ons (pb#253), the same as
+  `@paperboat/client`'s `version.ts` and Simplicial's .pss check; `tests/data/fits.json` is the table both pass.
+- `package.hpp`, `src/lib/package.cpp`: `PackageManifest` (one paperboat-package.toml), `parse_package`: add-ons by kind,
+  kinds opaque strings matched against what apps and runtimes declare; the paid fields read and checked, inert (pb#262).
 - `catalog.hpp`: `Catalog` (every manifest in the catalog folders; `resolve("julia@1.11")`).
 - `policy.hpp`: `Policy`, the only way to weaken isolation; `weakened()` lists what it gives up.
 - `backend.hpp`, `src/lib/backend_oci.cpp`, `backend_native.cpp`: `Backend` and its two
@@ -80,7 +84,7 @@ flowchart LR
   without it, for a page whose transport is a bridge); `client.ts` holds the state
   (commands from `help --json`, apps, sessions, runtimes, instances, events) and runs any command line as
   a job, then refreshes; `completion.ts` completes names, then argument values by the usage's
-  `<placeholder>`; `react.ts` the hooks. It names no command: the registry is the CLI's. `test/cli.test.ts`
+  `<placeholder>`; `version.ts` the version rule (`fits`, as `version.hpp`); `react.ts` the hooks. It names no command: the registry is the CLI's. `test/cli.test.ts`
   is the contract against the real binary.
 - `apps/cli/` (`@paperboat/cli`, Ink): the terminal UI, a view of the client. `paperboat` with no
   command on a terminal execs `node share/paperboat/cli/main.js` (a checkout's build:
@@ -152,6 +156,16 @@ flowchart LR
   older, then `relaunch` (Electron's `app.relaunch()` + `app.quit()`), after a dialog naming what it ends (running
   instances; the apps' windows) with Restart now, When none run, Cancel. Back on the window, a CLI on disk newer than
   the Launcher (an update from the terminal) offers the same restart.
+- `kinds.toml`: the add-on kinds the platform installs itself (`app`, `runtime`); a runtime declares its own in
+  `[packages] kind`, an installed app in `<home>/apps/<app>/addons.toml`. `package install --dry-run` (`package_plan`
+  in `src/cli/main.cpp`) sends each add-on of a package to the one that declares its kind (pb#253); `paperboat addon`
+  adds one loose add-on through the same handlers, fetching a git source itself (`fetch_git`), and records every
+  add-on in `<home>/packages/installed.toml` (`load_state`, `save_state`; pb#254). `package doctor` checks that
+  record against each handler's `list` (`installed_by`); `package add|remove <runtime>` are the old form of
+  `addon add|remove <kind>` (`package_old_form`). `package install` (pb#255) sends every add-on of a package through
+  `addon_add`, rolls back what it installed when one fails, and records the package (`[[package]]` in `installed.toml`)
+  and its waiting add-ons, which `install_waiting` installs once `app install` (or `addon add runtime`) brings their
+  kind; `fetch.hpp` (`fetch_git`, `refuse_links_out`) is the git fetch both use, a pin checked.
 - `apps.toml`, `toolkits.toml`: the app and toolkit registries (Malachite, Julix; the five
   `simplicial-toolkit-*` repos), installed to `share/paperboat/`; `$PAPERBOAT_DATA_DIR` is searched
   first (tests, a private registry).

@@ -847,7 +847,10 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   CHECK(!fs::exists(installed));
   fs::remove(said);
 
-  // installed: the files go, the result names them; no paperboatd runs for this home
+  // installed: the files go, the result names them; no paperboatd runs for this home. One an earlier test left (or a
+  // slow one still stopping, as on macOS) would answer and be named, so the home has none first.
+  cli({"daemon", "stop"});
+  REQUIRE(cli({"daemon", "status"}).exit_code == 1);
   const auto ok = update({"--install", "--yes", "--json"});
   REQUIRE(ok.ok());
   {  // dnf installed root's checked copies, never the cache's files
@@ -935,4 +938,726 @@ TEST_CASE("removing the package runs the CLI with each user's runtime dir", "[cl
   for (int i : {0, 1}) CHECK_THAT(lines[i], ContainsSubstring("-u someone -- env HOME=" + home.string() + " XDG_RUNTIME_DIR=" + (run / "1234").string() + " /usr/bin/paperboat"));
   for (int i : {2, 3}) CHECK_THAT(lines[i], ContainsSubstring("-u other -- env HOME=" + home.string() + " /usr/bin/paperboat"));
   fs::remove_all(kHome);
+}
+
+// ── packages (pb#253): `package info --from` and `package install --from --dry-run` read a package and plan it ──
+
+namespace {
+
+const std::string kPackages = std::string(PAPERBOAT_SOURCE_DIR) + "/tests/data/packages/";
+
+// An installed app that declares the kinds it installs, as an app's release would ship its addons.toml.
+void fake_app(const std::string& name, const std::string& version, const std::string& kind) {
+  fs::create_directories(kHome / "apps" / name);
+  std::ofstream(kHome / "apps" / (name + ".toml")) << "version = \"" << version << "\"\nfrom = \"\"\n";
+  std::ofstream(kHome / "apps" / name / "addons.toml") << "[[handles]]\nkind = \"" << kind << "\"\nlabel = \"" << name << " toolkits\"\n";
+}
+void remove_app(const std::string& name) {
+  fs::remove_all(kHome / "apps" / name);
+  fs::remove(kHome / "apps" / (name + ".toml"));
+}
+const json& addon(const json& plan, const std::string& name) {
+  for (const auto& a : plan["addons"])
+    if (a["name"] == name) return a;
+  throw std::runtime_error("no add-on " + name + " in the plan");
+}
+
+}  // namespace
+
+TEST_CASE("package info --from reads a package's manifest", "[cli][package]") {
+  const auto r = cli({"package", "info", "--from", kPackages + "optimization", "--json"});
+  REQUIRE(r.ok());
+  const auto j = json::parse(r.stdout_text);
+  CHECK(j["name"] == "optimization");
+  CHECK(j["addons"].size() == 2);
+  CHECK(j["paid"] == false);
+  const auto text = cli({"package", "info", "--from", kPackages + "optimization"});
+  CHECK_THAT(text.stdout_text, ContainsSubstring("optimization 0.2.0"));
+  CHECK_THAT(text.stdout_text, ContainsSubstring("toolkit"));
+  CHECK_THAT(text.stdout_text, ContainsSubstring("JulixOptim"));
+}
+
+TEST_CASE("package install --dry-run: each add-on goes to whoever declares its kind, or waits", "[cli][package]") {
+  // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml, and a
+  // runtime's kind goes into a project (pb#255: skipped without --project)
+  auto j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(j["ok"] == true);
+  CHECK(j["dry_run"] == true);
+  CHECK(addon(j, "JulixOptim")["state"] == "skipped");
+  CHECK(addon(j, "JulixOptim")["handler"]["by"] == "runtime julia");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json", "--project", kHome.string()}).stdout_text);
+  CHECK(addon(j, "JulixOptim")["state"] == "install");
+  CHECK(addon(j, "optimization")["state"] == "pending");
+  CHECK(addon(j, "optimization")["handler"].is_null());
+
+  // an installed app that declares toolkits takes it, within the add-on's host range
+  fake_app("demo", "0.1.6", "toolkit");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(addon(j, "optimization")["state"] == "install");
+  CHECK(addon(j, "optimization")["handler"]["by"] == "app demo");
+  const auto text = cli({"package", "install", "--from", kPackages + "optimization", "--dry-run"});
+  CHECK(text.ok());
+  CHECK_THAT(text.stdout_text, ContainsSubstring("nothing is installed"));
+  CHECK_THAT(text.stdout_text, ContainsSubstring("demo toolkits"));
+
+  // too old for the add-on's host range: incompatible
+  fake_app("demo", "0.0.9", "toolkit");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(addon(j, "optimization")["state"] == "incompatible");
+
+  // two installed apps declaring one kind: a conflict, never both
+  fake_app("demo", "0.1.6", "toolkit");
+  fake_app("other", "1.0.0", "toolkit");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(addon(j, "optimization")["state"] == "conflict");
+  remove_app("other");
+  remove_app("demo");
+
+  // review of pb#266: an app's addons.toml of the wrong shape is skipped with a warning, never a crash
+  fake_app("demo", "0.1.6", "toolkit");
+  for (const char* bad : {"[[handles]]\nkind = 'toolkit'\n[[handles]]\nkind = 3\n", "handles = ['x']\n", "handles = 'x'\n", "[[handles]]\nkind = 3\n", "[[handles]]\nkind = 'a b'\n", "handles = [\n"}) {
+    std::ofstream(kHome / "apps" / "demo" / "addons.toml") << bad;
+    const auto r = cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"});
+    INFO(bad);
+    REQUIRE(r.exit_code == 0);
+    CHECK(addon(json::parse(r.stdout_text), "optimization")["state"] == "pending");
+    CHECK_THAT(r.stderr_text, ContainsSubstring("skipping"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("addons.toml"));
+  }
+  remove_app("demo");
+
+  // an app folder without its install marker (half removed) declares nothing
+  fake_app("demo", "0.1.6", "toolkit");
+  fs::remove(kHome / "apps" / "demo.toml");
+  j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
+  CHECK(addon(j, "optimization")["state"] == "pending");
+  remove_app("demo");
+}
+
+TEST_CASE("package install --dry-run: the platform's kinds, paid add-ons and Paperboat's own range", "[cli][package]") {
+  const auto r = cli({"package", "install", "--from", kPackages + "patio", "--dry-run", "--json"});
+  const auto j = json::parse(r.stdout_text);
+  CHECK(addon(j, "patio")["handler"]["by"] == "paperboat");     // app: kinds.toml
+  CHECK(addon(j, "ros2")["handler"]["by"] == "paperboat");      // runtime: kinds.toml
+  CHECK(addon(j, "PatioROS")["handler"]["by"] == "runtime omc");  // modelica-library: omc's runtime.toml
+  CHECK(addon(j, "ros2-pro")["state"] == "unlicensed");         // paid packages aren't switched on (pb#262)
+  CHECK(j["dependencies"][0]["name"] == "optimization");
+  // patio needs Paperboat >=0.4.0: the plan says so and fails
+  CHECK(j["ok"] == false);
+  CHECK_THAT(j["problems"][0].get<std::string>(), ContainsSubstring(">=0.4.0"));
+  CHECK(r.exit_code == 1);
+}
+
+TEST_CASE("package install: from where it says; a bad manifest names its key", "[cli][package]") {
+  const auto r = cli({"package", "install"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("--from"));
+  CHECK_THAT(cli({"package", "install", "--from", "nowhere-at-all"}).stderr_text, ContainsSubstring("a folder or a repository URL"));
+  const fs::path bad = kHome / "bad-package";
+  fs::create_directories(bad);
+  std::ofstream(bad / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"b\"\nversion = \"1.0.0\"\n"
+                                                    "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\nsource = { git = \"https://example.org/x.git\" }\n";
+  const auto b = cli({"package", "info", "--from", bad.string()});
+  CHECK(b.exit_code == 2);
+  CHECK_THAT(b.stderr_text, ContainsSubstring("addon[0].source.commit: missing"));
+  CHECK_THAT(cli({"package", "info", "--from", (kHome / "nowhere").string()}).stderr_text, ContainsSubstring("no paperboat-package.toml"));
+}
+
+// ── loose add-ons (pb#254): `paperboat addon` sends one add-on to whoever declares its kind, and records it ──
+
+namespace {
+
+// An installed app whose cli logs what it is asked, and that declares a kind with the commands to install it.
+fs::path handler_app(const std::string& kind) {
+  const fs::path app = kHome / "apps" / "demo", log = kHome / "demo.log";
+  fs::create_directories(app / "bin");
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.1.6\"\nfrom = \"\"\n";
+  std::ofstream(app / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(app / "addons.toml") << "[[handles]]\nkind = \"" << kind << "\"\nlabel = \"Demo kits\"\nscope = \"user\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\n"
+                                     << "remove = [\"kit\", \"uninstall\", \"{name}\"]\nlist = [\"kit\", \"list\", \"--json\"]\nafter = \"Restart demo\"\n";
+  // install copies the folder, so the test can see that what it was given was the source
+  std::ofstream(app / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\n"
+                                      << "[ \"$2\" = install ] && cp -r \"$5\" '" << (kHome / "demo-got").string() << "-'\"$3\"\n"
+                                      << "[ \"$2\" = list ] && cat '" << (kHome / "demo-list.json").string() << "'\n"
+                                      << "[ \"$2\" = fail ] && exit 3\n[ \"$2\" = install ] && [ \"$3\" = breaks ] && exit 3\nexit 0\n";
+  fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
+  fs::remove(log);
+  return log;
+}
+std::string slurp(const fs::path& f) {
+  std::ifstream in(f);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
+json addons(const std::string& kind = "") {
+  std::vector<std::string> args = {"addon", "list", "--json"};
+  if (!kind.empty()) args.insert(args.begin() + 2, kind);
+  return json::parse(cli(args).stdout_text);
+}
+
+}  // namespace
+
+TEST_CASE("addon kinds: every declared kind, who handles it and its scope", "[cli][addon]") {
+  handler_app("demo-kit");
+  const auto j = json::parse(cli({"addon", "kinds", "--json"}).stdout_text);
+  const auto find = [&](const std::string& k) {
+    for (const auto& x : j)
+      if (x["kind"] == k) return x;
+    return json();
+  };
+  CHECK(find("app")["by"] == "paperboat");
+  CHECK(find("runtime")["by"] == "paperboat");
+  CHECK(find("julia-package")["by"] == "runtime julia");
+  CHECK(find("julia-package")["scope"] == "project");
+  CHECK(find("demo-kit")["by"] == "app demo");
+  CHECK(find("demo-kit")["label"] == "Demo kits");
+  CHECK(find("demo-kit")["scope"] == "user");
+  CHECK_THAT(cli({"addon", "kinds"}).stdout_text, ContainsSubstring("Demo kits"));
+  remove_app("demo");
+}
+
+TEST_CASE("addon add, list and remove: a folder through an app's own commands, recorded loose", "[cli][addon]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "my-kit";
+  fs::create_directories(src);
+  std::ofstream(src / "kit.toml") << "name = \"my-kit\"\n";
+
+  auto r = cli({"addon", "add", "demo-kit", src.string()});
+  REQUIRE(r.ok());
+  CHECK(slurp(log) == "kit install my-kit --path " + src.string() + "\n");  // the name from the folder, the folder as given
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Restart demo"));
+  auto j = addons();
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["kind"] == "demo-kit");
+  CHECK(j[0]["name"] == "my-kit");
+  CHECK(j[0]["owner"] == "loose");
+  CHECK(j[0]["by"] == "app demo");
+  CHECK(j[0]["source"] == src.string());
+  CHECK(addons("demo-kit").size() == 1);
+  CHECK(addons("other-kind").empty());
+
+  // --name overrides; a second add of the same kind and name replaces its record, never duplicates it
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string(), "--name", "my-kit"}).ok());
+  CHECK(addons().size() == 1);
+
+  r = cli({"addon", "remove", "demo-kit", "my-kit"});
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall my-kit\n"));
+  CHECK(addons().empty());
+  CHECK(cli({"addon", "remove", "demo-kit", "my-kit"}).exit_code == 2);  // not installed: says so
+  remove_app("demo");
+}
+
+TEST_CASE("addon add from git: cloned with the protocols that run code off, pinned in the record", "[cli][addon]") {
+  handler_app("demo-kit");
+  // a local repository, reached as file:// (the user's own command may; a published package may not)
+  const fs::path repo = kHome / "repos" / "remote-kit";
+  fs::create_directories(repo);
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  std::ofstream(repo / "kit.toml") << "name = \"remote-kit\"\n";
+  git({"add", "."});
+  git({"commit", "-q", "-m", "one"});
+  git({"tag", "v1.0.0"});
+  const std::string url = "file://" + repo.string();
+
+  auto r = cli({"addon", "add", "demo-kit", url + "@v1.0.0", "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::exists(kHome / "demo-got-remote-kit" / "kit.toml"));  // the handler got a checkout of the tag
+  auto j = addons();
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["name"] == "remote-kit");
+  CHECK(j[0]["source"] == url + "@v1.0.0");
+  CHECK(j[0]["commit"].get<std::string>().size() == 40);
+  CHECK(fs::is_empty(kHome / "cache" / "addons"));  // the checkout is gone once the handler has it
+  REQUIRE(cli({"addon", "remove", "demo-kit", "remote-kit"}).ok());
+
+  // what is never run: an option smuggled as a host, a transport helper, a tag that isn't there
+  for (const char* bad : {"ssh://-oProxyCommand=touch%20x/r", "ext::sh -c x", "-oProxyCommand=x@h:r", "ssh://a@-oProxyCommand=x/r"})
+    CHECK_THAT(cli({"addon", "add", "demo-kit", bad, "--name", "x"}).stderr_text, ContainsSubstring("isn't a folder, a file or a repository URL"));
+  r = cli({"addon", "add", "demo-kit", url + "@v9.9.9"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("could not fetch"));
+  CHECK(addons().empty());
+  CHECK(fs::is_empty(kHome / "cache" / "addons"));  // a failed clone leaves no partial checkout
+
+  // review of pb#269: a tag that moved since it was recorded is said
+  REQUIRE(cli({"addon", "add", "demo-kit", url + "@v1.0.0"}).ok());
+  std::ofstream(repo / "kit.toml") << "name = \"remote-kit\"\n# two\n";
+  git({"commit", "-q", "-am", "two"});
+  git({"tag", "-f", "v1.0.0"});
+  r = cli({"addon", "add", "demo-kit", url + "@v1.0.0"});
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("v1.0.0 has moved"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring(addons()[0]["commit"].get<std::string>().substr(0, 12)));
+  REQUIRE(cli({"addon", "remove", "demo-kit", "remote-kit"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("addon add from git: a checkout that links outside itself is refused before any handler sees it", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path secret = kHome / "secret" / "id_ed25519";
+  fs::create_directories(secret.parent_path());
+  std::ofstream(secret) << "not a real key\n";
+  const auto make = [&](const std::string& name, const fs::path& target) {
+    const fs::path repo = kHome / "repos" / name;
+    fs::remove_all(repo);
+    fs::create_directories(repo / "sub");
+    const auto git = [&](std::vector<std::string> args) {
+      args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+      REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+    };
+    git({"init", "-q", "-b", "main"});
+    std::ofstream(repo / "kit.toml") << "name = \"" << name << "\"\n";
+    fs::create_symlink(target, repo / "sub" / "key");
+    git({"add", "."});
+    git({"commit", "-q", "-m", "one"});
+    return "file://" + repo.string();
+  };
+  for (const auto& [name, target] : std::vector<std::pair<std::string, fs::path>>{
+           {"absolute-link", secret}, {"relative-link", fs::path("..") / ".." / ".." / "secret" / "id_ed25519"}, {"dir-link", secret.parent_path()}}) {
+    INFO(name);
+    const auto r = cli({"addon", "add", "demo-kit", make(name, target)});
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("links outside the repository"));
+    CHECK_FALSE(fs::exists(kHome / ("demo-got-" + name)));  // the handler never ran
+    CHECK(addons().empty());
+    CHECK(fs::is_empty(kHome / "cache" / "addons"));
+  }
+  // the same for a folder: the handler copies it, so a link out would carry what it points at (review of pb#269)
+  const fs::path folder = kHome / "src" / "folder-link";
+  fs::remove_all(folder);
+  fs::create_directories(folder);
+  std::ofstream(folder / "kit.toml") << "name = \"folder-link\"\n";
+  fs::create_symlink(secret, folder / "key");
+  const auto f = cli({"addon", "add", "demo-kit", folder.string()});
+  CHECK(f.exit_code == 2);
+  CHECK_THAT(f.stderr_text, ContainsSubstring("links outside"));
+  CHECK_FALSE(fs::exists(kHome / "demo-got-folder-link"));
+  CHECK(addons().empty());
+  // a link that stays inside is fine
+  const auto r = cli({"addon", "add", "demo-kit", make("inner-link", fs::path("..") / "kit.toml")});
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  REQUIRE(cli({"addon", "remove", "demo-kit", "inner-link"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("addon add: where each kind's add-on can't go, it says why and records nothing", "[cli][addon]") {
+  const fs::path src = kHome / "src" / "my-kit";
+  fs::create_directories(src);
+  // nobody declares the kind
+  auto r = cli({"addon", "add", "demo-kit", src.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no installed app or runtime takes demo-kit"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat addon kinds"));
+  // a runtime's kind is per project
+  r = cli({"addon", "add", "julia-package", "Plots"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("--project"));
+  // the handler failing: its exit code, nothing recorded
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\ninstall = [\"kit\", \"fail\"]\n";
+  r = cli({"addon", "add", "demo-kit", src.string()});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("exit 3"));
+  CHECK(addons().empty());
+  // a bad name never reaches a handler
+  CHECK(cli({"addon", "add", "demo-kit", src.string(), "--name", "a b"}).exit_code == 2);
+  remove_app("demo");
+}
+
+TEST_CASE("addon add runtime: a runtime.toml file joins the catalog; remove takes it out", "[cli][addon]") {
+  const fs::path file = kHome / "src" / "tiny.runtime.toml";
+  fs::create_directories(file.parent_path());
+  std::ofstream(file) << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n";
+  auto r = cli({"addon", "add", "runtime", file.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
+  // `runtime list` starts paperboatd (native only, never a container engine here), and the test stops it again
+  CHECK_THAT(cli({"runtime", "list"}, {}, {{"PAPERBOAT_BACKENDS", "native"}}).stdout_text, ContainsSubstring("tinyrt@0.1.0"));
+  CHECK(cli({"daemon", "stop"}).ok());
+  CHECK(addons("runtime")[0]["name"] == "tinyrt");
+  REQUIRE(cli({"addon", "remove", "runtime", "tinyrt"}).ok());
+  CHECK_FALSE(fs::exists(kHome / "runtimes" / "tinyrt"));
+  // not a runtime manifest: refused before anything is copied
+  std::ofstream(file) << "name = \"x\"\n";
+  CHECK(cli({"addon", "add", "runtime", file.string()}).exit_code == 2);
+  CHECK_FALSE(fs::exists(kHome / "runtimes" / "x"));
+}
+
+// ── doctor and the old words (pb#254) ──
+
+TEST_CASE("package doctor: the record against what each handler says is installed; --fix makes them agree", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "kept";
+  fs::create_directories(src);
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());  // recorded: kept
+  // the app says: kept and found are installed; its built-in one and one not installed don't count
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kept","installed":true},{"name":"found","version":"0.2.0"},)"
+                                             R"({"name":"base","builtin":true,"installed":true},{"name":"other","installed":false}])";
+  auto r = cli({"package", "doctor", "--json"});
+  CHECK(r.exit_code == 1);
+  auto j = json::parse(r.stdout_text);
+  REQUIRE(j["problems"].size() == 1);
+  CHECK_THAT(j["problems"][0]["what"].get<std::string>(), ContainsSubstring("demo-kit found is installed but not recorded"));
+  CHECK_THAT(j["problems"][0]["fix"].get<std::string>(), ContainsSubstring("--fix"));
+
+  // the app no longer has kept: recorded but not installed
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"found","version":"0.2.0"}])";
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  CHECK(j["problems"].size() == 2);
+
+  r = cli({"package", "doctor", "--fix"});
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("adopted demo-kit found"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("dropped demo-kit kept"));
+  const auto rows = addons();
+  REQUIRE(rows.size() == 1);
+  CHECK(rows[0]["name"] == "found");
+  CHECK(rows[0]["owner"] == "loose");
+  r = cli({"package", "doctor"});
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Nothing to fix"));
+  REQUIRE(cli({"addon", "remove", "demo-kit", "found"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package doctor: kinds two apps declare, a bad addons.toml, a record nothing takes, a runtime folder", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "kept";
+  fs::create_directories(src);
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kept"}])";
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());
+  fake_app("other", "1.0.0", "demo-kit");  // a second app declaring the same kind
+  fake_app("broken", "1.0.0", "x");
+  std::ofstream(kHome / "apps" / "broken" / "addons.toml") << "handles = ['x']\n";
+  const fs::path rt = kHome / "runtimes" / "handmade";
+  fs::create_directories(rt);
+  std::ofstream(rt / "runtime.toml") << "name = \"handmade\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[native]\nrequires = \"sh\"\n";
+  auto j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  std::string all;
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("demo-kit is declared by both app demo and app other"));
+  CHECK_THAT(all, ContainsSubstring("broken"));
+  CHECK_THAT(all, ContainsSubstring("runtime handmade is installed but not recorded"));
+  remove_app("other");
+  remove_app("broken");
+  // the app that took the kind is gone: its record has nothing behind it
+  remove_app("demo");
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  all.clear();
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("nothing takes demo-kit"));
+  REQUIRE(cli({"package", "doctor", "--fix"}).ok());
+  CHECK(addons("demo-kit").empty());
+  CHECK(addons("runtime")[0]["name"] == "handmade");  // adopted, never deleted
+  CHECK(fs::exists(rt / "runtime.toml"));
+  REQUIRE(cli({"addon", "remove", "runtime", "handmade"}).ok());
+}
+
+TEST_CASE("the old words still work and print the new form", "[cli][addon]") {
+  const auto r = cli({"package", "add", "julia", "Plots", "--project", (kHome / "no-such-project").string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat addon add julia-package Plots --project"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no project folder"));
+  const auto rm = cli({"package", "remove", "julia", "Plots", "--project", (kHome / "no-such-project").string()});
+  CHECK_THAT(rm.stderr_text, ContainsSubstring("paperboat addon remove julia-package Plots --project"));
+}
+
+TEST_CASE("package doctor --fix never drops what a skipped addons.toml or a package stands behind (review of pb#270)", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "kept";
+  fs::create_directories(src);
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kept"}])";
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());
+  // a record a package brought (packages install from P3; written by hand here)
+  std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+      << "\n[[addon]]\nkind = 'demo-kit'\nname = 'from-package'\nowner = 'optimization'\nby = 'app demo'\nsource = 'https://example.org/x.git@v1'\n"
+         "commit = '0123456789abcdef0123456789abcdef01234567'\n";
+  const auto before = addons();
+  REQUIRE(before.size() == 2);
+  // the app's addons.toml goes bad: its kinds are unknown for now, never gone
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml") << "handles = ['x']\n";
+  auto r = cli({"package", "doctor", "--fix", "--json"});
+  CHECK(r.exit_code == 1);
+  auto j = json::parse(r.stdout_text);
+  CHECK(j["fixed"].empty());
+  std::string all;
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("skipping"));
+  CHECK_THAT(all, ContainsSubstring("demo-kit kept is left as it is"));
+  CHECK(addons() == before);  // owner, source and commit as they were
+
+  // the handler is back, and doesn't list the package's add-on: reported, never dropped
+  handler_app("demo-kit");
+  j = json::parse(cli({"package", "doctor", "--fix", "--json"}).stdout_text);
+  all.clear();
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  CHECK_THAT(all, ContainsSubstring("demo-kit from-package came with package optimization but is not installed"));
+  CHECK(addons().size() == 2);
+  // with its app gone altogether, the package's record still stays; the loose one goes
+  remove_app("demo");
+  REQUIRE(cli({"package", "doctor", "--fix"}).exit_code == 1);
+  const auto left = addons();
+  REQUIRE(left.size() == 1);
+  CHECK(left[0]["owner"] == "optimization");
+  fs::remove(kHome / "packages" / "installed.toml");
+}
+
+// ── installing packages (pb#255): every add-on to its kind's handler, as one transaction ──
+
+namespace {
+
+// A package folder: its manifest, a kit folder and a runtime manifest the add-ons point at.
+fs::path package_folder(const std::string& name, const std::string& addons, const std::string& extra = "") {
+  const fs::path dir = kHome / "pkgs" / name;
+  fs::remove_all(dir);
+  fs::create_directories(dir / "kits" / "kit-a");
+  fs::create_directories(dir / "rt");
+  std::ofstream(dir / "kits" / "kit-a" / "kit.toml") << "name = \"kit-a\"\n";
+  std::ofstream(dir / "rt" / "tiny.runtime.toml") << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                                                      "[native]\nrequires = \"sh\"\n";
+  std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"1.0.0\"\n" << extra << addons;
+  return dir;
+}
+const std::string kKit = "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-a\"\nsource = { path = \"kits/kit-a\" }\n";
+const std::string kRuntime = "[[addon]]\nkind = \"runtime\"\nname = \"tinyrt\"\nsource = { path = \"rt/tiny.runtime.toml\" }\n";
+const std::string kWaits = "[[addon]]\nkind = \"later-kind\"\nname = \"waits\"\nsource = { path = \"kits/kit-a\" }\n";
+json packages_installed() { return json::parse(cli({"package", "list", "--json"}).stdout_text); }
+json record(const std::string& name) {
+  for (const auto& r : addons())
+    if (r["name"] == name) return r;
+  return json();
+}
+
+}  // namespace
+
+TEST_CASE("package install --from a folder: each add-on to its handler, recorded as the package's; one waits", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("tools", kKit + kRuntime + kWaits);
+  auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed tools 1.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("later-kind waits"));
+
+  auto pk = packages_installed();
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["name"] == "tools");
+  CHECK(pk[0]["version"] == "1.0.0");
+  CHECK(pk[0]["source"] == fs::absolute(dir).string());
+  CHECK(pk[0]["addons"] == 2);
+  CHECK(pk[0]["pending"] == 1);
+  CHECK(record("kit-a")["owner"] == "tools");
+  CHECK(record("kit-a")["source"] == (dir / "kits" / "kit-a").string());
+  CHECK(record("tinyrt")["owner"] == "tools");
+  CHECK(record("waits")["state"] == "pending");
+  CHECK_THAT(cli({"addon", "remove", "demo-kit", "kit-a"}).stderr_text, ContainsSubstring("came with package tools"));
+  r = cli({"package", "install", "--from", dir.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("tools 1.0.0 is installed"));
+
+  r = cli({"package", "remove", "tools"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a\n"));
+  CHECK_FALSE(fs::exists(kHome / "runtimes" / "tinyrt"));
+  CHECK(addons().empty());
+  CHECK(packages_installed().empty());
+  CHECK(cli({"package", "remove", "tools"}).exit_code == 2);
+  remove_app("demo");
+}
+
+TEST_CASE("package install: an add-on that fails rolls back the ones before it", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("breaking", kRuntime + "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  const auto r = cli({"package", "install", "--from", dir.string()});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("rolled back"));
+  CHECK_FALSE(fs::exists(kHome / "runtimes" / "tinyrt"));  // the runtime it had added is gone again
+  CHECK(addons().empty());
+  CHECK(packages_installed().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: a loose add-on it lists is adopted, not installed again", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("adopter", kKit);
+  REQUIRE(cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string()}).ok());
+  CHECK(record("kit-a")["owner"] == "loose");
+  const auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["addons"][0]["state"] == "adopt");
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");  // once, by addon add
+  CHECK(record("kit-a")["owner"] == "adopter");
+  REQUIRE(cli({"package", "remove", "adopter"}).ok());
+  CHECK(record("kit-a")["owner"] == "loose");  // yours before the package: it stays (review of pb#273)
+  REQUIRE(cli({"addon", "remove", "demo-kit", "kit-a"}).ok());
+  CHECK(addons().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: dependencies must be installed and fit; remove refuses what another needs", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path base = package_folder("base", kRuntime), top = package_folder("top", "", "[dependencies]\nbase = \"^1.0.0\"\n");
+  auto r = cli({"package", "install", "--from", top.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("needs package base ^1.0.0"));
+  REQUIRE(cli({"package", "install", "--from", base.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", top.string()}).ok());
+  r = cli({"package", "remove", "base"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("top needs it"));
+  REQUIRE(cli({"package", "remove", "top"}).ok());
+  REQUIRE(cli({"package", "remove", "base"}).ok());
+  CHECK(packages_installed().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install --from git: the package's repository at a tag, its commit recorded", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("from-git", kKit);
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "."});
+  git({"commit", "-q", "-m", "one"});
+  git({"tag", "v1.0.0"});
+  const std::string url = "file://" + dir.string();
+  const auto r = cli({"package", "install", "--from", url + "@v1.0.0", "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const auto j = json::parse(r.stdout_text);
+  CHECK(j["name"] == "from-git");
+  CHECK(j["installed"].size() == 1);
+  const auto pk = packages_installed();
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["source"] == url + "@v1.0.0");
+  CHECK(pk[0]["commit"].get<std::string>().size() == 40);
+  CHECK(fs::is_empty(kHome / "cache" / "packages"));  // the checkout is gone once its add-ons are in
+  REQUIRE(cli({"package", "remove", "from-git"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: a runtime's add-on without --project is skipped, never failed", "[cli][package-install]") {
+  const fs::path dir = package_folder("julia-bits", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.4\" }\n");
+  const auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("--project"));
+  CHECK(addons().empty());
+  REQUIRE(cli({"package", "remove", "julia-bits"}).ok());
+}
+
+TEST_CASE("an add-on waiting for its kind installs when an app that takes it is installed", "[cli][package-install]") {
+  // the app, as a checkout `app install --from` links: its cli logs what it is asked, its addons.toml declares demo-kit
+  const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data";
+  fs::create_directories(src / "bin");
+  fs::create_directories(data);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n";
+  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nexit 0\n";
+  fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
+                                       "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
+  fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
+  fs::remove(log);
+
+  const fs::path dir = package_folder("waiter", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, data).ok());
+  CHECK(record("kit-a")["state"] == "pending");
+  CHECK_FALSE(fs::exists(log));
+
+  const auto r = cli({"app", "install", "demo", "--from", src.string()}, data);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("waiting add-on"));
+  const auto rec = record("kit-a");
+  CHECK(rec["state"] == "installed");
+  CHECK(rec["owner"] == "waiter");
+  CHECK(rec["by"] == "app demo");
+  CHECK(packages_installed()[0]["pending"] == 0);
+
+  REQUIRE(cli({"package", "remove", "waiter"}, data).ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}
+
+// ── shared add-ons (review of pb#273, pb#274): one add-on, several packages; removed with its last owner, never yours ──
+
+TEST_CASE("an add-on you added before a package adopted it stays when the package goes", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("adopts-yours", kKit);
+  REQUIRE(cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  CHECK(record("kit-a")["owner"] == "adopts-yours");
+  REQUIRE(cli({"package", "remove", "adopts-yours"}).ok());
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // still installed
+  CHECK(record("kit-a")["owner"] == "loose");
+  CHECK(record("kit-a")["owners"].empty());
+  REQUIRE(cli({"addon", "remove", "demo-kit", "kit-a"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("two packages share an add-on: installed once, removed with the last of them", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path one = package_folder("share-one", kKit), two = package_folder("share-two", kKit);
+  REQUIRE(cli({"package", "install", "--from", one.string()}).ok());
+  const auto plan = json::parse(cli({"package", "install", "--from", two.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["addons"][0]["state"] == "share");
+  REQUIRE(cli({"package", "install", "--from", two.string()}).ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
+  CHECK(record("kit-a")["owners"] == json{"share-one", "share-two"});
+  REQUIRE(cli({"package", "remove", "share-one"}).ok());
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // share-two still needs it
+  CHECK(record("kit-a")["owner"] == "share-two");
+  REQUIRE(cli({"package", "remove", "share-two"}).ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  CHECK(addons().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("two packages waiting for one add-on: it installs once when its kind arrives, and both own it", "[cli][package-install]") {
+  const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data";
+  fs::create_directories(src / "bin");
+  fs::create_directories(data);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n";
+  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nexit 0\n";
+  fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
+                                       "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
+  fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
+  fs::remove(log);
+  const fs::path one = package_folder("wait-one", kKit), two = package_folder("wait-two", kKit);
+  REQUIRE(cli({"package", "install", "--from", one.string()}, data).ok());
+  REQUIRE(cli({"package", "install", "--from", two.string()}, data).ok());
+  REQUIRE(addons().size() == 1);  // one waiting record, both packages on it
+  CHECK(record("kit-a")["owners"] == json{"wait-one", "wait-two"});
+
+  REQUIRE(cli({"app", "install", "demo", "--from", src.string()}, data).ok());
+  CHECK(slurp(log) == "kit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
+  CHECK(record("kit-a")["state"] == "installed");
+  CHECK(record("kit-a")["owners"] == json{"wait-one", "wait-two"});
+  REQUIRE(cli({"package", "remove", "wait-two"}, data).ok());
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // wait-one still needs it
+  REQUIRE(cli({"package", "remove", "wait-one"}, data).ok());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
 }

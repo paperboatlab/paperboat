@@ -1,0 +1,136 @@
+#include "paperboat/package.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <string>
+
+using namespace paperboat;
+using Catch::Matchers::ContainsSubstring;
+
+namespace {
+
+const std::string kData = PAPERBOAT_SOURCE_DIR "/tests/data/packages/";
+
+// A minimal package with one add-on whose fields `addon` replaces.
+std::string with_addon(const std::string& addon, const std::string& package_extra = "") {
+  return "paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n" + package_extra +
+         "\n[[addon]]\n" + addon + "\n";
+}
+const std::string kGit = R"(source = { git = "https://example.org/x.git", commit = "0123456789abcdef0123456789abcdef01234567" })";
+
+void fails(const std::string& toml, const std::string& says) {
+  INFO(toml);
+  REQUIRE_THROWS_WITH(parse_package(toml), ContainsSubstring(says));
+}
+
+}  // namespace
+
+TEST_CASE("package: the RFC's optimization example", "[package]") {
+  const PackageManifest p = load_package(kData + "optimization/paperboat-package.toml");
+  CHECK(p.name == "optimization");
+  CHECK(p.version == "0.2.0");
+  CHECK(p.paperboat == ">=0.2.0");
+  CHECK(p.publisher == "paperboatlab");
+  CHECK_FALSE(p.paid());
+  REQUIRE(p.addons.size() == 2);
+  CHECK(p.addons[0].kind == "julia-package");
+  CHECK(p.addons[0].source.type == "git");
+  CHECK(p.addons[0].source.commit == "0123456789abcdef0123456789abcdef01234567");
+  CHECK(p.addons[1].kind == "toolkit");
+  CHECK(p.addons[1].provides == std::vector<std::string>{"lp", "nlp", "qp"});
+  const auto j = to_json(p);
+  CHECK(j["addons"][1]["source"]["tag"] == "v0.1.1");
+  CHECK(j["paid"] == false);
+}
+
+TEST_CASE("package: the RFC's patio example, with its inactive paid fields", "[package]") {
+  const PackageManifest p = load_package(kData + "patio/paperboat-package.toml");
+  CHECK(p.dependencies.at("optimization") == "^0.2.0");
+  CHECK(p.paid());
+  CHECK(p.entitlement == std::vector<std::string>{"paperboatlab/patio-pro"});
+  CHECK(p.editions == std::vector<std::string>{"community", "pro"});
+  REQUIRE(p.addons.size() == 4);
+  CHECK(p.addons[0].source.type == "url");
+  CHECK(p.addons[1].source.type == "path");
+  CHECK(p.addons[2].source.type == "registry");
+  CHECK(p.addons[2].optional);
+  CHECK(p.addons[3].source.type == "store");
+  CHECK(p.addons[3].edition == "pro");
+  CHECK(p.addons[3].source.platforms == std::vector<std::string>{"linux-x86_64"});
+}
+
+TEST_CASE("package: kinds are opaque, so any kind a handler declares reads", "[package]") {
+  const PackageManifest p = parse_package(with_addon("kind = \"some-future.kind\"\nname = \"x\"\n" + kGit));
+  CHECK(p.addons[0].kind == "some-future.kind");
+}
+
+TEST_CASE("package: a bundle may have no add-ons, only dependencies", "[package]") {
+  const PackageManifest p = parse_package("paperboat-package = 1\n[package]\nname = \"b\"\nversion = \"1.0.0\"\n[dependencies]\na = \"^1.0.0\"\n");
+  CHECK(p.addons.empty());
+  CHECK(p.dependencies.size() == 1);
+}
+
+TEST_CASE("package: what it refuses, and says why", "[package]") {
+  fails("[package]\nname = \"p\"\nversion = \"1.0.0\"\n", "paperboat-package: missing");
+  fails("paperboat-package = 2\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n", "format 2");
+  fails("paperboat-package = 1\n[package]\nname = \"P q\"\nversion = \"1.0.0\"\n", "package.name");
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"latest\"\n", "package.version");
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\npaperboat = \"newest\"\n", "package.paperboat");
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\nnmae = \"x\"\n", "package.nmae: unknown");
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n[dependencies]\nq = \"soon\"\n", "dependencies.q");
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n[dependencies]\np = \"^1.0.0\"\n", "itself");
+  fails(with_addon("name = \"x\"\n" + kGit), "addon[0].kind: missing");
+  fails(with_addon("kind = \"a b\"\nname = \"x\"\n" + kGit), "addon[0].kind");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\n"), "addon[0].source: missing");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"https://example.org/x.git\", tag = \"v1.0.0\" }"),
+        "addon[0].source.commit: missing");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"https://example.org/x.git\", commit = \"main\" }"),
+        "addon[0].source.commit");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { url = \"https://example.org/x.tar.gz\" }"), "addon[0].source.sha256: missing");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { path = \"../outside\" }"), "addon[0].source.path");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { path = \"/etc\" }"), "addon[0].source.path");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { path = \"a\", url = \"https://example.org/x\" }"), "only one of");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"General\" }"), "addon[0].source.version: missing");
+  // review of pb#265: a registry source is pinned to one version, never "latest" or a range
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"General\", version = \"latest\" }"), "addon[0].source.version");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"General\", version = \"^1.0.0\" }"), "addon[0].source.version");
+  // a package's version names folders (<home>/packages/src/<name>/<version>): strictly a version, nothing else
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0/../../etc\"\n", "package.version");
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0 \"\n", "package.version");
+  // review of pb#265, for P2 (pb#254): [package] of the wrong type says so; editions are unique
+  fails("paperboat-package = 1\npackage = \"p\"\n", "package: must be a table");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit, "editions = [\"pro\", \"pro\"]\n"), "package.editions: 'pro' is listed twice");
+  // a git source can't smuggle options into ssh, and a published package never points at someone's disk
+  for (const char* url : {"ssh://-oProxyCommand=touch%20x/r", "-oProxyCommand=x@host:r", "git@-oProxyCommand=x:r", "git@host:-r",
+                          "file:///etc", "ext::sh -c x", "https://-host/r",
+                          // review of pb#268: a user before an option-like host, an option as the port (defence in depth)
+                          "ssh://a@-oProxyCommand=x/r", "ssh://host:-oX/r", "https://u@-h/r", "ssh://a@b@-h/r"})
+    fails(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"") + url +
+                     "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }"), "addon[0].source.git");
+  // a foreign registry's own version scheme is a pin (PyPI 2024.2, 1.0rc1, 1!2.0; OpenModelica 4.0.0+maint.om); a word
+  // or a range is not
+  for (const char* v : {"latest", "*", ">=1.0", "1.0, <2", "1.0 2.0", "", "~1.0", "^1.0"})
+    fails(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"PyPI\", version = \"") + v + "\" }"),
+          "addon[0].source.version");
+  for (const char* v : {"2024.2", "1.0rc1", "1!2.0", "4.0.0+maint.om", "0.9.0"})
+    CHECK_NOTHROW(parse_package(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { registry = \"PyPI\", version = \"") + v + "\" }")));
+  for (const char* url : {"https://github.com/a/b.git", "ssh://git@github.com/a/b.git", "git@github.com:a/b.git", "git://example.org/b.git",
+                          "ssh://git@github.com:22/a/b.git", "https://gitlab.example.org:8443/g/p.git"})
+    CHECK_NOTHROW(parse_package(with_addon(std::string("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"") + url +
+                                           "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }")));
+  // a format number that overflows an int is not 1
+  fails("paperboat-package = 4294967297\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n", "format 4294967297");
+  // a TOML error says where
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \n", "line 4");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"https://example.org/x.git\", commit = \"0123456789abcdef0123456789abcdef01234567\", branch = \"main\" }"),
+        "addon[0].source.branch: unknown");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nhost = \"soon\"\n" + kGit), "addon[0].host");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nscript = \"rm -rf ~\"\n" + kGit), "addon[0].script: unknown");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nedition = \"pro\"\n" + kGit), "addon[0].edition");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { store = \"https://store.example\", artifact = \"sha256:" + std::string(64, 'a') + "\" }"),
+        "entitlement");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit, "entitlement = \"no-slash\"\n"), "package.entitlement");
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit) + "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\n" + kGit,
+        "addon[1]: toolkit x is listed twice");
+}

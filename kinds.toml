@@ -1,0 +1,22 @@
+# The add-on kinds the platform itself installs for Paperboat packages (pb#252, P1 pb#253). Every other kind is
+# declared by whoever installs it, never here: a runtime in its runtime.toml ([packages] kind), an installed app in
+# its own addons.toml ([[handles]], the same shape as below). `paperboat package install --dry-run` sends each
+# add-on to the one installed thing that declares its kind; nothing in the code names a kind.
+#
+#   kind   what a package's [[addon]] says
+#   label  how the plan and the Launcher name where it goes
+#   scope  user: one install for every folder
+#   via    the platform's own install: app (a folder, linked as `app install --from` does) or runtime (a runtime.toml,
+#          copied into <PAPERBOAT_HOME>/runtimes/<name>/ where the catalog finds it)
+
+[[handles]]
+kind  = "app"
+label = "Paperboat apps"
+scope = "user"
+via   = "app"
+
+[[handles]]
+kind  = "runtime"
+label = "Paperboat runtimes"
+scope = "user"
+via   = "runtime"

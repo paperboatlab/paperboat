@@ -40,6 +40,7 @@ granularities = ["step", "segment", "subgraph", "block"]
 # `paperboat package`: Pkg in the project's Project.toml/Manifest.toml (writable for add and remove), the packages in
 # the deps volume; the Launcher's registry is General, searched through the CLI.
 [packages]
+kind           = "julia-package"  # the add-on kind this runtime installs for Paperboat packages (pb#253)
 registry       = "General"
 source         = "github.com/JuliaRegistries"
 search         = "julia-general"

@@ -32,6 +32,7 @@ granularities = ["step", "segment", "block"]
 # `paperboat package`: a venv in the project's package volume, made inside the image so wheels match its libc. Not
 # recorded in the project yet (pb#158), so the note says so.
 [packages]
+kind           = "python-package"  # the add-on kind this runtime installs for Paperboat packages (pb#253)
 registry       = "PyPI"
 source         = "pypi.org"
 note           = "Python packages aren't recorded in the project yet: they are installed for this folder on this computer only, so a copy of it elsewhere needs them added again."

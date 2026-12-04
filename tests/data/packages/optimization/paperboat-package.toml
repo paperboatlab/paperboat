@@ -1,0 +1,26 @@
+# The RFC's first example (pb#252): one package, an add-on for Julia and one for Simplicial.
+paperboat-package = 1
+
+[package]
+name        = "optimization"
+version     = "0.2.0"
+label       = "Optimization"
+description = "LP, QP and NLP: solver blocks for Simplicial and JulixOptim for Julia"
+license     = "GPL-3.0-only"
+publisher   = "paperboatlab"
+repo        = "https://github.com/paperboatlab/paperboat-package-optimization"
+paperboat   = ">=0.2.0"
+
+[[addon]]
+kind     = "julia-package"
+name     = "JulixOptim"
+source   = { git = "https://github.com/paperboatlab/JulixOptim.jl", tag = "v0.1.0", commit = "0123456789abcdef0123456789abcdef01234567" }
+provides = ["JulixOptim"]
+host     = ">=1.11.0"
+
+[[addon]]
+kind     = "toolkit"
+name     = "optimization"
+source   = { git = "https://github.com/paperboatlab/simplicial-toolkit-optimization.git", tag = "v0.1.1", commit = "4fb48b07af4a0797471ce548675a433bfa3111fd" }
+provides = ["lp", "nlp", "qp"]
+host     = ">=0.1.0"

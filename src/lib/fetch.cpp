@@ -1,0 +1,67 @@
+#include "paperboat/fetch.hpp"
+
+#include "paperboat/process.hpp"
+
+#include <chrono>
+#include <regex>
+#include <vector>
+
+namespace paperboat {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+ProcessResult git(std::vector<std::string> args, const std::string& url, std::chrono::milliseconds timeout) {
+  args.insert(args.begin(), {"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
+                             "-c", "advice.detachedHead=false"});
+  return ProcessRunner::run_sync(args, {}, {{"GIT_TERMINAL_PROMPT", "0"}}, timeout);
+}
+
+}  // namespace
+
+std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin) {
+  static const std::regex kTag(R"([A-Za-z0-9][A-Za-z0-9._/-]*)"), kCommit(R"([0-9a-f]{40})");
+  if (!tag.empty() && !std::regex_match(tag, kTag)) throw FetchError("which tag? '" + tag + "' isn't one", 2);
+  if (!pin.empty() && !std::regex_match(pin, kCommit)) throw FetchError("'" + pin + "' isn't a full commit", 2);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir.parent_path());
+  // a pin with no tag: the whole history, then that commit; else one commit deep
+  std::vector<std::string> clone = {"clone", "--quiet", "--no-recurse-submodules"};
+  if (pin.empty() || !tag.empty()) clone.insert(clone.end(), {"--depth", "1"});
+  else clone.push_back("--no-checkout");
+  if (!tag.empty()) clone.insert(clone.end(), {"--branch", tag});
+  clone.insert(clone.end(), {"--", url, dir.string()});
+  if (const auto r = git(clone, url, std::chrono::minutes(10)); !r.ok())
+    throw FetchError("could not fetch " + url + (tag.empty() ? "" : " at " + tag) + ": " + r.stderr_text, 1);
+  if (!pin.empty() && tag.empty())
+    if (const auto r = git({"-C", dir.string(), "checkout", "--quiet", pin, "--"}, url, std::chrono::minutes(2)); !r.ok())
+      throw FetchError(url + " has no commit " + pin + ": " + r.stderr_text, 1);
+  const auto head = git({"-C", dir.string(), "rev-parse", "HEAD"}, url, std::chrono::seconds(30));
+  if (!head.ok()) throw FetchError("could not read the commit of " + url + ": " + head.stderr_text, 1);
+  std::string commit = head.stdout_text;
+  while (!commit.empty() && (commit.back() == '\n' || commit.back() == '\r' || commit.back() == ' ')) commit.pop_back();
+  if (!pin.empty() && commit != pin)
+    throw FetchError(url + ": " + tag + " is " + commit.substr(0, 12) + " now, but the package pins " + pin.substr(0, 12) +
+                         ": the tag has moved, so nothing was installed",
+                     2);
+  return commit;
+}
+
+void refuse_links_out(const fs::path& dir, const std::string& what) {
+  const fs::path root = fs::canonical(dir);
+  for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {  // never into a link
+    if (!it->is_symlink()) continue;
+    std::error_code ec;
+    const fs::path link = fs::read_symlink(it->path());
+    const fs::path to = fs::weakly_canonical(it->path().parent_path() / link, ec);
+    const fs::path rel = to.lexically_relative(root);
+    if (ec || rel.empty() || *rel.begin() == "..")
+      throw FetchError("the " + what + " links outside itself (" + it->path().lexically_relative(root).string() + " → " + link.string() +
+                           "), so nothing was installed: it links outside the " + what,
+                       2);
+  }
+}
+
+}  // namespace paperboat

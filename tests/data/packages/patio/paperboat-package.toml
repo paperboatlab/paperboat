@@ -1,0 +1,40 @@
+# The RFC's second example (pb#252): a package that is an app and extends three others; a pro edition (inactive
+# until the store is switched on, pb#262).
+paperboat-package = 1
+
+[package]
+name        = "patio"
+version     = "0.1.0"
+description = "ROS 2 workbench, and ROS for Simplicial, Articula and Julia"
+license     = "GPL-3.0-only"
+paperboat   = ">=0.4.0"
+entitlement = "paperboatlab/patio-pro"
+editions    = ["community", "pro"]
+
+[dependencies]
+optimization = "^0.2.0"
+
+[[addon]]
+kind   = "app"
+name   = "patio"
+source = { url = "https://github.com/paperboatlab/patio/releases/download/v0.1.0/patio-0.1.0.tar.gz", sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+
+[[addon]]
+kind     = "runtime"
+name     = "ros2"
+source   = { path = "runtimes/ros2/runtime.toml" }
+provides = ["ros2@jazzy"]
+
+[[addon]]
+kind     = "modelica-library"
+name     = "PatioROS"
+source   = { registry = "OpenModelica index", version = "0.1.0" }
+provides = ["PatioROS"]
+optional = true
+
+[[addon]]
+kind     = "toolkit"
+name     = "ros2-pro"
+edition  = "pro"
+source   = { store = "https://store.paperboat.dev", artifact = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", platforms = ["linux-x86_64"] }
+provides = ["ros_planner"]

@@ -1,0 +1,246 @@
+#include "paperboat/package.hpp"
+
+#include "paperboat/version.hpp"
+
+#include <toml++/toml.hpp>
+
+#include <algorithm>
+#include <fstream>
+#include <regex>
+#include <set>
+#include <sstream>
+
+namespace paperboat {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+struct Reader {
+  fs::path source;
+
+  [[noreturn]] void fail(const std::string& key, const std::string& what) const {
+    throw PackageError(source.string() + ": " + key + ": " + what);
+  }
+
+  // Every key of `t` must be one of `known`: a typo or a field this version doesn't know is an error, not ignored.
+  void only(const toml::table& t, const std::string& at, std::initializer_list<std::string_view> known) const {
+    for (const auto& [k, v] : t)
+      if (std::ranges::find(known, k.str()) == known.end()) fail(at + std::string(k.str()), "unknown (a typo, or a newer format?)");
+  }
+
+  std::string str(const toml::table& t, const std::string& at, const std::string& key, bool required) const {
+    const auto* node = t.get(key);
+    if (!node) {
+      if (required) fail(at + key, "missing");
+      return "";
+    }
+    if (!node->is_string()) fail(at + key, "must be a string");
+    return std::string(*node->value<std::string>());
+  }
+
+  std::vector<std::string> strings(const toml::table& t, const std::string& at, const std::string& key, bool one_allowed = false) const {
+    std::vector<std::string> out;
+    const auto* node = t.get(key);
+    if (!node) return out;
+    if (one_allowed && node->is_string()) return {std::string(*node->value<std::string>())};
+    const auto* arr = node->as_array();
+    if (!arr) fail(at + key, "must be a list of strings");
+    for (const auto& v : *arr) {
+      if (!v.is_string()) fail(at + key, "must be a list of strings");
+      out.emplace_back(*v.value<std::string>());
+    }
+    return out;
+  }
+
+  void match(const std::string& value, const std::regex& re, const std::string& key, const std::string& what) const {
+    if (!std::regex_match(value, re)) fail(key, "'" + value + "' isn't " + what);
+  }
+};
+
+const std::regex kPackageName(R"([a-z0-9][a-z0-9-]{0,63})");
+const std::regex kAddonName(R"([A-Za-z0-9][A-Za-z0-9._-]{0,127})");  // kinds and add-on names: never anything a shell reads
+const std::regex kEntitlement(R"([a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*)");
+const std::regex kCommit(R"([0-9a-f]{40})");
+const std::regex kSha256(R"([0-9a-f]{64})");
+const std::regex kArtifact(R"(sha256:[0-9a-f]{64})");
+// A repository a published package may name: never a local path (file://, a bare path) or a transport helper (ext::),
+// and never a host, user or path that starts with "-", which ssh or git could read as an option.
+// A URL's user, host and port are spelled out (a host is letters, digits, . and -; a port is digits), so nothing after
+// an @ or a : can be an option.
+const std::regex kRemote(
+    R"((https|git|ssh)://([A-Za-z0-9][A-Za-z0-9._~%-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(/[^\s]*)?)"
+    R"(|[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[^\s-][^\s]*)");
+// A version pinned in a foreign registry, in its own scheme (PyPI 2024.2, 1.0rc1, 1!2.0; 4.0.0+maint.om): a digit, and
+// nothing a range or a word like "latest" is made of.
+const std::regex kForeignPin(R"([A-Za-z0-9][A-Za-z0-9._+!-]*)");
+const std::regex kHttps(R"(https://\S+)");
+
+AddonSource read_source(const Reader& r, const toml::table& t, const std::string& at) {
+  static const std::vector<std::string> kForms = {"git", "url", "path", "registry", "store"};
+  AddonSource s;
+  for (const auto& form : kForms)
+    if (t.contains(form)) {
+      if (!s.type.empty()) r.fail(at.substr(0, at.size() - 1), "only one of git, url, path, registry or store");
+      s.type = form;
+    }
+  if (s.type.empty()) r.fail(at.substr(0, at.size() - 1), "needs one of git, url, path, registry or store");
+  if (s.type == "git") {
+    r.only(t, at, {"git", "tag", "commit"});
+    s.git = r.str(t, at, "git", true), s.tag = r.str(t, at, "tag", false), s.commit = r.str(t, at, "commit", true);
+    r.match(s.git, kRemote, at + "git", "a repository URL");
+    r.match(s.commit, kCommit, at + "commit", "a full commit (40 hex): a tag or branch can move");
+  } else if (s.type == "url") {
+    r.only(t, at, {"url", "sha256"});
+    s.url = r.str(t, at, "url", true), s.sha256 = r.str(t, at, "sha256", true);
+    r.match(s.url, kHttps, at + "url", "an https URL");
+    r.match(s.sha256, kSha256, at + "sha256", "a SHA-256 (64 hex)");
+  } else if (s.type == "path") {
+    r.only(t, at, {"path"});
+    s.path = r.str(t, at, "path", true);
+    const fs::path p(s.path);
+    if (s.path.empty() || p.is_absolute() || s.path.starts_with('~') ||
+        std::ranges::any_of(p, [](const fs::path& part) { return part == ".."; }))
+      r.fail(at + "path", "'" + s.path + "' must be relative and inside the package");
+  } else if (s.type == "registry") {
+    r.only(t, at, {"registry", "version"});
+    s.registry = r.str(t, at, "registry", true), s.version = r.str(t, at, "version", true);
+    if (s.registry.empty()) r.fail(at + "registry", "empty");
+    if (!std::regex_match(s.version, kForeignPin) || s.version.find_first_of("0123456789") == std::string::npos)
+      r.fail(at + "version", "'" + s.version + "' isn't one version in the registry's own scheme: a registry source is pinned too");
+  } else {
+    r.only(t, at, {"store", "artifact", "platforms"});
+    s.store = r.str(t, at, "store", true), s.artifact = r.str(t, at, "artifact", true);
+    s.platforms = r.strings(t, at, "platforms");
+    r.match(s.store, kHttps, at + "store", "an https URL");
+    r.match(s.artifact, kArtifact, at + "artifact", "sha256:<64 hex>");
+  }
+  return s;
+}
+
+}  // namespace
+
+PackageManifest parse_package(std::string_view text, const fs::path& source) {
+  const Reader r{source};
+  toml::table t;
+  try {
+    t = toml::parse(text, source.string());
+  } catch (const toml::parse_error& e) {
+    const auto& at = e.source().begin;
+    throw PackageError(source.string() + ": line " + std::to_string(at.line) + ", column " + std::to_string(at.column) + ": " +
+                       std::string(e.description()));
+  }
+  r.only(t, "", {"paperboat-package", "package", "dependencies", "addon"});
+
+  PackageManifest p;
+  const auto* format = t.get("paperboat-package");
+  if (!format) r.fail("paperboat-package", "missing (the format version: paperboat-package = 1)");
+  if (!format->is_integer()) r.fail("paperboat-package", "must be a number");
+  const int64_t f = *format->value<int64_t>();
+  if (f != 1) r.fail("paperboat-package", "format " + std::to_string(f) + " isn't known to this paperboat: update it");
+  p.format = 1;
+
+  const auto* pkg_node = t.get("package");
+  if (!pkg_node) r.fail("package", "missing");
+  const auto* pkg = pkg_node->as_table();
+  if (!pkg) r.fail("package", "must be a table ([package])");
+  const std::string at = "package.";
+  r.only(*pkg, at, {"name", "version", "label", "description", "license", "publisher", "repo", "paperboat", "entitlement", "editions"});
+  p.name = r.str(*pkg, at, "name", true), p.version = r.str(*pkg, at, "version", true);
+  r.match(p.name, kPackageName, at + "name", "a package name (a-z, 0-9 and -)");
+  if (!valid_version(p.version)) r.fail(at + "version", "'" + p.version + "' isn't a version (1.2.3, 1.2.3-beta.1)");
+  p.label = r.str(*pkg, at, "label", false), p.description = r.str(*pkg, at, "description", false);
+  p.license = r.str(*pkg, at, "license", false), p.publisher = r.str(*pkg, at, "publisher", false);
+  p.repo = r.str(*pkg, at, "repo", false), p.paperboat = r.str(*pkg, at, "paperboat", false);
+  if (!valid_range(p.paperboat)) r.fail(at + "paperboat", "'" + p.paperboat + "' isn't a version range (docs/technical/packages.rst)");
+  p.entitlement = r.strings(*pkg, at, "entitlement", true);
+  for (const auto& e : p.entitlement) r.match(e, kEntitlement, at + "entitlement", "publisher/product");
+  p.editions = r.strings(*pkg, at, "editions");
+  for (const auto& e : p.editions) {
+    r.match(e, kPackageName, at + "editions", "an edition name");
+    if (std::ranges::count(p.editions, e) > 1) r.fail(at + "editions", "'" + e + "' is listed twice");
+  }
+
+  if (const auto* node = t.get("dependencies")) {
+    const auto* deps = node->as_table();
+    if (!deps) r.fail("dependencies", "must be a table of package = range");
+    for (const auto& [k, v] : *deps) {
+      const std::string name(k.str()), key = "dependencies." + name;
+      r.match(name, kPackageName, key, "a package name");
+      if (name == p.name) r.fail(key, "a package can't depend on itself");
+      if (!v.is_string()) r.fail(key, "must be a range string (\"^1.2.0\")");
+      const std::string range(*v.value<std::string>());
+      if (!valid_range(range)) r.fail(key, "'" + range + "' isn't a version range");
+      p.dependencies[name] = range;
+    }
+  }
+
+  if (const auto* node = t.get("addon")) {
+    const auto* arr = node->as_array();
+    if (!arr) r.fail("addon", "must be a list of [[addon]] tables");
+    std::set<std::pair<std::string, std::string>> seen;
+    for (std::size_t i = 0; i < arr->size(); ++i) {
+      const std::string a = "addon[" + std::to_string(i) + "].";
+      const auto* at_i = arr->get(i)->as_table();
+      if (!at_i) r.fail(a.substr(0, a.size() - 1), "must be a table");
+      r.only(*at_i, a, {"kind", "name", "source", "provides", "host", "optional", "edition"});
+      Addon x;
+      x.kind = r.str(*at_i, a, "kind", true), x.name = r.str(*at_i, a, "name", true);
+      r.match(x.kind, kAddonName, a + "kind", "a kind (letters, digits, . _ -)");
+      r.match(x.name, kAddonName, a + "name", "a name (letters, digits, . _ -)");
+      if (!seen.emplace(x.kind, x.name).second) r.fail(a.substr(0, a.size() - 1), x.kind + " " + x.name + " is listed twice");
+      const auto* src = at_i->get("source");
+      if (!src) r.fail(a + "source", "missing (where its bytes come from, pinned)");
+      if (!src->is_table()) r.fail(a + "source", "must be a table ({ git = …, commit = … })");
+      x.source = read_source(r, *src->as_table(), a + "source.");
+      x.provides = r.strings(*at_i, a, "provides");
+      x.host = r.str(*at_i, a, "host", false);
+      if (!valid_range(x.host)) r.fail(a + "host", "'" + x.host + "' isn't a version range");
+      if (const auto* o = at_i->get("optional")) {
+        if (!o->is_boolean()) r.fail(a + "optional", "must be true or false");
+        x.optional = *o->value<bool>();
+      }
+      x.edition = r.str(*at_i, a, "edition", false);
+      if (!x.edition.empty() && std::ranges::find(p.editions, x.edition) == p.editions.end())
+        r.fail(a + "edition", "'" + x.edition + "' isn't one of package.editions");
+      if ((x.source.type == "store" || !x.edition.empty()) && !p.paid())
+        r.fail(a.substr(0, a.size() - 1), "a gated add-on (a store source or an edition) needs package.entitlement");
+      p.addons.push_back(std::move(x));
+    }
+  }
+  return p;
+}
+
+bool valid_git_url(std::string_view url) { return std::regex_match(url.begin(), url.end(), kRemote); }
+
+bool valid_addon_name(std::string_view name) { return std::regex_match(name.begin(), name.end(), kAddonName); }
+
+PackageManifest load_package(const fs::path& file) {
+  std::ifstream in(file);
+  if (!in) throw PackageError(file.string() + ": cannot read");
+  std::stringstream ss;
+  ss << in.rdbuf();
+  return parse_package(ss.str(), file);
+}
+
+nlohmann::json to_json(const PackageManifest& p) {
+  nlohmann::json addons = nlohmann::json::array();
+  for (const auto& a : p.addons) {
+    const auto& s = a.source;
+    nlohmann::json src = {{"type", s.type}};
+    const auto put = [&](const char* key, const std::string& v) {
+      if (!v.empty()) src[key] = v;
+    };
+    put("git", s.git), put("tag", s.tag), put("commit", s.commit), put("url", s.url), put("sha256", s.sha256), put("path", s.path);
+    put("registry", s.registry), put("version", s.version), put("store", s.store), put("artifact", s.artifact);
+    if (!s.platforms.empty()) src["platforms"] = s.platforms;
+    addons.push_back({{"kind", a.kind}, {"name", a.name}, {"source", src}, {"provides", a.provides}, {"host", a.host},
+                      {"optional", a.optional}, {"edition", a.edition}});
+  }
+  return {{"format", p.format}, {"name", p.name}, {"version", p.version}, {"label", p.label}, {"description", p.description},
+          {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat},
+          {"dependencies", p.dependencies}, {"paid", p.paid()}, {"entitlement", p.entitlement}, {"editions", p.editions},
+          {"addons", addons}};
+}
+
+}  // namespace paperboat

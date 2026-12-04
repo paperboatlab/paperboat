@@ -147,18 +147,30 @@ Packages
 
    * - Command
      - What it does
-   * - ``package list <runtime> --project <dir>``
-     - A project's packages
+   * - ``package list [<runtime> --project <dir>]``
+     - The Paperboat packages installed, or a project's runtime packages
    * - ``package add <runtime> <package>[@<version>] --project <dir>``
-     - Add a package to a project (Julia: or a git URL)
-   * - ``package remove <runtime> <package> --project <dir>``
-     - Remove a package from a project
+     - Add a package to a project (Julia: or a git URL); the new form is ``addon add``
+   * - ``package remove <package> | <runtime> <package> --project <dir>``
+     - Remove a Paperboat package and its add-ons (or a project's runtime package: ``addon remove``)
    * - ``package folders [<runtime>]``
      - The folders that have packages
    * - ``package search julia <name> [--refresh]``
      - Search Julia's General registry
-   * - ``package info julia <package> [--refresh]``
-     - A package in Julia's General registry
+   * - ``package info --from <folder> | julia <package> [--refresh]``
+     - A Paperboat package's add-ons, or a package in Julia's General registry
+   * - ``package install --from <folder>|<git url>[@<tag>] [--project <dir>] [--dry-run]``
+     - Install a Paperboat package: each add-on where its kind goes (:doc:`../technical/packages`)
+   * - ``package doctor [--fix]``
+     - Check that every add-on is where its record says; ``--fix`` makes them agree
+   * - ``addon kinds``
+     - The add-on kinds installed apps and runtimes take, and where each goes
+   * - ``addon add <kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>] [--project <dir>]``
+     - Add one add-on, with no package: a toolkit, a runtime package, a library
+   * - ``addon list [<kind>] [--loose]``
+     - The add-ons packages and you added
+   * - ``addon remove <kind> <name> [--project <dir>]``
+     - Remove an add-on you added
 
 Paperboat
 """""""""

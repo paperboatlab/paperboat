@@ -29,6 +29,7 @@ pids   = 1024
 # `paperboat package`: Modelica libraries through omc's package manager into ~/.openmodelica/libraries (HOME is the
 # package volume in the image; natively the user's own). omc can't uninstall: remove deletes the folders.
 [packages]
+kind           = "modelica-library"  # the add-on kind this runtime installs for Paperboat packages (pb#253)
 registry       = "OpenModelica index"
 run            = ["sh", "-c", "{script}"]
 start          = '''L="$HOME/.openmodelica/libraries"; '''

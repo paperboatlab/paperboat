@@ -1,0 +1,26 @@
+#pragma once
+
+// Fetching an add-on's source (pb#254, pb#255): a git checkout at a tag or a pinned commit, with only the protocols that
+// fetch, and a check that a checkout or a folder never links outside itself (a handler copying it would carry what the
+// link points at). Nothing here knows a kind or an app.
+
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+
+namespace paperboat {
+
+struct FetchError : std::runtime_error {
+  FetchError(const std::string& what, int code_) : std::runtime_error(what), code(code_) {}
+  int code;  // 1: the fetch failed (network, a missing tag or commit); 2: refused (a bad tag, a moved tag, a link out)
+};
+
+// A checkout of `url` in `dir` (replaced), and its commit. `tag`: that tag, else the default branch. `pin`: the commit it
+// must be; with a tag, the tag must still point at it (a moved tag is refused), without one that commit is checked out.
+// No ext:: helper, file:// only when `url` is one, no submodules, no credential prompt.
+std::string fetch_git(const std::string& url, const std::string& tag, const std::filesystem::path& dir, const std::string& pin = "");
+
+// Throws FetchError (2) when a link under `dir` resolves outside it; `what` names it ("folder", "repository").
+void refuse_links_out(const std::filesystem::path& dir, const std::string& what);
+
+}  // namespace paperboat

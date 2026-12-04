@@ -181,6 +181,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     for (const auto& [k, v] : *p) {
       const std::string key(k.str()), at = "packages." + key;
       if (std::ranges::find(parts, key) != parts.end()) pk.scripts[key] = str(*p, key, source, true);
+      else if (key == "kind") pk.kind = str(*p, key, source, true);
       else if (key == "registry") pk.registry = str(*p, key, source, true);
       else if (key == "source") pk.source = str(*p, key, source, true);
       else if (key == "search") pk.search = str(*p, key, source, true);
