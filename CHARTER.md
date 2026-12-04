@@ -3,11 +3,17 @@
 Paperboat is open source, and some Paperboat packages will be paid (pb#252, pb#262). This charter says what stays
 open and free whatever is sold. It binds paperboatlab, and it holds for every version of Paperboat that ships it.
 
-1. **The core is open.** The `paperboat` CLI, `paperboatd`, the Launcher, the apps and the UI kit stay under the
-   GPL-3.0. A licence exception may be added so that others can sell closed plugins. It will never be used to close
+1. **The core is open.** The core stays under the GPL-3.0:
+   - this repository: the `paperboat` CLI, `paperboatd`, the runtimes, the Launcher and the terminal UI;
+   - paperboatlab's apps: Simplicial, Articula, Julix and Malachite;
+   - the UI kit, paperboat-ui.
+
+   A licence exception may be added so that others can sell closed plugins. It will never be used to close
    the core.
-2. **The format is open.** `paperboat-package.toml`, the index format and the licence token are documented
-   (docs/technical/packages.rst), and anyone may implement them.
+2. **The formats are open.** Each is documented when it ships, and anyone may implement it:
+   - the package format, in the technical manual's Packages page (pb#253);
+   - the index format, with the index (pb#256);
+   - the licence token, with paid packages (pb#262).
 3. **Free stays free.**
    - Nothing that is free today becomes paid later: no feature, command, app, toolkit or package.
    - A free package never needs an account, a sign-in or a network check.
@@ -15,10 +21,11 @@ open and free whatever is sold. It binds paperboatlab, and it holds for every ve
    - Free packages can go into the default index; review is for safety and correctness, not for competition.
    - Anyone can run their own index, a git repository or a folder, and Paperboat uses it like the default one.
 5. **The low-level way stays.** Adding one toolkit, runtime package or Modelica library directly, from a folder, git
-   or a file, without a package or an index (`paperboat addon`), stays a first-class, documented part of Paperboat.
+   or a file, without a package or an index, stays a first-class, documented part of Paperboat. Today that is
+   `paperboat toolkit install` and `paperboat package add`, and from pb#254 the `paperboat addon` commands.
 6. **Paying never breaks your work.**
    - **Offline:** a licence works offline.
-   - **Grace:** when it can't be renewed, it keeps working through a grace period.
+   - **Grace:** when it can't be renewed, it keeps working for a grace period of at least 30 days.
    - **What you keep:** you keep the versions released while you paid.
    - **No breakage:** a missing licence never stops a running simulation, never touches your files, and never
      keeps a file from opening; the file opens and says what it needs.
