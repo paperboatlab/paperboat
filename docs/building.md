@@ -60,13 +60,15 @@ podman machine init && podman machine start
 
 ## Workspace
 
-Clone the repositories side by side. The workspace root holds the shared agent docs
-(`paperboatlab/paperboat-agent-docs`, copied up by its `scripts/sync.sh`):
+Clone the repositories side by side, with the design documents hub beside them
+(`paperboat_design_documents/`, [cyyth/paperboat_design_documents](https://github.com/cyyth/paperboat_design_documents)):
+the guidelines every repository follows, read in place; nothing is copied out of it.
 
 ```text
 paperboat/        the platform: CLI, paperboatd, client, TUI, Launcher
 paperboat-ui/     the UI kit
 simplicial/  articula/  julix/  malachite/
+paperboat_design_documents/   the design hub: designs, plans and the agent guidelines
 ```
 
 ## Build and check

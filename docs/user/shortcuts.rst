@@ -5,7 +5,7 @@ Every Paperboat app gives a key one meaning: the same key does the same thing in
 page lists the keys every app shares and the ones only some apps have. Each app's **Settings ›
 Shortcuts** lists every key that app binds (Ctrl /, or Help › Keyboard shortcuts). Ctrl is ⌘ on a Mac.
 
-.. note:: Copied from the shortcut registry (``agent-docs/rebrand/shortcuts.toml``); check it again
+.. note:: Copied from the shortcut registry (``UI kit and design system/files/rebrand/shortcuts.toml`` in the design hub); check it again
    before the release. A key marked *being decided* has two meanings or two keys today.
 
 .. note:: Screenshot needed: ``paperboat-settings-shortcuts-light.webp`` (and ``-dark``): Settings ›
