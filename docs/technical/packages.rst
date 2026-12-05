@@ -403,7 +403,9 @@ What is checked:
 refuses the platform's index:
 
 1. The public key goes in the platform's ``indexes.toml`` (``key = "ssh-ed25519 AAAA…"``), and a
-   Paperboat release ships it.
+   Paperboat release ships it (0.2.8). paperboat-index's ``main`` must already be signed by then (its CI
+   signs every push once ``INDEX_SIGNING_KEY`` is set): a Paperboat with the key refuses an index with
+   no signature.
 2. Only then does paperboat-index's ``index.toml`` declare it (``[signing] key``) and its CI sign with
    ``INDEX_SIGNING_KEY``. Its CI refuses ``[signing]`` while the latest paperboat release doesn't carry
    that key.

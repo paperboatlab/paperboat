@@ -2723,6 +2723,8 @@ TEST_CASE("the platform reads paperboatlab's index on GitHub (pb#256)", "[cli][i
   const auto* first = t["index"].as_array()->get(0)->as_table();
   CHECK((*first)["name"].value_or(std::string()) == "paperboatlab");
   CHECK((*first)["source"].value_or(std::string()) == "https://github.com/paperboatlab/paperboat-index");
+  // its signing key, recorded bare: one Ed25519 key, so every client checks the index's signature with it
+  CHECK(std::regex_match((*first)["key"].value_or(std::string()), std::regex("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}")));
 }
 
 TEST_CASE("toolkits.toml made from the index is toolkits.toml: index_from_toolkits.py, then toolkits_from_index.py (pb#256)", "[cli][index]") {
