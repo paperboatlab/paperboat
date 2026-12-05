@@ -6,7 +6,7 @@ import {_electron as electron, expect, test, type ElectronApplication, type Page
 import {execFileSync, spawn} from 'node:child_process';
 import {existsSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {tempHome} from './home.ts';
+import {closeLauncher, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -25,15 +25,13 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  // the Launcher starts paperboatd (its pages ask for runtimes): stopped here, as launcher.spec does, or teardown waits on it
+  // ended outright, as update.spec does, and first: until it is gone it can start paperboatd again (its pages ask)
+  app?.process().kill();
+  await closeLauncher(app);
   for (const argv of [['session', 'stop', '--all'], ['daemon', 'stop']])
     try {
       execFileSync(bin, argv, {env, timeout: 15_000});
     } catch {}
-  // ended outright, as update.spec does: a Launcher this file started never outlives it (on CI one left behind held the
-  // worker's teardown five minutes)
-  app?.process().kill();
-  await Promise.race([app?.close(), new Promise(r => setTimeout(r, 15_000))]);
   rmSync(home, {recursive: true, force: true});
 });
 

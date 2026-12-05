@@ -8,7 +8,7 @@ import {spawn, type ChildProcess} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {join} from 'node:path';
-import {tempHome} from './home.ts';
+import {closeLauncher, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const home = tempHome('pb-morph-');
@@ -50,7 +50,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await Promise.race([app?.close(), new Promise(r => setTimeout(r, 15_000))]);
+  await closeLauncher(app);
   for (const s of servers) s.kill();
   rmSync(home, {recursive: true, force: true});
 });

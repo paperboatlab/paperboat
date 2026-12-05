@@ -9,7 +9,7 @@ import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} f
 import {connect, type Socket} from 'node:net';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {tempHome} from './home.ts';
+import {closeLauncher, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -64,11 +64,12 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   holder?.destroy();
+  // the Launcher first: it starts a new paperboatd after the restart's stop (its next ask), and could again
+  app?.process().kill();  // its quit is the test's stand-in by now
+  await closeLauncher(app);
   try {
     execFileSync(bin, ['daemon', 'stop'], {env, timeout: 15_000});
   } catch {}
-  app?.process().kill();  // its quit is the test's stand-in by now
-  await Promise.race([app?.close(), new Promise(r => setTimeout(r, 15_000))]);
   rmSync(home, {recursive: true, force: true});
 });
 

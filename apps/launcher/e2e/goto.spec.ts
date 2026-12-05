@@ -8,7 +8,7 @@ import {chmodSync, existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {createConnection} from 'node:net';
-import {tempHome} from './home.ts';
+import {closeLauncher, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -30,11 +30,12 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  // the Launcher first: until it is gone it can start paperboatd again (its pages ask), then what it started
+  await closeLauncher(app);
   for (const argv of [['session', 'stop', '--all'], ['daemon', 'stop']])
     try {
       execFileSync(bin, argv, {env, timeout: 15_000});
     } catch {}
-  await Promise.race([app?.close(), new Promise(r => setTimeout(r, 15_000))]);
   rmSync(home, {recursive: true, force: true});
 });
 

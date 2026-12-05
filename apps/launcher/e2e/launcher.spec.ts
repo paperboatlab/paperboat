@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {connect} from 'node:net';
 import {createServer} from 'node:http';
-import {tempHome} from './home.ts';
+import {closeLauncher, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -71,16 +71,19 @@ test.beforeAll(async () => {
       PATH: `${join(home, 'fakebin')}:${process.env.PATH}`, PAPERBOAT_GITHUB_API: `file://${join(home, 'github')}`},
   });
   page = await app.firstWindow();
+  // a link out is recorded, never the user's browser, whichever tests run (the last one alone leaves for one)
+  await app.evaluate(({shell}) => void (shell.openExternal = (async (url: string) => void ((globalThis as {opened?: string[]}).opened ??= []).push(url)) as typeof shell.openExternal));
   await page.setViewportSize({width: 1440, height: 900});
 });
 
 test.afterAll(async () => {
   const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run')};
+  // the Launcher first: until it is gone it can start paperboatd again (its pages ask), then what it started
+  await closeLauncher(app);
   for (const args of [['session', 'stop', '--all'], ['daemon', 'stop']])
     try {
       execFileSync(bin, args, {env, timeout: 15_000});
     } catch {}
-  await Promise.race([app?.close(), new Promise(r => setTimeout(r, 15_000))]);
   rmSync(home, {recursive: true, force: true});
 });
 

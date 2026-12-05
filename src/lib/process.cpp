@@ -379,6 +379,12 @@ int ProcessRunner::run_detached(
   }
 
   if (in_child) in_child();
+  // nothing else of its starter's: a daemon the Launcher's CLI started kept the Launcher's descriptors, among them
+  // Playwright's pipes to Electron, so the e2e's close (and its worker) waited on paperboatd (pb#289)
+#ifdef __linux__
+  if (close_range(3, ~0U, 0) != 0)
+#endif
+    for (int fd = 3, n = static_cast<int>(sysconf(_SC_OPEN_MAX)); fd < n; ++fd) close(fd);
   exec_child(e, cwd);
 }
 

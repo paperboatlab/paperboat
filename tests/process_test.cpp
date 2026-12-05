@@ -185,6 +185,24 @@ TEST_CASE("process: a child forked meanwhile gets none of run_sync's pipes") {
 #endif
 
 #ifndef _WIN32
+// A detached process outlives its starter and keeps none of its descriptors: paperboatd, started by the Launcher's CLI,
+// kept the Launcher's (Playwright's pipes to Electron among them) and held the e2e worker's teardown (pb#289)
+TEST_CASE("process: a detached process gets only its stdin, stdout and stderr") {
+  const fs::path log = fs::temp_directory_path() / ("pb_inherit_" + std::to_string(::getpid()));
+  const int kept = ::dup2(STDERR_FILENO, 200);  // a descriptor without close-on-exec, as a parent's often are
+  REQUIRE(kept == 200);
+  const int pid = ProcessRunner::run_detached({"sh", "-c", "[ -e /dev/fd/200 ] && echo kept || echo closed"}, {}, {}, log);
+  ::close(kept);
+  REQUIRE(pid > 0);
+  int st = 0;
+  ::waitpid(pid, &st, 0);
+  std::ifstream in(log);
+  CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "closed\n");
+  fs::remove(log);
+}
+#endif
+
+#ifndef _WIN32
 // A group's leader that its parent reaps a moment after it ends, as launchd reaps a stopped app's server: killed means
 // gone, never a zombie still answering (macOS stopped counting it in the group first: `app stop` returned early, pb#131)
 TEST_CASE("process: kill_pgid returns once the group's leader is gone") {
