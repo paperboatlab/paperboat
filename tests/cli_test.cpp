@@ -2681,6 +2681,7 @@ TEST_CASE("package install --hub: recorded from the hub, kept through an update;
   CHECK(c[0]["clash"] == true);
   CHECK(c[0]["state"] == "missing");  // yours from elsewhere is not the hub's: the hub's is offered beside it
   CHECK(c[0]["install"]["update"] == false);
+  CHECK_FALSE(c[0]["install"].contains("index"));  // the hub's own: its path, no index (pb#349)
   CHECK(c[0]["from"] == (elsewhere / "hubkit").string());
   r = cli({"package", "install", "--from", pkg.string(), "--hub", hub.string()});
   CHECK(r.exit_code == 2);
@@ -3090,6 +3091,7 @@ TEST_CASE("package check: each need's state, and an install only when a version 
   const auto install = [](const json& row) { return row["install"].is_null() ? std::string("-") : row["install"]["package"].get<std::string>() + " " + row["install"]["version"].get<std::string>(); };
   CHECK(j[0]["state"] == "missing");
   CHECK(install(j[0]) == "control 0.3.1");
+  CHECK(j[0]["install"]["index"] == "lab");  // which index it comes from, for an app to say (pb#349)
   CHECK(j[0]["range"] == "^0.3.1");
   CHECK(j[1]["state"] == "missing");  // a block's name, found through provides
   CHECK(install(j[1]) == "control 0.3.1");

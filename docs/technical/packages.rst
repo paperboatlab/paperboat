@@ -801,8 +801,9 @@ library), and ``range`` is read by the version rule below. ``have`` is optional:
        version in range is ``missing``
 
 ``have`` is the version you have, and ``from`` is where it came from: the package, ``loose``, or ``""`` (the
-app's own). ``install`` is ``{package, version, update}``, the newest version of the package that has it in
-range. ``update`` is true when you already have that package. It is ``null`` whenever no version is known to
+app's own). ``install`` is ``{package, version, update, index}``, the newest version of the package that has it in
+range. ``update`` is true when you already have that package; ``index`` is the name of the index it comes from,
+for an app to say ("optimization ^0.2 · from paperboat-index"). It is ``null`` whenever no version is known to
 fit: an install is offered only when one is (simplicial#237's rule). A library or a block is offered by its
 package's name: the Modelica library ``Buildings`` as the package ``buildings``.
 
@@ -826,7 +827,7 @@ A hub lists the packages it needs in ``.malachite/hub.toml``:
    mytools = { path = "packages/mytools" }       # one that lives in the hub
 
 Each is a need of kind ``package``. One that lives in the hub is wanted at exactly the version its manifest
-there says, and its ``install`` adds ``path``, the folder to install it from. It is yours only when you
+there says, and its ``install`` adds ``path``, the folder to install it from (absolute; no ``index``). It is yours only when you
 installed it from that folder: a package of the same name from another source is said in ``have`` and
 ``from``, but the row is ``missing`` and offers the hub's (``update`` false: the source is part of a
 package's identity, RFC §6.5). The hub's own at a newer version than the hub says is ``newer``. A path that
