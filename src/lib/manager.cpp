@@ -72,6 +72,7 @@ json to_json(const Lease& l) {
           {"readonly", l.readonly},
           {"work", l.work.string()},
           {"deps", l.deps.string()},
+          {"user", l.user.string()},
           {"ipc", l.ipc.string()},
           {"digest", l.digest},
           {"verified", l.verified},
@@ -260,6 +261,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   // /work/user is the user volume in every lease of a runtime that has one apart (in a user-scope lease too, where it
   // is also the deps): one path names the user's packages everywhere. A shared runtime's is its shared volume.
   const fs::path user_ro = m->deps_shared ? fs::path() : user_volume;
+  l.user = user_ro;
   l.ipc = options_.ipc.empty() ? l.dir / "ipc" : options_.ipc / l.id;
   l.started = Clock::now();
   l.holders.insert(client);

@@ -51,6 +51,7 @@ struct AcquireRequest {
 struct Lease {
   std::string id, key, runtime, mode, owner, backend;
   fs::path dir, project, work, deps, ipc;
+  fs::path user;  // the runtime's user volume, read at mounts.user (none for a [deps] shared runtime: its deps is it)
   Policy policy;
   bool readonly = false;
   Instance instance;

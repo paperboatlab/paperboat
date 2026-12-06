@@ -799,10 +799,14 @@ TEST_CASE("a user-scope lease writes the runtime's user volume; every other leas
   const json oa = lease("omc", "session", a), ob = lease("omc", "session", bb), oro = lease("omc", "session", a, "", true), on = lease("omc", "exec", {});
   CHECK(oa["deps"] != ou["deps"]);  // each project keeps its own
   for (const auto& l : {oa, ob, oro, on}) CHECK(user_of(l) == fs::path(ou["deps"].get<std::string>()));  // and reads the user's
+  // the lease says where that is on the host, so a client can find a file a runtime names under /work/user (Articula's
+  // libraries, articula#190's follow-up)
+  for (const auto& l : {ou, oa, ob, oro, on}) CHECK(l["user"] == ou["deps"]);
 
   const json ja = lease("julia", "session", a), ju = lease("julia", "exec", {}, "user"), jro = lease("julia", "session", a, "", true);
   CHECK(ju["deps"] == ja["deps"]);  // the shared depot is the user volume: @paperboat lives in it
   for (const auto& l : {ja, ju, jro}) CHECK(user_of(l).empty());
+  for (const auto& l : {ja, ju, jro}) CHECK(l["user"] == "");  // none apart: the shared depot is in its deps
   CHECK(fake->shared_deps.at(jro["instance"].get<std::string>()) == fs::path(ja["deps"].get<std::string>()));
 
   // the user scope is no project: volumes has no row for it, and prune never takes it

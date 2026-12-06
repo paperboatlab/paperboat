@@ -37,7 +37,9 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `shutdown` | – | `{}`; the daemon stops every instance and exits |
 
 A **lease**: `id`, `runtime`, `mode`, `owner`, `backend`, `state` (`starting`, `running`, `idle`,
-`exited`, `failed`), `error`, `instance`, `project`, `readonly`, `work`, `deps`, `ipc` (the host folder mounted at
+`exited`, `failed`), `error`, `instance`, `project`, `readonly`, `work`, `deps`, `user` (the host folder of the
+runtime's user volume, which the lease reads at the manifest's `mounts.user`: where a file the runtime names under it
+is on the host; `""` for a `[deps] shared` runtime, whose `deps` is it), `ipc` (the host folder mounted at
 the manifest's `mounts.ipc`, `<control socket>.ipc/<lease>`, the daemon's own: short enough for a socket however long
 `PAPERBOAT_HOME` is; the runtime listens there on `runtime.sock`), `digest`, `verified`
 (`signature`, `unsigned`, `skipped`, `native`), `isolation` (the flags in effect), `policy`, `weakened`,
