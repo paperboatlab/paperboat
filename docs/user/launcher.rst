@@ -45,7 +45,8 @@ Every package you have and every package the indexes offer, of every kind: toolk
 Julia and Python packages, Modelica libraries, examples, runtimes (:doc:`/technical/packages`). The
 page reads ``paperboat package status`` and ``paperboat package search``; what it does are the CLI's
 lines, so the same change from a terminal does the same thing. Every package is yours, in every
-folder: there is no install for one folder only (:ref:`yours-in-every-folder`). Its tabs:
+folder: there is no install for one folder only (:ref:`yours-in-every-folder`). Its five tabs, each
+with its count, fit the list column whole:
 
 **Installed**
    In two groups: **Installed by you**, and **Comes with your apps**, the packages an app brings at the
