@@ -21,6 +21,54 @@ jobs:
           git clone -q --depth 1 https://github.com/paperboatlab/paperboat-index "$RUNNER_TEMP/index"
           scripts/toolkits_from_index.py "$RUNNER_TEMP/index"
           git diff --exit-code toolkits.toml || { echo "::error::toolkits.toml differs from the index: run scripts/toolkits_from_index.py <paperboat-index>"; exit 1; }
+  # The build image runtimes/wasm-build/runtime.toml pins (pb#300), as published: its digest gives the same station.wasm
+  # on amd64 and arm64 (under qemu), built from simplicial's test station at the commit images.toml pins, as a lease
+  # would (read-only project, no network). images.yml's parity gate checks the image it builds; this one the pin.
+  wasm-build-pinned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { fetch-depth: 2 }
+      - id: changes
+        continue-on-error: true  # if it fails, its output is empty and the check runs: never skipped by an error
+        run: scripts/changed.sh "pin=runtimes/wasm-build,images/images.toml,.github/workflows/ci.yml"
+      - id: pin
+        if: steps.changes.outputs.pin != 'false'
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import tomllib
+          m = tomllib.load(open("runtimes/wasm-build/runtime.toml", "rb"))
+          v = tomllib.load(open("images/images.toml", "rb"))["wasm-build"]
+          print(f"image={m['image']['ref']}@{m['image']['digest']}\nsimplicial={v['simplicial']}")
+          PY
+      - if: steps.changes.outputs.pin != 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: paperboatlab/simplicial
+          ref: ${{ steps.pin.outputs.simplicial }}
+          path: simplicial
+          sparse-checkout: engine/tests/module-station
+      - if: steps.changes.outputs.pin != 'false'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+      - name: The pinned image builds the same station.wasm on both
+        if: steps.changes.outputs.pin != 'false'
+        env:
+          IMAGE: ${{ steps.pin.outputs.image }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            mkdir -p "out-$arch" && chmod 777 "out-$arch"
+            docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
+              -v "$PWD/simplicial/engine/tests/module-station:/work/project:ro" -v "$PWD/out-$arch:/work/out" \
+              "$IMAGE" sh /opt/pb/build-module.sh
+          done
+          a=$(sha256sum out-amd64/station.wasm | cut -d' ' -f1) b=$(sha256sum out-arm64/station.wasm | cut -d' ' -f1)
+          echo "$IMAGE: station.wasm amd64 $a, arm64 $b" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat out-amd64/station.wasm.json
+          [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::the pinned build image gives different station.wasm on amd64 and arm64"; exit 1; }
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -4,16 +4,18 @@
 # station's sources is the lease's read-only project; station.wasm and station.wasm.json go to its work folder; the build tree stays in the
 # container's /tmp. Offline (--network=none, as every lease): nothing is fetched while a station builds.
 # Container only: a module must be the same bytes everywhere, so there is no native recipe.
-# enabled = false until the image is published and pinned below (then it is listed and pulled like any runtime).
+# Pinned to the published image and its signer (cosign keyless: the image workflow on main): listed and pulled like
+# any runtime, and verified before it runs.
 name     = "wasm-build"
 version  = "0.2.0-dev"  # the engine's (simplicial) version its SDK is built from: a main commit until simplicial 0.2.0 (images.toml)
 protocol = "paperboat-runtime/0"
 modes    = ["exec"]
-enabled  = false
 
 [image]
 ref    = "ghcr.io/paperboatlab/paperboat-runtime-wasm-build:0.2.0-dev-r1"
-arch   = ["amd64", "arm64"]  # digest and signer (cosign keyless, as julia) once the first image is published
+digest = "sha256:ff0f469376a9432ad1ee06f26ec81fec65096abd41cfc1ad4af01b38f9f5a4cb"  # the multi-arch index
+arch   = ["amd64", "arm64"]
+signer = "^https://github\\.com/paperboatlab/paperboat/\\.github/workflows/runtime-image\\.yml@refs/heads/main$"
 
 # The station's sources (a copy) read-only and the work folder, and no other host folder: no package volumes, no ipc,
 # and never the installation's lib/ over /opt/pb (the image's own build-module.sh is the one built and parity-tested).

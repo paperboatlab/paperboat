@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <regex>
 #include <tuple>
 
 #include <unistd.h>
@@ -185,10 +186,14 @@ TEST_CASE("the build image is an exec-only runtime, container only, and offered 
   CHECK(m.native_requires.empty());  // a module is the same bytes everywhere: built in the image only
   CHECK(m.image_ref.starts_with("ghcr.io/paperboatlab/paperboat-runtime-wasm-build:" + m.version + "-r"));
   CHECK(m.arch == std::vector<std::string>{"amd64", "arm64"});
-  if (m.enabled) {  // listed and pulled only once its published image is pinned by digest and its signer named
-    CHECK(m.pinned());
-    CHECK_FALSE(m.image_signer.empty());
-  }
+  // listed and pulled: its published image pinned by digest, and signed by the image workflow on main
+  CHECK(m.enabled);
+  CHECK(m.pinned());
+  CHECK(m.image_issuer == "https://token.actions.githubusercontent.com");
+  const std::regex signer(m.image_signer);
+  CHECK(std::regex_search("https://github.com/paperboatlab/paperboat/.github/workflows/runtime-image.yml@refs/heads/main", signer));
+  CHECK_FALSE(std::regex_search("https://github.com/paperboatlab/paperboat/.github/workflows/runtime-image.yml@refs/heads/feature", signer));
+  CHECK_FALSE(std::regex_search("https://github.com/someone/paperboat/.github/workflows/runtime-image.yml@refs/heads/main", signer));
   CHECK(fs::is_regular_file(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "wasm-build" / "lib" / "build-module.sh"));
   // the station read-only and the work folder, nothing else of the host's: no package volumes, no ipc, and the image's
   // own /opt/pb/build-module.sh, the one it was built and parity-tested with, never the installation's copy
