@@ -278,6 +278,35 @@ TEST_CASE("a Modelica library in the user volume loads in every folder's omc ses
   }
 }
 
+// pb#258: Articula's claim: a Modelica library added for the user while an omc session runs loads in that session
+// (loadModel), with no restart; an update (the old version's folder gone, the new one there) loads again the same way
+TEST_CASE("omc: a library added or updated for the user while a session runs loads in it with loadModel (pb#258)", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const fs::path project = d.root / "open";
+  fs::create_directories(project);
+  const json lease = c->call("acquire", {{"runtime", "omc"}, {"mode", "session"}, {"project", project.string()}, {"owner", "test"}});
+  RuntimeClient rt(lease["ipc"].get<std::string>(), 5min);
+  CHECK(rt.request("eval", {{"code", "getVersion()"}})["data"]["text/plain"].get<std::string>().find("OpenModelica") != std::string::npos);
+  const auto lib = [&](const std::string& version, const std::string& model) {
+    const std::string add = "rm -rf \"$HOME/.openmodelica/libraries/PbLive\"* && mkdir -p \"$HOME/.openmodelica/libraries/PbLive " + version +
+                            "\" && printf 'package PbLive\\n  model " + model + " Real x; equation x = 1; end " + model +
+                            ";\\nend PbLive;\\n' > \"$HOME/.openmodelica/libraries/PbLive " + version + "/package.mo\" && echo added";
+    const auto [code, out] = exec(*c, {{"runtime", "omc"}, {"scope", "user"}, {"command", {"sh", "-c", add}}});
+    INFO(out << d.log());
+    REQUIRE(code == 0);
+  };
+  lib("1.0.0", "One");
+  CHECK(rt.request("eval", {{"code", "loadModel(PbLive)"}})["data"]["text/plain"] == "true");  // the same session
+  CHECK(rt.request("eval", {{"code", "getClassNames(PbLive)"}})["data"]["text/plain"] == "{One}");
+  lib("2.0.0", "Two");  // an update: Articula calls loadModel again, and the session has the new version
+  CHECK(rt.request("eval", {{"code", "loadModel(PbLive)"}})["data"]["text/plain"] == "true");
+  CHECK(rt.request("eval", {{"code", "getClassNames(PbLive)"}})["data"]["text/plain"] == "{Two}");
+  c->call("release", {{"lease", lease["id"]}});
+}
+
 // A folder's library from before user scope only (2026-12-06) stays in its package volume and still comes first on
 // its sessions' library path; nothing is said about it any more (no SHADOW lines): package doctor lists it instead.
 TEST_CASE("omc: a folder's library from before still loads first in that folder (user scope only)", "[podman]") {

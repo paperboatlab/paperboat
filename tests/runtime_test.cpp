@@ -1051,6 +1051,108 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
   }
 }
 
+// pb#258: what the apps tell their users when a package comes while they run. A new package works in a session that is
+// already running, with no restart: Julia through `@paperboat` on its load path, Python once its import caches are
+// cleared (Malachite does, on the news). An update doesn't reach a session that loaded the old version: the apps say it
+// takes effect after a restart.
+TEST_CASE("julia: a package added for the user while a session runs loads in it, no restart (pb#258)", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  INFO("julia on " << backend);
+  Daemon d;
+  d.start();
+  auto control = d.client();
+  const fs::path project = d.root / "open";
+  fs::create_directories(project);
+  const json l = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()}});
+  RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
+  CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");  // running before the package exists
+  const fs::path depot = d.state / "deps" / "julia-1-11" / "shared", tiny = depot / "src" / "TinyLive";
+  fs::create_directories(tiny / "src");
+  std::ofstream(tiny / "Project.toml") << "name = \"TinyLive\"\nuuid = \"7c2e9a41-3b5d-4f8e-9a1c-6d0b2e4f8a13\"\nversion = \"0.1.0\"\n";
+  std::ofstream(tiny / "src" / "TinyLive.jl") << "module TinyLive\nhello() = 258\nend\n";
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", tiny.string(), "-c", "user.name=t", "-c", "user.email=t@t"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, 30s).ok());
+  };
+  git({"init", "-q"});
+  git({"add", "."});
+  git({"commit", "-q", "-m", "tiny"});
+  const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/TinyLive") : tiny.string());
+  const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "addon", "add", "julia-package", url, "--name", "TinyLive",
+                                            "--backend", backend, "--socket", d.socket.string()},
+                                           {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+  INFO(add.stdout_text << add.stderr_text);
+  REQUIRE(add.ok());
+  CHECK(text(rt.request("eval", {{"code", "using TinyLive; TinyLive.hello()"}})) == "258");  // the same session
+  control->call("release", {{"lease", l["id"]}});
+}
+
+TEST_CASE("python: a package added for the user while a session runs imports in it once its caches are cleared; an update waits for a restart (pb#258)", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  INFO(backend);
+  if (backend == "native" && !ProcessRunner::run_sync({"python3", "-c", "import venv, ensurepip"}, {}, {}, 30s).ok()) SKIP("the host's python3 has no venv");
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const Manifest& py = *shipped().resolve("python");
+  REQUIRE(py.packages);
+  const fs::path wheels = d.state / "deps" / "python-3-12" / "user" / "wheels";
+  fs::create_directories(wheels);
+  const auto wheel = [&](const std::string& name, const std::string& version) {
+    const std::string script = R"py(
+import sys, zipfile
+out, name, version = sys.argv[1:4]
+di = f"{name}-{version}.dist-info"
+files = {f"{name}/__init__.py": f"V = '{version}'\n",
+         f"{di}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
+         f"{di}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
+files[f"{di}/RECORD"] = "".join(f"{p},,\n" for p in [*files, f"{di}/RECORD"])
+with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
+    for p, t in files.items(): z.writestr(p, t)
+)py";
+    REQUIRE(ProcessRunner::run_sync({"python3", "-c", script, wheels.string(), name, version}, {}, {}, 30s).ok());
+  };
+  wheel("pblive", "1.0.0");
+  wheel("pblive", "2.0.0");
+  const auto run = [&](std::vector<std::string> argv) {
+    argv.insert(argv.begin(), {"sh", "-c", "PIP_NO_INDEX=1 PIP_FIND_LINKS=\"$PAPERBOAT_DEPS/wheels\" exec \"$@\"", "sh"});
+    c->call("subscribe");
+    std::string lease;
+    int code = -999;
+    c->on_event = [&](const json& e) {
+      if (e["event"] == "runtime.exited" && e["lease"] == lease) {
+        code = e["exit_code"].get<int>();
+        return false;
+      }
+      return true;
+    };
+    lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"scope", "user"}, {"backend", backend}, {"command", argv},
+                                {"policy", {{"network", true}}}})["id"].get<std::string>();
+    c->listen();
+    const std::string out = c->call("logs", {{"lease", lease}})["text"].get<std::string>();
+    c->call("release", {{"lease", lease}});
+    return std::pair{code, out};
+  };
+  // the session runs before the user's venv has anything (or exists)
+  const fs::path project = d.root / "open";
+  fs::create_directories(project);
+  const json l = c->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()}});
+  RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(120));
+  CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
+  auto [code, out] = run(package_command(*py.packages, "add", "pblive", "1.0.0", false, true).first);
+  INFO(out << d.log());
+  REQUIRE(code == 0);
+  // what Malachite runs on the news, then the import: the same session has it
+  CHECK(text(rt.request("eval", {{"code", "import importlib; importlib.invalidate_caches(); import pblive; pblive.V"}})) == "'1.0.0'");
+  // an update: the session keeps the version it imported until it restarts, as the apps say
+  std::tie(code, out) = run(package_command(*py.packages, "add", "pblive", "2.0.0", false, true).first);
+  REQUIRE(code == 0);
+  CHECK(text(rt.request("eval", {{"code", "import importlib; importlib.invalidate_caches(); import pblive; pblive.V"}})) == "'1.0.0'");
+  c->call("release", {{"lease", l["id"]}});
+}
+
 // Review of #302: what the user venv really has, dependencies too, is what an add is recorded against. A package
 // already there as another's dependency, added again, records there_before, so its remove leaves it (pip doesn't check
 // what needs it, and the user venv is every folder's).
