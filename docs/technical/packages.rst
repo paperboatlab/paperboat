@@ -271,14 +271,19 @@ A runtime's kind (``julia-package``, ``modelica-library``, ``python-package``) i
 **User scope only** (the owner, 2026-12-06): a package is installed for you, in every folder, or not at
 all. ``--project`` is gone from ``package install``, ``update``, ``add``, ``remove`` and ``list`` and from
 ``addon add``, ``remove`` and ``list``: given, it fails with the same command without it to type
-instead (``instead`` in ``--json``). ``package folders`` is gone. A folder's own Julia ``Project.toml``
+instead, quoted to paste as it is (``instead`` in ``--json``). ``package folders`` is gone. A folder's own Julia ``Project.toml``
 is Julia's, not Paperboat's, and still comes first in that folder.
 
 - **What a folder had from before** stays on disk and keeps working: its package volume is still on its
   sessions' path, first. ``package doctor`` lists each add-on recorded in a folder, and ``package doctor
-  --fix`` installs it for you (through the check below, so one that conflicts stays as it was and is
-  said) and drops the folder's record. A package's add-on stays the package's. Nothing in the folder is
-  removed.
+  --fix`` installs it for you from where it came (a git URL again, never the same name from General;
+  through the check below, so one that conflicts stays as it was and is said) and drops the folder's
+  record. A package's add-on stays the package's. Nothing in the folder is removed.
+- **Letting one go** that can't be installed for you: ``paperboat addon remove <kind> <name> --project
+  <dir>`` (the only command that still takes ``--project``, and only for a record from before) removes it
+  from that folder and drops its record; a folder that is gone just loses the record (``runtime prune``
+  removes its volume). A package's add-on goes with ``package remove <package>``. Doctor's hint names
+  the command.
 - **A runtime with no user scope** (someone else's ``runtime.toml`` without ``user_start``): its kind
   can't be installed. ``addon kinds`` shows its scope as ``none``; ``addon add`` refuses it, and a
   package's add-on of that kind is ``skipped``.

@@ -1993,6 +1993,17 @@ int addon_kinds(Args& a) {
   return 0;
 }
 
+// A word as a shell takes it back: as it is when it can be, else in single quotes (a command said to type instead).
+std::string shell_word(const std::string& w) {
+  if (!w.empty() && std::ranges::all_of(w, [](char ch) {
+        return std::isalnum(static_cast<unsigned char>(ch)) || std::string("_./:@%+=,-").find(ch) != std::string::npos;
+      }))
+    return w;
+  std::string q = "'";
+  for (const char ch : w) q += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
+  return q + "'";
+}
+
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw Failure("from where? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
@@ -2130,7 +2141,10 @@ int addon_remove(Args& a) {
     a.pos = {h.runtime, version.empty() ? name : name + "@" + version};
     if (project.empty()) a.opt.erase("--project");  // the user scope
     else a.opt["--project"] = project;
-    if (!before.empty()) {  // its add put nothing in: what was there stays
+    if (!project.empty() && !fs::is_directory(project)) {  // a record from before whose folder is gone: nothing to take out
+      std::cerr << project << " is gone, so there is nothing to remove from it: the record of " << name << " goes"
+                << " (paperboat runtime prune removes what Paperboat kept for it)\n";
+    } else if (!before.empty()) {  // its add put nothing in: what was there stays
       if (a.json_out) print_json({{"kind", kind}, {"name", name}, {"removed", false}, {"there_before", before}});
       else std::cerr << "leaving " << name << " " << before << ": it was there before Paperboat added it\n";
     } else if (const int code = packages(a, "remove"); code != 0) {
@@ -2262,7 +2276,9 @@ int package_doctor(Args& a) {
     };
     if (std::ranges::none_of(load_state(), [&](const toml::table& x) { return same(x, false); })) {
       Args sub = a;
-      sub.pos = {kind, version.empty() ? name : name + "@" + version};
+      // from where it came: a URL again (add_url; by its name, a Julia one would come from General), else by name
+      const std::string source = r["source"].value_or(std::string());
+      sub.pos = {kind, source.find("://") != std::string::npos ? source : version.empty() ? name : name + "@" + version};
       sub.opt = {{"--name", name}};
       if (a.has("--backend")) sub.opt["--backend"] = a.get("--backend");
       sub.json_out = false;
@@ -2276,13 +2292,19 @@ int package_doctor(Args& a) {
       }
       std::cout.rdbuf(out);
       if (!failed.empty()) {
-        problem(kind + " " + name + " can't be installed for you: " + failed, "it stays in " + project + " as it was");
+        // the way out: remove it from that folder (its copy there, if the folder still is, and the record from before)
+        const std::string owner = r["owner"].value_or(std::string("loose"));
+        problem(kind + " " + name + " can't be installed for you: " + failed,
+                "it stays in " + project + " as it was; to let it go, paperboat " +
+                    (owner != "loose" ? "package remove " + owner
+                                      : "addon remove " + shell_word(kind) + " " + shell_word(name) + " --project " + shell_word(project)));
         continue;
       }
     }
     auto now = load_state();
     const auto old = std::ranges::find_if(now, [&](const toml::table& x) { return same(x, true); });
     if (old == now.end()) continue;
+    // a package's add-on stays the package's, as package install adopts one that was there already
     if (const auto mine = std::ranges::find_if(now, [&](const toml::table& x) { return same(x, false); });
         mine != now.end() && (*old)["owner"].value_or(std::string("loose")) != "loose") {  // a package's add-on stays the package's
       for (const char* k : {"owner", "owners"})
@@ -4756,6 +4778,12 @@ const std::map<std::string, Handler>& handlers() {
 
 // User scope only (the owner, 2026-12-06): a package is installed for you, in every folder, or not at all. What used
 // to take --project <dir> says so, with the same command without it to type instead.
+// addon remove <kind> <name> --project <dir> naming an add-on recorded in that folder from before
+bool from_before(const Args& a) {
+  const std::string project = fs::absolute(a.get("--project")).string();
+  return std::ranges::any_of(load_state(), [&](const toml::table& r) { return same_addon(r, a.arg(0), a.arg(1), project); });
+}
+
 [[noreturn]] void refuse_project(const Args& a) {
   std::string instead = "paperboat";
   for (std::size_t i = 0; i < a.raw.size(); ++i) {
@@ -4764,7 +4792,7 @@ const std::map<std::string, Handler>& handlers() {
       continue;
     }
     if (a.raw[i].starts_with("--project=")) continue;
-    instead += " " + a.raw[i];
+    instead += " " + shell_word(a.raw[i]);
   }
   throw Failure("--project is gone: packages are installed for you, in every folder (a folder's own Julia Project.toml still "
                 "comes first in it). Instead: " + instead,
@@ -4791,7 +4819,10 @@ int main(int argc, char** argv) {
       return paperboat_help(a);
     }
     if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
-    if (a.has("--project") && (a.cmd->id.starts_with("package.") || a.cmd->id.starts_with("addon."))) refuse_project(a);
+    // only addon remove still takes one, for a record from before (what doctor --fix couldn't install for you)
+    if (a.has("--project") && (a.cmd->id.starts_with("package.") || a.cmd->id.starts_with("addon.")) &&
+        !(a.cmd->id == "addon.remove" && from_before(a)))
+      refuse_project(a);
     const auto it = handlers().find(a.cmd->id);
     if (it == handlers().end()) throw Failure("paperboat " + a.cmd->name + " is not in this build", 2);
     return with_report(a, it->second);

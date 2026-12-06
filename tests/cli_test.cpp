@@ -1392,6 +1392,10 @@ TEST_CASE("--project is refused with the command to type instead; package folder
   const auto j = cli({"addon", "add", "julia-package", "Plots", "--project", dir, "--json"});
   CHECK(j.exit_code == 2);
   CHECK(json::parse(j.stdout_text)["instead"] == "paperboat addon add julia-package Plots --json");
+  // a word with a space in it comes back quoted, to paste as it is (review of #306)
+  const auto spaced = cli({"package", "install", "--from", (kHome / "my pkg").string(), "--project", dir});
+  CHECK(spaced.exit_code == 2);
+  CHECK_THAT(spaced.stderr_text, ContainsSubstring("paperboat package install --from '" + (kHome / "my pkg").string() + "'\n"));
   CHECK(cli({"package", "folders"}).exit_code != 0);
   CHECK_THAT(cli({"help"}).stdout_text, !ContainsSubstring("--project"));
   CHECK_THAT(cli({"help"}).stdout_text, !ContainsSubstring("package folders"));
@@ -1594,7 +1598,9 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                                : "")
                       << "add = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; touch \"$L/{name}\"; '\n"
                          "add_version = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; echo {version} > \"$L/{name}\"; '\n"
-                         "remove = 'rm \"$L/{name}\"; '\n"
+                         // from a URL, as Pkg adds one: the file keeps the URL, so a test sees how it went in
+                         "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%.git}\"; '\n"
+                         "remove = 'rm -f \"$L/{name}\"; '\n"
                          "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
                       // a remove that names the version it was given, so a test sees which one went
                       << (versioned ? "remove_version = 'rm \"$L/{name}\"; echo {version} > \"$L/removed-{name}-{version}\"; '\n" : "");
@@ -1794,7 +1800,11 @@ TEST_CASE("package doctor: a per-folder install from before is said; --fix insta
   fs::create_directories(kHome / "packages");
   std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)  // after the runtime's own record
       << "\n[[addon]]\nkind = 'demo-lib'\nname = 'Old'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << project.string() << "'\n"
-      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'BadOld'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << project.string() << "'\n";
+      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'BadOld'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << project.string() << "'\n"
+      // added from a URL (review of #306): it goes in for you from that URL again, never by its bare name
+      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'Tiny'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'https://example.org/me/Tiny.git'\nproject = '" << project.string() << "'\n"
+      // one whose folder is gone
+      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'BadGone'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << (kHome / "gone dir").string() << "'\n";
   auto r = cli({"package", "doctor", "--json"}, {}, kNative);
   INFO(r.stdout_text << r.stderr_text);
   CHECK(r.exit_code == 1);
@@ -1808,21 +1818,42 @@ TEST_CASE("package doctor: a per-folder install from before is said; --fix insta
   r = cli({"package", "doctor", "--fix", "--json"}, {}, kNative);
   INFO(r.stdout_text << r.stderr_text);
   const json j = json::parse(r.stdout_text);
-  CHECK(r.exit_code == 1);  // BadOld can't go in
-  REQUIRE(j["fixed"].size() == 1);
-  CHECK_THAT(j["fixed"][0].get<std::string>(), ContainsSubstring("installed demo-lib Old for you"));
-  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Old"});
+  CHECK(r.exit_code == 1);  // BadOld and BadGone can't go in
+  REQUIRE(j["fixed"].size() == 2);
+  CHECK_THAT(j["fixed"].dump(), ContainsSubstring("installed demo-lib Old for you"));
+  CHECK_THAT(j["fixed"].dump(), ContainsSubstring("installed demo-lib Tiny for you"));
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Old", "Tiny"});
   CHECK(record("Old")["project"] == "");
-  CHECK(addons("demo-lib").size() == 2);  // Old for you; BadOld still the folder's, as it was
+  CHECK(record("Tiny")["project"] == "");
+  CHECK(record("Tiny")["source"] == "https://example.org/me/Tiny.git");  // from its URL (add_url), not General by name
+  CHECK(addons("demo-lib").size() == 4);  // Old and Tiny for you; BadOld and BadGone still the folders', as they were
   CHECK(record("BadOld")["project"] == project.string());
   all.clear();
-  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";
+  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + " / " + p["fix"].get<std::string>() + "\n";
   CHECK_THAT(all, ContainsSubstring("Unsatisfiable requirements detected for BadOld"));
+  // the way out it gives: remove it from that folder (its copy, if the folder is still there, and its record)
+  const std::string out = "paperboat addon remove demo-lib BadOld --project " + project.string();
+  CHECK_THAT(all, ContainsSubstring(out));
+  CHECK_THAT(all, ContainsSubstring("paperboat addon remove demo-lib BadGone --project '" + (kHome / "gone dir").string() + "'"));
+  r = cli({"addon", "remove", "demo-lib", "BadOld", "--project", project.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  r = cli({"addon", "remove", "demo-lib", "BadGone", "--project", (kHome / "gone dir").string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("is gone"));
+  CHECK(record("BadOld").is_null());
+  CHECK(record("BadGone").is_null());
+  // only for a record from before: --project is still refused for anything else
+  CHECK(cli({"addon", "remove", "demo-lib", "Old", "--project", project.string()}, {}, kNative).exit_code == 2);
+  r = cli({"package", "doctor"}, {}, kNative);
+  INFO(r.stdout_text);
+  CHECK(r.exit_code == 0);
 
   REQUIRE(cli({"addon", "remove", "demo-lib", "Old"}, {}, kNative).ok());
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Tiny"}, {}, kNative).ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
-  cli({"package", "doctor", "--fix"});  // BadOld's record: nothing takes demo-lib any more
   CHECK(addons("demo-lib").empty());
 }
 
