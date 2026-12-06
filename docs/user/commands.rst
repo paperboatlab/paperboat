@@ -187,7 +187,7 @@ Packages
    * - ``package status``
      - What is installed for you: each package with its add-ons and where each goes, the loose and the waiting add-ons, and the kinds
    * - ``addon kinds``
-     - The add-on kinds installed apps and runtimes take, and where each goes
+     - The add-on kinds installed apps and runtimes take, and where each goes; with ``--json``, each kind's ``make``: the file endings ``package make`` turns into it
    * - ``addon add <kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>]``
      - Add one add-on, with no package: a toolkit, a runtime package, a library
    * - ``addon list [<kind>] [--loose]``

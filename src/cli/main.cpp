@@ -2168,7 +2168,9 @@ int run_handler(const KindHandler& h, const std::vector<std::string>& words, con
 int addon_kinds(Args& a) {
   json out = json::array();
   for (const auto& k : declared_kinds())
-    out.push_back({{"kind", k.kind}, {"by", k.by}, {"label", k.label}, {"scope", k.scope}, {"version", k.version}});
+    // make: the file endings `package make` turns into this kind's add-ons (an app's Make a package… lists the files
+    // something takes from them; malachite#204)
+    out.push_back({{"kind", k.kind}, {"by", k.by}, {"label", k.label}, {"scope", k.scope}, {"version", k.version}, {"make", k.make}});
   if (a.json_out) return print_json(out), 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& k : out) rows.push_back({k["kind"], k["by"], k["label"], k["scope"]});

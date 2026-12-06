@@ -686,6 +686,9 @@ Each file goes to the kind whose installer takes files ending that way. An app s
 a folder named after the kind (``mytools/demo-kit/a.kit``). A runtime manifest is an add-on of its
 own, named after its runtime.
 
+``addon kinds --json`` gives each kind's endings as ``make``, so an app's *Make a package…* can list the
+files that something takes before it asks ``make --dry-run`` what they become.
+
 ``make`` copies the files and never moves them. It writes the manifest at ``0.1.0``, with
 ``--license`` if given (an SPDX identifier or expression, such as ``MIT`` or ``Apache-2.0 OR MIT``;
 anything else is refused, as it is written into the manifest). Everything is checked before anything is
