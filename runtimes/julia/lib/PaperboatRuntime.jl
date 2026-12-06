@@ -901,7 +901,7 @@ function serve(path::String, mode::String; mod::Union{Module,Nothing} = nothing)
     session = mode == "session" ? Session(mod === nothing ? newmodule() : mod, joinpath(dirname(path), "cell")) : nothing
     if session !== nothing
         pushdisplay(PBDisplay())
-        # the project's environment, as `julia --project`: what `paperboat add julia …` put there loads with `using`
+        # the project's environment, as `julia --project`: a folder's own Project.toml loads first with `using`
         project = get(ENV, "PAPERBOAT_PROJECT", "")
         isempty(project) || (Base.ACTIVE_PROJECT[] = project)
     end

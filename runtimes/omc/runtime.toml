@@ -1,9 +1,9 @@
 # OpenModelica's compiler. Session mode is omc's interactive server behind lib/serve.pl, which speaks
 # paperboat-runtime/0 on the lease's socket and ZeroMQ to omc on the container's loopback, so the
 # container keeps --network=none (Articula's line to omc). `eval` takes one omc expression.
-# Modelica libraries (`paperboat package add omc Modelica --project <dir>`) install into the project's deps volume:
-# HOME is there, and omc keeps them in ~/.openmodelica/libraries. Without --project (pb#257) they go once into the user
-# volume (a user-scope lease has it as /work/deps), which every other lease reads at /work/user, after the project's.
+# Modelica libraries (`paperboat package add omc Modelica`, pb#257) go once into the user volume (a user-scope lease
+# has it as /work/deps, which is HOME, and omc keeps them in ~/.openmodelica/libraries); every other lease reads it at
+# /work/user, after its folder's own (where a folder's libraries from before 2026-12-06 still are).
 name     = "omc"
 version  = "1.27.1"
 protocol = "paperboat-runtime/0"
@@ -35,8 +35,6 @@ kind           = "modelica-library"  # the add-on kind this runtime installs for
 registry       = "OpenModelica index"
 run            = ["sh", "-c", "{script}"]
 start          = '''L="$HOME/.openmodelica/libraries"; '''
-# a project's library at another version than the user's: the project's wins in its folder (it comes first); said
-shadows        = '''U=/work/user/.openmodelica/libraries; [ -d "$L" ] && [ -d "$U" ] && for d in "$L"/*/; do [ -d "$d" ] || continue; d=${d%/}; d=${d##*/}; n=${d%% *}; [ -d "$U/$d" ] && continue; for e in "$U/$n "*/; do [ -d "$e" ] || continue; e=${e%/}; e=${e##*/}; echo "SHADOW $n ${d#* } ${e#* }"; done; done; '''
 user_start     = '''L="$HOME/.openmodelica/libraries"; '''  # for every folder: HOME is the user volume in a user-scope lease
 add            = '''printf '%s\n' 'if not installPackage({name}, "", exactMatch=false) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''
 add_version    = '''printf '%s\n' 'if not installPackage({name}, "{version}", exactMatch=true) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''

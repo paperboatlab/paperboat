@@ -47,8 +47,8 @@ What CI runs, as scripts you can run the same way: [scripts/README.md](scripts/R
 ```sh
 ./build/paperboat help                     # every command (src/cli/commands.toml)
 ./build/paperboat runtimes                 # runtimes and where they can run
-./build/paperboat package add python six --project ~/demo   # pulls the image if missing
-./build/paperboat package add omc Modelica --project ~/demo  # Modelica libraries are omc's packages
+./build/paperboat package add python six                   # yours, in every folder; pulls the image if missing
+./build/paperboat package add omc Modelica                  # Modelica libraries are omc's packages
 ./build/paperboat package search julia plots                 # Julia's General registry
 ./build/paperboat runtime ps
 ./build/paperboat example list --app simplicial           # paperboat-examples; example open <id> opens one where it is, example copy <id> --to <folder> copies it

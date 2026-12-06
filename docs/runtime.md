@@ -18,11 +18,11 @@ socket like any runtime. `eval`'s `code` is one omc expression (`loadModel(Model
 the result's `text/plain` is omc's reply as it wrote it (`true`, `"…"`, `{…}`). omc answers one call at a
 time, so requests from every connection run in arrival order; it can't stop a call, so `interrupt` ends
 the session. Its working directory is `/`: `cd("/work/out")` before a build. Modelica libraries are its
-packages (`paperboat package add omc Modelica --project <dir>`, into the package volume, which is omc's
-`HOME`). Without `--project` (`paperboat addon add modelica-library Modelica`, pb#257) a library goes once into
-omc's user volume, and every session loads it with `loadModel`: `OPENMODELICALIBRARY` lists the project's
-libraries, then the user's (`/work/user`, read-only). Natively omc keeps its own path (`[native] host_env`), where
-`~/.openmodelica/libraries` already serves every folder (and `--project` is that same folder natively). An add
+packages: `paperboat addon add modelica-library Modelica` (or `package add omc Modelica`, pb#257) puts a library
+once into omc's user volume, and every session loads it with `loadModel`: `OPENMODELICALIBRARY` lists the
+folder's own package volume (where libraries added per folder before 2026-12-06 still are), then the user's
+(`/work/user`, read-only). Natively omc keeps its own path (`[native] host_env`), where
+`~/.openmodelica/libraries` already serves every folder. An add
 records the version that is new in the list, and `addon remove` takes out only that one, so other versions there
 (OMEdit's) stay; an add that put nothing new in removes nothing.
 
@@ -101,24 +101,23 @@ is sent as that and `text/plain` only, with no images: the app draws the scene i
 on demand. The JSON is `{"scene": {...}, "buffers": "<base64>"}`; the scene's large arrays are
 `{"buf": true, "dtype": "f32" | "u32" | "u8", "offset", "length"}` into the decoded buffers.
 
-A session's **project** is active (as `julia --project`), so packages `paperboat package add julia …` put in
-it load with `using`. `paperboat package search julia <name>` and `package info julia <package>` read Julia's
-General registry (cached a day under `$PAPERBOAT_HOME/cache/registries/julia`); `package folders` lists the
-folders that have a package volume.
+A session's **project** is active (as `julia --project`), so a folder's own Project.toml (its Julia environment,
+Julia's and not Paperboat's) loads with `using`, first. `paperboat package search julia <name>` and `package info
+julia <package>` read Julia's General registry (cached a day under `$PAPERBOAT_HOME/cache/registries/julia`).
 
 **Julia's package volume is shared** by every project (`[deps] shared` in its runtime.toml), as `~/.julia` is:
 a package one folder installed and precompiled, the next folder that wants the same version finds, so only a
 folder's first packages of their kind take time. Each project's environment (its Project.toml and Manifest.toml)
-stays in its folder. `paperboat package folders` lists each project the volume serves. An example (a read-only
+stays in its folder. An example (a read-only
 folder) reads the shared volume and never writes it: what it adds goes to a volume of its own, first on its
 `JULIA_DEPOT_PATH`. `paperboat runtime prune` removes the volumes each folder had before Julia's were shared, and
 never the shared one: to reclaim what no project uses any more, run `import Pkg; Pkg.gc()` in a Julia session.
 
-**Packages for every folder** (pb#257): `paperboat addon add julia-package <name>` with no `--project` adds it
+**Packages for every folder** (pb#257; the only packages Paperboat installs since 2026-12-06):
+`paperboat addon add julia-package <name>` adds it
 to `@paperboat`, a stacked environment in the shared depot (`environments/paperboat`), once. Julia's
 `JULIA_LOAD_PATH` is `@:@paperboat:@v#.#:@stdlib`, so a session in any folder loads it with `using`, after the
-project's own environment, which wins (a project add or list says when the project has a package at another
-version than `@paperboat`). Each add is first resolved (not precompiled) on a scratch copy of `@paperboat`; a conflict is refused
+project's own environment, which wins in its folder. Each add is first resolved (not precompiled) on a scratch copy of `@paperboat`; a conflict is refused
 with Pkg's words and `@paperboat` is left as it was. An example reads it from the shared volume like the rest.
 
 **The user volume** (pb#257) holds what is installed once for every folder. A lease acquired with

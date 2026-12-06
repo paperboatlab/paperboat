@@ -178,29 +178,22 @@ group = "Runtimes"
 [[command]]
 id = "package.list"
 name = "package list"
-args = "[<runtime> [--project <dir>]]"
-desc = "The Paperboat packages installed, or a project's runtime packages"
+args = "[<runtime>]"
+desc = "The Paperboat packages installed, or a runtime's packages (yours, in every folder)"
 group = "Packages"
 
 [[command]]
 id = "package.add"
 name = "package add"
-args = "<runtime> <package>[@<version>] [--project <dir>]"
-desc = "Add a package to a project, or for every folder without --project (Julia: or a git URL); the new form is addon add"
+args = "<runtime> <package>[@<version>]"
+desc = "Add a runtime package for you, in every folder (Julia: or a git URL); the new form is addon add"
 group = "Packages"
 
 [[command]]
 id = "package.remove"
 name = "package remove"
-args = "<package> | <runtime> <package> [--project <dir>]"
-desc = "Remove a Paperboat package and its add-ons (or a project's runtime package: addon remove)"
-group = "Packages"
-
-[[command]]
-id = "package.folders"
-name = "package folders"
-args = "[<runtime>]"
-desc = "The folders that have packages"
+args = "<package> | <runtime> <package>"
+desc = "Remove a Paperboat package and its add-ons (or a runtime package: addon remove)"
 group = "Packages"
 
 [[command]]
@@ -220,14 +213,14 @@ group = "Packages"
 [[command]]
 id = "package.install"
 name = "package install"
-args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--project <dir>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite]"
+args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite]"
 desc = "Install a Paperboat package: each add-on where its kind goes"
 group = "Packages"
 
 [[command]]
 id = "package.update"
 name = "package update"
-args = "[<package>…] [--pre] [--dry-run] [--project <dir>]"
+args = "[<package>…] [--pre] [--dry-run]"
 desc = "Update packages to the newer version where each came from"
 group = "Packages"
 
@@ -291,7 +284,7 @@ group = "Packages"
 id = "package.doctor"
 name = "package doctor"
 args = "[--fix]"
-desc = "Check that every add-on is where its record says; --fix makes them agree"
+desc = "Check that every add-on is where its record says; --fix makes them agree, and installs for you what a folder had from before"
 group = "Packages"
 
 [[command]]
@@ -309,7 +302,7 @@ group = "Packages"
 [[command]]
 id = "addon.add"
 name = "addon add"
-args = "<kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>] [--project <dir>]"
+args = "<kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>]"
 desc = "Add one add-on, with no package: a toolkit, a runtime package, a library"
 group = "Packages"
 
@@ -324,7 +317,7 @@ group = "Packages"
 [[command]]
 id = "addon.remove"
 name = "addon remove"
-args = "<kind> <name> [--project <dir>]"
+args = "<kind> <name>"
 desc = "Remove an add-on you added"
 group = "Packages"
 

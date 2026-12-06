@@ -1,14 +1,13 @@
 // Runtimes: only what paperboatd serves (docs/control.md). The catalog and the backends at the left; the
-// chosen runtime's instances (stats, logs, interrupt), a folder's packages, its image, the events.
+// chosen runtime's instances (stats, logs, interrupt), your packages (in every folder), its image, the events.
 
 import {useCallback, useEffect, useState} from 'react';
-import {AppMark, APPS, Icon, Key, MenuKey, Pill, RuntimeMark, Spinner, Tabs, Tag, type MenuEntry} from '@paperboatlab/ui';
+import {AppMark, APPS, Icon, Key, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {PackagePanel, type InstalledPackage, type RegistryItem} from '@paperboatlab/ui/packages';
 import {quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
 import type {Act} from './act.ts';
-import {bridge} from './bridge.ts';
 
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
@@ -147,60 +146,29 @@ type Pkgs = {registry: string; source: string; search: boolean; note: string; sh
 const packagesOf = (rt: Runtime) => rt.packages as Pkgs | null | undefined;
 /** `package info julia <name> --json` */
 interface Info {name: string; uuid: string; url: string; latest: string; versions: string[]; version_count: number; description: string; stars: number | null; topics: string[]}
-type Folder = {dir: string; label: string; meta?: string};
-
-// Packages are per folder (each its own package volume): the hubs (Malachite's `hub list`, absent without it), the
-// folders of running sessions and instances, those that have packages already; or any other.
-function useFolders(client: Client, runtime: string, rev: number) {
-  const {sessions, instances, commands} = useStore(client, s => s);
-  const malachite = commands.some(c => c.id === 'hub.list');
-  const [hubs, setHubs] = useState<Folder[]>([]);
-  const [had, setHad] = useState<Folder[]>([]);
-  useEffect(() => {
-    if (malachite) void client.run('hub list').then(j => j.state === 'done' &&
-      setHubs((j.result as {name: string; path: string; missing?: boolean}[]).filter(h => !h.missing).map(h => ({dir: h.path, label: h.name, meta: home(h.path)}))));
-    void client.run(`package folders ${runtime}`).then(j => j.state === 'done' && setHad((j.result as {project: string}[]).map(v => ({dir: v.project, label: home(v.project)}))));
-  }, [client, runtime, rev, malachite]);
-  const running = [...sessions.map(s => [s.app, s.project]), ...instances.filter(alive).map(l => [ownerApp(l.owner), l.project ?? ''])].filter(([, d]) => d);
-  const julix = running.find(([app]) => app === 'julix')?.[1];
-  const seen = new Set<string>();
-  const once = (fs: Folder[]) => fs.filter(f => !seen.has(f.dir) && seen.add(f.dir));
-  const groups: [string, Folder[]][] = [['Hubs', once(hubs)], ['Running', once(running.map(([app, dir]) => ({dir, label: home(dir), meta: app})))], ['With packages', once(had)]];
-  return {groups, julix, name: (dir: string) => hubs.find(h => h.dir === dir)?.label ?? home(dir)};
-}
-
+// Packages are yours, in every folder (the owner, 2026-12-06: user scope only): one environment per runtime, which
+// every session of it reads after its folder's own (a Julia Project.toml still comes first in its folder).
 function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
-  const [project, setProject] = useState<string | null>(null);
   const [pkgs, setPkgs] = useState<InstalledPackage[] | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [output, setOutput] = useState('');
   const [offline, setOffline] = useState('');
-  const [rev, setRev] = useState(0);
-  const folders = useFolders(client, rt.name, rev);
   const reg = packagesOf(rt)!;
-  const load = (dir: string) => {
+  const load = () => {
     setPkgs(null);
     setError('');
-    void client.run(`package list ${rt.name} --project ${q(dir)}`).then(j =>
+    void client.run(`package list ${rt.name}`).then(j =>
       j.state === 'done' ? setPkgs((j.result as {packages: InstalledPackage[]}).packages ?? []) : setError(j.error ?? 'failed'));
   };
-  const open = (dir: string) => (setProject(dir), setOutput(''), load(dir));
-  // a running Julix session's folder to begin with
-  useEffect(() => void (!project && folders.julix && open(folders.julix)), [folders.julix]);
-  const choose = async () => {
-    const dir = await bridge().pickFolder('A folder for packages');
-    if (dir) open(dir);
-  };
+  useEffect(load, [client, rt.name]);
   const change = async (op: 'add' | 'remove', pkg: string) => {
-    if (!project) return;
     const what = `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
-    const job = await act(`package ${op} ${rt.name} ${q(pkg)} --project ${q(project)}`, `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`);
+    const job = await act(`package ${op} ${rt.name} ${q(pkg)}`, `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`);
     setOutput([...job.output, String(job.result ?? job.error ?? '')].join('\n').trim());
     setBusy('');
-    load(project);
-    setRev(r => r + 1);  // a first add makes the folder's volume
+    load();
   };
   // General's names (a name@version adds as typed); the others: the typed name, then the shelf's matches. Kept
   // across renders: the panel searches again when it changes, and a search's job re-renders this.
@@ -226,21 +194,13 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
     return {name: p.name, latest: p.latest, description: p.description, repo: p.url, versions: p.versions, id: p.uuid,
       facts: [p.stars !== null ? `${p.stars} stars` : '', `${p.version_count} versions`, p.topics.length ? `topics: ${p.topics.join(', ')}` : ''].filter(Boolean)};
   };
-  const items: MenuEntry[] = folders.groups.flatMap(([group, fs]): MenuEntry[] => fs.length
-    ? [{group}, ...fs.map(f => ({id: f.dir, label: f.label, meta: f.meta, checked: f.dir === project, run: () => open(f.dir)}))] : []);
-  items.push(...(items.length ? ['-' as const] : []), {id: 'other', label: 'Other folder…', icon: 'folder-opened', run: () => void choose()});
   return (
     <div className="card">
-      <div className="chead"><span className="label">Folder</span>
-        <MenuKey plain className="well sm pick" menu="Folders" menuClassName="folders" items={items}>{project ? folders.name(project) : 'Choose a folder…'}<Icon name="chevron-down" /></MenuKey>
-        <span className="label">the folder you open in Julix, or a hub; each has its own packages</span></div>
-      {!project ? <p className="empty-note">Choose a folder to see its packages.</p> : (
-        <PackagePanel runtime={null} busy={busy} error={error} output={output} loading={error ? undefined : 'reading the packages'}
-          environment={pkgs && {title: 'environment', path: home(project), tags: ['an add reaches the network, for that step only'], packages: pkgs, empty: 'No packages in this folder yet. Add one from the registry.',
-            actions: [{label: 'Reload', run: () => load(project)}], remove: name => void change('remove', name)}}
-          registry={{title: reg.registry, source: offline || reg.source || undefined, items: reg.shelf, search, detail: reg.search ? detail : undefined, add: name => void change('add', name),
-            itemsLabel: reg.search ? `to start with; or search ${reg.registry}, or type name@version` : 'type a name, or name@version'}} />
-      )}
+      <PackagePanel runtime={null} busy={busy} error={error} output={output} loading={error ? undefined : 'reading the packages'}
+        environment={pkgs && {title: 'environment', path: 'yours, in every folder', tags: ['an add reaches the network, for that step only'], packages: pkgs, empty: 'No packages yet. Add one from the registry: it is yours, in every folder.',
+          actions: [{label: 'Reload', run: load}], remove: name => void change('remove', name)}}
+        registry={{title: reg.registry, source: offline || reg.source || undefined, items: reg.shelf, search, detail: reg.search ? detail : undefined, add: name => void change('add', name),
+          itemsLabel: reg.search ? `to start with; or search ${reg.registry}, or type name@version` : 'type a name, or name@version'}} />
       {pkgs && <div className="cfoot">a running kernel loads new ones after a restart{reg.note && <><br />{reg.note}</>}</div>}
     </div>
   );

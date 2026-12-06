@@ -182,7 +182,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   if (const auto* p = t["packages"].as_table()) {
     static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "remove", "remove_version",
                                                    "user_start", "user_list", "user_add", "user_add_version", "user_add_url",
-                                                   "user_remove", "user_remove_version", "user_check", "user_check_end", "shadows"};
+                                                   "user_remove", "user_remove_version", "user_check", "user_check_end"};
     Packages pk;
     for (const auto& [k, v] : *p) {
       const std::string key(k.str()), at = "packages." + key;
@@ -268,7 +268,6 @@ std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packag
     const std::string part = url ? "add_url" : version.empty() || !has(op + "_version") ? op : op + "_version";
     script += expand({part_of(part)}, {{"name", name}, {"version", version}})[0];
   }
-  if (!user && pk.scripts.contains("shadows")) script += pk.scripts.at("shadows");  // before the list, which may exit
   script += part_of("list");
   return {expand(pk.run, {{"script", script}}), policy};
 }

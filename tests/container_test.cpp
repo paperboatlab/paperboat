@@ -278,8 +278,9 @@ TEST_CASE("a Modelica library in the user volume loads in every folder's omc ses
   }
 }
 
-// pb#257: a project's library at another version than the user's of that name wins in its folder, and its list says so
-TEST_CASE("omc: a project's own version of a user library is said by its package list (pb#257)", "[podman]") {
+// A folder's library from before user scope only (2026-12-06) stays in its package volume and still comes first on
+// its sessions' library path; nothing is said about it any more (no SHADOW lines): package doctor lists it instead.
+TEST_CASE("omc: a folder's library from before still loads first in that folder (user scope only)", "[podman]") {
   NEED_PODMAN();
   static const Catalog shipped = [] {
     Catalog x;
@@ -302,14 +303,12 @@ TEST_CASE("omc: a project's own version of a user library is said by its package
   const auto [code, out] = exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"command", package_command(*omc->packages, "list", "", "", false).first}});
   INFO(out);
   CHECK(code == 0);
-  CHECK_THAT(out, ContainsSubstring("SHADOW PbLib 1.0.0 2.0.0"));
   CHECK_THAT(out, ContainsSubstring("PKG PbLib 1.0.0"));
-  // the user has the project's version too: nothing is shadowed, so nothing is said
-  REQUIRE(exec(*c, {{"runtime", "omc"}, {"scope", "user"}, {"command", {"sh", "-c", lib("1.0.0")}}}).first == 0);
-  const auto [code2, out2] = exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"command", package_command(*omc->packages, "list", "", "", false).first}});
-  INFO(out2);
+  CHECK_THAT(out, !ContainsSubstring("SHADOW"));
+  // the folder's comes first on omc's library path, then the user's
+  const auto [code2, out2] = exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"command", {"sh", "-c", "echo \"$OPENMODELICALIBRARY\""}}});
   CHECK(code2 == 0);
-  CHECK_THAT(out2, !ContainsSubstring("SHADOW"));
+  CHECK_THAT(out2, ContainsSubstring("/work/deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"));
 }
 
 TEST_CASE("a client that goes away releases its runtime", "[podman]") {

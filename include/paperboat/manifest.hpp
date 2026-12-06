@@ -43,8 +43,7 @@ struct Packages {
   std::vector<std::string> run;
   // start, list, add, add_version (a version given), add_url (a URL given: allowed only with it), remove, remove_version.
   // The user scope (pb#257): user_start, and user_<part> for any part it does differently. user_check: what switches a
-  // user-scope script to a scratch copy, where the adds run first (the RFC's check, §7). shadows: said after a project's
-  // op, a line `SHADOW <name> <project's version> <user's version>` per add-on the project has differently
+  // user-scope script to a scratch copy, where the adds run first (the RFC's check, §7)
   std::map<std::string, std::string> scripts;
   // installs once for every folder too: through a user-scope lease, into the runtime's user volume
   bool user() const { return scripts.contains("user_start"); }

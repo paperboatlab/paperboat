@@ -147,19 +147,17 @@ Packages
 
    * - Command
      - What it does
-   * - ``package list [<runtime> [--project <dir>]]``
-     - The Paperboat packages installed, or a project's runtime packages
-   * - ``package add <runtime> <package>[@<version>] [--project <dir>]``
-     - Add a package to a project, or for every folder without --project (Julia: or a git URL); the new form is ``addon add``
-   * - ``package remove <package> | <runtime> <package> [--project <dir>]``
-     - Remove a Paperboat package and its add-ons (or a project's runtime package: ``addon remove``)
-   * - ``package folders [<runtime>]``
-     - The folders that have packages
+   * - ``package list [<runtime>]``
+     - The Paperboat packages installed, or a runtime's packages (yours, in every folder)
+   * - ``package add <runtime> <package>[@<version>]``
+     - Add a runtime package for you, in every folder (Julia: or a git URL); the new form is ``addon add``
+   * - ``package remove <package> | <runtime> <package>``
+     - Remove a Paperboat package and its add-ons (or a runtime package: ``addon remove``)
    * - ``package info --from <folder> | julia <package> [--refresh]``
      - A Paperboat package's add-ons, or a package in Julia's General registry
-   * - ``package install <name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--project <dir>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite]``
+   * - ``package install <name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite]``
      - Install a Paperboat package: each add-on where its kind goes (:doc:`../technical/packages`)
-   * - ``package update [<package>…] [--pre] [--dry-run] [--project <dir>]``
+   * - ``package update [<package>…] [--pre] [--dry-run]``
      - Update packages to the newer version where each came from
    * - ``package new <name> [--to <folder>]``
      - Start a Paperboat package: a folder with its manifest
@@ -180,16 +178,16 @@ Packages
    * - ``index update [<name>]``
      - Fetch the indexes again
    * - ``package doctor [--fix]``
-     - Check that every add-on is where its record says; ``--fix`` makes them agree
+     - Check that every add-on is where its record says; ``--fix`` makes them agree, and installs for you what a folder had from before
    * - ``package status``
      - What is installed for you: each package with its add-ons and where each goes, the loose and the waiting add-ons, and the kinds
    * - ``addon kinds``
      - The add-on kinds installed apps and runtimes take, and where each goes
-   * - ``addon add <kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>] [--project <dir>]``
+   * - ``addon add <kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>]``
      - Add one add-on, with no package: a toolkit, a runtime package, a library
    * - ``addon list [<kind>] [--loose]``
      - The add-ons packages and you added
-   * - ``addon remove <kind> <name> [--project <dir>]``
+   * - ``addon remove <kind> <name>``
      - Remove an add-on you added
 
 Paperboat

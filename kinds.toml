@@ -5,7 +5,7 @@
 #
 #   kind   what a package's [[addon]] says
 #   label  how the plan and the Launcher name where it goes
-#   scope  user: one install for every folder
+#   scope  user: one install for every folder (the only scope: the owner, 2026-12-06)
 #   make   the file name endings `paperboat package make` turns into this kind's add-ons (an app's addons.toml has it too)
 #   via    the platform's own install: app (a folder, linked as `app install --from` does) or runtime (a runtime.toml,
 #          copied into <PAPERBOAT_HOME>/runtimes/<name>/ where the catalog finds it)

@@ -65,8 +65,6 @@ user_start     = '''import Pkg; Pkg.activate("paperboat"; shared=true, io=devnul
 # conflict fails there (Pkg's "Unsatisfiable requirements …") and @paperboat is never touched
 user_check     = '''try; ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"; let s = dirname(Base.active_project()), t = mktempdir(); for f in ("Project.toml", "Manifest.toml"); isfile(joinpath(s, f)) && cp(joinpath(s, f), joinpath(t, f)); end; Pkg.activate(t; io=devnull); end; '''
 user_check_end = '''catch e; for l in split(sprint(showerror, e), '\n'); println("CONFLICT ", l); end; exit(3); end'''
-# a project's package at another version than @paperboat's: the project's wins in its folder (it comes first); said
-shadows        = '''let u = joinpath(DEPOT_PATH[1], "environments", "paperboat", "Manifest.toml"), p = joinpath(dirname(Base.active_project()), "Manifest.toml"); if isfile(u) && isfile(p); vs(f) = Dict(string(d["uuid"]) => (n, string(get(d, "version", ""))) for (n, ds) in get(Pkg.TOML.parsefile(f), "deps", Dict()) for d in ds); a = vs(p); b = vs(u); for (k, (n, v)) in a; haskey(b, k) && b[k][2] != v && println("SHADOW ", n, " ", v, " ", b[k][2]); end; end; end; '''
 
 [native]
 requires = "julia"

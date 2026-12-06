@@ -118,9 +118,8 @@ flowchart LR
   the Hubs group: list, Overview, History, Settings, each control one `paperboat hub …` command, pb#16); Ctrl+K lists every
   registry command. Runtimes › <runtime> › Packages is the one package manager for a runtime (`paperboat package
   list|add|remove`, the kit's `PackagePanel`, a starter shelf per runtime in `Runtimes.tsx`); Julix sends its users
-  here (pb#50). Packages are per folder: it lists the hubs (`hub list`, with Malachite), the folders of running
-  sessions and instances and those with a package volume (`package folders`), then Other folder…; a running Julix
-  session's folder first. Julia's registry is General through `package search|info julia` (pb#68); the others add
+  here (pb#50). Packages are the user's, in every folder (user scope only, 2026-12-06): one environment per
+  runtime, no folder to choose. Julia's registry is General through `package search|info julia` (pb#68); the others add
   by name. `e2e/` drives it with Playwright against the real CLI.
 - `src/lib/posix.hpp`: the calls that differ between Linux and macOS (cloexec sockets and pipes,
   SIGPIPE). The shm fast path stays Linux-only (futex).
@@ -198,8 +197,7 @@ flowchart LR
   left out) and repository (`Package.toml`), and the repository's description, stars and topics from GitHub.
   Each is kept a day in `<home>/cache/registries/julia/` (`Registry.toml`, `packages/<name>.json`; `--refresh`);
   offline, the last copy marked stale, else an error with `offline: true` (a package still adds by name). A
-  detail whose GitHub ask failed is asked again next time. `package folders` lists the package volumes whose
-  folder exists (paperboatd's `volumes`).
+  detail whose GitHub ask failed is asked again next time.
   `example list [--app <app>]` lists paperboat-examples (pb#72): each `<group>/<example>/example.toml` as `{id
   (that path), app, kind, name, description, path}`; a hub (`kind = "hub"`) opens in Malachite, a `pending` one is
   left out. The examples come from `$PAPERBOAT_EXAMPLES_DIR`, a checkout beside this one (with `golden.py`), else

@@ -45,9 +45,10 @@ test.beforeAll(async () => {
     .map(([id, name, args]) => `[[command]]\nid = "${id}"\nname = "${name}"\nargs = "${args}"\ndesc = "${name}"\ngroup = "Stations"\n`).join(''));
   writeFileSync(join(checkout, 'bin/stations'), `#!/bin/sh\n[ "$1 $2" = "station list" ] && exec echo '${JSON.stringify(stations)}'\necho "stations got: $*"\n`);
   chmodSync(join(checkout, 'bin/stations'), 0o755);
-  // julia natively is a script that keeps the names Pkg.add and Pkg.rm get, in the folder's package volume
+  // julia natively is a script that keeps the names Pkg.add and Pkg.rm get, in the user's package volume; the check
+  // before an add (on a scratch copy, mktempdir) changes nothing
   mkdirSync(join(home, 'fakebin'));
-  writeFileSync(join(home, 'fakebin/julia'), '#!/bin/sh\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
+  writeFileSync(join(home, 'fakebin/julia'), '#!/bin/sh\ncase "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
     'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; echo "${n%%\\"*}" >> "$f";; esac\n' +
     'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
     'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n');
@@ -271,13 +272,13 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.locator('.facts2')).toContainText('paperboat-runtime/0');
   await shot('runtimes');
   await page.getByRole('tab', {name: /Events/}).click();
-  // julia's packages: a folder, then General through the CLI (a folder here), an add, the folder listed after
+  // julia's packages: yours, in every folder (user scope only, 2026-12-06), then General through the CLI (a folder
+  // here), an add
   await page.locator('.kr', {hasText: 'julia'}).click();
   await page.getByRole('tab', {name: /Packages/}).click();
-  await answerFolder(project);
-  await page.getByRole('button', {name: /Choose a folder/}).click();
-  await page.getByRole('menuitem', {name: /Other folder/}).click();
-  await expect(page.locator('.pk')).toContainText('No packages in this folder yet');
+  await expect(page.locator('.pk')).toContainText('No packages yet');
+  await expect(page.locator('.pk')).toContainText('yours, in every folder');
+  await expect(page.getByRole('button', {name: /Choose a folder/})).toHaveCount(0);
   await page.getByRole('tab', {name: 'registry'}).click();
   await expect(page.locator('.pk-results')).toContainText('DifferentialEquations');  // the shelf
   await page.getByRole('textbox', {name: 'Search General'}).fill('data');
@@ -292,10 +293,6 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.locator('.pk-card')).toContainText('installed');
   await page.getByRole('tab', {name: 'environment'}).click();
   await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
-  await page.locator('button.pick').click();
-  await expect(page.getByRole('menu', {name: 'Folders'})).toContainText('With packages');
-  await shot('folders');
-  await page.keyboard.press('Escape');
 
   // kernels held as apps hold them (paperboat#60), one in a deep folder, one by a long owner: at the least width and a
   // wide one, at each scale and theme, the Running panel sits inside the page, its title, owners, uptimes and keys whole

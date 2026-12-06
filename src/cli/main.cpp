@@ -1511,16 +1511,23 @@ void check_for_every_folder(Args& a, const Manifest& m, const std::vector<Packag
                 1);
 }
 
+// A runtime whose [packages] has no user_start (someone else's): with user scope only, its kind can't be installed.
+std::string no_user_scope(const std::string& runtime) {
+  return runtime + " has no user scope (no [packages] user_start in its runtime.toml), so its packages can't be installed: "
+                   "packages are installed for you, in every folder";
+}
+
 json last_packages = json::array();  // what the last packages() listed: {name, version}, for the record of an add
 
-// Without --project: the user scope (pb#257), once for every folder, where the runtime has one.
+// The user scope (pb#257), once for every folder: the only one (the owner, 2026-12-06). --project is refused before
+// this; only an add-on recorded in a folder from before (package doctor --fix, package update) still names one.
 int packages(Args& a, const std::string& op) {
   const std::string runtime = a.arg(0);
   if (runtime.empty()) throw Failure("usage: paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   const Manifest m = with_packages(runtime);
   const Packages& pk = *m.packages;
   const bool user = !a.has("--project");
-  if (user && !pk.user()) throw Failure(m.name + " packages go into a project: paperboat " + a.cmd->name + " " + a.cmd->args, 2);
+  if (user && !pk.user()) throw Failure(no_user_scope(m.name), 2);
   const fs::path project = user ? fs::path() : fs::absolute(a.get("--project"));
   if (!user && !fs::is_directory(project)) throw Failure("no project folder " + project.string(), 2);
   std::string name, version;
@@ -1546,7 +1553,7 @@ int packages(Args& a, const std::string& op) {
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
   if (code != 0) throw Failure("paperboat " + a.cmd->name + " failed (exit " + std::to_string(code) + "):\n" + tail_of(out));
-  json pkgs = json::array(), shadowed = json::array();
+  json pkgs = json::array();
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
     if (line.starts_with("PKG ")) {
@@ -1554,41 +1561,16 @@ int packages(Args& a, const std::string& op) {
       std::string n, v;
       l >> n >> v;
       pkgs.push_back({{"name", n}, {"version", v}});
-    } else if (line.starts_with("SHADOW ")) {  // the project's version of what every folder has too: the project's wins here
-      std::istringstream l(line.substr(7));
-      std::string n, pv, uv;
-      l >> n >> pv >> uv;
-      shadowed.push_back({{"name", n}, {"project", pv}, {"user", uv}});
     }
   last_packages = pkgs;
   const std::string note = op == "add" ? pk.note : "";
   if (a.json_out)
-    return print_json({{"runtime", runtime}, {"project", project.string()}, {"scope", user ? "user" : "project"}, {"packages", pkgs},
-                       {"shadowed", shadowed}, {"note", note}}),
-           0;
+    return print_json({{"runtime", runtime}, {"project", project.string()}, {"scope", user ? "user" : "project"}, {"packages", pkgs}, {"note", note}}), 0;
   if (!note.empty()) std::cerr << note << "\n";
-  for (const auto& s : shadowed)
-    std::cerr << "in " << project.string() << ", the project's " << s["name"].get<std::string>() << " " << s["project"].get<std::string>()
-              << " wins over " << s["user"].get<std::string>() << ", which every folder has; if a package for every folder fails to load here, "
-              << "add it to the project too\n";
   if (pkgs.empty()) return std::cout << (user ? "No packages for every folder.\n" : "No packages in " + project.string() + ".\n"), 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& p : pkgs) rows.push_back({p["name"], p["version"]});
   print_table({"PACKAGE", "VERSION"}, rows);
-  return 0;
-}
-
-// The folders with a package volume of `runtime` (all with none) whose folder still exists: Packages lists them.
-int package_folders(Args& a) {
-  const std::string rt = a.arg(0).empty() ? "" : with_packages(a.arg(0)).name;
-  json out = json::array();
-  for (const auto& v : daemon(a).call("volumes"))
-    if (v["exists"].get<bool>() && (rt.empty() || v["runtime"].get<std::string>().starts_with(rt + "-"))) out.push_back(v);
-  if (a.json_out) return print_json(out), 0;
-  if (out.empty()) return std::cout << "No folder has packages yet.\n", 0;
-  std::vector<std::vector<std::string>> rows;
-  for (const auto& v : out) rows.push_back({v["runtime"], v["project"]});
-  print_table({"RUNTIME", "FOLDER"}, rows);
   return 0;
 }
 
@@ -1698,7 +1680,7 @@ json fetch_julia_package(const std::string& name, const std::string& uuid, const
 
 struct KindHandler {
   std::string kind, label, by, version;
-  std::string scope = "user";  // user: one install for every folder; project: into one project (--project)
+  std::string scope = "user";  // user: one install for every folder; none: a runtime with no user scope, which can't take it
   std::string after;           // what the user does for it to take effect
   std::string runtime;         // a runtime's kind: that runtime, whose [packages] scripts add to a project
   std::string via;             // the platform's own (kinds.toml): app or runtime
@@ -1740,7 +1722,8 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
       KindHandler k;
       k.kind = *kind->value<std::string>(), k.label = h["label"].value_or(label), k.by = by, k.version = version;
       k.scope = h["scope"].value_or(std::string("user"));
-      if (k.scope != "user" && k.scope != "project") throw std::runtime_error("a [[handles]] scope is user or project");
+      if (k.scope != "user")  // user scope only (the owner, 2026-12-06)
+        throw std::runtime_error("a [[handles]] scope is user: add-ons are installed for the user, in every folder");
       k.after = h["after"].value_or(std::string());
       k.via = h["via"].value_or(std::string());
       if (!k.via.empty() && (!platform || (k.via != "app" && k.via != "runtime"))) throw std::runtime_error("via is the platform's own: app or runtime");
@@ -1755,7 +1738,7 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
     if (m.packages && !m.packages->kind.empty() && catalog.resolve(m.name) == &m) {
       KindHandler k;
       k.kind = m.packages->kind, k.label = m.name + " " + m.version + " runtime", k.by = "runtime " + m.name, k.version = m.version;
-      k.scope = m.packages->user() ? "user" : "project", k.runtime = m.name;  // user: @paperboat and the like (pb#257)
+      k.scope = m.packages->user() ? "user" : "none", k.runtime = m.name;  // user: @paperboat and the like (pb#257)
       add(std::move(k));
     }
   std::error_code ec;
@@ -1799,7 +1782,8 @@ PackageManifest package_from(const std::string& from) {
 std::vector<toml::table> load_state();
 bool same_addon(const toml::table& r, const std::string& kind, const std::string& name, const std::string& project);
 
-// `project`: where a runtime's kind goes (--project); "": the user scope where the runtime has one (pb#257), else skipped.
+// `project`: a folder an add-on was recorded in from before (package update); "": the user scope where the runtime has
+// one (pb#257), else skipped.
 json package_plan(const PackageManifest& p, const std::string& project = "") {
   const auto kinds = declared_kinds();
   const auto rows = load_state();
@@ -1816,7 +1800,7 @@ json package_plan(const PackageManifest& p, const std::string& project = "") {
     else if (by.size() > 1) state = "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
-    else if (!by[0]->runtime.empty() && project.empty() && by[0]->scope != "user") state = "skipped", why = a.kind + " add-ons go into a project: --project <dir>";
+    else if (!by[0]->runtime.empty() && project.empty() && by[0]->scope != "user") state = "skipped", why = no_user_scope(by[0]->runtime);
     else if (!by[0]->runtime.empty() && (a.source.type == "git" || a.source.type == "path"))  // a runtime adds by name or URL, not a checkout
       state = "skipped", why = "a runtime's " + a.kind + " from " + a.source.type + " isn't installed yet (pb#260): add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
@@ -2027,8 +2011,7 @@ int addon_add(Args& a) {
   };
 
   if (!h.runtime.empty()) {  // a runtime's kind: into one project, or for every folder (pb#257), through its [packages] scripts
-    if (!a.has("--project") && h.scope != "user")
-      throw Failure(kind + " add-ons go into a project: paperboat addon add " + kind + " <name> --project <dir>", 2);
+    if (!a.has("--project") && h.scope != "user") throw Failure(no_user_scope(h.runtime), 2);
     if (a.has("--project")) project = fs::absolute(a.get("--project")).string();
     if (name.empty()) name = source.find("://") != std::string::npos ? base(source) : spec(source).first;
     // The versions there before: natively omc's user scope is the host's ~/.openmodelica, shared with OMEdit, so the
@@ -2260,6 +2243,56 @@ int package_doctor(Args& a) {
       for (const auto& m : missing) problem(m, "paperboat package doctor --fix installs it");
     }
   }
+
+  // User scope only (the owner, 2026-12-06): an add-on a folder had from before stays there and keeps working; it is
+  // said, and --fix installs it for you (through the check, so a conflict leaves it as it was) and drops the folder's
+  // record. The folder's copy is left where it is: a session there still finds it first.
+  for (const auto& r : load_state()) {
+    const std::string project = r["project"].value_or(std::string());
+    if (project.empty()) continue;
+    const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), version = r["version"].value_or(std::string());
+    if (!fix) {
+      problem(kind + " " + name + " is installed in " + project + " only, from before packages were installed for you in every folder",
+              "paperboat package doctor --fix installs it for you; the folder's copy stays where it is");
+      continue;
+    }
+    const auto same = [&](const toml::table& x, bool in_folder) {
+      return x["kind"].value_or(std::string()) == kind && x["name"].value_or(std::string()) == name &&
+             (in_folder ? x["project"].value_or(std::string()) == project : x["project"].value_or(std::string()).empty());
+    };
+    if (std::ranges::none_of(load_state(), [&](const toml::table& x) { return same(x, false); })) {
+      Args sub = a;
+      sub.pos = {kind, version.empty() ? name : name + "@" + version};
+      sub.opt = {{"--name", name}};
+      if (a.has("--backend")) sub.opt["--backend"] = a.get("--backend");
+      sub.json_out = false;
+      std::ostringstream said;  // what the add prints is not doctor's to print (its --json is one document)
+      auto* const out = std::cout.rdbuf(said.rdbuf());
+      std::string failed;
+      try {
+        if (const int code = addon_add(sub); code != 0) failed = "it failed (exit " + std::to_string(code) + ")";
+      } catch (const std::exception& e) {
+        failed = e.what();
+      }
+      std::cout.rdbuf(out);
+      if (!failed.empty()) {
+        problem(kind + " " + name + " can't be installed for you: " + failed, "it stays in " + project + " as it was");
+        continue;
+      }
+    }
+    auto now = load_state();
+    const auto old = std::ranges::find_if(now, [&](const toml::table& x) { return same(x, true); });
+    if (old == now.end()) continue;
+    if (const auto mine = std::ranges::find_if(now, [&](const toml::table& x) { return same(x, false); });
+        mine != now.end() && (*old)["owner"].value_or(std::string("loose")) != "loose") {  // a package's add-on stays the package's
+      for (const char* k : {"owner", "owners"})
+        if (const auto* v = old->get(k)) mine->insert_or_assign(k, *v);
+    }
+    now.erase(std::ranges::find_if(now, [&](const toml::table& x) { return same(x, true); }));
+    save_state(now);
+    fixed.push_back("installed " + kind + " " + name + " for you (it was in " + project + " only)");
+  }
+
   auto rows = load_state();
   const auto rows_before = rows.size();
   std::vector<toml::table> adopt;
@@ -2341,22 +2374,20 @@ int package_doctor(Args& a) {
   return code;
 }
 
-// `package add|remove <runtime> <name> --project <dir>`: the old form of `addon add|remove <kind> …` (pb#254). It
-// still works, says the new form, and records what it adds.
+// `package add|remove <runtime> <name>`: the old form of `addon add|remove <kind> …` (pb#254). It still works, says the
+// new form, and records what it adds.
 int package_remove(Args& a);
 int package_old_form(Args& a, const std::string& op) {
-  if (op == "remove" && a.pos.size() == 1 && !a.has("--project")) return package_remove(a);  // `package remove <package>`
+  if (op == "remove" && a.pos.size() == 1) return package_remove(a);  // `package remove <package>`
   const std::string runtime = a.arg(0);
   if (runtime.empty() || runtime.find('@') != std::string::npos) return packages(a, op);  // a pinned runtime: only this form says it
   const Manifest m = with_packages(runtime);
   const std::string kind = m.packages->kind;
   if (kind.empty()) return packages(a, op);
-  std::cerr << "paperboat: the new form is `paperboat addon " << op << " " << kind << " " << a.arg(1)
-            << (a.has("--project") ? " --project " + a.get("--project") : "") << "`\n";
+  std::cerr << "paperboat: the new form is `paperboat addon " << op << " " << kind << " " << a.arg(1) << "`\n";
   if (op == "remove") {
-    const std::string project = a.has("--project") ? fs::absolute(a.get("--project")).string() : "";
     const auto rows = load_state();
-    if (std::ranges::none_of(rows, [&](const toml::table& r) { return same_addon(r, kind, a.arg(1), project); })) return packages(a, op);  // added before records
+    if (std::ranges::none_of(rows, [&](const toml::table& r) { return same_addon(r, kind, a.arg(1), ""); })) return packages(a, op);  // added before records
   }
   a.pos = {kind, a.arg(1)};
   return op == "add" ? addon_add(a) : addon_remove(a);
@@ -3689,7 +3720,7 @@ json heal_updates(Args& a, bool fix) {
 // folder's manifest, a repository's highest version tag, pre-releases only with --pre; a .pbpkg doesn't update).
 // Nothing is removed before the newer version is planned, every package that needs this one takes its version, and the
 // update is written down. Then the old one goes and the new one comes in; if that fails, the old one is put back from
-// its kept source. Add-ons in a project stay in it (--project, else the one they were installed into).
+// its kept source. Add-ons a folder had from before user scope only stay in it until package doctor --fix.
 int package_update(Args& a) {
   heal_updates(a, true);
   const State s = load_all();
@@ -3710,7 +3741,7 @@ int package_update(Args& a) {
     for (const auto& r : s.addons)
       if (owned_by(r, name) && !r["project"].value_or(std::string()).empty()) projects.insert(r["project"].value_or(std::string()));
     std::string project = a.has("--project") ? fs::absolute(a.get("--project")).string() : "";
-    if (project.empty() && projects.size() > 1) throw Failure(name + "'s add-ons are in more than one project: paperboat package update " + name + " --project <dir>", 2);
+    if (project.empty() && projects.size() > 1) throw Failure(name + "'s add-ons are in more than one project: paperboat package doctor --fix installs them for you first", 2);
     if (project.empty() && projects.size() == 1) project = *projects.begin();
     std::error_code ec;
     std::string from;
@@ -3866,7 +3897,7 @@ void install_waiting(Args& a) {
     const auto owners = owners_of(r);
     if (std::ranges::count_if(kinds, [&](const KindHandler& k) { return k.kind == kind; }) != 1) continue;
     const KindHandler& h = the_handler(kinds, kind);
-    if (!h.runtime.empty() && h.scope != "user") continue;  // into a project only: its package, installed again with --project
+    if (!h.runtime.empty() && h.scope != "user") continue;  // a runtime with no user scope can't take it: it waits
     const auto* from = r["from"].as_table();
     const auto get = [&](const char* k) { return from ? (*from)[k].value_or(std::string()) : std::string(); };
     Cleanup package_stage, addon_stage;
@@ -4095,7 +4126,7 @@ int package_info(Args& a) {
     for (const auto& t : p["topics"]) std::cout << " " << t.get<std::string>();
     std::cout << "\n";
   }
-  std::cout << "\nadd it: paperboat package add julia " << name << " --project <dir>\n";
+  std::cout << "\nadd it: paperboat addon add julia-package " << name << "\n";
   return 0;
 }
 
@@ -4715,13 +4746,30 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
       {"package.doctor", package_doctor}, {"package.status", package_status}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack},
-      {"package.folders", package_folders}, {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
+      {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
       {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};
   return h;
 }
 
 }  // namespace
+
+// User scope only (the owner, 2026-12-06): a package is installed for you, in every folder, or not at all. What used
+// to take --project <dir> says so, with the same command without it to type instead.
+[[noreturn]] void refuse_project(const Args& a) {
+  std::string instead = "paperboat";
+  for (std::size_t i = 0; i < a.raw.size(); ++i) {
+    if (a.raw[i] == "--project") {
+      ++i;
+      continue;
+    }
+    if (a.raw[i].starts_with("--project=")) continue;
+    instead += " " + a.raw[i];
+  }
+  throw Failure("--project is gone: packages are installed for you, in every folder (a folder's own Julia Project.toml still "
+                "comes first in it). Instead: " + instead,
+                2, {{"instead", instead}});
+}
 
 int main(int argc, char** argv) {
   Args a = parse(argc, argv);
@@ -4743,6 +4791,7 @@ int main(int argc, char** argv) {
       return paperboat_help(a);
     }
     if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
+    if (a.has("--project") && (a.cmd->id.starts_with("package.") || a.cmd->id.starts_with("addon."))) refuse_project(a);
     const auto it = handlers().find(a.cmd->id);
     if (it == handlers().end()) throw Failure("paperboat " + a.cmd->name + " is not in this build", 2);
     return with_report(a, it->second);

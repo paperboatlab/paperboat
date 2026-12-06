@@ -101,7 +101,7 @@ names a kind or an app, so a new app brings new kinds by shipping its own declar
      [[handles]]
      kind    = "toolkit"
      label   = "Simplicial toolkits"
-     scope   = "user"                     # user (every folder) or project (--project)
+     scope   = "user"                     # user: installed for you, in every folder (the only scope)
      install = ["toolkit", "install", "{name}", "--path", "{dir}"]
      remove  = ["toolkit", "uninstall", "{name}"]
      list    = ["toolkit", "list", "--json"]
@@ -127,8 +127,7 @@ package, index or account:
    paperboat addon kinds                                     # the kinds, who takes each, and the scope
    paperboat addon add toolkit ~/src/my-toolkit              # a folder, given to the handler as it is
    paperboat addon add toolkit https://github.com/me/tk.git@v0.2.0 --name tk
-   paperboat addon add julia-package Plots                   # a runtime's kind: for every folder (user scope)
-   paperboat addon add julia-package Plots --project ~/work  # … or into one project
+   paperboat addon add julia-package Plots                   # a runtime's kind: for you, in every folder
    paperboat addon add runtime ~/ros2/runtime.toml           # a runtime manifest, into the catalog
    paperboat addon list [<kind>] [--loose]
    paperboat addon remove toolkit tk
@@ -257,18 +256,32 @@ Julix declares no kind, since the ``julia`` runtime takes ``julia-package``. A c
 The old words
 -------------
 
-``paperboat package add|remove <runtime> <name> [--project <dir>]`` still works, says its new form
-(``paperboat addon add|remove <kind> <name> [--project <dir>]``), and records what it adds. Without
-``--project`` it is the user scope, as below. A runtime
-given with its version (``julia@1.11``) keeps the old behaviour. ``package list``, ``package
-folders``, ``package search`` and ``package info julia`` are unchanged. Simplicial's own
+``paperboat package add|remove <runtime> <name>`` still works, says its new form
+(``paperboat addon add|remove <kind> <name>``), and records what it adds, for you, as below. A runtime
+given with its version (``julia@1.11``) keeps the old behaviour. ``package list``, ``package search``
+and ``package info julia`` are unchanged. Simplicial's own
 ``toolkit install`` keeps working too; ``package doctor --fix`` records what it installed.
 
 Every folder: the user scope
 ----------------------------
 
-A runtime's kind (``julia-package``, ``modelica-library``, ``python-package``) installs **once for every folder** when
-no ``--project`` is given (pb#257; Python's since pb#158), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
+A runtime's kind (``julia-package``, ``modelica-library``, ``python-package``) installs **once for every folder**
+(pb#257; Python's since pb#158), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
+
+**User scope only** (the owner, 2026-12-06): a package is installed for you, in every folder, or not at
+all. ``--project`` is gone from ``package install``, ``update``, ``add``, ``remove`` and ``list`` and from
+``addon add``, ``remove`` and ``list``: given, it fails with the same command without it to type
+instead (``instead`` in ``--json``). ``package folders`` is gone. A folder's own Julia ``Project.toml``
+is Julia's, not Paperboat's, and still comes first in that folder.
+
+- **What a folder had from before** stays on disk and keeps working: its package volume is still on its
+  sessions' path, first. ``package doctor`` lists each add-on recorded in a folder, and ``package doctor
+  --fix`` installs it for you (through the check below, so one that conflicts stays as it was and is
+  said) and drops the folder's record. A package's add-on stays the package's. Nothing in the folder is
+  removed.
+- **A runtime with no user scope** (someone else's ``runtime.toml`` without ``user_start``): its kind
+  can't be installed. ``addon kinds`` shows its scope as ``none``; ``addon add`` refuses it, and a
+  package's add-on of that kind is ``skipped``.
 
 - **Where it goes:** each runtime has a user volume under paperboatd's state. The package scripts
   write it, in a lease of their own (``scope = "user"``). For omc every other lease reads it and never
@@ -291,20 +304,15 @@ no ``--project`` is given (pb#257; Python's since pb#158), as a toolkit does. ``
   when the user has none yet); pip's error and what caused it are the reason given. A dependency that
   conflicts refuses the add with the resolver's words, and nothing is changed. ``package install``
   checks all of a package's add-ons of one runtime together, before any of its add-ons goes in.
-- **A project's own version wins in its folder:** a session's project comes first on the load path.
-  When a project has a package (or a Modelica library) at another version than every folder's,
-  ``addon add``, ``package add`` and ``package list`` with ``--project`` say so (``shadowed`` in
-  ``--json``: ``{name, project, user}``). If a package for every folder then fails to load in that
-  folder, add it to the project too, so the project resolves it with its own versions.
+- **A folder's own Julia environment wins in its folder:** a session's project comes first on the load
+  path, so a ``Project.toml`` that pins another version of a package you have uses its own.
 - **Modelica (omc):** the user volume's ``.openmodelica/libraries``, on ``OPENMODELICALIBRARY``
   after the project's, read-only in sessions. Natively omc's own ``~/.openmodelica/libraries`` is
   already the user's.
-- **One project:** ``--project <dir>`` still installs into that project alone, as before.
-- **Records:** ``installed.toml`` records a user-scope add-on with no ``project``. ``paperboat
-  package list julia`` lists the user scope's packages; ``--project <dir>`` lists a project's.
-- **Packages:** ``package install`` without ``--project`` sends a package's add-ons of such a kind to
-  the user scope (``install … , for every folder`` in the plan), and ``package remove`` takes them
-  out again.
+- **Records:** ``installed.toml`` records an add-on with no ``project`` (one with a ``project`` is from
+  before, see above). ``paperboat package list julia`` lists your packages.
+- **Packages:** ``package install`` sends a package's add-ons of such a kind to the user scope
+  (``install … , for every folder`` in the plan), and ``package remove`` takes them out again.
 
 .. code-block:: text
 
@@ -317,7 +325,7 @@ Installing a package
 
 .. code-block:: text
 
-   paperboat package install --from ./optimization [--project ~/work] [--dry-run]
+   paperboat package install --from ./optimization [--dry-run]
    paperboat package install --from https://github.com/me/my-package.git@v1.0.0
    paperboat package list
    paperboat package remove optimization
@@ -343,10 +351,10 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    runtime``). Two packages waiting for the same add-on share one waiting record, so it installs once
    and both own it. It then becomes the package's like the others. One that fails keeps waiting and says
    why; it never fails the app's install. A runtime's kind installs for every folder when the
-   runtime has a user scope; one that hasn't waits for ``--project``.
+   runtime has a user scope; one that hasn't keeps waiting.
 ``skipped``
-   A runtime's kind with no user scope goes into a project. Without ``--project`` it is left out. A
-   runtime's kind from ``git`` or a ``path`` is left out too, with or without ``--project``: a runtime
+   A runtime's kind with no user scope can't be installed, so it is left out. A
+   runtime's kind from ``git`` or a ``path`` is left out too: a runtime
    adds by name or URL, not from a checkout, until pb#260. ``paperboat addon add julia-package <git
    url>`` adds one yourself.
 ``incompatible``
@@ -534,7 +542,7 @@ Updating a package
 
 .. code-block:: text
 
-   paperboat package update [<package>…] [--pre] [--dry-run] [--project <dir>]   # every package when none is named
+   paperboat package update [<package>…] [--pre] [--dry-run]   # every package when none is named
 
 Each package updates from where it came:
 
@@ -548,9 +556,9 @@ A package whose newer version is no higher is left as it is ("is the newest"). B
 removed, the newer version must fit every installed package that needs this one (their
 ``[dependencies]`` range), and its plan must have no problems; otherwise it stays as it is.
 
-``--dry-run`` shows the plan and changes nothing. A package's add-ons in a project stay in it: the
-newer version installs them into ``--project``, or into the project they were installed into. An
-update refuses when they are in more than one project and none is named.
+``--dry-run`` shows the plan and changes nothing. A package's add-ons recorded in a folder from before
+user scope only stay in it: the newer version installs them into that folder. An update refuses when
+they are in more than one folder; ``package doctor --fix`` installs them for you first.
 
 The update is written down (``<PAPERBOAT_HOME>/packages/updating/<name>.toml``) before anything is
 removed. Then the old version goes (as ``package remove`` would take it, keeping what other packages

@@ -154,7 +154,8 @@ the catalog). From the Julia one:
   accepts, ``remove``, ``remove_version``) + ``list``, with ``{name}`` and ``{version}`` filled in; ``list``
   prints ``PKG <name> <version>`` lines. ``writes_project`` makes the project writable for add and remove
   (Julia's Project.toml). ``user_start`` gives the runtime a **user scope** (pb#257): what is added
-  without ``--project`` goes in once for every folder, through a lease that has the runtime's user volume
+  goes in once for every folder (a runtime without one can't install its packages: user scope only,
+  2026-12-06), through a lease that has the runtime's user volume
   writable as its deps (Julia: ``Pkg.activate("paperboat"; shared=true)``, the stacked ``@paperboat``
   environment). The script is then ``user_start`` + the op's part + ``list``, each part's ``user_`` form
   (``user_add``, ``user_remove``, ``user_list``, …) where one is given; a ``user_`` part without
@@ -164,9 +165,7 @@ the catalog). From the Julia one:
   refused), and fails, changing nothing, on a conflict (``CONFLICT <why>`` lines are what
   the CLI says). A part may gather instead of change: Python's ``user_check`` sets a flag that its
   ``user_add`` reads, so the adds are only collected, and its ``user_check_end`` asks pip to resolve
-  them as a dry run. ``shadows`` runs after a project's op, before ``list``, and prints ``SHADOW <name>
-  <project's version> <user's version>`` for what the project has differently from every folder
-  (nothing when every folder has the project's version too). What the Launcher shows: ``registry`` (its name), ``source``, ``shelf`` (``{name,
+  them as a dry run. What the Launcher shows: ``registry`` (its name), ``source``, ``shelf`` (``{name,
   note}`` to start from), ``search`` (``julia-general``: the CLI searches General), and ``note``, said
   after each add.
 
