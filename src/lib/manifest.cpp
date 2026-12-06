@@ -144,10 +144,24 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   if (const auto* mounts = t["mounts"].as_table())
     for (const auto& [k, v] : *mounts) {
       const std::string key(k.str());
+      if (key == "only") {  // the host folders a lease gets, and no other (the build image's, pb#300)
+        if (!v.is_array()) fail(source, "mounts.only", "a list of mounts ([\"project\", \"work\"])");
+        for (const auto& e : *v.as_array()) {
+          const auto name = e.value<std::string>();
+          if (!name || std::ranges::find(kMounts, *name) == kMounts.end())
+            fail(source, "mounts.only", "unknown mount (project, deps, shared_deps, user, source, work, ipc, lib)");
+          m.mounts_only.push_back(*name);
+        }
+        continue;
+      }
       if (std::ranges::find(kMounts, key) == kMounts.end()) fail(source, "mounts." + key, "unknown mount (project, deps, shared_deps, user, source, work, ipc, lib)");
       if (!v.is_string() || !v.value<std::string>()->starts_with("/")) fail(source, "mounts." + key, "an absolute path");
       m.mounts[key] = *v.value<std::string>();
     }
+
+  if (!m.mounts_only.empty())
+    for (const auto& mode : m.modes)
+      if (mode != "exec" && !m.mounts_allow("ipc")) fail(source, "mounts.only", "a " + mode + " talks to the daemon through ipc: list it");
 
   if (const auto* env = t["env"].as_table())
     for (const auto& [k, v] : *env) {

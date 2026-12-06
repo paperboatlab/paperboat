@@ -1,7 +1,7 @@
 # The build image (paperboat#300): builds a C++ station's module, station.wasm, in one exec lease. wasi-sdk, CMake,
 # Ninja and the engine's WebAssembly SDK (simplicial's run core, installed with its scripts/build_wasm_sdk.sh) are in
-# the image (images/wasm-build.Containerfile); lib/build-module.sh is the build. The station's folder is the lease's
-# read-only project; station.wasm and station.wasm.json go to its work folder; the build tree stays in the
+# the image (images/wasm-build.Containerfile); lib/build-module.sh (in the image, /opt/pb) is the build. A copy of the
+# station's sources is the lease's read-only project; station.wasm and station.wasm.json go to its work folder; the build tree stays in the
 # container's /tmp. Offline (--network=none, as every lease): nothing is fetched while a station builds.
 # Container only: a module must be the same bytes everywhere, so there is no native recipe.
 # enabled = false until the image is published and pinned below (then it is listed and pulled like any runtime).
@@ -14,6 +14,11 @@ enabled  = false
 [image]
 ref    = "ghcr.io/paperboatlab/paperboat-runtime-wasm-build:0.2.0-dev-r1"
 arch   = ["amd64", "arm64"]  # digest and signer (cosign keyless, as julia) once the first image is published
+
+# The station's sources (a copy) read-only and the work folder, and no other host folder: no package volumes, no ipc,
+# and never the installation's lib/ over /opt/pb (the image's own build-module.sh is the one built and parity-tested).
+[mounts]
+only = ["project", "work"]
 
 [env]
 HOME                       = "/tmp"

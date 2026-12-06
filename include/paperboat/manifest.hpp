@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <map>
@@ -71,6 +72,10 @@ struct Manifest {
   // volume, read-only, pb#257). lib: the runtime library shipped
   // beside the manifest (<manifest folder>/lib), mounted read-only
   std::map<std::string, std::string> mounts;
+  // [mounts] only = ["project", "work"]: the host folders a lease gets, and no other (no package volumes, ipc or lib:
+  // the build image's, pb#300); empty = every one it has
+  std::vector<std::string> mounts_only;
+  bool mounts_allow(const std::string& mount) const { return mounts_only.empty() || std::ranges::find(mounts_only, mount) != mounts_only.end(); }
   std::vector<std::pair<std::string, std::string>> env;
   Limits limits;
   // [deps] shared = true: every project's leases share one package volume per runtime version (a Julia depot,

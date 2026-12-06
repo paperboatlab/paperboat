@@ -190,6 +190,23 @@ TEST_CASE("the build image is an exec-only runtime, container only, and offered 
     CHECK_FALSE(m.image_signer.empty());
   }
   CHECK(fs::is_regular_file(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "wasm-build" / "lib" / "build-module.sh"));
+  // the station read-only and the work folder, nothing else of the host's: no package volumes, no ipc, and the image's
+  // own /opt/pb/build-module.sh, the one it was built and parity-tested with, never the installation's copy
+  CHECK(m.mounts_only == std::vector<std::string>{"project", "work"});
+}
+
+TEST_CASE("[mounts] only: the host folders a lease gets, all of them by default", "[manifest]") {
+  CHECK(parse_manifest(kMinimal).mounts_only.empty());
+  const Manifest m = parse_manifest(std::string(kMinimal) + "[mounts]\nonly = [\"project\", \"work\", \"ipc\"]\nwork = \"/out\"\n");
+  CHECK(m.mounts_only == std::vector<std::string>{"project", "work", "ipc"});
+  CHECK(m.mounts.at("work") == "/out");
+  CHECK(m.mounts_allow("work"));
+  CHECK_FALSE(m.mounts_allow("deps"));
+  CHECK(parse_manifest(kMinimal).mounts_allow("deps"));
+  CHECK_THROWS_WITH(parse_manifest(std::string(kMinimal) + "[mounts]\nonly = [\"project\", \"home\"]\n"), ContainsSubstring("mounts.only"));
+  CHECK_THROWS_WITH(parse_manifest(std::string(kMinimal) + "[mounts]\nonly = \"project\"\n"), ContainsSubstring("mounts.only"));
+  // a station talks to the daemon through its ipc folder
+  CHECK_THROWS_WITH(parse_manifest(std::string(kMinimal) + "[mounts]\nonly = [\"project\"]\n"), ContainsSubstring("ipc"));
 }
 
 TEST_CASE("isolation defaults are the strictest", "[policy]") {

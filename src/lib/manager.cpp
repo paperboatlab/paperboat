@@ -150,6 +150,15 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   if (user && req.mode != "exec") throw std::runtime_error("a user-scope lease is exec only: it runs a package script");
   if (user && (!req.project.empty() || req.readonly)) throw std::runtime_error("a user-scope lease has no project: it writes every folder's packages");
   if (!req.source.empty() && !user) throw std::runtime_error("only a user-scope lease takes a source folder: it installs from it");
+  // [mounts] only (the build image's, pb#300): a lease gets those host folders and no other
+  const auto only = [&] {
+    std::string list;
+    for (const auto& x : m->mounts_only) list += (list.empty() ? "" : ", ") + x;
+    return m->id() + "'s leases get only " + list;
+  };
+  if (user && !m->mounts_allow("deps")) throw std::runtime_error(m->id() + " has no package folders (" + only() + ")");
+  if (!req.project.empty() && !m->mounts_allow("project")) throw std::runtime_error(m->id() + " takes no project (" + only() + ")");
+  if (!req.source.empty() && !m->mounts_allow("source")) throw std::runtime_error(m->id() + " takes no source folder (" + only() + ")");
   fs::path source;
   if (!req.source.empty()) {
     std::error_code ec;
@@ -262,19 +271,21 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   // @paperboat environment lives in the depot), else a volume of its own that every other lease reads at /work/user.
   const fs::path volumes = options_.state / "deps" / sanitize(m->name + "-" + major_minor(m->version));
   const fs::path user_volume = volumes / (m->deps_shared ? "shared" : "user");
-  const bool shared = m->deps_shared && !project.empty() && !req.readonly;
-  const fs::path shared_deps = m->deps_shared && !project.empty() && req.readonly ? volumes / "shared" : fs::path();
-  l.deps = user ? user_volume : volumes / (shared ? std::string("shared") : project_hash(project) + (shared_deps.empty() ? "" : "-ro"));
+  const bool shared = m->deps_shared && !project.empty() && !req.readonly && m->mounts_allow("deps");
+  const fs::path shared_deps =
+      m->deps_shared && !project.empty() && req.readonly && m->mounts_allow("shared_deps") ? volumes / "shared" : fs::path();
+  if (m->mounts_allow("deps"))
+    l.deps = user ? user_volume : volumes / (shared ? std::string("shared") : project_hash(project) + (shared_deps.empty() ? "" : "-ro"));
   // /work/user is the user volume in every lease of a runtime that has one apart (in a user-scope lease too, where it
   // is also the deps): one path names the user's packages everywhere. A shared runtime's is its shared volume.
-  const fs::path user_ro = m->deps_shared ? fs::path() : user_volume;
+  const fs::path user_ro = m->deps_shared || !m->mounts_allow("user") ? fs::path() : user_volume;
   l.user = user_ro;
   l.ipc = options_.ipc.empty() ? l.dir / "ipc" : options_.ipc / l.id;
   l.started = Clock::now();
   l.holders.insert(client);
   fs::create_directories(l.ipc);
   fs::create_directories(l.work);
-  fs::create_directories(l.deps);
+  if (!l.deps.empty()) fs::create_directories(l.deps);
   if (!shared_deps.empty()) fs::create_directories(shared_deps);
   if (!user_ro.empty()) fs::create_directories(user_ro);
   if (shared) {  // its projects, one a line, for volumes() (Packages' folders); each once
@@ -282,7 +293,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
     bool listed = false;
     for (std::string line; !listed && std::getline(in, line);) listed = line == project.string();
     if (!listed) std::ofstream(l.deps / "projects.txt", std::ios::app) << project.string() << "\n";
-  } else if (!project.empty()) {
+  } else if (!project.empty() && !l.deps.empty()) {
     std::ofstream(l.deps / "project.txt") << project.string() << "\n";
   }
 
@@ -296,8 +307,8 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   spec.shared_deps = shared_deps;
   spec.user = user_ro;
   spec.source = source;
-  spec.work = l.work;
-  spec.ipc = l.ipc;
+  if (m->mounts_allow("work")) spec.work = l.work;
+  if (m->mounts_allow("ipc")) spec.ipc = l.ipc;
   spec.policy = req.policy;
   spec.readonly = req.readonly;
 #ifdef __linux__
@@ -305,7 +316,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   spec.project_on_fuse = !project.empty() && statfs(project.c_str(), &sf) == 0 && sf.f_type == 0x65735546;  // FUSE_SUPER_MAGIC
 #endif
   spec.log = l.dir / "log.txt";
-  if (fs::is_directory(m->lib_dir())) {
+  if (m->mounts_allow("lib") && fs::is_directory(m->lib_dir())) {
     // The daemon's own copy: relabelled for containers on SELinux, never the user's (or the
     // installation's) files, and unchanged under a running instance if paperboat is updated.
     spec.lib = options_.state / "lib" / sanitize(m->id());

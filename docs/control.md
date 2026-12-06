@@ -144,6 +144,8 @@ user    = "/work/user"             # the runtime's user volume, read-only (a sco
 source  = "/work/source"           # a user-scope lease's source folder, read-only: a made package's files (paperboat#259)
 work    = "/work/out"
 ipc     = "/run/pb"
+# only = ["project", "work"]       # optional: the host folders a lease gets, and no other (no package volumes, ipc or
+                                   # lib); a station or session needs ipc. The build image's (pb#300); every one by default
 
 [env]
 JULIA_DEPOT_PATH = "/work/deps:/work/shared-deps:"  # natively, a lease without the second loses that entry

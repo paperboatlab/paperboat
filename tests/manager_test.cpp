@@ -140,6 +140,10 @@ struct Rig {
     c.add(manifest("julia"));
     c.add(manifest("loose", false));
     c.add(manifest("only-session", true, {"session"}));
+    Manifest sealed = manifest("sealed", true, {"exec"});  // as wasm-build: the project and the work folder only
+    sealed.mounts["lib"] = "/opt/pb";
+    sealed.mounts_only = {"project", "work"};
+    c.add(sealed);
     std::vector<std::unique_ptr<Backend>> b;
     auto p = std::make_unique<Fake>("podman", podman_ok, images);
     auto n = std::make_unique<Fake>("native");
@@ -594,6 +598,31 @@ TEST_CASE("a read-only project's container: the project :ro, the work folder the
   CHECK(std::ranges::find(uf, "/state/deps/omc-1-27/user:/work/user:ro") != uf.end());
   const auto ul = isolation_flags(s, "podman", true);  // SELinux, the project mounted: labelling is off, never relabelled
   CHECK(std::ranges::find(ul, "/state/deps/omc-1-27/user:/work/user:ro") != ul.end());
+}
+
+TEST_CASE("[mounts] only: a lease gets those host folders and no other (pb#300)", "[manager]") {
+  Rig rig;
+  const fs::path station = rig.state / "station";
+  fs::create_directories(station);
+  auto r = rig.req("sealed", "exec");
+  r.command = {"sh", "/opt/pb/build-module.sh"};
+  r.project = station;
+  r.readonly = true;
+  r.work = rig.state / "out";
+  const json l = rig.manager->acquire(r, 1);
+  const auto& iso = l["isolation"];
+  std::vector<std::string> mounts;
+  for (size_t i = 0; i + 1 < iso.size(); ++i)
+    if (iso[i] == "-v") mounts.push_back(iso[i + 1]);
+  CHECK(mounts == std::vector<std::string>{station.string() + ":/work/project:ro", (rig.state / "out").string() + ":/work/out:rw"});
+  CHECK(l["deps"] == "");
+  CHECK(l["user"] == "");
+  CHECK_FALSE(fs::exists(rig.state / "deps"));  // no package volume made for it either
+  CHECK(rig.podman->user.at(l["instance"].get<std::string>()).empty());
+  auto u = rig.req("sealed", "exec");
+  u.command = {"true"};
+  u.scope = "user";
+  CHECK_THROWS_WITH(rig.manager->acquire(u, 1), ContainsSubstring("no package folders"));
 }
 
 TEST_CASE("a slow podman ps while a warm runtime is checked holds up nothing else (pb#109)", "[manager]") {

@@ -1533,8 +1533,9 @@ int runtime_pull(Args& a) {
   return 0;
 }
 
-// A C++ station's module (pb#300): station.wasm and station.wasm.json, built from the station's folder as it is in
-// an exec lease of the build image (runtimes/wasm-build): the folder read-only, the output folder its work, no network.
+// A C++ station's module (pb#300): station.wasm and station.wasm.json, built from the station's sources as they are in
+// an exec lease of the build image (runtimes/wasm-build): a copy of main.cpp and domain/ read-only, the output folder
+// its work, no network, and no other host folder (its [mounts] only).
 // Container only: with no podman or docker it refuses, saying so (the owner, 2026-12-06: never a .pst without one).
 constexpr const char* kBuildRuntime = "wasm-build";
 std::string tail_of(const std::string& out);
@@ -1560,19 +1561,26 @@ int module_build(Args& a) {
   const std::string no_container = "a station's module is built in Paperboat's build image, which needs podman or docker, and neither "
                                    "is here: install podman (podman.io), then try again";
   if (!container) throw Failure(no_container);
-  // The lease writes into a folder of its own (a read-only project's work folder can't be inside it, and the default
-  // out, build-wasm/, is), then the two files move to out.
+  // The lease builds a copy of what the module is made of, main.cpp and domain/ (what the sources hash reads; never
+  // build-wasm/), in Paperboat's own folder: a station in a FUSE-mounted cloud folder would lose podman's keep-id and
+  // build as root. It writes into a folder of its own beside it (a read-only project's work folder can't be inside
+  // it, and the default out, build-wasm/, is), then the two files move to out.
   std::error_code ec;
-  const fs::path work = paths::home() / "tmp" / ("module-" + std::to_string(::getpid()));
-  fs::remove_all(work, ec);
+  const fs::path root = paths::home() / "tmp" / ("module-" + std::to_string(::getpid()));
+  const fs::path sources = root / "station", work = root / "out";
+  fs::remove_all(root, ec);
   fs::create_directories(work, ec);
   if (ec) throw Failure("can't make " + work.string() + ": " + ec.message());
   struct Gone {
     fs::path p;
     ~Gone() { std::error_code e; fs::remove_all(p, e); }
-  } gone{work};
+  } gone{root};
+  fs::create_directories(sources, ec);
+  if (!ec) fs::copy_file(station / "main.cpp", sources / "main.cpp", ec);
+  if (!ec && fs::is_directory(station / "domain")) fs::copy(station / "domain", sources / "domain", fs::copy_options::recursive, ec);
+  if (ec) throw Failure("can't copy the station's sources to " + sources.string() + ": " + ec.message());
   if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
-  json args = {{"runtime", kBuildRuntime}, {"command", json::array({"sh", "/opt/pb/build-module.sh"})}, {"project", station.string()},
+  json args = {{"runtime", kBuildRuntime}, {"command", json::array({"sh", "/opt/pb/build-module.sh"})}, {"project", sources.string()},
                {"readonly", true}, {"work", work.string()}};
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   int code = -1;
