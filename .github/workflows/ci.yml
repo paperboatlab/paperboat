@@ -66,6 +66,7 @@ jobs:
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
               -v "$PWD/simplicial/engine/tests/module-station:/work/project:ro" -v "$PWD/out-$arch:/work/out" \
               "$IMAGE" sh /opt/pb/build-module.sh
+            docker image rm -f "$IMAGE" >/dev/null  # one digest, two architectures: the next pull can't overwrite it
           done
           a=$(sha256sum out-amd64/station.wasm | cut -d' ' -f1) b=$(sha256sum out-arm64/station.wasm | cut -d' ' -f1)
           echo "$IMAGE: station.wasm amd64 $a, arm64 $b" | tee -a "$GITHUB_STEP_SUMMARY"
