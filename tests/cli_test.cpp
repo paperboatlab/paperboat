@@ -2891,6 +2891,68 @@ void index_entry(const fs::path& root, const std::string& name, const std::strin
 
 }  // namespace
 
+// pb#344: package check offers only an install that would happen. Not a package you have at that version already (its
+// add-on waits), nor one older than yours (a step back neither install nor update does), nor one whose plan is refused
+// (another version pinned); each of those says why instead.
+TEST_CASE("package check offers no install that can't happen, and says why (pb#344)", "[cli][check]") {
+  libs_runtime(true, kNative);
+  REQUIRE(cli({"addon", "add", "demo-lib", "Foo"}, {}, kNative).ok());  // yours, at 1.0.0
+  {
+    const fs::path installed = kHome / "packages" / "installed.toml";
+    auto t = toml::parse_file(installed.string());
+    for (auto& x : *t["addon"].as_array())
+      if ((*x.as_table())["name"].value_or(std::string()) == "Foo") x.as_table()->insert_or_assign("version", "1.0.0");
+    std::ofstream(installed) << t << "\n";
+  }
+  const fs::path lab = index_folder("lab344");
+  const auto entry = [&](const std::string& pkg, const std::string& version, const std::string& addon) {
+    fs::create_directories(lab / "packages" / pkg);
+    std::ofstream(lab / "packages" / pkg / (version + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n" << addon;
+  };
+  const auto toolkit = [](const std::string& name, const std::string& tag, const std::string& provides) {
+    return "[[addon]]\nkind = \"toolkit\"\nname = \"" + name + "\"\nprovides = [" + provides + "]\nsource = { git = \"https://example.org/" + name +
+           ".git\", tag = \"v" + tag + "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+  };
+  entry("ctl", "0.3.0", toolkit("ctl", "0.3.0", "\"lqr\""));
+  entry("cr", "0.1.0", toolkit("crayons", "4.1.1", ""));  // the newer package has the older add-on (QA's index)
+  entry("cr", "0.2.0", toolkit("crayons", "4.1.0", ""));
+  entry("pins-two", "0.1.0", "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"2.0.0\" }\n");
+  REQUIRE(cli({"index", "add", "lab344", lab.string()}).ok());
+  // ctl 0.3.0 is installed and its toolkit waits (no app takes toolkit here); cr 0.2.0 is installed with crayons 4.1.0
+  std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+      << "\n[[package]]\nname = \"ctl\"\nversion = \"0.3.0\"\nsource = \"index:lab344\"\n"
+      << "[[addon]]\nkind = \"toolkit\"\nname = \"ctl\"\nowner = \"ctl\"\nowners = [\"ctl\"]\nstate = \"pending\"\n"
+      << "[[package]]\nname = \"cr\"\nversion = \"0.2.0\"\nsource = \"index:lab344\"\n"
+      << "[[addon]]\nkind = \"toolkit\"\nname = \"crayons\"\nversion = \"4.1.0\"\nowner = \"cr\"\nowners = [\"cr\"]\n";
+  const json needs = json::array({
+      {{"kind", "toolkit"}, {"name", "lqr"}, {"range", "^0.3.0"}},
+      {{"kind", "toolkit"}, {"name", "crayons"}, {"range", "4.1.1"}},
+      {{"kind", "demo-lib"}, {"name", "Foo"}, {"range", "^2.0.0"}},
+  });
+  const auto r = cli({"package", "check", "--needs", needs.dump(), "--json"}, {}, kNative);
+  INFO(r.stderr_text << r.stdout_text);
+  const json j = json::parse(r.stdout_text);
+  REQUIRE(j.size() == 3);
+  CHECK(j[0]["state"] == "missing");
+  CHECK(j[0]["install"].is_null());
+  CHECK(j[0]["why"] == "ctl 0.3.0 is installed: its toolkit waits for an app that takes toolkit");
+  CHECK(j[1]["state"] == "old");
+  CHECK(j[1]["install"].is_null());
+  CHECK(j[1]["why"] == "cr 0.2.0 is installed, newer than the 0.1.0 that has it: no step back is offered");
+  CHECK(j[2]["state"] == "old");
+  CHECK(j[2]["install"].is_null());
+  CHECK_THAT(j[2]["why"].get<std::string>(), ContainsSubstring("pins-two needs Foo 2.0.0, and you have 1.0.0 (added by you)"));
+  // and in words, from a terminal
+  const auto t = cli({"package", "check", "--needs", needs.dump()}, {}, kNative);
+  CHECK_THAT(t.stdout_text, ContainsSubstring("lqr ^0.3.0: isn't installed · ctl 0.3.0 is installed: its toolkit waits"));
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+  fs::remove(kHome / "packages" / "installed.toml");
+  REQUIRE(cli({"index", "remove", "lab344"}).ok());
+}
+
 // A need (kind, name, range) against what you have and the indexes (paperboat#259, P7.1): one row each, with the one
 // install known to fit (simplicial#237's rule), found through provides.
 TEST_CASE("package check: each need's state, and an install only when a version is known to fit", "[cli][check]") {
