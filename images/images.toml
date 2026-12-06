@@ -25,4 +25,4 @@ version    = "0.2.0-dev"
 revision   = 1
 base       = "docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
 file       = "images/wasm-build.Containerfile"
-simplicial = "2647eb99ca29026dab7d4ecd6eb34fdfc6e0db69"  # simplicial#295's head until it merges; then main's
+simplicial = "517734747920de1626a9f809ecec916ac24a18f5"  # simplicial#295's head until it merges; then main's
