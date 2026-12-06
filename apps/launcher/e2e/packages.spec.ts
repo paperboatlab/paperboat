@@ -53,6 +53,11 @@ test.beforeAll(async () => {
   kit('control', '0.3.1', 'Controllers and observers');
   kit('plots', '0.4.1', 'Plots for demo');
   kit('optim', '0.2.0', 'Optimizers');
+  // an add-on of a kind nothing takes: it waits, so the Waiting tab has a count (pb#327)
+  mkdirSync(join(lab, 'packages', 'later'), {recursive: true});
+  writeFileSync(join(lab, 'packages', 'later', '1.0.0.toml'), 'paperboat-package = 1\n[package]\nname = "later"\nversion = "1.0.0"\n' +
+    'description = "Waits for its kind"\nlicense = "MIT"\n[[addon]]\nkind = "nobody-takes"\nname = "later"\n' +
+    `source = { git = "https://example.invalid/later.git", tag = "v1.0.0", commit = "${'0123456789abcdef'.repeat(2)}01234567" }\n`);
   cli('index', 'add', 'lab', lab);
 
   app = await electron.launch({
@@ -87,11 +92,11 @@ test('nothing installed yet; Available lists the index, searched', async () => {
   await page.getByRole('button', {name: 'Packages'}).click();
   await expect(page.getByText('No packages yet')).toBeVisible();
   await page.getByRole('tab', {name: /Available/}).click();
-  await expect(page.locator('.pp-row')).toHaveCount(3);
+  await expect(page.locator('.pp-row')).toHaveCount(4);
   await page.getByRole('textbox', {name: 'Search packages and examples'}).fill('observ');
   await expect(page.locator('.pp-row')).toHaveCount(1);
   await expect(page.locator('.pp-row')).toContainText('control');
-  await expect(page.locator('.foot')).toContainText('lab · 3 packages');
+  await expect(page.locator('.foot')).toContainText('lab · 4 packages');
   await shot('available');
 });
 
@@ -140,6 +145,27 @@ test('a change from the terminal: the bell says so and the list follows', async 
   await expect(notes).toContainText('control 0.3.1 installed');
   await shot('bell');
   await page.keyboard.press('Escape');
+});
+
+test('with counts on the tabs, Developer is whole inside the list column (pb#327)', async () => {
+  cli('package', 'install', 'later');
+  const tabs = page.getByRole('tablist', {name: 'Packages'});
+  await expect(tabs.getByRole('tab', {name: /Waiting/})).toContainText('1');
+  await expect(tabs.getByRole('tab', {name: /Installed/})).toContainText('4');
+  const strip = (await tabs.boundingBox())!, last = (await tabs.getByRole('tab', {name: /Developer/}).boundingBox())!;
+  expect(last.x + last.width).toBeLessThanOrEqual(strip.x + strip.width);
+  expect(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await shot('tabs');
+  // two-digit counts on Installed, Updates and Waiting still fit
+  expect(await tabs.evaluate(el => {
+    for (const b of el.querySelectorAll('button')) if (!/Available|Developer/.test(b.textContent ?? '')) {
+      const n = b.querySelector('small') ?? b.appendChild(document.createElement('small'));
+      n.textContent = '99';
+    }
+    const box = el.getBoundingClientRect(), dev = [...el.querySelectorAll('button')].at(-1)!.getBoundingClientRect();
+    return dev.right <= box.right && el.scrollWidth <= el.clientWidth;
+  })).toBe(true);
+  await page.getByRole('tab', {name: /Installed/}).click();
 });
 
 test('remove from the page', async () => {

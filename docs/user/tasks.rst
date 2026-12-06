@@ -63,8 +63,8 @@ Paperboat's, and still comes first in that folder. Where each kind goes: :doc:`/
   still works and says its new form.
 
 Before anything is installed, it is checked with what you already have: one that would change the
-version of a package you have is refused with the reason, and nothing changes. Python packages aren't
-recorded in a project (`Known limitations <install.html#known-limitations>`_).
+version of a package you have is refused with the reason, and nothing changes. Python packages are
+installed for you on this computer only, so another computer needs them added again (`Known limitations <install.html#known-limitations>`_).
 
 ``--project`` is gone: given to ``package`` or ``addon``, it fails and prints the same command without
 it, to type instead.

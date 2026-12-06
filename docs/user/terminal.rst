@@ -49,13 +49,14 @@ Installed lists *installed by you*, then *comes with your apps*: a package an ap
 ``o``           open its first example (not installed yet: install it, then open)
 ``c``           copy its first example into the folder the terminal UI runs in
 ``f``           Developer: repair (``package doctor --fix``)
-``d``           a refusal in full (the line above the keys has the resolver's words)
+``d``           a refusal in full, wrapped above the keys (``d`` or ``Esc`` closes it)
 ``?``           these keys, in the detail's place (``?`` again closes them)
 ``Esc``         back to the prompt
 ==============  ===========================================================================
 
 Each is the CLI's own line (``paperboat package install control``), so a refusal comes back in its
-words and shows on the line above the keys. A terminal draws no icons: a package's own icon shows in
+words. The line above the keys has the resolver's words, as the Launcher's toast does, not the
+CLI's progress lines before them; ``d`` shows everything the command said. A terminal draws no icons: a package's own icon shows in
 the Launcher only.
 
 .. note:: Screenshot needed: ``paperboat-tui-dark.webp``: the terminal UI after ``/app list``.

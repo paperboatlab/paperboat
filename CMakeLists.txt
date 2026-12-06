@@ -34,7 +34,8 @@ add_library(paperboat_warnings INTERFACE)
 if(MSVC)
   target_compile_options(paperboat_warnings INTERFACE /W4 /permissive-)
 else()
-  target_compile_options(paperboat_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+  # an else that could belong to either if is an error (pb#328): the build has no warnings
+  target_compile_options(paperboat_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror=dangling-else)
 endif()
 
 # The runtime manager: manifests, catalog, policy, backends, leases, the control protocol's client.

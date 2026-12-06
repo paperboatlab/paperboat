@@ -42,6 +42,9 @@ argument (``<app>``, ``<folder>``) is put on the Console's line for you to finis
 Paperboat's commands
 ~~~~~~~~~~~~~~~~~~~~
 
+Words no command has are said as typed: ``paperboat package folders`` gives ``no command 'package
+folders'``, with the words that can follow ``package`` (``list``, ``add``, ``install``, …).
+
 Apps
 """"
 
@@ -167,6 +170,8 @@ Packages
      - Check a package and write it as one ``.pbpkg`` file to share
    * - ``package search [<text>]``
      - Search the Paperboat indexes, every package without a word (``package search julia <name>``: Julia's General registry)
+   * - ``package check --needs <json> | <hub folder>``
+     - What a file or a hub needs: what you have, and the install known to fit
    * - ``package provides <kind> <symbol>``
      - Which packages provide a block, a module or a library
    * - ``index list``
@@ -205,7 +210,7 @@ Paperboat
      - Show or set the update channel
    * - ``daemon status|stop``
      - The runtime daemon (paperboatd)
-   * - ``launcher [--page apps|stations|toolkits|runtimes|hubs|console] [--runtime <runtime>]``
+   * - ``launcher [--page apps|stations|packages|runtimes|hubs|console] [--runtime <runtime>]``
      - Open the Launcher, on a page and a runtime
    * - ``about``
      - Versions of Paperboat, the daemon, apps and toolkits

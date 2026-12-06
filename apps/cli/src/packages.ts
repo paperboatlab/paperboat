@@ -3,7 +3,7 @@
 // line run as a job, so a refusal comes back in the CLI's words and shows on the line above the keys.
 
 import {fits, refusalReason, type IndexPackage, type PackageAddonStatus, type PackageStatus, type PackageStatusItem} from '@paperboat/client';
-import {fit, seg, width, type Line} from './grid.ts';
+import {fit, seg, table, width, type Line} from './grid.ts';
 import {C} from './theme.ts';
 
 export type PackagesTab = 'installed' | 'available' | 'updates' | 'waiting' | 'developer';
@@ -114,8 +114,8 @@ function listLines(v: PackagesView, s: PackageStatus | null, rows: Row[], pick: 
     });
   } else rows.forEach((r, i) => out.push(row(r, i)));
   if (!rows.length && v.tab !== 'waiting' && v.tab !== 'developer')
-    out.push([seg(v.tab === 'installed' ? 'No packages yet: Available lists what the indexes have.' : v.tab === 'updates' ? 'Everything is the newest its index has.'
-      : v.query ? `No package has "${v.query}".` : 'The indexes have no packages.', C.mu)]);
+    out.push([seg(' ' + (v.tab === 'installed' ? 'No packages yet: Available lists what the indexes have.' : v.tab === 'updates' ? 'Everything is the newest its index has.'
+      : v.query ? `No package has "${v.query}".` : 'The indexes have no packages.'), C.mu)]);
   return out;
 }
 
@@ -149,7 +149,8 @@ function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefine
   ];
   if (r.with) out.push([seg(`${r.with} brings it and keeps it at the version it needs.`)], [seg(`It updates when ${r.with} updates and goes when ${r.with} goes,`, C.mu)],
     [seg("so it can't be removed or updated on its own.", C.mu)], []);
-  out.push([seg(p ? 'Add-ons' : 'It adds', C.fg, true)], ...addons.map(([g, n, ver]) => [seg(g.padEnd(26), C.mu), seg(n.padEnd(17), C.fg), seg(ver, C.mu)]), []);
+  // each column as wide as its widest cell, up to its cap, two spaces between (pb#325)
+  out.push([seg(p ? 'Add-ons' : 'It adds', C.fg, true)], ...table(addons.map(([g, n, ver]) => [[seg(g, C.mu)], [seg(n, C.fg)], [seg(ver, C.mu)]]), [40, 28, 16]), []);
   if (examples.length) out.push([seg('Examples', C.fg, true), seg(p ? '  open read-only' : '  not installed yet: o installs and opens', C.mu)], ...examples.map(([, n]) => [seg(n, C.fg)]), []);
   const deps = Object.entries(p?.dependencies ?? e?.dependencies ?? {});
   const have = (n: string) => s?.packages.find(x => x.name === n)?.version;
@@ -157,6 +158,28 @@ function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefine
   if (p?.pinned_by) out.push([seg('Pinned by  ', C.mu), seg(`${p.pinned_by.label} ${p.pinned_by.version} · ${r.name} = ${r.version}`)]);
   if (p?.used_by?.length) out.push([seg('Used by    ', C.mu), seg(p.used_by.map(u => u.label).join(', '))]);
   return out;
+}
+
+/** Text as lines at most w wide: its own lines, each broken at spaces (a word longer than w is cut), at most `most`
+ *  lines, the last ending in "…" when there was more (pb#324). */
+export function wrap(text: string, w: number, most: number): string[] {
+  const out: string[] = [];
+  for (const para of text.replace(/\s+$/, '').split('\n')) {
+    let line = '';
+    for (const word of para.split(/ +/)) {
+      const next = line ? `${line} ${word}` : word;
+      if ([...next].length <= w) line = next;
+      else {
+        if (line) out.push(line);
+        line = [...word].length > w ? [...word].slice(0, w).join('') : word;
+      }
+    }
+    out.push(line);
+  }
+  if (out.length <= most) return out;
+  const cut = out.slice(0, most);
+  cut[most - 1] = [...cut[most - 1]].slice(0, w - 1).join('') + '…';
+  return cut;
 }
 
 /** The view, w wide and h high: the tabs, the list beside the detail, a refusal and the keys. */
@@ -176,7 +199,8 @@ export function packagesLines(v: PackagesView, s: PackageStatus | null, w: numbe
   if (v.working) foot.push([seg(` ${frame} `, C.p), seg(v.working, C.mu)]);
   if (v.refusal) {  // the resolver's words, cut to leave room for "d details"; d: all that the command said
     const short = `${refusalReason(v.refusal) || v.refusal.split('\n')[0]} · nothing was changed`;
-    foot.push(v.details ? [seg(' ✗ ', C.bad), seg(v.refusal, C.bad)] : [seg(' ✗ ', C.bad), ...fit([seg(short, C.bad)], inner - 3 - 11), seg('  d details', C.mu)]);
+    if (v.details) foot.push(...wrap(v.refusal, inner - 3, Math.max(1, Math.floor(h / 3))).map((t, i): Line => [seg(i ? '   ' : ' ✗ ', C.bad), seg(t, C.bad)]));
+    else foot.push([seg(' ✗ ', C.bad), ...fit([seg(short, C.bad)], inner - 3 - 11), seg('  d details', C.mu)]);
   }
   foot.push([seg(' ' + keysOf(v, r, Boolean(r && installed.some(x => x.name === r.name))), C.mu)]);
   const bodyH = Math.max(4, h - 5 - foot.length);

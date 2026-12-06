@@ -139,7 +139,7 @@ const pkgStatus = {
       addons: [{kind: 'toolkit', name: 'control', version: '0.3.0', state: 'installed', owner: 'control', owners: ['control'], by: 'package', source: '', goes_to: {by: 'simplicial', label: 'Simplicial'}}],
       pinned_by: null, yours: true, used_by: []},
     {name: 'julixplot', version: '0.4.1', source: 'index:lab julixplot@0.4.1', installed: '2026-12-06T10:00:00Z', dependencies: {}, description: 'Plots for Julix',
-      addons: [{kind: 'julia-package', name: 'JulixPlot', version: '0.4.1', state: 'installed', owner: 'julixplot', owners: ['julixplot'], by: 'package', source: '', goes_to: {by: 'runtime julia', label: 'Julia packages'}}],
+      addons: [{kind: 'julia-package', name: 'JulixPlot', version: '0.4.1', state: 'installed', owner: 'julixplot', owners: ['julixplot'], by: 'package', source: '', goes_to: {by: 'runtime julia', label: 'julia 1.11 runtime'}}],
       pinned_by: {app: 'julix', label: 'Julix', version: '0.9.2'}, yours: false, used_by: [{app: 'julix', label: 'Julix'}]},
   ],
   loose: [], waiting: [], kinds: [{kind: 'toolkit', by: 'simplicial', label: 'Toolkits', version: '0.4.0'}],
@@ -162,8 +162,9 @@ async function packagesTui(daemon = false) {
     'package search': pkgIndex,
     'package doctor': {problems: [], fixed: []},
     'package install': (argv: string[]) => {
-      // the resolve check's refusal, as the CLI says it: its own line, then the resolver's
-      throw new CliError(`${argv[2]} 0.5.0 was not installed: RigidBodyDynamics can't be installed: it conflicts with your packages, or can't be resolved; ` +
+      // the resolve check's refusal, as the job has it: the CLI's progress line, then its own after `paperboat: `, then
+      // the resolver's (pb#323)
+      throw new CliError(`checking RigidBodyDynamics against your packages (julia)…\npaperboat: ${argv[2]} 0.5.0 was not installed: RigidBodyDynamics can't be installed: it conflicts with your packages, or can't be resolved; ` +
         'nothing was changed:\nRigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control)', 1);
     },
     'package update': 'updated control to 0.3.1\n',
@@ -173,6 +174,19 @@ async function packagesTui(daemon = false) {
   const r = render(<App client={client} about={{...about, daemon: daemon ? {version: '0.2.0', runtimes: 1} : null}} cwd="/hub" glyphs={false} from="tui:1" />);
   await tick();
   return {...r, t, runs};
+}
+
+/** Every line of the view inside its frame: one width, a border at each end. */
+function framed(f: string) {
+  const all = f.split('\n');
+  const box = all.slice(all.findIndex(l => l.startsWith('╭─ Packages')));
+  const lines = box.slice(0, box.findIndex(l => l.startsWith('╰')) + 1);
+  assert.ok(lines.length > 4, 'no Packages view');
+  const w = [...lines[0]].length;
+  for (const l of lines) {
+    assert.equal([...l].length, w, `a line of another width: ${l}`);
+    assert.match(l, /^[╭│├╰].*[╮│┤╯]$/, `a line out of the frame: ${l}`);
+  }
 }
 
 test('/packages: the tabs, installed by you and what comes with an app, its keys without u and r', async () => {
@@ -187,6 +201,8 @@ test('/packages: the tabs, installed by you and what comes with an app, its keys
   f = await until(lastFrame, /Julix brings it/);
   assert.match(f, /u, r: not for a package that comes with an app/);
   assert.match(f, /Pinned by +Julix 0\.9\.2 · julixplot = 0\.4\.1/);
+  // "Goes to" never runs into the name (pb#325)
+  assert.match(f, /Julia package · julia 1\.11 runtime {2,}JulixPlot {2,}0\.4\.1/);
   stdin.write('r');
   assert.match(await until(lastFrame, /✗ julixplot comes with/), /✗ julixplot comes with Julix: it goes when Julix goes/);
   assert.ok(!t.calls.some(c => c.startsWith('package remove')));  // not even asked
@@ -214,14 +230,20 @@ test('/packages: Available searched, an install refused on the line above the ke
   stdin.write('i');
   f = await until(lastFrame, /✗ RigidBodyDynamics needs/);
   assert.match(f, /✗ RigidBodyDynamics needs StaticArrays 2; you have 1\.9 \(from control\) · nothing.* d details│/);  // the resolver's words
-  assert.doesNotMatch(f, /every folder|was not installed/);
-  stdin.write('d');  // in full
-  assert.match(await until(lastFrame, /robotics-lab 0\.5\.0 was not installed/), /✗ robotics-lab 0\.5\.0 was not installed: RigidBodyDynamics can't be installed/);
+  assert.doesNotMatch(f, /every folder|was not installed|checking/);
+  stdin.write('d');  // in full, wrapped inside the frame (pb#324)
+  f = await until(lastFrame, /robotics-lab 0\.5\.0 was not installed/);
+  assert.match(f, /│ ✗ checking RigidBodyDynamics against your packages \(julia\)… +│/);
+  assert.match(f, /RigidBodyDynamics needs StaticArrays 2; you have 1\.9 \(from control\) +│/);
+  framed(f);
   stdin.write('?');  // the keys, in the view
   f = await until(lastFrame, /\? to close/);
   assert.match(f, /i +install the chosen package/);
   stdin.write('?');
   await until(lastFrame, /Examples/);
+  stdin.write('/');
+  for (const ch of 'zz') stdin.write(ch);
+  assert.match(await until(lastFrame, /No package has/), /│ No package has "lqrzz"\./);  // indented as the rows are (pb#325)
   unmount();
 });
 

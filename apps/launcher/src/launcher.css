@@ -103,7 +103,9 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .hub-ver small { display: block; font-size: var(--size-2xs); color: var(--text-muted); }
 .hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 /* Packages (pb#258): the kit's packages parts, laid on the Launcher's list and detail frame */
-.packages-page { grid-template-columns: 360px 1fr; }
+.packages-page { grid-template-columns: 400px 1fr; }
+/* five tabs with counts fit the list column, two-digit counts too (pb#327): 12 px apart, not the kit's 16 */
+.packages-page .tabs { gap: var(--space-3); }
 .pp-find { padding: var(--space-2) var(--space-2) 0; }
 .pp-find > input { width: 100%; box-sizing: border-box; }
 .pp-desc { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--size-sm); line-height: 1.5; }

@@ -246,6 +246,13 @@ desc = "Check a package and write it as one .pbpkg file to share"
 group = "Packages"
 
 [[command]]
+id = "package.check"
+name = "package check"
+args = "--needs <json> | <hub folder>"
+desc = "What a file or a hub needs: what you have, and the install known to fit"
+group = "Packages"
+
+[[command]]
 id = "package.provides"
 name = "package provides"
 args = "<kind> <symbol>"
@@ -353,7 +360,7 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.launcher"
 name = "launcher"
-args = "[--page apps|stations|toolkits|runtimes|hubs|console] [--runtime <runtime>]"
+args = "[--page apps|stations|packages|runtimes|hubs|console] [--runtime <runtime>]"
 desc = "Open the Launcher, on a page and a runtime"
 group = "Paperboat"
 

@@ -425,7 +425,7 @@ TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte 
   }
   CHECK(c.resolve("julia")->packages->scripts.contains("add_url"));
   CHECK_FALSE(c.resolve("python")->packages->scripts.contains("add_url"));
-  CHECK(c.resolve("python")->packages->note.find("aren't recorded in the project") != std::string::npos);
+  CHECK(c.resolve("python")->packages->note.find("installed for you on this computer only") != std::string::npos);
   CHECK(c.resolve("python")->packages->note.find("this folder") == std::string::npos);  // for the user too (pb#158)
 }
 

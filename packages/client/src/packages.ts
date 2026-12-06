@@ -89,9 +89,12 @@ export const fromWords = (from: string, label: (app: string) => string | undefin
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** Why a command was refused, in the resolver's own words: the lines after the CLI's "…; nothing was changed:" (the
- *  check's CONFLICT lines), else its one line, without that ending. Short: the whole of it is the note's Details. */
+ *  check's CONFLICT lines), else its one line, without that ending. Short: the whole of it is the note's Details.
+ *  `why` may be a job's whole output (the TUI's): the CLI's progress lines before its refusal are skipped (pb#323). */
 export function refusalReason(why: string): string {
-  const lines = why.split('\n').map(l => l.trim()).filter(Boolean);
+  let lines = why.split('\n').map(l => l.trim().replace(/^paperboat: /, '')).filter(Boolean);
+  const at = lines.findIndex(l => /nothing was changed[:.]?$/.test(l));
+  if (at > 0) lines = lines.slice(at);
   if (!lines.length) return '';
   const own = lines[0].endsWith(':') && lines.length > 1 ? lines.slice(1, 3) : [lines[0]];
   const words = own.join('; ').replace(/[;:,]?\s*nothing was changed[:.]?$/, '').replace(/:$/, '');

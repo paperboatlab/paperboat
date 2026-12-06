@@ -1711,6 +1711,66 @@ TEST_CASE("an add records the version it put in, not one the folder already had 
   REQUIRE(cli({"addon", "remove", "runtime", "multirt"}).ok());
 }
 
+// An add that replaces your record of a library (Upgrade all in Articula, a newer version asked for) takes the version
+// the old record had put in off the disk, as package remove would: nothing is left behind unrecorded. One that was
+// there before stays; a runtime that keeps one version (Julia, pip) has replaced it already, and nothing more goes.
+TEST_CASE("an add that replaces your record of a library removes the version it had put in (review of articula#206)", "[cli][package-install]") {
+  const fs::path host = kHome / "replacelibs", file = kHome / "src" / "multi2.runtime.toml";
+  fs::create_directories(host);
+  fs::create_directories(file.parent_path());
+  const std::string start = "L='" + host.string() + "'; ";
+  const auto runtime = [&](const std::string& name, const std::string& add_version) {
+    std::ofstream(file) << "name = \"" << name << "\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                           "[native]\nrequires = \"sh\"\n"
+                           "[packages]\nkind = \"multi2-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                        << "start = \"" << start << "\"\nuser_start = \"" << start << "\"\n"
+                        << "add = 'touch \"$L/{name} 9.9.9\"; '\nadd_version = '" << add_version << "'\n"
+                           "remove = 'rm -f \"$L/{name} \"*; '\nremove_version = 'rm \"$L/{name} {version}\"; touch \"$L/.removed-{name}-{version}\"; '\n"
+                           "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/}\"; done; true'\n";
+    REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
+  };
+  runtime("multi2rt", "touch \"$L/{name} {version}\"; ");  // omc's: a folder per version, side by side
+
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Foo@1.0.0"}, {}, kNative).ok());
+  auto r = cli({"addon", "add", "multi2-lib", "Foo@2.0.0"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(record("Foo")["version"] == "2.0.0");
+  CHECK(fs::exists(host / "Foo 2.0.0"));
+  CHECK_FALSE(fs::exists(host / "Foo 1.0.0"));  // the one the old record had put in
+  // the same version again: still the one you added, never "there before" (so its remove takes it)
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Foo@2.0.0"}, {}, kNative).ok());
+  CHECK(record("Foo")["version"] == "2.0.0");
+  CHECK(record("Foo")["there_before"] == "");
+  REQUIRE(cli({"addon", "remove", "multi2-lib", "Foo"}, {}, kNative).ok());
+  CHECK_FALSE(fs::exists(host / "Foo 2.0.0"));
+  CHECK_FALSE(fs::exists(host / "Foo 1.0.0"));
+
+  // there before (OMEdit's copy): your record said so, and it stays when a newer one goes in
+  std::ofstream(host / "Bar 1.0.0").put('\n');
+  std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+      << "\n[[addon]]\nkind = 'multi2-lib'\nname = 'Bar'\nowner = 'loose'\nby = 'runtime multi2rt'\nsource = 'Bar'\nthere_before = '1.0.0'\n";
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Bar@2.0.0"}, {}, kNative).ok());
+  CHECK(record("Bar")["version"] == "2.0.0");
+  CHECK(fs::exists(host / "Bar 1.0.0"));
+  REQUIRE(cli({"addon", "remove", "multi2-lib", "Bar"}, {}, kNative).ok());
+  CHECK(fs::exists(host / "Bar 1.0.0"));
+  fs::remove(host / "Bar 1.0.0");
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "multi2rt"}).ok());
+
+  // one version at a time (an add replaces it, as Pkg and pip do): the old one isn't listed after, so nothing more goes
+  runtime("single2rt", "rm -f \"$L/{name} \"*; touch \"$L/{name} {version}\"; ");
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Baz@1.0.0"}, {}, kNative).ok());
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Baz@2.0.0"}, {}, kNative).ok());
+  CHECK(record("Baz")["version"] == "2.0.0");
+  CHECK(fs::exists(host / "Baz 2.0.0"));
+  CHECK_FALSE(fs::exists(host / ".removed-Baz-1.0.0"));
+  REQUIRE(cli({"addon", "remove", "multi2-lib", "Baz"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "single2rt"}).ok());
+}
+
 // A runtime of someone else's without user_start can't install its kind at all now: said, never a --project to try.
 TEST_CASE("a runtime's kind without user scope: its add-on is skipped, never failed; addon add says why", "[cli][package-install]") {
   libs_runtime(false);
@@ -2606,6 +2666,147 @@ void index_entry(const fs::path& root, const std::string& name, const std::strin
 }
 
 }  // namespace
+
+// A need (kind, name, range) against what you have and the indexes (paperboat#259, P7.1): one row each, with the one
+// install known to fit (simplicial#237's rule), found through provides.
+TEST_CASE("package check: each need's state, and an install only when a version is known to fit", "[cli][check]") {
+  const fs::path lab = index_folder("lab");
+  const auto entry = [&](const std::string& pkg, const std::string& version, const std::string& kind, const std::string& addon, const std::string& provides,
+                         const std::string& extra = "") {
+    fs::create_directories(lab / "packages" / pkg);
+    std::ofstream(lab / "packages" / pkg / (version + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n" << extra << "[[addon]]\nkind = \"" << kind
+        << "\"\nname = \"" << addon << "\"\nprovides = [" << provides << "]\n"
+        << "source = { git = \"https://example.org/" << pkg << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+  };
+  entry("control", "0.2.0", "toolkit", "control", "\"lqr\"");
+  entry("control", "0.3.1", "toolkit", "control", "\"lqr\", \"kalman\"");
+  entry("buildings", "10.0.0", "modelica-library", "Buildings", "");
+  entry("ibpsa", "2.1.0", "modelica-library", "IBPSA", "");
+  entry("ibpsa", "3.0.1", "modelica-library", "IBPSA", "");
+  entry("control-pro", "1.0.0", "toolkit", "control-pro", "", "entitlement = [\"paperboatlab/control-pro\"]\n");
+  REQUIRE(cli({"index", "add", "lab", lab.string()}).ok());
+  // what you have: ibpsa 2.1.0 (a package) and a loose toolkit big 1.0.0
+  fs::create_directories(kHome / "packages");
+  std::ofstream(kHome / "packages" / "installed.toml")
+      << "[[package]]\nname = \"ibpsa\"\nversion = \"2.1.0\"\nsource = \"index:lab\"\n"
+      << "[[addon]]\nkind = \"modelica-library\"\nname = \"IBPSA\"\nversion = \"2.1.0\"\nowner = \"ibpsa\"\nowners = [\"ibpsa\"]\n"
+      << "[[addon]]\nkind = \"toolkit\"\nname = \"big\"\nversion = \"1.0.0\"\nowner = \"loose\"\n";
+
+  const json needs = json::array({
+      {{"kind", "toolkit"}, {"name", "control"}, {"range", "^0.3.1"}},
+      {{"kind", "toolkit"}, {"name", "kalman"}},
+      {{"kind", "modelica-library"}, {"name", "Buildings"}, {"range", "10.0.0"}},
+      {{"kind", "modelica-library"}, {"name", "IBPSA"}, {"range", "^3.0.0"}},
+      {{"kind", "toolkit"}, {"name", "big"}, {"range", "^0.2.0"}},
+      {{"kind", "toolkit"}, {"name", "vision"}, {"range", "^0.1.0"}},
+      {{"kind", "modelica-library"}, {"name", "Modelica"}, {"range", "4.0.0"}, {"have", "4.0.0"}},
+      {{"kind", "toolkit"}, {"name", "control-pro"}, {"range", "^1.0.0"}},
+      {{"kind", "modelica-library"}, {"name", "IBPSA"}, {"range", "^2.0.0"}},
+      {{"kind", "toolkit"}, {"name", "control"}, {"range", "^0.9.0"}},
+      {{"kind", "modelica-library"}, {"name", "Buildings"}, {"range", "10.0.0"}, {"have", "10.1.0"}},
+  });
+  const auto r = cli({"package", "check", "--needs", needs.dump(), "--json"});
+  INFO(r.stderr_text << r.stdout_text);
+  REQUIRE(r.ok());
+  const json j = json::parse(r.stdout_text);
+  REQUIRE(j.size() == needs.size());
+  const auto install = [](const json& row) { return row["install"].is_null() ? std::string("-") : row["install"]["package"].get<std::string>() + " " + row["install"]["version"].get<std::string>(); };
+  CHECK(j[0]["state"] == "missing");
+  CHECK(install(j[0]) == "control 0.3.1");
+  CHECK(j[0]["range"] == "^0.3.1");
+  CHECK(j[1]["state"] == "missing");  // a block's name, found through provides
+  CHECK(install(j[1]) == "control 0.3.1");
+  CHECK(j[2]["state"] == "missing");
+  CHECK(install(j[2]) == "buildings 10.0.0");  // a library offered by its package's name
+  CHECK(j[3]["state"] == "old");
+  CHECK(j[3]["have"] == "2.1.0");
+  CHECK(j[3]["from"] == "ibpsa");
+  CHECK(install(j[3]) == "ibpsa 3.0.1");
+  CHECK(j[3]["install"]["update"] == true);  // the package is installed: an update
+  CHECK(j[4]["state"] == "newer");  // a newer major version: nothing offered
+  CHECK(j[4]["have"] == "1.0.0");
+  CHECK(j[4]["from"] == "loose");
+  CHECK(install(j[4]) == "-");
+  CHECK(j[5]["state"] == "unknown");
+  CHECK(install(j[5]) == "-");
+  CHECK(j[6]["state"] == "ok");  // the app's own (omc's Modelica)
+  CHECK(j[6]["have"] == "4.0.0");
+  CHECK(j[7]["state"] == "unlicensed");  // paid, and no licence until P10
+  CHECK(install(j[7]) == "-");
+  CHECK(j[8]["state"] == "ok");
+  CHECK(j[8]["from"] == "ibpsa");
+  CHECK(j[9]["state"] == "missing");  // free, but no version in range: missing, nothing offered (never unlicensed)
+  CHECK(install(j[9]) == "-");
+  CHECK(j[10]["state"] == "newer");  // newer within the major: never an install that goes back
+  CHECK(j[10]["have"] == "10.1.0");
+  CHECK(install(j[10]) == "-");
+
+  // words for a person, and refusals
+  CHECK_THAT(cli({"package", "check", "--needs", needs.dump()}).stdout_text, ContainsSubstring("control ^0.3.1: isn't installed · install control 0.3.1"));
+  const std::string said = cli({"package", "check", "--needs", needs.dump()}).stdout_text;
+  CHECK_THAT(said, ContainsSubstring("big ^0.2.0: you have 1.0.0, a newer major version: it may not open as made"));
+  CHECK_THAT(said, ContainsSubstring("Buildings 10.0.0: you have 10.1.0, newer than the 10.0.0 it was made with"));
+  CHECK(cli({"package", "check", "--needs", "not json"}).exit_code == 2);
+  CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit"}])"}).exit_code == 2);  // a need has a name
+  CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit","name":"x","range":"~>1"}])"}).exit_code == 2);  // a range fits() can't read
+  CHECK(cli({"package", "check"}).exit_code == 2);  // needs or a folder
+
+  // a hub: .malachite/hub.toml [packages], an index package and one that lives in the hub
+  const fs::path hub = kHome / "hub";
+  fs::create_directories(hub / ".malachite");
+  fs::create_directories(hub / "packages" / "mytools");
+  std::ofstream(hub / ".malachite" / "hub.toml") << "id = \"h1\"\nname = \"Pump study\"\n\n[packages]\ncontrol = \"^0.3.0\"\nibpsa = \"^2.0.0\"\nmytools = { path = \"packages/mytools\" }\n";
+  std::ofstream(hub / "packages" / "mytools" / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"mytools\"\nversion = \"0.2.0\"\n";
+  const auto h = cli({"package", "check", hub.string(), "--json"});
+  INFO(h.stderr_text);
+  REQUIRE(h.ok());
+  json hj = json::parse(h.stdout_text);
+  REQUIRE(hj.size() == 3);
+  std::map<std::string, json> by;
+  for (const auto& row : hj) by[row["name"]] = row;
+  CHECK(by["control"]["kind"] == "package");
+  CHECK(by["control"]["state"] == "missing");
+  CHECK(install(by["control"]) == "control 0.3.1");
+  CHECK(by["ibpsa"]["state"] == "ok");
+  CHECK(by["mytools"]["state"] == "missing");
+  CHECK(by["mytools"]["range"] == "0.2.0");  // the hub's own version, exactly
+  CHECK(install(by["mytools"]) == "mytools 0.2.0");
+  CHECK(by["mytools"]["install"]["path"] == fs::weakly_canonical(hub / "packages" / "mytools").string());
+  // the hub's own is the hub's: a mytools from elsewhere isn't it (the notice offers the hub's); the hub's at 0.3.0 is
+  // newer than the hub says, nothing offered; at 0.2.0 it is met
+  const auto with_mytools = [&](const std::string& version, const std::string& source) {
+    std::ofstream(kHome / "packages" / "installed.toml") << "[[package]]\nname = \"ibpsa\"\nversion = \"2.1.0\"\nsource = \"index:lab\"\n"
+                                                         << "[[package]]\nname = \"mytools\"\nversion = \"" << version << "\"\nsource = \"" << source << "\"\n";
+    const auto c = cli({"package", "check", hub.string(), "--json"});
+    INFO(c.stderr_text);
+    for (const auto& row : json::parse(c.stdout_text))
+      if (row["name"] == "mytools") return row;
+    return json();
+  };
+  const std::string own = (hub / "packages" / "mytools").string();
+  json m = with_mytools("0.2.0", "index:lab");
+  CHECK(m["state"] == "missing");
+  CHECK(m["have"] == "0.2.0");  // what you have, said
+  CHECK(install(m) == "mytools 0.2.0");
+  CHECK(m["install"]["path"] == fs::weakly_canonical(own).string());
+  CHECK(m["install"]["update"] == false);  // not an update of yours: another package of that name
+  m = with_mytools("0.3.0", own);
+  CHECK(m["state"] == "newer");
+  CHECK(install(m) == "-");
+  m = with_mytools("0.2.0", own + "/");
+  CHECK(m["state"] == "ok");
+  m = with_mytools("0.1.0", own);
+  CHECK(m["state"] == "old");
+  CHECK(m["install"]["update"] == true);
+  // a folder that isn't a hub, and a path entry that leaves the hub
+  CHECK(cli({"package", "check", (kHome / "packages").string()}).exit_code == 2);
+  std::ofstream(hub / ".malachite" / "hub.toml") << "[packages]\nevil = { path = \"../outside\" }\n";
+  CHECK(cli({"package", "check", hub.string()}).exit_code == 2);
+
+  fs::remove(kHome / "packages" / "installed.toml");
+  REQUIRE(cli({"index", "remove", "lab"}).ok());
+}
 
 TEST_CASE("index add, list, remove; search and provides read every index", "[cli][index]") {
   const fs::path lab = index_folder("lab");
@@ -3533,4 +3734,58 @@ TEST_CASE("the Packages page's reads: every package in the indexes with its add-
   REQUIRE(cli({"package", "remove", "arty"}).ok());
   remove_app("demo");
   fs::remove_all(kHome);
+}
+
+// ── release QA of P5 and P6 (pb#326, pb#329, pb#330) ──
+
+TEST_CASE("launcher --page packages opens the Packages page; toolkits still lands there (pb#326)", "[cli]") {
+  const fs::path seen = kHome / "launcher-args", bin = kHome / "bin" / "fake-launcher";
+  fs::create_directories(bin.parent_path());
+  std::ofstream(bin) << "#!/bin/sh\necho \"$*\" > " << seen.string() << ".t; mv " << seen.string() << ".t " << seen.string() << "\n";
+  fs::permissions(bin, fs::perms::owner_all);
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_LAUNCHER", bin.string()}};
+  const auto args = [&] {  // the stand-in runs detached: its words, once written
+    for (int i = 0; i < 200 && !fs::exists(seen); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    std::string s = slurp(seen);
+    fs::remove(seen);
+    return s;
+  };
+  auto r = cli({"launcher", "--page", "packages"}, {}, env);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(args() == "--page packages\n");
+  r = cli({"launcher", "--page", "toolkits"}, {}, env);  // an app's old words: the Launcher maps them onto Packages
+  REQUIRE(r.ok());
+  CHECK(args() == "--page toolkits\n");
+  r = cli({"launcher", "--page", "nope"}, {}, env);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("apps, stations, packages, runtimes, hubs or console"));
+  const auto help = json::parse(cli({"help", "launcher", "--json"}).stdout_text);
+  CHECK_THAT(help["args"].get<std::string>(), ContainsSubstring("packages"));
+  CHECK_THAT(help["args"].get<std::string>(), !ContainsSubstring("toolkits"));
+}
+
+TEST_CASE("an unknown subcommand names the words as typed, not the command (pb#329)", "[cli]") {
+  auto r = cli({"package", "nonsense"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'package nonsense'"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("package has "));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("install"));
+  r = cli({"nonsense"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'nonsense' · paperboat help lists them"));
+}
+
+TEST_CASE("no runtime's add note speaks of a project: packages are yours, in every folder (pb#330)", "[cli]") {
+  int notes = 0;
+  for (const auto& d : fs::directory_iterator(fs::path(PAPERBOAT_SOURCE_DIR) / "runtimes")) {
+    if (!fs::exists(d.path() / "runtime.toml")) continue;
+    const toml::table t = toml::parse_file((d.path() / "runtime.toml").string());
+    if (const auto note = t["packages"]["note"].value<std::string>()) {
+      ++notes;
+      INFO(d.path().filename().string() << ": " << *note);
+      CHECK(note->find("project") == std::string::npos);
+    }
+  }
+  CHECK(notes > 0);
 }
