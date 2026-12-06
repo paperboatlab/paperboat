@@ -3406,3 +3406,57 @@ TEST_CASE("the Packages page's reads: every package in the indexes with its add-
   remove_app("demo");
   fs::remove_all(kHome);
 }
+
+// ── release QA of P5 and P6 (pb#326, pb#329, pb#330) ──
+
+TEST_CASE("launcher --page packages opens the Packages page; toolkits still lands there (pb#326)", "[cli]") {
+  const fs::path seen = kHome / "launcher-args", bin = kHome / "bin" / "fake-launcher";
+  fs::create_directories(bin.parent_path());
+  std::ofstream(bin) << "#!/bin/sh\necho \"$*\" > " << seen.string() << ".t; mv " << seen.string() << ".t " << seen.string() << "\n";
+  fs::permissions(bin, fs::perms::owner_all);
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_LAUNCHER", bin.string()}};
+  const auto args = [&] {  // the stand-in runs detached: its words, once written
+    for (int i = 0; i < 200 && !fs::exists(seen); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    std::string s = slurp(seen);
+    fs::remove(seen);
+    return s;
+  };
+  auto r = cli({"launcher", "--page", "packages"}, {}, env);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(args() == "--page packages\n");
+  r = cli({"launcher", "--page", "toolkits"}, {}, env);  // an app's old words: the Launcher maps them onto Packages
+  REQUIRE(r.ok());
+  CHECK(args() == "--page toolkits\n");
+  r = cli({"launcher", "--page", "nope"}, {}, env);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("apps, stations, packages, runtimes, hubs or console"));
+  const auto help = json::parse(cli({"help", "launcher", "--json"}).stdout_text);
+  CHECK_THAT(help["args"].get<std::string>(), ContainsSubstring("packages"));
+  CHECK_THAT(help["args"].get<std::string>(), !ContainsSubstring("toolkits"));
+}
+
+TEST_CASE("an unknown subcommand names the words as typed, not the command (pb#329)", "[cli]") {
+  auto r = cli({"package", "nonsense"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'package nonsense'"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("package has "));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("install"));
+  r = cli({"nonsense"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'nonsense' · paperboat help lists them"));
+}
+
+TEST_CASE("no runtime's add note speaks of a project: packages are yours, in every folder (pb#330)", "[cli]") {
+  int notes = 0;
+  for (const auto& d : fs::directory_iterator(fs::path(PAPERBOAT_SOURCE_DIR) / "runtimes")) {
+    if (!fs::exists(d.path() / "runtime.toml")) continue;
+    const toml::table t = toml::parse_file((d.path() / "runtime.toml").string());
+    if (const auto note = t["packages"]["note"].value<std::string>()) {
+      ++notes;
+      INFO(d.path().filename().string() << ": " << *note);
+      CHECK(note->find("project") == std::string::npos);
+    }
+  }
+  CHECK(notes > 0);
+}

@@ -42,6 +42,9 @@ argument (``<app>``, ``<folder>``) is put on the Console's line for you to finis
 Paperboat's commands
 ~~~~~~~~~~~~~~~~~~~~
 
+Words no command has are said as typed: ``paperboat package folders`` gives ``no command 'package
+folders'``, with the words that can follow ``package`` (``list``, ``add``, ``install``, …).
+
 Apps
 """"
 
@@ -205,7 +208,7 @@ Paperboat
      - Show or set the update channel
    * - ``daemon status|stop``
      - The runtime daemon (paperboatd)
-   * - ``launcher [--page apps|stations|toolkits|runtimes|hubs|console] [--runtime <runtime>]``
+   * - ``launcher [--page apps|stations|packages|runtimes|hubs|console] [--runtime <runtime>]``
      - Open the Launcher, on a page and a runtime
    * - ``about``
      - Versions of Paperboat, the daemon, apps and toolkits

@@ -38,7 +38,7 @@ granularities = ["step", "segment", "block"]
 kind           = "python-package"  # the add-on kind this runtime installs for Paperboat packages (pb#253)
 registry       = "PyPI"
 source         = "pypi.org"
-note           = "Python packages aren't recorded in the project: they are installed on this computer only, so another computer needs them added again."
+note           = "Python packages are installed for you on this computer only: another computer needs them added again."
 run            = ["sh", "-c", "{script}"]
 start          = '''V="$PAPERBOAT_DEPS/venv"; '''
 add            = '''[ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; "$V/bin/python" -m pip install --disable-pip-version-check -q "{name}" || exit 1; '''

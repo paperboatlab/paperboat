@@ -353,7 +353,7 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.launcher"
 name = "launcher"
-args = "[--page apps|stations|toolkits|runtimes|hubs|console] [--runtime <runtime>]"
+args = "[--page apps|stations|packages|runtimes|hubs|console] [--runtime <runtime>]"
 desc = "Open the Launcher, on a page and a runtime"
 group = "Paperboat"
 

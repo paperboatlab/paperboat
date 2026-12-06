@@ -290,6 +290,19 @@ Failure unknown_command(const std::vector<std::string>& pos) {
     }
   } catch (const std::exception&) {  // no registry beside this build: just the plain answer
   }
+  // a word that starts commands (`package install`, …): the words as typed, and what follows it (pb#329)
+  std::vector<std::string> next;
+  for (const auto& c : registry())
+    if (c.name.starts_with(w + " ")) {
+      const std::string rest = c.name.substr(w.size() + 1), word = rest.substr(0, rest.find(' '));
+      if (std::ranges::find(next, word) == next.end()) next.push_back(word);
+    }
+  if (!w.empty() && !next.empty() && pos.size() > 1) {
+    std::string typed = w, has;
+    for (std::size_t i = 1; i < pos.size() && i < 3; ++i) typed += " " + pos[i];
+    for (std::size_t i = 0; i < next.size() && i < 6; ++i) has += (i ? ", " : "") + next[i];
+    return Failure("no command '" + typed + "' · " + w + " has " + has + (next.size() > 6 ? ", …" : "") + ": paperboat help lists them", 2);
+  }
   return Failure("no command '" + w + "' · paperboat help lists them", 2);
 }
 
@@ -783,9 +796,10 @@ void open_url(const std::string& url, const std::string& title = "") {
 int paperboat_launcher(Args& a) {
   auto cmd = launcher();
   if (cmd.empty()) throw Failure("no Launcher here · install paperboat-launcher (PAPERBOAT_LAUNCHER=browser has none)", 2);
-  static const std::vector<std::string> pages = {"apps", "stations", "toolkits", "runtimes", "hubs", "console"};
+  // Packages took Toolkits' place (pb#258); an app's old `--page toolkits` still goes, and the Launcher opens Packages
+  static const std::vector<std::string> pages = {"apps", "stations", "packages", "toolkits", "runtimes", "hubs", "console"};
   if (a.has("--page") && std::ranges::find(pages, a.get("--page")) == pages.end())
-    throw Failure("no page '" + a.get("--page") + "' · apps, stations, toolkits, runtimes, hubs or console", 2);
+    throw Failure("no page '" + a.get("--page") + "' · apps, stations, packages, runtimes, hubs or console", 2);
   for (const std::string k : {"--page", "--runtime"})
     if (a.has(k)) cmd.insert(cmd.end(), {k, a.get(k)});
   ProcessRunner::run_detached(cmd);
@@ -3549,9 +3563,13 @@ void move_pin(Args& a, const toml::table& r, const std::string& version) {
       State now = load_all();  // back as it was: the app's, or yours, as before
       for (auto& t : now.packages)
         if (t["name"].value_or(std::string()) == name)
-          for (const char* key : {"by", "yours"})
-            if (const auto* v = r.get(key)) t.insert_or_assign(key, *v);
-            else t.erase(key);
+          for (const char* key : {"by", "yours"}) {
+            if (const auto* v = r.get(key)) {
+              t.insert_or_assign(key, *v);
+            } else {
+              t.erase(key);
+            }
+          }
       save_all(now);
     } catch (const std::exception& b) {
       in_update = false;
