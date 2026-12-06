@@ -8,3 +8,5 @@ dir=${BUILD_DIR:-build}
 [ -x "$dir/tests/paperboat_tests" ] || { echo "test.sh: no $dir/tests/paperboat_tests: run scripts/build.sh first" >&2; exit 1; }
 nice -n 15 "$dir/tests/paperboat_tests" "$@"
 nice -n 15 "$dir/tests/paperboat_cli_tests" "$@"
+# the precompile cache through Wasmtime, when built with it (PAPERBOAT_WASMTIME)
+if [ -x "$dir/tests/paperboat_module_host_tests" ]; then nice -n 15 "$dir/tests/paperboat_module_host_tests" "$@"; fi

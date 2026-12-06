@@ -199,3 +199,43 @@ it was when `shm` came (0 in a new file; a call may follow `shm`'s reply at once
 spin, then `FUTEX_WAIT` on the shared word), calls the method with a `Vector{Float64}` / `list[float]`
 and answers in the reply slot the same way. `seq = 0xFFFFFFFF` closes the channel. Little-endian,
 x86-64 and arm64. Measured: ~7 µs a call across a container with futex wake, ~1 µs spinning (RFC §3).
+
+## The precompile cache: station modules
+
+A C++ station runs as a WebAssembly module (`station.wasm`, built by `paperboat module build`, pb#300) in
+Wasmtime. Compiling a module to machine code takes up to a second (the whole toolkit is 9.3 MB); loading code compiled
+before takes milliseconds. So each machine keeps what it compiled, in one cache that Paperboat's station host
+(`paperboat::module_host`, `include/paperboat/module_cache_wasmtime.hpp`) and JulixBase's Wasmtime (`wasmtime_jll`)
+both read and write:
+
+```text
+<PAPERBOAT_HOME>/cache/modules/<wasmtime version>/<cpu>/<sha256>.cwasm
+```
+
+- `<PAPERBOAT_HOME>`: `$PAPERBOAT_HOME`, else `$XDG_DATA_HOME/paperboat`, else `~/.local/share/paperboat`
+  (Windows `%LOCALAPPDATA%\paperboat`).
+- `<wasmtime version>`: the embedding's Wasmtime, as it names itself (`48.0.11`): another version's code never loads.
+- `<cpu>`: `<arch>-<16 hex>`. `arch` is `x86_64` or `aarch64`. The hex is the first 16 of the SHA-256 of what the
+  CPU offers, as text: on Linux the `flags` (x86) or `Features` (arm64) line of the first processor in
+  `/proc/cpuinfo`; on macOS and Windows the CPU's name (`machdep.cpu.brand_string`, `ProcessorNameString`: Julia's
+  `Sys.cpu_info()[1].model`). Its words are sorted, each kept once and joined with one space:
+  `fpu sse2 avx2` → `x86_64-bf17f8520e471888`. In Julia:
+  `bytes2hex(sha256(join(sort(unique(split(text))), " ")))[1:16]`.
+- `<sha256>`: the module's bytes, lowercase hex: a rebuilt module is a new file.
+- `.cwasm`: what Wasmtime's `Module::serialize` writes (`wasmtime_module_serialize`), with the default engine
+  config. Loaded with `Module::deserialize_file`, which maps the file.
+
+The `<cpu>` part keeps a `.cwasm` for each machine when two share a home, so they don't recompile over each other.
+Wasmtime checks each `.cwasm` against its own version, config and CPU when it loads it. When Wasmtime refuses one,
+the host compiles the module again and replaces the file. The cache is a convenience: it never decides what is safe to
+run. Rules for every writer:
+
+- Write a temp file in the same folder (`.<name>.cwasm.tmp-<random>`), then rename it over the `.cwasm`. Never write
+  a `.cwasm` in place: a running host maps it.
+- Folders `0700`, files `0600`. What is in them runs as machine code, so the cache is its user's alone.
+- Mark a `.cwasm` used when it loads by setting its modification time to now. A cache that can't be written still
+  runs: the module is compiled each time instead.
+
+`paperboat runtime prune` removes `.cwasm` files unused for 30 days, whatever their Wasmtime version (JulixBase's
+may differ from Paperboat's), along with temp files a writer left a day ago and the folders this leaves empty.
+`--json` lists them in `modules: [{path, bytes}]`.

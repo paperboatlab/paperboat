@@ -59,6 +59,8 @@ add_library(paperboat_runtime STATIC
   src/lib/package.cpp
   src/lib/fetch.cpp
   src/lib/index.cpp
+  src/lib/sha256.cpp
+  src/lib/module_cache.cpp
   ${PAPERBOAT_PROCESS_SOURCE})
 add_library(paperboat::runtime ALIAS paperboat_runtime)
 set_target_properties(paperboat_runtime PROPERTIES EXPORT_NAME runtime)
@@ -71,6 +73,21 @@ target_include_directories(paperboat_runtime PUBLIC
 target_link_libraries(paperboat_runtime
   PUBLIC $<BUILD_INTERFACE:nlohmann_json::nlohmann_json>  # installed: paperboatConfig.cmake adds it
   PRIVATE $<BUILD_INTERFACE:tomlplusplus::tomlplusplus> $<BUILD_INTERFACE:paperboat_warnings>)
+
+# The precompile cache's compile and load through Wasmtime (pb#300): a station host links paperboat::module_host.
+# Only when PAPERBOAT_WASMTIME names Wasmtime's C API (scripts/wasmtime.sh prints it); the CLI and daemon don't use it.
+set(PAPERBOAT_WASMTIME "" CACHE PATH "Wasmtime's C API (scripts/wasmtime.sh): builds paperboat::module_host")
+if(PAPERBOAT_WASMTIME)
+  find_package(Threads REQUIRED)
+  add_library(paperboat_module_host STATIC src/lib/module_cache_wasmtime.cpp)
+  add_library(paperboat::module_host ALIAS paperboat_module_host)
+  target_include_directories(paperboat_module_host SYSTEM PUBLIC ${PAPERBOAT_WASMTIME}/include)
+  target_link_libraries(paperboat_module_host PUBLIC paperboat::runtime ${PAPERBOAT_WASMTIME}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}wasmtime${CMAKE_STATIC_LIBRARY_SUFFIX}
+    Threads::Threads ${CMAKE_DL_LIBS} PRIVATE paperboat_warnings)
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(paperboat_module_host PUBLIC m)
+  endif()
+endif()
 
 add_executable(paperboatd src/daemon/main.cpp)
 target_compile_definitions(paperboatd PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
