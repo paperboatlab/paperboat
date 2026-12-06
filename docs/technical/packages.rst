@@ -827,7 +827,7 @@ A hub lists the packages it needs in ``.malachite/hub.toml``:
    mytools = { path = "packages/mytools" }       # one that lives in the hub
 
 Each is a need of kind ``package``. One that lives in the hub is wanted at exactly the version its manifest
-there says, and its ``install`` adds ``path``, the folder to install it from (absolute; no ``index``). It is yours only when you
+there says, and its row has ``path``, the folder (absolute), installed or not, and so does its ``install``; it has no ``index``. It is yours only when you
 installed it from that folder: a package of the same name from another source is said in ``have`` and
 ``from``, but the row is ``missing`` and offers the hub's (``update`` false: the source is part of a
 package's identity, RFC §6.5). The hub's own at a newer version than the hub says is ``newer``. A path that

@@ -4599,7 +4599,8 @@ std::string need_words(const json& r) {
 // the hub says is newer, never put back.
 json check_hub_own(const json& need, const std::string& folder, const State& s) {
   const std::string name = need["name"], range = need.value("range", "");
-  json row = {{"kind", "package"}, {"name", name}, {"range", range}, {"state", "missing"}, {"have", nullptr}, {"from", nullptr}, {"install", nullptr}};
+  // its folder, said installed or not: what tells an app a hub's own from an index's (pb#349)
+  json row = {{"kind", "package"}, {"name", name}, {"range", range}, {"state", "missing"}, {"have", nullptr}, {"from", nullptr}, {"install", nullptr}, {"path", folder}};
   bool ours = false;
   for (const auto& r : s.packages)
     if (r["name"].value_or(std::string()) == name) {

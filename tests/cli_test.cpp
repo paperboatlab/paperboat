@@ -2653,6 +2653,7 @@ TEST_CASE("package install --hub: recorded from the hub, kept through an update;
   CHECK_THAT(cli({"package", "list"}).stdout_text, ContainsSubstring("from hub Pump study"));
   json c = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
   CHECK(c[0]["state"] == "ok");
+  CHECK(c[0]["path"] == fs::weakly_canonical(pkg).string());  // the hub's own says its folder installed too: an app tells it apart (pb#349)
 
   // a new version in the hub: an update, and still from the hub
   const fs::path manifest = pkg / "paperboat-package.toml";
