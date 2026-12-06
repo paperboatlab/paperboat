@@ -40,6 +40,11 @@ flowchart LR
 - `manager.hpp`, `src/lib/manager.cpp`: `Manager`, `Lease`, `AcquireRequest`: acquire/release,
   the warm pool, `tick` (idle expiry, ended instances), `reap`, `volumes`, `prune`, events.
 - `control.hpp`, `src/lib/control.cpp`: `ControlClient` (starts the daemon on demand).
+- `module_cache.hpp`, `src/lib/module_cache.cpp`: the precompile cache's layout (pb#300; docs/runtime.md): the CPU
+  key, atomic stores, `prune` (`runtime prune`). `module_cache_wasmtime.hpp`, `src/lib/module_cache_wasmtime.cpp`:
+  `compile`, a station module through it with Wasmtime's C API, the library `paperboat::module_host`, built only with
+  `-DPAPERBOAT_WASMTIME=$(scripts/wasmtime.sh)`.
+- `sha256.hpp`, `src/lib/sha256.cpp`: SHA-256 (a release's files, a module's cache key).
 - `process.hpp`, `src/lib/process*.cpp`: `ProcessRunner`, from the Paperboat engine (plus a clean signal state for children).
 - `runtime.hpp`, `src/lib/runtime_client.cpp`: `RuntimeClient`, the app side of
   `paperboat-runtime/0` (docs/runtime.md): JSON frames over `<ipc>/runtime.sock`, `interrupt`, and the

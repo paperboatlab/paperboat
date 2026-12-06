@@ -6,7 +6,8 @@ unless `JOBS` says otherwise (CI sets `JOBS=4`). A build goes through ccache whe
 | script | what | when |
 | --- | --- | --- |
 | `build.sh [<cmake args>]` | configure and build paperboat and its tests into `build` (`BUILD_DIR`, `BUILD_TYPE=Debug`) | first |
-| `test.sh [<catch2 args>]` | the unit and CLI tests, no podman, in a sandbox (`sandbox.sh --`) | after `build.sh` |
+| `wasmtime.sh [<dir>]` | download Wasmtime's C API (the pinned version station modules run in), check its sha256, unpack it, print its folder: `build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh)"` builds `paperboat::module_host` and its tests (the precompile cache, pb#300) | CI's linux job; before a change to the module cache |
+| `test.sh [<catch2 args>]` | the unit and CLI tests (and the module host's, when built), no podman, in a sandbox (`sandbox.sh --`) | after `build.sh` |
 | `sandbox.sh <dir> <command>...` | a command against a private podman store, `PAPERBOAT_RUNTIME_DIR`, `PAPERBOAT_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `TMPDIR` and `HOME` (new hubs' `~/Documents/paperboat`, `XDG_DOCUMENTS_DIR`) under `<dir>`, and its own `XDG_RUNTIME_DIR` in `/run/user/<uid>/pb-sandbox` | around every script that runs podman or paperboatd; they refuse to run without it. `sandbox.sh -- <command>`: the sandbox you are in, else this checkout's own in `~/.cache/pbs/<id>` (`npm test` of the client, the Launcher's e2e) |
 | `sandbox-test.sh` | the guard's own test: with nothing set, `--check` refuses and `--` makes a sandbox where nothing is yours | CI; after a change to `sandbox.sh` |
 | `container-test.sh [<catch2 args>]` | the container tests against rootless podman, in the sandbox you are in or this checkout's own (`sandbox.sh --`); run directly or by ctest, the binary refuses outside one | after `build.sh` |

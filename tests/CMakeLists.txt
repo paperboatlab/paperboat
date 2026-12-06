@@ -6,7 +6,8 @@ add_executable(paperboat_tests
   version_test.cpp
   package_test.cpp
   fetch_test.cpp
-  index_test.cpp)
+  index_test.cpp
+  module_cache_test.cpp)
 target_link_libraries(paperboat_tests PRIVATE paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
 target_include_directories(paperboat_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${PROJECT_SOURCE_DIR}/runtimes" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -31,3 +32,10 @@ target_include_directories(paperboat_cli_tests PRIVATE ${PROJECT_SOURCE_DIR}/src
 target_compile_definitions(paperboat_cli_tests PRIVATE PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_dependencies(paperboat_cli_tests paperboat paperboat_runtimes)
 catch_discover_tests(paperboat_cli_tests)
+
+# The precompile cache through Wasmtime: only with PAPERBOAT_WASMTIME (scripts/wasmtime.sh)
+if(TARGET paperboat_module_host)
+  add_executable(paperboat_module_host_tests module_host_test.cpp)
+  target_link_libraries(paperboat_module_host_tests PRIVATE paperboat::module_host Catch2::Catch2WithMain paperboat_warnings)
+  catch_discover_tests(paperboat_module_host_tests)
+endif()
