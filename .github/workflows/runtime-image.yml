@@ -10,6 +10,7 @@ on:
       revision:  { type: string, required: true }
       base:      { type: string, required: true }   # the upstream image, pinned by digest
       file:      { type: string, default: images/Containerfile }
+      args:      { type: string, default: "" }      # more build args, one per line (the build image's SIMPLICIAL commit)
       platforms: { type: string, default: "linux/amd64,linux/arm64" }
     outputs:
       digest:
@@ -72,6 +73,7 @@ jobs:
             REVISION=${{ inputs.revision }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
             COMMIT=${{ github.sha }}
+            ${{ inputs.args }}
           tags: |
             ${{ env.IMAGE }}:${{ inputs.version }}-r${{ inputs.revision }}
             ${{ env.IMAGE }}:${{ inputs.version }}

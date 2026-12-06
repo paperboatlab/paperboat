@@ -26,7 +26,9 @@ jobs:
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json, tomllib
           images = tomllib.load(open("images/images.toml", "rb"))
-          rows = [{"name": n, "version": v["version"], "revision": str(v["revision"]), "base": v["base"]} for n, v in images.items()]
+          rows = [{"name": n, "version": v["version"], "revision": str(v["revision"]), "base": v["base"],
+                   "file": v.get("file", "images/Containerfile"),
+                   "args": f"SIMPLICIAL={v['simplicial']}" if "simplicial" in v else ""} for n, v in images.items()]
           print("matrix=" + json.dumps({"include": rows}))
           PY
   image:
@@ -45,3 +47,5 @@ jobs:
       version: ${{ matrix.version }}
       revision: ${{ matrix.revision }}
       base: ${{ matrix.base }}
+      file: ${{ matrix.file }}
+      args: ${{ matrix.args }}

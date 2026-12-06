@@ -26,6 +26,16 @@ folder's own package volume (where libraries added per folder before 2026-12-06 
 records the version that is new in the list, and `addon remove` takes out only that one, so other versions there
 (OMEdit's) stay; an add that put nothing new in removes nothing.
 
+**The build image** (`wasm-build`, pb#300) speaks no protocol: it has exec mode only, and one job, building a C++
+station's module, `station.wasm`, the same bytes on every machine. Its image
+(`ghcr.io/paperboatlab/paperboat-runtime-wasm-build`, `images/wasm-build.Containerfile`) holds wasi-sdk 34, CMake,
+Ninja and the engine's WebAssembly SDK (simplicial's run core, its `scripts/build_wasm_sdk.sh`, at the commit
+`images/images.toml` pins), every download checked by sha256; it has no native recipe. An exec lease runs
+`sh /opt/pb/build-module.sh` with the station's folder as its read-only project and the folder to write as its
+`work`: it builds offline (`--network=none`) in the container's `/tmp` and writes only `station.wasm` and
+`station.wasm.json` (the ABI, `build_image`: the image's name and version, and the sources' hash) to `/work/out`,
+printing the module's sha256. Until its first image is published and pinned by digest it is `enabled = false`.
+
 ## Control plane
 
 Frames on the socket: `[u32 little-endian length][UTF-8 JSON]`. Each side may send at any time.
