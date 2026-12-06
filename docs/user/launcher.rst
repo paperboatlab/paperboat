@@ -13,12 +13,14 @@ The window
 Read from ``apps/launcher/src/App.tsx``:
 
 - The **rail** down the left holds the pages, in this order: **Apps**, **Stations** (once Simplicial
-  is installed), **Toolkits**, **Runtimes**, **Hubs** (once Malachite is installed) and **Console**.
+  is installed), **Packages**, **Runtimes**, **Hubs** (once Malachite is installed) and **Console**.
   Alt 1 … Alt 6 go to them in that order; Ctrl \\ collapses or expands the rail.
 - The rail's foot: **Commands** (Ctrl K, :doc:`commands`), **Settings** (Ctrl ,, :doc:`settings`)
   and **About**.
 - ``paperboat launcher --page <page>`` opens the Launcher on a page; when it is already open, the open
-  window goes there.
+  window goes there. ``--page toolkits``, the page Packages took the place of, opens Packages.
+- The **bell** in the bar keeps what happened: an app started, an install that failed, and every
+  package change paperboatd hears of, wherever it was made (see Packages).
 
 Apps
 ----
@@ -36,14 +38,42 @@ build, pack.
 
 .. note:: Screenshot needed: ``paperboat-launcher-stations-light.webp``.
 
-Toolkits
+Packages
 --------
 
-Simplicial's toolkits: built in and optional. Installing one is Simplicial's ``toolkit install``,
-offered once Simplicial is installed. A toolkit's detail shows its version, licence, blocks and README,
-read from its repository.
+Every package you have and every package the indexes offer, of every kind: toolkits for Simplicial,
+Julia and Python packages, Modelica libraries, examples, runtimes (:doc:`/technical/packages`). The
+page reads ``paperboat package status`` and ``paperboat package search``; what it does are the CLI's
+lines, so the same change from a terminal does the same thing. Its tabs:
 
-.. note:: Screenshot needed: ``paperboat-launcher-toolkits-light.webp``.
+**Installed**
+   In two groups: **Installed by you**, and **Comes with your apps**, the packages an app brings at the
+   version it needs. One that comes with an app is marked *with* the app, says so in its detail, and
+   has no Remove or Update: it updates when the app updates and goes when the app goes.
+**Available**
+   Every package of the indexes, with a search over names, descriptions, what the add-ons provide and
+   the examples. **Install** installs the newest version that fits with what you have, its
+   dependencies first.
+**Updates**
+   The installed packages their index has a newer version of; **Update all** in the bar updates them
+   (not the ones that come with an app).
+**Waiting**
+   Add-ons that wait for an app or runtime that takes their kind; they go there when it is installed.
+**Developer**
+   **Doctor** checks that what is recorded is where it should be (``paperboat package doctor``);
+   **Repair** puts it back (``--fix``), including an app's packages that are missing. Below it, loose
+   add-ons and every kind with who declares it.
+
+A package's detail shows its icon (the package's own, else the generic one), its licence, where each
+add-on goes, its examples, its dependencies, which installed apps use it and where it came from.
+**Install from Git or disk…** in the bar takes a package's folder, a ``.pbpkg`` file or a Git URL.
+
+While a change runs, a notification says so; when paperboatd hears how it ended it says what changed,
+for example *control 0.3.1 installed · 1 add-on · from the Launcher*. A change from a terminal or from
+an app shows the same way, and so does one that was refused (*plots can't be removed: plots comes with
+Demo*). The open apps that use the kind refresh themselves.
+
+.. note:: Screenshot needed: ``paperboat-launcher-packages-light.webp`` (and ``-dark``).
 
 Runtimes
 --------

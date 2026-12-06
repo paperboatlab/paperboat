@@ -1,5 +1,5 @@
 // The Launcher (agent-docs/rebrand/apps/launcher): the bar, the rail (Apps, Stations when an app adds
-// them, Toolkits, Runtimes, Hubs when Malachite adds them, Console), the pages, Ctrl+K over the whole registry. A view of
+// them, Packages, Runtimes, Hubs when Malachite adds them, Console), the pages, Ctrl+K over the whole registry. A view of
 // @paperboat/client: every key runs a command line, the CLI's own words.
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -18,7 +18,8 @@ import {Console} from './Console.tsx';
 import {Hubs} from './Hubs.tsx';
 import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
-import {Toolkits} from './Toolkits.tsx';
+import {Packages} from './Packages.tsx';
+import {noteEvent} from './notes.ts';
 
 // what the Launcher ships beyond the kit (About lists the kit's after these)
 const OWN: Credit[] = [
@@ -35,11 +36,13 @@ const KEYS = (pages: {label: string; keys?: string}[]): Command[] => [
   ...pages.map(p => ({id: `go:${p.label}`, label: p.label, menu: 'pages', group: 'p', shortcut: p.keys?.replace('+', ' '), run: () => {}})),
 ];
 
-type Page = 'apps' | 'stations' | 'toolkits' | 'runtimes' | 'hubs' | 'console';
-const isPage = (v: unknown): v is Page => ['apps', 'stations', 'toolkits', 'runtimes', 'hubs', 'console'].includes(v as string);
+type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'hubs' | 'console';
+const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'hubs', 'console'].includes(v as string);
+// Packages took Toolkits' place (pb#258): an old `--page toolkits` lands there
+const pageOf = (v: string | undefined) => (v === 'toolkits' ? 'packages' : v);
 // `paperboat launcher --page <page> [--runtime <name>]`: the query of a new window (electron/main.ts)
 const query = new URLSearchParams(location.search);
-const first: Goto = {page: query.get('page') ?? 'apps', runtime: query.get('runtime') ?? undefined};
+const first: Goto = {page: pageOf(query.get('page') ?? 'apps')!, runtime: query.get('runtime') ?? undefined};
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
 export function App({client, settings: loaded}: {client: Client; settings: LoadedSettings}) {
@@ -83,16 +86,25 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const loadAbout = useCallback(() => void client.run('about').then(j => j.state === 'done' && setAbout(j.result as typeof about)), [client]);
   useEffect(loadAbout, [loadAbout]);
   const updates = useUpdates({client, show, launcher: PAPERBOAT_VERSION, auto, onAbout: loadAbout});
+  // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
+  const seen = useRef(new WeakSet<object>());
+  useEffect(() => {
+    for (const e of state.events)
+      if (!seen.current.has(e)) (seen.current.add(e), noteEvent(e, show));
+  }, [state.events, show]);
   // a second `paperboat launcher --page …`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);
-  useEffect(() => bridge().onGoto(to => isPage(to.page) && (setPage(to.page), setWant(to))), []);
+  useEffect(() => bridge().onGoto(to => {
+    const p = pageOf(to.page);
+    if (isPage(p)) (setPage(p), setWant(to));
+  }), []);
 
   const stations = state.commands.some(c => c.group === 'Stations');
   const hubs = state.commands.some(c => c.group === 'Hubs');   // no Malachite, no hub
   const base: RailItem[] = [
     {id: 'apps', label: 'Apps', icon: 'a-apps', count: state.sessions.length ? 'live' : undefined},
     ...(stations ? [{id: 'stations', label: 'Stations', icon: 'a-stations'} as RailItem] : []),
-    {id: 'toolkits', label: 'Toolkits', icon: 'a-toolkits'},
+    {id: 'packages', label: 'Packages', icon: 'a-toolkits'},
     {id: 'runtimes', label: 'Runtimes', icon: 'a-runtimes', count: state.instances.length || undefined},
     ...(hubs ? [{id: 'hubs', label: 'Hubs', icon: 'mark-malachite'} as RailItem] : []),
     {id: 'console', label: 'Console', icon: 'a-console'},
@@ -161,6 +173,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
               <Key icon="cloud-download" onClick={checkUpdates}>Check for updates</Key>
             </>
           )}
+          <span id="page-keys" className="page-keys" />
           {page === 'runtimes' && <Pill state={running ? 'live' : 'idle'} label={running ? `${running} running` : 'nothing running'} />}
           <Notifications {...notes} />
           <WindowKeys />
@@ -174,7 +187,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
       <main className="pages">
         {page === 'apps' && <Apps client={client} act={act} show={show} />}
         {page === 'stations' && <Stations client={client} act={act} />}
-        {page === 'toolkits' && <Toolkits client={client} act={act} />}
+        {page === 'packages' && <Packages client={client} show={show} />}
         {page === 'runtimes' && <Runtimes client={client} act={act} want={want} />}
         {page === 'hubs' && hubs && <Hubs client={client} act={act} show={show} />}
         {page === 'console' && <Console client={client} line={line} onLine={setLine} />}

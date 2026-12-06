@@ -145,7 +145,7 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   const auto* pkg = pkg_node->as_table();
   if (!pkg) r.fail("package", "must be a table ([package])");
   const std::string at = "package.";
-  r.only(*pkg, at, {"name", "version", "label", "description", "license", "publisher", "repo", "paperboat", "entitlement", "editions"});
+  r.only(*pkg, at, {"name", "version", "label", "description", "license", "publisher", "repo", "paperboat", "icon", "entitlement", "editions"});
   p.name = r.str(*pkg, at, "name", true), p.version = r.str(*pkg, at, "version", true);
   r.match(p.name, kPackageName, at + "name", "a package name (a-z, 0-9 and -)");
   if (!valid_version(p.version)) r.fail(at + "version", "'" + p.version + "' isn't a version (1.2.3, 1.2.3-beta.1)");
@@ -153,6 +153,14 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   p.license = r.str(*pkg, at, "license", false), p.publisher = r.str(*pkg, at, "publisher", false);
   p.repo = r.str(*pkg, at, "repo", false), p.paperboat = r.str(*pkg, at, "paperboat", false);
   if (!valid_range(p.paperboat)) r.fail(at + "paperboat", "'" + p.paperboat + "' isn't a version range (docs/technical/packages.rst)");
+  p.icon = r.str(*pkg, at, "icon", false);  // RFC §4 (amended 2026-12-06): shown as an image, never run
+  if (!p.icon.empty()) {
+    const std::filesystem::path icon(p.icon);
+    const auto ext = icon.extension().string();
+    if (icon.is_absolute() || p.icon.find("://") != std::string::npos || std::ranges::any_of(icon, [](const auto& part) { return part == ".."; }) ||
+        (ext != ".svg" && ext != ".png"))
+      r.fail(at + "icon", "'" + p.icon + "' must be a .svg or .png file inside the package");
+  }
   p.entitlement = r.strings(*pkg, at, "entitlement", true);
   for (const auto& e : p.entitlement) r.match(e, kEntitlement, at + "entitlement", "publisher/product");
   p.editions = r.strings(*pkg, at, "editions");
@@ -238,7 +246,7 @@ nlohmann::json to_json(const PackageManifest& p) {
                       {"optional", a.optional}, {"edition", a.edition}});
   }
   return {{"format", p.format}, {"name", p.name}, {"version", p.version}, {"label", p.label}, {"description", p.description},
-          {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat},
+          {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat}, {"icon", p.icon},
           {"dependencies", p.dependencies}, {"paid", p.paid()}, {"entitlement", p.entitlement}, {"editions", p.editions},
           {"addons", addons}};
 }

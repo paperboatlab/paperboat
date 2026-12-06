@@ -3312,3 +3312,32 @@ TEST_CASE("an app's pin never loses the package you had: back from its kept sour
   remove_app("demo");
   fs::remove_all(kHome);
 }
+
+TEST_CASE("the Packages page's reads: every package in the indexes with its add-ons; an installed one's own icon", "[cli][app-pins]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path lab = index_folder("page");
+  kit_entry(lab, "ctl", "0.3.0", "license = \"GPL-3.0-only\"\n");
+  kit_entry(lab, "opt", "0.1.1");
+  REQUIRE(cli({"index", "add", "page", lab.string()}).ok());
+  const json all = json::parse(cli({"package", "search", "--json"}).stdout_text);  // no word: every package
+  REQUIRE(all.size() == 2);
+  CHECK(all[0]["name"] == "ctl");
+  CHECK(all[0]["addons"] == json{{{"kind", "demo-kit"}, {"name", "ctl"}, {"provides", {"ctl_block"}}}});
+  CHECK(all[0]["license"] == "GPL-3.0-only");
+  CHECK(all[0]["signed"] == false);
+  CHECK(json::parse(cli({"package", "search", "opt", "--json"}).stdout_text).size() == 1);
+
+  const fs::path dir = package_folder("arty", kKit, "description = \"With its own icon\"\nicon = \"icon.svg\"\n");
+  std::ofstream(dir / "icon.svg") << "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'/>";
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  json st = json::parse(cli({"package", "status", "--json"}).stdout_text);
+  REQUIRE(st["packages"].size() == 1);
+  CHECK(st["packages"][0]["description"] == "With its own icon");
+  CHECK(st["packages"][0]["icon"] == (kHome / "packages" / "src" / "arty" / "1.0.0" / "icon.svg").string());  // its kept copy's
+  // too big: none, and the generic icon shows
+  std::ofstream(kHome / "packages" / "src" / "arty" / "1.0.0" / "icon.svg") << std::string(70 * 1024, ' ');
+  CHECK(json::parse(cli({"package", "status", "--json"}).stdout_text)["packages"][0]["icon"].is_null());
+  REQUIRE(cli({"package", "remove", "arty"}).ok());
+  remove_app("demo");
+  fs::remove_all(kHome);
+}

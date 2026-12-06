@@ -40,8 +40,8 @@ when an update is out (:doc:`launcher`).
 Install a toolkit
 -----------------
 
-Launcher › Toolkits, or ``paperboat toolkit install <toolkit>`` (Simplicial must be installed). In
-Simplicial: Run › Toolkits….
+A toolkit is a package: Launcher › Packages › Available, or ``paperboat package install <toolkit>``
+(Simplicial must be installed). In Simplicial: Run › Toolkits….
 
 .. note:: TODO: the steps, and Restart station to bring its blocks in.
 

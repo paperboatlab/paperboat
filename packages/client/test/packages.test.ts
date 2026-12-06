@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {createClient} from '../src/client.ts';
+import {fakeTransport} from '../src/fake.ts';
+import {eventForApp, packageNote} from '../src/packages.ts';
+
+const status = (n: number) => ({packages: Array.from({length: n}, (_, i) => ({name: `p${i}`, version: '1.0.0', addons: []})), loose: [], waiting: [], kinds: []});
+const changed = {event: 'packages.changed', kinds: ['julia-package'], added: [{kind: 'julia-package', name: 'ControlSystems', version: '1.10.2', owners: ['control']}],
+  removed: [], packages: [{name: 'control', version: '0.3.1', was: '0.3.0'}], from: 'launcher'};
+const failed = {event: 'packages.failed', package: 'robotics-lab', why: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9', command: 'package install', from: 'terminal'};
+
+test('package status: read when asked, and again on each packages event', async () => {
+  let n = 1;
+  const t = fakeTransport({'package status': () => status(n), 'runtime ps': []});
+  const c = createClient(t);
+  assert.equal(c.getState().packages, null);
+  await c.refresh({packages: true});
+  assert.equal(c.getState().packages?.packages.length, 1);
+  const stop = c.watch();
+  n = 2;
+  t.emit(changed);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(c.getState().packages?.packages.length, 2);
+  n = 3;
+  t.emit({event: 'runtime.started'});  // not a package event: no read
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(c.getState().packages?.packages.length, 2);
+  stop();
+});
+
+test('an event in words: what changed, how many add-ons, where it started', () => {
+  assert.deepEqual(packageNote(changed), {title: 'control 0.3.1 installed', detail: '1 add-on · from the Launcher', failed: false});
+  assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '', was: '0.3.0'}], added: [], removed: changed.added}),
+    {title: 'control removed', detail: '1 add-on · from the Launcher', failed: false});
+  assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '0.3.0', was: ''}], from: 'terminal'}),
+    {title: 'control 0.3.0 installed', detail: '1 add-on · from a terminal', failed: false});
+  assert.deepEqual(packageNote({...changed, packages: [], added: [{kind: 'toolkit', name: 'my-blocks', version: '', owners: []}], from: 'julix'}),
+    {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false});
+  assert.deepEqual(packageNote(failed), {title: "robotics-lab can't be installed", detail: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9 · nothing was changed', failed: true});
+  assert.equal(packageNote({...failed, command: 'package update'})!.title, "robotics-lab can't be updated");
+  assert.equal(packageNote({...failed, command: 'package remove'})!.title, "robotics-lab can't be removed");
+  assert.equal(packageNote({event: 'runtime.started'}), null);
+});
+
+test("an app hears the changes to the kinds it uses, and every refusal", () => {
+  assert.equal(eventForApp(changed, ['julia-package']), true);
+  assert.equal(eventForApp(changed, ['toolkit']), false);
+  assert.equal(eventForApp(failed, ['toolkit']), false, 'nothing changed');
+  assert.equal(eventForApp({event: 'runtime.started'}, ['julia-package']), false);
+});

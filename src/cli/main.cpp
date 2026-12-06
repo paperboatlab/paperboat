@@ -4017,7 +4017,7 @@ std::string lower_text(std::string s) {
 
 // `package search <text>`: the newest version of every package whose name, label, description or provides has it.
 int package_index_search(Args& a) {
-  const std::string want = lower_text(need_arg(a, "text"));
+  const std::string want = lower_text(a.arg(0));  // none: every package (the Launcher's Available, pb#258)
   json out = json::array();
   const auto indexes = load_indexes();
   for (const auto& li : indexes) {
@@ -4031,8 +4031,11 @@ int package_index_search(Args& a) {
         for (const auto& p : x.provides) hay += " " + p;
       if (lower_text(hay).find(want) == std::string::npos) continue;
       const LoadedIndex* owner = owner_of(indexes, n);
+      json addons = json::array();
+      for (const auto& x : m->addons) addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}});
       out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()},
-                     {"shadowed", owner != &li}});
+                     {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher},
+                     {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});
     }
   }
   if (a.json_out) return print_json(out), 0;
@@ -4577,6 +4580,19 @@ int package_status(Args& a) {
               {"dependencies", json::object()}, {"addons", json::array()}};
     if (const auto* d = r["dependencies"].as_table())
       for (const auto& [dep, range] : *d) p["dependencies"][std::string(dep.str())] = range.value_or(std::string());
+    // what its kept copy's manifest says of it, and its own icon there (RFC §4): a file in the package, at most 64 KB,
+    // never a link; else none, and the generic icon shows
+    p["label"] = p["description"] = p["license"] = p["publisher"] = "";
+    p["icon"] = nullptr;
+    try {
+      const fs::path kept = kept_source(name, p["version"].get<std::string>());
+      const PackageManifest m = load_package(kept / "paperboat-package.toml");
+      p["label"] = m.label, p["description"] = m.description, p["license"] = m.license, p["publisher"] = m.publisher;
+      std::error_code ec;
+      if (const fs::path icon = kept / m.icon; !m.icon.empty() && !fs::is_symlink(icon, ec) && fs::is_regular_file(icon, ec) && fs::file_size(icon, ec) <= 64 * 1024)
+        p["icon"] = icon.string();
+    } catch (const std::exception&) {  // no kept copy (an older install): the record alone
+    }
     std::set<std::string> its;
     for (const auto& x : s.addons)
       if (owned_by(x, name)) p["addons"].push_back(addon(x)), its.insert(x["kind"].value_or(std::string()));

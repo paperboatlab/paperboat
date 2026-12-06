@@ -139,3 +139,14 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .st-list .kr > span { min-width: 0; }
 .st-list .kr small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-head > div { min-width: 0; flex: 1; }
+
+/* Packages (pb#258): the kit's packages parts, laid on the Launcher's list and detail frame */
+.packages-page { grid-template-columns: 360px 1fr; }
+.pp-find { padding: var(--space-2) var(--space-2) 0; }
+.pp-find > input { width: 100%; box-sizing: border-box; }
+.pp-desc { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--size-sm); line-height: 1.5; }
+.pp-from { display: flex; gap: var(--space-2); }
+.pp-from > input { flex: 1; min-width: 0; }
+.page-keys { display: inline-flex; gap: var(--space-2); }
+.page-keys:empty { display: none; }
+.packages-page .foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2); }

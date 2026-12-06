@@ -25,6 +25,7 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
    license     = "GPL-3.0-only"          # SPDX
    publisher   = "paperboatlab"
    repo        = "https://github.com/paperboatlab/paperboat-package-optimization"
+   icon        = "icon.svg"              # optional: a .svg or .png inside the package
    paperboat   = ">=0.3.0"               # the Paperboat it needs
 
    [dependencies]                        # other packages, by range
@@ -70,6 +71,11 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
      one version in that registry's own scheme (``2024.2``, ``1.0rc1``, ``4.0.0+maint.om``). A pin has a
      digit and only letters, digits and ``. _ + ! -``, so ``latest`` and ranges are refused;
    - ``{ store, artifact, platforms? }``: a paid artifact (see below).
+
+**The icon.** ``icon`` names a ``.svg`` or ``.png`` file inside the package (relative, never ``..``, no
+URL). The Launcher's Packages page shows it from the installed package's kept copy, when it is a plain
+file of 64 KB or less; otherwise, and for a package that isn't installed, it shows the generic
+``package`` icon (pb#258).
 
 **Paid fields.** ``package.entitlement`` (``publisher/product``, one or a list), ``package.editions``,
 an add-on's ``edition`` and ``store`` sources are read and checked now. They do nothing until paid
@@ -482,7 +488,9 @@ With ``--platform <indexes.toml>`` (a paperboat release's), a declared ``[signin
 one that release records.
 
 ``package search <text>`` lists the newest version of every package whose name, label, description or
-``provides`` has the text. ``package provides <kind> <symbol>`` lists the packages with an add-on of
+``provides`` has the text; with no text, every package. ``--json`` gives each its label, licence,
+publisher, dependencies, add-ons (kind, name, ``provides``) and whether its index is signed: what the
+Launcher's Available tab lists. ``package provides <kind> <symbol>`` lists the packages with an add-on of
 that kind providing it (the block ``kalman``, the module ``JulixOptim``), the newest version that
 does. ``package search julia <name>`` is still Julia's General registry.
 

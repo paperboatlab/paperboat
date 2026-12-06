@@ -45,6 +45,7 @@ struct PackageManifest {
   int format = 1;
   std::string name, version, label, description, license, publisher, repo;
   std::string paperboat;                            // the range of Paperboat it needs
+  std::string icon;                                 // its own icon, a path inside the package (.svg or .png); "" for the generic one
   std::map<std::string, std::string> dependencies;  // package -> range
   std::vector<std::string> entitlement;             // "publisher/product": a paid package (pb#262)
   std::vector<std::string> editions;

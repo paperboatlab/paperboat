@@ -20,7 +20,8 @@ import type {CallResult} from './bridge.ts';
 // launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin.
 const onPath = (process.env.PATH ?? '').split(delimiter).some(d => d && existsSync(join(d, 'paperboat')));
 const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/paperboat') ? '/usr/local/bin/paperboat' : 'paperboat');
-const t = cliTransport(bin);
+// what the CLI tells paperboatd a package change came from (pb#258): the bell says "from the Launcher"
+const t = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher'});
 const streams = new Map<number, () => void>();
 const launcherPage = join(__dirname, 'renderer', 'index.html');
 const appPages = new Set<number>();  // webContents ids of the apps' windows

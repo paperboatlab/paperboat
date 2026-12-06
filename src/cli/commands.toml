@@ -206,8 +206,8 @@ group = "Packages"
 [[command]]
 id = "package.search"
 name = "package search"
-args = "<text> | julia <name> [--refresh]"
-desc = "Search the Paperboat indexes (or Julia's General registry)"
+args = "[<text>] | julia <name> [--refresh]"
+desc = "Search the Paperboat indexes, every package without a word (or Julia's General registry)"
 group = "Packages"
 
 [[command]]

@@ -167,8 +167,8 @@ Packages
      - Make a package from your own files: each to the kind that takes it
    * - ``package pack [<folder>] [--to <folder>]``
      - Check a package and write it as one ``.pbpkg`` file to share
-   * - ``package search <text>``
-     - Search the Paperboat indexes (``package search julia <name>``: Julia's General registry)
+   * - ``package search [<text>]``
+     - Search the Paperboat indexes, every package without a word (``package search julia <name>``: Julia's General registry)
    * - ``package provides <kind> <symbol>``
      - Which packages provide a block, a module or a library
    * - ``index list``

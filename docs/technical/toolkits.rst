@@ -28,7 +28,7 @@ registry entry.
 Register it
 -----------
 
-To have it listed (``toolkit install <name>``, the Launcher's Toolkits page, its docs at
+To have it listed (``toolkit install <name>``, the Launcher's Packages page, its docs at
 ``/toolkits/<name>/``):
 
 1. Add a ``[[toolkits]]`` entry to this repository's ``toolkits.toml`` (:doc:`config`): ``name``,

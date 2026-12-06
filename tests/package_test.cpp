@@ -134,3 +134,15 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit) + "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\n" + kGit,
         "addon[1]: toolkit x is listed twice");
 }
+
+TEST_CASE("package: its own icon, a square SVG or PNG inside the package (RFC §4, pb#258)", "[package]") {
+  const std::string kit = "kind = \"toolkit\"\nname = \"k\"\n" + kGit;
+  CHECK(parse_package(with_addon(kit, "icon = \"icon.svg\"\n")).icon == "icon.svg");
+  CHECK(parse_package(with_addon(kit, "icon = \"art/icon.png\"\n")).icon == "art/icon.png");
+  CHECK(parse_package(with_addon(kit)).icon.empty());  // none: the generic package icon
+  CHECK(to_json(parse_package(with_addon(kit, "icon = \"icon.svg\"\n")))["icon"] == "icon.svg");
+  fails(with_addon(kit, "icon = \"/etc/icon.svg\"\n"), "package.icon");
+  fails(with_addon(kit, "icon = \"../icon.svg\"\n"), "package.icon");
+  fails(with_addon(kit, "icon = \"icon.gif\"\n"), "package.icon");
+  fails(with_addon(kit, "icon = \"https://example.org/icon.svg\"\n"), "package.icon");
+}

@@ -5,6 +5,7 @@
 import {findCommand, splitWords} from './completion.ts';
 import type {App, Command, Lease, RuntimeEvent, RuntimeList, Session} from './types.ts';
 import {CliError, type Transport} from './error.ts';
+import {isPackageEvent, type PackageStatus} from './packages.ts';
 
 export interface Job {
   id: number;
@@ -30,11 +31,13 @@ export interface State {
   sessions: Session[];
   runtimes: RuntimeList | null;
   instances: Lease[];
+  /** What is installed for you (`package status`); null until asked (refresh with `packages`). */
+  packages: PackageStatus | null;
   /** The newest last, at most 200. */
   events: RuntimeEvent[];
   jobs: Job[];
   /** Why a list could not be refreshed, by list. */
-  errors: Partial<Record<'commands' | 'apps' | 'sessions' | 'runtimes' | 'instances', string>>;
+  errors: Partial<Record<'commands' | 'apps' | 'sessions' | 'runtimes' | 'instances' | 'packages', string>>;
 }
 
 /** The jobs kept: the newest, and every one still running. */
@@ -42,13 +45,14 @@ export const MAX_JOBS = 200;
 /** watch(): the first wait before following an ended event stream again, and the longest. */
 export const WATCH_RETRY_MS = 2000, WATCH_RETRY_MAX_MS = 60_000;
 
-export const emptyState = (): State => ({commands: [], apps: [], sessions: [], runtimes: null, instances: [], events: [], jobs: [], errors: {}});
+export const emptyState = (): State => ({commands: [], apps: [], sessions: [], runtimes: null, instances: [], packages: null, events: [], jobs: [], errors: {}});
 
 export interface Client {
   getState(): State;
   subscribe(listener: () => void): () => void;
-  /** Re-read the lists; `runtimes` too (it starts paperboatd if it is not running); `instances`: only the running instances. */
-  refresh(opts?: {runtimes?: boolean; instances?: boolean}): Promise<void>;
+  /** Re-read the lists; `runtimes` too (it starts paperboatd if it is not running); `instances`: only the running instances;
+   * `packages`: what is installed (read again on its own once asked, after each packages event and job). */
+  refresh(opts?: {runtimes?: boolean; instances?: boolean; packages?: boolean}): Promise<void>;
   /** Run a command line; resolves with the finished job (failed jobs resolve too). `text`: the
    * result is the CLI's own words (a terminal shows them as they are). */
   run(line: string, opts?: {text?: boolean}): Promise<Job>;
@@ -84,6 +88,7 @@ export function createClient(t: Transport): Client {
   };
 
   const refreshInstances = () => load('instances', ['runtime', 'ps'], j => j as Lease[]);
+  const refreshPackages = () => load('packages', ['package', 'status'], j => j as PackageStatus);
 
   const client: Client = {
     getState: () => state,
@@ -98,6 +103,7 @@ export function createClient(t: Transport): Client {
         load('sessions', ['session', 'list'], j => j as Session[]),
         ...(opts.runtimes ? [load('runtimes', ['runtime', 'list'], j => j as RuntimeList)] : []),
         ...(opts.runtimes || opts.instances ? [refreshInstances()] : []),
+        ...(opts.packages ? [refreshPackages()] : []),
       ]);
     },
     async run(line, opts = {}) {
@@ -116,7 +122,7 @@ export function createClient(t: Transport): Client {
       }
       const done = state.jobs.find(j => j.id === id)!;
       // ponytail: every list after every job; narrow it by command group if it ever shows
-      await client.refresh({runtimes: state.runtimes !== null});
+      await client.refresh({runtimes: state.runtimes !== null, packages: state.packages !== null});
       return done;
     },
     query: line => t.call(splitWords(line)),
@@ -128,7 +134,8 @@ export function createClient(t: Transport): Client {
         s = t.stream(['runtime', 'events'], item => {
           delay = WATCH_RETRY_MS;
           set(st => ({events: [...st.events, item as RuntimeEvent].slice(-200)}));
-          void refreshInstances();
+          if (isPackageEvent(item as RuntimeEvent)) void (state.packages !== null && refreshPackages());
+          else void refreshInstances();
         });
         void s.done.then(() => {
           if (stopped) return;

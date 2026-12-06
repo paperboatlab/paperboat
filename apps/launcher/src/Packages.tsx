@@ -1,0 +1,225 @@
+// Packages (pb#258): the page in Toolkits' place. Every kind at once, from `paperboat package status` (what you have), the
+// indexes (`package search`) and `package doctor`; every key runs a `paperboat package …` line. Tabs: Installed (yours,
+// then those that come with your apps), Available, Updates, Waiting, Developer (the `addon` layer and the doctor). A
+// change from anywhere comes back as packages.changed and the page reads the status again (the client does).
+
+import {useEffect, useMemo, useState} from 'react';
+import {createPortal} from 'react-dom';
+import {Dialog, Key, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {AddonTable, compareVersions, DoctorList, ExampleRow, PackageFacts, PackageHead, PackageList, PackageRow, PinnedNote, UsedBy, kindLabel,
+  packageTabs, searchPackages, updatable, type DoctorFinding, type PackageItem, type PackageTab} from '@paperboatlab/ui/packages';
+import {CliError, quoteWord as q, type Client, type Job, type IndexPackage, type PackageAddonStatus, type PackageStatus, type PackageStatusItem} from '@paperboat/client/browser';
+import {useStore} from '@paperboat/client/react';
+import type {Show} from './act.ts';
+import {bridge} from './bridge.ts';
+import {expectEvent, settle} from './notes.ts';
+
+type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
+
+const addon = (a: PackageAddonStatus) => ({kind: a.kind, name: a.name, version: a.version, state: a.state, goesTo: a.goes_to});
+// a file in the package's kept copy: an image, never run
+const iconUrl = (path?: string | null) => (path ? `file://${path.split('/').map(encodeURIComponent).join('/')}` : undefined);
+const fromIndex = (p: PackageStatusItem) => (p.source.startsWith('index:') ? p.source.slice(6, p.source.indexOf(' ')) : '');
+
+/** The installed packages as the kit's items, each with the newer version its own index has (none for a pinned one's Update). */
+function installedItems(status: PackageStatus | null, index: IndexPackage[], busy: Record<string, string>): Item[] {
+  return (status?.packages ?? []).map(p => {
+    const newest = index.find(e => e.name === p.name && e.index === fromIndex(p) && !e.shadowed);
+    return {
+      name: p.name, version: p.version, description: p.description, icon: iconUrl(p.icon), license: p.license, status: p,
+      addons: p.addons.map(addon), examples: p.addons.filter(a => a.kind === 'example').length || undefined,
+      update: newest && compareVersions(newest.version, p.version) > 0 ? newest.version : undefined,
+      pinnedBy: p.pinned_by ?? null, step: busy[p.name],
+    };
+  });
+}
+
+export function Packages({client, show}: {client: Client; show: Show}) {
+  const status = useStore(client, s => s.packages);
+  const error = useStore(client, s => s.errors.packages);
+  const [index, setIndex] = useState<IndexPackage[]>([]);
+  const [indexes, setIndexes] = useState<{name: string; packages: number | null; error: string}[]>([]);
+  const [tab, setTab] = useState<PackageTab>('installed');
+  const [pick, setPick] = useState('');
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState<Record<string, string>>({});
+  const [from, setFrom] = useState(false);  // the Install from Git or disk… dialog
+  const readIndex = () => {
+    void client.query('package search').then(j => setIndex(j as IndexPackage[]), () => setIndex([]));
+    void client.query('index list').then(j => setIndexes(j as typeof indexes), () => {});
+  };
+  useEffect(() => {
+    void client.refresh({packages: true});
+    readIndex();
+  }, [client]);
+
+  // a line run for a package: its row shows the step, a toast works until paperboatd's event says how it ended
+  const run = async (line: string, title: string, name = '', step = 'checking it fits with what you have…') => {
+    if (name) setBusy(b => ({...b, [name]: step}));
+    const id = show({title, detail: `paperboat ${line}`, state: 'working'});
+    expectEvent(id);
+    const job = await client.run(line, {text: true});
+    if (name) setBusy(({[name]: _, ...b}) => b);
+    settle(id, job, show, title);
+    return job;
+  };
+
+  const items = useMemo(() => installedItems(status, index, busy), [status, index, busy]);
+  const installed = new Set(items.map(p => p.name));
+  const available: Item[] = useMemo(() => searchPackages(index.filter(e => !e.shadowed).map(e => ({
+    name: e.name, version: e.version, description: e.description, license: e.license, entry: e, step: busy[e.name],
+    addons: (e.addons ?? []).map(a => ({kind: a.kind, name: a.name, goesTo: status?.kinds.find(k => k.kind === a.kind) ?? null})),
+  })), query), [index, query, status, busy]);
+  const updates = updatable(items);
+  const waiting = status?.waiting ?? [];
+  const list: Item[] = tab === 'available' ? available : tab === 'updates' ? updates : items;
+  const chosen = list.find(p => p.name === pick) ?? list[0];
+
+  if (!status)
+    return <div className="bay"><section className="panel page" aria-label="Packages">
+      <div className="empty-state">{error ? <span className="bad">{error}</span> : <span><Spinner /> reading what is installed</span>}</div></section></div>;
+
+  const barKeys = document.getElementById('page-keys');
+  return (
+    <div className="main packages-page">
+      {barKeys && createPortal(<>
+        <Key icon="add" onClick={() => setFrom(true)}>Install from Git or disk…</Key>
+        <Key icon="cloud-download" disabled={!updates.length} onClick={() => void run('package update', `Updating ${updates.length} packages`)}>Update all ({updates.length})</Key>
+      </>, barKeys)}
+      <section className="panel" aria-label="Packages">
+        <Tabs label="Packages" value={tab} onChange={t => (setTab(t), setPick(''))}
+          tabs={packageTabs({installed: items, waiting: waiting.length}).map(t => ({value: t.id, label: t.label, count: t.count || undefined}))} />
+        {tab === 'available' && (
+          <div className="pp-find"><input className="well" aria-label="Search packages and examples" placeholder="Search packages and examples…" autoFocus
+            value={query} onChange={e => setQuery(e.target.value)} /></div>
+        )}
+        <div className="scroll">
+          {(tab === 'installed' || tab === 'updates') && (
+            <PackageList packages={list} selected={chosen?.name} onSelect={p => setPick(p.name)} groups={tab === 'installed'}
+              empty={tab === 'installed' ? 'No packages yet: Available lists what the indexes have.' : 'Everything is the newest its index has.'} />
+          )}
+          {tab === 'available' && (
+            <PackageList packages={available} selected={chosen?.name} onSelect={p => setPick(p.name)} groups={false} absent={p => !installed.has(p.name)}
+              sub={p => p.description || `${p.version} · ${p.addons.length} add-ons`}
+              end={p => (installed.has(p.name) ? <Tag>installed</Tag> : p.step ? undefined : <Key size="sm" kind="primary" onClick={e => (e.stopPropagation(), void run(`package install ${q(p.name)}`, `Installing ${p.name}`, p.name))}>Install</Key>)}
+              empty={indexes.some(i => i.error) ? indexes.find(i => i.error)!.error : query ? `No package has "${query}".` : 'The indexes have no packages.'} />
+          )}
+          {tab === 'waiting' && <Waiting waiting={waiting} />}
+          {tab === 'developer' && <Developer client={client} status={status} run={run} />}
+        </div>
+        <div className="foot"><span>{indexes.map(i => `${i.name} · ${i.error ? 'unreadable' : `${i.packages} packages`}`).join(' · ') || 'no index'}</span>
+          <Key size="sm" icon="cloud-download" onClick={() => void run('index update', 'Updating the indexes').then(readIndex)}>Update index</Key></div>
+      </section>
+      <div className="bay">{(tab === 'installed' || tab === 'updates' || tab === 'available') && chosen && (
+        <Detail pkg={chosen} installed={installed.has(chosen.name)} items={items} status={status} run={run} />
+      )}</div>
+      {from && <InstallFrom run={run} onClose={() => setFrom(false)} />}
+    </div>
+  );
+}
+
+function Detail({pkg, installed, items, status, run}: {pkg: Item; installed: boolean; items: Item[]; status: PackageStatus; run: (line: string, title: string, name?: string, step?: string) => Promise<Job>}) {
+  const p = pkg.status, e = pkg.entry;
+  const examples = pkg.addons.filter(a => a.kind === 'example');
+  const needs = Object.entries(p?.dependencies ?? e?.dependencies ?? {}).map(([n, range]) => {
+    const have = items.find(x => x.name === n);
+    return `${n} ${range}${have ? ` ✓ ${have.version}` : ' (not installed)'}`;
+  }).join(', ');
+  const keys = installed ? <>
+    {pkg.update && <Key kind="primary" icon="cloud-download" onClick={() => void run(`package update ${q(pkg.name)}`, `Updating ${pkg.name} to ${pkg.update}`, pkg.name)}>Update to {pkg.update}</Key>}
+    <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${pkg.name}`, pkg.name, 'removing…')}>Remove</Key>
+  </> : <Key kind="primary" icon="cloud-download" onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name)}>Install</Key>;
+  return (
+    <section className="panel" aria-label={pkg.name}>
+      <PackageHead pkg={pkg} absent={!installed} actions={pkg.step ? <span className="pp-end step"><Spinner size={12} /> {pkg.step}</span> : keys}
+        tags={(p?.publisher || e?.publisher) && <Tag>{p?.publisher || e?.publisher}{e?.signed ? ' · signed' : ''}</Tag>} />
+      <div className="scroll"><div className="dbody">
+        {pkg.description && <p className="pp-desc">{pkg.description}</p>}
+        {pkg.pinnedBy && <div className="card"><PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} /></div>}
+        <div className="card">
+          <div className="chead"><b>{installed ? 'Add-ons' : 'It adds'}</b><span className="count">{pkg.addons.length}</span></div>
+          <AddonTable addons={pkg.addons} third={installed ? 'Version' : ''} value={installed ? undefined : () => ''} />
+        </div>
+        {examples.length > 0 && (
+          <div className="card">
+            <div className="chead"><b>Examples</b><span className="bend"><Tag>{installed ? 'open read-only' : 'not installed yet'}</Tag></span></div>
+            {examples.map(x => <ExampleRow key={x.name} example={{name: x.name, app: '', appLabel: kindLabel(x.kind)}}
+              actions={installed ? <Key size="sm" onClick={() => void run(`example open ${q(x.name)}`, `Opening ${x.name}`)}>Open</Key>
+                : <Key size="sm" onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name).then(j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)))}>Install and open</Key>} />)}
+          </div>
+        )}
+        <div className="card">
+          <div className="chead"><b>Package</b></div>
+          <PackageFacts rows={[
+            ['Pinned by', pkg.pinnedBy && `${pkg.pinnedBy.label}${pkg.pinnedBy.version ? ` ${pkg.pinnedBy.version}` : ''} · ${pkg.name} = ${pkg.version}`],
+            ['Needs', needs],
+            ['Source', p?.source ?? (e && `index:${e.index} ${e.name}@${e.version}`)],
+            ['Installed', p?.installed && `${p.installed.slice(0, 10)}${pkg.pinnedBy ? `, with ${pkg.pinnedBy.label}` : ''}`],
+            ['Used by', p?.used_by?.length ? <UsedBy apps={p.used_by} /> : undefined],
+            ['Kinds', !installed && [...new Set(pkg.addons.map(a => a.kind))].filter(k => !status.kinds.some(x => x.kind === k)).map(k => `${k} waits for an app or runtime that takes it`).join(' · ')],
+          ]} />
+        </div>
+      </div></div>
+    </section>
+  );
+}
+
+function Waiting({waiting}: {waiting: PackageAddonStatus[]}) {
+  if (!waiting.length) return <p className="pp-empty">Nothing is waiting: every add-on went where its kind goes.</p>;
+  return (
+    <div className="pp-list" role="listbox" aria-label="Waiting">
+      {waiting.map(a => (
+        <PackageRow key={`${a.kind}/${a.name}`} pkg={{name: a.owners[0] ?? a.name, version: '', addons: [addon(a)]}}
+          sub={`${kindLabel(a.kind)} ${a.name} waits for an app or runtime that takes ${a.kind}`} end={<span className="pp-end">waiting</span>} />
+      ))}
+    </div>
+  );
+}
+
+// The `addon` layer: loose add-ons (each with remove), the kinds and who takes each, and package doctor, run when this
+// tab opens and repaired only on Repair.
+function Developer({client, status, run}: {client: Client; status: PackageStatus; run: (line: string, title: string) => Promise<unknown>}) {
+  const [doctor, setDoctor] = useState<{problems: DoctorFinding[]; fixed: string[]} | null>(null);
+  const check = () => {
+    setDoctor(null);
+    void client.query('package doctor').then(j => setDoctor(j as typeof doctor),
+      e => setDoctor(e instanceof CliError && Array.isArray(e.extra.problems) ? e.extra as {problems: DoctorFinding[]; fixed: string[]} : {problems: [{what: (e as Error).message, fix: ''}], fixed: []}));
+  };
+  useEffect(check, [client]);
+  return (
+    <div className="dbody">
+      <div className="card">
+        <div className="chead"><b>Doctor</b><span className="bend">
+          <Key size="sm" onClick={check}>Check again</Key>
+          <Key size="sm" kind="primary" disabled={!doctor?.problems.length} onClick={() => void run('package doctor --fix', 'Repairing').then(check)}>Repair</Key></span></div>
+        <DoctorList findings={doctor?.problems ?? []} fixed={doctor?.fixed} checking={!doctor} />
+      </div>
+      <div className="card">
+        <div className="chead"><b>Loose add-ons</b><span className="label">paperboat addon</span></div>
+        {status.loose.length ? status.loose.map(a => (
+          <div className="pp-example" key={`${a.kind}/${a.name}`}><span /><span><b>{a.name}</b><small>{a.kind} · {a.source}{a.version ? ` · ${a.version}` : ''}</small></span>
+            <Key size="sm" onClick={() => void run(`addon remove ${q(a.kind)} ${q(a.name)}`, `Removing ${a.name}`)}>Remove</Key></div>
+        )) : <p className="pp-empty">None: every add-on came with a package.</p>}
+      </div>
+      <div className="card">
+        <div className="chead"><b>Kinds</b><span className="count">{status.kinds.length}</span></div>
+        {status.kinds.map(k => <div className="pp-example" key={`${k.kind}/${k.by}`}><span /><span><b>{k.kind}</b><small>{k.label} · {k.by}</small></span><span /></div>)}
+      </div>
+    </div>
+  );
+}
+
+function InstallFrom({run, onClose}: {run: (line: string, title: string) => Promise<unknown>; onClose: () => void}) {
+  const [from, setFrom] = useState('');
+  const go = () => (onClose(), void run(`package install --from ${q(from.trim())}`, `Installing from ${from.trim()}`));
+  return (
+    <Dialog title="Install from Git or disk" onClose={onClose} actions={<>
+      <Key kind="primary" disabled={!from.trim()} onClick={go}>Install</Key><Key onClick={onClose}>Cancel</Key></>}>
+      <p className="pp-desc">A package's folder, a <code>.pbpkg</code> file or a Git URL (<code>https://…/x.git@v1.0.0</code>).</p>
+      <div className="pp-from">
+        <input className="well" aria-label="Folder, file or Git URL" autoFocus value={from} onChange={e => setFrom(e.target.value)} onKeyDown={e => e.key === 'Enter' && from.trim() && go()} />
+        <Key onClick={() => void bridge().pickFolder('A package folder').then(d => d && setFrom(d))}>Choose a folder…</Key>
+      </div>
+    </Dialog>
+  );
+}

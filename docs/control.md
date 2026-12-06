@@ -103,7 +103,8 @@ started it (the Launcher, an app, a terminal).
 
 `packages.status` is `{packages, loose, waiting, kinds}`: each package (`name`, `version`, `source`,
 `commit`, `installed`, `dependencies`, `addons`; `pinned_by`, `{app, label, version}` of the app it comes
-with or `null`, `yours`, and `used_by`, the installed apps that use its kinds), the loose add-ons, the add-ons waiting for their kind,
+with or `null`, `yours`, and `used_by`, the installed apps that use its kinds; `label`, `description`, `license`,
+`publisher` from its manifest, and `icon`, the path of its own icon in its kept copy or `null`), the loose add-ons, the add-ons waiting for their kind,
 and every declared kind (`kind`, `by`, `label`, `version`). Each add-on is `paperboat addon list`'s
 object plus `goes_to` (`{by, label}`: who takes its kind, by the declarer's label; `null` when none
 does). With no daemon running no app is listening, so nothing is lost: a client reads

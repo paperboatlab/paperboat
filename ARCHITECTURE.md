@@ -82,8 +82,9 @@ flowchart LR
 - `packages/client/` (`@paperboat/client`, TypeScript run by Node directly): the Launcher's and the TUI's
   one client. `transport.ts` runs the CLI with `--json` (the only way in; `browser.ts` is the client
   without it, for a page whose transport is a bridge); `client.ts` holds the state
-  (commands from `help --json`, apps, sessions, runtimes, instances, events) and runs any command line as
-  a job, then refreshes; `completion.ts` completes names, then argument values by the usage's
+  (commands from `help --json`, apps, sessions, runtimes, instances, events, packages once asked for) and runs any
+  command line as a job, then refreshes (a packages event refreshes the packages); `packages.ts` the packages types
+  and events (`packageNote`: an event in words; `eventForApp`: whether an app that uses some kinds acts on it); `completion.ts` completes names, then argument values by the usage's
   `<placeholder>`; `version.ts` the version rule (`fits`, as `version.hpp`); `react.ts` the hooks. It names no command: the registry is the CLI's. `test/cli.test.ts`
   is the contract against the real binary.
 - `apps/cli/` (`@paperboat/cli`, Ink): the terminal UI, a view of the client. `paperboat` with no
@@ -114,9 +115,13 @@ flowchart LR
   the way `open_url` does: every app's **Manage runtimes…** is `launcher --page runtimes --runtime <its runtime>`,
   run by its server with `$PAPERBOAT_BIN`, from a Paperboat window and a browser alike (pb#69). The page
   (`src/`, React on `@paperboatlab/ui`) uses `@paperboat/client/browser` with that bridge as transport.
-  Settings (General: the theme; Launcher: the update channel; Shortcuts) from the rail's foot or Ctrl+,. Pages Apps, Toolkits, Runtimes, Console (Stations once an app adds that group; Hubs once Malachite adds
+  Settings (General: the theme; Launcher: the update channel; Shortcuts) from the rail's foot or Ctrl+,. Pages Apps, Packages, Runtimes, Console (Stations once an app adds that group; Hubs once Malachite adds
   the Hubs group: list, Overview, History, Settings, each control one `paperboat hub …` command, pb#16); Ctrl+K lists every
-  registry command. Runtimes › <runtime> › Packages is the one package manager for a runtime (`paperboat package
+  registry command. Packages (pb#258, `Packages.tsx` on the kit's `@paperboatlab/ui/packages`) is every package of
+  every kind, user scope: `package status` (what is installed, waiting and declared, with each package's pin, users
+  and icon) and `package search` (the indexes), each change one CLI line. The Launcher's CLI runs with
+  `PAPERBOAT_FROM=launcher`; `notes.ts` turns paperboatd's `packages.changed`/`packages.failed` (`runtime events`) into
+  the bell's toasts, a change the page started updating its own working toast. Runtimes › <runtime> › Packages is the one package manager for a runtime (`paperboat package
   list|add|remove`, the kit's `PackagePanel`, a starter shelf per runtime in `Runtimes.tsx`); Julix sends its users
   here (pb#50). Packages are per folder: it lists the hubs (`hub list`, with Malachite), the folders of running
   sessions and instances and those with a package volume (`package folders`), then Other folder…; a running Julix
@@ -191,8 +196,8 @@ flowchart LR
   the last copy marked stale, else an error. Its releases share `app list`'s cache and back-off
   (`<home>/cache/releases`). A GitHub token (`$GITHUB_TOKEN`, `$GH_TOKEN`, `gh auth token`) is passed to curl in a
   0600 file, never on its command line, and sent only to `https://api.github.com` or the API that
-  `$PAPERBOAT_GITHUB_TOKEN_API` names (GitHub Enterprise). The Launcher's Toolkits page shows it, on the kit's toolkit list, head
-  and cards (`@paperboatlab/ui/toolkits`), the same as Simplicial's block library.
+  `$PAPERBOAT_GITHUB_TOKEN_API` names (GitHub Enterprise). Simplicial's block library shows it, on the kit's toolkit list, head
+  and cards (`@paperboatlab/ui/toolkits`).
   `package search julia <name>` and `package info julia <package>` read Julia's General registry the same way
   (`JuliaRegistries/General`): the names from its `Registry.toml`, a package's versions (`Versions.toml`, yanked
   left out) and repository (`Package.toml`), and the repository's description, stars and topics from GitHub.
