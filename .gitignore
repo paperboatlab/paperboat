@@ -3,3 +3,7 @@ build/
 compile_commands.json
 node_modules/
 __pycache__/
+
+# Agent instruction files stay local
+AGENTS.md
+CLAUDE.md
