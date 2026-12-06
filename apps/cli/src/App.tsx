@@ -132,7 +132,7 @@ export function App({client, about, cwd, glyphs, history = [], onHistory, from =
     for (const e of state.events) {
       if (seen.current.has(e)) continue;
       seen.current.add(e);
-      const note = packageNote(e);
+      const note = packageNote(e, a => client.getState().apps.find(x => x.name === a)?.label);
       if (!note || (from && e.from === from)) continue;
       setDone(d => [...d, {key: keys.current++, lines: [[seg('  '), seg(note.failed ? '✗ ' : '✓ ', note.failed ? C.bad : C.fg), seg(note.title, note.failed ? C.bad : C.fg), seg(` · ${note.detail}`, C.mu)]]}]);
     }

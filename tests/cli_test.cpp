@@ -694,10 +694,10 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   put(repo / "hubs" / "lab" / "example.toml", "kind = \"hub\"\napp = \"malachite\"\nname = \"Lab\"\ndescription = \"A study across the apps\"\n");
   put(repo / "hubs" / "lab" / "notes" / "index.md", "# Lab\n");
   put(repo / "legacy" / "README.md", "old\n");
-  put(data / "apps.toml", "[[apps]]\nname = \"malachite\"\nlaunch = \"bin/serve\"\nport = 47220\n[[apps]]\nname = \"simplicial\"\nlaunch = \"bin/serve\"\nport = 47221\n");
-  // the server notes what it was told: PAPERBOAT_EXAMPLE, by its port
-  put(checkout / "bin" / "serve", "#!/bin/sh\nprintf %s \"$PAPERBOAT_EXAMPLE\" > " + (kHome / "told-").string() +
-                                      "$3\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n");
+  put(data / "apps.toml", "[[apps]]\nname = \"malachite\"\nlaunch = \"bin/serve\"\nport = 47220\nuses = [\"julia-package\", \"example\"]\n[[apps]]\nname = \"simplicial\"\nlaunch = \"bin/serve\"\nport = 47221\n");
+  // the server notes what it was told: PAPERBOAT_EXAMPLE, by its port; and who it is and the kinds it uses (pb#258)
+  put(checkout / "bin" / "serve", "#!/bin/sh\nprintf %s \"$PAPERBOAT_EXAMPLE\" > " + (kHome / "told-").string() + "$3\n" +
+                                      "printf %s \"$PAPERBOAT_FROM $PAPERBOAT_USES\" > " + (kHome / "env-").string() + "$3\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n");
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   const auto told = [](const json& session) {
     std::ifstream in(kHome / ("told-" + std::to_string(session["port"].get<int>())));
@@ -725,6 +725,10 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   const auto plain = json::parse(run({"app", "open", "malachite", lab.string(), "--no-open", "--json"}).stdout_text);
   CHECK(plain["example"] == "");
   CHECK(told(plain).empty());
+  {
+    std::ifstream in(kHome / ("env-" + std::to_string(plain["port"].get<int>())));
+    CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "malachite example,julia-package");  // its package changes are from it
+  }
   const auto o = run({"example", "open", "hubs/lab", "--no-open"});
   REQUIRE(o.ok());
   CHECK(o.stdout_text == lab.string() + "\n");  // a hub opens in Malachite, where it is: nothing copied

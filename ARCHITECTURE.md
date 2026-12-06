@@ -69,7 +69,8 @@ flowchart LR
   (`<launch> <folder> --port <port>`, its own process group) on the app's home port from `apps.toml`
   (30470 is reserved for Paperboat, then one per app from 30471: Simplicial, Articula 30472, Julix 30473,
   Malachite 30474), or, when that is taken, the first free port in the shared overflow 30500–30599
-  (constants in `start_session`); it records a **session** in
+  (constants in `start_session`), with `PAPERBOAT_FROM=<app>` and `PAPERBOAT_USES` (the kinds it uses, pb#258) in its
+  environment; it records a **session** in
   `<runtime dir>/sessions/<app>-<port>.json` with its log beside it; a session whose process is gone is
   dropped when listed. App servers are native processes; only runtimes go through paperboatd.
   Opened (no `--no-open`), the app's page goes to a **Paperboat window**: a running Launcher is asked on its socket

@@ -627,6 +627,8 @@ constexpr int kOverflowFirst = 30500, kOverflowLast = 30599;
 // Its home port (or the one asked for, waited on for up to 5 s), else the first free one in the overflow range;
 // ready once it listens. `example`: the folder is that example (its id), told to the server as
 // PAPERBOAT_EXAMPLE=<id> (pb#85) and kept in the record; any other session has no PAPERBOAT_EXAMPLE.
+std::set<std::string> kinds_used(const toml::table& e, const std::string& app);
+
 json start_session(const std::string& app, const fs::path& project, int port = 0, const std::string& example = "") {
   const toml::table e = registry_entry(app);
   const int home = port ? port : e["port"].value_or(0);
@@ -654,6 +656,11 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   ::unsetenv("PAPERBOAT_EXAMPLE");  // ours, if paperboat was run by an example's server: never handed on
   std::vector<std::pair<std::string, std::string>> env;
   if (!example.empty()) env.emplace_back("PAPERBOAT_EXAMPLE", example);
+  // the package changes it starts are "from" it in the bell, and it acts on the changes to the kinds it uses (pb#258)
+  env.emplace_back("PAPERBOAT_FROM", app);
+  std::string uses;
+  for (const auto& k : kinds_used(e, app)) uses += (uses.empty() ? "" : ",") + k;
+  env.emplace_back("PAPERBOAT_USES", uses);
   const int pid = ProcessRunner::run_detached(argv, project.empty() ? fs::path(h ? h : "/") : project, env, log);
   if (pid < 0) throw Failure("could not start " + exe.string());
   for (int i = 0; i < 300 && !listening(p); ++i) {
@@ -1763,6 +1770,16 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
     }
   }
   return out;
+}
+
+// The kinds an app uses: its apps.toml `uses`, and the kinds it declares itself (pb#258).
+std::set<std::string> kinds_used(const toml::table& e, const std::string& app) {
+  std::set<std::string> used;
+  for (const auto& k : app_uses(e)) used.insert(k.get<std::string>());
+  std::vector<std::pair<std::string, std::string>> skipped;  // a bad file is doctor's to say, not every open's
+  for (const auto& k : declared_kinds(&skipped))
+    if (k.by == "app " + app) used.insert(k.kind);
+  return used;
 }
 
 PackageManifest package_from(const std::string& from) {
@@ -4619,11 +4636,7 @@ int package_status(Args& a) {
   for (const auto& e : entries(load_toml("apps.toml"), "apps")) {
     const std::string app = e["name"].value_or(std::string());
     if (installed(app).is_null()) continue;
-    std::set<std::string> used;
-    for (const auto& k : app_uses(e)) used.insert(k.get<std::string>());
-    for (const auto& k : kinds)
-      if (k.by == "app " + app) used.insert(k.kind);
-    users.emplace_back(app, e["label"].value_or(app), used);
+    users.emplace_back(app, e["label"].value_or(app), kinds_used(e, app));
   }
   json packages = json::array(), loose = json::array(), waiting = json::array(), kind_list = json::array();
   for (const auto& r : s.packages) {

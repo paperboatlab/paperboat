@@ -33,8 +33,8 @@ export function settle(id: number, job: Job, show: Show, title: string) {
 }
 
 /** One packages event as a toast; nothing when it isn't one. */
-export function noteEvent(e: RuntimeEvent, show: Show) {
-  const note = packageNote(e);
+export function noteEvent(e: RuntimeEvent, show: Show, label?: (app: string) => string | undefined) {
+  const note = packageNote(e, label);
   if (!note) return;
   const id = e.from === 'launcher' ? pending.shift() : undefined;
   show({id, title: note.title, detail: note.detail, state: note.failed ? 'failed' : 'done',

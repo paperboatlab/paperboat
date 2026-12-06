@@ -92,7 +92,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   useEffect(() => onDetails(setDetails), []);
   useEffect(() => {
     for (const e of state.events)
-      if (!seen.current.has(e)) (seen.current.add(e), noteEvent(e, show));
+      if (!seen.current.has(e)) (seen.current.add(e), noteEvent(e, show, a => state.apps.find(x => x.name === a)?.label));
   }, [state.events, show]);
   // a second `paperboat launcher --page …`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);

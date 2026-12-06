@@ -37,6 +37,9 @@ test('an event in words: what changed, how many add-ons, where it started', () =
   assert.equal(packageNote({...changed, from: 'tui:4242'})!.detail, '1 add-on · from the terminal');  // the TUI is a terminal too
   assert.deepEqual(packageNote({...changed, packages: [], added: [{kind: 'toolkit', name: 'my-blocks', version: '', owners: []}], from: 'julix'}),
     {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false});
+  // an app by its label, when the caller knows it (paperboat starts an app's server with PAPERBOAT_FROM=<app>)
+  assert.equal(packageNote({...changed, from: 'julix'}, a => (a === 'julix' ? 'Julix' : undefined))!.detail, '1 add-on · from Julix');
+  assert.match(packageNote({...failed, from: 'julix'}, () => 'Julix')!.detail, /· from Julix$/);
   assert.deepEqual(packageNote(failed), {title: "robotics-lab can't be installed",
     detail: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9 · nothing was changed · from the terminal', failed: true, why: failed.why});
   // the resolve check's refusal, as the CLI says it: the resolver's words, never the CLI's first line, and the whole for Details
