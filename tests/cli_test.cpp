@@ -1511,6 +1511,26 @@ TEST_CASE("package install --from a folder: each add-on to its handler, recorded
   remove_app("demo");
 }
 
+// Release QA (pb#322): an add-on waiting for its kind is not a problem: nothing takes the kind yet, as designed.
+TEST_CASE("package doctor: an add-on waiting for its kind is not a problem (pb#322)", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("waiter", kKit + kWaits);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  REQUIRE(record("waits")["state"] == "pending");
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kit-a","installed":true}])";  // what the app says it has
+  auto r = cli({"package", "doctor", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK(json::parse(r.stdout_text)["problems"].empty());
+  r = cli({"package", "doctor", "--fix"});
+  CHECK(r.exit_code == 0);
+  CHECK(record("waits")["state"] == "pending");  // kept: it installs when its kind comes
+  REQUIRE(cli({"package", "remove", "waiter"}).ok());
+  CHECK(addons().empty());
+  fs::remove(kHome / "demo-list.json");
+  remove_app("demo");
+}
+
 TEST_CASE("package install: an add-on that fails rolls back the ones before it", "[cli][package-install]") {
   handler_app("demo-kit");
   const fs::path dir = package_folder("breaking", kRuntime + "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
@@ -1762,6 +1782,42 @@ TEST_CASE("a runtime's kind goes to the user scope, once for every folder (pb#25
   REQUIRE(cli({"package", "remove", "lib-bits"}, {}, kNative).ok());
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
 
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
+// Release QA (pb#321): a registry source is an exact pin, so an add-on you have at another version doesn't satisfy it:
+// the install is refused, nothing changes, and the reason says which version is pinned and which you have. The same
+// version is adopted, as before.
+TEST_CASE("package install: a registry pin another version you have doesn't satisfy is refused (pb#321)", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  REQUIRE(cli({"addon", "add", "demo-lib", "Foo"}, {}, kNative).ok());  // the runtime lists it at 1
+  REQUIRE(record("Foo")["version"] == "1");
+  const fs::path dir = package_folder("pins-two", "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"2\" }\n");
+  const auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["ok"] == false);
+  CHECK(plan["addons"][0]["state"] == "conflict");
+  auto r = cli({"package", "install", "--from", dir.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("pins-two needs Foo 2, and you have 1 (added by you)"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed"));
+  CHECK(packages_installed().empty());
+  CHECK(record("Foo")["owner"] == "loose");
+  CHECK(record("Foo")["version"] == "1");
+
+  // pinned at the version you have: adopted
+  const fs::path same = package_folder("pins-one", "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"1\" }\n");
+  r = cli({"package", "install", "--from", same.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(record("Foo")["owner"] == "pins-one");
+  // another package's at another version: refused too, naming that package
+  r = cli({"package", "install", "--from", dir.string()}, {}, kNative);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("you have 1 (from pins-one)"));
+  REQUIRE(cli({"package", "remove", "pins-one"}, {}, kNative).ok());
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }

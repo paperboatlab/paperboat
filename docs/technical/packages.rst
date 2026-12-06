@@ -188,7 +188,8 @@ reports, one line each, with the command that fixes it:
 - an add-on recorded but not installed;
 - an add-on installed but not recorded (one ``simplicial toolkit install`` put there directly, or a
   runtime folder copied by hand);
-- a record whose kind nothing takes any more;
+- a record whose kind nothing takes any more (not one waiting for its kind: that one is meant to
+  wait, and installs when its kind comes, pb#322);
 - a kind two apps declare;
 - an ``addons.toml`` it had to skip.
 
@@ -359,6 +360,11 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
 ``share``
    Another package already brought it. It isn't installed again, and both packages own it. It is
    removed with the last package that needs it.
+
+   A ``registry`` source is that version only: an add-on you have at another version (added by you,
+   or another package's) is neither adopted nor shared, but a ``conflict`` (pb#321), and the
+   install is refused before anything changes ("qa-conflict needs six 1.16.0, and you have 1.17.0
+   (added by you)", with the command that lets the other version go).
 ``pending``
    No installed app or runtime takes its kind. It is recorded as waiting, with its own source, and
    installs when an app or runtime that takes the kind is installed (``app install``, or ``addon add
@@ -374,7 +380,8 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
 ``incompatible``
    The declaring app's or runtime's version is outside the add-on's ``host`` range.
 ``conflict``
-   Two installed things declare the kind.
+   Two installed things declare the kind, or a ``registry`` add-on is pinned at another version
+   than the one you have (above).
 ``unlicensed``
    A paid add-on. Paid packages aren't switched on yet (pb#262).
 ``unsupported``
