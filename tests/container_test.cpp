@@ -13,6 +13,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <regex>
 #include <sstream>
 #include <thread>
 
@@ -483,4 +484,73 @@ TEST_CASE("a subscriber that stops reading holds up no one", "[podman]") {
   CHECK_NOTHROW(other->call("ps"));  // the lock is free while events go out
   busy.join();
   CHECK(answered);  // and the stalled subscriber was dropped, so the acquire got its answer
+}
+
+// paperboat module build (pb#300): an exec lease of the build runtime with the station read-only and a work folder of
+// its own; the module and its station.wasm.json land in build-wasm/. Here the build runtime is a stand-in on the python
+// image (the real one is wasm-build's image), whose build-module.sh copies main.cpp as the "module".
+namespace {
+fs::path fake_build_runtime(const fs::path& extra, bool with_image = true) {
+  const fs::path dir = extra / "wasm-build";
+  fs::create_directories(dir / "lib");
+  std::ofstream toml(dir / "runtime.toml");
+  toml << "name = \"wasm-build\"\nversion = \"0.0.1\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n";
+  if (with_image) {
+    const Manifest py = load_manifest(fs::path(PAPERBOAT_RUNTIMES_DIR) / "python" / "runtime.toml");
+    toml << "[image]\nref = \"" << py.image_ref << "\"\ndigest = \"" << py.image_digest << "\"\n";
+  }
+  std::ofstream(dir / "lib" / "build-module.sh")
+      << "set -eu\n[ -f /work/project/main.cpp ]\n"
+         "if touch /work/project/written 2>/dev/null; then echo 'the project is writable' >&2; exit 3; fi\n"
+         "cp /work/project/main.cpp /work/out/station.wasm\n"
+         "printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\"}\\n' > /work/out/station.wasm.json\n";
+  return dir;
+}
+
+ProcessResult module_build(const Daemon& d, const std::vector<std::string>& args) {
+  std::vector<std::string> argv = {std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "module", "build"};
+  argv.insert(argv.end(), args.begin(), args.end());
+  return ProcessRunner::run_sync(argv, {}, {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()}},
+                                 300s);
+}
+}  // namespace
+
+TEST_CASE("module build: no podman or docker, no module: it says to install podman", "[podman]") {
+  Daemon d;
+  d.env = {{"PAPERBOAT_BACKENDS", "native"}};
+  fake_build_runtime(d.extra, true);  // an image, but only the native backend here, and it has no recipe for it
+  d.start();
+  const fs::path station = d.root / "station";
+  fs::create_directories(station);
+  std::ofstream(station / "main.cpp") << "int main() {}\n";
+  const auto r = module_build(d, {station.string()});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("needs podman or docker"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("install podman"));
+  CHECK_FALSE(fs::exists(station / "build-wasm"));
+}
+
+TEST_CASE("module build: the station read-only, the module and its record in build-wasm/", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  fake_build_runtime(d.extra, true);
+  d.start();
+  const fs::path station = d.root / "station";
+  fs::create_directories(station / "domain");
+  std::ofstream(station / "main.cpp") << "int main() { return 0; }\n";
+  const auto r = module_build(d, {station.string(), "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.exit_code == 0);
+  const json out = json::parse(r.stdout_text);
+  CHECK(out["module"] == (station / "build-wasm" / "station.wasm").string());
+  CHECK(out["abi"] == 1);
+  CHECK(out["build_image"] == "stand-in");
+  CHECK(std::regex_match(out["sha256"].get<std::string>(), std::regex("[0-9a-f]{64}")));
+  std::ifstream m(station / "build-wasm" / "station.wasm");
+  CHECK(std::string(std::istreambuf_iterator<char>(m), {}) == "int main() { return 0; }\n");
+  CHECK_FALSE(fs::exists(station / "written"));
+  const auto to = module_build(d, {station.string(), "--to", (d.root / "elsewhere").string()});
+  CHECK(to.exit_code == 0);
+  CHECK(fs::is_regular_file(d.root / "elsewhere" / "station.wasm"));
+  CHECK(fs::is_regular_file(d.root / "elsewhere" / "station.wasm.json"));
 }
