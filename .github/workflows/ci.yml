@@ -42,7 +42,8 @@ jobs:
           import tomllib
           m = tomllib.load(open("runtimes/wasm-build/runtime.toml", "rb"))
           v = tomllib.load(open("images/images.toml", "rb"))["wasm-build"]
-          print(f"image={m['image']['ref']}@{m['image']['digest']}\nsimplicial={v['simplicial']}")
+          repo = m['image']['ref'].rsplit(':', 1)[0]  # by digest alone: docker refuses a tag and a digest together
+          print(f"image={repo}@{m['image']['digest']}\nsimplicial={v['simplicial']}")
           PY
       - if: steps.changes.outputs.pin != 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -61,6 +62,7 @@ jobs:
           set -euo pipefail
           for arch in amd64 arm64; do
             mkdir -p "out-$arch" && chmod 777 "out-$arch"
+            docker pull -q --platform "linux/$arch" "$IMAGE"
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
               -v "$PWD/simplicial/engine/tests/module-station:/work/project:ro" -v "$PWD/out-$arch:/work/out" \
               "$IMAGE" sh /opt/pb/build-module.sh
