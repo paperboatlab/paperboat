@@ -51,6 +51,12 @@ test('an event in words: what changed, how many add-ons, where it started', () =
   assert.doesNotMatch(note.detail, /every folder|conflicts with your packages/);
   assert.equal(refusalReason('plots is needed by tools; nothing was changed'), 'plots is needed by tools');
   assert.equal(refusalReason(''), '');
+  // a job's whole output (the TUI's): the CLI's progress lines first, its refusal after `paperboat: ` (pb#323)
+  assert.equal(refusalReason('checking six against your packages (python)…\n' +
+    "paperboat: qa-broken 0.1.0 was not installed: six can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
+    'ERROR: Could not find a version that satisfies the requirement six==9 (from versions: none)\n'),
+  'ERROR: Could not find a version that satisfies the requirement six==9 (from versions: none)');
+  assert.equal(refusalReason('checking plots…\npaperboat: plots is needed by tools; nothing was changed'), 'plots is needed by tools');
   assert.equal(packageNote({...failed, command: 'package update'})!.title, "robotics-lab can't be updated");
   assert.equal(packageNote({...failed, command: 'package remove'})!.title, "robotics-lab can't be removed");
   assert.equal(packageNote({event: 'runtime.started'}), null);
