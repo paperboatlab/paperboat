@@ -14,7 +14,7 @@ import {Lines} from './Lines.tsx';
 import {markLines} from './mark.ts';
 import {accent, C, FRAME_MS, spinner} from './theme.ts';
 import {jobLines, JSON_VIEWS, help} from './views.ts';
-import {chosen, installedRows, openView, packagesLines, PACKAGES_KEYS, TABS, type PackagesView} from './packages.ts';
+import {chosen, installedRows, openView, packagesLines, TABS, type PackagesView} from './packages.ts';
 
 export interface About {
   paperboat: string;
@@ -119,6 +119,14 @@ export function App({client, about, cwd, glyphs, history = [], onHistory, from =
     if (about?.daemon) watching.current = client.watch();
     return () => watching.current?.();
   }, [client]);
+  // one started after the TUI (by `/app open`, a runtime, another terminal) is followed from the next command on: each
+  // one ended asks whether paperboatd runs now, until it does
+  const followIfUp = () => {
+    if (watching.current) return;
+    void client.query('about').then(a => {
+      if ((a as About | null)?.daemon) watching.current ??= client.watch();
+    }, () => {});
+  };
   const seen = useRef(new WeakSet<object>());
   useEffect(() => {
     for (const e of state.events) {
@@ -187,6 +195,7 @@ export function App({client, about, cwd, glyphs, history = [], onHistory, from =
     const text = !cmd || !(cmd.id in JSON_VIEWS);
     if (cmd?.id === 'runtime.list' && !client.getState().runtimes) await client.refresh({runtimes: true});
     const job = await client.run(t, {text});
+    followIfUp();
     setRunning(r => r.filter(x => x.key !== key));
     setDone(d => [...d, {key, lines: [head, ...indent(jobLines(job, client.getState(), w - 2)), []]}]);
   }
@@ -207,6 +216,7 @@ export function App({client, about, cwd, glyphs, history = [], onHistory, from =
   async function runInView(line: string): Promise<Job> {
     patchView({working: `paperboat ${line}`, refusal: null, details: false});
     const job = await client.run(line, {text: true});
+    followIfUp();
     patchView({working: null, refusal: job.state === 'failed' ? job.error ?? 'failed' : null});
     if (viewRef.current?.tab === 'developer') checkDoctor();
     return job;
@@ -237,7 +247,7 @@ export function App({client, about, cwd, glyphs, history = [], onHistory, from =
     if (key.upArrow) return patchView({pick: Math.max(0, v.pick - 1)});
     if (key.downArrow) return patchView({pick: v.pick + 1});
     if (input === '/') return patchView({tab: 'available', searching: true, pick: 0});
-    if (input === '?') return add([...indent(box('Packages keys', '', PACKAGES_KEYS.map(([k, d]) => [seg(k.padEnd(18), C.fg, true), seg(d, C.mu)]), w - 2)), []]);
+    if (input === '?') return patchView({help: !v.help});
     if (input === 'd' && v.refusal) return patchView({details: !v.details});
     if (v.working) return;  // one line at a time
     if (input === 'f' && v.tab === 'developer') return void runInView('package doctor --fix');

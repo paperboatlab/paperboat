@@ -152,7 +152,9 @@ const pkgIndex = [
 ];
 
 async function packagesTui(daemon = false) {
+  const runs = {up: daemon};  // whether paperboatd runs, as `about` says: a test can start it later
   const t = fakeTransport({
+    about: () => ({...about, daemon: runs.up ? {version: '0.2.0', runtimes: 1} : null}),
     help: [...help, {id: 'paperboat.packages', name: 'packages', args: '', desc: 'The packages you have', group: 'Paperboat', app: '', alias: [], tui: true}],
     'app list': apps,
     'session list': [],
@@ -160,7 +162,9 @@ async function packagesTui(daemon = false) {
     'package search': pkgIndex,
     'package doctor': {problems: [], fixed: []},
     'package install': (argv: string[]) => {
-      throw new CliError(`${argv[2]} can't be installed: RigidBodyDynamics needs StaticArrays 2, you have 1.9; nothing was changed`, 1);
+      // the resolve check's refusal, as the CLI says it: its own line, then the resolver's
+      throw new CliError(`${argv[2]} 0.5.0 was not installed: RigidBodyDynamics can't be installed: it conflicts with your packages, or can't be resolved; ` +
+        'nothing was changed:\nRigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control)', 1);
     },
     'package update': 'updated control to 0.3.1\n',
   });
@@ -168,7 +172,7 @@ async function packagesTui(daemon = false) {
   await client.refresh();
   const r = render(<App client={client} about={{...about, daemon: daemon ? {version: '0.2.0', runtimes: 1} : null}} cwd="/hub" glyphs={false} from="tui:1" />);
   await tick();
-  return {...r, t};
+  return {...r, t, runs};
 }
 
 test('/packages: the tabs, installed by you and what comes with an app, its keys without u and r', async () => {
@@ -208,10 +212,16 @@ test('/packages: Available searched, an install refused on the line above the ke
   f = await until(lastFrame, /i install +o install and open example/);
   assert.match(f, /Examples +not installed yet/);
   stdin.write('i');
-  f = await until(lastFrame, /✗ robotics-lab can't be installed/);
-  assert.match(f, /d details/);
+  f = await until(lastFrame, /✗ RigidBodyDynamics needs/);
+  assert.match(f, /✗ RigidBodyDynamics needs StaticArrays 2; you have 1\.9 \(from control\) · nothing.* d details│/);  // the resolver's words
+  assert.doesNotMatch(f, /every folder|was not installed/);
   stdin.write('d');  // in full
-  assert.match(await until(lastFrame, /StaticArrays 2, you have 1\.9; nothing was changed/), /✗ robotics-lab can't be installed: RigidBodyDynamics/);
+  assert.match(await until(lastFrame, /robotics-lab 0\.5\.0 was not installed/), /✗ robotics-lab 0\.5\.0 was not installed: RigidBodyDynamics can't be installed/);
+  stdin.write('?');  // the keys, in the view
+  f = await until(lastFrame, /\? to close/);
+  assert.match(f, /i +install the chosen package/);
+  stdin.write('?');
+  await until(lastFrame, /Examples/);
   unmount();
 });
 
@@ -221,10 +231,28 @@ test('at the prompt: a package change from anywhere else is one transcript line;
   t.emit({event: 'packages.changed', kinds: ['toolkit'], added: [{kind: 'toolkit', name: 'control', version: '0.3.1', owners: ['control']}], removed: [],
     packages: [{name: 'control', version: '0.3.1', was: '0.3.0'}], from: 'launcher'});
   t.emit({event: 'packages.changed', kinds: ['toolkit'], added: [], removed: [], packages: [{name: 'mine', version: '1.0.0', was: ''}], from: 'tui:1'});
-  t.emit({event: 'packages.failed', package: 'robotics-lab', why: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9', command: 'package install', from: 'terminal'});
+  t.emit({event: 'packages.failed', package: 'robotics-lab', command: 'package install', from: 'terminal',
+    why: "robotics-lab 0.5.0 was not installed: RigidBodyDynamics can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
+      'RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control)'});
   const f = await until(lastFrame, /can't be installed/);
   assert.match(f, /✓ control 0\.3\.1 installed · 1 add-on · from the Launcher/);
-  assert.match(f, /✗ robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1\.9/);
+  assert.match(f, /✗ robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1\.9 \(from co/);  // the resolver's words, cut to the width
   assert.doesNotMatch(f, /mine 1\.0\.0/);
+  unmount();
+});
+
+test('paperboatd started after the TUI (by /app open, another terminal): followed from the next command on', async () => {
+  const {lastFrame, stdin, t, runs, unmount} = await packagesTui(false);
+  assert.equal(t.streams(), 0);  // not running at the start: never started for this
+  runs.up = true;  // now it runs
+  stdin.write('/packages\r');
+  await until(lastFrame, /installed by you/);
+  stdin.write('u');  // a command: after it, the TUI asks whether paperboatd runs
+  assert.ok(await until(() => (t.streams() === 1 ? 'y' : ''), /y/));
+  stdin.write('\x1b');  // back to the prompt
+  await until(lastFrame, /› /);
+  t.emit({event: 'packages.changed', kinds: ['toolkit'], added: [{kind: 'toolkit', name: 'mpc', version: '0.1.2', owners: ['mpc']}], removed: [],
+    packages: [{name: 'mpc', version: '0.1.2', was: ''}], from: 'julix'});
+  assert.match(await until(lastFrame, /mpc 0\.1\.2 installed/), /✓ mpc 0\.1\.2 installed · 1 add-on · from julix/);
   unmount();
 });

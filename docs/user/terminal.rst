@@ -23,10 +23,14 @@ and a status line. A command is typed as ``/`` and its words (``/app install mal
 ``paperboat`` prints its commands instead.
 
 While ``paperboatd`` runs, a package change made anywhere else (the Launcher, another terminal, an
-app) prints one line in the transcript, as the Launcher's bell keeps it::
+app) prints one line in the transcript, as the Launcher's bell keeps it. A refusal says why in the
+resolver's own words::
 
    ✓ control 0.3.1 installed · 4 add-ons · from the Launcher
-   ✗ robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1.9 · nothing was changed
+   ✗ robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control) · nothing was changed · from the terminal
+
+The terminal UI never starts ``paperboatd`` for this. When one starts after it (``/app open``, a
+runtime, another terminal), it follows it from the next command it runs.
 
 Packages
 --------
@@ -45,8 +49,8 @@ Installed lists *installed by you*, then *comes with your apps*: a package an ap
 ``o``           open its first example (not installed yet: install it, then open)
 ``c``           copy its first example into the folder the terminal UI runs in
 ``f``           Developer: repair (``package doctor --fix``)
-``d``           a refusal in full
-``?``           these keys
+``d``           a refusal in full (the line above the keys has the resolver's words)
+``?``           these keys, in the detail's place (``?`` again closes them)
 ``Esc``         back to the prompt
 ==============  ===========================================================================
 

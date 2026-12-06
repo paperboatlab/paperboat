@@ -2,7 +2,7 @@
 // action. It reads the same client state (`package status`) and the indexes (`package search`); what it does is a CLI
 // line run as a job, so a refusal comes back in the CLI's words and shows on the line above the keys.
 
-import {fits, type IndexPackage, type PackageAddonStatus, type PackageStatus, type PackageStatusItem} from '@paperboat/client';
+import {fits, refusalReason, type IndexPackage, type PackageAddonStatus, type PackageStatus, type PackageStatusItem} from '@paperboat/client';
 import {fit, seg, width, type Line} from './grid.ts';
 import {C} from './theme.ts';
 
@@ -18,6 +18,8 @@ export interface PackagesView {
   /** The last refusal (the CLI's words) and whether `d` opened it in full. */
   refusal: string | null;
   details: boolean;
+  /** `?`: the keys, in the detail's place, until `?` again. */
+  help?: boolean;
   /** A line run from the view, while it runs. */
   working: string | null;
   index: IndexPackage[];
@@ -172,10 +174,15 @@ export function packagesLines(v: PackagesView, s: PackageStatus | null, w: numbe
   const inner = w - 2, left = Math.min(40, Math.floor(inner * 0.36)), right = inner - left - 1;
   const foot: Line[] = [];
   if (v.working) foot.push([seg(` ${frame} `, C.p), seg(v.working, C.mu)]);
-  if (v.refusal) foot.push([seg(' ✗ ', C.bad), seg(v.details ? v.refusal : v.refusal.split('\n')[0], C.bad), ...(v.details ? [] : [seg('  d details', C.mu)])]);
+  if (v.refusal) {  // the resolver's words, cut to leave room for "d details"; d: all that the command said
+    const short = `${refusalReason(v.refusal) || v.refusal.split('\n')[0]} · nothing was changed`;
+    foot.push(v.details ? [seg(' ✗ ', C.bad), seg(v.refusal, C.bad)] : [seg(' ✗ ', C.bad), ...fit([seg(short, C.bad)], inner - 3 - 11), seg('  d details', C.mu)]);
+  }
   foot.push([seg(' ' + keysOf(v, r, Boolean(r && installed.some(x => x.name === r.name))), C.mu)]);
   const bodyH = Math.max(4, h - 5 - foot.length);
-  const l = listLines(v, s, rows, pick, left - 1), d = detailLines(v, s, r);
+  const l = listLines(v, s, rows, pick, left - 1);
+  const d = v.help ? [[seg('Keys', C.fg, true), seg('  ? to close', C.mu)], [], ...PACKAGES_KEYS.map(([k, x]): Line => [seg(k.padEnd(16), C.fg, true), seg(x, C.mu)])]
+    : detailLines(v, s, r);
   // the chosen row in sight
   const at = l.findIndex(x => x.some(sg => sg.bg === C.selbg));
   const from = at >= bodyH ? at - bodyH + 1 : 0;
