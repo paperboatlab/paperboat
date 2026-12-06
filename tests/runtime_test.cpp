@@ -1033,6 +1033,87 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
   }
 }
 
+// Review of #302: what the user venv really has, dependencies too, is what an add is recorded against. A package
+// already there as another's dependency, added again, records there_before, so its remove leaves it (pip doesn't check
+// what needs it, and the user venv is every folder's).
+TEST_CASE("python: re-adding a package another one needs records it was there, and its remove leaves it (pb#158)", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  INFO(backend);
+  if (backend == "native" && !ProcessRunner::run_sync({"python3", "-c", "import venv, ensurepip"}, {}, {}, 30s).ok()) SKIP("the host's python3 has no venv");
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const Manifest& py = *shipped().resolve("python");
+  const fs::path user = d.state / "deps" / "python-3-12" / "user", wheels = user / "wheels";
+  fs::create_directories(wheels);
+  const std::string script = R"py(
+import sys, zipfile
+out, name, version, req = sys.argv[1:5]
+di = f"{name}-{version}.dist-info"
+files = {f"{name}/__init__.py": f"V = '{version}'\n",
+         f"{di}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n" + (f"Requires-Dist: {req}\n" if req else ""),
+         f"{di}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
+files[f"{di}/RECORD"] = "".join(f"{p},,\n" for p in [*files, f"{di}/RECORD"])
+with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
+    for p, t in files.items(): z.writestr(p, t)
+)py";
+  for (const auto& [n, v, r] : {std::tuple<std::string, std::string, std::string>{"pbdep", "2.0.0", ""}, {"pbuses", "0.1.0", "pbdep"}})
+    REQUIRE(ProcessRunner::run_sync({"python3", "-c", script, wheels.string(), n, v, r}, {}, {}, 30s).ok());
+  // pbuses, with pbdep as its dependency, put in the user venv by the runtime's own add, offline
+  std::vector<std::string> argv = package_command(*py.packages, "add", "pbuses", "", false, true).first;
+  argv.insert(argv.begin(), {"sh", "-c", "PIP_NO_INDEX=1 PIP_FIND_LINKS=\"$PAPERBOAT_DEPS/wheels\" exec \"$@\"", "sh"});
+  c->call("subscribe");
+  std::string lease;
+  int code = -999;
+  c->on_event = [&](const json& e) {
+    if (e["event"] == "runtime.exited" && e["lease"] == lease) {
+      code = e["exit_code"].get<int>();
+      return false;
+    }
+    return true;
+  };
+  lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"scope", "user"}, {"backend", backend}, {"command", argv},
+                              {"policy", {{"network", true}}}})["id"].get<std::string>();
+  c->listen();
+  INFO(c->call("logs", {{"lease", lease}})["text"].get<std::string>());
+  c->call("release", {{"lease", lease}});
+  REQUIRE(code == 0);
+  // from here the CLI's own commands, still offline: the venv's pip.conf says where the wheels are
+  std::ofstream(user / "venv" / "pip.conf") << "[global]\nno-index = true\nfind-links = " << (backend == "podman" ? std::string("/work/deps/wheels") : wheels.string())
+                                            << "\n";
+  const std::vector<std::pair<std::string, std::string>> home = {{"PAPERBOAT_HOME", (d.root / "home").string()}};
+  const auto pb = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
+    args.insert(args.end(), {"--backend", backend, "--socket", d.socket.string()});
+    return ProcessRunner::run_sync(args, {}, home, 10min);
+  };
+  const auto listed = [&] {
+    const auto r = pb({"package", "list", "python", "--json"});
+    REQUIRE(r.ok());
+    const json j = json::parse(r.stdout_text);
+    std::vector<std::string> n;
+    for (const auto& p : j["packages"]) n.push_back(p["name"].get<std::string>() + " " + p["version"].get<std::string>());
+    return n;
+  };
+  CHECK(listed() == std::vector<std::string>{"pbdep 2.0.0", "pbuses 0.1.0"});  // a dependency is there too
+
+  auto r = pb({"addon", "add", "python-package", "pbdep"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  r = pb({"addon", "list", "python-package", "--json"});
+  REQUIRE(r.ok());
+  const json rows = json::parse(r.stdout_text);
+  REQUIRE(rows.size() == 1);
+  CHECK(rows[0]["name"] == "pbdep");
+  CHECK(rows[0]["version"] == "");
+  CHECK(rows[0]["there_before"] == "2.0.0");
+  r = pb({"addon", "remove", "python-package", "pbdep"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(listed() == std::vector<std::string>{"pbdep 2.0.0", "pbuses 0.1.0"});  // pbuses still has what it needs
+}
+
 // pb#111 review: each daemon's lease sockets are its own, even with another daemon's socket in the same folder.
 TEST_CASE("two daemons with sockets in one folder keep their leases' sockets apart", "[runtime]") {
   const auto runtime = GENERATE(from_range(sessions()));

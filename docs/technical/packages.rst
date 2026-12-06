@@ -221,7 +221,9 @@ no ``--project`` is given (pb#257; Python's since pb#158), as a toolkit does. ``
 - **Python** (pb#158): a venv in Python's user volume (``/work/user/venv``, ``PAPERBOAT_USER_VENV``),
   made inside the image so wheels match its libc. Every Python session puts it on ``sys.path`` after the
   folder's own venv. An add installs with what the user has pinned as pip constraints, so it never moves
-  a package the user already has.
+  a package the user already has. ``package list python`` lists everything the venv has, dependencies
+  too, so a package added again that was already there (as another's dependency) is recorded as there
+  before, and its remove leaves it.
 - **Checked first** (the RFC's §7): before anything goes in, the adds run on a scratch copy of what
   every folder has (for Julia, ``Pkg`` resolves them on a copy of ``@paperboat``, without precompiling: the real add
   precompiles, and reuses what the check downloaded). For Python, pip resolves the adds with the user's

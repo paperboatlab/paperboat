@@ -46,11 +46,16 @@ add_version    = '''[ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; "$
 remove         = '''"$V/bin/python" -m pip uninstall -y -q "{name}" || exit 1; '''
 list           = '''[ -x "$V/bin/python" ] && "$V/bin/python" -m pip list --not-required --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'; exit 0'''
 
-# For the user (pb#158). pins: what a venv has, as name==version, but the names being added ($R, as pip compares
+# For the user (pb#158). The venv is made at /work/deps/venv in a user-scope lease and read at /work/user/venv by every
+# other one: only its site-packages is put on the path, so the console scripts in its bin/ (whose #! names
+# /work/deps/venv) aren't for running from a folder's session. pins: what a venv has, as name==version, but the names being added ($R, as pip compares
 # names); every add installs with them as constraints, so it never moves what the user has.
 user_start     = '''V="$PAPERBOAT_DEPS/venv"; R=""; A=""; C=""; Q="--disable-pip-version-check -q"; nm() { echo "$1" | tr 'A-Z_.' 'a-z--'; }; pins() { [ -x "$1/bin/python" ] || return 0; "$1/bin/python" -m pip list --disable-pip-version-check --format freeze $2 | grep '==' | grep -v -i -E '^(pip|setuptools|wheel)==' | while IFS= read -r l; do case " $R " in *" $(nm "${l%%==*}") "*) ;; *) echo "$l" ;; esac; done; }; '''
 user_add       = '''R="$R $(nm "{name}")"; if [ -n "$C" ]; then A="$A {name}"; else [ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; pins "$V" > "$V/.pb-pins"; "$V/bin/python" -m pip install $Q -c "$V/.pb-pins" "{name}" || exit 1; fi; '''
 user_add_version = '''R="$R $(nm "{name}")"; if [ -n "$C" ]; then A="$A {name}=={version}"; else [ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; pins "$V" > "$V/.pb-pins"; "$V/bin/python" -m pip install $Q -c "$V/.pb-pins" "{name}=={version}" || exit 1; fi; '''
+# everything the user venv has, dependencies too (review of #302): an add is recorded against what is really there,
+# so a package already there as another's dependency records there_before, and its remove leaves it in every folder
+user_list      = '''[ -x "$V/bin/python" ] && "$V/bin/python" -m pip list --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'; exit 0'''
 # the RFC's check (§7): pip resolves the adds with everything the user has, its top-level packages asked for again and
 # all of it pinned, as a dry run (in a scratch venv when there is none yet); a conflict says why (CONFLICT lines: pip's
 # error and what caused it) and exits 3, changing nothing

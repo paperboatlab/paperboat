@@ -368,6 +368,8 @@ TEST_CASE("python: the user's venv on every session's path; adds checked with wh
   CHECK(s.at("user_start").find("$PAPERBOAT_DEPS/venv") != std::string::npos);  // a user-scope lease has the user volume as deps
   CHECK(s.at("user_add").find("-c \"$V/.pb-pins\"") != std::string::npos);     // never moves what the user has
   CHECK(s.at("user_add_version").find("{name}=={version}") != std::string::npos);
+  // its list is everything the venv has, a dependency too: what an add is recorded against (review of #302)
+  CHECK(s.at("user_list").find("--not-required") == std::string::npos);
   CHECK(s.at("user_check_end").find("--dry-run") != std::string::npos);
   CHECK(s.at("user_check_end").find("CONFLICT") != std::string::npos);
   CHECK(s.at("user_check_end").find("exit 3") != std::string::npos);
