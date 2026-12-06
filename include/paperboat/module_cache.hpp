@@ -40,15 +40,21 @@ Key key(std::string_view module, std::string_view wasmtime);  // this machine's 
 
 fs::path file(const fs::path& root, const Key& k);  // throws on a key that isn't a version, a cpu() and a SHA-256
 
-// A .cwasm file is this header, then Wasmtime's bytes (the payload): it binds the file to its key, and nothing goes to
+// A .cwasm file is this header, then Wasmtime's bytes (the payload): it ties the file to its name, and nothing goes to
 // Wasmtime's deserialize (unsafe on bytes it didn't write) unless all of it matches. ASCII lines, the last one empty:
 //   paperboat-cwasm 1 / wasmtime <version> / cpu <cpu> / module <sha256> / payload <sha256> / bytes <size> / (empty)
 std::string header(const Key& k, std::string_view payload);
 // The payload of a .cwasm file's bytes when its header is exactly header(k, payload); nothing otherwise
 std::optional<std::string_view> payload(std::string_view file, const Key& k);
 
+// The header stops a file under another module's name, a torn or flipped one, and another Wasmtime's or cpu's. It can't
+// tell a valid header around the wrong code (every field comes from the key or from the payload; only a compile ties the
+// code to its module): the cache trusts its writers, this user's programs, as the station's own files are trusted.
+// So nothing loads unless the .cwasm and its folders up to root are this user's and writable by no one else.
+//
 // The .cwasm, marked used now (prune keeps it): its file, or its payload once its header is checked (`refused` set when
 // there is a file but it isn't k's, whole: another module's, Wasmtime's or cpu's, or torn); nothing when there is none
+// (or not this user's alone: then a miss, and the next store makes its folders 0700 or fails)
 std::optional<fs::path> find(const fs::path& root, const Key& k);
 std::optional<std::string> load(const fs::path& root, const Key& k, bool* refused = nullptr);
 // header(k, cwasm) and cwasm, written to a new temp file beside it (write_new), then renamed: a reader sees all of it

@@ -142,3 +142,39 @@ TEST_CASE("module host: a .cwasm of another module, flipped or truncated is neve
   }
   fs::remove_all(root);
 }
+
+// The limit of the header (docs/runtime.md): a writer that writes a valid header around the wrong code is believed. No
+// check of the file can tell (every field comes from the key or from the payload): the cache trusts its writers, this
+// user's programs. This test pins that down, so a change to it is a change to the documented trust.
+TEST_CASE("module host: a valid header around another module's code is loaded: the cache trusts its writers", "[module_cache]") {
+  Engine engine;
+  const fs::path root = temp_dir();
+  REQUIRE(mc::compile(engine.e, kAnswer, root).from == mc::From::compiled);
+  const mc::Key k42 = mc::key(kAnswer, WASMTIME_VERSION), k7 = mc::key(kSeven, WASMTIME_VERSION);
+  const std::string f42 = read(mc::file(root, k42));
+  const auto p42 = mc::payload(f42, k42);
+  REQUIRE(p42);
+  mc::store(root, k7, *p42);  // a writer's bug: 42's code stored under 7's key, with 7's header
+  auto got = mc::compile(engine.e, kSeven, root);
+  CHECK(got.from == mc::From::cache);
+  CHECK(answer(engine.e, got.module.get()) == 42);
+  fs::remove_all(root);
+}
+
+// So only this user's own files load: the same file in a folder others can write to is compiled again, not loaded
+TEST_CASE("module host: a .cwasm in a folder others can write to is never loaded", "[module_cache]") {
+  Engine engine;
+  const fs::path root = temp_dir();
+  REQUIRE(mc::compile(engine.e, kAnswer, root).from == mc::From::compiled);
+  const mc::Key k42 = mc::key(kAnswer, WASMTIME_VERSION), k7 = mc::key(kSeven, WASMTIME_VERSION);
+  const std::string f42 = read(mc::file(root, k42));
+  mc::store(root, k7, *mc::payload(f42, k42));  // as above, but now its folder is open to the group
+  const fs::path cpu_dir = mc::file(root, k7).parent_path();
+  fs::permissions(cpu_dir, fs::perms::group_write, fs::perm_options::add);
+  auto got = mc::compile(engine.e, kSeven, root);
+  CHECK(got.from == mc::From::compiled);
+  CHECK(answer(engine.e, got.module.get()) == 7);
+  CHECK((fs::status(cpu_dir).permissions() & fs::perms::group_all) == fs::perms::none);  // the store closed it again
+  CHECK(mc::compile(engine.e, kSeven, root).from == mc::From::cache);
+  fs::remove_all(root);
+}

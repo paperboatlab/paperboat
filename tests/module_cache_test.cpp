@@ -97,6 +97,64 @@ TEST_CASE("module cache: a miss, a store, a hit; written whole or not at all", "
   fs::remove_all(root);
 }
 
+// The cache trusts its writers, so only this user's own files load: a .cwasm, or a folder from root down to it, that
+// another user owns, that the group or others can write, or that is a symlink, is a miss (not a refusal: nothing is
+// removed), and the next store closes the folders again. (Another owner needs root to set up: not tested here.)
+TEST_CASE("module cache: only a .cwasm in folders that are this user's alone loads", "[module_cache]") {
+  const fs::path root = temp_dir();
+  const fs::path f = mc::store(root, kKey, "machine code");
+  const fs::path cpu_dir = f.parent_path(), version_dir = cpu_dir.parent_path();
+  REQUIRE(mc::load(root, kKey));
+  const auto miss = [&] {
+    bool refused = true;
+    CHECK_FALSE(mc::load(root, kKey, &refused));
+    CHECK_FALSE(refused);
+    CHECK_FALSE(mc::find(root, kKey));
+    CHECK(fs::exists(f));
+  };
+  SECTION("the file writable by others") {
+    fs::permissions(f, fs::perms::others_write, fs::perm_options::add);
+    miss();
+  }
+  SECTION("the file writable by the group") {
+    fs::permissions(f, fs::perms::group_write, fs::perm_options::add);
+    miss();
+  }
+  SECTION("the cpu folder writable by the group") {
+    fs::permissions(cpu_dir, fs::perms::group_write, fs::perm_options::add);
+    miss();
+  }
+  SECTION("the version folder writable by others") {
+    fs::permissions(version_dir, fs::perms::others_write | fs::perms::others_exec, fs::perm_options::add);
+    miss();
+  }
+  SECTION("the root writable by the group") {
+    fs::permissions(root, fs::perms::group_all, fs::perm_options::add);
+    miss();
+  }
+  SECTION("the file a symlink to a good one") {
+    const fs::path real = root / "real.cwasm";
+    fs::rename(f, real);
+    fs::create_symlink(real, f);
+    miss();
+  }
+  SECTION("a folder a symlink to a good one") {
+    const fs::path real = root / "real-cpu";
+    fs::rename(cpu_dir, real);
+    fs::create_directory_symlink(real, cpu_dir);
+    miss();
+  }
+  SECTION("a store closes the folders and the file again") {
+    fs::permissions(root, fs::perms::group_all, fs::perm_options::add);
+    fs::permissions(cpu_dir, fs::perms::others_all, fs::perm_options::add);
+    fs::permissions(f, fs::perms::group_write, fs::perm_options::add);
+    mc::store(root, kKey, "machine code");
+    REQUIRE(mc::load(root, kKey));
+    CHECK(*mc::load(root, kKey) == "machine code");
+  }
+  fs::remove_all(root);
+}
+
 TEST_CASE("module cache: a hit marks the module used; prune removes what wasn't for 30 days (runtime prune)", "[module_cache]") {
   const fs::path root = temp_dir();
   const mc::Key fresh = kKey, used = {kKey.wasmtime, kKey.cpu, std::string(64, 'b')}, old = {"47.0.0", kKey.cpu, std::string(64, 'c')};

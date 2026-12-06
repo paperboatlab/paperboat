@@ -82,6 +82,23 @@ void private_dirs(const fs::path& root, const fs::path& dir) {
   }
 }
 
+// The cache trusts its writers (docs/runtime.md), so only this user may be one: the .cwasm and the folders from root
+// down to it must each be this user's, not a symlink, and writable by no one else. Anything else is not loaded
+bool trusted(const fs::path& root, const fs::path& f) {
+#ifdef _WIN32
+  (void)root, (void)f;  // %LOCALAPPDATA% is the user's own; its ACLs aren't read here
+  return true;
+#else
+  const auto own = [](const fs::path& p, bool dir) {
+    struct stat st {};
+    if (::lstat(p.c_str(), &st) != 0 || (dir ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode))) return false;
+    return st.st_uid == ::geteuid() && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+  };
+  const fs::path cpu_dir = f.parent_path(), version_dir = cpu_dir.parent_path();
+  return own(f, false) && own(cpu_dir, true) && own(version_dir, true) && own(root, true);
+#endif
+}
+
 bool is_temp(const fs::path& p) {
   const std::string n = p.filename().string();
   return n.starts_with(".") && n.find(".cwasm.tmp-") != std::string::npos;
@@ -126,7 +143,7 @@ fs::path file(const fs::path& root, const Key& k) {
 std::optional<fs::path> find(const fs::path& root, const Key& k) {
   const fs::path f = file(root, k);
   std::error_code ec;
-  if (!fs::is_regular_file(f, ec)) return std::nullopt;
+  if (!fs::is_regular_file(f, ec) || !trusted(root, f)) return std::nullopt;
   fs::last_write_time(f, fs::file_time_type::clock::now(), ec);  // used now; a read-only cache still loads
   return f;
 }

@@ -41,7 +41,8 @@ flowchart LR
   the warm pool, `tick` (idle expiry, ended instances), `reap`, `volumes`, `prune`, events.
 - `control.hpp`, `src/lib/control.cpp`: `ControlClient` (starts the daemon on demand).
 - `module_cache.hpp`, `src/lib/module_cache.cpp`: the precompile cache's layout (pb#300; docs/runtime.md): the CPU
-  key, atomic stores, `prune` (`runtime prune`). `module_cache_wasmtime.hpp`, `src/lib/module_cache_wasmtime.cpp`:
+  key, the header each `.cwasm` starts with, atomic stores, loads only from folders the user alone owns and can write
+  (the cache trusts its writers), `prune` (`runtime prune`). `module_cache_wasmtime.hpp`, `src/lib/module_cache_wasmtime.cpp`:
   `compile`, a station module through it with Wasmtime's C API, the library `paperboat::module_host`, built only with
   `-DPAPERBOAT_WASMTIME=$(scripts/wasmtime.sh)`.
 - `sha256.hpp`, `src/lib/sha256.cpp`: SHA-256 (a release's files, a module's cache key).

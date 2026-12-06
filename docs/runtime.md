@@ -242,10 +242,10 @@ both read and write:
 - `.cwasm`: a header, then what Wasmtime's `Module::serialize` writes (`wasmtime_module_serialize`, with the default
   engine config), the payload.
 
-**The header binds the file to its key.** Wasmtime checks a `.cwasm` only against its own version, config and CPU,
+**The header ties the file to its name.** Wasmtime checks a `.cwasm` only against its own version, config and CPU,
 never against the module it was compiled from, and its `deserialize` is unsafe on bytes it didn't write: a `.cwasm`
-of module A under B's name (a writer's bug, a copied home) would run A's code as B, and a torn or corrupt file would
-go to `deserialize` as it is. So every `.cwasm` starts with these ASCII lines, each ending in `\n`, the last one empty:
+of module A under B's name (a file copied or renamed, a copied home) would run A's code as B, and a torn or corrupt
+file would go to `deserialize` as it is. So every `.cwasm` starts with these ASCII lines, each ending in `\n`, the last one empty:
 
 ```text
 paperboat-cwasm 1
@@ -266,6 +266,17 @@ Both hashes are checked: the module's is computed for the key anyway, and the pa
 (SHA-256 at about 200 MB/s, `src/lib/sha256.cpp` at `-O2`: 48 ms for 9.3 MB), against the second a compile takes; the
 header fields alone would stop the wrong-name case but not a corrupt payload.
 
+**The cache trusts its writers.** The header stops a file under another module's name, a torn or flipped file, and
+another Wasmtime's or CPU's. It cannot stop a writer that puts a valid header around the wrong code (a writer's bug
+that compiles A and keys it as B, or a file made by hand): every field comes from the key or from the payload, and
+only a compile ties the code to its module, so no check of the file can tell. The writers are the user's own programs
+(Paperboat's station host, JulixBase), running as the user, who could as well change the station's own files: the
+cache is as trusted as they are, and no more. So a reader loads a `.cwasm` only when it and every folder from
+`cache/modules` down to it are owned by the user, are not symlinks, and are writable by no one else (on Linux and
+macOS; on Windows `%LOCALAPPDATA%` is the user's own). Anything else is a miss: the module is compiled, and the store
+makes the folders `0700` again, or fails and the module runs uncached. (`module_host_test` pins the limit down: a
+valid header around another module's code loads.)
+
 The `<cpu>` part keeps a `.cwasm` for each machine when two share a home, so they don't recompile over each other.
 Wasmtime still checks each payload against its own version, config and CPU when it loads it; when it refuses one, the
 host compiles the module again and replaces the file. Rules for every writer:
@@ -273,7 +284,9 @@ host compiles the module again and replaces the file. Rules for every writer:
 - Write the header and payload to a new temp file in the same folder (`.<name>.cwasm.tmp-<random>`, opened with
   `O_CREAT | O_EXCL`, mode `0600`), `fsync` it, then rename it over the `.cwasm`. Never write a `.cwasm` in place: a
   reader would see half of it, and a crash before the `fsync` could leave a torn file under the final name.
-- Folders `0700`, files `0600`. What is in them runs as machine code, so the cache is its user's alone.
+- Folders `0700`, files `0600`. What is in them runs as machine code, so the cache is its user's alone: a reader
+  refuses a `.cwasm` that isn't (above).
+- Key a `.cwasm` by the bytes it was compiled from, in the same step: the header can't catch a writer that doesn't.
 - Mark a `.cwasm` used when it loads by setting its modification time to now. A cache that can't be written still
   runs: the module is compiled each time instead.
 
