@@ -1,31 +1,32 @@
 // The terminal's palette: the screen roles, the dark-theme accents and the mark's greys from
-// @paperboatlab/ui tokens.css, nothing else (agent-docs/rebrand/apps/cli). Red only for failed.
+// @paperboatlab/ui tokens.css, nothing else (agent-docs/rebrand/apps/cli), as the kit's React-free
+// @paperboatlab/ui/palette and /glyphs give them. Red only for failed.
 
+import {GLYPH_FRAME_MS, glyphFrame} from '@paperboatlab/ui/glyphs';
+import {TERMINAL, TERMINAL_ACCENTS} from '@paperboatlab/ui/palette';
 import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
 export const C = {
-  fg: '#f2f2ee', // --text-on-screen
-  screen: '#050505', // --surface-screen: the cursor's text
-  mu: '#8a8a84', // --text-on-screen-muted
-  ln: '#6b6b66', // --night-500: box lines
-  selbg: '#2a2a2a', // --night-50: the chosen row's band
-  p: '#c9c9ce', // --slate-300: Paperboat
-  bad: '#ff5c4d', // --red-dark
-  sail: '#f2f2ee', // the mark: big sail
-  shade: '#9d9d97', // --grey-500: small sail and hull
+  fg: TERMINAL.text, // --text-on-screen
+  screen: TERMINAL.screen, // --surface-screen: the cursor's text
+  mu: TERMINAL.muted, // --text-on-screen-muted
+  ln: TERMINAL.line, // --night-500: box lines
+  selbg: TERMINAL.band, // --night-50: the chosen row's band
+  p: TERMINAL_ACCENTS.paperboat, // --slate-300: Paperboat
+  bad: TERMINAL.danger, // --danger-on-screen
+  sail: TERMINAL.text, // the mark: big sail
+  shade: TERMINAL.shade, // --grey-500: small sail and hull
 };
 
 /** An app's accent (dark theme); the platform's for anything else. */
-const ACCENT: Record<string, string> = {simplicial: '#f3b78b', articula: '#abc6ed', julix: '#cdbbf6', malachite: '#99d0ba'};
+const ACCENT: Record<string, string> = TERMINAL_ACCENTS;
 export const accent = (app?: string) => (app && ACCENT[app]) || C.p;
 
 // The spinner: the blintz turn as Paperboat Glyphs U+E000–E007, 120 ms a frame, one cell drawn two
-// wide over the space after it. Where the font can't show, ■ ◩ ◪ ◆ ◈ turns instead.
-export const FRAME_MS = 120;
-const GLYPHS = [0, 1, 2, 3, 4, 5, 5, 6, 7].map(k => String.fromCharCode(0xe000 + k));
-const FALLBACK = ['■', '◩', '◪', '◆', '◈'];
+// wide over the space after it. Where the font can't show, ■ ◩ ◪ ◆ ◈ turns instead (the kit's glyphs).
+export const FRAME_MS = GLYPH_FRAME_MS;
 
 /** Glyphs only where the terminal maps a fallback font and the font is installed; PAPERBOAT_GLYPHS=0|1 decides. */
 export function useGlyphs(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -35,5 +36,4 @@ export function useGlyphs(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(term) && dirs.some(d => existsSync(join(d, 'paperboat-glyphs.ttf')));
 }
 
-export const spinner = (frame: number, glyphs: boolean) =>
-  glyphs ? GLYPHS[frame % GLYPHS.length] : FALLBACK[Math.floor(frame / 3) % FALLBACK.length];
+export const spinner = glyphFrame;
