@@ -3,7 +3,7 @@
 // command. The Launcher lists and sets up hubs; it never picks one for an app (each app picks its own).
 
 import {useCallback, useEffect, useState} from 'react';
-import {Dialog, Icon, Key, Tabs, Tag} from '@paperboatlab/ui';
+import {AskDialog, Icon, Key, Tabs, Tag, type Ask} from '@paperboatlab/ui';
 import {HubMark, HubSettings, PLACE_NAMES, hubStatus, type Hub as KitHub, type HubPlace} from '@paperboatlab/ui/hub';
 import {isOpening, useOpening} from '@paperboatlab/ui/workspace';
 import {quoteWord as q, type Client, type Session} from '@paperboat/client/browser';
@@ -16,7 +16,6 @@ interface HubInfo {id: string; path: string; shown: string; place: HubPlace; nam
 interface Shown extends HubInfo {author: string; created: string; keep: '90d' | '1y' | 'always'; ignore: string; schema: number; holds: {notes: number; runs: number; models: number; files: number; bytes: number}}
 /** `hub history --json` */
 interface Version {id: string; time: string; author: string; what: string}
-type Ask = {title: string; note?: string; label?: string; value?: string; ok: string; danger?: boolean; run: (v: string) => void};
 
 const size = (b: number) => (b < 1e6 ? `${Math.round(b / 1e3)} kB` : b < 1e9 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1e9).toFixed(1)} GB`);
 const when = (t: string) => t.slice(0, 16).replace('T', ' ');
@@ -154,17 +153,5 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
       )}</div>
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
     </div>
-  );
-}
-
-function AskDialog({ask, onClose}: {ask: Ask; onClose: () => void}) {
-  const [v, setV] = useState(ask.value ?? '');
-  const ok = () => { if (ask.label && !v.trim()) return; onClose(); ask.run(v.trim()); };
-  return (
-    <Dialog title={ask.title} onClose={onClose}
-      actions={<><Key kind={ask.danger ? 'danger' : 'primary'} disabled={!!ask.label && !v.trim()} onClick={ok}>{ask.ok}</Key><Key shortcut="Esc" onClick={onClose}>Cancel</Key></>}>
-      {ask.note && <p>{ask.note}</p>}
-      {ask.label && <label className="well"><input autoFocus aria-label={ask.label} value={v} onChange={e => setV(e.target.value)} onKeyDown={e => e.key === 'Enter' && ok()} /></label>}
-    </Dialog>
   );
 }

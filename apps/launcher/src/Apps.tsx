@@ -1,8 +1,8 @@
 // Apps: the registry's apps as cards in their own accent, and the sessions running now.
 // Open runs `app open <app> --start --no-open` and shows the app's page in a window of its own.
 
-import {useEffect, useRef, useState} from 'react';
-import {APPS, AppMark, Dialog, Key, Menu, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
+import {useEffect, useState} from 'react';
+import {APPS, AppMark, Dialog, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
 import {quoteWord as q, type App, type Client, type Session} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
@@ -103,8 +103,6 @@ function AppCard({a, channel, session, job, onInstall, onFrom, onOpen, onStop, o
   a: App; channel: string; session?: Session; job?: string;
   onInstall: () => void; onFrom: () => void; onOpen: () => void; onStop: () => void; onUpdate: () => void; onUninstall: () => void;
 }) {
-  const [more, setMore] = useState(false);
-  const moreRef = useRef<HTMLSpanElement>(null);
   const linked = Boolean(a.installed?.from);
   const absent = !a.installed && a.available === false;  // no release on this channel yet: greyed, a checkout still installs
   const items: MenuEntry[] = [{id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom}];
@@ -131,8 +129,7 @@ function AppCard({a, channel, session, job, onInstall, onFrom, onOpen, onStop, o
           <Key size="sm" kind="primary" busy={Boolean(job)} disabled={absent} title={absent ? `${a.label} has no release on the ${channel} channel yet` : undefined} onClick={onInstall}>Install</Key>
         )}
         <span className="grow" />
-        <span ref={moreRef}><Key size="sm" kind="quiet" round icon="kebab-vertical" label="More" aria-expanded={more} onClick={() => setMore(m => !m)} /></span>
-        {more && <Menu label={`${a.label}: more`} items={items} triggerRef={moreRef} onClose={() => setMore(false)} />}
+        <MenuKey size="sm" kind="quiet" round icon="kebab-vertical" label="More" menu={`${a.label}: more`} items={items} side="above" align="end" />
       </div>
     </article>
   );

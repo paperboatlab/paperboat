@@ -1,8 +1,8 @@
 // Runtimes: only what paperboatd serves (docs/control.md). The catalog and the backends at the left; the
 // chosen runtime's instances (stats, logs, interrupt), a folder's packages, its image, the events.
 
-import {useCallback, useEffect, useRef, useState} from 'react';
-import {AppMark, APPS, Icon, Key, Menu, Pill, RuntimeMark, Spinner, Tabs, Tag, type MenuEntry} from '@paperboatlab/ui';
+import {useCallback, useEffect, useState} from 'react';
+import {AppMark, APPS, Icon, Key, MenuKey, Pill, RuntimeMark, Spinner, Tabs, Tag, type MenuEntry} from '@paperboatlab/ui';
 import {PackagePanel, type InstalledPackage, type RegistryItem} from '@paperboatlab/ui/packages';
 import {quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
@@ -175,10 +175,8 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [output, setOutput] = useState('');
-  const [menu, setMenu] = useState(false);
   const [offline, setOffline] = useState('');
   const [rev, setRev] = useState(0);
-  const pickRef = useRef<HTMLSpanElement>(null);
   const folders = useFolders(client, rt.name, rev);
   const reg = packagesOf(rt)!;
   const load = (dir: string) => {
@@ -234,10 +232,7 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
   return (
     <div className="card">
       <div className="chead"><span className="label">Folder</span>
-        <span className="folder" ref={pickRef}>
-          <button className="well sm pick" aria-expanded={menu} onClick={() => setMenu(m => !m)}>{project ? folders.name(project) : 'Choose a folder…'}<Icon name="chevron-down" /></button>
-          {menu && <Menu label="Folders" items={items} triggerRef={pickRef} onClose={() => setMenu(false)} />}
-        </span>
+        <MenuKey plain className="well sm pick" menu="Folders" menuClassName="folders" items={items}>{project ? folders.name(project) : 'Choose a folder…'}<Icon name="chevron-down" /></MenuKey>
         <span className="label">the folder you open in Julix, or a hub; each has its own packages</span></div>
       {!project ? <p className="empty-note">Choose a folder to see its packages.</p> : (
         <PackagePanel runtime={null} busy={busy} error={error} output={output} loading={error ? undefined : 'reading the packages'}

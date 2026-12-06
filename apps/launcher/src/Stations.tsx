@@ -2,7 +2,7 @@
 // `station list`: built-in and installed (the examples open from each app's Ctrl+K, pb#72). Every key is one of its commands (run, check, build, pack).
 
 import {useCallback, useEffect, useState} from 'react';
-import {Dialog, Key, Pill, Segmented, Tag} from '@paperboatlab/ui';
+import {AskDialog, Dialog, Key, Pill, Segmented, Tag} from '@paperboatlab/ui';
 import {quoteWord as q, type Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act} from './act.ts';
@@ -98,10 +98,8 @@ export function Stations({client, act}: {client: Client; act: Act}) {
       )}</div>
       {ask === 'new' && <NewStation onClose={() => setAsk(null)} onCreate={(n, l) => void create(n, l)} />}
       {ask === 'uninstall' && st && (
-        <Dialog title={`Uninstall ${st.name}?`} onClose={() => setAsk(null)}
-          actions={<><Key kind="danger" onClick={() => (setAsk(null), void run(`station uninstall ${st.name}`, `Removing ${st.name}`))}>Uninstall</Key><Key shortcut="Esc" onClick={() => setAsk(null)}>Cancel</Key></>}>
-          <p>Its folder {home(st.dir)} is removed from your stations.</p>
-        </Dialog>
+        <AskDialog onClose={() => setAsk(null)} ask={{title: `Uninstall ${st.name}?`, note: `Its folder ${home(st.dir)} is removed from your stations.`, ok: 'Uninstall', danger: true,
+          run: () => void run(`station uninstall ${st.name}`, `Removing ${st.name}`)}} />
       )}
     </div>
   );

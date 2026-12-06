@@ -292,7 +292,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.locator('.pk-card')).toContainText('installed');
   await page.getByRole('tab', {name: 'environment'}).click();
   await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
-  await page.locator('.folder .pick').click();
+  await page.locator('button.pick').click();
   await expect(page.getByRole('menu', {name: 'Folders'})).toContainText('With packages');
   await shot('folders');
   await page.keyboard.press('Escape');
