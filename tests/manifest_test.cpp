@@ -174,8 +174,22 @@ TEST_CASE("the shipped runtimes parse and are pinned", "[catalog]") {
     INFO(m.name);
     CHECK(m.pinned());
     CHECK(m.has_mode("exec"));
-    CHECK_FALSE(m.native_requires.empty());
+    if (m.modes != std::vector<std::string>{"exec"}) CHECK_FALSE(m.native_requires.empty());  // the build image has none
   }
+}
+
+TEST_CASE("the build image is an exec-only runtime, container only, and offered only once pinned (pb#300)", "[catalog]") {
+  const Manifest m = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "wasm-build" / "runtime.toml");
+  CHECK(m.name == "wasm-build");
+  CHECK(m.modes == std::vector<std::string>{"exec"});
+  CHECK(m.native_requires.empty());  // a module is the same bytes everywhere: built in the image only
+  CHECK(m.image_ref.starts_with("ghcr.io/paperboatlab/paperboat-runtime-wasm-build:" + m.version + "-r"));
+  CHECK(m.arch == std::vector<std::string>{"amd64", "arm64"});
+  if (m.enabled) {  // listed and pulled only once its published image is pinned by digest and its signer named
+    CHECK(m.pinned());
+    CHECK_FALSE(m.image_signer.empty());
+  }
+  CHECK(fs::is_regular_file(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "wasm-build" / "lib" / "build-module.sh"));
 }
 
 TEST_CASE("isolation defaults are the strictest", "[policy]") {
