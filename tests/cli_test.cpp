@@ -1716,6 +1716,36 @@ TEST_CASE("an add records the version it put in, not one the folder already had 
 // An add that replaces your record of a library (Upgrade all in Articula, a newer version asked for) takes the version
 // the old record had put in off the disk, as package remove would: nothing is left behind unrecorded. One that was
 // there before stays; a runtime that keeps one version (Julia, pip) has replaced it already, and nothing more goes.
+// pb#343: switching to a version already on disk (one a dependency brought in) takes the old record's version off the
+// disk as a fresh one does; the one switched to was there before, and stays when the add-on is removed.
+TEST_CASE("an add of a version already on disk removes the version the old record had put in (pb#343)", "[cli][package-install]") {
+  const fs::path host = kHome / "switchlibs", file = kHome / "src" / "multi3.runtime.toml";
+  fs::create_directories(host);
+  fs::create_directories(file.parent_path());
+  const std::string start = "L='" + host.string() + "'; ";
+  std::ofstream(file) << "name = \"multi3rt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n"
+                         "[packages]\nkind = \"multi3-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                      << "start = \"" << start << "\"\nuser_start = \"" << start << "\"\n"
+                      << "add = 'touch \"$L/{name} 9.9.9\"; '\nadd_version = 'touch \"$L/{name} {version}\"; '\n"
+                         "remove = 'rm -f \"$L/{name} \"*; '\nremove_version = 'rm \"$L/{name} {version}\"; '\n"
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/}\"; done; true'\n";
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
+  REQUIRE(cli({"addon", "add", "multi3-lib", "Complex@4.1.0"}, {}, kNative).ok());  // Paperboat put it in
+  std::ofstream(host / "Complex 3.2.1").put('\n');                                 // another library brought this one
+  auto r = cli({"addon", "add", "multi3-lib", "Complex@3.2.1"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(record("Complex")["there_before"] == "3.2.1");
+  CHECK_FALSE(fs::exists(host / "Complex 4.1.0"));  // the old record's: nothing is left that no record names
+  CHECK_THAT(r.stderr_text, ContainsSubstring("removed Complex 4.1.0: 3.2.1 replaces it"));
+  REQUIRE(cli({"addon", "remove", "multi3-lib", "Complex"}, {}, kNative).ok());
+  CHECK(fs::exists(host / "Complex 3.2.1"));  // there before: it stays
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "multi3rt"}).ok());
+  fs::remove_all(host);
+}
+
 TEST_CASE("an add that replaces your record of a library removes the version it had put in (review of articula#206)", "[cli][package-install]") {
   const fs::path host = kHome / "replacelibs", file = kHome / "src" / "multi2.runtime.toml";
   fs::create_directories(host);
