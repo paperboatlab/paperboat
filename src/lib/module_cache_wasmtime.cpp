@@ -23,15 +23,18 @@ std::string message(wasmtime_error_t* e) {
 Compiled compile(wasm_engine_t* engine, std::string_view wasm, const fs::path& root) {
   const Key k = key(wasm, WASMTIME_VERSION);
   From from = From::compiled;
-  if (const auto f = find(root, k)) {
+  bool refused = false;
+  // Only a payload whose header matches k (this module, this Wasmtime, this cpu, its own sha256) reaches deserialize
+  if (const auto payload = load(root, k, &refused)) {
     wasmtime_module_t* m = nullptr;
-    if (wasmtime_error_t* e = wasmtime_module_deserialize_file(engine, f->string().c_str(), &m)) {
-      message(e);  // refused: compiled again below, and replaced
-      forget(root, k);
-      from = From::recompiled;
-    } else {
+    if (wasmtime_error_t* e = wasmtime_module_deserialize(engine, reinterpret_cast<const std::uint8_t*>(payload->data()), payload->size(), &m))
+      message(e), refused = true;  // Wasmtime's own refusal: another build or engine config
+    else
       return {Module(m), From::cache};
-    }
+  }
+  if (refused) {  // compiled again below, and replaced
+    forget(root, k);
+    from = From::recompiled;
   }
   wasmtime_module_t* m = nullptr;
   if (wasmtime_error_t* e = wasmtime_module_new(engine, reinterpret_cast<const std::uint8_t*>(wasm.data()), wasm.size(), &m))

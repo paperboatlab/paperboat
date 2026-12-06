@@ -103,6 +103,7 @@ TEST_CASE("module cache: a hit marks the module used; prune removes what wasn't 
   mc::store(root, fresh, "f");
   const fs::path u = mc::store(root, used, "u"), o = mc::store(root, old, "o");
   age(u, 24h * 40), age(o, 24h * 31);
+  const auto o_bytes = fs::file_size(o);
   REQUIRE(mc::load(root, used));  // used now: kept
   CHECK((fs::last_write_time(u) > fs::file_time_type::clock::now() - 1h));  // one bool: Catch can't print a file time on macOS
   // a temp file a crashed writer left, a day old; one being written now is kept
@@ -116,7 +117,7 @@ TEST_CASE("module cache: a hit marks the module used; prune removes what wasn't 
 
   const auto gone = mc::prune(root);
   REQUIRE(gone.size() == 2);
-  CHECK(gone[0].bytes + gone[1].bytes == 5);  // "o" and "half"
+  CHECK(gone[0].bytes + gone[1].bytes == o_bytes + 4);  // o's .cwasm and "half"
   CHECK_FALSE(fs::exists(o));
   CHECK_FALSE(fs::exists(root / "47.0.0"));  // the folder it left empty
   CHECK_FALSE(fs::exists(stale));
@@ -124,5 +125,87 @@ TEST_CASE("module cache: a hit marks the module used; prune removes what wasn't 
   CHECK(mc::load(root, fresh));
   CHECK(mc::load(root, used));
   CHECK(mc::prune(fs::path(root) / "none").empty());  // no cache yet: nothing to do
+  fs::remove_all(root);
+}
+
+namespace {
+std::string read(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), {}};
+}
+void write_over(const fs::path& p, const std::string& bytes) {  // as a writer must: a temp file, renamed over
+  std::ofstream(p.string() + ".new", std::ios::binary) << bytes;
+  fs::rename(p.string() + ".new", p);
+}
+}  // namespace
+
+// A .cwasm is bound to its key: a header names the Wasmtime, the cpu, the module and the payload's sha256 and size, and
+// nothing reaches Wasmtime's deserialize (unsafe on bytes it didn't write) unless all of it matches (docs/runtime.md)
+TEST_CASE("module cache: a .cwasm's header binds it to its key; anything else is refused, never loaded", "[module_cache]") {
+  const fs::path root = temp_dir();
+  const std::string payload = "machine code";
+  const fs::path f = mc::store(root, kKey, payload);
+  const std::string bytes = read(f);
+  const std::string header = "paperboat-cwasm 1\nwasmtime 48.0.11\ncpu x86_64-bf17f8520e471888\nmodule " + std::string(64, 'a') +
+                             "\npayload " + paperboat::sha256_hex(payload) + "\nbytes 12\n\n";
+  CHECK(bytes == header + payload);
+  CHECK(mc::header(kKey, payload) == header);
+  bool refused = true;
+  CHECK(mc::load(root, kKey, &refused) == payload);
+  CHECK_FALSE(refused);
+
+  const auto refuses = [&](const std::string& what) {
+    write_over(f, what);
+    bool r = false;
+    const auto got = mc::load(root, kKey, &r);
+    CHECK_FALSE(got);
+    CHECK(r);
+  };
+  SECTION("another module's, under this one's name") {
+    const mc::Key b{kKey.wasmtime, kKey.cpu, std::string(64, 'b')};
+    refuses(read(mc::store(root, b, payload)));
+  }
+  SECTION("another Wasmtime's or cpu's") {
+    refuses(read(mc::store(root, {"47.0.0", kKey.cpu, kKey.sha256}, payload)));
+    refuses(read(mc::store(root, {kKey.wasmtime, "x86_64-0000000000000000", kKey.sha256}, payload)));
+  }
+  SECTION("one byte of the payload flipped") {
+    std::string flipped = bytes;
+    flipped.back() ^= 0x01;
+    refuses(flipped);
+  }
+  SECTION("truncated, in the payload or the header") {
+    refuses(bytes.substr(0, bytes.size() - 1));
+    refuses(bytes.substr(0, header.size()));
+    refuses(bytes.substr(0, 20));
+    refuses("");
+  }
+  SECTION("Wasmtime's bytes alone, as a cache before the header wrote them") { refuses(payload); }
+  SECTION("a missing file is a miss, not a refusal") {
+    mc::forget(root, kKey);
+    bool r = true;
+    CHECK_FALSE(mc::load(root, kKey, &r));
+    CHECK_FALSE(r);
+  }
+  fs::remove_all(root);
+}
+
+TEST_CASE("module cache: a store's temp file is made anew (O_EXCL), 0600, synced; never one already there", "[module_cache]") {
+  const fs::path root = temp_dir();
+  const fs::path f = mc::store(root, kKey, "machine code");
+  CHECK((fs::status(f).permissions() & fs::perms::all) == (fs::perms::owner_read | fs::perms::owner_write));
+  // what store writes its temp file with: a file or a symlink in the way is never written to, nor through
+  const fs::path target = root / "elsewhere", link = root / ".link.cwasm.tmp-1", there = root / ".there.cwasm.tmp-2";
+  std::ofstream(target) << "untouched";
+  fs::create_symlink(target, link);
+  CHECK_THROWS(mc::write_new(link, "replaced"));
+  CHECK(read(target) == "untouched");
+  std::ofstream(there) << "a writer's";
+  CHECK_THROWS(mc::write_new(there, "replaced"));
+  CHECK(read(there) == "a writer's");
+  const fs::path fresh = root / ".fresh.cwasm.tmp-3";
+  mc::write_new(fresh, "written");
+  CHECK(read(fresh) == "written");
+  CHECK((fs::status(fresh).permissions() & fs::perms::all) == (fs::perms::owner_read | fs::perms::owner_write));
   fs::remove_all(root);
 }

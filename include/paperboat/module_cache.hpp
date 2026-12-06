@@ -3,7 +3,7 @@
 // The precompile cache (pb#300): a station module's machine code, compiled by Wasmtime once per machine and kept as
 //   <root>/<wasmtime version>/<cpu>/<sha256 of the module>.cwasm
 // so a first run compiles (under a second) and later runs load it (milliseconds). JulixBase's Wasmtime reads and
-// writes the same files: the layout and the CPU key are documented in docs/runtime.md ("The precompile cache").
+// writes the same files: the layout, the CPU key and the header are documented in docs/runtime.md ("The precompile cache").
 // This part has no Wasmtime in it; module_cache_wasmtime.hpp compiles and loads through it (PAPERBOAT_WASMTIME).
 
 #include "paperboat/paths.hpp"
@@ -40,11 +40,23 @@ Key key(std::string_view module, std::string_view wasmtime);  // this machine's 
 
 fs::path file(const fs::path& root, const Key& k);  // throws on a key that isn't a version, a cpu() and a SHA-256
 
-// The .cwasm, marked used now (prune keeps it): its file (for Wasmtime to map), or its bytes; nothing when there is none
+// A .cwasm file is this header, then Wasmtime's bytes (the payload): it binds the file to its key, and nothing goes to
+// Wasmtime's deserialize (unsafe on bytes it didn't write) unless all of it matches. ASCII lines, the last one empty:
+//   paperboat-cwasm 1 / wasmtime <version> / cpu <cpu> / module <sha256> / payload <sha256> / bytes <size> / (empty)
+std::string header(const Key& k, std::string_view payload);
+// The payload of a .cwasm file's bytes when its header is exactly header(k, payload); nothing otherwise
+std::optional<std::string_view> payload(std::string_view file, const Key& k);
+
+// The .cwasm, marked used now (prune keeps it): its file, or its payload once its header is checked (`refused` set when
+// there is a file but it isn't k's, whole: another module's, Wasmtime's or cpu's, or torn); nothing when there is none
 std::optional<fs::path> find(const fs::path& root, const Key& k);
-std::optional<std::string> load(const fs::path& root, const Key& k);
-// Written to a temp file beside it, then renamed: a reader sees all of it or none; folders 0700, the file 0600
+std::optional<std::string> load(const fs::path& root, const Key& k, bool* refused = nullptr);
+// header(k, cwasm) and cwasm, written to a new temp file beside it (write_new), then renamed: a reader sees all of it
+// or none; folders 0700
 fs::path store(const fs::path& root, const Key& k, std::string_view cwasm);
+// `bytes` into a file that must not exist yet (O_CREAT | O_EXCL, never through a symlink), 0600, synced to disk before
+// it returns; throws, leaving no file of its own, when it can't
+void write_new(const fs::path& p, std::string_view bytes);
 void forget(const fs::path& root, const Key& k);  // one Wasmtime refused, before it is stored again
 
 struct Removed {

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 
 #include <unistd.h>
@@ -30,6 +31,22 @@ const std::string kAnswer{"\0asm\1\0\0\0"
                           "\x07\x0a\x01\x06" "answer" "\x00\x00"  // export "answer" = func 0
                           "\x0a\x06\x01\x04\x00\x41\x2a\x0b",      // body: i32.const 42
                           39};
+
+// The same module answering 7: another module, another sha256
+const std::string kSeven = [] {
+  std::string m = kAnswer;
+  m[m.size() - 2] = '\x07';
+  return m;
+}();
+
+std::string read(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), {}};
+}
+void write_over(const fs::path& p, const std::string& bytes) {  // as a writer must: a temp file, renamed over
+  std::ofstream(p.string() + ".new", std::ios::binary) << bytes;
+  fs::rename(p.string() + ".new", p);
+}
 
 struct Engine {
   wasm_engine_t* e = wasm_engine_new();
@@ -71,9 +88,8 @@ TEST_CASE("module host: compiled once, then loaded from the cache; a refused .cw
   CHECK(again.from == mc::From::cache);
   CHECK(answer(engine.e, again.module.get()) == 42);
 
-  // another build's, or broken; replaced as every writer must, by a rename: `again` maps the file it replaces
-  std::ofstream(root / "broken", std::ios::binary) << "not machine code";
-  fs::rename(root / "broken", cwasm);
+  // another build's, or broken; replaced as every writer must, by a rename
+  write_over(cwasm, mc::header(k, "not machine code") + "not machine code");
   auto fixed = mc::compile(engine.e, kAnswer, root);
   CHECK(fixed.from == mc::From::recompiled);
   CHECK(answer(engine.e, fixed.module.get()) == 42);
@@ -92,5 +108,37 @@ TEST_CASE("module host: a module that doesn't compile throws and stores nothing;
   const auto ran = mc::compile(engine.e, kAnswer, root / "file" / "modules");
   CHECK(ran.from == mc::From::compiled);
   CHECK(answer(engine.e, ran.module.get()) == 42);
+  fs::remove_all(root);
+}
+
+// Nothing reaches Wasmtime's deserialize unless the file's header matches the module's key and its payload's sha256:
+// a .cwasm of another module stored under this one's name would run the other module's code as this one
+TEST_CASE("module host: a .cwasm of another module, flipped or truncated is never loaded: compiled again, replaced", "[module_cache]") {
+  Engine engine;
+  const fs::path root = temp_dir();
+  REQUIRE(mc::compile(engine.e, kAnswer, root).from == mc::From::compiled);
+  REQUIRE(mc::compile(engine.e, kSeven, root).from == mc::From::compiled);
+  const fs::path answer_file = mc::file(root, mc::key(kAnswer, WASMTIME_VERSION)), seven = mc::file(root, mc::key(kSeven, WASMTIME_VERSION));
+  const std::string good = read(seven);
+
+  const auto recompiles = [&](const std::string& bytes) {
+    write_over(seven, bytes);
+    auto got = mc::compile(engine.e, kSeven, root);
+    CHECK(got.from == mc::From::recompiled);
+    CHECK(answer(engine.e, got.module.get()) == 7);
+    CHECK(mc::compile(engine.e, kSeven, root).from == mc::From::cache);  // replaced by a good one
+  };
+  SECTION("42's .cwasm under 7's name") { recompiles(read(answer_file)); }
+  SECTION("one byte flipped in Wasmtime's bytes") {
+    std::string flipped = good;
+    flipped[flipped.size() / 2 + flipped.size() / 4] ^= 0x01;
+    recompiles(flipped);
+  }
+  SECTION("truncated") { recompiles(good.substr(0, good.size() - 100)); }
+  SECTION("another Wasmtime's header") {
+    std::string other = good;
+    other.replace(other.find(WASMTIME_VERSION), std::string_view(WASMTIME_VERSION).size(), "0.0.1");
+    recompiles(other);
+  }
   fs::remove_all(root);
 }

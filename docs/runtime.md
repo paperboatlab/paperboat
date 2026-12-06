@@ -239,20 +239,46 @@ both read and write:
   `fpu sse2 avx2` → `x86_64-bf17f8520e471888`. In Julia:
   `bytes2hex(sha256(join(sort(unique(split(text))), " ")))[1:16]`.
 - `<sha256>`: the module's bytes, lowercase hex: a rebuilt module is a new file.
-- `.cwasm`: what Wasmtime's `Module::serialize` writes (`wasmtime_module_serialize`), with the default engine
-  config. Loaded with `Module::deserialize_file`, which maps the file.
+- `.cwasm`: a header, then what Wasmtime's `Module::serialize` writes (`wasmtime_module_serialize`, with the default
+  engine config), the payload.
+
+**The header binds the file to its key.** Wasmtime checks a `.cwasm` only against its own version, config and CPU,
+never against the module it was compiled from, and its `deserialize` is unsafe on bytes it didn't write: a `.cwasm`
+of module A under B's name (a writer's bug, a copied home) would run A's code as B, and a torn or corrupt file would
+go to `deserialize` as it is. So every `.cwasm` starts with these ASCII lines, each ending in `\n`, the last one empty:
+
+```text
+paperboat-cwasm 1
+wasmtime <wasmtime version>
+cpu <cpu>
+module <sha256 of the module>
+payload <sha256 of the payload>
+bytes <the payload's size in bytes, decimal>
+
+```
+
+The payload follows the empty line. A reader computes the key from the module's bytes, then checks the header byte
+for byte against the one it would write for that key and the payload that follows: the size first (a torn file stops
+there), then the payload's sha256 (a flipped bit). Only then does it hand the payload to `Module::deserialize`
+(`wasmtime_module_deserialize`); any mismatch is treated as a refused file: compiled again and replaced. In Julia,
+for the payload `p`: `"paperboat-cwasm 1\nwasmtime $v\ncpu $cpu\nmodule $m\npayload $(bytes2hex(sha256(p)))\nbytes $(length(p))\n\n"`.
+Both hashes are checked: the module's is computed for the key anyway, and the payload's costs about 5 ms a MB
+(SHA-256 at about 200 MB/s, `src/lib/sha256.cpp` at `-O2`: 48 ms for 9.3 MB), against the second a compile takes; the
+header fields alone would stop the wrong-name case but not a corrupt payload.
 
 The `<cpu>` part keeps a `.cwasm` for each machine when two share a home, so they don't recompile over each other.
-Wasmtime checks each `.cwasm` against its own version, config and CPU when it loads it. When Wasmtime refuses one,
-the host compiles the module again and replaces the file. The cache is a convenience: it never decides what is safe to
-run. Rules for every writer:
+Wasmtime still checks each payload against its own version, config and CPU when it loads it; when it refuses one, the
+host compiles the module again and replaces the file. Rules for every writer:
 
-- Write a temp file in the same folder (`.<name>.cwasm.tmp-<random>`), then rename it over the `.cwasm`. Never write
-  a `.cwasm` in place: a running host maps it.
+- Write the header and payload to a new temp file in the same folder (`.<name>.cwasm.tmp-<random>`, opened with
+  `O_CREAT | O_EXCL`, mode `0600`), `fsync` it, then rename it over the `.cwasm`. Never write a `.cwasm` in place: a
+  reader would see half of it, and a crash before the `fsync` could leave a torn file under the final name.
 - Folders `0700`, files `0600`. What is in them runs as machine code, so the cache is its user's alone.
 - Mark a `.cwasm` used when it loads by setting its modification time to now. A cache that can't be written still
   runs: the module is compiled each time instead.
 
 `paperboat runtime prune` removes `.cwasm` files unused for 30 days, whatever their Wasmtime version (JulixBase's
 may differ from Paperboat's), along with temp files a writer left a day ago and the folders this leaves empty.
-`--json` lists them in `modules: [{path, bytes}]`.
+`--json` lists them in `modules: [{path, bytes}]`. A host that keeps one module loaded for more than 30 days loses only
+the cache file: its code is in its own memory, copied there by `deserialize`, and the next host to load the module
+compiles it again.

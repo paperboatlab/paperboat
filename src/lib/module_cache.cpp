@@ -11,10 +11,19 @@
 #include <sstream>
 #include <stdexcept>
 
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/stat.h>
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#include <io.h>
 #include <windows.h>
-#elif defined(__APPLE__)
+#else
+#include <unistd.h>
+#endif
+#ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
 
@@ -122,13 +131,72 @@ std::optional<fs::path> find(const fs::path& root, const Key& k) {
   return f;
 }
 
-std::optional<std::string> load(const fs::path& root, const Key& k) {
+std::string header(const Key& k, std::string_view payload) {
+  check(k);
+  return "paperboat-cwasm 1\nwasmtime " + k.wasmtime + "\ncpu " + k.cpu + "\nmodule " + k.sha256 + "\npayload " + sha256_hex(payload) +
+         "\nbytes " + std::to_string(payload.size()) + "\n\n";
+}
+
+std::optional<std::string_view> payload(std::string_view file, const Key& k) {
+  // The header's own end, then exactly the header this payload would have: its size first (cheap: a torn file stops
+  // here), then its sha256 (a flipped bit)
+  const auto end = file.find("\n\n");
+  if (end == std::string_view::npos || end > 512) return std::nullopt;
+  const std::string_view head = file.substr(0, end + 2), rest = file.substr(end + 2);
+  const std::string size_line = "\nbytes " + std::to_string(rest.size()) + "\n\n";
+  if (!head.ends_with(size_line)) return std::nullopt;
+  if (head != header(k, rest)) return std::nullopt;
+  return rest;
+}
+
+std::optional<std::string> load(const fs::path& root, const Key& k, bool* refused) {
+  if (refused) *refused = false;
   const auto f = find(root, k);
   if (!f) return std::nullopt;
   std::ifstream in(*f, std::ios::binary);
   std::string bytes{std::istreambuf_iterator<char>(in), {}};
-  if (!in && !in.eof()) return std::nullopt;
+  if (in.bad()) return std::nullopt;  // unreadable now: a miss
+  const auto p = payload(bytes, k);
+  if (!p) {
+    if (refused) *refused = true;
+    return std::nullopt;
+  }
+  bytes.erase(0, bytes.size() - p->size());
   return bytes;
+}
+
+void write_new(const fs::path& p, std::string_view bytes) {
+#ifdef _WIN32
+  const int fd = ::_wopen(p.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
+  const int fd = ::open(p.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+#endif
+  if (fd < 0) throw std::runtime_error("can't make " + p.string() + ": " + std::strerror(errno));
+  bool ok = true;
+  for (std::size_t done = 0; ok && done < bytes.size();) {
+    const auto chunk = static_cast<unsigned>(std::min<std::size_t>(bytes.size() - done, 1u << 30));
+#ifdef _WIN32
+    const auto n = ::_write(fd, bytes.data() + done, chunk);
+#else
+    const auto n = ::write(fd, bytes.data() + done, chunk);
+#endif
+    if (n < 0 && errno == EINTR) continue;
+    ok = n > 0;
+    if (ok) done += static_cast<std::size_t>(n);
+  }
+  const int saved = errno;
+#ifdef _WIN32
+  ok = ok && ::_commit(fd) == 0;  // on disk before the rename: a crash leaves no torn .cwasm under its name
+  ::_close(fd);
+#else
+  ok = ok && ::fsync(fd) == 0;
+  ok = ::close(fd) == 0 && ok;
+#endif
+  if (!ok) {
+    std::error_code ec;
+    fs::remove(p, ec);
+    throw std::runtime_error("can't write " + p.string() + ": " + std::strerror(saved ? saved : errno));
+  }
 }
 
 fs::path store(const fs::path& root, const Key& k, std::string_view cwasm) {
@@ -136,20 +204,20 @@ fs::path store(const fs::path& root, const Key& k, std::string_view cwasm) {
   private_dirs(root, f.parent_path());
   std::random_device rd;
   const fs::path tmp = f.parent_path() / ("." + f.filename().string() + ".tmp-" + std::to_string(rd()));
+  write_new(tmp, header(k, cwasm) + std::string(cwasm));  // throws leaving nothing: a name taken is never ours to remove
   try {
-    {
-      std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-      fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
-      out.write(cwasm.data(), static_cast<std::streamsize>(cwasm.size()));
-      out.close();
-      if (!out) throw std::runtime_error("can't write " + tmp.string());
-    }
     fs::rename(tmp, f);  // atomic: another process loading it sees the old file or the new one
   } catch (...) {
     std::error_code ec;
     fs::remove(tmp, ec);
     throw;
   }
+#ifndef _WIN32
+  if (const int dir = ::open(f.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); dir >= 0) {  // the rename too
+    ::fsync(dir);
+    ::close(dir);
+  }
+#endif
   return f;
 }
 
