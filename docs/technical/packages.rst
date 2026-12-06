@@ -609,6 +609,20 @@ its process does), so an update still running is never taken for one cut short: 
 command meanwhile (``package list``, an install from the Launcher) leaves it be, and doctor doesn't
 report it (pb#342). Only an update whose lock no process holds is put right, under that lock.
 
+Every command that changes a package takes that lock for its own life too: ``package remove``,
+``package update``, ``package install`` (by name or ``--from``), an ``addon add`` or ``addon remove`` of an
+add-on under it (one of its add-ons, or one its update has made loose for a moment), and an app's pin
+moving it. While another process holds it, the command is refused before it reads or changes anything,
+exit 2, and the Launcher's toast says the same words (pb#351, pb#352):
+
+.. code-block:: text
+
+   paperboat: an update of qa-crayons is running; try again when it is done
+
+So a remove never runs beside an update of the same package (the update would put the package back
+without a word), and a second update never reads one half done. ``package update`` with no name skips a
+package another process is updating, says so, and updates the rest.
+
 - If the new version is already in, the update is finished.
 - Otherwise the old version is put back whole:
 

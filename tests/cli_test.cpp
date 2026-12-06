@@ -1740,6 +1740,8 @@ TEST_CASE("an add of a version already on disk removes the version the old recor
   CHECK(record("Complex")["there_before"] == "3.2.1");
   CHECK_FALSE(fs::exists(host / "Complex 4.1.0"));  // the old record's: nothing is left that no record names
   CHECK_THAT(r.stderr_text, ContainsSubstring("removed Complex 4.1.0: 3.2.1 replaces it"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("3.2.1"));  // the list it prints is after the removal (QA's nit)
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("4.1.0"));
   REQUIRE(cli({"addon", "remove", "multi3-lib", "Complex"}, {}, kNative).ok());
   CHECK(fs::exists(host / "Complex 3.2.1"));  // there before: it stays
   CHECK(cli({"daemon", "stop"}).ok());
@@ -2779,6 +2781,55 @@ TEST_CASE("a package command while an update runs leaves it be: only a dead upda
   CHECK(record("kit-a")["owner"] == "uprace");
   CHECK_FALSE(fs::exists(journal));
   REQUIRE(cli({"package", "remove", "uprace"}).ok());
+  remove_app("demo");
+}
+
+// QA before 0.3.0 (NEW-1, NEW-2): a command that changes a package while another process updates it is refused, in
+// words, at either step of the update; it never runs beside it (a remove the update then undid) nor reads it half done.
+TEST_CASE("a command that changes a package while it updates is refused: an update of it is running (pb#351, pb#352)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("upbusy", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  const fs::path journal = kHome / "packages" / "updating" / "upbusy.toml";
+  const std::string running = "an update of upbusy is running; try again when it is done";
+  for (const std::string step : {"removing", "installing"}) {
+    INFO("held while " << step);
+    set_version(dir, "upbusy", step == "removing" ? "1.1.0" : "1.2.0", kKit);
+    std::ofstream(kHome / "demo-list.json") << R"([{"name":"kit-a"}])";
+    const fs::path go = kHome / ("go-" + step);
+    const std::string hold = (step == "removing" ? "update-removing:" : "update-remove:") + go.string();
+    auto update = std::async(std::launch::async, [&] { return cli({"package", "update", "upbusy"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", hold}}); });
+    for (int i = 0; i < 200 && !(fs::exists(journal) && toml::parse_file(journal.string())["step"].value_or(std::string()) == step); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    REQUIRE(fs::exists(journal));
+    for (const std::vector<std::string>& c : std::vector<std::vector<std::string>>{
+             {"package", "remove", "upbusy"}, {"package", "update", "upbusy"}, {"package", "install", "--from", dir.string()}, {"package", "install", "upbusy"}}) {
+      const auto r = cli(c);
+      INFO(c[1] << ": " << r.stdout_text << r.stderr_text);
+      CHECK(r.exit_code == 2);
+      CHECK_THAT(r.stderr_text, ContainsSubstring(running));
+      CHECK_THAT(r.stdout_text, !ContainsSubstring("removed"));
+    }
+    if (step == "installing") {  // an add-on the update has in hand (loose for a moment, its pending_owner): not yours to remove now
+      std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+          << "\n[[addon]]\nkind = \"demo-kit\"\nname = \"kit-z\"\nowner = \"loose\"\npending_owner = \"upbusy\"\nsource = \"/nowhere\"\n";
+      const auto r = cli({"addon", "remove", "demo-kit", "kit-z"});
+      INFO(r.stderr_text);
+      CHECK(r.exit_code == 2);
+      CHECK_THAT(r.stderr_text, ContainsSubstring(running));
+    }
+    std::ofstream(go) << "";
+    const auto r = update.get();
+    INFO(r.stderr_text);
+    CHECK(r.ok());
+  }
+  // the updates finished alone: one record, the last version's, its add-on with it
+  const auto pk = json::parse(cli({"package", "list", "--json"}).stdout_text);
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["version"] == "1.2.0");
+  CHECK(record("kit-a")["owner"] == "upbusy");
+  CHECK(cli({"addon", "remove", "demo-kit", "kit-z"}).ok());  // once the update is done, it is
+  REQUIRE(cli({"package", "remove", "upbusy"}).ok());
   remove_app("demo");
 }
 

@@ -50,6 +50,8 @@ test('an event in words: what changed, how many add-ons, where it started', () =
   assert.equal(note.why, check);
   assert.doesNotMatch(note.detail, /every folder|conflicts with your packages/);
   assert.equal(refusalReason('plots is needed by tools; nothing was changed'), 'plots is needed by tools');
+  // a command while an update of that package runs (pb#351): the Launcher says the CLI's words whole
+  assert.equal(refusalReason('paperboat: an update of qa-crayons is running; try again when it is done\n'), 'an update of qa-crayons is running; try again when it is done');
   assert.equal(refusalReason(''), '');
   // a job's whole output (the TUI's): the CLI's progress lines first, its refusal after `paperboat: ` (pb#323)
   assert.equal(refusalReason('checking six against your packages (python)…\n' +

@@ -711,6 +711,64 @@ struct FileLock {
   FileLock(const FileLock&) = delete;
   FileLock& operator=(const FileLock&) = delete;
 };
+// An update holds <name>.lock for its whole life, from its journal's first step until the journal goes (pb#342): an flock,
+// which goes when its process dies, so a journal whose lock can be taken is one cut short, and one whose lock is held is
+// an update still running, which another package command leaves be. Never unlinked: a healer holding the old file's
+// lock would take a new update's journal for its own.
+fs::path update_lock(const std::string& name) { return paths::home() / "packages" / "updating" / (name + ".lock"); }
+// The lock if no one holds it (fd >= 0), else nothing (fd < 0): an update is running.
+struct TryLock {
+  int fd = -1;
+  explicit TryLock(const fs::path& lock) {
+    std::error_code ec;
+    fs::create_directories(lock.parent_path(), ec);
+    fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0) ::close(fd), fd = -1;
+  }
+  ~TryLock() { if (fd >= 0) ::close(fd); }
+  TryLock(const TryLock&) = delete;
+  TryLock& operator=(const TryLock&) = delete;
+};
+// A command that changes a package holds that package's update lock for its life (pb#351, pb#352): a remove, an
+// update, an install, an add-on add or remove under it, a pin move. One while another process holds it is refused,
+// never interleaved: the remove undone by the update that ran beside it was QA's NEW-1. Within one process it is
+// taken once (an update removes and installs the package itself; a heal installs it back): held names are counted.
+// `must` false only tries: a heal leaves an update still running be.
+std::map<std::string, int>& package_locks() {
+  static std::map<std::string, int> held;
+  return held;
+}
+std::string update_running(const std::string& name) { return "an update of " + name + " is running; try again when it is done"; }
+struct PackageLock {
+  std::string name;
+  int fd = -1;
+  bool held = false;
+  explicit PackageLock(const std::string& n, bool must = true) : name(n) {
+    auto& locks = package_locks();
+    if (const auto it = locks.find(n); it != locks.end()) {
+      ++it->second, held = true;
+      return;
+    }
+    TryLock t(update_lock(n));
+    if (t.fd < 0) {
+      if (must) throw Failure(update_running(n), 2);
+      return;
+    }
+    std::swap(fd, t.fd);
+    locks[n] = 1, held = true;
+  }
+  ~PackageLock() {
+    if (!held) return;
+    auto& locks = package_locks();
+    if (--locks[name] == 0) locks.erase(name);
+    if (fd >= 0) ::close(fd);  // only the first taker has it, and it is the last to go
+  }
+  PackageLock(const PackageLock&) = delete;
+  PackageLock& operator=(const PackageLock&) = delete;
+};
+// The packages an add-on is under: its owners, and the one whose transaction has it now (pending_owner), each held.
+std::vector<std::unique_ptr<PackageLock>> lock_owners(const std::vector<toml::table>& rows, const std::string& kind, const std::string& name, const std::string& project);
+
 struct AppLock : FileLock {
   explicit AppLock(const std::string& app) : FileLock(sessions_dir() / (app + ".lock")) {}
 };
@@ -1998,6 +2056,16 @@ std::vector<std::string> owners_of(const toml::table& r) {
   }
   return out;
 }
+std::vector<std::unique_ptr<PackageLock>> lock_owners(const std::vector<toml::table>& rows, const std::string& kind, const std::string& name, const std::string& project) {
+  std::vector<std::unique_ptr<PackageLock>> held;
+  for (const auto& r : rows) {
+    if (!same_addon(r, kind, name, project)) continue;
+    auto under = owners_of(r);
+    if (const std::string p = r["pending_owner"].value_or(std::string()); !p.empty()) under.push_back(p);
+    for (const auto& p : under) held.push_back(std::make_unique<PackageLock>(p));
+  }
+  return held;
+}
 
 void set_owners(toml::table& r, const std::vector<std::string>& owners) {
   toml::array arr;
@@ -2099,6 +2167,7 @@ int addon_add(Args& a) {
     if (a.has("--project")) project = fs::absolute(a.get("--project")).string();
     // a URL or a folder given as a path (./Foo) by its last part, as packages() names it; else name[@version]
     if (name.empty()) name = source.find('/') != std::string::npos ? base(source) : spec(source).first;
+    const auto busy = lock_owners(load_state(), kind, name, project);  // one an update has in hand is refused (pb#351)
     // The versions there before: natively omc's user scope is the host's ~/.openmodelica, shared with OMEdit, so the
     // version recorded (what remove takes out again, and only that) is the one the add put in, never one it found.
     Args before = a;
@@ -2119,7 +2188,20 @@ int addon_add(Args& a) {
     for (const auto& p : last_packages)
       if (p["name"] == name) had.insert(p["version"].get<std::string>());
     a.pos = {h.runtime, source};
-    if (const int code = packages(a, "add"); code != 0) return code;
+    // what the add prints (the runtime's list) is kept until the old version is gone, so it never lists the one this
+    // add removes (QA, pb#343's nit)
+    std::ostringstream shown;
+    bool replaced = false;
+    {
+      auto* const out = std::cout.rdbuf(shown.rdbuf());
+      try {
+        if (const int code = packages(a, "add"); code != 0) return std::cout.rdbuf(out), std::cout << shown.str(), code;
+      } catch (...) {
+        std::cout.rdbuf(out);
+        throw;
+      }
+      std::cout.rdbuf(out);
+    }
     const std::string asked = spec(source).second;
     for (const auto& p : last_packages)
       if (p["name"] == name && !had.contains(p["version"].get<std::string>()) && (version.empty() || p["version"] == asked))
@@ -2145,6 +2227,7 @@ int addon_add(Args& a) {
           auto* const out = std::cout.rdbuf(quiet.rdbuf());
           try {
             packages(off, "remove");
+            replaced = true;
             std::cerr << "removed " << name << " " << was << ": " << now << " replaces it\n";
           } catch (const std::exception& e) {  // the new one is in and recorded: the old one is said, not fatal
             std::cerr << "paperboat: " << name << " " << was << " stays on disk: " << e.what() << "\n";
@@ -2152,6 +2235,17 @@ int addon_add(Args& a) {
           std::cout.rdbuf(out);
         }
       }
+    }
+    if (!replaced) {
+      std::cout << shown.str();
+    } else if (a.json_out) {  // the list as it is now, after the removal
+      json j = json::parse(shown.str());
+      j["packages"] = last_packages;
+      print_json(j);
+    } else if (!last_packages.empty()) {
+      std::vector<std::vector<std::string>> table;
+      for (const auto& p : last_packages) table.push_back({p["name"], p["version"]});
+      print_table({"PACKAGE", "VERSION"}, table);
     }
   } else if (h.via == "runtime") {  // a runtime manifest, where the catalog finds it
     if (!file) throw Failure("a runtime add-on is its runtime.toml file", 2);
@@ -2181,6 +2275,7 @@ int addon_add(Args& a) {
     if (h.install.empty() || h.cli.empty()) throw Failure(h.by + " declares " + kind + " but no install command for it", 2);
     if (name.empty()) name = base(folder ? fs::canonical(source).string() : url);
     if (!valid_addon_name(name)) throw Failure("which name? '" + name + "' isn't one (letters, digits, . _ -): --name <name>", 2);
+    const auto busy = lock_owners(load_state(), kind, name, project);  // one an update has in hand is refused (pb#351)
     fs::path dir = fs::absolute(source);
     const fs::path stage = paths::home() / "cache" / "addons" / (kind + "-" + name);
     struct Cleanup {
@@ -2232,6 +2327,7 @@ int addon_remove(Args& a) {
   auto rows = load_state();
   const auto it = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name, project); });
   if (it == rows.end()) throw Failure("no " + kind + " " + name + (project.empty() ? "" : " in " + project) + " was added · paperboat addon list", 2);
+  const auto busy = lock_owners(rows, kind, name, project);  // one an update has in hand is refused (pb#351)
   if (const std::string owner = (*it)["owner"].value_or(std::string("loose")); owner != "loose")
     throw Failure(kind + " " + name + " came with package " + owner + ": paperboat package remove " + owner, 2);
   const auto kinds = declared_kinds();
@@ -3196,6 +3292,8 @@ int package_install(Args& a) {
   }
   const PackageManifest p = package_from(dir.string());
   if (g_subject.empty()) g_subject = p.name;
+  std::optional<PackageLock> busy;  // refused while an update of it runs (pb#351); a dry run changes nothing
+  if (!a.has("--dry-run")) busy.emplace(p.name);
   std::optional<HubInfo> hub;  // one that lives in a hub: installed for you, recorded from it (paperboat#259)
   if (a.has("--hub")) {
     hub = read_hub(a.get("--hub"));
@@ -3613,6 +3711,7 @@ void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string&
 // then each installed in that order; if one fails, every package this command installed is removed again.
 int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
   const auto [name, range] = spec(spec_text);
+  const PackageLock busy(name);  // refused while an update of it runs (pb#351)
   const State s = load_all();
   if (std::ranges::any_of(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; }))
     throw Failure(name + " is installed · paperboat package update " + name, 2);
@@ -3722,24 +3821,6 @@ void set_pin(const std::string& name, const std::string& app, bool yours) {
 // short (killed, a power cut) is put right by the next package command, or reported by doctor (review of pb#278).
 fs::path update_journal(const std::string& name) { return paths::home() / "packages" / "updating" / (name + ".toml"); }
 bool in_update = false;  // an update's own installs never put right the update they are part of
-// An update holds <name>.lock for its whole life, from its journal's first step until the journal goes (pb#342): an flock,
-// which goes when its process dies, so a journal whose lock can be taken is one cut short, and one whose lock is held is
-// an update still running, which another package command leaves be. Never unlinked: a healer holding the old file's
-// lock would take a new update's journal for its own.
-fs::path update_lock(const std::string& name) { return paths::home() / "packages" / "updating" / (name + ".lock"); }
-// The lock if no one holds it (fd >= 0), else nothing (fd < 0): an update is running.
-struct TryLock {
-  int fd = -1;
-  explicit TryLock(const fs::path& lock) {
-    std::error_code ec;
-    fs::create_directories(lock.parent_path(), ec);
-    fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0) ::close(fd), fd = -1;
-  }
-  ~TryLock() { if (fd >= 0) ::close(fd); }
-  TryLock(const TryLock&) = delete;
-  TryLock& operator=(const TryLock&) = delete;
-};
 // The tests' stand-in for a slow install: PAPERBOAT_TEST_HOLD_AFTER=<step>:<file> waits there until <file> is (60 s at most).
 void test_hold(const std::string& step) {
   const char* v = std::getenv("PAPERBOAT_TEST_HOLD_AFTER");
@@ -3804,7 +3885,7 @@ void move_pin(Args& a, const toml::table& r, const std::string& version) {
   if (!find_in_indexes(indexes, name, version, true)) throw Failure("no index has " + name + " " + version + ", so " + name + " stays at " + was, 1);
   std::error_code ec;
   fs::create_directories(update_journal(name).parent_path());
-  const FileLock live(update_lock(name));  // held while the move runs: no other command takes it for one cut short
+  const PackageLock live(name);  // held while the move runs: refused while another command has it (pb#351)
   const auto journal = [&](const char* step) {
     const fs::path tmp = update_journal(name).string() + ".tmp";
     std::ofstream(tmp) << toml::table{{"name", name}, {"from", was}, {"to", version}, {"source", source}, {"commit", commit}, {"project", ""}, {"step", step}}
@@ -3925,6 +4006,7 @@ void drop_pins(Args& a, const std::string& app) {
 int package_remove(Args& a) {
   heal_updates(a, true);
   const std::string name = need_arg(a, "package");
+  const PackageLock busy(name);  // refused while an update of it runs, never undone by it (pb#351)
   if (const auto r = package_record(name); r && !pinned_by(*r).empty())
     throw Failure(name + " comes with " + app_label(pinned_by(*r)) + ": it goes when " + app_label(pinned_by(*r)) + " goes", 2);
   remove_package(a, name, true);
@@ -3961,8 +4043,8 @@ json heal_updates(Args& a, bool fix) {
   std::error_code ec;
   for (const auto& e : fs::directory_iterator(paths::home() / "packages" / "updating", ec)) {
     if (e.path().extension() != ".toml") continue;  // a journal half written is the step before it: nothing was done yet
-    const TryLock dead(update_lock(e.path().stem().string()));
-    if (dead.fd < 0) continue;  // its update is still running (pb#342)
+    const PackageLock dead(e.path().stem().string(), false);
+    if (!dead.held) continue;  // its update is still running (pb#342)
     if (!fs::exists(e.path())) continue;  // it finished while this one waited
     toml::table j;
     try {
@@ -4046,16 +4128,29 @@ json heal_updates(Args& a, bool fix) {
 // its kept source. Add-ons a folder had from before user scope only stay in it until package doctor --fix.
 int package_update(Args& a) {
   heal_updates(a, true);
-  const State s = load_all();
   std::vector<std::string> names = a.pos;
-  if (names.empty())  // every package, but those that come with an app: they update with it
-    for (const auto& r : s.packages)
-      if (pinned_by(r).empty()) names.push_back(r["name"].value_or(std::string()));
-  for (const auto& r : s.packages)
-    if (const std::string app = pinned_by(r); !app.empty() && std::ranges::find(a.pos, r["name"].value_or(std::string())) != a.pos.end())
-      throw Failure(r["name"].value_or(std::string()) + " comes with " + app_label(app) + ": it updates when " + app_label(app) + " updates", 2);
+  {
+    const State first = load_all();
+    if (names.empty())  // every package, but those that come with an app: they update with it
+      for (const auto& r : first.packages)
+        if (pinned_by(r).empty()) names.push_back(r["name"].value_or(std::string()));
+    for (const auto& r : first.packages)
+      if (const std::string app = pinned_by(r); !app.empty() && std::ranges::find(a.pos, r["name"].value_or(std::string())) != a.pos.end())
+        throw Failure(r["name"].value_or(std::string()) + " comes with " + app_label(app) + ": it updates when " + app_label(app) + " updates", 2);
+  }
   json done = json::array();
   for (const auto& name : names) {
+    // held for this package's whole update, and taken before its record is read: another command's update or remove
+    // of it is refused, never read half done (pb#351, pb#352). Updating every package, one being updated is said and left.
+    std::optional<PackageLock> live;
+    try {
+      live.emplace(name);
+    } catch (const Failure& e) {
+      if (!a.pos.empty()) throw;
+      std::cerr << "paperboat: " << e.what() << "\n";
+      continue;
+    }
+    const State s = load_all();
     const auto rec = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
     if (rec == s.packages.end()) throw Failure("no package " + name + " is installed · paperboat package list", 2);
     const std::string source = (*rec)["source"].value_or(std::string()), version = (*rec)["version"].value_or(std::string()),
@@ -4128,7 +4223,6 @@ int package_update(Args& a) {
       throw Failure(name + " " + next->version + " can't install, so " + name + " stays at " + version + ":" + why, 1);
     }
     fs::create_directories(update_journal(name).parent_path());
-    const FileLock live(update_lock(name));  // held until this update is done: no other command takes it for one cut short
     const auto journal = [&](const char* step) {  // written whole before each step, so a cut-short update says where it stopped
       const fs::path tmp = update_journal(name).string() + ".tmp";
       std::ofstream(tmp) << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit},
@@ -4148,6 +4242,7 @@ int package_update(Args& a) {
       save_all(now);
     };
     journal("removing");
+    test_hold("update-removing");
     in_update = true;
     {
       StdoutToStderr quiet;
