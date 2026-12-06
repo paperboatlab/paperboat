@@ -104,7 +104,7 @@ TEST_CASE("module cache: a hit marks the module used; prune removes what wasn't 
   const fs::path u = mc::store(root, used, "u"), o = mc::store(root, old, "o");
   age(u, 24h * 40), age(o, 24h * 31);
   REQUIRE(mc::load(root, used));  // used now: kept
-  CHECK(fs::last_write_time(u) > fs::file_time_type::clock::now() - 1h);
+  CHECK((fs::last_write_time(u) > fs::file_time_type::clock::now() - 1h));  // one bool: Catch can't print a file time on macOS
   // a temp file a crashed writer left, a day old; one being written now is kept
   const fs::path stale = mc::file(root, fresh).parent_path() / ".x.cwasm.tmp-1", writing = stale.parent_path() / ".y.cwasm.tmp-2";
   std::ofstream(stale) << "half", std::ofstream(writing) << "half";
