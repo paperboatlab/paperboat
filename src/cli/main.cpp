@@ -17,6 +17,7 @@
 #include "paperboat/catalog.hpp"
 #include "paperboat/control.hpp"
 #include "paperboat/manifest.hpp"
+#include "paperboat/module_cache.hpp"
 #include "paperboat/fetch.hpp"
 #include "paperboat/index.hpp"
 #include "paperboat/package.hpp"
@@ -1654,13 +1655,20 @@ int runtime_interrupt(Args& a) {
   return 0;
 }
 
+// The package volumes of deleted projects (paperboatd's), and the precompiled station modules no run used for 30
+// days (the precompile cache, pb#300: whatever their Wasmtime, as JulixBase's may be another)
 int runtime_prune(Args& a) {
-  const json r = daemon(a).call("prune", {{"dry_run", a.has("--dry-run")}});
+  const bool dry = a.has("--dry-run");
+  json r = daemon(a).call("prune", {{"dry_run", dry}});
+  r["modules"] = json::array();
+  for (const auto& m : module_cache::prune(module_cache::root(), std::chrono::hours(24 * 30), dry))
+    r["modules"].push_back({{"path", m.path.string()}, {"bytes", m.bytes}});
   if (a.json_out) return print_json(r), 0;
+  const char* verb = dry ? "would remove " : "removed ";
   for (const auto& x : r["removed"])
-    std::cout << (a.has("--dry-run") ? "would remove " : "removed ") << x["path"].get<std::string>() << " (" << x["project"].get<std::string>()
-              << " is gone)\n";
-  if (r["removed"].empty()) std::cout << "Nothing to remove.\n";
+    std::cout << verb << x["path"].get<std::string>() << " (" << x["project"].get<std::string>() << " is gone)\n";
+  for (const auto& x : r["modules"]) std::cout << verb << x["path"].get<std::string>() << " (a module no run used for 30 days)\n";
+  if (r["removed"].empty() && r["modules"].empty()) std::cout << "Nothing to remove.\n";
   return 0;
 }
 

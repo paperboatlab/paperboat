@@ -45,7 +45,8 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
-      - run: scripts/build.sh
+      # with Wasmtime's C API: the precompile cache's module host and its tests (pb#300)
+      - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       - run: scripts/test.sh
       # the runtimes' images, saved once per set of image refs: a pull, not a download from Docker Hub
       - if: steps.changes.outputs.container != 'false'

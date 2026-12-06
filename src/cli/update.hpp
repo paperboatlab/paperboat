@@ -5,6 +5,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "paperboat/sha256.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -44,9 +46,9 @@ std::map<std::string, std::string> parse_sums(std::string_view text);
 // The hex SHA-256 the release publishes for `a`: GitHub's digest, else the SHA256SUMS line; "" when neither.
 std::string expected_sha256(const Asset& a, const std::map<std::string, std::string>& sums);
 
-// FIPS 180-4 SHA-256, as lowercase hex.
-std::string sha256_hex(std::string_view data);
-std::string sha256_file(const std::filesystem::path& file);
+// FIPS 180-4 SHA-256, as lowercase hex (paperboat/sha256.hpp)
+using paperboat::sha256_hex;
+using paperboat::sha256_file;
 
 // The command that installs `files` as root, asking for the password the system's way: pkexec (polkit's
 // dialog) for dnf and apt-get, the administrator authorization (osascript … with administrator privileges)

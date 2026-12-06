@@ -165,7 +165,7 @@ group = "Runtimes"
 id = "runtime.prune"
 name = "runtime prune"
 args = "[--dry-run]"
-desc = "Remove package volumes of deleted projects"
+desc = "Remove package volumes of deleted projects, and station modules unused for 30 days"
 group = "Runtimes"
 
 [[command]]

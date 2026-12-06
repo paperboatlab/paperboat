@@ -137,7 +137,7 @@ Runtimes
    * - ``runtime interrupt <kernel>``
      - Interrupt a kernel's running cell
    * - ``runtime prune [--dry-run]``
-     - Remove package volumes of deleted projects
+     - Remove package volumes of deleted projects, and station modules unused for 30 days
    * - ``runtime events``
      - Follow runtime events as they happen
    * - ``module build <folder> [--to <folder>]``

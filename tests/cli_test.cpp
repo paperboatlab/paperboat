@@ -424,6 +424,32 @@ TEST_CASE("daemon stop: paperboatd is gone in moments", "[cli]") {
   fs::remove_all(kHome);
 }
 
+// The precompile cache (pb#300): a module no run loaded for 30 days goes with the volumes of deleted projects
+TEST_CASE("runtime prune: cached modules unused for 30 days too", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  const fs::path dir = kHome / "cache" / "modules" / "48.0.11" / "x86_64-0123456789abcdef";
+  fs::create_directories(dir);
+  const fs::path old = dir / (std::string(64, 'a') + ".cwasm"), used = dir / (std::string(64, 'b') + ".cwasm");
+  std::ofstream(old) << "old", std::ofstream(used) << "used";
+  fs::last_write_time(old, fs::file_time_type::clock::now() - std::chrono::hours(24 * 31));
+
+  const auto dry = cli({"runtime", "prune", "--dry-run", "--json"}, {}, env);
+  REQUIRE(dry.ok());
+  const auto j = json::parse(dry.stdout_text);
+  REQUIRE(j["modules"].size() == 1);
+  CHECK(j["modules"][0]["path"] == old.string());
+  CHECK(j["modules"][0]["bytes"] == 3);
+  CHECK(fs::exists(old));
+
+  const auto r = cli({"runtime", "prune"}, {}, env);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("removed " + old.string() + " (a module no run used for 30 days)"));
+  CHECK_FALSE(fs::exists(old));
+  CHECK(fs::exists(used));
+  CHECK(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("the channel is kept", "[cli]") {
   CHECK(cli({"channel"}).stdout_text == "release\n");
   CHECK(cli({"channel", "beta"}).ok());
