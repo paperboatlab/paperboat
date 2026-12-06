@@ -352,6 +352,35 @@ toml::table registry_entry(const std::string& app) {
   throw Failure("no app named " + app + " in the registry; paperboat app list shows them", 2);
 }
 
+// The add-on kinds an app uses (`uses = ["julia-package"]`, pb#258): an app hears packages.changed for these. The
+// kinds it declares itself (addons.toml) it uses too; a runtime's kind (julia-package) only when it says so.
+json app_uses(const toml::table& e) {
+  json out = json::array();
+  if (e["uses"] && !e["uses"].as_array()) throw Failure("apps.toml: " + e["name"].value_or(std::string()) + "'s uses is a list of kinds: uses = [\"julia-package\"]");
+  if (const auto* u = e["uses"].as_array())
+    for (const auto& x : *u) {
+      const auto kind = x.value<std::string>();
+      if (!kind || !valid_addon_name(*kind)) throw Failure("apps.toml: " + e["name"].value_or(std::string()) + "'s uses has a kind that isn't one: letters, digits, . _ -");
+      out.push_back(*kind);
+    }
+  return out;
+}
+
+// The packages that come with an app (RFC §8, pb#258): its entry's [packages], each at an exact version
+// (`packages = { julixplot = "0.4.1" }`). The app pins them: they install and go with it.
+json app_pins(const toml::table& e) {
+  json out = json::object();
+  if (e["packages"] && !e["packages"].as_table()) throw Failure("apps.toml: " + e["name"].value_or(std::string()) + "'s packages is a table: packages = { julixplot = \"0.4.1\" }");
+  if (const auto* t = e["packages"].as_table())
+    for (const auto& [name, v] : *t) {
+      const auto version = v.value<std::string>();
+      if (!version || !valid_version(*version))
+        throw Failure("apps.toml: " + e["name"].value_or(std::string()) + " pins " + std::string(name.str()) + " at a version that isn't one: exact, as \"0.4.1\"");
+      out[std::string(name.str())] = *version;
+    }
+  return out;
+}
+
 std::string need_arg(Args& a, const char* what) {
   if (a.arg(0).empty()) throw Failure(std::string("which ") + what + "? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   return a.arg(0);
@@ -832,6 +861,7 @@ int app_list(Args& a) {
     } catch (const Failure&) {
     }
     json rts = json::array(), opens = json::array();
+    const json uses = app_uses(e), pins = app_pins(e);
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
     // the file types it owns (paperboat-ui#116): bare extensions, lower case, each in one app's entry only
@@ -848,7 +878,7 @@ int app_list(Args& a) {
     out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())},
                    {"description", e["description"].value_or(std::string())}, {"installed", installed(name)},
                    {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })},
-                   {"runtimes", rts}, {"opens", opens}, {"repo", e["repo"].value_or(std::string())}, {"available", available}, {"stale", stale}});
+                   {"runtimes", rts}, {"opens", opens}, {"uses", uses}, {"packages", pins}, {"repo", e["repo"].value_or(std::string())}, {"available", available}, {"stale", stale}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -890,6 +920,10 @@ void write_desktop_entry(const std::string& app, const toml::table& e, bool chec
 }
 
 void install_waiting(Args& a);
+std::vector<std::string> sync_pins(Args& a, const std::string& app);
+void drop_pins(Args& a, const std::string& app);
+std::vector<std::string> pins_missing(const std::string& app);
+std::string app_label(const std::string& app);
 int app_install(Args& a) {
   const std::string spec = need_arg(a, "app");
   const std::string app = spec.substr(0, spec.find('@'));
@@ -918,6 +952,7 @@ int app_install(Args& a) {
   write_desktop_entry(app, e, !from.empty());
   pull_runtimes(a, e);
   install_waiting(a);  // the kinds it declares may be what packages' add-ons wait for
+  sync_pins(a, app);   // the packages that come with it
   if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}}), 0;
   std::cout << "installed " << app << (from.empty() ? " " + version : " from " + from) << " · paperboat app open " << app << "\n";
   return 0;
@@ -940,6 +975,7 @@ int app_update(Args& a) {
     write_marker(app, rel["version"].get<std::string>(), "");
     write_desktop_entry(app, e, false);
   }
+  sync_pins(a, app);  // a release that changes a pin updates the package
   if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", newer}}), 0;
   std::cout << app << " " << installed(app)["version"].get<std::string>() << (newer ? " installed\n" : " is the newest on " + channel() + "\n");
   return 0;
@@ -964,7 +1000,10 @@ int app_uninstall(Args& a) {
     apps.push_back(need_name(a, "app"));
     if (installed(apps[0]).is_null()) throw Failure(apps[0] + " is not installed", 2);
   }
-  for (const auto& app : apps) remove_app(app);
+  for (const auto& app : apps) {
+    drop_pins(a, app);
+    remove_app(app);
+  }
   if (a.json_out) return print_json({{"removed", apps}}), 0;
   if (apps.empty()) std::cout << "No apps are installed.\n";
   for (const auto& app : apps) std::cout << "removed " << app << "; your projects stay\n";
@@ -2205,6 +2244,22 @@ int package_doctor(Args& a) {
   for (const auto& [kind, bys] : by_kind)
     if (bys.size() > 1) problem(kind + " is declared by both " + bys[0] + " and " + bys[1], "remove one of the two apps");
 
+  {  // the packages that come with each installed app (pb#258)
+    std::error_code ec;
+    std::vector<std::string> apps;
+    for (const auto& f : fs::directory_iterator(paths::home() / "apps", ec))
+      if (f.path().extension() == ".toml") apps.push_back(f.path().stem().string());
+    std::ranges::sort(apps);
+    for (const auto& app : apps) {
+      const auto missing = pins_missing(app);
+      if (missing.empty()) continue;
+      if (fix && sync_pins(a, app).empty()) {
+        for (const auto& m : missing) fixed.push_back("installed what comes with " + app_label(app) + " (" + m.substr(0, m.find(" comes with")) + ")");
+        continue;
+      }
+      for (const auto& m : missing) problem(m, "paperboat package doctor --fix installs it");
+    }
+  }
   auto rows = load_state();
   const auto rows_before = rows.size();
   std::vector<toml::table> adopt;
@@ -3302,9 +3357,149 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
   return 0;
 }
 
+// ── packages that come with an app (RFC §8, pb#258) ──
+
+// The app a package's record says pins it (`by = "app:julix"`), else "".
+std::string pinned_by(const toml::table& r) {
+  const std::string by = r["by"].value_or(std::string());
+  return by.starts_with("app:") ? by.substr(4) : "";
+}
+std::string app_label(const std::string& app) {
+  try {
+    return registry_entry(app)["label"].value_or(app);
+  } catch (const std::exception&) {
+    return app;
+  }
+}
+json pins_of(const std::string& app) {
+  try {
+    return app_pins(registry_entry(app));
+  } catch (const std::exception&) {  // an app no longer in the registry pins nothing
+    return json::object();
+  }
+}
+
+std::optional<toml::table> package_record(const std::string& name) {
+  for (const auto& r : load_all().packages)
+    if (r["name"].value_or(std::string()) == name) return r;
+  return std::nullopt;
+}
+
+void set_pin(const std::string& name, const std::string& app, bool yours) {
+  State s = load_all();
+  for (auto& r : s.packages)
+    if (r["name"].value_or(std::string()) == name) {
+      if (app.empty()) r.erase("by");
+      else r.insert_or_assign("by", "app:" + app);
+      if (yours && !app.empty()) r.insert_or_assign("yours", true);
+      else r.erase("yours");
+    }
+  save_all(s);
+}
+
+// What the app's pins need, one line each ("julixplot 0.4.1 comes with Julix, but isn't installed"); empty: all in place.
+std::vector<std::string> pins_missing(const std::string& app) {
+  std::vector<std::string> out;
+  const json pins = pins_of(app);
+  for (const auto& [name, version] : pins.items()) {
+    const auto r = package_record(name);
+    const std::string have = r ? (*r)["version"].value_or(std::string()) : "";
+    if (!r) out.push_back(name + " " + version.get<std::string>() + " comes with " + app_label(app) + ", but isn't installed");
+    else if (have != version.get<std::string>()) out.push_back(name + " " + version.get<std::string>() + " comes with " + app_label(app) + ", but " + have + " is installed");
+    else if (pinned_by(*r) != app) out.push_back(name + " " + have + " comes with " + app_label(app) + ", but isn't marked as its");
+  }
+  return out;
+}
+
+// Puts in the packages an app pins, each at its version, from the indexes through the resolve check, and marks them
+// the app's. One you had installed stays yours too (`yours`): removing the app keeps it. One at another version moves
+// to the pinned one (the app's pin wins), put back as it was when the pinned one can't install. A package it pinned
+// before and pins no more goes, unless it is yours. What can't install is said, never failing the app: package
+// doctor reports it and --fix tries again. Returns what it couldn't do.
+std::vector<std::string> sync_pins(Args& a, const std::string& app) {
+  std::vector<std::string> failed;
+  const json pins = pins_of(app);
+  Args sub = a;
+  sub.pos.clear();
+  sub.opt.clear();
+  sub.json_out = false;
+  for (const auto& [name, v] : pins.items()) {
+    const std::string version = v.get<std::string>();
+    try {
+      StdoutToStderr quiet;
+      const auto r = package_record(name);
+      const bool yours = r && (pinned_by(*r).empty() || (*r)["yours"].value_or(false));
+      if (r && (*r)["version"].value_or(std::string()) != version) {
+        const std::string was = (*r)["version"].value_or(std::string());
+        remove_package(sub, name, false);
+        std::vector<std::string> chain;
+        auto indexes = load_indexes();
+        try {
+          install_from_index(sub, name + "@" + version, chain, indexes);
+        } catch (const std::exception&) {
+          std::vector<std::string> again;
+          install_from_index(sub, name + "@" + was, again, indexes);  // put back what you had
+          throw;
+        }
+      } else if (!r) {
+        std::vector<std::string> chain;
+        auto indexes = load_indexes();
+        install_from_index(sub, name + "@" + version, chain, indexes);
+      }
+      set_pin(name, app, yours);
+    } catch (const std::exception& e) {
+      failed.push_back(name + " " + version + ": " + e.what());
+      std::cerr << "paperboat: " << name << " " << version << " comes with " << app_label(app) << ", but couldn't be installed: " << e.what()
+                << " · paperboat package doctor --fix tries again\n";
+    }
+  }
+  for (const auto& r : load_all().packages)  // pinned before, not now
+    if (const std::string name = r["name"].value_or(std::string()); pinned_by(r) == app && !pins.contains(name)) {
+      if (r["yours"].value_or(false)) {
+        set_pin(name, "", false);
+        continue;
+      }
+      try {
+        StdoutToStderr quiet;
+        remove_package(sub, name, true);
+      } catch (const std::exception& e) {
+        set_pin(name, "", false);  // another package needs it: it stays, as yours
+        std::cerr << "paperboat: " << name << " no longer comes with " << app_label(app) << " and stays: " << e.what() << "\n";
+      }
+    }
+  return failed;
+}
+
+// The app goes, and the packages it brought with it: one you installed too, or one another package needs, stays.
+void drop_pins(Args& a, const std::string& app) {
+  Args sub = a;
+  sub.pos.clear();
+  sub.opt.clear();
+  sub.json_out = false;
+  for (const auto& r : load_all().packages) {
+    if (pinned_by(r) != app) continue;
+    const std::string name = r["name"].value_or(std::string());
+    if (r["yours"].value_or(false)) {
+      set_pin(name, "", false);
+      continue;
+    }
+    try {
+      StdoutToStderr quiet;
+      remove_package(sub, name, true);
+      std::error_code ec;
+      fs::remove_all(paths::home() / "packages" / "src" / name, ec);
+    } catch (const std::exception& e) {
+      set_pin(name, "", false);
+      std::cerr << "paperboat: " << name << " came with " << app_label(app) << " and stays: " << e.what() << "\n";
+    }
+  }
+}
+
 int package_remove(Args& a) {
   heal_updates(a, true);
   const std::string name = need_arg(a, "package");
+  if (const auto r = package_record(name); r && !pinned_by(*r).empty())
+    throw Failure(name + " comes with " + app_label(pinned_by(*r)) + ": it goes when " + app_label(pinned_by(*r)) + " goes", 2);
   remove_package(a, name, true);
   std::error_code ec;
   fs::remove_all(paths::home() / "packages" / "src" / name, ec);
@@ -3449,8 +3644,12 @@ int package_update(Args& a) {
   heal_updates(a, true);
   const State s = load_all();
   std::vector<std::string> names = a.pos;
-  if (names.empty())
-    for (const auto& r : s.packages) names.push_back(r["name"].value_or(std::string()));
+  if (names.empty())  // every package, but those that come with an app: they update with it
+    for (const auto& r : s.packages)
+      if (pinned_by(r).empty()) names.push_back(r["name"].value_or(std::string()));
+  for (const auto& r : s.packages)
+    if (const std::string app = pinned_by(r); !app.empty() && std::ranges::find(a.pos, r["name"].value_or(std::string())) != a.pos.end())
+      throw Failure(r["name"].value_or(std::string()) + " comes with " + app_label(app) + ": it updates when " + app_label(app) + " updates", 2);
   json done = json::array();
   for (const auto& name : names) {
     const auto rec = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
@@ -4309,6 +4508,17 @@ int package_status(Args& a) {
     j["goes_to"] = goes_to(j["kind"]);
     return j;
   };
+  // the installed apps and the kinds each uses: its `uses`, and the kinds it declares itself
+  std::vector<std::tuple<std::string, std::string, std::set<std::string>>> users;
+  for (const auto& e : entries(load_toml("apps.toml"), "apps")) {
+    const std::string app = e["name"].value_or(std::string());
+    if (installed(app).is_null()) continue;
+    std::set<std::string> used;
+    for (const auto& k : app_uses(e)) used.insert(k.get<std::string>());
+    for (const auto& k : kinds)
+      if (k.by == "app " + app) used.insert(k.kind);
+    users.emplace_back(app, e["label"].value_or(app), used);
+  }
   json packages = json::array(), loose = json::array(), waiting = json::array(), kind_list = json::array();
   for (const auto& r : s.packages) {
     const std::string name = r["name"].value_or(std::string());
@@ -4317,8 +4527,17 @@ int package_status(Args& a) {
               {"dependencies", json::object()}, {"addons", json::array()}};
     if (const auto* d = r["dependencies"].as_table())
       for (const auto& [dep, range] : *d) p["dependencies"][std::string(dep.str())] = range.value_or(std::string());
+    std::set<std::string> its;
     for (const auto& x : s.addons)
-      if (owned_by(x, name)) p["addons"].push_back(addon(x));
+      if (owned_by(x, name)) p["addons"].push_back(addon(x)), its.insert(x["kind"].value_or(std::string()));
+    const std::string app = pinned_by(r);
+    const json app_installed = app.empty() ? json() : installed(app);
+    p["pinned_by"] = app.empty() ? json(nullptr)
+                                 : json{{"app", app}, {"label", app_label(app)}, {"version", app_installed.is_null() ? "" : app_installed["version"].get<std::string>()}};
+    p["yours"] = r["yours"].value_or(false);
+    p["used_by"] = json::array();
+    for (const auto& [user, label, used] : users)
+      if (std::ranges::any_of(its, [&](const std::string& k) { return used.contains(k); })) p["used_by"].push_back({{"app", user}, {"label", label}});
     packages.push_back(p);
   }
   for (const auto& x : s.addons) {

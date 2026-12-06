@@ -15,6 +15,11 @@
 #   commands     words it adds: before it is installed, `paperboat <word>` says to install it
 #   opens        the file types it owns (extensions, no dot): another app opens such a file in it, by a morph
 #                of the window or in a new window (paperboat-ui#116)
+#   uses         the add-on kinds it uses (pb#258): packages.changed for one of them reaches it. The kinds it declares
+#                itself (its addons.toml) count already; a runtime's kind (julia-package) only when it is listed here
+#   packages     the packages that come with it, each at an exact version: packages = { julixplot = "0.4.1" } (RFC §8).
+#                app install and app update install them; they can't be removed or updated on their own, and go
+#                with the app (julixplot joins Julix's entry once it is in the index, pb#260)
 
 [[apps]]
 name        = "malachite"
@@ -26,6 +31,7 @@ launch      = "bin/malachite"
 port        = 30474
 commands    = []
 opens       = ["md"]
+uses        = ["julia-package", "python-package"]
 
 [[apps]]
 name        = "julix"
@@ -37,6 +43,7 @@ launch      = "bin/julix"
 port        = 30473
 commands    = []
 opens       = ["jl", "mx"]
+uses        = ["julia-package"]
 
 [[apps]]
 name        = "articula"
@@ -48,6 +55,7 @@ launch      = "bin/articula"
 port        = 30472
 commands    = []
 opens       = ["mo", "fmu"]
+uses        = ["modelica-library"]
 
 # Its release carries bin/simplicial and the engine (Linux x86_64); `station`, `run`, `pack` and the rest come with
 # its commands.toml (every first word it adds is listed here). Its stations use 51301 and up.

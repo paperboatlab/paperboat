@@ -3147,3 +3147,101 @@ TEST_CASE("packages.changed and packages.failed reach a subscriber, from the CLI
   remove_app("demo");
   fs::remove_all(kHome);
 }
+
+// ── packages that come with an app (RFC §8, pb#258): the app's [packages] in apps.toml, exact versions ──
+
+TEST_CASE("an app's packages: installed with it at its version, refused to remove or update, gone with it", "[cli][app-pins]") {
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("pins");
+  kit_entry(lab, "plots", "0.4.1");
+  kit_entry(lab, "plots", "0.5.0");
+  keep_kit("plots", "0.4.1");
+  keep_kit("plots", "0.5.0");
+  const fs::path data = kHome / "pins-data", checkout = kHome / "pinapp-src";
+  fs::create_directories(data);
+  fs::create_directories(checkout / "bin");
+  std::ofstream(data / "indexes.toml") << "";
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\nexit 0\n";
+  fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
+  const auto registry = [&](const std::string& pins) {
+    std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"pinapp\"\nlabel = \"Pin App\"\nrepo = \"x/pinapp\"\nlaunch = \"bin/serve\"\nport = 47220\n"
+                                         "uses = [\"demo-kit\", \"example\"]\n" << pins;
+  };
+  registry("packages = { plots = \"0.4.1\" }\n");
+  std::ofstream(kHome / "demo-list.json") << "[{\"name\": \"plots\"}]";  // what the kit handler says it has
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data); };
+  REQUIRE(run({"index", "add", "pins", lab.string()}).ok());
+
+  const json app = json::parse(run({"app", "list", "--json"}).stdout_text)[0];
+  CHECK(app["uses"] == json{"demo-kit", "example"});
+  CHECK(app["packages"] == json{{"plots", "0.4.1"}});
+
+  auto r = run({"app", "install", "pinapp", "--from", checkout.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  json st = json::parse(run({"package", "status", "--json"}).stdout_text);
+  REQUIRE(st["packages"].size() == 1);
+  CHECK(st["packages"][0]["name"] == "plots");
+  CHECK(st["packages"][0]["version"] == "0.4.1");  // the pinned one, not the newest
+  CHECK(st["packages"][0]["pinned_by"]["app"] == "pinapp");
+  CHECK(st["packages"][0]["pinned_by"]["label"] == "Pin App");
+  CHECK(st["packages"][0]["yours"] == false);
+  CHECK(st["packages"][0]["used_by"] == json{{{"app", "pinapp"}, {"label", "Pin App"}}});  // it uses demo-kit
+  CHECK(toml::parse_file((kHome / "packages" / "installed.toml").string())["package"][0]["by"].value_or(std::string()) == "app:pinapp");
+
+  r = run({"package", "remove", "plots"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("plots comes with Pin App: it goes when Pin App goes"));
+  r = run({"package", "update", "plots"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("plots comes with Pin App: it updates when Pin App updates"));
+  r = run({"package", "update"});  // every package: the app's are skipped
+  CHECK(r.ok());
+  CHECK(packages_installed()[0]["version"] == "0.4.1");
+  CHECK(run({"package", "doctor"}).ok());
+
+  // a new pin: doctor says so, --fix moves it to the pinned version
+  registry("packages = { plots = \"0.5.0\" }\n");
+  r = run({"package", "doctor"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("plots 0.5.0 comes with Pin App, but 0.4.1 is installed"));
+  r = run({"package", "doctor", "--fix"});
+  INFO(r.stdout_text + r.stderr_text);
+  CHECK(r.ok());
+  CHECK(packages_installed()[0]["version"] == "0.5.0");
+  CHECK(run({"package", "doctor"}).ok());
+
+  // missing: said, and --fix installs it
+  fs::remove_all(kHome / "packages" / "installed.toml");
+  CHECK_THAT(run({"package", "doctor"}).stdout_text, ContainsSubstring("plots 0.5.0 comes with Pin App, but isn't installed"));
+
+  // the app goes: its package goes with it
+  REQUIRE(run({"package", "doctor", "--fix"}).ok());
+  REQUIRE(packages_installed().size() == 1);
+  REQUIRE(run({"app", "uninstall", "pinapp"}).ok());
+  CHECK(packages_installed().empty());
+
+  // one you installed first stays yours: the app pins it, and removing the app keeps it
+  keep_kit("plots", "0.5.0");  // the kept source went with it, as package remove's does
+  REQUIRE(run({"package", "install", "plots@0.5.0"}).ok());
+  REQUIRE(run({"app", "install", "pinapp", "--from", checkout.string()}).ok());
+  st = json::parse(run({"package", "status", "--json"}).stdout_text);
+  CHECK(st["packages"][0]["pinned_by"]["app"] == "pinapp");
+  CHECK(st["packages"][0]["yours"] == true);
+  REQUIRE(run({"app", "uninstall", "pinapp"}).ok());
+  REQUIRE(packages_installed().size() == 1);
+  CHECK(json::parse(run({"package", "status", "--json"}).stdout_text)["packages"][0]["pinned_by"].is_null());
+  REQUIRE(run({"package", "remove", "plots"}).ok());
+
+  // a pin that can't install doesn't fail the app; it is said
+  keep_kit("plots", "0.4.1");
+  registry("packages = { plots = \"9.9.9\" }\n");
+  r = run({"app", "install", "pinapp", "--from", checkout.string()});
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("plots 9.9.9 comes with Pin App, but couldn't be installed"));
+  registry("packages = { plots = \"0.4\" }\n");
+  CHECK_THAT(run({"app", "list"}).stderr_text, ContainsSubstring("pins plots at a version that isn't one"));
+  REQUIRE(cli({"app", "uninstall", "pinapp"}, data).ok());
+  remove_app("demo");
+  fs::remove_all(kHome);
+}

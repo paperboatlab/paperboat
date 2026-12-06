@@ -177,6 +177,10 @@ flowchart LR
   (the add-ons added and removed, their kinds, the packages) or, for a refused or rolled-back install, update or remove,
   `packages.failed` (`package`, `why`); paperboatd passes both on to every subscriber, and answers `packages.status` by
   running `paperboat package status --json` beside it (docs/control.md). The daemon never installs.
+  An app's `apps.toml` entry pins the packages that come with it (`packages = { julixplot = "0.4.1" }`, RFC §8):
+  `app install|update` installs them (`sync_pins`, through `install_from_index`), `installed.toml` marks each
+  `by = "app:<app>"`, `package remove|update` refuse them, `app uninstall` drops them (`drop_pins`) and `package doctor`
+  reports and fixes one missing. `uses = [...]` lists the kinds an app acts on (`app list --json`).
 - `apps.toml`, `toolkits.toml`: the app and toolkit registries (Malachite, Julix; the five
   `simplicial-toolkit-*` repos), installed to `share/paperboat/`; `$PAPERBOAT_DATA_DIR` is searched
   first (tests, a private registry).

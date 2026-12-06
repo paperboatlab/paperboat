@@ -219,6 +219,35 @@ covers it. The fields are in ``docs/control.md``; ``from`` is ``PAPERBOAT_FROM``
 each add-on with where it goes (``goes_to``: the declarer and its label), the loose add-ons, the ones
 waiting for their kind, and the kinds. It changes nothing.
 
+Packages that come with an app
+------------------------------
+
+An app can bring packages with it: they are the app's, not your choice (RFC §8). Its ``apps.toml``
+entry pins each at an exact version, ``packages = { julixplot = "0.4.1" }`` (from P9, its own
+``app.toml``):
+
+- ``app install`` and ``app update`` install them from the indexes at that version, through the
+  resolve check, and record each with ``by = "app:<app>"`` in ``installed.toml``. A release that
+  changes a pin moves the package to the new version; one it no longer pins goes.
+- A pin that can't install is said on stderr and never fails the app: ``package doctor`` reports it.
+- ``package remove`` and ``package update`` refuse one ("julixplot comes with Julix: it goes when Julix
+  goes"), and ``package update`` with no name skips them.
+- ``app uninstall`` removes them, unless another package needs one.
+- A package you had installed yourself before an app pinned it stays yours too (``yours = true``):
+  the app's version wins, and removing the app keeps it.
+- ``package doctor`` reports one that is missing or at another version ("julixplot 0.4.1 comes with
+  Julix, but isn't installed"); ``--fix`` installs the pinned version.
+
+``package status`` gives each package ``pinned_by`` (``{app, label, version}`` or ``null``), ``yours``
+and ``used_by``: the installed apps that use one of its kinds, by their ``uses`` (below) or the kinds
+they declare.
+
+**The kinds an app uses.** ``uses = ["julia-package"]`` in its ``apps.toml`` entry lists the kinds an
+app acts on when they change, besides the ones it declares itself. A runtime's kind needs listing:
+Julix declares no kind, since the ``julia`` runtime takes ``julia-package``. A client passes an app the
+``packages.changed`` events whose ``kinds`` meet its ``uses``. ``app list --json`` shows ``uses`` and
+``packages``.
+
 The old words
 -------------
 

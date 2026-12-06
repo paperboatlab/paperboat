@@ -60,6 +60,14 @@ docs site reads it too, so an app listed here gets a site at ``/apps/<name>/``.
      - its home port, one per app (30470-30499); further folders take 30500-30599
    * - ``commands``
      - words it adds: before it is installed, ``paperboat <word>`` says to install it
+   * - ``opens``
+     - the file types it owns, extensions without the dot: ``["md"]``
+   * - ``uses``
+     - the add-on kinds it uses: ``["julia-package"]``. ``packages.changed`` for one of them reaches it
+       (:doc:`packages`). The kinds its ``addons.toml`` declares count already
+   * - ``packages``
+     - the packages that come with it, each at an exact version: ``packages = { julixplot = "0.4.1" }``
+       (:doc:`packages`, "Packages that come with an app")
 
 The command registry: ``commands.toml``
 ---------------------------------------
