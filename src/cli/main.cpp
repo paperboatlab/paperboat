@@ -2135,7 +2135,9 @@ int addon_add(Args& a) {
       if (!was.empty() && (*old)["there_before"].value_or(std::string()).empty()) {
         if (version.empty() && there_before == was) version = was, there_before.clear();
         const bool listed = std::ranges::any_of(last_packages, [&](const json& p) { return p["name"] == name && p["version"] == was; });
-        if (!version.empty() && version != was && listed && with_packages(h.runtime).packages->scripts.contains("remove_version")) {
+        // the version this add switches to: one it put in, or one already on disk (a dependency's) it now names (pb#343)
+        const std::string now = version.empty() ? there_before : version;
+        if (!now.empty() && now != was && listed && with_packages(h.runtime).packages->scripts.contains("remove_version")) {
           Args off = a;
           off.pos = {h.runtime, name + "@" + was};
           off.json_out = true;
@@ -2143,7 +2145,7 @@ int addon_add(Args& a) {
           auto* const out = std::cout.rdbuf(quiet.rdbuf());
           try {
             packages(off, "remove");
-            std::cerr << "removed " << name << " " << was << ": " << version << " replaces it\n";
+            std::cerr << "removed " << name << " " << was << ": " << now << " replaces it\n";
           } catch (const std::exception& e) {  // the new one is in and recorded: the old one is said, not fatal
             std::cerr << "paperboat: " << name << " " << was << " stays on disk: " << e.what() << "\n";
           }
