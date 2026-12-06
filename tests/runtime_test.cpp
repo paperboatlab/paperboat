@@ -776,14 +776,16 @@ TEST_CASE("a long state folder still gives a socket the runtime can listen on", 
   CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
 }
 
-// pb#90: `paperboat package add julia <git url>` adds from the URL, as Pkg does.
+// pb#90: `paperboat package add julia <git url>` adds from the URL, as Pkg does (for you, in every folder: user scope only).
 TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
   if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
   INFO("julia on " << backend);
   Daemon d;
   d.start();
-  const fs::path project = d.root / "project", tiny = project / "Tiny";
+  // the repository where the user-scope lease can see it: in the user volume (Julia's shared depot)
+  const fs::path project = d.root / "project", tiny = d.state / "deps" / "julia-1-11" / "shared" / "src" / "Tiny";
+  fs::create_directories(project);
   fs::create_directories(tiny / "src");
   std::ofstream(tiny / "Project.toml") << "name = \"Tiny\"\nuuid = \"8c0a1a5e-2a66-4bd8-9a6a-6f0c3b8c1e01\"\nversion = \"0.1.0\"\n";
   std::ofstream(tiny / "src" / "Tiny.jl") << "module Tiny\nhello() = 42\nend\n";
@@ -794,10 +796,11 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   git({"init", "-q"});
   git({"add", "."});
   git({"commit", "-q", "-m", "tiny"});
-  const std::string url = "file://" + (backend == "podman" ? std::string("/work/project/Tiny") : tiny.string());
-  const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", url, "--project",
-                                            project.string(), "--backend", backend, "--socket", d.socket.string(), "--json"},
-                                           {}, {}, 10min);
+  const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/Tiny") : tiny.string());
+  const std::vector<std::pair<std::string, std::string>> home = {{"PAPERBOAT_HOME", (d.root / "home").string()}};
+  const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", url, "--backend", backend,
+                                            "--socket", d.socket.string(), "--json"},
+                                           {}, home, 10min);
   INFO(add.stdout_text << add.stderr_text);
   REQUIRE(add.ok());
   const json pkgs = json::parse(add.stdout_text)["packages"];
@@ -808,7 +811,7 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   CHECK(text(rt.request("eval", {{"code", "using Tiny; Tiny.hello()"}})) == "42");
   // a URL is still only a URL: nothing else goes into the script
   const auto bad = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", "https://x/\"); run(`id`); (\"",
-                                            "--project", project.string(), "--socket", d.socket.string()}, {}, {}, 30s);
+                                            "--socket", d.socket.string()}, {}, home, 30s);
   CHECK(bad.exit_code == 2);
 }
 
