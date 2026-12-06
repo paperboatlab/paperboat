@@ -72,6 +72,17 @@ test.afterAll(async () => {
   rmSync(home, {recursive: true, force: true});
 });
 
+test("the Launcher follows paperboatd's events: a refusal from a terminal reaches the bell", async () => {
+  // the CLI tells only a running paperboatd, and the Launcher's stream starts it: until it follows, a change is told
+  // to no one (its own job's toast still says it), so the tests after this one wait for it here
+  await expect(async () => {
+    try {
+      cli('package', 'remove', 'probe');
+    } catch {}
+    await expect(page.locator('.toast.failed', {hasText: "can't be removed"}).first()).toBeVisible({timeout: 2000});
+  }).toPass({timeout: 60_000});
+});
+
 test('nothing installed yet; Available lists the index, searched', async () => {
   await page.getByRole('button', {name: 'Packages'}).click();
   await expect(page.getByText('No packages yet')).toBeVisible();
