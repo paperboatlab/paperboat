@@ -15,6 +15,18 @@ From Simplicial's ``commands.toml`` (once Simplicial is installed):
 smoke and golden), ``run <station>`` (build if needed, start, open in Simplicial), ``pack <station>``
 (a portable ``.pst``), ``station list`` and ``station uninstall``.
 
+The station's module
+--------------------
+
+A C++ station's numbers are computed in its module, ``station.wasm``: its own C++ with the engine's run core, compiled
+once to WebAssembly so every machine runs the same bytes (pb#300). ``paperboat module build <station> [--to <folder>]``
+builds it from the station's folder as it is (``main.cpp`` and ``domain/``) in Paperboat's build image, the
+``wasm-build`` runtime (wasi-sdk, CMake, Ninja and the engine's WebAssembly SDK, pulled on first use): an exec lease
+with the folder read-only and no network. ``station.wasm`` and ``station.wasm.json`` (its ABI, the build image and its
+sources' hash, which ``pack`` checks) land in ``<station>/build-wasm/``, or ``--to``. ``--json`` prints ``module``,
+``sha256``, ``abi``, ``build_image`` and ``sources``. It needs podman or docker: without either it refuses and says to
+install podman, as ``pack`` does for a C++ station.
+
 ``station.toml`` and ``descriptor.toml``
 ----------------------------------------
 

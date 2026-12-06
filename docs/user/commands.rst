@@ -140,6 +140,8 @@ Runtimes
      - Remove package volumes of deleted projects
    * - ``runtime events``
      - Follow runtime events as they happen
+   * - ``module build <folder> [--to <folder>]``
+     - Build a C++ station's module, ``station.wasm``, in Paperboat's build image (podman or docker)
 
 Packages
 """"""""

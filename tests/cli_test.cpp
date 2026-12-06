@@ -85,6 +85,17 @@ TEST_CASE("the platform names no app: an installed app brings its commands", "[c
   fs::remove_all(app);
 }
 
+TEST_CASE("module build takes a C++ station's folder (pb#300)", "[cli]") {
+  const fs::path dir = kHome / "not-cpp";
+  fs::create_directories(dir);
+  std::ofstream(dir / "station.py") << "";
+  const auto r = cli({"module", "build", dir.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("has no main.cpp: only a C++ station has a module to build"));
+  CHECK(cli({"module", "build", (kHome / "nowhere").string()}).exit_code == 2);
+  CHECK_THAT(cli({"module", "build"}).stderr_text, ContainsSubstring("which station folder?"));
+}
+
 TEST_CASE("unknown commands and apps fail cleanly", "[cli]") {
   const auto r = cli({"frobnicate"});
   CHECK(r.exit_code == 2);
