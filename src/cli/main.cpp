@@ -2068,6 +2068,32 @@ int addon_add(Args& a) {
       if (p["name"] == name && !had.contains(p["version"].get<std::string>()) && (version.empty() || p["version"] == asked))
         version = p["version"].get<std::string>();
     if (version.empty() && !had.empty()) there_before = asked.empty() || !had.contains(asked) ? *had.rbegin() : asked;
+    // The record this add replaces (review of articula#206). The same version again is still the one Paperboat put in,
+    // never "there before". Another one that the old record had put in, still listed beside the new (omc keeps a folder
+    // per version; Pkg and pip have replaced it already), goes from the disk as remove would take it, so nothing is
+    // left that no record names. One that was there before stays.
+    const auto rows = load_state();
+    if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name, project); }); old != rows.end()) {
+      const std::string was = (*old)["version"].value_or(std::string());
+      if (!was.empty() && (*old)["there_before"].value_or(std::string()).empty()) {
+        if (version.empty() && there_before == was) version = was, there_before.clear();
+        const bool listed = std::ranges::any_of(last_packages, [&](const json& p) { return p["name"] == name && p["version"] == was; });
+        if (!version.empty() && version != was && listed && with_packages(h.runtime).packages->scripts.contains("remove_version")) {
+          Args off = a;
+          off.pos = {h.runtime, name + "@" + was};
+          off.json_out = true;
+          std::ostringstream quiet;
+          auto* const out = std::cout.rdbuf(quiet.rdbuf());
+          try {
+            packages(off, "remove");
+            std::cerr << "removed " << name << " " << was << ": " << version << " replaces it\n";
+          } catch (const std::exception& e) {  // the new one is in and recorded: the old one is said, not fatal
+            std::cerr << "paperboat: " << name << " " << was << " stays on disk: " << e.what() << "\n";
+          }
+          std::cout.rdbuf(out);
+        }
+      }
+    }
   } else if (h.via == "runtime") {  // a runtime manifest, where the catalog finds it
     if (!file) throw Failure("a runtime add-on is its runtime.toml file", 2);
     Manifest m;

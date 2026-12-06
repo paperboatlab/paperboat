@@ -1691,6 +1691,66 @@ TEST_CASE("an add records the version it put in, not one the folder already had 
   REQUIRE(cli({"addon", "remove", "runtime", "multirt"}).ok());
 }
 
+// An add that replaces your record of a library (Upgrade all in Articula, a newer version asked for) takes the version
+// the old record had put in off the disk, as package remove would: nothing is left behind unrecorded. One that was
+// there before stays; a runtime that keeps one version (Julia, pip) has replaced it already, and nothing more goes.
+TEST_CASE("an add that replaces your record of a library removes the version it had put in (review of articula#206)", "[cli][package-install]") {
+  const fs::path host = kHome / "replacelibs", file = kHome / "src" / "multi2.runtime.toml";
+  fs::create_directories(host);
+  fs::create_directories(file.parent_path());
+  const std::string start = "L='" + host.string() + "'; ";
+  const auto runtime = [&](const std::string& name, const std::string& add_version) {
+    std::ofstream(file) << "name = \"" << name << "\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                           "[native]\nrequires = \"sh\"\n"
+                           "[packages]\nkind = \"multi2-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                        << "start = \"" << start << "\"\nuser_start = \"" << start << "\"\n"
+                        << "add = 'touch \"$L/{name} 9.9.9\"; '\nadd_version = '" << add_version << "'\n"
+                           "remove = 'rm -f \"$L/{name} \"*; '\nremove_version = 'rm \"$L/{name} {version}\"; touch \"$L/.removed-{name}-{version}\"; '\n"
+                           "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/}\"; done; true'\n";
+    REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
+  };
+  runtime("multi2rt", "touch \"$L/{name} {version}\"; ");  // omc's: a folder per version, side by side
+
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Foo@1.0.0"}, {}, kNative).ok());
+  auto r = cli({"addon", "add", "multi2-lib", "Foo@2.0.0"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(record("Foo")["version"] == "2.0.0");
+  CHECK(fs::exists(host / "Foo 2.0.0"));
+  CHECK_FALSE(fs::exists(host / "Foo 1.0.0"));  // the one the old record had put in
+  // the same version again: still the one you added, never "there before" (so its remove takes it)
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Foo@2.0.0"}, {}, kNative).ok());
+  CHECK(record("Foo")["version"] == "2.0.0");
+  CHECK(record("Foo")["there_before"] == "");
+  REQUIRE(cli({"addon", "remove", "multi2-lib", "Foo"}, {}, kNative).ok());
+  CHECK_FALSE(fs::exists(host / "Foo 2.0.0"));
+  CHECK_FALSE(fs::exists(host / "Foo 1.0.0"));
+
+  // there before (OMEdit's copy): your record said so, and it stays when a newer one goes in
+  std::ofstream(host / "Bar 1.0.0").put('\n');
+  std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+      << "\n[[addon]]\nkind = 'multi2-lib'\nname = 'Bar'\nowner = 'loose'\nby = 'runtime multi2rt'\nsource = 'Bar'\nthere_before = '1.0.0'\n";
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Bar@2.0.0"}, {}, kNative).ok());
+  CHECK(record("Bar")["version"] == "2.0.0");
+  CHECK(fs::exists(host / "Bar 1.0.0"));
+  REQUIRE(cli({"addon", "remove", "multi2-lib", "Bar"}, {}, kNative).ok());
+  CHECK(fs::exists(host / "Bar 1.0.0"));
+  fs::remove(host / "Bar 1.0.0");
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "multi2rt"}).ok());
+
+  // one version at a time (an add replaces it, as Pkg and pip do): the old one isn't listed after, so nothing more goes
+  runtime("single2rt", "rm -f \"$L/{name} \"*; touch \"$L/{name} {version}\"; ");
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Baz@1.0.0"}, {}, kNative).ok());
+  REQUIRE(cli({"addon", "add", "multi2-lib", "Baz@2.0.0"}, {}, kNative).ok());
+  CHECK(record("Baz")["version"] == "2.0.0");
+  CHECK(fs::exists(host / "Baz 2.0.0"));
+  CHECK_FALSE(fs::exists(host / ".removed-Baz-1.0.0"));
+  REQUIRE(cli({"addon", "remove", "multi2-lib", "Baz"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "single2rt"}).ok());
+}
+
 // A runtime of someone else's without user_start can't install its kind at all now: said, never a --project to try.
 TEST_CASE("a runtime's kind without user scope: its add-on is skipped, never failed; addon add says why", "[cli][package-install]") {
   libs_runtime(false);

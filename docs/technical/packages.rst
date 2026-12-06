@@ -172,6 +172,12 @@ The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
      asked one if there are two), which ``addon remove`` takes out (and no other);
    - ``there_before``, for a runtime's kind whose add put in nothing new: the version that was
      already there, which ``addon remove`` leaves;
+
+   An add of a name you have a record of replaces that record. The same version again stays the one
+   Paperboat put in (never ``there_before``). Another version: the one the old record had put in is
+   removed from the disk, as ``addon remove`` would take it, when it is still there beside the new one
+   (omc keeps a folder per version; Pkg and pip have replaced it already), so an upgrade leaves nothing
+   that no record names. A version that was there before stays.
    - ``project``, for a project's add-on (none: the user scope, every folder);
    - ``added``.
 
