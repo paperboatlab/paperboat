@@ -4250,6 +4250,14 @@ json hub_needs(const fs::path& hub, std::map<std::string, std::string>& paths_of
   return needs;
 }
 
+// A newer row in words, the kit's two (needWords): a break (a newer major, before 1.0 a newer minor) warns; within a
+// compatible version it only says so.
+std::string newer_words(const std::string& have, const std::string& range) {
+  const Past p = past_of(have, range);
+  if (p.breaks || p.base.empty()) return "you have " + have + ", a newer major version: it may not open as made";
+  return "you have " + have + ", newer than the " + p.base + " it was made with";
+}
+
 std::string need_words(const json& r) {
   const std::string what = r["name"].get<std::string>() + (r["range"].get<std::string>().empty() ? "" : " " + r["range"].get<std::string>());
   const std::string have = r["have"].is_string() ? r["have"].get<std::string>() : "";
@@ -4257,7 +4265,7 @@ std::string need_words(const json& r) {
   std::string words = st == "ok" ? "you have " + have
                       : st == "missing" ? "isn't installed"
                       : st == "old" ? "you have " + have + ", older"
-                      : st == "newer" ? "you have " + have + ", newer than it wants"
+                      : st == "newer" ? newer_words(have, r["range"].get<std::string>())
                       : st == "unlicensed" ? "isn't available to you"
                                            : "isn't in any index you have";
   if (!r["install"].is_null())

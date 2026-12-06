@@ -703,7 +703,9 @@ library), and ``range`` is read by the version rule below. ``have`` is optional:
      - You have an older version
    * - ``newer``
      - You have a version past the range (10.1.0 for ``10.0.0``, 1.0.0 for ``^0.2.0``): nothing is offered,
-       never an install that goes back
+       never an install that goes back. A newer major (before 1.0, a newer minor: SemVer lets a 0.x minor
+       break) is said "a newer major version: it may not open as made"; within a compatible version, "newer
+       than the 10.0.0 it was made with", with no warning
    * - ``unknown``
      - No index you have has a package with it
    * - ``unlicensed``

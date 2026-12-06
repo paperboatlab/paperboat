@@ -2556,6 +2556,9 @@ TEST_CASE("package check: each need's state, and an install only when a version 
 
   // words for a person, and refusals
   CHECK_THAT(cli({"package", "check", "--needs", needs.dump()}).stdout_text, ContainsSubstring("control ^0.3.1: isn't installed · install control 0.3.1"));
+  const std::string said = cli({"package", "check", "--needs", needs.dump()}).stdout_text;
+  CHECK_THAT(said, ContainsSubstring("big ^0.2.0: you have 1.0.0, a newer major version: it may not open as made"));
+  CHECK_THAT(said, ContainsSubstring("Buildings 10.0.0: you have 10.1.0, newer than the 10.0.0 it was made with"));
   CHECK(cli({"package", "check", "--needs", "not json"}).exit_code == 2);
   CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit"}])"}).exit_code == 2);  // a need has a name
   CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit","name":"x","range":"~>1"}])"}).exit_code == 2);  // a range fits() can't read
