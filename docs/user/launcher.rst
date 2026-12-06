@@ -65,13 +65,16 @@ lines, so the same change from a terminal does the same thing. Its tabs:
    add-ons and every kind with who declares it.
 
 A package's detail shows its icon (the package's own, else the generic one), its licence, where each
-add-on goes, its examples, its dependencies, which installed apps use it and where it came from.
+add-on goes, its examples (each with the icon of the app it opens in, once its index entry names the
+app), its dependencies, which installed apps use it and where it came from.
 **Install from Git or disk…** in the bar takes a package's folder, a ``.pbpkg`` file or a Git URL.
 
 While a change runs, a notification says so; when paperboatd hears how it ended it says what changed,
 for example *control 0.3.1 installed · 1 add-on · from the Launcher*. A change from a terminal or from
-an app shows the same way, and so does one that was refused (*plots can't be removed: plots comes with
-Demo*). The open apps that use the kind refresh themselves.
+an app shows the same way. One that was refused says why in the resolver's own words, that nothing
+changed and where it started (*robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays
+2; you have 1.9 (from control) · nothing was changed · from the terminal*); its **Details** show all
+that the command said. The open apps that use the kind refresh themselves.
 
 .. note:: Screenshot needed: ``paperboat-launcher-packages-light.webp`` (and ``-dark``).
 

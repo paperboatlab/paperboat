@@ -3,7 +3,7 @@
 // @paperboat/client: every key runs a command line, the CLI's own words.
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {About, AppMark, AppSettings, GeneralSettings, Key, Notifications, Pill, Rail, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, Toasts, WindowKeys, chordMatches, readStored, useScale, useTheme, useToasts, writeStored, type Command, type RailItem, type Credit, type SearchItem} from '@paperboatlab/ui';
+import {About, AppMark, AppSettings, Dialog, GeneralSettings, Key, Notifications, Pill, Rail, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, Toasts, WindowKeys, chordMatches, readStored, useScale, useTheme, useToasts, writeStored, type Command, type RailItem, type Credit, type SearchItem} from '@paperboatlab/ui';
 import type {Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
@@ -19,7 +19,7 @@ import {Hubs} from './Hubs.tsx';
 import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
 import {Packages} from './Packages.tsx';
-import {noteEvent} from './notes.ts';
+import {noteEvent, onDetails, type Details} from './notes.ts';
 
 // what the Launcher ships beyond the kit (About lists the kit's after these)
 const OWN: Credit[] = [
@@ -88,6 +88,8 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const updates = useUpdates({client, show, launcher: PAPERBOAT_VERSION, auto, onAbout: loadAbout});
   // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
   const seen = useRef(new WeakSet<object>());
+  const [details, setDetails] = useState<Details | null>(null);  // a refusal's whole words, from its toast's Details
+  useEffect(() => onDetails(setDetails), []);
   useEffect(() => {
     for (const e of state.events)
       if (!seen.current.has(e)) (seen.current.add(e), noteEvent(e, show));
@@ -221,6 +223,12 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         ]} />
       )}
       {updates.dialog}
+      {details && (
+        <Dialog title={details.title} tags={['nothing was changed']} wide onClose={() => setDetails(null)}
+          actions={<Key onClick={() => setDetails(null)}>Close</Key>}>
+          <pre className="screen">{details.text}</pre>
+        </Dialog>
+      )}
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
   );

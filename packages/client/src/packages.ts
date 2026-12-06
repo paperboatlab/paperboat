@@ -13,6 +13,8 @@ export interface PackageAddonStatus {
   owners: string[];
   by: string;
   source: string;
+  /** An example's: the app it opens in (its example.toml's `app`, from the example kind of P8, pb#296). */
+  app?: string;
   /** Who takes its kind (the declarer and its label); null: nothing does, it waits. */
   goes_to: {by: string; label: string} | null;
   [key: string]: unknown;
@@ -57,7 +59,7 @@ export interface IndexPackage {
   publisher?: string;
   signed?: boolean;
   dependencies?: Record<string, string>;
-  addons?: {kind: string; name: string; provides: string[]}[];
+  addons?: {kind: string; name: string; provides: string[]; app?: string}[];
 }
 
 export interface PackagesChanged extends RuntimeEvent {
@@ -79,18 +81,30 @@ export interface PackagesFailed extends RuntimeEvent {
 
 export const isPackageEvent = (e: RuntimeEvent): e is PackagesChanged | PackagesFailed => e.event === 'packages.changed' || e.event === 'packages.failed';
 
-/** Where a change started, in words: "the Launcher", "a terminal", else the app's name. */
-export const fromWords = (from: string) => (from === 'launcher' ? 'the Launcher' : from === 'terminal' || !from ? 'a terminal' : from);
+/** Where a change started, in words: "the Launcher", "the terminal", else the app's name. */
+export const fromWords = (from: string) => (from === 'launcher' ? 'the Launcher' : from === 'terminal' || !from ? 'the terminal' : from);
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-/** A packages event as a note: "control 0.3.1 installed" · "4 add-ons · from the Launcher"; a refusal says why and
- *  that nothing changed. null for any other event. */
-export function packageNote(e: RuntimeEvent): {title: string; detail: string; failed: boolean} | null {
+/** Why a command was refused, in the resolver's own words: the lines after the CLI's "…; nothing was changed:" (the
+ *  check's CONFLICT lines), else its one line, without that ending. Short: the whole of it is the note's Details. */
+export function refusalReason(why: string): string {
+  const lines = why.split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return '';
+  const own = lines[0].endsWith(':') && lines.length > 1 ? lines.slice(1, 3) : [lines[0]];
+  const words = own.join('; ').replace(/[;:,]?\s*nothing was changed[:.]?$/, '').replace(/:$/, '');
+  return words.length > 160 ? `${words.slice(0, 159)}…` : words;
+}
+
+/** A packages event as a note: "control 0.3.1 installed" · "4 add-ons · from the Launcher"; a refusal says why (the
+ *  resolver's words), that nothing changed and where it started, and keeps the whole of `why` for its Details. null
+ *  for any other event. */
+export function packageNote(e: RuntimeEvent): {title: string; detail: string; failed: boolean; why?: string} | null {
   if (!isPackageEvent(e)) return null;
   if (e.event === 'packages.failed') {
     const verb = /update/.test(e.command) ? 'updated' : /remove/.test(e.command) ? 'removed' : 'installed';
-    return {title: `${e.package} can't be ${verb}`, detail: `${e.why.split('\n')[0]} · nothing was changed`, failed: true};
+    const reason = refusalReason(e.why);
+    return {title: `${e.package} can't be ${verb}`, detail: `${reason ? `${reason} · ` : ''}nothing was changed · from ${fromWords(e.from)}`, failed: true, why: e.why};
   }
   const from = `from ${fromWords(e.from)}`;
   const p = e.packages[0];

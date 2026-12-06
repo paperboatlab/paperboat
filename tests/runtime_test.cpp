@@ -924,7 +924,7 @@ TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a p
   r = paperboat({"package", "install", "--from", pkg.string()});
   INFO(r.stdout_text << r.stderr_text);
   CHECK(r.exit_code != 0);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("PbFine, PbNeedsTwo can't go in for every folder"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("PbFine, PbNeedsTwo can't be installed: it conflicts with your packages"));
   CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed"));
   std::stringstream after_two;
   after_two << std::ifstream(env / "Manifest.toml").rdbuf();

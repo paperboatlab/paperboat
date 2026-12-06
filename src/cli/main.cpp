@@ -1497,7 +1497,7 @@ void check_for_every_folder(Args& a, const Manifest& m, const std::vector<Packag
   if (!check || adds.empty()) return;
   std::string names;
   for (const auto& x : adds) names += (names.empty() ? "" : ", ") + x.name;
-  if (!a.json_out) std::cerr << "checking " << names << " against what every folder has (" << m.name << ")…\n";
+  if (!a.json_out) std::cerr << "checking " << names << " against your packages (" << m.name << ")…\n";
   json args = {{"runtime", m.name}, {"command", check->first}, {"policy", check->second}, {"scope", "user"}};
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
@@ -1506,7 +1506,7 @@ void check_for_every_folder(Args& a, const Manifest& m, const std::vector<Packag
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
     if (line.starts_with("CONFLICT ")) why += line.substr(9) + "\n";
-  throw Failure(names + " can't go in for every folder: it conflicts with what every folder has, or can't be resolved; nothing was changed:\n" +
+  throw Failure(names + " can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
                     (why.empty() ? tail_of(out) : why),
                 1);
 }
@@ -1821,7 +1821,7 @@ json package_plan(const PackageManifest& p, const std::string& project = "") {
       state = "skipped", why = "a runtime's " + a.kind + " from " + a.source.type + " isn't installed yet (pb#260): add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
-    else state = "install", why = "→ " + by[0]->label + (!by[0]->runtime.empty() && project.empty() ? ", for every folder" : "");
+    else state = "install", why = "→ " + by[0]->label;
     if (state == "install") {
       const std::string where = by[0]->runtime.empty() ? "" : project;
       for (const auto& r : rows)

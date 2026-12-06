@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createClient} from '../src/client.ts';
 import {fakeTransport} from '../src/fake.ts';
-import {eventForApp, packageNote} from '../src/packages.ts';
+import {eventForApp, packageNote, refusalReason} from '../src/packages.ts';
 
 const status = (n: number) => ({packages: Array.from({length: n}, (_, i) => ({name: `p${i}`, version: '1.0.0', addons: []})), loose: [], waiting: [], kinds: []});
 const changed = {event: 'packages.changed', kinds: ['julia-package'], added: [{kind: 'julia-package', name: 'ControlSystems', version: '1.10.2', owners: ['control']}],
@@ -33,10 +33,20 @@ test('an event in words: what changed, how many add-ons, where it started', () =
   assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '', was: '0.3.0'}], added: [], removed: changed.added}),
     {title: 'control removed', detail: '1 add-on · from the Launcher', failed: false});
   assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '0.3.0', was: ''}], from: 'terminal'}),
-    {title: 'control 0.3.0 installed', detail: '1 add-on · from a terminal', failed: false});
+    {title: 'control 0.3.0 installed', detail: '1 add-on · from the terminal', failed: false});
   assert.deepEqual(packageNote({...changed, packages: [], added: [{kind: 'toolkit', name: 'my-blocks', version: '', owners: []}], from: 'julix'}),
     {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false});
-  assert.deepEqual(packageNote(failed), {title: "robotics-lab can't be installed", detail: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9 · nothing was changed', failed: true});
+  assert.deepEqual(packageNote(failed), {title: "robotics-lab can't be installed",
+    detail: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9 · nothing was changed · from the terminal', failed: true, why: failed.why});
+  // the resolve check's refusal, as the CLI says it: the resolver's words, never the CLI's first line, and the whole for Details
+  const check = "robotics-lab 1.0.0 was not installed: RigidBodyDynamics can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
+    'RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control)\n';
+  const note = packageNote({...failed, why: check, from: 'julix'})!;
+  assert.equal(note.detail, 'RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control) · nothing was changed · from julix');
+  assert.equal(note.why, check);
+  assert.doesNotMatch(note.detail, /every folder|conflicts with your packages/);
+  assert.equal(refusalReason('plots is needed by tools; nothing was changed'), 'plots is needed by tools');
+  assert.equal(refusalReason(''), '');
   assert.equal(packageNote({...failed, command: 'package update'})!.title, "robotics-lab can't be updated");
   assert.equal(packageNote({...failed, command: 'package remove'})!.title, "robotics-lab can't be removed");
   assert.equal(packageNote({event: 'runtime.started'}), null);

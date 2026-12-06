@@ -111,16 +111,20 @@ export function Packages({client, show}: {client: Client; show: Show}) {
           <Key size="sm" icon="cloud-download" onClick={() => void run('index update', 'Updating the indexes').then(readIndex)}>Update index</Key></div>
       </section>
       <div className="bay">{(tab === 'installed' || tab === 'updates' || tab === 'available') && chosen && (
-        <Detail pkg={chosen} installed={installed.has(chosen.name)} items={items} status={status} run={run} />
+        <Detail client={client} pkg={chosen} installed={installed.has(chosen.name)} items={items} status={status} run={run} />
       )}</div>
       {from && <InstallFrom run={run} onClose={() => setFrom(false)} />}
     </div>
   );
 }
 
-function Detail({pkg, installed, items, status, run}: {pkg: Item; installed: boolean; items: Item[]; status: PackageStatus; run: (line: string, title: string, name?: string, step?: string) => Promise<Job>}) {
+function Detail({client, pkg, installed, items, status, run}: {client: Client; pkg: Item; installed: boolean; items: Item[]; status: PackageStatus; run: (line: string, title: string, name?: string, step?: string) => Promise<Job>}) {
   const p = pkg.status, e = pkg.entry;
-  const examples = pkg.addons.filter(a => a.kind === 'example');
+  // each with the icon of the app it opens in: its own `app` where the entry says it (the example kind, P8), and the
+  // app's label from the apps installed
+  const apps = useStore(client, s => s.apps);
+  const examples = ((p?.addons ?? e?.addons ?? []) as {kind: string; name: string; app?: string}[]).filter(a => a.kind === 'example')
+    .map(x => ({name: x.name, app: x.app ?? '', appLabel: apps.find(a => a.name === x.app)?.label ?? x.app ?? 'an app'}));
   const needs = Object.entries(p?.dependencies ?? e?.dependencies ?? {}).map(([n, range]) => {
     const have = items.find(x => x.name === n);
     return `${n} ${range}${have ? ` ✓ ${have.version}` : ' (not installed)'}`;
@@ -143,7 +147,7 @@ function Detail({pkg, installed, items, status, run}: {pkg: Item; installed: boo
         {examples.length > 0 && (
           <div className="card">
             <div className="chead"><b>Examples</b><span className="bend"><Tag>{installed ? 'open read-only' : 'not installed yet'}</Tag></span></div>
-            {examples.map(x => <ExampleRow key={x.name} example={{name: x.name, app: '', appLabel: kindLabel(x.kind)}}
+            {examples.map(x => <ExampleRow key={x.name} example={x}
               actions={installed ? <Key size="sm" onClick={() => void run(`example open ${q(x.name)}`, `Opening ${x.name}`)}>Open</Key>
                 : <Key size="sm" onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name).then(j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)))}>Install and open</Key>} />)}
           </div>

@@ -120,13 +120,20 @@ test("the app's package: Developer's doctor finds it missing, Repair installs it
 
 test('a change from the terminal: the bell says so and the list follows', async () => {
   cli('package', 'install', 'optim');
-  await expect(page.locator('.toast', {hasText: 'optim 0.2.0 installed'})).toContainText('from a terminal');
+  await expect(page.locator('.toast', {hasText: 'optim 0.2.0 installed'})).toContainText('from the terminal');
   await expect(page.getByRole('group', {name: 'Installed by you'})).toContainText('optim');
   // a refusal from the terminal is in the bell too: plots goes when Demo goes
   try {
     cli('package', 'remove', 'plots');
   } catch {}
-  await expect(page.locator('.toast.failed', {hasText: "plots can't be removed"})).toBeVisible();
+  const refused = page.locator('.toast.failed', {hasText: "plots can't be removed"});
+  await expect(refused).toContainText('nothing was changed · from the terminal');
+  await expect(refused).not.toContainText('every folder');
+  await refused.getByRole('button', {name: 'Details'}).click();  // the whole of what the CLI said
+  const details = page.getByRole('dialog', {name: "plots can't be removed"});
+  await expect(details).toContainText('plots comes with Demo');
+  await details.locator('button.key', {hasText: 'Close'}).click();
+  await expect(details).toHaveCount(0);
   await page.getByRole('button', {name: /^Notifications/}).click();
   const notes = page.getByRole('dialog', {name: 'Notifications'});
   await expect(notes).toContainText('optim 0.2.0 installed');
