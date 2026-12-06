@@ -1,5 +1,6 @@
 // The CLI against its registry: the real binary, a home of its own, no daemon needed.
 
+#include "paperboat/control.hpp"
 #include "paperboat/process.hpp"
 #include "update.hpp"
 
@@ -13,6 +14,7 @@
 #include <sstream>
 #include <random>
 #include <regex>
+#include <mutex>
 #include <set>
 #include <thread>
 
@@ -3014,4 +3016,134 @@ TEST_CASE("toolkit list: the index's toolkit packages over toolkits.toml, with n
   CHECK(by["newkit"]["kind"] == "optional");
   CHECK(by["opencv"]["commits"].size() > 0);  // not in this index: toolkits.toml's, pins and all
   CHECK(by["opencv"]["blocks"].size() > 0);
+}
+
+// ── packages.changed and packages.failed (pb#258): the CLI tells a running paperboatd after each transaction ──
+
+namespace {
+
+// A subscriber of our own on the test's daemon: every packages.* event it hears, in order.
+struct Listener {
+  std::mutex m;
+  std::vector<json> events;
+  std::thread t;
+  explicit Listener(const fs::path& socket) {
+    auto c = std::make_shared<ControlClient>(socket, false);
+    c->call("subscribe");
+    t = std::thread([this, c] {
+      c->on_event = [this](const json& e) {
+        if (e.value("event", "").starts_with("packages.")) {
+          std::lock_guard lock(m);
+          events.push_back(e);
+        }
+        return true;
+      };
+      try {
+        c->listen();
+      } catch (const std::exception&) {
+      }
+    });
+  }
+  ~Listener() {
+    if (t.joinable()) t.detach();  // ends when the daemon stops
+  }
+  // the next event, waiting up to 10 s
+  json next() {
+    for (int i = 0; i < 100; ++i) {
+      {
+        std::lock_guard lock(m);
+        if (!events.empty()) {
+          json e = events.front();
+          events.erase(events.begin());
+          return e;
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return nullptr;
+  }
+  bool quiet() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    std::lock_guard lock(m);
+    return events.empty();
+  }
+};
+
+}  // namespace
+
+TEST_CASE("packages.changed and packages.failed reach a subscriber, from the CLI, whoever ran it", "[cli][package-events]") {
+  const std::vector<std::pair<std::string, std::string>> native = {{"PAPERBOAT_BACKENDS", "native"}};
+  // no daemon running: a change starts none
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("tools", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  CHECK_FALSE(fs::exists(kHome / "run" / "control.sock"));
+  REQUIRE(cli({"package", "remove", "tools"}).ok());
+
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, native).ok());  // starts it
+  Listener l(kHome / "run" / "control.sock");
+
+  auto r = cli({"package", "install", "--from", dir.string()}, {}, {{"PAPERBOAT_FROM", "launcher"}});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  json e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["event"] == "packages.changed");
+  CHECK(e["kinds"] == json{"demo-kit"});
+  CHECK(e["from"] == "launcher");
+  REQUIRE(e["added"].size() == 1);
+  CHECK(e["added"][0]["name"] == "kit-a");
+  CHECK(e["added"][0]["owners"] == json{"tools"});
+  CHECK(e["removed"].empty());
+  CHECK(e["packages"] == json{{{"name", "tools"}, {"version", "1.0.0"}, {"was", ""}}});
+
+  // packages.status: what package status says, through the daemon
+  ControlClient c(kHome / "run" / "control.sock", false);
+  const json status = c.call("packages.status");
+  CHECK(status == json::parse(cli({"package", "status", "--json"}).stdout_text));
+  REQUIRE(status["packages"].size() == 1);
+  CHECK(status["packages"][0]["name"] == "tools");
+  CHECK(status["packages"][0]["addons"][0]["goes_to"] == json{{"by", "app demo"}, {"label", "Demo kits"}});
+  CHECK(status["kinds"].size() >= 1);
+  CHECK(c.call("licence.token", {{"entitlement", "paperboatlab/x"}}) == json{{"token", nullptr}});
+
+  // refused: nothing changed, and why (from a terminal by default)
+  r = cli({"package", "install", "--from", dir.string()});
+  CHECK(r.exit_code == 2);
+  e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["event"] == "packages.failed");
+  CHECK(e["package"] == "tools");
+  CHECK_THAT(e["why"].get<std::string>(), ContainsSubstring("tools 1.0.0 is installed"));
+  CHECK(e["from"] == "terminal");
+
+  // an add-on that fails: failed, and no changed (the runtime it had added is rolled back)
+  const fs::path breaking = package_folder("breaking", kRuntime + "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  CHECK(cli({"package", "install", "--from", breaking.string()}).exit_code == 1);
+  e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["event"] == "packages.failed");
+  CHECK(e["package"] == "breaking");
+  CHECK_THAT(e["why"].get<std::string>(), ContainsSubstring("was not installed"));
+  CHECK_THAT(e["why"].get<std::string>(), ContainsSubstring("rolled back"));
+
+  // a dry run and a read change nothing and say nothing
+  cli({"package", "install", "--from", dir.string(), "--dry-run"});
+  CHECK(cli({"package", "list"}).ok());
+  CHECK(l.quiet());
+
+  REQUIRE(cli({"package", "remove", "tools"}).ok());
+  e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["event"] == "packages.changed");
+  CHECK(e["added"].empty());
+  CHECK(e["removed"].size() == 1);
+  CHECK(e["packages"] == json{{{"name", "tools"}, {"version", ""}, {"was", "1.0.0"}}});
+
+  // the daemon checks what it relays
+  CHECK_THROWS(c.call("packages.changed", {{"kinds", "demo-kit"}}));
+  CHECK_THROWS(c.call("packages.failed", {{"package", "x"}}));
+  CHECK(cli({"daemon", "stop"}).ok());
+  remove_app("demo");
+  fs::remove_all(kHome);
 }

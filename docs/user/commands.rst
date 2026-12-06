@@ -181,6 +181,8 @@ Packages
      - Fetch the indexes again
    * - ``package doctor [--fix]``
      - Check that every add-on is where its record says; ``--fix`` makes them agree
+   * - ``package status``
+     - What is installed for you: each package with its add-ons and where each goes, the loose and the waiting add-ons, and the kinds
    * - ``addon kinds``
      - The add-on kinds installed apps and runtimes take, and where each goes
    * - ``addon add <kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>] [--project <dir>]``

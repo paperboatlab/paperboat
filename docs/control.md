@@ -30,6 +30,10 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `volumes` | – | `[{runtime, project, path, exists}]`: the package volumes (`<runtime>-<major.minor>`) and the project each is for |
 | `prune` | `dry_run?` | `{removed: [{path, project}], dry_run}` |
 | `subscribe` | – | `{}`; this connection now receives every event |
+| `packages.status` | – | what `installed.toml` records for you: `paperboat package status --json`, run beside the daemon (below) |
+| `packages.changed` | `kinds`, `added`, `removed`, `packages`, `from` | `{}`; the CLI's report of a transaction, sent on to every subscriber as the event of the same name |
+| `packages.failed` | `package`, `why`, `command`, `from` | `{}`; the same for a refused or rolled-back one |
+| `licence.token` | `entitlement` | `{token: null}`: stubbed until paid packages are switched on (pb#262) |
 | `shutdown` | – | `{}`; the daemon stops every instance and exits |
 
 A **lease**: `id`, `runtime`, `mode`, `owner`, `backend`, `state` (`starting`, `running`, `idle`,
@@ -78,7 +82,31 @@ row, `backend.unavailable` (`backend`, `reason`): `backends` says `available: fa
 to the next backend in order (often `native`, with no container around it; pass `backend` to an acquire that must
 not) or fail saying why, until a listing works again. `runtime.interrupted` (`lease`, `cell`: the request it
 ran, "" for none named, `delivered`) and `runtime.reinterrupted` (`lease`, `cell`): one sent again to a request still
-running (runtime.md).
+running (runtime.md). `packages.changed` and `packages.failed`: above.
+
+### Packages (pb#258)
+
+The daemon tells, it never installs: installing stays in the CLI, which reports each transaction
+to a running daemon (never starting one) and the daemon passes it on to every subscriber, whoever
+started it (the Launcher, an app, a terminal).
+
+- **`packages.changed`** (`kinds`, `added`, `removed`, `packages`, `from`), after a command changed the
+  record: `added` and `removed` are the add-ons (`{kind, name, version, owners}`; an update is the old
+  version removed and the new one added), `kinds` every kind among them, `packages` each package
+  installed, updated or removed (`{name, version, was}`: `was` is `""` for a new one, `version` is
+  `""` for one removed). An app acts on the kinds it uses.
+- **`packages.failed`** (`package`, `why`, `command`, `from`), when an install, update or remove was
+  refused (the resolve check, a dependency, one already installed) or rolled back: nothing changed, and
+  `why` is the CLI's words.
+- `from` is where it started: `terminal`, or what the program that ran the CLI set in
+  `PAPERBOAT_FROM` (the Launcher sets `launcher`).
+
+`packages.status` is `{packages, loose, waiting, kinds}`: each package (`name`, `version`, `source`,
+`commit`, `installed`, `dependencies`, `addons`), the loose add-ons, the add-ons waiting for their kind,
+and every declared kind (`kind`, `by`, `label`, `version`). Each add-on is `paperboat addon list`'s
+object plus `goes_to` (`{by, label}`: who takes its kind, by the declarer's label; `null` when none
+does). With no daemon running no app is listening, so nothing is lost: a client reads
+`packages.status` when it connects.
 
 ## Runtime manifests
 

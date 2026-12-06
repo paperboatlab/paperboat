@@ -194,6 +194,31 @@ unknown for now, not gone. It exits 1 while something is left to fix, so a
 script can check it. A runtime's kind isn't checked: each project's own files (Julia's
 ``Project.toml``), and the user scope's environment, say what they have.
 
+Telling the apps: ``packages.changed`` and ``packages.failed``
+--------------------------------------------------------------
+
+Installing stays in the CLI. After each command that can change what is installed (``package
+install|update|remove``, ``package doctor --fix``, ``addon add|remove``, ``app install|update|uninstall``,
+whose waiting add-ons install), the CLI compares the record before and after and tells a running
+``paperboatd``:
+
+- ``packages.changed`` with the add-ons added and removed, their kinds, and the packages installed,
+  updated or removed, when the record changed;
+- ``packages.failed`` with the package and why, when an install, update or remove was refused or rolled
+  back, so the record is as it was.
+
+The daemon passes each on to every subscriber, so the Launcher's bell and the apps hear of a change
+started anywhere, a terminal included. It doesn't watch ``installed.toml``: a refusal changes no file,
+and only the CLI knows which kinds changed. A ``--dry-run`` says nothing, and with no daemon running
+none is started: no app is listening then, and the Launcher reads ``packages.status`` (``paperboat
+package status --json``) when it connects. A hand edit shows on the next read, and ``package doctor``
+covers it. The fields are in ``docs/control.md``; ``from`` is ``PAPERBOAT_FROM`` (the Launcher sets
+``launcher``), else ``terminal``.
+
+``paperboat package status [--json]`` is the whole record in one read: each package with its add-ons,
+each add-on with where it goes (``goes_to``: the declarer and its label), the loose add-ons, the ones
+waiting for their kind, and the kinds. It changes nothing.
+
 The old words
 -------------
 

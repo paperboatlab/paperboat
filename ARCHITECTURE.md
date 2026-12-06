@@ -172,6 +172,11 @@ flowchart LR
   keeps in `<home>/packages/src/<name>/<version>` if the new one fails; `package make` makes one from your files (each to the kind whose `make` endings match), `package new` and `package pack`
   start and pack one (a `.pbpkg` is a gzip tarball, `unpack` checking its
   member names before it extracts); `fetch.hpp` (`fetch_git`, `refuse_links_out`) is the git fetch both use, a pin checked.
+  Every command that can change the record runs through `with_report` (`src/cli/main.cpp`, pb#258): it reads
+  `installed.toml` before and after and tells a running paperboatd (never one started for it) `packages.changed`
+  (the add-ons added and removed, their kinds, the packages) or, for a refused or rolled-back install, update or remove,
+  `packages.failed` (`package`, `why`); paperboatd passes both on to every subscriber, and answers `packages.status` by
+  running `paperboat package status --json` beside it (docs/control.md). The daemon never installs.
 - `apps.toml`, `toolkits.toml`: the app and toolkit registries (Malachite, Julix; the five
   `simplicial-toolkit-*` repos), installed to `share/paperboat/`; `$PAPERBOAT_DATA_DIR` is searched
   first (tests, a private registry).

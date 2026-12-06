@@ -2802,6 +2802,8 @@ void keep_source(const fs::path& dir, const std::string& name, const std::string
 json heal_updates(Args& a, bool fix);
 int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes);
 
+std::string g_subject;  // the package a command is about, once it knows (package install --from: its manifest's name; pb#258)
+
 int package_install(Args& a) {
   if (!a.has("--dry-run")) heal_updates(a, true);
   if (!a.has("--from") && !a.arg(0).empty()) {  // by name, from the indexes
@@ -2834,6 +2836,7 @@ int package_install(Args& a) {
     dir = stage;
   }
   const PackageManifest p = package_from(dir.string());
+  if (g_subject.empty()) g_subject = p.name;
   const json plan = package_plan(p, project);
   const int plan_code = plan["ok"].get<bool>() ? 0 : 1;
   if (a.has("--dry-run")) {
@@ -4288,6 +4291,150 @@ void launch_tui() {
   std::cerr << "paperboat: the terminal UI needs node (22 or newer) on PATH; the commands:\n\n";
 }
 
+// ── what changed, told to paperboatd (pb#258): the CLI is the one that knows ──
+
+// `package status`: what installed.toml records, with where each add-on goes (its kind's declarer, by label) and the
+// kinds. Read-only: nothing is healed or installed. paperboatd's packages.status is this.
+int package_status(Args& a) {
+  const State s = load_all();
+  std::vector<std::pair<std::string, std::string>> skipped;
+  const auto kinds = declared_kinds(&skipped);
+  const auto goes_to = [&](const std::string& kind) {
+    for (const auto& k : kinds)
+      if (k.kind == kind) return json{{"by", k.by}, {"label", k.label}};
+    return json(nullptr);
+  };
+  const auto addon = [&](const toml::table& r) {
+    json j = addon_json(r);
+    j["goes_to"] = goes_to(j["kind"]);
+    return j;
+  };
+  json packages = json::array(), loose = json::array(), waiting = json::array(), kind_list = json::array();
+  for (const auto& r : s.packages) {
+    const std::string name = r["name"].value_or(std::string());
+    json p = {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())},
+              {"commit", r["commit"].value_or(std::string())}, {"installed", r["installed"].value_or(std::string())},
+              {"dependencies", json::object()}, {"addons", json::array()}};
+    if (const auto* d = r["dependencies"].as_table())
+      for (const auto& [dep, range] : *d) p["dependencies"][std::string(dep.str())] = range.value_or(std::string());
+    for (const auto& x : s.addons)
+      if (owned_by(x, name)) p["addons"].push_back(addon(x));
+    packages.push_back(p);
+  }
+  for (const auto& x : s.addons) {
+    if (x["state"].value_or(std::string("installed")) == "pending") waiting.push_back(addon(x));
+    else if (owners_of(x).empty()) loose.push_back(addon(x));
+  }
+  for (const auto& k : kinds) kind_list.push_back({{"kind", k.kind}, {"by", k.by}, {"label", k.label}, {"version", k.version}});
+  const json out = {{"packages", packages}, {"loose", loose}, {"waiting", waiting}, {"kinds", kind_list}};
+  if (a.json_out) return print_json(out), 0;
+  std::cout << packages.size() << " packages, " << loose.size() << " loose add-ons, " << waiting.size() << " waiting · "
+            << kind_list.size() << " kinds\n";
+  return 0;
+}
+
+// What a command can change, and what a refusal of it names.
+bool changes_packages(const std::string& id) {
+  static const std::set<std::string> ids = {"package.install", "package.update", "package.remove", "package.add", "package.doctor",
+                                            "addon.add", "addon.remove", "app.install", "app.update", "app.uninstall"};
+  return ids.contains(id);
+}
+bool refusable(const std::string& id) {
+  static const std::set<std::string> ids = {"package.install", "package.update", "package.remove", "package.add", "addon.add", "addon.remove"};
+  return ids.contains(id);
+}
+
+// The installed add-ons (kind, name, version, owners) and packages (name → version); nothing when the record can't be read.
+struct Recorded {
+  std::map<std::string, json> addons;
+  std::map<std::string, std::string> packages;
+};
+std::optional<Recorded> recorded() {
+  try {
+    const State s = load_all();
+    Recorded r;
+    for (const auto& x : s.addons) {
+      if (x["state"].value_or(std::string("installed")) == "pending") continue;  // waiting: nothing has it yet
+      const json j = addon_json(x);
+      r.addons[j["kind"].get<std::string>() + "\n" + j["name"].get<std::string>() + "\n" + j["version"].get<std::string>() + "\n" +
+               j["project"].get<std::string>()] = {{"kind", j["kind"]}, {"name", j["name"]}, {"version", j["version"]}, {"owners", j["owners"]}};
+    }
+    for (const auto& p : s.packages) r.packages[p["name"].value_or(std::string())] = p["version"].value_or(std::string());
+    return r;
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+// Where the change started: the Launcher, an app (PAPERBOAT_FROM, set by whoever runs the CLI for it), else a terminal.
+std::string started_from() {
+  const char* f = std::getenv("PAPERBOAT_FROM");
+  return f && *f ? f : "terminal";
+}
+
+// Tell a running paperboatd, never one started for this: with none, no app is listening, and the Launcher reads
+// packages.status when it connects. A daemon that can't be reached changes nothing for the command.
+void tell_daemon(Args& a, const std::string& op, const json& args) {
+  try {
+    ControlClient c(a.socket(), false);
+    c.timeout(2000);
+    c.call(op, args);
+  } catch (const std::exception&) {
+  }
+}
+
+void report_change(Args& a, const Recorded& before, const Recorded& after) {
+  json added = json::array(), removed = json::array(), packages = json::array();
+  std::set<std::string> kinds;
+  for (const auto& [k, x] : after.addons)
+    if (!before.addons.contains(k)) added.push_back(x), kinds.insert(x["kind"].get<std::string>());
+  for (const auto& [k, x] : before.addons)
+    if (!after.addons.contains(k)) removed.push_back(x), kinds.insert(x["kind"].get<std::string>());
+  for (const auto& [name, version] : after.packages)
+    if (const auto it = before.packages.find(name); it == before.packages.end() || it->second != version)
+      packages.push_back({{"name", name}, {"version", version}, {"was", it == before.packages.end() ? "" : it->second}});
+  for (const auto& [name, version] : before.packages)
+    if (!after.packages.contains(name)) packages.push_back({{"name", name}, {"version", ""}, {"was", version}});
+  if (added.empty() && removed.empty() && packages.empty()) return;
+  tell_daemon(a, "packages.changed", {{"kinds", kinds}, {"added", added}, {"removed", removed}, {"packages", packages}, {"from", started_from()}});
+}
+
+void report_refusal(Args& a, const std::string& why) {
+  std::string subject;
+  if (a.cmd->id.starts_with("addon.")) subject = a.has("--name") ? a.get("--name") : fs::path(a.arg(1)).filename().string();
+  else if (a.pos.size() >= 2) subject = a.arg(1);  // the old form: package add|remove <runtime> <package>
+  else if (!a.arg(0).empty()) subject = a.arg(0);  // by name, from the indexes
+  else subject = g_subject;                         // --from: the manifest's name, once read
+  if (subject.empty() && a.has("--from")) subject = fs::path(a.get("--from")).filename().string();
+  if (const auto at = subject.find('@'); at != std::string::npos && at > 0) subject = subject.substr(0, at);  // name@range
+  if (subject.empty()) return;  // a usage error: nothing was asked of any package
+  tell_daemon(a, "packages.failed", {{"package", subject}, {"why", why}, {"command", a.cmd->name}, {"from", started_from()}});
+}
+
+// Runs a command that can change packages and tells paperboatd what it did: packages.changed when the record differs
+// afterwards, packages.failed when an install, update or remove was refused or rolled back (the record as it was).
+int with_report(Args& a, const Handler& run) {
+  if (!changes_packages(a.cmd->id) || a.has("--dry-run")) return run(a);
+  const auto before = recorded();
+  const auto finish = [&](int code, const std::string& why) {
+    const auto after = recorded();
+    if (before && after) report_change(a, *before, *after);
+    if (code != 0 && refusable(a.cmd->id) && (!before || !after || (before->addons == after->addons && before->packages == after->packages)))
+      report_refusal(a, why);
+  };
+  try {
+    const int code = run(a);
+    finish(code, code == 0 ? "" : "exit " + std::to_string(code));
+    return code;
+  } catch (const Failure& f) {
+    finish(f.code == 0 ? 1 : f.code, f.what());
+    throw;
+  } catch (const std::exception& e) {
+    finish(1, e.what());
+    throw;
+  }
+}
+
 const std::map<std::string, Handler>& handlers() {
   static const std::map<std::string, Handler> h = {
       {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update},
@@ -4298,7 +4445,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
-      {"package.doctor", package_doctor}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack},
+      {"package.doctor", package_doctor}, {"package.status", package_status}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack},
       {"package.folders", package_folders}, {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
       {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};
@@ -4329,7 +4476,7 @@ int main(int argc, char** argv) {
     if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
     const auto it = handlers().find(a.cmd->id);
     if (it == handlers().end()) throw Failure("paperboat " + a.cmd->name + " is not in this build", 2);
-    return it->second(a);
+    return with_report(a, it->second);
   } catch (const Failure& f) {
     if (a.json_out) {
       json e = f.extra;

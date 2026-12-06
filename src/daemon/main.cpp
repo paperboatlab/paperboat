@@ -17,6 +17,7 @@
 #include "paperboat/control.hpp"
 #include "paperboat/manager.hpp"
 #include "paperboat/paths.hpp"
+#include "paperboat/process.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -178,6 +179,47 @@ AcquireRequest acquire_request(const json& a, const std::string& fallback_owner)
   return r;
 }
 
+// ── packages (pb#258): the daemon tells, it never installs ──
+
+// packages.status is `paperboat package status --json`, run beside this daemon: one reading of installed.toml and the
+// kinds, the CLI's.
+json packages_status() {
+  std::string cli = (paths::exe_dir() / "paperboat").string();
+  if (!fs::exists(cli)) cli = which("paperboat");
+  if (cli.empty()) throw std::runtime_error("paperboat (the CLI) not found beside " + paths::exe_dir().string() + " or on PATH");
+  const auto r = ProcessRunner::run_sync({cli, "package", "status", "--json"}, {}, {}, std::chrono::seconds(30));
+  json out;
+  try {
+    out = json::parse(r.stdout_text);
+  } catch (const json::exception&) {
+    throw std::runtime_error("paperboat package status said nothing readable (exit " + std::to_string(r.exit_code) + ")");
+  }
+  if (!r.ok()) throw std::runtime_error(out.value("error", "paperboat package status failed (exit " + std::to_string(r.exit_code) + ")"));
+  return out;
+}
+
+std::vector<std::string> words_of(const json& args, const char* key) {
+  const json v = args.value(key, json::array());
+  if (!v.is_array()) throw std::runtime_error(std::string(key) + " must be a list of words");
+  for (const auto& w : v)
+    if (!w.is_string()) throw std::runtime_error(std::string(key) + " must be a list of words");
+  return v.get<std::vector<std::string>>();
+}
+
+// What the CLI reports after a transaction, passed on as an event to every subscriber, whoever started it.
+json package_event(const std::string& op, const json& args) {
+  json e = args.is_object() ? args : json::object();
+  if (op == "packages.changed") {
+    e["kinds"] = words_of(args, "kinds");
+    for (const char* key : {"added", "removed", "packages"})
+      if (!e.value(key, json::array()).is_array()) throw std::runtime_error(std::string(key) + " must be a list");
+  } else if (!args.value("package", json()).is_string() || !args.value("why", json()).is_string()) {
+    throw std::runtime_error("packages.failed needs package and why");
+  }
+  e["event"] = op;
+  return e;
+}
+
 json handle(Manager& m, Client& c, const std::string& op, const json& args, const std::string& daemon_id) {
   if (op == "hello" || op == "ping")
     return {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()},
@@ -204,6 +246,12 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
   }
   if (op == "volumes") return m.volumes();
   if (op == "prune") return m.prune(args.value("dry_run", false));
+  if (op == "packages.status") return packages_status();
+  if (op == "packages.changed" || op == "packages.failed") {
+    broadcast(package_event(op, args));
+    return json::object();
+  }
+  if (op == "licence.token") return {{"token", nullptr}};  // stubbed: paid packages are switched on in pb#262
   if (op == "subscribe") {
     c.subscribed = true;
     return json::object();
