@@ -32,6 +32,6 @@ General and Shortcuts as in every app (:doc:`../settings`), then: **Simplicial**
 Common tasks
 ------------
 
-Choose a station; add and wire blocks; bind a setting to a variable; run, pace and replay a run; install a toolkit (Run › Toolkits…).
+Choose a station; add and wire blocks; bind a setting to a variable; run, pace and replay a run; install a toolkit (Run › Toolkits…, or the Launcher's Packages page; :ref:`package-changes-in-apps`).
 
 .. note:: TODO: each task step by step.

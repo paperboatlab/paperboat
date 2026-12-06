@@ -32,6 +32,6 @@ General and Shortcuts as in every app (:doc:`../settings`), then: see its manual
 Common tasks
 ------------
 
-Run a script, a cell (Ctrl Enter) or a line (Shift Enter); debug with a breakpoint; look at a figure; add a package.
+Run a script, a cell (Ctrl Enter) or a line (Shift Enter); debug with a breakpoint; look at a figure; add a package (yours, in every folder: :ref:`yours-in-every-folder`).
 
 .. note:: TODO: each task step by step.

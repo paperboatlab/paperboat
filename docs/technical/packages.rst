@@ -215,7 +215,8 @@ whose waiting add-ons install), the CLI compares the record before and after and
 The daemon passes each on to every subscriber, so the Launcher's bell and the apps hear of a change
 started anywhere, a terminal included. An app's server learns the kinds it uses from
 ``PAPERBOAT_USES`` and is ``from`` itself through ``PAPERBOAT_FROM``, both set by ``app open``
-(``docs/apps.md``). The daemon doesn't watch ``installed.toml``: a refusal changes no file,
+(`docs/apps.md <https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md#package-changes-pb258>`_,
+with what each app does on a change; what a user sees: :ref:`package-changes-in-apps`). The daemon doesn't watch ``installed.toml``: a refusal changes no file,
 and only the CLI knows which kinds changed. A ``--dry-run`` says nothing, and with no daemon running
 none is started: no app is listening then, and the Launcher reads ``packages.status`` (``paperboat
 package status --json``) when it connects. A hand edit shows on the next read, and ``package doctor``

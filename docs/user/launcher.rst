@@ -44,7 +44,8 @@ Packages
 Every package you have and every package the indexes offer, of every kind: toolkits for Simplicial,
 Julia and Python packages, Modelica libraries, examples, runtimes (:doc:`/technical/packages`). The
 page reads ``paperboat package status`` and ``paperboat package search``; what it does are the CLI's
-lines, so the same change from a terminal does the same thing. Its tabs:
+lines, so the same change from a terminal does the same thing. Every package is yours, in every
+folder: there is no install for one folder only (:ref:`yours-in-every-folder`). Its tabs:
 
 **Installed**
    In two groups: **Installed by you**, and **Comes with your apps**, the packages an app brings at the
@@ -61,8 +62,9 @@ lines, so the same change from a terminal does the same thing. Its tabs:
    Add-ons that wait for an app or runtime that takes their kind; they go there when it is installed.
 **Developer**
    **Doctor** checks that what is recorded is where it should be (``paperboat package doctor``);
-   **Repair** puts it back (``--fix``), including an app's packages that are missing. Below it, loose
-   add-ons and every kind with who declares it.
+   **Repair** puts it back (``--fix``), including an app's packages that are missing and the
+   packages a folder had from before, which it installs for you (:ref:`packages-from-before`). Below
+   it, loose add-ons and every kind with who declares it.
 
 A package's detail shows its icon (the package's own, else the generic one), its licence, where each
 add-on goes, its examples (each with the icon of the app it opens in, once its index entry names the
@@ -74,7 +76,8 @@ for example *control 0.3.1 installed · 1 add-on · from the Launcher*. A change
 an app shows the same way. One that was refused says why in the resolver's own words, that nothing
 changed and where it started (*robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays
 2; you have 1.9 (from control) · nothing was changed · from the terminal*); its **Details** show all
-that the command said. The open apps that use the kind refresh themselves.
+that the command said. The open apps that use the kind pick the change up themselves
+(:ref:`package-changes-in-apps`).
 
 .. note:: Screenshot needed: ``paperboat-launcher-packages-light.webp`` (and ``-dark``).
 
@@ -82,7 +85,8 @@ Runtimes
 --------
 
 What ``paperboatd`` serves: the runtimes and where they can run (the backends), the chosen runtime's
-instances (CPU and memory, logs, interrupt), a folder's packages, its image and the events.
+instances (CPU and memory, logs, interrupt), its packages (yours, in every folder: add one from the
+runtime's registry, or remove one), its image and the events.
 
 .. note:: Screenshot needed: ``paperboat-launcher-runtimes-light.webp``.
 

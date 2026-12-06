@@ -11,7 +11,9 @@ in its own file; this page says which to read for what, and will carry worked ex
 One JSON object per line over a Unix socket (``<runtime dir>/control.sock``, mode 0600):
 ``{"id", "op", "args"}`` in, ``{"id", "ok", "result" | "error"}`` out, and events after
 ``subscribe``. Operations include ``hello``, ``backends``, ``runtimes.list``, ``pull``,
-``acquire``, ``release``, ``ps``, ``stats``, ``interrupt``, ``logs``, ``volumes`` and ``prune``.
+``acquire``, ``release``, ``ps``, ``stats``, ``interrupt``, ``logs``, ``volumes``, ``prune`` and
+``packages.status``; the CLI reports a package change with ``packages.changed`` and
+``packages.failed``, which reach every subscriber as events of the same name (:doc:`packages`).
 The spec: `docs/control.md <https://github.com/paperboatlab/paperboat/blob/main/docs/control.md>`_.
 
 .. note:: TODO: a worked example: acquire a Julia session, run one line, release it.
@@ -30,7 +32,8 @@ App servers
 -----------
 
 What ``paperboat`` tells an app's server when it starts one (``<launch> [<folder>] --port <port>``,
-``PAPERBOAT_EXAMPLE``) and what the server can ask back. The spec:
+``PAPERBOAT_EXAMPLE``, and ``PAPERBOAT_FROM`` and ``PAPERBOAT_USES`` for package changes) and what the
+server can ask back. The spec:
 `docs/apps.md <https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md>`_. Writing an app: :doc:`apps`.
 
 The CLI as an API

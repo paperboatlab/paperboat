@@ -11,14 +11,18 @@ The steps
 From ``apps.toml``'s comments and ``docs/apps.md``:
 
 1. A ``[[apps]]`` entry in ``apps.toml`` (:doc:`config`): the next free home port, the runtimes
-   it pulls, its ``launch``.
+   it pulls, its ``launch``; ``uses``, the add-on kinds it acts on when they change, and
+   ``packages``, the packages that come with it (:doc:`packages`).
 2. A release carrying ``<name>-<version>.tar.gz`` with one top folder; during development,
    ``paperboat app install <name> --from <folder>`` links a checkout.
 3. A server: ``<launch> [<folder>] --port <port>``, run in the folder, ready when it listens on
    ``127.0.0.1:<port>`` (`docs/apps.md <https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md>`_).
-4. Optionally a ``commands.toml`` with ``cli``: its words join ``paperboat``'s, the Launcher's and
+4. Optionally, a refresh on ``packages.changed``: the server subscribes to ``paperboatd`` and acts on
+   an event whose kinds meet ``PAPERBOAT_USES`` (the *Package changes* section of
+   `docs/apps.md <https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md#package-changes-pb258>`_).
+5. Optionally a ``commands.toml`` with ``cli``: its words join ``paperboat``'s, the Launcher's and
    the TUI's.
-5. Its manual in its repository's ``docs/`` (``index.rst``): the site builds it at
+6. Its manual in its repository's ``docs/`` (``index.rst``): the site builds it at
    ``/apps/<name>/`` and its ``help.json`` (:doc:`docs`). The site's app page needs
    ``pages/<name>.toml`` in paperboatlab.github.io.
 
