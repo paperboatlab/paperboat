@@ -11,9 +11,9 @@ out=${2:-/work/out}
 [ -f "$station/main.cpp" ] || { echo "build-module: $station has no main.cpp: not a C++ station" >&2; exit 2; }
 build=$(mktemp -d "${TMPDIR:-/tmp}/station-module.XXXXXX")
 trap 'rm -rf "$build"' EXIT
-cmake -S "$PAPERBOAT_SDK/lib/cmake/Paperboat/station_module" -B "$build" -DSTATION_DIR="$station" \
+cmake -S "$PAPERBOAT_SDK/lib/cmake/Paperboat/station_module" -B "$build" -G Ninja -DSTATION_DIR="$station" \
   -DCMAKE_TOOLCHAIN_FILE="$WASI_SDK_PREFIX/share/cmake/wasi-sdk-p1.cmake" -DWASI_SDK_PREFIX="$WASI_SDK_PREFIX" \
   -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_SDK="$PAPERBOAT_SDK" -DSTATION_TOOLKITS="${STATION_TOOLKITS:-}" >&2
-cmake --build "$build" --target station_module station_module_about >&2
+cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}" --target station_module station_module_about >&2
 cp "$build/station.wasm" "$build/station.wasm.json" "$out/"
 sha256sum "$out/station.wasm" | cut -d' ' -f1
