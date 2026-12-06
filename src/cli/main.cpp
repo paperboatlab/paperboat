@@ -2338,6 +2338,16 @@ int package_doctor(Args& a) {
     }
   for (const auto& u : cut_short)
     if (!u.value("fixed", false)) problems.push_back(u);
+  {  // a package recorded twice (pb#342: an update rolled back while it ran)
+    std::map<std::string, std::vector<std::string>> versions;
+    for (const auto& r : load_all().packages) versions[r["name"].value_or(std::string())].push_back(r["version"].value_or(std::string()));
+    for (const auto& [name, vs] : versions)
+      if (vs.size() > 1) {
+        std::string list;
+        for (const auto& v : vs) list += (list.empty() ? "" : ", ") + v;
+        problem(name + " has " + std::to_string(vs.size()) + " records (" + list + ")", "paperboat package remove " + shell_word(name) + ", then install it again");
+      }
+  }
   for (const auto& r : load_all().packages)
     if (const std::string why = rewritten(r["source"].value_or(std::string()), r["name"].value_or(std::string()), r["version"].value_or(std::string()));
         !why.empty())
@@ -3710,6 +3720,31 @@ void set_pin(const std::string& name, const std::string& app, bool yours) {
 // short (killed, a power cut) is put right by the next package command, or reported by doctor (review of pb#278).
 fs::path update_journal(const std::string& name) { return paths::home() / "packages" / "updating" / (name + ".toml"); }
 bool in_update = false;  // an update's own installs never put right the update they are part of
+// An update holds <name>.lock for its whole life, from its journal's first step until the journal goes (pb#342): an flock,
+// which goes when its process dies, so a journal whose lock can be taken is one cut short, and one whose lock is held is
+// an update still running, which another package command leaves be. Never unlinked: a healer holding the old file's
+// lock would take a new update's journal for its own.
+fs::path update_lock(const std::string& name) { return paths::home() / "packages" / "updating" / (name + ".lock"); }
+// The lock if no one holds it (fd >= 0), else nothing (fd < 0): an update is running.
+struct TryLock {
+  int fd = -1;
+  explicit TryLock(const fs::path& lock) {
+    std::error_code ec;
+    fs::create_directories(lock.parent_path(), ec);
+    fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0) ::close(fd), fd = -1;
+  }
+  ~TryLock() { if (fd >= 0) ::close(fd); }
+  TryLock(const TryLock&) = delete;
+  TryLock& operator=(const TryLock&) = delete;
+};
+// The tests' stand-in for a slow install: PAPERBOAT_TEST_HOLD_AFTER=<step>:<file> waits there until <file> is (60 s at most).
+void test_hold(const std::string& step) {
+  const char* v = std::getenv("PAPERBOAT_TEST_HOLD_AFTER");
+  if (!v || !std::string_view(v).starts_with(step + ":")) return;
+  const fs::path go = std::string(v).substr(step.size() + 1);
+  for (int i = 0; i < 1200 && !fs::exists(go); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+}
 
 // The version that was installed, back from its kept source (never the network), with its own source and commit.
 void restore_package(Args& a, const std::string& name, const std::string& version, const std::string& source, const std::string& commit,
@@ -3767,6 +3802,7 @@ void move_pin(Args& a, const toml::table& r, const std::string& version) {
   if (!find_in_indexes(indexes, name, version, true)) throw Failure("no index has " + name + " " + version + ", so " + name + " stays at " + was, 1);
   std::error_code ec;
   fs::create_directories(update_journal(name).parent_path());
+  const FileLock live(update_lock(name));  // held while the move runs: no other command takes it for one cut short
   const auto journal = [&](const char* step) {
     const fs::path tmp = update_journal(name).string() + ".tmp";
     std::ofstream(tmp) << toml::table{{"name", name}, {"from", was}, {"to", version}, {"source", source}, {"commit", commit}, {"project", ""}, {"step", step}}
@@ -3923,6 +3959,9 @@ json heal_updates(Args& a, bool fix) {
   std::error_code ec;
   for (const auto& e : fs::directory_iterator(paths::home() / "packages" / "updating", ec)) {
     if (e.path().extension() != ".toml") continue;  // a journal half written is the step before it: nothing was done yet
+    const TryLock dead(update_lock(e.path().stem().string()));
+    if (dead.fd < 0) continue;  // its update is still running (pb#342)
+    if (!fs::exists(e.path())) continue;  // it finished while this one waited
     toml::table j;
     try {
       j = toml::parse_file(e.path().string());
@@ -4087,6 +4126,7 @@ int package_update(Args& a) {
       throw Failure(name + " " + next->version + " can't install, so " + name + " stays at " + version + ":" + why, 1);
     }
     fs::create_directories(update_journal(name).parent_path());
+    const FileLock live(update_lock(name));  // held until this update is done: no other command takes it for one cut short
     const auto journal = [&](const char* step) {  // written whole before each step, so a cut-short update says where it stopped
       const fs::path tmp = update_journal(name).string() + ".tmp";
       std::ofstream(tmp) << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit},
@@ -4113,6 +4153,7 @@ int package_update(Args& a) {
     }
     journal("installing");
     if (const char* die = std::getenv("PAPERBOAT_TEST_DIE_AFTER"); die && std::string(die) == "update-remove") std::_Exit(137);  // the tests' kill
+    test_hold("update-remove");
     Args sub = a;
     sub.pos.clear();
     sub.opt = {{"--from", from}};

@@ -197,7 +197,9 @@ reports, one line each, with the command that fixes it:
 - a record whose kind nothing takes any more (not one waiting for its kind: that one is meant to
   wait, and installs when its kind comes, pb#322);
 - a kind two apps declare;
-- an ``addons.toml`` it had to skip.
+- an ``addons.toml`` it had to skip;
+- a package recorded twice ("qa-crayons has 2 records (0.2.0, 0.1.0)"): remove it, then install it
+  again.
 
 ``--fix`` adopts what is installed but not recorded (as ``loose``) and drops loose records with
 nothing behind them. It never deletes an add-on. It never drops a record a package brought (it says
@@ -600,7 +602,10 @@ back from its kept source, with its record as it was, and the error says so.
 
 If an update is cut short (killed, a power cut), the next ``package`` command finds it and puts it
 right. The journal says which step it stopped in (removing the old version, or installing the new
-one).
+one). An update holds a lock for its whole life (an ``flock`` on ``updating/<name>.lock``, which goes when
+its process does), so an update still running is never taken for one cut short: another package
+command meanwhile (``package list``, an install from the Launcher) leaves it be, and doctor doesn't
+report it (pb#342). Only an update whose lock no process holds is put right, under that lock.
 
 - If the new version is already in, the update is finished.
 - Otherwise the old version is put back whole:

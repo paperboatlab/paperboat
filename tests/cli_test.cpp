@@ -17,6 +17,7 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#include <future>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -2710,6 +2711,61 @@ TEST_CASE("an update cut short (killed after the old version went) is found by d
   CHECK(record("kit-a")["owner"] == "upkill");
   CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
   REQUIRE(cli({"package", "remove", "upkill"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("a package command while an update runs leaves it be: only a dead update is put right (pb#342)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("uprace", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  set_version(dir, "uprace", "1.1.0", kKit);
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kit-a"}])";
+  // the update stops after the old version went, until `go` is there: a slow install, as a real one is
+  const fs::path go = kHome / "go", journal = kHome / "packages" / "updating" / "uprace.toml";
+  auto update = std::async(std::launch::async, [&] { return cli({"package", "update", "uprace"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "update-remove:" + go.string()}}); });
+  for (int i = 0; i < 200 && !(fs::exists(journal) && toml::parse_file(journal.string())["step"].value_or(std::string()) == "installing"); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  REQUIRE(fs::exists(journal));
+  // another package command meanwhile: it lists, and puts nothing right; doctor says nothing is cut short
+  const auto listed = cli({"package", "list", "--json"});
+  INFO(listed.stderr_text);
+  CHECK(listed.ok());
+  CHECK_THAT(listed.stderr_text, !ContainsSubstring("cut short"));
+  CHECK(fs::exists(journal));
+  const auto d = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  for (const auto& p : d["problems"]) CHECK_THAT(p["what"].get<std::string>(), !ContainsSubstring("cut short"));
+  std::ofstream(go) << "";
+  const auto r = update.get();
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  // one record, the new version's, and its add-on with it
+  const auto pk = json::parse(cli({"package", "list", "--json"}).stdout_text);
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["version"] == "1.1.0");
+  CHECK(record("kit-a")["owner"] == "uprace");
+  CHECK_FALSE(fs::exists(journal));
+  REQUIRE(cli({"package", "remove", "uprace"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("doctor reports a package with two records (pb#342)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("uptwice", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  // the record a healed live update left: the package twice
+  const fs::path installed = kHome / "packages" / "installed.toml";
+  auto t = toml::parse_file(installed.string());
+  auto* rows = t["package"].as_array();
+  REQUIRE(rows);
+  toml::table twice = *rows->at(0).as_table();
+  twice.insert_or_assign("version", "0.9.0");
+  rows->push_back(twice);
+  std::ofstream(installed) << t << "\n";
+  const auto d = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  std::string all;
+  for (const auto& p : d["problems"]) all += p["what"].get<std::string>() + " · " + p.value("fix", std::string()) + "\n";
+  CHECK_THAT(all, ContainsSubstring("uptwice has 2 records (1.0.0, 0.9.0)"));
+  REQUIRE(cli({"package", "remove", "uptwice"}).ok());
   remove_app("demo");
 }
 
