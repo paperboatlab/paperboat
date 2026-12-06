@@ -4408,9 +4408,11 @@ std::string addon_version(const Addon& x, const PackageManifest& m) {
   return m.version;
 }
 
-// One need → one row: {kind, name, range, state, have, from, install}. `state` is ok, missing, old, newer, unknown or
+// One need → one row: {kind, name, range, state, have, from, install, why?}. `state` is ok, missing, old, newer, unknown or
 // unlicensed; `install` ({package, version, update}) only when a version is known to fit (simplicial#237's rule): never
 // for a newer major version, an unknown one or a paid one (no licence before P10). `kind` "package" is a package itself.
+// Nor one that wouldn't happen (pb#344): the package at that version already (its add-on waits), one older than the one
+// you have (no command steps back) or one whose plan is refused (another version pinned); `why` says which.
 json check_need(const json& need, const State& s, const std::vector<LoadedIndex>& indexes) {
   const std::string kind = need.value("kind", ""), name = need.value("name", ""), range = need.value("range", "");
   json row = {{"kind", kind}, {"name", name}, {"range", range}, {"state", ""}, {"have", nullptr}, {"from", nullptr}, {"install", nullptr}};
@@ -4436,6 +4438,7 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
   if (!row["have"].is_null() && past(have, range)) return row["state"] = "newer", row;  // newer than wanted: never a downgrade
   // what the indexes offer: the newest version of a package whose add-on is (or provides) this name, at a version in range
   std::optional<std::pair<std::string, std::string>> best;  // package, version
+  const PackageManifest* best_m = nullptr;
   bool known = false, paid_only = true;
   for (const auto& li : indexes)
     for (const auto& e : li.index.entries) {
@@ -4457,11 +4460,26 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
       if (!version.empty() && !fits(version, range)) continue;
       if (m.version.find('-') != std::string::npos && range.find('-') == std::string::npos) continue;  // no pre-release unless asked
       if (m.paid()) continue;
-      if (!best || (best->first == m.name && compare_versions(m.version, best->second) > 0)) best = {{m.name, m.version}};
+      if (!best || (best->first == m.name && compare_versions(m.version, best->second) > 0)) best = {{m.name, m.version}}, best_m = &m;
     }
   if (best) {
-    row["install"] = {{"package", best->first}, {"version", best->second}, {"update", installed_package(best->first) != nullptr}};
-    return row["state"] = row["have"].is_null() ? "missing" : "old", row;
+    row["state"] = row["have"].is_null() ? "missing" : "old";
+    const auto* r = installed_package(best->first);
+    const std::string at = r ? (*r)["version"].value_or(std::string()) : "";
+    std::string why;
+    if (r && at == best->second) {
+      const bool waits = std::ranges::any_of(s.addons, [&](const toml::table& x) {
+        return x["kind"].value_or(std::string()) == kind && x["state"].value_or(std::string()) == "pending" && owned_by(x, best->first);
+      });
+      why = best->first + " " + at + " is installed" + (waits ? ": its " + kind + " waits for an app that takes " + kind : " already");
+    } else if (r && compare_versions(at, best->second) > 0) {
+      why = best->first + " " + at + " is installed, newer than the " + best->second + " that has it: no step back is offered";
+    } else if (const json plan = package_plan(*best_m); !plan["ok"].get<bool>()) {
+      why = plan["problems"][0].get<std::string>();
+    }
+    if (why.empty()) row["install"] = {{"package", best->first}, {"version", best->second}, {"update", r != nullptr}};
+    else row["why"] = why;
+    return row;
   }
   if (known && paid_only && row["have"].is_null()) return row["state"] = "unlicensed", row;
   return row["state"] = !row["have"].is_null() ? "old" : known ? "missing" : "unknown", row;
@@ -4528,6 +4546,7 @@ std::string need_words(const json& r) {
   if (!r["install"].is_null())
     words += std::string(" · ") + (r["install"]["update"].get<bool>() ? "update " : "install ") + r["install"]["package"].get<std::string>() +
              (r["install"]["update"].get<bool>() ? " to " : " ") + r["install"]["version"].get<std::string>();
+  else if (r.contains("why")) words += " · " + r["why"].get<std::string>();
   return what + ": " + words;
 }
 

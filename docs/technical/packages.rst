@@ -799,6 +799,17 @@ range. ``update`` is true when you already have that package. It is ``null`` whe
 fit: an install is offered only when one is (simplicial#237's rule). A library or a block is offered by its
 package's name: the Modelica library ``Buildings`` as the package ``buildings``.
 
+An install is offered only when it would happen (pb#344). It is ``null``, and ``why`` says why, when:
+
+- you have that package at that version already (its add-on waits for an app that takes its kind:
+  "ctl 0.3.0 is installed: its toolkit waits for an app that takes toolkit");
+- you have that package at a newer version, so the one that has it is older (no command steps back:
+  "cr 0.2.0 is installed, newer than the 0.1.0 that has it: no step back is offered");
+- its plan is refused, as ``package install`` would refuse it (another version pinned: "pins-two needs Foo
+  2.0.0, and you have 1.0.0 (added by you): …").
+
+From a terminal, the row's line ends with that reason.
+
 A hub lists the packages it needs in ``.malachite/hub.toml``:
 
 .. code-block:: toml
