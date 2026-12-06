@@ -362,9 +362,13 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    removed with the last package that needs it.
 
    A ``registry`` source is that version only: an add-on you have at another version (added by you,
-   or another package's) is neither adopted nor shared, but a ``conflict`` (pb#321), and the
-   install is refused before anything changes ("qa-conflict needs six 1.16.0, and you have 1.17.0
-   (added by you)", with the command that lets the other version go).
+   or another package's), or at a version Paperboat didn't record (the runtime's list gave none), is
+   neither adopted nor shared, but a ``conflict`` (pb#321), and the install is refused before
+   anything changes: "qa-conflict needs six 1.16.0, and you have 1.17.0 (added by you): paperboat
+   addon remove python-package six, then paperboat package install qa-conflict". Held by other
+   packages, it names each to remove, one after the other. The package's own record is never in the
+   way: ``package update`` of a version that moves its own pin (humanize 4.11.0 to 4.12.3) replaces
+   it, unless you or another package hold it too.
 ``pending``
    No installed app or runtime takes its kind. It is recorded as waiting, with its own source, and
    installs when an app or runtime that takes the kind is installed (``app install``, or ``addon add

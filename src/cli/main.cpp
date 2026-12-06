@@ -1802,8 +1802,8 @@ std::vector<std::string> owners_of(const toml::table& r);
 std::string shell_word(const std::string& w);
 
 // `project`: a folder an add-on was recorded in from before (package update); "": the user scope where the runtime has
-// one (pb#257), else skipped.
-json package_plan(const PackageManifest& p, const std::string& project = "") {
+// one (pb#257), else skipped. `again`: the command that tries this package again, said after a conflict's way out.
+json package_plan(const PackageManifest& p, const std::string& project = "", const std::string& again = "") {
   const auto kinds = declared_kinds();
   const auto rows = load_state();
   json addons = json::array(), problems = json::array(), deps = json::array();
@@ -1830,15 +1830,25 @@ json package_plan(const PackageManifest& p, const std::string& project = "") {
       for (const auto& r : rows)
         if (same_addon(r, a.kind, a.name, where)) {
           const std::string owner = r["owner"].value_or(std::string("loose"));
-          // a registry source is that version only: one you have at another doesn't satisfy it (pb#321)
+          // a registry source is that version only: one you have at another, or at one nobody recorded, doesn't satisfy it
+          // (pb#321). The package's own record isn't in the way: an update replaces it (review of pb#334).
           const std::string have = r["version"].value_or(r["there_before"].value_or(std::string()));
-          if (a.source.type == "registry" && !a.source.version.empty() && !have.empty() && have != a.source.version) {
-            std::string from;
-            for (const auto& o : owners_of(r)) from += (from.empty() ? "" : ", ") + o;
-            state = "conflict", why = p.name + " needs " + a.name + " " + a.source.version + ", and you have " + have +
-                                      (from.empty() ? " (added by you)" : " (from " + from + ")") + ": paperboat " +
-                                      (from.empty() ? "addon remove " + shell_word(a.kind) + " " + shell_word(a.name) + ", then install it again"
-                                                    : "package remove " + from.substr(0, from.find(',')) + " first");
+          std::vector<std::string> others;
+          for (const auto& o : owners_of(r))
+            if (o != p.name) others.push_back(o);
+          const bool yours = owner == "loose" || r["yours"].value_or(false);
+          const bool in_way = yours || !others.empty();
+          if (a.source.type == "registry" && !a.source.version.empty() && in_way && have != a.source.version) {
+            std::string from, remove;
+            for (std::size_t k = 0; k < others.size(); ++k) {
+              from += (k ? ", " : "") + others[k];
+              remove += (k ? ", then " : "") + std::string("paperboat package remove ") + others[k];
+            }
+            state = "conflict", why = p.name + " needs " + a.name + " " + a.source.version + ", and you have " +
+                                      (have.empty() ? a.name + " at a version Paperboat didn't record" : have) +
+                                      (others.empty() ? " (added by you)" : " (from " + from + ")") + ": " +
+                                      (others.empty() ? "paperboat addon remove " + shell_word(a.kind) + " " + shell_word(a.name) : remove) +
+                                      ", then " + (again.empty() ? "paperboat package install " + p.name : again);
           } else if (owner == "loose") state = "adopt", why = "already added: it becomes the package's too";
           else state = "share", why = "came with package " + owner + ": shared, removed with the last package that needs it";
         }
@@ -2974,7 +2984,8 @@ int package_install(Args& a) {
   }
   const PackageManifest p = package_from(dir.string());
   if (g_subject.empty()) g_subject = p.name;
-  const json plan = package_plan(p, project);
+  // from the indexes (install_from_index) it says its own words; else this folder, file or repository
+  const json plan = package_plan(p, project, a.has("again") ? a.get("again") : "paperboat package install --from " + shell_word(from));
   const int plan_code = plan["ok"].get<bool>() ? 0 : 1;
   if (a.has("--dry-run")) {
     if (a.json_out) return print_json(plan), plan_code;
@@ -3401,6 +3412,7 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
     Args sub = a;
     sub.pos.clear();
     sub.opt["--from"] = stage.p.string();
+    sub.opt["again"] = "paperboat package install " + name;
     sub.json_out = sub.json_out && f.manifest.name == name;
     try {
       if (f.manifest.name == name) {
@@ -3840,7 +3852,7 @@ int package_update(Args& a) {
           throw Failure(r["name"].value_or(std::string()) + " needs " + name + " " + range + ": " + next->version + " doesn't fit, so " + name +
                             " stays at " + version,
                         2);
-    const json plan = package_plan(*next, project);
+    const json plan = package_plan(*next, project, "paperboat package update " + name);
     if (a.has("--dry-run")) {
       done.push_back({{"name", name}, {"from", version}, {"to", next->version}, {"project", project}, {"plan", plan}});
       if (!a.json_out) {

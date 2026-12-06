@@ -2164,6 +2164,78 @@ void set_version(const fs::path& dir, const std::string& name, const std::string
 
 }  // namespace
 
+// Review of pb#334 (1): an update that moves its own registry pin replaces its own record, so that record is no conflict
+// (QA's point 10: qa-humanize 1.0.0 → 1.1.0, humanize 4.11.0 → 4.12.3). Yours, or another package's, still is.
+TEST_CASE("package update: a new pin of the package's own add-on updates it (review of pb#334)", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const fs::path dir = package_folder("selfpin", "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"1\" }\n");
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, {}, kNative).ok());
+  set_version(dir, "selfpin", "1.1.0", "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"2\" }\n");
+  // shared with another package at the old version: that one is in the way, and only it is named
+  const fs::path other = package_folder("own-a", "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"1\" }\n");
+  REQUIRE(cli({"package", "install", "--from", other.string()}, {}, kNative).ok());
+  auto r = cli({"package", "update", "selfpin"}, {}, kNative);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("selfpin needs Foo 2, and you have 1 (from own-a): paperboat package remove own-a, then paperboat package update selfpin"));
+  CHECK(packages_installed().size() == 2);
+  REQUIRE(cli({"package", "remove", "own-a"}, {}, kNative).ok());
+  r = cli({"package", "update", "selfpin"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK(packages_installed()[0]["version"] == "1.1.0");
+  CHECK(record("Foo")["owner"] == "selfpin");
+  REQUIRE(cli({"package", "remove", "selfpin"}, {}, kNative).ok());
+  CHECK(addons("demo-lib").empty());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
+// Review of pb#334 (2): a record with no version (the runtime's list gave none) never meets an exact pin silently.
+TEST_CASE("package install: an add-on you have at a version nobody recorded doesn't meet a pin (review of pb#334)", "[cli][package-install]") {
+  const fs::path file = kHome / "src" / "nover.runtime.toml";
+  fs::create_directories(file.parent_path());
+  std::ofstream(file) << "name = \"noverrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n"
+                         "[packages]\nkind = \"nover-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                         "start = 'L=\"$PAPERBOAT_DEPS/nover\"; mkdir -p \"$L\"; '\n"
+                         "user_start = 'L=\"$PAPERBOAT_DEPS/nover\"; mkdir -p \"$L\"; '\n"
+                         "add = 'touch \"$L/{name}\"; '\nadd_version = 'touch \"$L/{name}\"; '\nremove = 'rm -f \"$L/{name}\"; '\n"
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/}\"; done; true'\n";  // no version
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}, {}, kNative).ok());
+  REQUIRE(cli({"addon", "add", "nover-lib", "Bar"}, {}, kNative).ok());
+  REQUIRE(record("Bar")["version"] == "");
+  const fs::path dir = package_folder("pins-bar", "[[addon]]\nkind = \"nover-lib\"\nname = \"Bar\"\nsource = { registry = \"Demo\", version = \"2\" }\n");
+  const auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["ok"] == false);
+  CHECK(plan["addons"][0]["state"] == "conflict");
+  auto r = cli({"package", "install", "--from", dir.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("pins-bar needs Bar 2, and you have Bar at a version Paperboat didn't record (added by you)"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat addon remove nover-lib Bar, then paperboat package install --from"));
+  CHECK(packages_installed().empty());
+  REQUIRE(cli({"addon", "remove", "nover-lib", "Bar"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "noverrt"}).ok());
+}
+
+// Review of pb#334 (3): every package that holds the other version is named, each to remove.
+TEST_CASE("package install: a pin another version two packages hold names both (review of pb#334)", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const std::string one = "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"1\" }\n";
+  REQUIRE(cli({"package", "install", "--from", package_folder("own-a", one).string()}, {}, kNative).ok());
+  REQUIRE(cli({"package", "install", "--from", package_folder("own-b", one).string()}, {}, kNative).ok());
+  const fs::path dir = package_folder("pins-two", "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Demo\", version = \"2\" }\n");
+  auto r = cli({"package", "install", "--from", dir.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("you have 1 (from own-a, own-b): paperboat package remove own-a, then paperboat package remove own-b"));
+  REQUIRE(cli({"package", "remove", "own-a"}, {}, kNative).ok());
+  REQUIRE(cli({"package", "remove", "own-b"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
 TEST_CASE("package update from a folder: the newer version replaces the installed one; the newest says so", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("upfolder", kKit);
