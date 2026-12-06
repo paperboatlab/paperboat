@@ -81,8 +81,10 @@ export interface PackagesFailed extends RuntimeEvent {
 
 export const isPackageEvent = (e: RuntimeEvent): e is PackagesChanged | PackagesFailed => e.event === 'packages.changed' || e.event === 'packages.failed';
 
-/** Where a change started, in words: "the Launcher", "the terminal", else the app's name. */
-export const fromWords = (from: string) => (from === 'launcher' ? 'the Launcher' : from === 'terminal' || !from ? 'the terminal' : from);
+/** Where a change started, in words: "the Launcher", "the terminal" (the CLI, or the TUI as `tui:<pid>`), else the
+ *  app's name. */
+export const fromWords = (from: string) =>
+  (from === 'launcher' ? 'the Launcher' : from === 'terminal' || !from || from.startsWith('tui:') ? 'the terminal' : from);
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 

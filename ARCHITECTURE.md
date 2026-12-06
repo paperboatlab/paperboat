@@ -93,6 +93,9 @@ flowchart LR
   `PAPERBOAT_BIN` set; without node it prints the help. Lists are drawn from `--json` (`views.ts`),
   every other command shows the CLI's own words; finished output goes to the scrollback (`<Static>`).
   History is `<home>/history` (the home from `paperboat about --json`), searched with Ctrl+R.
+  `/packages` (`packages.ts`, a `tui = true` registry entry) is the Launcher's Packages page as a full-screen view;
+  its keys run CLI lines. Its CLI runs with `PAPERBOAT_FROM=tui:<pid>`; while paperboatd runs it follows the events,
+  and a package change from anywhere else prints one transcript line (`packageNote`).
   `npm run build -w @paperboat/cli` bundles it into one file (esbuild) for the packages.
 - `apps/launcher/` (`@paperboat/launcher`, Electron): the Launcher, a view of the client. The main process
   (`electron/main.ts`) runs the CLI through `cliTransport` and is the sandboxed page's only door

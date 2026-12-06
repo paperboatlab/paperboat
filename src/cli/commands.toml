@@ -378,6 +378,13 @@ group = "Paperboat"
 tui = true
 
 [[command]]
+id = "paperboat.packages"
+name = "packages"
+desc = "The packages you have, the index, updates, waiting add-ons and the Developer tab"
+group = "Paperboat"
+tui = true
+
+[[command]]
 id = "paperboat.quit"
 name = "quit"
 desc = "Leave"

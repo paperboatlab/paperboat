@@ -218,7 +218,7 @@ and only the CLI knows which kinds changed. A ``--dry-run`` says nothing, and wi
 none is started: no app is listening then, and the Launcher reads ``packages.status`` (``paperboat
 package status --json``) when it connects. A hand edit shows on the next read, and ``package doctor``
 covers it. The fields are in ``docs/control.md``; ``from`` is ``PAPERBOAT_FROM`` (the Launcher sets
-``launcher``), else ``terminal``.
+``launcher``, the terminal UI ``tui:<pid>``), else ``terminal``.
 
 ``paperboat package status [--json]`` is the whole record in one read: each package with its add-ons,
 each add-on with where it goes (``goes_to``: the declarer and its label), the loose add-ons, the ones

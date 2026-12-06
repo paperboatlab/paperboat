@@ -8,7 +8,10 @@ import {App, type About} from './App.tsx';
 import {useGlyphs} from './theme.ts';
 
 const KEEP = 1000;
-const client = createClient(cliTransport());
+// what this TUI's CLI tells paperboatd a package change came from (pb#258): "a terminal" in the bell, and the TUI
+// knows its own changes from another terminal's
+const from = `tui:${process.pid}`;
+const client = createClient(cliTransport(undefined, {...process.env, PAPERBOAT_FROM: from}));
 const [about] = await Promise.all([
   cliTransport()
     .call(['about'])
@@ -31,4 +34,4 @@ const keep = (line: string) => {
   } catch {}
 };
 
-render(<App client={client} about={about} cwd={process.cwd()} glyphs={useGlyphs()} history={history.slice(-KEEP)} onHistory={file ? keep : undefined} />, {exitOnCtrlC: false});
+render(<App client={client} about={about} cwd={process.cwd()} glyphs={useGlyphs()} history={history.slice(-KEEP)} onHistory={file ? keep : undefined} from={from} />, {exitOnCtrlC: false});

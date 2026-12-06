@@ -130,3 +130,101 @@ test('the TUI: a paste with Enter in it runs each line', async () => {
   assert.ok(t.calls.some(c => c.startsWith('app open malachite')));
   unmount();
 });
+
+// ── /packages (pb#258) ──
+
+const pkgStatus = {
+  packages: [
+    {name: 'control', version: '0.3.0', source: 'index:lab control@0.3.0', installed: '2026-12-06T10:00:00Z', dependencies: {}, description: 'Control design',
+      addons: [{kind: 'toolkit', name: 'control', version: '0.3.0', state: 'installed', owner: 'control', owners: ['control'], by: 'package', source: '', goes_to: {by: 'simplicial', label: 'Simplicial'}}],
+      pinned_by: null, yours: true, used_by: []},
+    {name: 'julixplot', version: '0.4.1', source: 'index:lab julixplot@0.4.1', installed: '2026-12-06T10:00:00Z', dependencies: {}, description: 'Plots for Julix',
+      addons: [{kind: 'julia-package', name: 'JulixPlot', version: '0.4.1', state: 'installed', owner: 'julixplot', owners: ['julixplot'], by: 'package', source: '', goes_to: {by: 'runtime julia', label: 'Julia packages'}}],
+      pinned_by: {app: 'julix', label: 'Julix', version: '0.9.2'}, yours: false, used_by: [{app: 'julix', label: 'Julix'}]},
+  ],
+  loose: [], waiting: [], kinds: [{kind: 'toolkit', by: 'simplicial', label: 'Toolkits', version: '0.4.0'}],
+};
+const pkgIndex = [
+  {name: 'control', version: '0.3.1', description: 'Control design', index: 'lab', paid: false, shadowed: false, addons: [{kind: 'toolkit', name: 'control', provides: ['lqr']}]},
+  {name: 'julixplot', version: '0.4.1', description: 'Plots for Julix', index: 'lab', paid: false, shadowed: false, addons: []},
+  {name: 'robotics-lab', version: '0.5.0', description: 'Kinematics and an LQR balance demo', index: 'lab', paid: false, shadowed: false,
+    addons: [{kind: 'example', name: 'lqr-balance', provides: []}]},
+];
+
+async function packagesTui(daemon = false) {
+  const t = fakeTransport({
+    help: [...help, {id: 'paperboat.packages', name: 'packages', args: '', desc: 'The packages you have', group: 'Paperboat', app: '', alias: [], tui: true}],
+    'app list': apps,
+    'session list': [],
+    'package status': pkgStatus,
+    'package search': pkgIndex,
+    'package doctor': {problems: [], fixed: []},
+    'package install': (argv: string[]) => {
+      throw new CliError(`${argv[2]} can't be installed: RigidBodyDynamics needs StaticArrays 2, you have 1.9; nothing was changed`, 1);
+    },
+    'package update': 'updated control to 0.3.1\n',
+  });
+  const client = createClient(t);
+  await client.refresh();
+  const r = render(<App client={client} about={{...about, daemon: daemon ? {version: '0.2.0', runtimes: 1} : null}} cwd="/hub" glyphs={false} from="tui:1" />);
+  await tick();
+  return {...r, t};
+}
+
+test('/packages: the tabs, installed by you and what comes with an app, its keys without u and r', async () => {
+  const {lastFrame, stdin, t, unmount} = await packagesTui();
+  stdin.write('/packages\r');
+  let f = await until(lastFrame, /comes with your apps/);
+  assert.match(f, /Installed 2 +Available +Updates 1 +Waiting +Developer/);
+  assert.match(f, /installed by you[\s\S]*control +0\.3\.0 +→ 0\.3\.1/);
+  assert.match(f, /julixplot +0\.4\.1 +with Julix/);
+  assert.match(f, /u update +r remove/);  // control, chosen first
+  stdin.write('\x1b[B');  // ↓ julixplot
+  f = await until(lastFrame, /Julix brings it/);
+  assert.match(f, /u, r: not for a package that comes with an app/);
+  assert.match(f, /Pinned by +Julix 0\.9\.2 · julixplot = 0\.4\.1/);
+  stdin.write('r');
+  assert.match(await until(lastFrame, /✗ julixplot comes with/), /✗ julixplot comes with Julix: it goes when Julix goes/);
+  assert.ok(!t.calls.some(c => c.startsWith('package remove')));  // not even asked
+  stdin.write('\x1b[A');  // ↑ control
+  stdin.write('u');
+  await until(lastFrame, /Installed/);
+  assert.ok(await until(() => (t.calls.includes('package update control') ? 'y' : ''), /y/));
+  stdin.write('\x1b');  // back to the prompt
+  assert.match(await until(lastFrame, /› /), /› /);
+  unmount();
+});
+
+test('/packages: Available searched, an install refused on the line above the keys, d for details', async () => {
+  const {lastFrame, stdin, unmount} = await packagesTui();
+  stdin.write('/packages\r');
+  await until(lastFrame, /installed by you/);
+  stdin.write('/');
+  for (const ch of 'lqr') stdin.write(ch);
+  let f = await until(lastFrame, /\/ lqr/);
+  // its description has it, before control, whose add-on provides it
+  assert.match(f, /robotics-lab +0\.5\.0\s+│[\s\S]*control +0\.3\.1 +installed/);
+  stdin.write('\r');  // done searching: the keys act on the chosen row
+  f = await until(lastFrame, /i install +o install and open example/);
+  assert.match(f, /Examples +not installed yet/);
+  stdin.write('i');
+  f = await until(lastFrame, /✗ robotics-lab can't be installed/);
+  assert.match(f, /d details/);
+  stdin.write('d');  // in full
+  assert.match(await until(lastFrame, /StaticArrays 2, you have 1\.9; nothing was changed/), /✗ robotics-lab can't be installed: RigidBodyDynamics/);
+  unmount();
+});
+
+test('at the prompt: a package change from anywhere else is one transcript line; the TUI\'s own isn\'t repeated', async () => {
+  const {lastFrame, t, unmount} = await packagesTui(true);
+  await tick();
+  t.emit({event: 'packages.changed', kinds: ['toolkit'], added: [{kind: 'toolkit', name: 'control', version: '0.3.1', owners: ['control']}], removed: [],
+    packages: [{name: 'control', version: '0.3.1', was: '0.3.0'}], from: 'launcher'});
+  t.emit({event: 'packages.changed', kinds: ['toolkit'], added: [], removed: [], packages: [{name: 'mine', version: '1.0.0', was: ''}], from: 'tui:1'});
+  t.emit({event: 'packages.failed', package: 'robotics-lab', why: 'RigidBodyDynamics needs StaticArrays 2; you have 1.9', command: 'package install', from: 'terminal'});
+  const f = await until(lastFrame, /can't be installed/);
+  assert.match(f, /✓ control 0\.3\.1 installed · 1 add-on · from the Launcher/);
+  assert.match(f, /✗ robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1\.9/);
+  assert.doesNotMatch(f, /mine 1\.0\.0/);
+  unmount();
+});

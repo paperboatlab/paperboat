@@ -7,13 +7,14 @@ import {readdirSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {resolve} from 'node:path';
 import {useEffect, useReducer, useRef, useState} from 'react';
-import {complete, edit, findCommand, ghost as ghostOf, remember, searchHistory, splitWords, type Choice, type Client, type Job, type Line as InputLine, type Sources, type State} from '@paperboat/client';
+import {CliError, complete, edit, findCommand, ghost as ghostOf, packageNote, quoteWord as q, remember, searchHistory, splitWords, type Choice, type Client, type IndexPackage, type Job, type Line as InputLine, type Sources, type State} from '@paperboat/client';
 import {useStore} from '@paperboat/client/react';
 import {box, fit, seg, type Line} from './grid.ts';
 import {Lines} from './Lines.tsx';
 import {markLines} from './mark.ts';
 import {accent, C, FRAME_MS, spinner} from './theme.ts';
 import {jobLines, JSON_VIEWS, help} from './views.ts';
+import {chosen, installedRows, openView, packagesLines, PACKAGES_KEYS, TABS, type PackagesView} from './packages.ts';
 
 export interface About {
   paperboat: string;
@@ -74,7 +75,7 @@ function sources(s: State, cwd: string): Sources {
   return {commands: s.commands, args, listDir};
 }
 
-export function App({client, about, cwd, glyphs, history = [], onHistory}: {
+export function App({client, about, cwd, glyphs, history = [], onHistory, from = ''}: {
   client: Client;
   about: About | null;
   cwd: string;
@@ -82,9 +83,11 @@ export function App({client, about, cwd, glyphs, history = [], onHistory}: {
   /** The lines kept from earlier runs, oldest first; `onHistory` gets each new one to keep. */
   history?: string[];
   onHistory?: (line: string) => void;
+  /** What this TUI's CLI says a package change came from (PAPERBOAT_FROM): its own changes print as its jobs do. */
+  from?: string;
 }) {
   const {exit} = useApp();
-  const {columns} = useWindowSize();
+  const {columns, rows} = useWindowSize();
   const w = Math.max(40, Math.min(columns || 80, 120));
   const state = useStore(client, s => s);
   // The prompt lives in a ref: keys can come faster than renders, and each must see the last one's line.
@@ -103,8 +106,31 @@ export function App({client, about, cwd, glyphs, history = [], onHistory}: {
   const [frame, setFrame] = useState(0);
   const [generation, setGeneration] = useState(0);
   const keys = useRef(1);
+  // /packages: the full-screen view, null at the prompt. Kept in a ref as the prompt is: each key sees the last one's.
+  const viewRef = useRef<PackagesView | null>(null);
+  const setView = (v: PackagesView | null) => ((viewRef.current = v), rerender());
+  const patchView = (p: Partial<PackagesView>) => viewRef.current && setView({...viewRef.current, ...p});
+  const view = viewRef.current;
 
-  const busy = running.length > 0 || events !== null;
+  // paperboatd's events, followed while it runs (the TUI never starts it for this): a package change from anywhere
+  // else prints one line in the transcript (pb#258)
+  const watching = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (about?.daemon) watching.current = client.watch();
+    return () => watching.current?.();
+  }, [client]);
+  const seen = useRef(new WeakSet<object>());
+  useEffect(() => {
+    for (const e of state.events) {
+      if (seen.current.has(e)) continue;
+      seen.current.add(e);
+      const note = packageNote(e);
+      if (!note || (from && e.from === from)) continue;
+      setDone(d => [...d, {key: keys.current++, lines: [[seg('  '), seg(note.failed ? '✗ ' : '✓ ', note.failed ? C.bad : C.fg), seg(note.title, note.failed ? C.bad : C.fg), seg(` · ${note.detail}`, C.mu)]]}]);
+    }
+  }, [state.events]);
+
+  const busy = running.length > 0 || events !== null || Boolean(view?.working);
   useEffect(() => {
     if (!busy) return;
     const t = setInterval(() => setFrame(f => f + 1), FRAME_MS);
@@ -147,11 +173,13 @@ export function App({client, about, cwd, glyphs, history = [], onHistory}: {
       setGeneration(g => g + 1);
       return;
     }
+    if (cmd?.id === 'paperboat.packages') return openPackages();
     if (cmd?.id === 'paperboat.help') return add([head, ...indent(help(client.getState().commands, w - 2)), []]);
     if (cmd?.id === 'runtime.events') {
       add([head]);
-      events?.();
-      setEvents(() => client.watch());
+      // the one stream: started here when it isn't followed already, and kept after Esc for the package lines
+      watching.current ??= client.watch();
+      setEvents(() => () => {});
       return;
     }
     const key = keys.current++;
@@ -161,6 +189,67 @@ export function App({client, about, cwd, glyphs, history = [], onHistory}: {
     const job = await client.run(t, {text});
     setRunning(r => r.filter(x => x.key !== key));
     setDone(d => [...d, {key, lines: [head, ...indent(jobLines(job, client.getState(), w - 2)), []]}]);
+  }
+
+  // ── /packages ──
+  const readIndex = () => void client.query('package search').then(j => patchView({index: j as IndexPackage[]}), () => {});
+  const checkDoctor = () => {
+    patchView({doctor: null});
+    void client.query('package doctor').then(j => patchView({doctor: j as PackagesView['doctor']}),
+      e => patchView({doctor: e instanceof CliError && Array.isArray(e.extra.problems) ? e.extra as PackagesView['doctor'] : {problems: [{what: (e as Error).message, fix: ''}], fixed: []}}));
+  };
+  function openPackages() {
+    setView(openView());
+    void client.refresh({packages: true});
+    readIndex();
+  }
+  // a line from the view: it shows while it runs; a refusal stays on the line above the keys
+  async function runInView(line: string): Promise<Job> {
+    patchView({working: `paperboat ${line}`, refusal: null, details: false});
+    const job = await client.run(line, {text: true});
+    patchView({working: null, refusal: job.state === 'failed' ? job.error ?? 'failed' : null});
+    if (viewRef.current?.tab === 'developer') checkDoctor();
+    return job;
+  }
+  function viewKey(input: string, key: Key) {
+    const v = viewRef.current!;
+    const s = client.getState().packages;
+    const r = chosen(v, s);
+    const installed = Boolean(r && installedRows(s, []).some(x => x.name === r.name));
+    const example = r && (r.status?.addons.find(a => a.kind === 'example')?.name ?? r.entry?.addons?.find(a => a.kind === 'example')?.name);
+    if (v.searching) {
+      if (key.escape) return patchView({searching: false, query: '', pick: 0});
+      if (key.return || key.upArrow || key.downArrow) return patchView({searching: false});
+      if (key.backspace || key.delete) return patchView({query: v.query.slice(0, -1), pick: 0});
+      if (input && !key.ctrl && !key.meta) return patchView({query: v.query + input, pick: 0});
+      return;
+    }
+    if (key.escape) {
+      if (v.details) return patchView({details: false});
+      return setView(null);
+    }
+    if (key.tab) {
+      const tab = TABS[(TABS.indexOf(v.tab) + (key.shift ? TABS.length - 1 : 1)) % TABS.length];
+      patchView({tab, pick: 0});
+      if (tab === 'developer') checkDoctor();
+      return;
+    }
+    if (key.upArrow) return patchView({pick: Math.max(0, v.pick - 1)});
+    if (key.downArrow) return patchView({pick: v.pick + 1});
+    if (input === '/') return patchView({tab: 'available', searching: true, pick: 0});
+    if (input === '?') return add([...indent(box('Packages keys', '', PACKAGES_KEYS.map(([k, d]) => [seg(k.padEnd(18), C.fg, true), seg(d, C.mu)]), w - 2)), []]);
+    if (input === 'd' && v.refusal) return patchView({details: !v.details});
+    if (v.working) return;  // one line at a time
+    if (input === 'f' && v.tab === 'developer') return void runInView('package doctor --fix');
+    if (!r) return;
+    if (input === 'i' && !installed) return void runInView(`package install ${q(r.name)}`);
+    if ((input === 'u' || input === 'r') && installed && r.with)
+      return patchView({refusal: `${r.name} comes with ${r.with}: it ${input === 'u' ? 'updates when' : 'goes when'} ${r.with} ${input === 'u' ? 'updates' : 'goes'}`});
+    if (input === 'u' && installed && r.update) return void runInView(`package update ${q(r.name)}`);
+    if (input === 'r' && installed) return void runInView(`package remove ${q(r.name)}`);
+    if (input === 'o' && example) return void (installed ? runInView(`example open ${q(example)}`)
+      : runInView(`package install ${q(r.name)}`).then(j => void (j.state === 'done' && runInView(`example open ${q(example)}`))));
+    if (input === 'c' && example && installed) return void runInView(`example copy ${q(example)} --to ${q(cwd)}`);
   }
 
   // A paste (or keys faster than the terminal reads) comes as one chunk: Enter inside it runs the line.
@@ -182,6 +271,7 @@ export function App({client, about, cwd, glyphs, history = [], onHistory}: {
       return;
     }
     setQuitting(false);
+    if (viewRef.current) return viewKey(input, key);
     if (ui.current.search) return searchKey(input, key);
     if (key.ctrl && input === 'r') return set({search: {query: '', n: 0, before: line}});
     if (key.return) {
@@ -213,7 +303,6 @@ export function App({client, about, cwd, glyphs, history = [], onHistory}: {
     }
     if (key.escape) {
       if (events) {
-        events();
         setEvents(null);
         add(indent(eventLines(client.getState(), w - 2)));
       }
@@ -293,9 +382,11 @@ export function App({client, about, cwd, glyphs, history = [], onHistory}: {
       <Static key={generation} items={done}>
         {e => <Lines key={e.key} lines={e.lines} />}
       </Static>
-      <Lines lines={live} />
-      <Lines lines={prompt} />
-      <Lines lines={menuLines.length && !search ? menuLines : [status]} />
+      {view ? <Lines lines={packagesLines(view, state.packages, w, Math.max(16, (rows || 40) - 1), spinner(frame, glyphs))} /> : <>
+        <Lines lines={live} />
+        <Lines lines={prompt} />
+        <Lines lines={menuLines.length && !search ? menuLines : [status]} />
+      </>}
     </Box>
   );
 }

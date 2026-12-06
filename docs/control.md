@@ -99,7 +99,7 @@ started it (the Launcher, an app, a terminal).
   refused (the resolve check, a dependency, one already installed) or rolled back: nothing changed, and
   `why` is the CLI's words.
 - `from` is where it started: `terminal`, or what the program that ran the CLI set in
-  `PAPERBOAT_FROM` (the Launcher sets `launcher`).
+  `PAPERBOAT_FROM` (the Launcher sets `launcher`, the terminal UI `tui:<its pid>`, which clients read as a terminal).
 
 `packages.status` is `{packages, loose, waiting, kinds}`: each package (`name`, `version`, `source`,
 `commit`, `installed`, `dependencies`, `addons`; `pinned_by`, `{app, label, version}` of the app it comes

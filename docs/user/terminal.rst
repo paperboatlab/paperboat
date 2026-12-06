@@ -22,4 +22,36 @@ and a status line. A command is typed as ``/`` and its words (``/app install mal
 ``/clear`` clears the transcript and ``/quit`` leaves. It needs Node.js 22 or newer; without it,
 ``paperboat`` prints its commands instead.
 
+While ``paperboatd`` runs, a package change made anywhere else (the Launcher, another terminal, an
+app) prints one line in the transcript, as the Launcher's bell keeps it::
+
+   ✓ control 0.3.1 installed · 4 add-ons · from the Launcher
+   ✗ robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1.9 · nothing was changed
+
+Packages
+--------
+
+``/packages`` opens the Launcher's Packages page as a full-screen view: the same tabs (Installed,
+Available, Updates, Waiting, Developer), the list on the left and the chosen package on the right.
+Installed lists *installed by you*, then *comes with your apps*: a package an app brings is marked
+``with`` the app and can't be updated or removed on its own. One key for each action:
+
+==============  ===========================================================================
+``↑`` ``↓``     choose
+``Tab``         the next tab (``Shift Tab``: the one before)
+``/``           search the indexes (Available); ``Enter`` ends the search, ``Esc`` clears it
+``i``           install the chosen package
+``u`` ``r``     update it, remove it (not for a package that comes with an app)
+``o``           open its first example (not installed yet: install it, then open)
+``c``           copy its first example into the folder the terminal UI runs in
+``f``           Developer: repair (``package doctor --fix``)
+``d``           a refusal in full
+``?``           these keys
+``Esc``         back to the prompt
+==============  ===========================================================================
+
+Each is the CLI's own line (``paperboat package install control``), so a refusal comes back in its
+words and shows on the line above the keys. A terminal draws no icons: a package's own icon shows in
+the Launcher only.
+
 .. note:: Screenshot needed: ``paperboat-tui-dark.webp``: the terminal UI after ``/app list``.
