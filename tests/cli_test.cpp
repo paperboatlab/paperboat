@@ -3245,3 +3245,70 @@ TEST_CASE("an app's packages: installed with it at its version, refused to remov
   remove_app("demo");
   fs::remove_all(kHome);
 }
+
+TEST_CASE("an app's pin never loses the package you had: back from its kept source, and yours from a folder stays", "[cli][app-pins]") {
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("pins");
+  kit_entry(lab, "plots", "0.4.1");
+  kit_entry(lab, "plots", "0.5.0");
+  keep_kit("plots", "0.4.1");  // 0.5.0 isn't kept: its repository can't be reached, so it can't install
+  const fs::path data = kHome / "pins-data", checkout = kHome / "pinapp-src";
+  fs::create_directories(data);
+  fs::create_directories(checkout / "bin");
+  std::ofstream(data / "indexes.toml") << "";
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\nexit 0\n";
+  fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
+  const auto registry = [&](const std::string& pins) {
+    std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"pinapp\"\nlabel = \"Pin App\"\nrepo = \"x/pinapp\"\nlaunch = \"bin/serve\"\nport = 47220\n"
+                                         "uses = [\"demo-kit\"]\n" << pins;
+  };
+  std::ofstream(kHome / "demo-list.json") << "[{\"name\": \"plots\"}]";
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data); };
+  REQUIRE(run({"index", "add", "pins", lab.string()}).ok());
+  registry("packages = { plots = \"0.4.1\" }\n");
+  REQUIRE(run({"app", "install", "pinapp", "--from", checkout.string()}).ok());
+  REQUIRE(packages_installed()[0]["version"] == "0.4.1");
+  const std::string source = packages_installed()[0]["source"];
+
+  // the pin moves on, the new version can't install, and the index no longer has the one you had: it comes back
+  // from its kept source, as it was
+  fs::remove(lab / "packages" / "plots" / "0.4.1.toml");
+  run({"index", "update"});
+  registry("packages = { plots = \"0.5.0\" }\n");
+  auto r = run({"package", "doctor", "--fix"});
+  INFO(r.stdout_text + r.stderr_text);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("plots 0.4.1 is back"));
+  REQUIRE(packages_installed().size() == 1);
+  CHECK(packages_installed()[0]["version"] == "0.4.1");
+  CHECK(packages_installed()[0]["source"] == source);
+  CHECK_FALSE(fs::exists(kHome / "packages" / "updating" / "plots.toml"));
+  CHECK(fs::exists(kHome / "packages" / "src" / "plots" / "0.4.1"));  // still kept, for the next try
+
+  // a version no index has: nothing is removed
+  registry("packages = { plots = \"7.0.0\" }\n");
+  r = run({"package", "doctor", "--fix"});
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no index has plots 7.0.0, so plots stays at 0.4.1"));
+  CHECK(packages_installed()[0]["version"] == "0.4.1");
+  REQUIRE(run({"app", "uninstall", "pinapp"}).ok());
+  REQUIRE(packages_installed().empty());
+
+  // yours, from a folder: the app's pin marks it, never moves or removes it
+  const fs::path mine = package_folder("plots", "[[addon]]\nkind = \"demo-kit\"\nname = \"plots\"\nsource = { path = \"kits/kit-a\" }\n");
+  REQUIRE(run({"package", "install", "--from", mine.string()}).ok());
+  registry("packages = { plots = \"0.4.1\" }\n");
+  r = run({"app", "install", "pinapp", "--from", checkout.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("plots 1.0.0 is yours, from " + mine.string() + ": it stays as it is (Pin App comes with 0.4.1)"));
+  json st = json::parse(run({"package", "status", "--json"}).stdout_text);
+  CHECK(st["packages"][0]["version"] == "1.0.0");
+  CHECK(st["packages"][0]["pinned_by"]["app"] == "pinapp");
+  CHECK(st["packages"][0]["yours"] == true);
+  CHECK(run({"package", "doctor"}).ok());
+  REQUIRE(run({"app", "uninstall", "pinapp"}).ok());
+  REQUIRE(packages_installed().size() == 1);
+  CHECK(packages_installed()[0]["source"] == mine.string());
+  REQUIRE(run({"package", "remove", "plots"}).ok());
+  remove_app("demo");
+  fs::remove_all(kHome);
+}

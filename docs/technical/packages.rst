@@ -229,12 +229,18 @@ entry pins each at an exact version, ``packages = { julixplot = "0.4.1" }`` (fro
 - ``app install`` and ``app update`` install them from the indexes at that version, through the
   resolve check, and record each with ``by = "app:<app>"`` in ``installed.toml``. A release that
   changes a pin moves the package to the new version; one it no longer pins goes.
+- A move is ``package update``'s: the pinned version must be in an index before anything is removed,
+  the move is written down (one cut short is put right by the next package command), and if the
+  pinned version can't install, the version you had comes back from its kept source, never from an
+  index, still the app's (or yours).
 - A pin that can't install is said on stderr and never fails the app: ``package doctor`` reports it.
 - ``package remove`` and ``package update`` refuse one ("julixplot comes with Julix: it goes when Julix
   goes"), and ``package update`` with no name skips them.
 - ``app uninstall`` removes them, unless another package needs one.
 - A package you had installed yourself before an app pinned it stays yours too (``yours = true``):
-  the app's version wins, and removing the app keeps it.
+  the app's version wins, and removing the app keeps it. One you installed from a folder, a repository
+  or a ``.pbpkg`` is never moved: it stays at its version ("julixplot 1.0.0 is yours, from <folder>:
+  it stays as it is"), and ``package doctor`` doesn't count it against the pin.
 - ``package doctor`` reports one that is missing or at another version ("julixplot 0.4.1 comes with
   Julix, but isn't installed"); ``--fix`` installs the pinned version.
 

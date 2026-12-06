@@ -3397,6 +3397,38 @@ void set_pin(const std::string& name, const std::string& app, bool yours) {
   save_all(s);
 }
 
+// An update in progress is written down before the old version goes (<home>/packages/updating/<name>.toml), so one cut
+// short (killed, a power cut) is put right by the next package command, or reported by doctor (review of pb#278).
+fs::path update_journal(const std::string& name) { return paths::home() / "packages" / "updating" / (name + ".toml"); }
+bool in_update = false;  // an update's own installs never put right the update they are part of
+
+// The version that was installed, back from its kept source (never the network), with its own source and commit.
+void restore_package(Args& a, const std::string& name, const std::string& version, const std::string& source, const std::string& commit,
+                     const std::string& project) {
+  Args back = a;
+  back.pos.clear();
+  back.opt = {{"--from", kept_source(name, version).string()}};
+  if (!project.empty()) back.opt["--project"] = project;
+  back.json_out = false;
+  {
+    StdoutToStderr quiet;
+    package_install(back);
+  }
+  State now = load_all();
+  for (auto& r : now.packages)
+    if (r["name"].value_or(std::string()) == name) {
+      r.insert_or_assign("source", source);
+      if (!commit.empty()) r.insert_or_assign("commit", commit);
+    }
+  save_all(now);
+}
+
+// A package you installed from a folder, a repository or a .pbpkg: an app's pin never moves it, nor removes it (review
+// of pb#304). Only one from an index moves to the version the app pins.
+bool stays_yours(const toml::table& r) {
+  return (pinned_by(r).empty() || r["yours"].value_or(false)) && !r["source"].value_or(std::string()).starts_with("index:");
+}
+
 // What the app's pins need, one line each ("julixplot 0.4.1 comes with Julix, but isn't installed"); empty: all in place.
 std::vector<std::string> pins_missing(const std::string& app) {
   std::vector<std::string> out;
@@ -3405,7 +3437,7 @@ std::vector<std::string> pins_missing(const std::string& app) {
     const auto r = package_record(name);
     const std::string have = r ? (*r)["version"].value_or(std::string()) : "";
     if (!r) out.push_back(name + " " + version.get<std::string>() + " comes with " + app_label(app) + ", but isn't installed");
-    else if (have != version.get<std::string>()) out.push_back(name + " " + version.get<std::string>() + " comes with " + app_label(app) + ", but " + have + " is installed");
+    else if (have != version.get<std::string>() && !stays_yours(*r)) out.push_back(name + " " + version.get<std::string>() + " comes with " + app_label(app) + ", but " + have + " is installed");
     else if (pinned_by(*r) != app) out.push_back(name + " " + have + " comes with " + app_label(app) + ", but isn't marked as its");
   }
   return out;
@@ -3416,6 +3448,57 @@ std::vector<std::string> pins_missing(const std::string& app) {
 // to the pinned one (the app's pin wins), put back as it was when the pinned one can't install. A package it pinned
 // before and pins no more goes, unless it is yours. What can't install is said, never failing the app: package
 // doctor reports it and --fix tries again. Returns what it couldn't do.
+// A package from an index to the version an app pins, as `package update` moves one: the exact version is found
+// before anything goes, the move is written down (a cut-short one is put right by the next package command), and if
+// the pinned version can't install, the one you had comes back from its kept source, never from the index.
+void move_pin(Args& a, const toml::table& r, const std::string& version) {
+  const std::string name = r["name"].value_or(std::string()), was = r["version"].value_or(std::string()),
+                    source = r["source"].value_or(std::string()), commit = r["commit"].value_or(std::string());
+  auto indexes = load_indexes();
+  if (!find_in_indexes(indexes, name, version, true)) throw Failure("no index has " + name + " " + version + ", so " + name + " stays at " + was, 1);
+  std::error_code ec;
+  fs::create_directories(update_journal(name).parent_path());
+  const auto journal = [&](const char* step) {
+    const fs::path tmp = update_journal(name).string() + ".tmp";
+    std::ofstream(tmp) << toml::table{{"name", name}, {"from", was}, {"to", version}, {"source", source}, {"commit", commit}, {"project", ""}, {"step", step}}
+                       << "\n";
+    fs::rename(tmp, update_journal(name));
+  };
+  journal("removing");
+  in_update = true;
+  remove_package(a, name, false);
+  journal("installing");
+  try {
+    std::vector<std::string> chain;
+    install_from_index(a, name + "@" + version, chain, indexes);
+  } catch (const std::exception& e) {
+    std::string why = e.what();
+    while (!why.empty() && std::isspace(static_cast<unsigned char>(why.back()))) why.pop_back();
+    try {
+      restore_package(a, name, was, source, commit, "");
+      State now = load_all();  // back as it was: the app's, or yours, as before
+      for (auto& t : now.packages)
+        if (t["name"].value_or(std::string()) == name)
+          for (const char* key : {"by", "yours"})
+            if (const auto* v = r.get(key)) t.insert_or_assign(key, *v);
+            else t.erase(key);
+      save_all(now);
+    } catch (const std::exception& b) {
+      in_update = false;
+      throw Failure(name + " " + version + " failed (" + why + "), and " + was + " couldn't be put back (" + b.what() +
+                        "): paperboat package install --from " + kept_source(name, was).string(),
+                    1);
+    }
+    in_update = false;
+    fs::remove(update_journal(name), ec);
+    throw Failure(why + "; " + name + " " + was + " is back", 1);
+  }
+  in_update = false;
+  fs::remove(update_journal(name), ec);
+  fs::remove_all(kept_source(name, was), ec);
+  fs::remove_all(kept_source(name, was).string() + "-addons", ec);
+}
+
 std::vector<std::string> sync_pins(Args& a, const std::string& app) {
   std::vector<std::string> failed;
   const json pins = pins_of(app);
@@ -3429,18 +3512,11 @@ std::vector<std::string> sync_pins(Args& a, const std::string& app) {
       StdoutToStderr quiet;
       const auto r = package_record(name);
       const bool yours = r && (pinned_by(*r).empty() || (*r)["yours"].value_or(false));
-      if (r && (*r)["version"].value_or(std::string()) != version) {
-        const std::string was = (*r)["version"].value_or(std::string());
-        remove_package(sub, name, false);
-        std::vector<std::string> chain;
-        auto indexes = load_indexes();
-        try {
-          install_from_index(sub, name + "@" + version, chain, indexes);
-        } catch (const std::exception&) {
-          std::vector<std::string> again;
-          install_from_index(sub, name + "@" + was, again, indexes);  // put back what you had
-          throw;
-        }
+      if (r && (*r)["version"].value_or(std::string()) != version && stays_yours(*r)) {
+        std::cerr << "paperboat: " << name << " " << (*r)["version"].value_or(std::string()) << " is yours, from "
+                  << (*r)["source"].value_or(std::string()) << ": it stays as it is (" << app_label(app) << " comes with " << version << ")\n";
+      } else if (r && (*r)["version"].value_or(std::string()) != version) {
+        move_pin(sub, *r, version);
       } else if (!r) {
         std::vector<std::string> chain;
         auto indexes = load_indexes();
@@ -3524,32 +3600,6 @@ std::string newest_tag(const std::string& url, bool pre) {
     if (best.empty() || compare_versions(v, best.starts_with('v') ? best.substr(1) : best) > 0) best = tag;
   }
   return best;
-}
-
-// An update in progress is written down before the old version goes (<home>/packages/updating/<name>.toml), so one cut
-// short (killed, a power cut) is put right by the next package command, or reported by doctor (review of pb#278).
-fs::path update_journal(const std::string& name) { return paths::home() / "packages" / "updating" / (name + ".toml"); }
-bool in_update = false;  // an update's own installs never put right the update they are part of
-
-// The version that was installed, back from its kept source (never the network), with its own source and commit.
-void restore_package(Args& a, const std::string& name, const std::string& version, const std::string& source, const std::string& commit,
-                     const std::string& project) {
-  Args back = a;
-  back.pos.clear();
-  back.opt = {{"--from", kept_source(name, version).string()}};
-  if (!project.empty()) back.opt["--project"] = project;
-  back.json_out = false;
-  {
-    StdoutToStderr quiet;
-    package_install(back);
-  }
-  State now = load_all();
-  for (auto& r : now.packages)
-    if (r["name"].value_or(std::string()) == name) {
-      r.insert_or_assign("source", source);
-      if (!commit.empty()) r.insert_or_assign("commit", commit);
-    }
-  save_all(now);
 }
 
 // Every update cut short: finished (the new version is in), forgotten (the old one is still in) or undone (neither:
