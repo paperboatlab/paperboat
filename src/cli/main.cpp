@@ -4144,17 +4144,6 @@ int package_provides(Args& a) {
 
 // ── package check (paperboat#259, P7.1): what a file or a hub needs, against what you have and the indexes ──
 
-// The leading major number of a version or of a range's first version ("^0.3.1" → 0); none when it has none.
-std::optional<long> major_of(const std::string& s) {
-  const auto at = s.find_first_of("0123456789");
-  if (at == std::string::npos) return std::nullopt;
-  try {
-    return std::stol(s.substr(at));
-  } catch (const std::exception&) {
-    return std::nullopt;
-  }
-}
-
 // An add-on's version as its index entry gives it: a registry's version, else its tag (v0.3.1 → 0.3.1), else its package's.
 std::string addon_version(const Addon& x, const PackageManifest& m) {
   if (!x.source.version.empty()) return x.source.version;
@@ -4187,10 +4176,7 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
   if (row["have"].is_null() && need.contains("have") && need["have"].is_string()) row["have"] = need["have"], row["from"] = "";
   const std::string have = row["have"].is_string() ? row["have"].get<std::string>() : "";
   if (!row["have"].is_null() && fits(have, range)) return row["state"] = "ok", row;
-  if (!row["have"].is_null()) {
-    const auto hm = major_of(have), wm = major_of(range);
-    if (valid_version(have) && hm && wm && *hm > *wm) return row["state"] = "newer", row;
-  }
+  if (!row["have"].is_null() && past(have, range)) return row["state"] = "newer", row;  // newer than wanted: never a downgrade
   // what the indexes offer: the newest version of a package whose add-on is (or provides) this name, at a version in range
   std::optional<std::pair<std::string, std::string>> best;  // package, version
   bool known = false, paid_only = true;
@@ -4210,10 +4196,10 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
         version = x->name == name ? addon_version(*x, m) : "";  // a symbol it provides: any version of it
       }
       known = true;
+      if (!m.paid()) paid_only = false;  // a free one, in range or not: missing or old, never unlicensed
       if (!version.empty() && !fits(version, range)) continue;
       if (m.version.find('-') != std::string::npos && range.find('-') == std::string::npos) continue;  // no pre-release unless asked
       if (m.paid()) continue;
-      paid_only = false;
       if (!best || (best->first == m.name && compare_versions(m.version, best->second) > 0)) best = {{m.name, m.version}};
     }
   if (best) {
@@ -4271,13 +4257,38 @@ std::string need_words(const json& r) {
   std::string words = st == "ok" ? "you have " + have
                       : st == "missing" ? "isn't installed"
                       : st == "old" ? "you have " + have + ", older"
-                      : st == "newer" ? "you have " + have + ", a newer major version"
+                      : st == "newer" ? "you have " + have + ", newer than it wants"
                       : st == "unlicensed" ? "isn't available to you"
                                            : "isn't in any index you have";
   if (!r["install"].is_null())
     words += std::string(" · ") + (r["install"]["update"].get<bool>() ? "update " : "install ") + r["install"]["package"].get<std::string>() +
              (r["install"]["update"].get<bool>() ? " to " : " ") + r["install"]["version"].get<std::string>();
   return what + ": " + words;
+}
+
+// A hub's own package (paperboat#259): yours only when installed from that folder (its name and its source: RFC §6.5).
+// One from elsewhere is said (have, from) but isn't it: the hub's is offered beside it. The hub's at a newer version than
+// the hub says is newer, never put back.
+json check_hub_own(const json& need, const std::string& folder, const State& s) {
+  const std::string name = need["name"], range = need.value("range", "");
+  json row = {{"kind", "package"}, {"name", name}, {"range", range}, {"state", "missing"}, {"have", nullptr}, {"from", nullptr}, {"install", nullptr}};
+  bool ours = false;
+  for (const auto& r : s.packages)
+    if (r["name"].value_or(std::string()) == name) {
+      const std::string source = r["source"].value_or(std::string());
+      row["have"] = r["version"].value_or(std::string()), row["from"] = source;
+      std::error_code ec;
+      fs::path at = fs::weakly_canonical(source, ec).lexically_normal();
+      if (at.filename().empty()) at = at.parent_path();  // "…/mytools/" is that folder
+      ours = !source.empty() && !ec && at == fs::path(folder);
+      break;
+    }
+  const std::string have = row["have"].is_string() ? row["have"].get<std::string>() : "";
+  if (ours && fits(have, range)) return row["state"] = "ok", row;
+  if (ours && past(have, range)) return row["state"] = "newer", row;
+  if (ours) row["state"] = "old";
+  row["install"] = {{"package", name}, {"version", range}, {"update", ours}, {"path", folder}};
+  return row;
 }
 
 int package_check(Args& a) {
@@ -4305,13 +4316,8 @@ int package_check(Args& a) {
   const auto indexes = needs.empty() ? std::vector<LoadedIndex>{} : load_indexes();
   json out = json::array();
   for (const auto& n : needs) {
-    json row = check_need(n, s, indexes);
-    if (const auto p = paths_of.find(row["name"]); p != paths_of.end() && row["state"] != "ok") {
-      // the hub's own: installed from its folder there, at that version
-      row["state"] = row["have"].is_null() ? "missing" : "old";
-      row["install"] = {{"package", row["name"]}, {"version", row["range"]}, {"update", !row["have"].is_null()}, {"path", p->second}};
-    }
-    out.push_back(row);
+    const auto p = paths_of.find(n["name"].get<std::string>());
+    out.push_back(p == paths_of.end() ? check_need(n, s, indexes) : check_hub_own(n, p->second, s));
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "Nothing is needed\n", 0;

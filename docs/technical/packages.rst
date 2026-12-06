@@ -698,15 +698,17 @@ library), and ``range`` is read by the version rule below. ``have`` is optional:
    * - ``ok``
      - You have a version in range
    * - ``missing``
-     - You don't have it
+     - You don't have it (a free package has it, at no version in range: nothing is offered)
    * - ``old``
      - You have an older version
    * - ``newer``
-     - You have a newer major version than the range: nothing is offered
+     - You have a version past the range (10.1.0 for ``10.0.0``, 1.0.0 for ``^0.2.0``): nothing is offered,
+       never an install that goes back
    * - ``unknown``
      - No index you have has a package with it
    * - ``unlicensed``
-     - Only a paid package has it (nothing is offered before licences)
+     - Only a paid package has it (nothing is offered before licences); a free one that has it at no
+       version in range is ``missing``
 
 ``have`` is the version you have, and ``from`` is where it came from: the package, ``loose``, or ``""`` (the
 app's own). ``install`` is ``{package, version, update}``, the newest version of the package that has it in
@@ -723,8 +725,11 @@ A hub lists the packages it needs in ``.malachite/hub.toml``:
    mytools = { path = "packages/mytools" }       # one that lives in the hub
 
 Each is a need of kind ``package``. One that lives in the hub is wanted at exactly the version its manifest
-there says, and its ``install`` adds ``path``, the folder to install it from. A path that leaves the hub, or
-a folder with no ``.malachite/hub.toml``, is refused.
+there says, and its ``install`` adds ``path``, the folder to install it from. It is yours only when you
+installed it from that folder: a package of the same name from another source is said in ``have`` and
+``from``, but the row is ``missing`` and offers the hub's (``update`` false: the source is part of a
+package's identity, RFC §6.5). The hub's own at a newer version than the hub says is ``newer``. A path that
+leaves the hub, or a folder with no ``.malachite/hub.toml``, is refused.
 
 The version rule
 ----------------

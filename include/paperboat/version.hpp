@@ -13,6 +13,11 @@ namespace paperboat {
 // no range, or a version that isn't one (dev, a checkout), fits; a range it can't read fits nothing.
 bool fits(std::string_view version, std::string_view range);
 
+// Whether `version` is past `range`: it doesn't fit, yet is no older than any version the range takes (10.1.0 for
+// "10.0.0", 1.0.0 for "^0.2.0", 2.0.0 for ">=1.0.0 <2.0.0"). Such a version is newer than what is wanted: never an
+// install that goes back (paperboat#259). A version that isn't one, or a range it can't read, is never past.
+bool past(std::string_view version, std::string_view range);
+
 // Whether fits() can read `range` (the empty range is any version).
 bool valid_range(std::string_view range);
 

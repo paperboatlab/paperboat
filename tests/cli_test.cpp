@@ -2515,6 +2515,8 @@ TEST_CASE("package check: each need's state, and an install only when a version 
       {{"kind", "modelica-library"}, {"name", "Modelica"}, {"range", "4.0.0"}, {"have", "4.0.0"}},
       {{"kind", "toolkit"}, {"name", "control-pro"}, {"range", "^1.0.0"}},
       {{"kind", "modelica-library"}, {"name", "IBPSA"}, {"range", "^2.0.0"}},
+      {{"kind", "toolkit"}, {"name", "control"}, {"range", "^0.9.0"}},
+      {{"kind", "modelica-library"}, {"name", "Buildings"}, {"range", "10.0.0"}, {"have", "10.1.0"}},
   });
   const auto r = cli({"package", "check", "--needs", needs.dump(), "--json"});
   INFO(r.stderr_text << r.stdout_text);
@@ -2546,6 +2548,11 @@ TEST_CASE("package check: each need's state, and an install only when a version 
   CHECK(install(j[7]) == "-");
   CHECK(j[8]["state"] == "ok");
   CHECK(j[8]["from"] == "ibpsa");
+  CHECK(j[9]["state"] == "missing");  // free, but no version in range: missing, nothing offered (never unlicensed)
+  CHECK(install(j[9]) == "-");
+  CHECK(j[10]["state"] == "newer");  // newer within the major: never an install that goes back
+  CHECK(j[10]["have"] == "10.1.0");
+  CHECK(install(j[10]) == "-");
 
   // words for a person, and refusals
   CHECK_THAT(cli({"package", "check", "--needs", needs.dump()}).stdout_text, ContainsSubstring("control ^0.3.1: isn't installed · install control 0.3.1"));
@@ -2575,6 +2582,32 @@ TEST_CASE("package check: each need's state, and an install only when a version 
   CHECK(by["mytools"]["range"] == "0.2.0");  // the hub's own version, exactly
   CHECK(install(by["mytools"]) == "mytools 0.2.0");
   CHECK(by["mytools"]["install"]["path"] == fs::weakly_canonical(hub / "packages" / "mytools").string());
+  // the hub's own is the hub's: a mytools from elsewhere isn't it (the notice offers the hub's); the hub's at 0.3.0 is
+  // newer than the hub says, nothing offered; at 0.2.0 it is met
+  const auto with_mytools = [&](const std::string& version, const std::string& source) {
+    std::ofstream(kHome / "packages" / "installed.toml") << "[[package]]\nname = \"ibpsa\"\nversion = \"2.1.0\"\nsource = \"index:lab\"\n"
+                                                         << "[[package]]\nname = \"mytools\"\nversion = \"" << version << "\"\nsource = \"" << source << "\"\n";
+    const auto c = cli({"package", "check", hub.string(), "--json"});
+    INFO(c.stderr_text);
+    for (const auto& row : json::parse(c.stdout_text))
+      if (row["name"] == "mytools") return row;
+    return json();
+  };
+  const std::string own = (hub / "packages" / "mytools").string();
+  json m = with_mytools("0.2.0", "index:lab");
+  CHECK(m["state"] == "missing");
+  CHECK(m["have"] == "0.2.0");  // what you have, said
+  CHECK(install(m) == "mytools 0.2.0");
+  CHECK(m["install"]["path"] == fs::weakly_canonical(own).string());
+  CHECK(m["install"]["update"] == false);  // not an update of yours: another package of that name
+  m = with_mytools("0.3.0", own);
+  CHECK(m["state"] == "newer");
+  CHECK(install(m) == "-");
+  m = with_mytools("0.2.0", own + "/");
+  CHECK(m["state"] == "ok");
+  m = with_mytools("0.1.0", own);
+  CHECK(m["state"] == "old");
+  CHECK(m["install"]["update"] == true);
   // a folder that isn't a hub, and a path entry that leaves the hub
   CHECK(cli({"package", "check", (kHome / "packages").string()}).exit_code == 2);
   std::ofstream(hub / ".malachite" / "hub.toml") << "[packages]\nevil = { path = \"../outside\" }\n";
