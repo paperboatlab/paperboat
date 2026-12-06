@@ -207,8 +207,8 @@ folders``, ``package search`` and ``package info julia`` are unchanged. Simplici
 Every folder: the user scope
 ----------------------------
 
-A runtime's kind (``julia-package``, ``modelica-library``) installs **once for every folder** when
-no ``--project`` is given (pb#257), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
+A runtime's kind (``julia-package``, ``modelica-library``, ``python-package``) installs **once for every folder** when
+no ``--project`` is given (pb#257; Python's since pb#158), as a toolkit does. ``addon kinds`` shows its scope as ``user``.
 
 - **Where it goes:** each runtime has a user volume under paperboatd's state. The package scripts
   write it, in a lease of their own (``scope = "user"``). For omc every other lease reads it and never
@@ -218,9 +218,15 @@ no ``--project`` is given (pb#257), as a toolkit does. ``addon kinds`` shows its
 - **Julia:** the stacked environment ``@paperboat`` in the shared depot, with
   ``JULIA_LOAD_PATH = "@:@paperboat:@v#.#:@stdlib"`` (``@v#.#`` is empty in the image; natively it
   keeps the host user's ``~/.julia/environments/v1.11``, Revise and the like).
+- **Python** (pb#158): a venv in Python's user volume (``/work/user/venv``, ``PAPERBOAT_USER_VENV``),
+  made inside the image so wheels match its libc. Every Python session puts it on ``sys.path`` after the
+  folder's own venv. An add installs with what the user has pinned as pip constraints, so it never moves
+  a package the user already has.
 - **Checked first** (the RFC's §7): before anything goes in, the adds run on a scratch copy of what
   every folder has (for Julia, ``Pkg`` resolves them on a copy of ``@paperboat``, without precompiling: the real add
-  precompiles, and reuses what the check downloaded). A dependency that
+  precompiles, and reuses what the check downloaded). For Python, pip resolves the adds with the user's
+  top-level packages asked for again and everything the user has pinned, as a dry run (in a scratch venv
+  when the user has none yet); pip's error and what caused it are the reason given. A dependency that
   conflicts refuses the add with the resolver's words, and nothing is changed. ``package install``
   checks all of a package's add-ons of one runtime together, before any of its add-ons goes in.
 - **A project's own version wins in its folder:** a session's project comes first on the load path.

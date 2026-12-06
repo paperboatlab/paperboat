@@ -48,9 +48,9 @@ Simplicial: Run › Toolkits….
 Add a package to a project
 --------------------------
 
-``paperboat package add <runtime> <package> --project <dir>``, for each runtime with packages (Julia,
-Python; ``omc`` for Modelica libraries); Launcher › Runtimes shows a folder's packages. Python's aren't
-recorded in the project yet (`Known limitations <install.html#known-limitations>`_).
+``paperboat package add <runtime> <package>`` adds it for you, in every folder, for each runtime with
+packages (Julia, Python; ``omc`` for Modelica libraries); ``--project <dir>`` adds it to one project only.
+Launcher › Runtimes shows a folder's packages. Python's aren't recorded in a project (`Known limitations <install.html#known-limitations>`_).
 
 .. note:: TODO: the steps in the Launcher.
 

@@ -154,7 +154,9 @@ the catalog). From the Julia one:
   check before every add for every folder is ``user_start`` + ``user_check`` + each add's part +
   ``user_check_end`` (the two go together: one opens what the other closes, so one alone is
   refused), and fails, changing nothing, on a conflict (``CONFLICT <why>`` lines are what
-  the CLI says). ``shadows`` runs after a project's op, before ``list``, and prints ``SHADOW <name>
+  the CLI says). A part may gather instead of change: Python's ``user_check`` sets a flag that its
+  ``user_add`` reads, so the adds are only collected, and its ``user_check_end`` asks pip to resolve
+  them as a dry run. ``shadows`` runs after a project's op, before ``list``, and prints ``SHADOW <name>
   <project's version> <user's version>`` for what the project has differently from every folder
   (nothing when every folder has the project's version too). What the Launcher shows: ``registry`` (its name), ``source``, ``shelf`` (``{name,
   note}`` to start from), ``search`` (``julia-general``: the CLI searches General), and ``note``, said

@@ -355,6 +355,32 @@ TEST_CASE("omc: the user's libraries after the project's on its library path; na
   fs::remove_all(home);
 }
 
+// Python's user scope (pb#158): one venv in Python's user volume, on every session's path after the folder's own; its
+// adds pinned to what the user has, checked first by a dry run of pip that says why it can't (CONFLICT lines).
+TEST_CASE("python: the user's venv on every session's path; adds checked with what the user has (pb#158)", "[catalog]") {
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest* m = c.resolve("python");
+  REQUIRE(m);
+  REQUIRE(m->packages->user());
+  CHECK(std::ranges::find(m->env, std::pair<std::string, std::string>{"PAPERBOAT_USER_VENV", "/work/user/venv"}) != m->env.end());
+  const auto& s = m->packages->scripts;
+  CHECK(s.at("user_start").find("$PAPERBOAT_DEPS/venv") != std::string::npos);  // a user-scope lease has the user volume as deps
+  CHECK(s.at("user_add").find("-c \"$V/.pb-pins\"") != std::string::npos);     // never moves what the user has
+  CHECK(s.at("user_add_version").find("{name}=={version}") != std::string::npos);
+  CHECK(s.at("user_check_end").find("--dry-run") != std::string::npos);
+  CHECK(s.at("user_check_end").find("CONFLICT") != std::string::npos);
+  CHECK(s.at("user_check_end").find("exit 3") != std::string::npos);
+  const auto check = check_command(*m->packages, {{"a", "", false}, {"b", "2.0", false}});
+  REQUIRE(check);
+  CHECK(check->first.back().find("A=\"$A a\"") != std::string::npos);
+  CHECK(check->first.back().find("A=\"$A b==2.0\"") != std::string::npos);
+  // a plain add for the user: user_start, then its add, then the list (no project written)
+  const auto add = package_command(*m->packages, "add", "a", "", false, true);
+  CHECK(add.first.back().starts_with(s.at("user_start")));
+  CHECK_FALSE(add.second.contains("writable_project"));
+}
+
 // omc's server is unauthenticated TCP on the loopback: natively, only where no one else uses the computer (pb#184)
 TEST_CASE("native omc is refused where other users could reach its port", "[catalog]") {
   Catalog c;
@@ -400,6 +426,7 @@ TEST_CASE("each shipped runtime's [packages] runs what the CLI ran before, byte 
   CHECK(c.resolve("julia")->packages->scripts.contains("add_url"));
   CHECK_FALSE(c.resolve("python")->packages->scripts.contains("add_url"));
   CHECK(c.resolve("python")->packages->note.find("aren't recorded in the project") != std::string::npos);
+  CHECK(c.resolve("python")->packages->note.find("this folder") == std::string::npos);  // for the user too (pb#158)
 }
 
 // User scope (pb#257): user_start says a runtime has one, and how its scripts start there; user_add, user_remove and

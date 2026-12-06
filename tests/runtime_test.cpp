@@ -943,6 +943,96 @@ TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a p
   CHECK(text(rt.request("eval", {{"code", "using PbDep; PbDep.v()"}})) == "11");  // the project's
 }
 
+// pb#158 (the owner, 2026-12-06: user scope only): Python's packages go into one user venv, in Python's user volume,
+// on every Python session's path. The adds are checked first: pip resolves them, with what the user has as
+// constraints, all of a package's together, and a conflict changes nothing. Offline: the wheels are the test's own.
+TEST_CASE("python: a package for the user imports in every folder's session; a conflict changes nothing (pb#158)", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  INFO(backend);
+  if (backend == "native" && !ProcessRunner::run_sync({"python3", "-c", "import venv, ensurepip"}, {}, {}, 30s).ok()) SKIP("the host's python3 has no venv");
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const Manifest& py = *shipped().resolve("python");
+  REQUIRE(py.packages);
+  REQUIRE(py.packages->user());
+  // the wheels, where a user-scope lease sees them ($PAPERBOAT_DEPS/wheels): pip finds them there and nowhere else
+  const fs::path wheels = d.state / "deps" / "python-3-12" / "user" / "wheels";
+  fs::create_directories(wheels);
+  const auto wheel = [&](const std::string& name, const std::string& version, const std::string& requires_ = "") {
+    const std::string script = R"py(
+import sys, zipfile
+out, name, version, req = sys.argv[1:5]
+di = f"{name}-{version}.dist-info"
+files = {f"{name}/__init__.py": f"V = '{version}'\n",
+         f"{di}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n" + (f"Requires-Dist: {req}\n" if req else ""),
+         f"{di}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
+files[f"{di}/RECORD"] = "".join(f"{p},,\n" for p in [*files, f"{di}/RECORD"])
+with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
+    for p, t in files.items(): z.writestr(p, t)
+)py";
+    REQUIRE(ProcessRunner::run_sync({"python3", "-c", script, wheels.string(), name, version, requires_}, {}, {}, 30s).ok());
+  };
+  wheel("pbdep", "1.0.0");
+  wheel("pbdep", "2.0.0");
+  wheel("pbfine", "0.1.0");
+  wheel("pbneedstwo", "0.1.0", "pbdep>=2");
+  const auto offline = [](std::vector<std::string> argv) {  // pip reads the test's wheels only
+    argv.insert(argv.begin(), {"sh", "-c", "PIP_NO_INDEX=1 PIP_FIND_LINKS=\"$PAPERBOAT_DEPS/wheels\" exec \"$@\"", "sh"});
+    return argv;
+  };
+  const auto run = [&](const std::vector<std::string>& argv) {
+    c->call("subscribe");
+    std::string lease;
+    int code = -999;
+    c->on_event = [&](const json& e) {
+      if (e["event"] == "runtime.exited" && e["lease"] == lease) {
+        code = e["exit_code"].get<int>();
+        return false;
+      }
+      return true;
+    };
+    lease = c->call("acquire", {{"runtime", "python"}, {"mode", "exec"}, {"scope", "user"}, {"backend", backend}, {"command", argv},
+                                {"policy", {{"network", true}}}})["id"].get<std::string>();
+    c->listen();
+    const std::string out = c->call("logs", {{"lease", lease}})["text"].get<std::string>();
+    c->call("release", {{"lease", lease}});
+    return std::pair{code, out};
+  };
+  const auto listed = [&] { return run(package_command(*py.packages, "list", "", "", false, true).first).second; };
+
+  auto [code, out] = run(offline(package_command(*py.packages, "add", "pbdep", "1.0.0", false, true).first));
+  INFO(out << d.log());
+  REQUIRE(code == 0);
+  CHECK_THAT(out, ContainsSubstring("PKG pbdep 1.0.0"));
+
+  // pbfine goes, pbneedstwo can't (it needs pbdep 2, the user has 1.0.0): the check refuses both, and nothing changes
+  const auto check = check_command(*py.packages, {{"pbfine", "", false}, {"pbneedstwo", "", false}});
+  REQUIRE(check);
+  std::tie(code, out) = run(offline(check->first));
+  INFO(out);
+  CHECK(code == 3);
+  CHECK_THAT(out, ContainsSubstring("CONFLICT"));
+  CHECK_THAT(out, ContainsSubstring("pbdep"));
+  const std::string after = listed();
+  CHECK_THAT(after, ContainsSubstring("PKG pbdep 1.0.0"));  // not upgraded behind the user's back
+  CHECK_THAT(after, !ContainsSubstring("pbfine"));
+  // pbfine alone passes the check
+  std::tie(code, out) = run(offline(check_command(*py.packages, {{"pbfine", "", false}})->first));
+  CHECK(code == 0);
+
+  // every folder's session imports what the user has
+  for (const char* folder : {"a", "b"}) {
+    const fs::path project = d.root / folder;
+    fs::create_directories(project);
+    const json l = c->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()}});
+    RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(120));
+    CHECK(text(rt.request("eval", {{"code", "import pbdep; pbdep.V"}})) == "'1.0.0'");
+    c->call("release", {{"lease", l["id"]}});
+  }
+}
+
 // pb#111 review: each daemon's lease sockets are its own, even with another daemon's socket in the same folder.
 TEST_CASE("two daemons with sockets in one folder keep their leases' sockets apart", "[runtime]") {
   const auto runtime = GENERATE(from_range(sessions()));

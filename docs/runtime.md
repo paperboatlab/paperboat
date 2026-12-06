@@ -87,8 +87,9 @@ the lease, acquire a new one).
 A session's namespace has `include` and `eval` (Julia: a relative `include` resolves against the including
 file, else the working folder). An error's `traceback` has the user's frames only, none of the runtime's;
 an interrupted eval fails at once with `InterruptException` (Julia) or `KeyboardInterrupt` (Python), message
-`interrupted` and no traceback. Python adds the
-package volume's venv before each eval, so a `package add` during a session needs no restart.
+`interrupted` and no traceback. Before each eval Python puts the package venvs on `sys.path`: the folder's own
+(`$PAPERBOAT_DEPS/venv`) first, then the user's (`$PAPERBOAT_USER_VENV`, `/work/user/venv`, pb#158). So a
+`package add` during a session needs no restart.
 
 `data` always has `text/plain`; it adds `text/html`, `image/png` (base64) or `image/svg+xml` when the
 value can show itself that way (Julia `showable`; Python `_repr_html_`, `_repr_png_`, `_repr_svg_`).
@@ -122,7 +123,7 @@ with Pkg's words and `@paperboat` is left as it was. An example reads it from th
 
 **The user volume** (pb#257) holds what is installed once for every folder. A lease acquired with
 `scope = "user"` (exec, no project) has it as its deps volume, writable, for the package scripts.
-- **A runtime with a volume per project (omc):** the user volume is a `user` folder of its own beside the projects'
+- **A runtime with a volume per project (omc, Python):** the user volume is a `user` folder of its own beside the projects'
   ones. Every lease of the runtime mounts it read-only at `/work/user` (natively, the same folder, read-only in a
   read-only lease's sandbox), so only the package scripts write it.
 - **A `[deps] shared` runtime (Julia):** the user volume is the shared volume itself, and every project lease that

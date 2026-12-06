@@ -509,18 +509,20 @@ def _serve_connection(sock: socket.socket, mode: str, session: Session | None, s
 
 
 def _add_package_volume() -> None:
-    """Put the project's package volume ($PAPERBOAT_DEPS/venv, where `paperboat package add python`
-    installs) on sys.path, so session and station code imports what was added. Only the venv made
-    for this interpreter's version counts: another version's wheels would not load."""
+    """Put the packages on sys.path, so session and station code imports what was added: the folder's own
+    venv ($PAPERBOAT_DEPS/venv) first, so it wins in its folder, then the user's ($PAPERBOAT_USER_VENV, pb#158),
+    which every folder has. Only a venv made for this interpreter's version counts: another version's wheels
+    would not load."""
+    ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
     deps = os.environ.get("PAPERBOAT_DEPS")
-    if not deps:
-        return
-    venv = os.path.join(deps, "venv")
-    for sp in (os.path.join(venv, "lib", f"python{sys.version_info.major}.{sys.version_info.minor}", "site-packages"),
-               os.path.join(venv, "Lib", "site-packages")):  # the Windows layout
-        if os.path.isdir(sp) and sp not in sys.path:
-            site.addsitedir(sp)  # also runs its .pth files (editable installs, namespace packages)
-            return
+    for venv in (os.path.join(deps, "venv") if deps else "", os.environ.get("PAPERBOAT_USER_VENV", "")):
+        if not venv:
+            continue
+        for sp in (os.path.join(venv, "lib", ver, "site-packages"), os.path.join(venv, "Lib", "site-packages")):  # or the Windows layout
+            if os.path.isdir(sp):
+                if os.path.realpath(sp) not in map(os.path.realpath, sys.path):
+                    site.addsitedir(sp)  # also runs its .pth files (editable installs, namespace packages)
+                break
 
 
 def serve(path: str, mode: str) -> None:

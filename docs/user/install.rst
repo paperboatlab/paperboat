@@ -123,8 +123,8 @@ Known limitations
   (`paperboat#1 <https://github.com/paperboatlab/paperboat/issues/1>`_).
 - **macOS: no Simplicial release yet**; Simplicial runs on Linux.
 - **Linux: x86_64 only**, on Fedora 40, Ubuntu 24.04, Debian 13 or newer (`What you need`_).
-- **Python packages aren't recorded in the project** yet: ``paperboat package add python`` installs for
-  that folder on this computer only, so a copy of it elsewhere needs them added again (it says so after each
+- **Python packages aren't recorded in a project:** ``paperboat package add python`` installs them for you,
+  in every folder, on this computer only, so another computer needs them added again (it says so after each
   add) (`paperboat#158 <https://github.com/paperboatlab/paperboat/issues/158>`_).
 - **Hubs** are Malachite's own folder format for now; other apps can't connect to one
   (`paperboat#16 <https://github.com/paperboatlab/paperboat/issues/16>`_).
