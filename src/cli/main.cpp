@@ -1049,6 +1049,7 @@ void write_desktop_entry(const std::string& app, const toml::table& e, bool chec
 }
 
 void install_waiting(Args& a);
+std::string addon_version(const Addon& x, const PackageManifest& m);
 std::vector<std::string> sync_pins(Args& a, const std::string& app);
 void drop_pins(Args& a, const std::string& app);
 std::vector<std::string> pins_missing(const std::string& app);
@@ -2155,14 +2156,18 @@ void refuse_links_out(const fs::path& dir, const std::string& what) {
 }
 
 // An app's install/remove/list words, {name} and {dir} filled in, run by its cli; its output goes to stderr as it runs.
-int run_handler(const KindHandler& h, const std::vector<std::string>& words, const std::string& name, const fs::path& dir) {
+// `version`: the version the add-on has in its package, told the app in PAPERBOAT_ADDON_VERSION (QA's N2: Simplicial
+// recorded a toolkit installed from a folder as "local"); none for a loose add-on, which an app takes as it is.
+int run_handler(const KindHandler& h, const std::vector<std::string>& words, const std::string& name, const fs::path& dir, const std::string& version = "") {
   std::vector<std::string> argv{h.cli.string()};
   for (std::string w : words) {
     for (const auto& [key, value] : {std::pair<std::string, std::string>{"{name}", name}, {"{dir}", dir.string()}})
       for (auto i = w.find(key); i != std::string::npos; i = w.find(key, i + value.size())) w.replace(i, key.size(), value);
     argv.push_back(w);
   }
-  return ProcessRunner::run_stream(argv, {}, {}, [](std::string_view, std::string_view line) { std::cerr << line << "\n"; });
+  std::vector<std::pair<std::string, std::string>> env;
+  if (!version.empty()) env.emplace_back("PAPERBOAT_ADDON_VERSION", version);
+  return ProcessRunner::run_stream(argv, {}, env, [](std::string_view, std::string_view line) { std::cerr << line << "\n"; });
 }
 
 int addon_kinds(Args& a) {
@@ -2331,7 +2336,11 @@ int addon_add(Args& a) {
       refuse_links_out(stage, "repository");
     }
     if (folder) refuse_links_out(dir, "folder");
-    if (const int code = run_handler(h, h.install, name, dir); code != 0)
+    // a package's add-on: recorded at the version it has there, so package check compares it (QA's N2: none was
+    // recorded, and an empty version fits any range); an app's kind only, as a runtime records the version it added
+    version = a.get("addon-version", "");
+    if (!version.empty() && !valid_version(version)) version.clear();
+    if (const int code = run_handler(h, h.install, name, dir, version); code != 0)
       throw Failure(h.by + " could not install " + kind + " " + name + " (exit " + std::to_string(code) + ")", 1);
   }
   if (!valid_addon_name(name)) throw Failure("which name? '" + name + "' isn't one (letters, digits, . _ -): --name <name>", 2);
@@ -3449,6 +3458,7 @@ int package_install(Args& a) {
             const auto& src = x.source;
             item["from"] = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit},
                             {"registry", src.registry}, {"version", src.version}};
+            item["addon_version"] = addon_version(x, p);  // the version it has in its package, for when it installs
           }
           (state == "pending" ? pending : skipped).push_back(std::move(item));
           continue;
@@ -3480,6 +3490,7 @@ int package_install(Args& a) {
         sub.pos = {x.kind, src};
         sub.opt["--name"] = x.name;
         sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
+        sub.opt["addon-version"] = addon_version(x, p);  // an app's kind: recorded at it, and told the app (QA's N2)
         sub.json_out = false;
         if (in_project) sub.opt["--project"] = project;
         else sub.opt.erase("--project");
@@ -3547,6 +3558,7 @@ int package_install(Args& a) {
       if (!v.get<std::string>().empty()) addon_source.insert(k, v.get<std::string>());
     toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"state", "pending"},
                     {"why", x["why"].get<std::string>()}, {"source", source}, {"from", addon_source}, {"added", now_utc()}};
+    if (const std::string v = x.value("addon_version", ""); !v.empty()) row.insert("addon_version", v);  // for when it installs (QA's N2)
     set_owners(row, {p.name});
     if (!commit.empty()) row.insert("package_commit", commit);
     s.addons.push_back(std::move(row));
@@ -4441,6 +4453,7 @@ void install_waiting(Args& a) {
       Args sub = a;
       sub.pos = {kind, src};
       sub.opt = {{"--name", name}};
+      if (const std::string v = r["addon_version"].value_or(std::string()); !v.empty()) sub.opt["addon-version"] = v;  // QA's N2
       sub.json_out = false;
       {
         StdoutToStderr quiet;
@@ -4623,9 +4636,10 @@ std::string addon_version(const Addon& x, const PackageManifest& m) {
   return m.version;
 }
 
-// One need → one row: {kind, name, range, state, have, from, install, why?}. `state` is ok, missing, old, newer, unknown or
-// unlicensed; `install` ({package, version, update}) only when a version is known to fit (simplicial#237's rule): never
-// for a newer major version, an unknown one or a paid one (no licence before P10). `kind` "package" is a package itself.
+// One need → one row: {kind, name, range, state, have, from, install, why?}. `state` is ok, missing, old, newer, unknown,
+// unlicensed, or unreadable (a range it can't read: package_check's, with why); `install` ({package, version, update})
+// only when a version is known to fit (simplicial#237's rule): never for a newer major version, an unknown one or a paid
+// one (no licence before P10). `kind` "package" is a package itself.
 // Nor one that wouldn't happen (pb#344): the package at that version already (its add-on waits), one older than the one
 // you have (no command steps back) or one whose plan is refused (another version pinned); `why` says which.
 json check_need(const json& need, const State& s, const std::vector<LoadedIndex>& indexes) {
@@ -4644,6 +4658,10 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
       if (r["kind"].value_or(std::string()) == kind && r["name"].value_or(std::string()) == name && r["state"].value_or(std::string("installed")) != "pending") {
         const auto owners = owners_of(r);
         row["have"] = r["version"].value_or(std::string()), row["from"] = owners.empty() ? "loose" : owners[0];
+        // a package's add-on recorded before its version was (QA's N2): its package's, what an add-on's version is unless
+        // its manifest says otherwise. Never an empty one, which fits any range as a checkout does
+        if (row["have"] == "" && !owners.empty())
+          if (const auto* p = installed_package(owners[0])) row["have"] = (*p)["version"].value_or(std::string());
         break;
       }
   }
@@ -4758,11 +4776,12 @@ std::string need_words(const json& r) {
                       : st == "old" ? "you have " + have + ", older"
                       : st == "newer" ? newer_words(have, r["range"].get<std::string>())
                       : st == "unlicensed" ? "isn't available to you"
+                      : st == "unreadable" ? r["why"].get<std::string>()
                                            : "isn't in any index you have";
   if (!r["install"].is_null())
     words += std::string(" · ") + (r["install"]["update"].get<bool>() ? "update " : "install ") + r["install"]["package"].get<std::string>() +
              (r["install"]["update"].get<bool>() ? " to " : " ") + r["install"]["version"].get<std::string>();
-  else if (r.contains("why")) words += " · " + r["why"].get<std::string>();
+  else if (r.contains("why") && st != "unreadable") words += " · " + r["why"].get<std::string>();
   return what + ": " + words;
 }
 
@@ -4810,12 +4829,16 @@ int package_check(Args& a) {
   } else {
     throw Failure("check what? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   }
-  for (const auto& n : needs)
-    if (!valid_range(n.value("range", ""))) throw Failure(n["name"].get<std::string>() + ": '" + n.value("range", "") + "' isn't a range Paperboat reads", 2);
   const State s = load_all();
   const auto indexes = needs.empty() ? std::vector<LoadedIndex>{} : load_indexes();
   json out = json::array();
   for (const auto& n : needs) {
+    const std::string range = n.value("range", "");
+    if (!valid_range(range)) {  // that need's row says so; the others are checked (QA's N3: one refused the whole list)
+      out.push_back({{"kind", n["kind"]}, {"name", n["name"]}, {"range", range}, {"state", "unreadable"}, {"have", nullptr}, {"from", nullptr},
+                     {"install", nullptr}, {"why", "'" + range + "' isn't a range Paperboat reads"}});
+      continue;
+    }
     const auto p = paths_of.find(n["name"].get<std::string>());
     out.push_back(p == paths_of.end() ? check_need(n, s, indexes) : check_hub_own(n, p->second, s));
   }

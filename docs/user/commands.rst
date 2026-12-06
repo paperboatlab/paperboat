@@ -171,7 +171,7 @@ Packages
    * - ``package search [<text>]``
      - Search the Paperboat indexes, every package without a word (``package search julia <name>``: Julia's General registry)
    * - ``package check --needs <json> | <hub folder>``
-     - What a file or a hub needs: what you have, and the install known to fit
+     - What a file or a hub needs: what you have, and the install known to fit; a range it can't read is said on its row
    * - ``package provides <kind> <symbol>``
      - Which packages provide a block, a module or a library
    * - ``index list``

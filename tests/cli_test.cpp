@@ -25,6 +25,7 @@
 
 using namespace paperboat;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::StartsWith;
 using json = nlohmann::json;
 namespace fs = std::filesystem;
 
@@ -2047,8 +2048,10 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
   std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
   std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
                                      << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n";
-  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nexit 0\n";
+  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\n"
+                                      << "echo \"$PAPERBOAT_ADDON_VERSION\" >> '" << (kHome / "demo-versions").string() << "'\nexit 0\n";
   fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  fs::remove(kHome / "demo-versions");
   std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
                                        "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
   fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
@@ -2068,6 +2071,8 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
   CHECK(rec["state"] == "installed");
   CHECK(rec["owner"] == "waiter");
   CHECK(rec["by"] == "app demo");
+  CHECK(rec["version"] == "1.0.0");  // the version it has in its package, kept while it waited (QA's N2)
+  CHECK(slurp(kHome / "demo-versions") == "1.0.0\n");  // and the app is told it
   CHECK(packages_installed()[0]["pending"] == 0);
 
   REQUIRE(cli({"package", "remove", "waiter"}, data).ok());
@@ -3091,6 +3096,73 @@ void index_entry(const fs::path& root, const std::string& name, const std::strin
 
 }  // namespace
 
+// QA's N2 and N3 (simplicial#282's re-check, with the real CLI). N2: a package's add-on that an app installs (a toolkit)
+// was recorded with no version, and check took an empty version for a checkout, which fits any range: control 0.3.0
+// was "ok" for ^0.4.0, and nothing offered the update. The add-on now keeps the version it has in its package, the app's
+// install is told it (PAPERBOAT_ADDON_VERSION), and check compares it; a record from before, with none, is taken at its
+// package's version. N3: one range check can't read refused the whole list; now that need's row says so (state
+// "unreadable", with why) and the others are checked.
+TEST_CASE("package check compares the version a package's add-on was installed at; a range it can't read is that row's (QA N2, N3)", "[cli][check]") {
+  const fs::path log = handler_app("demo-kit");
+  {  // the app's install is told the version
+    const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
+    const std::string script = slurp(bin);
+    std::ofstream(bin) << "#!/bin/sh\necho \"$PAPERBOAT_ADDON_VERSION\" >> '" << (kHome / "demo-versions").string() << "'\n" << script.substr(script.find('\n') + 1);
+    fs::remove(kHome / "demo-versions");
+  }
+  const fs::path dir = package_folder("kitpkg", kKit);  // kit-a, at its package's version, 1.0.0
+  auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(record("kit-a")["version"] == "1.0.0");
+  CHECK(slurp(kHome / "demo-versions") == "1.0.0\n");
+
+  const auto check = [&](const json& needs) {
+    const auto c = cli({"package", "check", "--needs", needs.dump(), "--json"});
+    INFO(c.stderr_text << c.stdout_text);
+    REQUIRE(c.ok());
+    return json::parse(c.stdout_text);
+  };
+  const auto need = [](const std::string& range) { return json{{"kind", "demo-kit"}, {"name", "kit-a"}, {"range", range}}; };
+  json j = check(json::array({need("^1.0.0"), need("^1.2.0"), need("^0.4.0"), need("^2.0.0")}));
+  REQUIRE(j.size() == 4);
+  CHECK(j[0]["state"] == "ok");
+  CHECK(j[0]["have"] == "1.0.0");
+  CHECK(j[0]["from"] == "kitpkg");
+  CHECK(j[1]["state"] == "old");  // too old: never "ok" (no index offers a newer one here, so nothing to install)
+  CHECK(j[1]["have"] == "1.0.0");
+  CHECK(j[2]["state"] == "newer");
+  CHECK(j[3]["state"] == "old");
+
+  // a record from before this, with no version: taken at its package's
+  {
+    const fs::path installed = kHome / "packages" / "installed.toml";
+    auto t = toml::parse_file(installed.string());
+    for (auto& x : *t["addon"].as_array()) x.as_table()->erase("version");
+    std::ofstream(installed) << t << "\n";
+  }
+  CHECK(record("kit-a")["version"] == "");
+  j = check(json::array({need("^1.2.0")}));
+  CHECK(j[0]["state"] == "old");
+  CHECK(j[0]["have"] == "1.0.0");
+
+  // N3: a range it can't read is that need's row; the others are checked
+  j = check(json::array({need("^1.0.0"), {{"kind", "demo-kit"}, {"name", "other"}, {"range", "^0.1"}}, {{"kind", "demo-kit"}, {"name", "more"}, {"range", "~>0.1"}}}));
+  REQUIRE(j.size() == 3);
+  CHECK(j[0]["state"] == "ok");
+  CHECK(j[1]["state"] == "unreadable");
+  CHECK(j[1]["name"] == "other");
+  CHECK(j[1]["range"] == "^0.1");
+  CHECK_THAT(j[1]["why"].get<std::string>(), StartsWith("'^0.1' isn't a range Paperboat reads"));
+  CHECK(j[1]["install"].is_null());
+  CHECK(j[2]["state"] == "unreadable");
+  CHECK_THAT(cli({"package", "check", "--needs", json::array({need("^1.0.0"), {{"kind", "demo-kit"}, {"name", "other"}, {"range", "^0.1"}}}).dump()}).stdout_text,
+             ContainsSubstring("other ^0.1: '^0.1' isn't a range Paperboat reads"));
+
+  REQUIRE(cli({"package", "remove", "kitpkg"}).ok());
+  fs::remove(log);
+}
+
 // pb#344: package check offers only an install that would happen. Not a package you have at that version already (its
 // add-on waits), nor one older than yours (a step back neither install nor update does), nor one whose plan is refused
 // (another version pinned); each of those says why instead.
@@ -3236,7 +3308,7 @@ TEST_CASE("package check: each need's state, and an install only when a version 
   CHECK_THAT(said, ContainsSubstring("Buildings 10.0.0: you have 10.1.0, newer than the 10.0.0 it was made with"));
   CHECK(cli({"package", "check", "--needs", "not json"}).exit_code == 2);
   CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit"}])"}).exit_code == 2);  // a need has a name
-  CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit","name":"x","range":"~>1"}])"}).exit_code == 2);  // a range fits() can't read
+  CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit","name":"x","range":"~>1"}])"}).ok());  // a range fits() can't read: its row says so (QA's N3)
   CHECK(cli({"package", "check"}).exit_code == 2);  // needs or a folder
 
   // a hub: .malachite/hub.toml [packages], an index package and one that lives in the hub

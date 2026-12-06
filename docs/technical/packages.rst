@@ -116,6 +116,10 @@ names a kind or an app, so a new app brings new kinds by shipping its own declar
   The app's ``cli`` (from its ``commands.toml``) runs the ``install``, ``remove`` and ``list`` words,
   with ``{name}`` and ``{dir}`` filled in. ``{dir}`` is always a folder: Paperboat fetches a git
   source itself. ``list`` prints a JSON array of ``{name, version?, installed?, builtin?}``.
+  When the add-on comes with a package, ``install`` runs with ``PAPERBOAT_ADDON_VERSION`` set to the version it has
+  there (its source's ``version``, a version tag, else the package's), and that version is recorded with it, so
+  ``package check`` compares it. An app keeps it as the version it installed (a toolkit from a folder was "local").
+  A loose ``paperboat addon add`` has none.
 
   An ``addons.toml`` of the wrong shape (no ``kind``, a kind with other characters than letters,
   digits, ``.``, ``_`` and ``-``, or ``handles`` not a list of tables) is skipped whole, with a warning.
@@ -831,9 +835,14 @@ library), and ``range`` is read by the version rule below. ``have`` is optional:
    * - ``unlicensed``
      - Only a paid package has it (nothing is offered before licences); a free one that has it at no
        version in range is ``missing``
+   * - ``unreadable``
+     - Its ``range`` isn't one Paperboat reads (``^0.1``, ``~>1``): ``why`` says so ("'^0.1' isn't a range
+       Paperboat reads"), and the other needs are checked all the same
 
 ``have`` is the version you have, and ``from`` is where it came from: the package, ``loose``, or ``""`` (the
-app's own). ``install`` is ``{package, version, update, index}``, the newest version of the package that has it in
+app's own). A package's add-on is compared at the version it was installed at; one recorded before versions were
+(an app's kind, before QA's N2) is taken at its package's version. Only a loose add-on with no version (a checkout)
+fits any range. ``install`` is ``{package, version, update, index}``, the newest version of the package that has it in
 range. ``update`` is true when you already have that package; ``index`` is the name of the index it comes from,
 for an app to say ("optimization ^0.2 · from paperboat-index"). It is ``null`` whenever no version is known to
 fit: an install is offered only when one is (simplicial#237's rule). A library or a block is offered by its
