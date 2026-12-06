@@ -346,32 +346,9 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   std::string error, verified;
   Instance instance;
   try {
-    if (backend->name() == "native") {
-      verified = "native";
-    } else if (m->image_signer.empty()) {
-      verified = "unsigned";
-    } else {
-      bool known;
-      {
-        std::lock_guard vlock(mutex_);
-        known = verified_.contains(m->image_digest);
-      }
-      const std::string problem = known ? "" : (options_.verify ? options_.verify : verify_with_cosign)(*m);
-      if (problem.empty()) {
-        verified = "signature";
-        bool fresh;
-        {
-          std::lock_guard vlock(mutex_);
-          fresh = verified_.insert(m->image_digest).second;
-        }
-        if (fresh) emit({{"event", "runtime.verified"}, {"runtime", m->id()}, {"digest", m->image_digest}});
-      } else if (req.allow_unverified) {
-        verified = "skipped";
-        emit({{"event", "runtime.unverified"}, {"runtime", m->id()}, {"reason", problem}});
-      } else {
-        throw std::runtime_error("the signature of " + m->image() + " could not be verified: " + problem);
-      }
-    }
+    // The image is pulled by its sha256 digest, which fixes its content. Its signer is checked once, in CI, when the
+    // digest is pinned (scripts/check_runtime_signers.py), never on a user's machine: no cosign here (pb#300)
+    verified = backend->name() == "native" ? "native" : m->pinned() ? "digest" : "unpinned";
     if (!backend->has_image(*m)) {
       emit({{"event", "runtime.pulling"}, {"runtime", m->id()}, {"backend", backend->name()}});
       const auto r = backend->pull(*m);
@@ -831,18 +808,6 @@ json Manager::prune(bool dry_run) {
     if (!dry_run) fs::remove_all(v["path"].get<std::string>(), ec);
   }
   return {{"removed", removed}, {"dry_run", dry_run}};
-}
-
-std::string verify_with_cosign(const Manifest& m) {
-  const std::string cosign = which("cosign");
-  if (cosign.empty()) return "cosign is not installed (https://docs.sigstore.dev/cosign/system_config/installation/)";
-  const auto r = ProcessRunner::run_sync({cosign, "verify", "--certificate-identity-regexp", m.image_signer,
-                                          "--certificate-oidc-issuer", m.image_issuer, m.image()},
-                                         {}, {}, std::chrono::seconds(120));
-  if (r.ok()) return "";
-  std::string why = r.stderr_text.empty() ? r.stdout_text : r.stderr_text;
-  while (!why.empty() && std::isspace(static_cast<unsigned char>(why.back()))) why.pop_back();
-  return why.empty() ? "cosign verify failed" : why;
 }
 
 }  // namespace paperboat

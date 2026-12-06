@@ -4,8 +4,9 @@
 # station's sources is the lease's read-only project; station.wasm and station.wasm.json go to its work folder; the build tree stays in the
 # container's /tmp. Offline (--network=none, as every lease): nothing is fetched while a station builds.
 # Container only: a module must be the same bytes everywhere, so there is no native recipe.
-# Pinned to the published image and its signer (cosign keyless: the image workflow on main): listed and pulled like
-# any runtime, and verified before it runs.
+# Pinned to the published image by digest, which fixes its content: listed and pulled like any runtime. Its signer
+# (cosign keyless: the image workflow on main) is checked in CI when the digest is pinned (runtime-signers), and kept
+# here for audit; a user's machine never runs cosign (pb#357).
 name     = "wasm-build"
 version  = "0.2.0-dev"  # the engine's (simplicial) version its SDK is built from: a main commit until simplicial 0.2.0 (images.toml)
 protocol = "paperboat-runtime/0"

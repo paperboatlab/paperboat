@@ -62,7 +62,8 @@ struct Manifest {
   std::string image_digest;  // "sha256:<64 hex>": what runs; the tag is for humans
   std::vector<std::string> arch;
   // Who must have signed the digest (cosign keyless): a certificate identity regexp, e.g. the
-  // publishing workflow; "" = no signature expected (upstream images, pinned by digest only).
+  // publishing workflow; "" = no signature expected (upstream images, pinned by digest only). Checked in CI
+  // when the digest is pinned (scripts/check_runtime_signers.py) and kept for audit; never on a user's machine.
   std::string image_signer;
   std::string image_issuer = "https://token.actions.githubusercontent.com";
 

@@ -41,7 +41,7 @@ read-only project and the folder to write as its `work`, the only two host folde
 printing the module's sha256. `paperboat module build` is the client: it copies `main.cpp` and `domain/` (what the sources'
 hash reads, never `build-wasm/`) to a folder of its own under `<home>/tmp`, never FUSE, so podman's `--userns=keep-id`
 always applies and the build runs as the user, never as root; the lease reads that copy and writes beside it, and the CLI copies the two files to `<station>/build-wasm/` (a read-only project's work folder
-can't be inside it). Its manifest pins the published image by digest and names its signer (cosign keyless: `runtime-image.yml` on `main`), so a lease verifies it before it runs; CI's `wasm-build-pinned` job builds the test station with that digest on amd64 and arm64 and requires the same bytes.
+can't be inside it). Its manifest pins the published image by digest, which fixes its content, and names its signer (cosign keyless: `runtime-image.yml` on `main`). The signature is checked once, in CI, when the digest is pinned (`runtime-signers`, `scripts/check_runtime_signers.py`); a lease pulls by digest and a user's machine never needs cosign. CI's `wasm-build-pinned` job builds the test station with that digest on amd64 and arm64 and requires the same bytes.
 
 ## Control plane
 

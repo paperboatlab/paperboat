@@ -238,7 +238,7 @@ const EVENT: Record<string, [string, 'play' | 'debug-stop' | 'cloud-download' | 
   'runtime.started': ['Started', 'play'], 'runtime.stopped': ['Stopped', 'debug-stop'], 'runtime.exited': ['Ended', 'debug-stop'],
   'runtime.failed': ['Failed to start', 'error'], 'runtime.pulling': ['Pulling', 'cloud-download'], 'runtime.pulled': ['Pulled', 'cloud-download'],
   'runtime.pull_failed': ['Pull failed', 'error'], 'runtime.reaped': ['Cleaned up', 'trash'], 'policy.weakened': ['Allowed', 'shield'],
-  'runtime.verified': ['Verified', 'check'], 'runtime.unverified': ['Not verified', 'shield'], 'lease.acquired': ['Acquired', 'play'], 'lease.released': ['Released', 'debug-stop'],
+  'lease.acquired': ['Acquired', 'play'], 'lease.released': ['Released', 'debug-stop'],
 };
 
 function Events({events}: {events: {event: string; [k: string]: unknown}[]}) {

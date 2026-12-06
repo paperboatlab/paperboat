@@ -48,7 +48,6 @@ struct AcquireRequest {
   std::string backend;                  // "" = the manager's preference
   std::string owner;                    // "simplicial", "articula", "cli": shown in ps
   bool allow_unpinned = false;
-  bool allow_unverified = false;        // run a signed runtime whose signature cannot be checked
 };
 
 struct Lease {
@@ -61,7 +60,9 @@ struct Lease {
   std::set<int> holders;                // client ids
   std::chrono::steady_clock::time_point started, idle_since;
   std::string digest;
-  std::string verified;                 // "signature" | "unsigned" (none expected) | "skipped" (allowed) | "native"
+  // What fixes the image's content: "digest" (pulled by its pinned sha256), "unpinned" (allowed), "native". A
+  // manifest's signer is checked in CI when its digest is pinned (scripts/check_runtime_signers.py), never here
+  std::string verified;
   std::vector<std::string> isolation;   // the flags in effect
   std::string state = "starting";       // starting | running | idle | exited | failed
   std::string error;
@@ -82,12 +83,7 @@ struct ManagerOptions {
   std::chrono::milliseconds reinterrupt_for{30000};   // how long one interrupt is sent again (a loaded host infers slowly)
   // The clock those two are timed by: tests drive it rather than sleep (pb#241)
   std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now;
-  // Check a signed manifest's image; "" = verified, else why not. Default: cosign verify.
-  std::function<std::string(const Manifest&)> verify;
 };
-
-// `cosign verify` of the manifest's ref@digest against its signer and issuer.
-std::string verify_with_cosign(const Manifest& m);
 
 class Manager {
  public:
@@ -167,7 +163,6 @@ class Manager {
   std::condition_variable started_;  // a lease left "starting"
   std::map<std::string, std::unique_ptr<Lease>> leases_;
   std::set<std::string> libs_copied_;
-  std::set<std::string> verified_;  // digests checked by this daemon
   struct Interrupted {
     std::string cell;
     std::chrono::steady_clock::time_point until, next;

@@ -21,6 +21,23 @@ jobs:
           git clone -q --depth 1 https://github.com/paperboatlab/paperboat-index "$RUNNER_TEMP/index"
           scripts/toolkits_from_index.py "$RUNNER_TEMP/index"
           git diff --exit-code toolkits.toml || { echo "::error::toolkits.toml differs from the index: run scripts/toolkits_from_index.py <paperboat-index>"; exit 1; }
+  # A pinned runtime image's signature, checked here once when its digest is pinned (owner, pb#357): a user's machine
+  # pulls by digest and never runs cosign. Every runtime.toml that names image.signer must verify against it.
+  runtime-signers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { fetch-depth: 2 }
+      - id: changes
+        continue-on-error: true  # if it fails, its output is empty and the check runs: never skipped by an error
+        run: scripts/changed.sh "signers=runtimes,scripts/check_runtime_signers.py,.github/workflows/ci.yml"
+      - if: steps.changes.outputs.signers != 'false'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+      - if: steps.changes.outputs.signers != 'false'
+        run: scripts/check_runtime_signers.py
   # The build image runtimes/wasm-build/runtime.toml pins (pb#300), as published: its digest gives the same station.wasm
   # on amd64 and arm64 (under qemu), built from simplicial's test station at the commit images.toml pins, as a lease
   # would (read-only project, no network). images.yml's parity gate checks the image it builds; this one the pin.

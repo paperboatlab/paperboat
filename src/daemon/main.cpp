@@ -176,7 +176,6 @@ AcquireRequest acquire_request(const json& a, const std::string& fallback_owner)
   r.backend = a.value("backend", std::string());
   r.owner = a.value("owner", fallback_owner);
   r.allow_unpinned = a.value("allow_unpinned", false);
-  r.allow_unverified = a.value("allow_unverified", false);
   return r;
 }
 

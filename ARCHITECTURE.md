@@ -270,8 +270,10 @@ flowchart LR
     issue fails the build. The fix is a newer pinned base (`images/images.toml` and the runtime's
     `runtime.toml`, same digest); an issue that can't reach the image is ignored in
     `images/trivy/ignore.rego` with its reason, never silenced in the workflow.
-12. **Signed means verified.** A manifest that names `image.signer` runs only after `cosign verify` of
-    its digest succeeds (once per digest per daemon), unless the request allows it; the lease's
-    `verified` says which (`signature`, `unsigned`, `skipped`, `native`) for the run record.
+12. **Pinned by digest, signature checked in CI.** A container lease pulls its image by the sha256 digest
+    its manifest pins, which fixes the image's content; a user's machine never runs cosign. A manifest's
+    `image.signer` is checked once, in CI, when its digest is pinned (`runtime-signers`,
+    `scripts/check_runtime_signers.py`), and stays in the manifest for audit. The lease's `verified` says
+    what fixes the image (`digest`, `unpinned` when the request allows it, `native`) for the run record.
 13. **Children inherit nothing odd.** `ProcessRunner` clears the signal mask and ignored signals before
     exec: the daemon blocks SIGINT for its signal thread, and a runtime must still be interruptible.

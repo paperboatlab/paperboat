@@ -465,7 +465,9 @@ TEST_CASE("volumes lists the package volumes; prune removes those of projects th
   CHECK_FALSE(fs::exists(l["deps"].get<std::string>()));
 }
 
-TEST_CASE("a signed runtime is verified once per digest, and refused when it cannot be", "[manager]") {
+// A user's machine never runs cosign (owner, pb#357): the pinned digest fixes the image's content, and the signer is
+// checked in CI when the digest is pinned (scripts/check_runtime_signers.py)
+TEST_CASE("a signed runtime is leased by its digest alone: no signature check on the user's machine", "[manager]") {
   Catalog c;
   Manifest m = manifest("signed");
   m.image_signer = "^https://github.com/paperboatlab/";
@@ -475,27 +477,19 @@ TEST_CASE("a signed runtime is verified once per digest, and refused when it can
   ManagerOptions o;
   o.daemon_id = "boot:1";
   o.state = temp_dir("pb-verify-test-");
-  int checks = 0;
-  std::string answer = "no matching signatures";
-  o.verify = [&](const Manifest&) { ++checks; return answer; };
   Manager mgr(std::move(c), std::move(b), o);
   AcquireRequest r;
   r.runtime = "signed";
   r.mode = "session";
-  CHECK_THROWS_WITH(mgr.acquire(r, 1), ContainsSubstring("could not be verified: no matching signatures"));
-  r.allow_unverified = true;
-  CHECK(mgr.acquire(r, 1)["verified"] == "skipped");
-  r.allow_unverified = false;
-  answer = "";
-  CHECK(mgr.acquire(r, 2)["verified"] == "signature");
-  CHECK(mgr.acquire(r, 3)["verified"] == "signature");
-  CHECK(checks == 3);  // the last acquire did not check again
+  const json l = mgr.acquire(r, 1);
+  CHECK(l["verified"] == "digest");
+  CHECK(l["digest"] == m.image_digest);
   fs::remove_all(o.state);
 }
 
-TEST_CASE("unsigned upstream images and native runtimes say so", "[manager]") {
+TEST_CASE("a pinned image says its digest fixes it; native runtimes say so", "[manager]") {
   Rig rig;
-  CHECK(rig.manager->acquire(rig.req(), 1)["verified"] == "unsigned");
+  CHECK(rig.manager->acquire(rig.req(), 1)["verified"] == "digest");
 }
 
 // runtimes.list asked every engine for every runtime's image each time (a `podman image inspect` each, pb#172): one

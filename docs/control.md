@@ -20,7 +20,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `backends` | – | `[{name, available, detail, rootless, selinux, listed}]` (`listed`: false while its `ps` fails) |
 | `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready}], errors, backends}` |
 | `pull` | `runtime`, `backend?` | `{runtime, backend, image}`; `pull.progress` events meanwhile |
-| `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `scope?`, `source?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?`, `allow_unverified?` | a lease |
+| `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `scope?`, `source?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?` | a lease |
 | | `scope: "user"` (exec only, no project): the runtime's **user volume** as its deps, writable: what installs a package once for every folder (pb#257). Every lease of the runtime reads that volume at `mounts.user`. For a `[deps] shared` runtime the shared volume is the user volume: every non-read-only project lease has it read-write already, so any folder can write it | |
 | | `source` (a user-scope lease only): a host folder, mounted read-only at `mounts.source` with `PAPERBOAT_SOURCE`: what the runtime's `add_path` installs a made package from (paperboat#259). It must exist; any other lease with one is refused | |
 | `release` | `lease`, `stop?` | `{}`; with `stop`, a station runtime ends now instead of staying warm (when no one else holds it) |
@@ -43,7 +43,7 @@ runtime's user volume, which the lease reads at the manifest's `mounts.user`: wh
 is on the host; `""` for a `[deps] shared` runtime, whose `deps` is it), `ipc` (the host folder mounted at
 the manifest's `mounts.ipc`, `<control socket>.ipc/<lease>`, the daemon's own: short enough for a socket however long
 `PAPERBOAT_HOME` is; the runtime listens there on `runtime.sock`), `digest`, `verified`
-(`signature`, `unsigned`, `skipped`, `native`), `isolation` (the flags in effect), `policy`, `weakened`,
+(what fixes the image: `digest`, the pinned sha256 it was pulled by; `unpinned`, allowed by the request; `native`), `isolation` (the flags in effect), `policy`, `weakened`,
 `holders`, `uptime_s`, `idle_s`. `digest`, `isolation` and the runtime id are what a run record keeps.
 
 A **policy** (only ever weakens the defaults): `network`, `devices` (`["/dev/video0"]`), `gpu`,
@@ -77,7 +77,7 @@ runtime gets `PAPERBOAT_READONLY=1`.
 `lease.acquired` (`reused`), `lease.released`, `runtime.pulling`, `runtime.pulled`,
 `runtime.pull_failed`, `runtime.started`, `runtime.stopped` (`reason`: released, idle, exited: a
 warm instance that ended, daemon stopping), `runtime.exited` (`exit_code`, `state`, `error`), `runtime.failed` (a start that failed),
-`runtime.reaped`, `runtime.verified`, `runtime.unverified` (`reason`), `policy.weakened` (`what`), `backend.unlisted`
+`runtime.reaped`, `policy.weakened` (`what`), `backend.unlisted`
 (`backend`: its `ps` failed, timed out or answered something unreadable, so its leases are left as they were, a warm one
 is not reused, and nothing is reaped; once, when that starts) and `backend.listed` (`backend`: it lists again). Meanwhile
 `ps` marks its leases `unlisted: true` and `backends` (and `status`) its `listed: false`. After 3 such listings in a
@@ -129,7 +129,7 @@ modes    = ["station", "session", "exec"]
 ref    = "ghcr.io/paperboatlab/paperboat-runtime-julia:1.11.6-r1"
 digest = "sha256:…"                # the multi-arch index; what runs
 arch   = ["amd64", "arm64"]
-signer = "^https://github.com/paperboatlab/paperboat/"   # optional: cosign keyless identity (regexp)
+signer = "^https://github.com/paperboatlab/paperboat/"   # optional: cosign keyless identity (regexp), checked in CI only
 issuer = "https://token.actions.githubusercontent.com"   # the default
 
 [entry]                            # argv per mode; exec takes the caller's command
