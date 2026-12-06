@@ -614,7 +614,8 @@ TEST_CASE("[mounts] only: a lease gets those host folders and no other (pb#300)"
   std::vector<std::string> mounts;
   for (size_t i = 0; i + 1 < iso.size(); ++i)
     if (iso[i] == "-v") mounts.push_back(iso[i + 1]);
-  CHECK(mounts == std::vector<std::string>{station.string() + ":/work/project:ro", (rig.state / "out").string() + ":/work/out:rw"});
+  // the project as the manager names it, canonical (macOS's temp folder is /private/var/...)
+  CHECK(mounts == std::vector<std::string>{fs::canonical(station).string() + ":/work/project:ro", (rig.state / "out").string() + ":/work/out:rw"});
   CHECK(l["deps"] == "");
   CHECK(l["user"] == "");
   CHECK_FALSE(fs::exists(rig.state / "deps"));  // no package volume made for it either
