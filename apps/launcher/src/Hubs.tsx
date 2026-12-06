@@ -3,7 +3,7 @@
 // command. The Launcher lists and sets up hubs; it never picks one for an app (each app picks its own).
 
 import {useCallback, useEffect, useState} from 'react';
-import {AskDialog, Icon, Key, Tabs, Tag, type Ask} from '@paperboatlab/ui';
+import {AskDialog, formatBytes, Icon, Key, Tabs, Tag, type Ask} from '@paperboatlab/ui';
 import {HubMark, HubSettings, PLACE_NAMES, hubStatus, type Hub as KitHub, type HubPlace} from '@paperboatlab/ui/hub';
 import {isOpening, useOpening} from '@paperboatlab/ui/workspace';
 import {quoteWord as q, type Client, type Session} from '@paperboat/client/browser';
@@ -17,7 +17,6 @@ interface Shown extends HubInfo {author: string; created: string; keep: '90d' | 
 /** `hub history --json` */
 interface Version {id: string; time: string; author: string; what: string}
 
-const size = (b: number) => (b < 1e6 ? `${Math.round(b / 1e3)} kB` : b < 1e9 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1e9).toFixed(1)} GB`);
 const when = (t: string) => t.slice(0, 16).replace('T', ' ');
 const kit = (h: HubInfo): KitHub => ({id: h.id, name: h.name, place: h.place, path: h.shown, missing: h.missing});
 /** The row's second line after the place: the kit's words for trouble (can't find the folder), else the folder. */
@@ -122,7 +121,7 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
             )}
             {tab === 'overview' && shown && (<>
               <div className="card hub-stats">
-                {[[shown.holds.notes, 'notes'], [shown.holds.runs, 'runs'], [shown.holds.models, 'models'], [shown.holds.files, 'files'], [size(shown.holds.bytes), 'on disk']].map(([n, l]) => <div key={l}><b>{n}</b><small>{l}</small></div>)}
+                {[[shown.holds.notes, 'notes'], [shown.holds.runs, 'runs'], [shown.holds.models, 'models'], [shown.holds.files, 'files'], [formatBytes(shown.holds.bytes), 'on disk']].map(([n, l]) => <div key={l}><b>{n}</b><small>{l}</small></div>)}
               </div>
               <div className="card"><div className="chead"><b>Where it lives</b>{cli && <code className="hub-cmd">paperboat hub show {shown.name}</code>}</div>
                 <dl className="facts2"><dt>Folder</dt><dd>{shown.shown}</dd><dt>History</dt><dd>{versions ? `${versions.length} versions` : '…'} · kept {KEEP[shown.keep]}</dd>

@@ -2,7 +2,7 @@
 // chosen runtime's instances (stats, logs, interrupt), your packages (in every folder), its image, the events.
 
 import {useCallback, useEffect, useState} from 'react';
-import {AppMark, APPS, Icon, Key, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {AppMark, APPS, formatBytes, Icon, Key, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {PackagePanel, type InstalledPackage, type RegistryItem} from '@paperboatlab/ui/packages';
 import {quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
@@ -11,7 +11,6 @@ import type {Act} from './act.ts';
 
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
-const mb = (b: number) => (b < 0 ? '–' : b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 const ready = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable && b.ready);
 const usable = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable);
@@ -114,7 +113,7 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
                   <td className="mono">{l.mode === 'session' ? 'kernel' : l.mode}</td>
                   <td><span className={`app-${app}`}><Pill state={l.state === 'running' ? 'live' : l.state === 'starting' ? 'working' : 'idle'} label={l.state} /></span></td>
                   <td className="mono">{st ? (st.cpu_percent < 0 ? '–' : `${Math.round(st.cpu_percent)} %`) : '…'}</td>
-                  <td className="mono">{st ? mb(st.memory_bytes) : '…'}</td><td className="mono">{st ? (st.pids < 0 ? '–' : st.pids) : '…'}</td>
+                  <td className="mono">{st ? formatBytes(st.memory_bytes) : '…'}</td><td className="mono">{st ? (st.pids < 0 ? '–' : st.pids) : '…'}</td>
                   <td>{(l.weakened as string[] | undefined)?.length ? <Tag ask title="Approved by you">{'+\u00a0' + (l.weakened as string[]).join(', ')}</Tag> : <Tag>{l.backend === 'native' ? 'native' : 'sandboxed'}</Tag>}</td>
                   <td><div className="acts">
                     {l.mode === 'session' && <Key size="sm" round icon="debug-pause" label="Interrupt the kernel (SIGINT)" onClick={() => void act(`runtime interrupt ${l.id}`, `Interrupting ${l.id}`)} />}
