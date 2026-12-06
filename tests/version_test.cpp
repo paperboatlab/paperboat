@@ -33,3 +33,29 @@ TEST_CASE("valid_range: what fits() can read", "[version]") {
   CHECK(paperboat::valid_range(">=1.0.0 <2.0.0"));
   CHECK_FALSE(paperboat::valid_range(">=1.0.0 junk"));
 }
+
+// Past the range (paperboat#259): what is newer than wanted, never offered a version that goes back.
+TEST_CASE("past: a version newer than every one the range takes", "[version]") {
+  CHECK(paperboat::past("10.1.0", "10.0.0"));  // newer within the major
+  CHECK(paperboat::past("0.3.0", "=0.2.0"));
+  CHECK(paperboat::past("1.0.0", "^0.2.0"));  // a newer major
+  CHECK(paperboat::past("2.0.0", ">=1.0.0 <2.0.0"));
+  CHECK(paperboat::past("1.0.1", "<=1.0.0"));
+  CHECK_FALSE(paperboat::past("0.2.5", "^0.2.0"));  // fits
+  CHECK_FALSE(paperboat::past("2.1.0", "^3.0.0"));  // older
+  CHECK_FALSE(paperboat::past("0.9.0", ">=1.0.0 <2.0.0"));
+  CHECK_FALSE(paperboat::past("9.9.9", "*"));
+  CHECK_FALSE(paperboat::past("dev", "1.0.0"));  // not a version
+  CHECK_FALSE(paperboat::past("1.0.0", "~>1"));  // a range it can't read
+}
+
+// How a version past the range is worded: a break (a newer major, before 1.0 a newer minor) or only newer.
+TEST_CASE("past_of: the version it was made with, and whether a newer one breaks", "[version]") {
+  CHECK(paperboat::past_of("10.1.0", "10.0.0").base == "10.0.0");
+  CHECK_FALSE(paperboat::past_of("10.1.0", "10.0.0").breaks);
+  CHECK(paperboat::past_of("11.0.0", "^10.0.0").breaks);
+  CHECK(paperboat::past_of("0.3.0", "0.2.0").breaks);  // before 1.0 a minor may break
+  CHECK_FALSE(paperboat::past_of("0.2.1", "=0.2.0").breaks);
+  CHECK(paperboat::past_of("2.0.0", ">=1.2.0 <2.0.0").base == "1.2.0");
+  CHECK(paperboat::past_of("2.0.0", "<2.0.0").base.empty());  // no lower bound: nothing to say it was made with
+}

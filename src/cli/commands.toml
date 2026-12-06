@@ -246,6 +246,13 @@ desc = "Check a package and write it as one .pbpkg file to share"
 group = "Packages"
 
 [[command]]
+id = "package.check"
+name = "package check"
+args = "--needs <json> | <hub folder>"
+desc = "What a file or a hub needs: what you have, and the install known to fit"
+group = "Packages"
+
+[[command]]
 id = "package.provides"
 name = "package provides"
 args = "<kind> <symbol>"

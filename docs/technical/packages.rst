@@ -172,6 +172,12 @@ The installed add-ons: ``<PAPERBOAT_HOME>/packages/installed.toml``
      asked one if there are two), which ``addon remove`` takes out (and no other);
    - ``there_before``, for a runtime's kind whose add put in nothing new: the version that was
      already there, which ``addon remove`` leaves;
+
+   An add of a name you have a record of replaces that record. The same version again stays the one
+   Paperboat put in (never ``there_before``). Another version: the one the old record had put in is
+   removed from the disk, as ``addon remove`` would take it, when it is still there beside the new one
+   (omc keeps a folder per version; Pkg and pip have replaced it already), so an upgrade leaves nothing
+   that no record names. A version that was there before stays.
    - ``project``, for a project's add-on (none: the user scope, every folder);
    - ``added``.
 
@@ -674,6 +680,65 @@ refuses:
 It then unpacks into ``<PAPERBOAT_HOME>/cache/packages/``, makes everything there readable and writable
 by you (a folder stored as ``0644`` couldn't be entered or removed otherwise), refuses links out, and
 installs as it would from the folder. A copy that can't be removed afterwards is named on stderr. A file tar can't read says ``isn't a package archive``, with tar's own words.
+
+What a file needs: ``package check``
+------------------------------------
+
+A file keeps its own way of saying what it needs: a ``.pss`` its ``toolkits``, a ``.mo`` its ``uses()``
+annotation. The app that opens it reads it and asks one question of Paperboat, so Paperboat knows no file
+types (pb#259):
+
+.. code-block:: text
+
+   paperboat package check --needs '[{"kind":"toolkit","name":"control","range":"^0.3.1"}]' --json
+   paperboat package check ~/hubs/pump-study --json      # a hub: its .malachite/hub.toml [packages]
+
+A need is ``{kind, name, range}``. ``name`` is an add-on's name or a symbol one provides (a block, a
+library), and ``range`` is read by the version rule below. ``have`` is optional: a version the app has itself
+(omc's own ``Modelica``). Each need gets one row:
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``state``
+     - Means
+   * - ``ok``
+     - You have a version in range
+   * - ``missing``
+     - You don't have it (a free package has it, at no version in range: nothing is offered)
+   * - ``old``
+     - You have an older version
+   * - ``newer``
+     - You have a version past the range (10.1.0 for ``10.0.0``, 1.0.0 for ``^0.2.0``): nothing is offered,
+       never an install that goes back. A newer major (before 1.0, a newer minor: SemVer lets a 0.x minor
+       break) is said "a newer major version: it may not open as made"; within a compatible version, "newer
+       than the 10.0.0 it was made with", with no warning
+   * - ``unknown``
+     - No index you have has a package with it
+   * - ``unlicensed``
+     - Only a paid package has it (nothing is offered before licences); a free one that has it at no
+       version in range is ``missing``
+
+``have`` is the version you have, and ``from`` is where it came from: the package, ``loose``, or ``""`` (the
+app's own). ``install`` is ``{package, version, update}``, the newest version of the package that has it in
+range. ``update`` is true when you already have that package. It is ``null`` whenever no version is known to
+fit: an install is offered only when one is (simplicial#237's rule). A library or a block is offered by its
+package's name: the Modelica library ``Buildings`` as the package ``buildings``.
+
+A hub lists the packages it needs in ``.malachite/hub.toml``:
+
+.. code-block:: toml
+
+   [packages]
+   optimization = "^0.2.0"                       # from an index
+   mytools = { path = "packages/mytools" }       # one that lives in the hub
+
+Each is a need of kind ``package``. One that lives in the hub is wanted at exactly the version its manifest
+there says, and its ``install`` adds ``path``, the folder to install it from. It is yours only when you
+installed it from that folder: a package of the same name from another source is said in ``have`` and
+``from``, but the row is ``missing`` and offers the hub's (``update`` false: the source is part of a
+package's identity, RFC §6.5). The hub's own at a newer version than the hub says is ``newer``. A path that
+leaves the hub, or a folder with no ``.malachite/hub.toml``, is refused.
 
 The version rule
 ----------------

@@ -129,6 +129,30 @@ bool fits(std::string_view version, std::string_view range) {
   return true;
 }
 
+bool past(std::string_view version, std::string_view range) {
+  const auto parts = read_range(range);
+  const auto have = read_version(version);
+  if (!parts || !have || fits(version, range)) return false;
+  for (const auto& [op, want] : *parts)  // every lower bound holds: it failed only above
+    if ((op == "^" || op == ">=" || op == "=") && *have < want) return false;
+  return true;
+}
+
+Past past_of(std::string_view version, std::string_view range) {
+  Past out;
+  const auto parts = read_range(range);
+  const auto have = read_version(version);
+  if (!parts || !have) return out;
+  std::optional<Version> base;
+  for (const auto& [op, want] : *parts)
+    if ((op == "^" || op == ">=" || op == "=") && (!base || want < *base)) base = want;
+  if (!base) return out;
+  const Version& b = *base;
+  out.base = std::to_string(b[0]) + "." + std::to_string(b[1]) + "." + std::to_string(b[2]);
+  out.breaks = (*have)[0] > b[0] || (b[0] == 0 && (*have)[0] == 0 && (*have)[1] > b[1]);
+  return out;
+}
+
 bool valid_range(std::string_view range) { return read_range(range).has_value(); }
 
 bool valid_version(std::string_view version) {
