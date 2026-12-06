@@ -2786,14 +2786,16 @@ TEST_CASE("a package command while an update runs leaves it be: only a dead upda
   remove_app("demo");
 }
 
-// QA before 0.3.0 (NEW-1, NEW-2): a command that changes a package while another process updates it is refused, in
-// words, at either step of the update; it never runs beside it (a remove the update then undid) nor reads it half done.
-TEST_CASE("a command that changes a package while it updates is refused: an update of it is running (pb#351, pb#352)", "[cli][package-install]") {
+// QA before 0.3.0 (NEW-1, NEW-2, NEW-3): every command that changes packages or add-ons holds one packages write lock for
+// its whole life, so one while another process changes them is refused, in the holder's own words, at either step of an
+// update; it never runs beside it (a remove the update then undid; an add-on added while the update had neither the
+// package nor the add-on recorded, NEW-3). A command that only reads takes none.
+TEST_CASE("a command that changes packages while another one does is refused, naming it: the packages write lock (pb#351, pb#352, NEW-3)", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
-  const fs::path dir = package_folder("upbusy", kKit);
+  const fs::path dir = package_folder("upbusy", kKit), other = package_folder("upother", "");
   REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
   const fs::path journal = kHome / "packages" / "updating" / "upbusy.toml";
-  const std::string running = "an update of upbusy is running; try again when it is done";
+  const std::string running = "paperboat package update upbusy is running; try again when it is done";
   for (const std::string step : {"removing", "installing"}) {
     INFO("held while " << step);
     set_version(dir, "upbusy", step == "removing" ? "1.1.0" : "1.2.0", kKit);
@@ -2804,34 +2806,89 @@ TEST_CASE("a command that changes a package while it updates is refused: an upda
     for (int i = 0; i < 200 && !(fs::exists(journal) && toml::parse_file(journal.string())["step"].value_or(std::string()) == step); ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     REQUIRE(fs::exists(journal));
+    // while installing, neither upbusy nor kit-a is in installed.toml: an add-on add or remove found no package to wait for
     for (const std::vector<std::string>& c : std::vector<std::vector<std::string>>{
-             {"package", "remove", "upbusy"}, {"package", "update", "upbusy"}, {"package", "install", "--from", dir.string()}, {"package", "install", "upbusy"}}) {
+             {"package", "remove", "upbusy"}, {"package", "update", "upbusy"}, {"package", "install", "--from", dir.string()}, {"package", "install", "upbusy"},
+             {"addon", "add", "demo-kit", "kit-a"}, {"addon", "remove", "demo-kit", "kit-a"}, {"package", "install", "--from", other.string()},
+             {"package", "doctor", "--fix"}}) {
       const auto r = cli(c);
-      INFO(c[1] << ": " << r.stdout_text << r.stderr_text);
+      INFO(c[0] << " " << c[1] << ": " << r.stdout_text << r.stderr_text);
       CHECK(r.exit_code == 2);
       CHECK_THAT(r.stderr_text, ContainsSubstring(running));
       CHECK_THAT(r.stdout_text, !ContainsSubstring("removed"));
     }
-    if (step == "installing") {  // an add-on the update has in hand (loose for a moment, its pending_owner): not yours to remove now
-      std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
-          << "\n[[addon]]\nkind = \"demo-kit\"\nname = \"kit-z\"\nowner = \"loose\"\npending_owner = \"upbusy\"\nsource = \"/nowhere\"\n";
-      const auto r = cli({"addon", "remove", "demo-kit", "kit-z"});
-      INFO(r.stderr_text);
-      CHECK(r.exit_code == 2);
-      CHECK_THAT(r.stderr_text, ContainsSubstring(running));
+    // what only reads goes on: it takes no lock
+    for (const std::vector<std::string>& c : std::vector<std::vector<std::string>>{{"package", "list"}, {"package", "doctor"}, {"addon", "list"}}) {
+      const auto r = cli(c);
+      INFO(c[0] << " " << c[1] << ": " << r.stderr_text);
+      CHECK(r.exit_code != 2);
+      CHECK_THAT(r.stderr_text, !ContainsSubstring("is running"));
     }
     std::ofstream(go) << "";
     const auto r = update.get();
     INFO(r.stderr_text);
     CHECK(r.ok());
   }
-  // the updates finished alone: one record, the last version's, its add-on with it
+  // the updates finished alone: one record, the last version's, its add-on with it; nothing else came in
   const auto pk = json::parse(cli({"package", "list", "--json"}).stdout_text);
   REQUIRE(pk.size() == 1);
   CHECK(pk[0]["version"] == "1.2.0");
   CHECK(record("kit-a")["owner"] == "upbusy");
-  CHECK(cli({"addon", "remove", "demo-kit", "kit-z"}).ok());  // once the update is done, it is
+  CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  // a lock file no one holds (its holder died) blocks nothing
+  CHECK(cli({"package", "install", "--from", other.string()}).ok());
+  REQUIRE(cli({"package", "remove", "upother"}).ok());
   REQUIRE(cli({"package", "remove", "upbusy"}).ok());
+  remove_app("demo");
+}
+
+// QA's nit on #353: a command held off by a plain remove was told an update was running. The holder writes what it is.
+TEST_CASE("a refusal names the command that holds the packages write lock (NEW-3)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("upnamed", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  const fs::path go = kHome / "go-remove";
+  auto remove = std::async(std::launch::async, [&] { return cli({"package", "remove", "upnamed"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "remove:" + go.string()}}); });
+  const fs::path lock = kHome / "packages" / "write.lock";
+  for (int i = 0; i < 200 && slurp(lock).find("package remove") == std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const auto r = cli({"addon", "add", "demo-kit", "kit-b"});
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat package remove upnamed is running; try again when it is done"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("an update"));
+  std::ofstream(go) << "";
+  CHECK(remove.get().ok());
+  CHECK(slurp(lock).empty());  // the holder's words go with it
+  remove_app("demo");
+}
+
+// QA's NEW-3 left a package recorded with none of its add-ons, and the add-on loose at another version; doctor said
+// nothing. It reads what each package asks for from its kept manifest.
+TEST_CASE("doctor reports a package whose add-ons aren't recorded, and a loose add-on it asks for at another version (NEW-3)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("upasks", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  // NEW-3's end: the package without its add-on, which was added again by hand, loose, at another version
+  const fs::path installed = kHome / "packages" / "installed.toml";
+  auto t = toml::parse_file(installed.string());
+  auto* rows = t["addon"].as_array();
+  REQUIRE(rows);
+  rows->clear();
+  rows->push_back(toml::table{{"kind", "julia-package"}, {"name", "Crayons"}, {"owner", "loose"}, {"by", "runtime julia"}, {"version", "4.1.1"}, {"source", "General Crayons@4.1.1"}});
+  std::ofstream(installed) << t << "\n";
+  const fs::path kept = kHome / "packages" / "src" / "upasks" / "1.0.0" / "paperboat-package.toml";
+  REQUIRE(fs::exists(kept));
+  std::ofstream(kept, std::ios::app) << "\n[[addon]]\nkind = \"julia-package\"\nname = \"Crayons\"\nsource = { registry = \"General\", version = \"4.1.0\" }\n";
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kit-a"}])";
+  const auto d = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  std::string all;
+  for (const auto& p : d["problems"]) all += p["what"].get<std::string>() + " · " + p.value("fix", std::string()) + "\n";
+  INFO(all);
+  CHECK_THAT(all, ContainsSubstring("upasks 1.0.0 asks for demo-kit kit-a, which isn't recorded as its"));
+  CHECK_THAT(all, ContainsSubstring("julia-package Crayons 4.1.1 is loose, but upasks 1.0.0 asks for it at 4.1.0"));
+  CHECK_THAT(all, ContainsSubstring("paperboat package remove upasks, then install it again"));
+  fs::remove(installed);  // the julia record has no runtime behind it here (a runtime's add-ons need paperboatd)
+  fs::remove_all(kHome / "packages" / "src" / "upasks");
   remove_app("demo");
 }
 

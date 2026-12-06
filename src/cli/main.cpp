@@ -729,11 +729,10 @@ struct TryLock {
   TryLock(const TryLock&) = delete;
   TryLock& operator=(const TryLock&) = delete;
 };
-// A command that changes a package holds that package's update lock for its life (pb#351, pb#352): a remove, an
-// update, an install, an add-on add or remove under it, a pin move. One while another process holds it is refused,
-// never interleaved: the remove undone by the update that ran beside it was QA's NEW-1. Within one process it is
-// taken once (an update removes and installs the package itself; a heal installs it back): held names are counted.
-// `must` false only tries: a heal leaves an update still running be.
+// An update, and a pin move, hold the package's update lock for their life, beside their journal (pb#342): a heal takes
+// a journal whose lock it can take for one cut short, and leaves one still running be. Within one process it is taken
+// once (an update removes and installs the package itself; a heal installs it back): held names are counted. `must`
+// false only tries. What keeps two commands from changing packages at once is the write lock below.
 std::map<std::string, int>& package_locks() {
   static std::map<std::string, int> held;
   return held;
@@ -766,8 +765,59 @@ struct PackageLock {
   PackageLock(const PackageLock&) = delete;
   PackageLock& operator=(const PackageLock&) = delete;
 };
-// The packages an add-on is under: its owners, and the one whose transaction has it now (pending_owner), each held.
-std::vector<std::unique_ptr<PackageLock>> lock_owners(const std::vector<toml::table>& rows, const std::string& kind, const std::string& name, const std::string& project);
+
+// The packages write lock (QA's NEW-3, before 0.3.0): every command that changes packages or add-ons (anything that writes
+// installed.toml or runs a heal) holds <home>/packages/write.lock for its whole life; one that only reads takes none.
+// Per-package locks kept leaking through windows (an update's installing step has neither the package nor its add-ons
+// recorded, so an add-on add found nothing to wait for), so the whole class is closed: one writer at a time. Another
+// process's changing command is refused (exit 2) in the holder's own words, which it writes in the file while it holds
+// it ("paperboat package update qa-crayons is running; …"), and clears as it lets go. An flock: it goes when its process
+// dies, so a file no one holds blocks nothing. Within one process it is taken once (doctor --fix adds add-ons; an
+// update installs): holders are counted. `must` false only tries: a read that heals on the way leaves it be.
+fs::path write_lock_file() { return paths::home() / "packages" / "write.lock"; }
+int& writes_held() {
+  static int n = 0;
+  return n;
+}
+// What a command is, as its holder says it: `paperboat` and the words as typed (--json aside).
+std::string command_words(const Args& a) {
+  std::string w = "paperboat";
+  for (const auto& x : a.raw)
+    if (x != "--json") w += " " + x;
+  return w.size() > 300 ? w.substr(0, 299) + "…" : w;
+}
+struct WriteLock {
+  int fd = -1;
+  bool held = false;
+  WriteLock(const std::string& what, bool must) {
+    if (writes_held() > 0) {
+      ++writes_held(), held = true;
+      return;
+    }
+    TryLock t(write_lock_file());
+    if (t.fd < 0) {
+      if (!must) return;
+      std::ifstream in(write_lock_file());
+      std::string who;
+      std::getline(in, who);  // empty for the moment between its taking and its writing
+      throw Failure((who.empty() ? "another package command" : who) + " is running; try again when it is done", 2);
+    }
+    if (::ftruncate(t.fd, 0) == 0) {
+      const std::string line = what + "\n";
+      [[maybe_unused]] const auto n = ::write(t.fd, line.data(), line.size());
+    }
+    std::swap(fd, t.fd);
+    writes_held() = 1, held = true;
+  }
+  ~WriteLock() {
+    if (!held || --writes_held() > 0) return;
+    if (fd < 0) return;
+    if (::ftruncate(fd, 0) != 0) {}  // its words go with it; a file left with them blocks nothing once closed
+    ::close(fd);
+  }
+  WriteLock(const WriteLock&) = delete;
+  WriteLock& operator=(const WriteLock&) = delete;
+};
 
 struct AppLock : FileLock {
   explicit AppLock(const std::string& app) : FileLock(sessions_dir() / (app + ".lock")) {}
@@ -2011,6 +2061,8 @@ State load_all() {
 // shortcut: two `addon` commands at once can lose one's record (the last write wins); add a lock when packages
 // install in the background (pb#258)
 void save_all(const State& s) {
+  // the class closed (NEW-3): a command that writes the record without the write lock is this build's mistake
+  if (writes_held() == 0) throw std::logic_error("installed.toml written without the packages write lock");
   fs::create_directories(state_file().parent_path());
   toml::array addons, packages;
   for (const auto& r : s.addons) addons.push_back(r);
@@ -2055,16 +2107,6 @@ std::vector<std::string> owners_of(const toml::table& r) {
     out.push_back(owner);
   }
   return out;
-}
-std::vector<std::unique_ptr<PackageLock>> lock_owners(const std::vector<toml::table>& rows, const std::string& kind, const std::string& name, const std::string& project) {
-  std::vector<std::unique_ptr<PackageLock>> held;
-  for (const auto& r : rows) {
-    if (!same_addon(r, kind, name, project)) continue;
-    auto under = owners_of(r);
-    if (const std::string p = r["pending_owner"].value_or(std::string()); !p.empty()) under.push_back(p);
-    for (const auto& p : under) held.push_back(std::make_unique<PackageLock>(p));
-  }
-  return held;
 }
 
 void set_owners(toml::table& r, const std::vector<std::string>& owners) {
@@ -2167,7 +2209,6 @@ int addon_add(Args& a) {
     if (a.has("--project")) project = fs::absolute(a.get("--project")).string();
     // a URL or a folder given as a path (./Foo) by its last part, as packages() names it; else name[@version]
     if (name.empty()) name = source.find('/') != std::string::npos ? base(source) : spec(source).first;
-    const auto busy = lock_owners(load_state(), kind, name, project);  // one an update has in hand is refused (pb#351)
     // The versions there before: natively omc's user scope is the host's ~/.openmodelica, shared with OMEdit, so the
     // version recorded (what remove takes out again, and only that) is the one the add put in, never one it found.
     Args before = a;
@@ -2275,7 +2316,6 @@ int addon_add(Args& a) {
     if (h.install.empty() || h.cli.empty()) throw Failure(h.by + " declares " + kind + " but no install command for it", 2);
     if (name.empty()) name = base(folder ? fs::canonical(source).string() : url);
     if (!valid_addon_name(name)) throw Failure("which name? '" + name + "' isn't one (letters, digits, . _ -): --name <name>", 2);
-    const auto busy = lock_owners(load_state(), kind, name, project);  // one an update has in hand is refused (pb#351)
     fs::path dir = fs::absolute(source);
     const fs::path stage = paths::home() / "cache" / "addons" / (kind + "-" + name);
     struct Cleanup {
@@ -2327,7 +2367,6 @@ int addon_remove(Args& a) {
   auto rows = load_state();
   const auto it = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name, project); });
   if (it == rows.end()) throw Failure("no " + kind + " " + name + (project.empty() ? "" : " in " + project) + " was added · paperboat addon list", 2);
-  const auto busy = lock_owners(rows, kind, name, project);  // one an update has in hand is refused (pb#351)
   if (const std::string owner = (*it)["owner"].value_or(std::string("loose")); owner != "loose")
     throw Failure(kind + " " + name + " came with package " + owner + ": paperboat package remove " + owner, 2);
   const auto kinds = declared_kinds();
@@ -2415,6 +2454,7 @@ std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::str
 // The record against what each handler says it installed. --fix adopts what is installed but not recorded (as loose)
 // and drops records with nothing behind them; what it can't fix (a kind two apps declare, a file it skipped) it says.
 std::string rewritten(const std::string& source, const std::string& name, const std::string& version);
+fs::path kept_source(const std::string& name, const std::string& version);
 int package_doctor(Args& a) {
   std::vector<std::pair<std::string, std::string>> skipped;
   const auto kinds = declared_kinds(&skipped);
@@ -2445,6 +2485,42 @@ int package_doctor(Args& a) {
         for (const auto& v : vs) list += (list.empty() ? "" : ", ") + v;
         problem(name + " has " + std::to_string(vs.size()) + " records (" + list + ")", "paperboat package remove " + shell_word(name) + ", then install it again");
       }
+  }
+  {  // what each package asks for, against the record (QA's NEW-3: a package left without its add-ons, one of them loose at
+     // another version). Read from its kept manifest, through the plan an install makes: what it would leave out (a paid
+     // one, one a runtime can't take in the user scope, an optional one) isn't expected.
+    const State st = load_all();
+    for (const auto& r : st.packages) {
+      const std::string pkg = r["name"].value_or(std::string()), ver = r["version"].value_or(std::string());
+      std::error_code mec;
+      const fs::path m = kept_source(pkg, ver) / "paperboat-package.toml";
+      if (!fs::is_regular_file(m, mec)) continue;
+      std::optional<PackageManifest> man;
+      json plan;
+      try {
+        man = load_package(m);
+        plan = package_plan(*man);
+      } catch (const std::exception&) {
+        continue;  // a kept copy it can't read: an update can't put it back either, which install says
+      }
+      const std::string again = "paperboat package remove " + shell_word(pkg) + ", then install it again";
+      for (const auto& x : plan["addons"]) {
+        const std::string state = x.value("state", ""), kind = x.value("kind", ""), name = x.value("name", "");
+        if (x.value("optional", false) || !std::set<std::string>{"install", "adopt", "share", "conflict", "pending"}.contains(state)) continue;
+        const auto row = std::ranges::find_if(st.addons, [&](const toml::table& t) { return same_addon(t, kind, name, ""); });
+        const std::vector<std::string> owners = row != st.addons.end() ? owners_of(*row) : std::vector<std::string>{};
+        if (std::ranges::find(owners, pkg) != owners.end()) continue;
+        const Addon* want = nullptr;
+        for (const auto& w : man->addons)
+          if (w.kind == kind && w.name == name) want = &w;
+        const std::string wants = want && want->source.type == "registry" ? want->source.version : "";
+        const std::string have = row != st.addons.end() ? (*row)["version"].value_or(std::string()) : "";
+        if (row != st.addons.end() && owners.empty() && !wants.empty() && !have.empty() && have != wants)
+          problem(kind + " " + name + " " + have + " is loose, but " + pkg + " " + ver + " asks for it at " + wants, again);
+        else
+          problem(pkg + " " + ver + " asks for " + kind + " " + name + ", which isn't recorded as its", again);
+      }
+    }
   }
   for (const auto& r : load_all().packages)
     if (const std::string why = rewritten(r["source"].value_or(std::string()), r["name"].value_or(std::string()), r["version"].value_or(std::string()));
@@ -3292,8 +3368,6 @@ int package_install(Args& a) {
   }
   const PackageManifest p = package_from(dir.string());
   if (g_subject.empty()) g_subject = p.name;
-  std::optional<PackageLock> busy;  // refused while an update of it runs (pb#351); a dry run changes nothing
-  if (!a.has("--dry-run")) busy.emplace(p.name);
   std::optional<HubInfo> hub;  // one that lives in a hub: installed for you, recorded from it (paperboat#259)
   if (a.has("--hub")) {
     hub = read_hub(a.get("--hub"));
@@ -3711,7 +3785,6 @@ void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string&
 // then each installed in that order; if one fails, every package this command installed is removed again.
 int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
   const auto [name, range] = spec(spec_text);
-  const PackageLock busy(name);  // refused while an update of it runs (pb#351)
   const State s = load_all();
   if (std::ranges::any_of(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; }))
     throw Failure(name + " is installed · paperboat package update " + name, 2);
@@ -4006,7 +4079,7 @@ void drop_pins(Args& a, const std::string& app) {
 int package_remove(Args& a) {
   heal_updates(a, true);
   const std::string name = need_arg(a, "package");
-  const PackageLock busy(name);  // refused while an update of it runs, never undone by it (pb#351)
+  test_hold("remove");
   if (const auto r = package_record(name); r && !pinned_by(*r).empty())
     throw Failure(name + " comes with " + app_label(pinned_by(*r)) + ": it goes when " + app_label(pinned_by(*r)) + " goes", 2);
   remove_package(a, name, true);
@@ -4040,6 +4113,10 @@ std::string newest_tag(const std::string& url, bool pre) {
 json heal_updates(Args& a, bool fix) {
   json out = json::array();
   if (in_update) return out;
+  // a heal writes, so it holds the write lock (NEW-3); a command that only reads and heals on the way (package list) only
+  // tries it: held by another command, the journals are left be and only said
+  std::optional<WriteLock> writing;
+  if (fix && !(writing.emplace(command_words(a), false), writing->held)) fix = false;
   std::error_code ec;
   for (const auto& e : fs::directory_iterator(paths::home() / "packages" / "updating", ec)) {
     if (e.path().extension() != ".toml") continue;  // a journal half written is the step before it: nothing was done yet
@@ -5375,6 +5452,9 @@ void report_refusal(Args& a, const std::string& why) {
 // afterwards, packages.failed when an install, update or remove was refused or rolled back (the record as it was).
 int with_report(Args& a, const Handler& run) {
   if (!changes_packages(a.cmd->id) || a.has("--dry-run")) return run(a);
+  // held from before the record is read until after its report: the whole command (NEW-3); doctor only with --fix
+  std::optional<WriteLock> writing;
+  if (a.cmd->id != "package.doctor" || a.has("--fix")) writing.emplace(command_words(a), true);
   const auto before = recorded();
   const auto finish = [&](int code, const std::string& why) {
     const auto after = recorded();

@@ -202,6 +202,11 @@ reports, one line each, with the command that fixes it:
 - an ``addons.toml`` it had to skip;
 - a package recorded twice ("qa-crayons has 2 records (0.2.0, 0.1.0)"): remove it, then install it
   again.
+- a package missing an add-on it asks for (read from its kept manifest, as an install plans it, so a
+  paid, optional or skipped one isn't expected): "qa-crayons 0.2.0 asks for julia-package Crayons,
+  which isn't recorded as its". When that add-on is loose at another version, it says so instead:
+  "julia-package Crayons 4.1.1 is loose, but qa-crayons 0.2.0 asks for it at 4.1.0". Either way:
+  remove the package, then install it again (QA's NEW-3).
 
 ``--fix`` adopts what is installed but not recorded (as ``loose``) and drops loose records with
 nothing behind them. It never deletes an add-on. It never drops a record a package brought (it says
@@ -607,21 +612,34 @@ right. The journal says which step it stopped in (removing the old version, or i
 one). An update holds a lock for its whole life (an ``flock`` on ``updating/<name>.lock``, which goes when
 its process does), so an update still running is never taken for one cut short: another package
 command meanwhile (``package list``, an install from the Launcher) leaves it be, and doctor doesn't
-report it (pb#342). Only an update whose lock no process holds is put right, under that lock.
+report it (pb#342). Only an update whose lock no process holds is put right. An app's pin moving a
+package writes the same journal and holds the same lock.
 
-Every command that changes a package takes that lock for its own life too: ``package remove``,
-``package update``, ``package install`` (by name or ``--from``), an ``addon add`` or ``addon remove`` of an
-add-on under it (one of its add-ons, or one its update has made loose for a moment), and an app's pin
-moving it. While another process holds it, the command is refused before it reads or changes anything,
-exit 2, and the Launcher's toast says the same words (pb#351, pb#352):
+**One writer at a time.** Every command that changes packages or add-ons holds one packages write lock
+for its whole life: an ``flock`` on ``<PAPERBOAT_HOME>/packages/write.lock``, taken before it reads the
+record and let go after its report. That is anything that writes ``installed.toml`` or puts a cut-short
+update right: ``package install`` (by name or ``--from``), ``package update``, ``package remove``,
+``addon add``, ``addon remove``, ``package doctor --fix``, and ``app install``, ``app update`` and
+``app uninstall`` (an app's pins and the kinds it declares). A command that only reads takes none:
+``package list``, ``package check``, ``package status``, ``addon list``, ``package doctor`` without
+``--fix``, and a ``--dry-run``. ``package list`` puts a cut-short update right only when the lock is free;
+otherwise it leaves it for the next command.
+
+While another process holds it, a changing command is refused before it reads or changes anything,
+with exit 2, in the holder's own words. The holder writes its command in the lock file while it holds it
+and clears it as it lets go. The Launcher's toast says the same words (pb#351, pb#352, QA's NEW-3):
 
 .. code-block:: text
 
-   paperboat: an update of qa-crayons is running; try again when it is done
+   paperboat: paperboat package update qa-crayons is running; try again when it is done
 
-So a remove never runs beside an update of the same package (the update would put the package back
-without a word), and a second update never reads one half done. ``package update`` with no name skips a
-package another process is updating, says so, and updates the rest.
+So nothing runs beside an update. A remove, which the update would undo without a word, can't. Nor can
+an ``addon add`` of the package's own add-on during the update's installing step, when neither the
+package nor the add-on is in ``installed.toml``. A per-package lock let that through (NEW-3), leaving the
+package without its add-on, or the add undone. A refusal names what holds the lock, a plain remove
+included. A lock file no process holds blocks nothing: its holder died, and the ``flock`` went with it.
+``installed.toml`` is written only under the lock; a write without it is refused as this build's own
+mistake.
 
 - If the new version is already in, the update is finished.
 - Otherwise the old version is put back whole:
