@@ -31,8 +31,8 @@ jobs:
                    "args": f"SIMPLICIAL={v['simplicial']}" if "simplicial" in v else ""} for n, v in images.items()]
           print("matrix=" + json.dumps({"include": rows}))
           PY
-  image:
-    needs: list
+  image:  # published only once the build image's parity gate has passed
+    needs: [list, wasm-build-parity]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.list.outputs.matrix) }}
@@ -55,6 +55,8 @@ jobs:
   # lease would (read-only project, no network, a tmpfs /tmp), and the two sha256 must be equal.
   wasm-build-parity:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -95,4 +97,4 @@ jobs:
           a=$(sha256sum out-amd64/station.wasm | cut -d' ' -f1) b=$(sha256sum out-arm64/station.wasm | cut -d' ' -f1)
           echo "station.wasm: amd64 $a, arm64 $b" | tee -a "$GITHUB_STEP_SUMMARY"
           cat out-amd64/station.wasm.json
-          [ "$a" = "$b" ] || { echo "::error::the build image gives different station.wasm on amd64 and arm64"; exit 1; }
+          [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::the build image gives different station.wasm on amd64 and arm64"; exit 1; }

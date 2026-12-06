@@ -33,8 +33,8 @@ Ninja and the engine's WebAssembly SDK (simplicial's run core, its `scripts/buil
 `images/images.toml` pins), every download checked by sha256; it has no native recipe. The SDK and compiler-rt's
 WebAssembly builtins (built from LLVM at wasi-sdk 34's own commit, since the arm64 and x86_64 tarballs ship
 differently compiled ones) are built once and copied into the amd64 and arm64 images; CI's `wasm-build-parity` job
-builds simplicial's test station in both and fails unless the two `station.wasm` are the same bytes. An exec lease runs
-`sh /opt/pb/build-module.sh` with the station's folder as its read-only project and the folder to write as its
+builds simplicial's test station in both and fails unless the two `station.wasm` are the same bytes, and no image is
+published until it passes. An exec lease runs `sh /opt/pb/build-module.sh` with the station's folder as its read-only project and the folder to write as its
 `work`: it builds offline (`--network=none`) in the container's `/tmp` and writes only `station.wasm` and
 `station.wasm.json` (the ABI, `build_image`: the image's name and version, and the sources' hash) to `/work/out`,
 printing the module's sha256. Until its first image is published and pinned by digest it is `enabled = false`.
