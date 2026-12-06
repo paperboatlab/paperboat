@@ -1900,7 +1900,11 @@ TEST_CASE("package add <runtime> <name> is the registry's beside a folder of tha
   auto both = names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text);
   std::ranges::sort(both);  // the runtime lists in its glob's order, which is the locale's
   CHECK(both == std::vector<std::string>{"Foo", "folder-Foo"});
+  // the folder's add is the runtime's file folder-Foo, not the record's Foo: removed by name, else a test after
+  // this one lists it (the order is random)
+  REQUIRE(cli({"package", "remove", "libsrt", "folder-Foo"}, {}, kNative).ok());
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
   CHECK(addons().empty());  // no record left for a test after it (the order is random)
