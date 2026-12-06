@@ -167,6 +167,8 @@ Packages
      - Check a package and write it as one ``.pbpkg`` file to share
    * - ``package search [<text>]``
      - Search the Paperboat indexes, every package without a word (``package search julia <name>``: Julia's General registry)
+   * - ``package check --needs <json> | <hub folder>``
+     - What a file or a hub needs: what you have, and the install known to fit
    * - ``package provides <kind> <symbol>``
      - Which packages provide a block, a module or a library
    * - ``index list``

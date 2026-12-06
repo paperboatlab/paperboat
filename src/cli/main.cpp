@@ -149,7 +149,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to"};
+const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -4142,6 +4142,183 @@ int package_provides(Args& a) {
   return 0;
 }
 
+// ── package check (paperboat#259, P7.1): what a file or a hub needs, against what you have and the indexes ──
+
+// The leading major number of a version or of a range's first version ("^0.3.1" → 0); none when it has none.
+std::optional<long> major_of(const std::string& s) {
+  const auto at = s.find_first_of("0123456789");
+  if (at == std::string::npos) return std::nullopt;
+  try {
+    return std::stol(s.substr(at));
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+// An add-on's version as its index entry gives it: a registry's version, else its tag (v0.3.1 → 0.3.1), else its package's.
+std::string addon_version(const Addon& x, const PackageManifest& m) {
+  if (!x.source.version.empty()) return x.source.version;
+  if (std::string t = x.source.tag; valid_version(t)) return t.starts_with('v') ? t.substr(1) : t;
+  return m.version;
+}
+
+// One need → one row: {kind, name, range, state, have, from, install}. `state` is ok, missing, old, newer, unknown or
+// unlicensed; `install` ({package, version, update}) only when a version is known to fit (simplicial#237's rule): never
+// for a newer major version, an unknown one or a paid one (no licence before P10). `kind` "package" is a package itself.
+json check_need(const json& need, const State& s, const std::vector<LoadedIndex>& indexes) {
+  const std::string kind = need.value("kind", ""), name = need.value("name", ""), range = need.value("range", "");
+  json row = {{"kind", kind}, {"name", name}, {"range", range}, {"state", ""}, {"have", nullptr}, {"from", nullptr}, {"install", nullptr}};
+  // what you have: the record, else what the app has itself (omc's own Modelica, say)
+  const auto installed_package = [&](const std::string& n) -> const toml::table* {
+    for (const auto& r : s.packages)
+      if (r["name"].value_or(std::string()) == n) return &r;
+    return nullptr;
+  };
+  if (kind == "package") {
+    if (const auto* r = installed_package(name)) row["have"] = (*r)["version"].value_or(std::string()), row["from"] = (*r)["source"].value_or(std::string());
+  } else {
+    for (const auto& r : s.addons)
+      if (r["kind"].value_or(std::string()) == kind && r["name"].value_or(std::string()) == name && r["state"].value_or(std::string("installed")) != "pending") {
+        const auto owners = owners_of(r);
+        row["have"] = r["version"].value_or(std::string()), row["from"] = owners.empty() ? "loose" : owners[0];
+        break;
+      }
+  }
+  if (row["have"].is_null() && need.contains("have") && need["have"].is_string()) row["have"] = need["have"], row["from"] = "";
+  const std::string have = row["have"].is_string() ? row["have"].get<std::string>() : "";
+  if (!row["have"].is_null() && fits(have, range)) return row["state"] = "ok", row;
+  if (!row["have"].is_null()) {
+    const auto hm = major_of(have), wm = major_of(range);
+    if (valid_version(have) && hm && wm && *hm > *wm) return row["state"] = "newer", row;
+  }
+  // what the indexes offer: the newest version of a package whose add-on is (or provides) this name, at a version in range
+  std::optional<std::pair<std::string, std::string>> best;  // package, version
+  bool known = false, paid_only = true;
+  for (const auto& li : indexes)
+    for (const auto& e : li.index.entries) {
+      if (owner_of(indexes, e.name()) != &li) continue;  // a name is its owner's
+      const PackageManifest& m = e.manifest;
+      std::string version;
+      if (kind == "package") {
+        if (m.name != name) continue;
+        version = m.version;
+      } else {
+        const auto x = std::ranges::find_if(m.addons, [&](const Addon& ad) {
+          return ad.kind == kind && (ad.name == name || std::ranges::find(ad.provides, name) != ad.provides.end());
+        });
+        if (x == m.addons.end()) continue;
+        version = x->name == name ? addon_version(*x, m) : "";  // a symbol it provides: any version of it
+      }
+      known = true;
+      if (!version.empty() && !fits(version, range)) continue;
+      if (m.version.find('-') != std::string::npos && range.find('-') == std::string::npos) continue;  // no pre-release unless asked
+      if (m.paid()) continue;
+      paid_only = false;
+      if (!best || (best->first == m.name && compare_versions(m.version, best->second) > 0)) best = {{m.name, m.version}};
+    }
+  if (best) {
+    row["install"] = {{"package", best->first}, {"version", best->second}, {"update", installed_package(best->first) != nullptr}};
+    return row["state"] = row["have"].is_null() ? "missing" : "old", row;
+  }
+  if (known && paid_only && row["have"].is_null()) return row["state"] = "unlicensed", row;
+  return row["state"] = !row["have"].is_null() ? "old" : known ? "missing" : "unknown", row;
+}
+
+// A hub's needs: `.malachite/hub.toml [packages]`, an index package's range, or `{ path = "packages/<name>" }`, one that
+// lives in the hub, wanted at exactly the version its manifest there says.
+json hub_needs(const fs::path& hub, std::map<std::string, std::string>& paths_of) {
+  const fs::path file = hub / ".malachite" / "hub.toml";
+  std::error_code ec;
+  if (!fs::is_regular_file(file, ec)) throw Failure(hub.string() + " isn't a hub: no .malachite/hub.toml", 2);
+  toml::table t;
+  try {
+    t = toml::parse_file(file.string());
+  } catch (const std::exception& e) {
+    throw Failure(file.string() + " can't be read: " + e.what(), 2);
+  }
+  json needs = json::array();
+  const auto* pk = t["packages"].as_table();
+  if (!pk) return needs;
+  const fs::path root = fs::weakly_canonical(hub);
+  for (const auto& [k, v] : *pk) {
+    const std::string name(k.str());
+    if (!valid_addon_name(name)) throw Failure(file.string() + ": [packages] " + name + " isn't a package name", 2);
+    if (const auto r = v.value<std::string>()) {
+      needs.push_back({{"kind", "package"}, {"name", name}, {"range", *r}});
+    } else if (const auto* e = v.as_table(); e && (*e)["path"].is_string()) {
+      const fs::path dir = fs::weakly_canonical(root / (*e)["path"].value_or(std::string()));
+      const auto rel = dir.lexically_relative(root);
+      if (rel.empty() || rel.begin()->string() == "..") throw Failure(file.string() + ": [packages] " + name + "'s path leaves the hub", 2);
+      std::string version;
+      try {
+        version = load_package(dir / "paperboat-package.toml").version;
+      } catch (const std::exception& x) {
+        throw Failure(file.string() + ": [packages] " + name + ": " + x.what(), 2);
+      }
+      paths_of[name] = dir.string();
+      needs.push_back({{"kind", "package"}, {"name", name}, {"range", version}});
+    } else {
+      throw Failure(file.string() + ": [packages] " + name + " is a range (\"^0.2\") or { path = \"packages/" + name + "\" }", 2);
+    }
+  }
+  return needs;
+}
+
+std::string need_words(const json& r) {
+  const std::string what = r["name"].get<std::string>() + (r["range"].get<std::string>().empty() ? "" : " " + r["range"].get<std::string>());
+  const std::string have = r["have"].is_string() ? r["have"].get<std::string>() : "";
+  const std::string st = r["state"];
+  std::string words = st == "ok" ? "you have " + have
+                      : st == "missing" ? "isn't installed"
+                      : st == "old" ? "you have " + have + ", older"
+                      : st == "newer" ? "you have " + have + ", a newer major version"
+                      : st == "unlicensed" ? "isn't available to you"
+                                           : "isn't in any index you have";
+  if (!r["install"].is_null())
+    words += std::string(" · ") + (r["install"]["update"].get<bool>() ? "update " : "install ") + r["install"]["package"].get<std::string>() +
+             (r["install"]["update"].get<bool>() ? " to " : " ") + r["install"]["version"].get<std::string>();
+  return what + ": " + words;
+}
+
+int package_check(Args& a) {
+  json needs;
+  std::map<std::string, std::string> paths_of;  // a hub's own package → its folder there
+  if (a.has("--needs")) {
+    try {
+      needs = json::parse(a.get("--needs"));
+    } catch (const std::exception&) {
+      throw Failure("--needs is a JSON list: [{\"kind\":\"toolkit\",\"name\":\"control\",\"range\":\"^0.3.1\"}]", 2);
+    }
+    if (!needs.is_array()) throw Failure("--needs is a JSON list of {kind, name, range}", 2);
+    for (const auto& n : needs)
+      if (!n.is_object() || !n.value("kind", json()).is_string() || !n.value("name", json()).is_string() || n["name"].get<std::string>().empty() ||
+          (n.contains("range") && !n["range"].is_string()) || (n.contains("have") && !n["have"].is_string() && !n["have"].is_null()))
+        throw Failure("each need is {\"kind\", \"name\", \"range\"?, \"have\"?}: " + n.dump(), 2);
+  } else if (!a.arg(0).empty()) {
+    needs = hub_needs(fs::absolute(a.arg(0)), paths_of);
+  } else {
+    throw Failure("check what? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
+  }
+  for (const auto& n : needs)
+    if (!valid_range(n.value("range", ""))) throw Failure(n["name"].get<std::string>() + ": '" + n.value("range", "") + "' isn't a range Paperboat reads", 2);
+  const State s = load_all();
+  const auto indexes = needs.empty() ? std::vector<LoadedIndex>{} : load_indexes();
+  json out = json::array();
+  for (const auto& n : needs) {
+    json row = check_need(n, s, indexes);
+    if (const auto p = paths_of.find(row["name"]); p != paths_of.end() && row["state"] != "ok") {
+      // the hub's own: installed from its folder there, at that version
+      row["state"] = row["have"].is_null() ? "missing" : "old";
+      row["install"] = {{"package", row["name"]}, {"version", row["range"]}, {"update", !row["have"].is_null()}, {"path", p->second}};
+    }
+    out.push_back(row);
+  }
+  if (a.json_out) return print_json(out), 0;
+  if (out.empty()) return std::cout << "Nothing is needed\n", 0;
+  for (const auto& r : out) std::cout << need_words(r) << "\n";
+  return 0;
+}
+
 int package_info(Args& a) {
   if (a.has("--from")) return package_manifest_info(a);  // a Paperboat package; else Julia's General, until pb#254
   julia_only(need_arg(a, "runtime"));
@@ -4797,7 +4974,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
       {"package.doctor", package_doctor}, {"package.status", package_status}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack},
-      {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
+      {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"package.check", package_check}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list},
       {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon},
       {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}};
   return h;

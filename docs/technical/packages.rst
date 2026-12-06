@@ -674,6 +674,58 @@ It then unpacks into ``<PAPERBOAT_HOME>/cache/packages/``, makes everything ther
 by you (a folder stored as ``0644`` couldn't be entered or removed otherwise), refuses links out, and
 installs as it would from the folder. A copy that can't be removed afterwards is named on stderr. A file tar can't read says ``isn't a package archive``, with tar's own words.
 
+What a file needs: ``package check``
+------------------------------------
+
+A file keeps its own way of saying what it needs: a ``.pss`` its ``toolkits``, a ``.mo`` its ``uses()``
+annotation. The app that opens it reads it and asks one question of Paperboat, so Paperboat knows no file
+types (pb#259):
+
+.. code-block:: text
+
+   paperboat package check --needs '[{"kind":"toolkit","name":"control","range":"^0.3.1"}]' --json
+   paperboat package check ~/hubs/pump-study --json      # a hub: its .malachite/hub.toml [packages]
+
+A need is ``{kind, name, range}``. ``name`` is an add-on's name or a symbol one provides (a block, a
+library), and ``range`` is read by the version rule below. ``have`` is optional: a version the app has itself
+(omc's own ``Modelica``). Each need gets one row:
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``state``
+     - Means
+   * - ``ok``
+     - You have a version in range
+   * - ``missing``
+     - You don't have it
+   * - ``old``
+     - You have an older version
+   * - ``newer``
+     - You have a newer major version than the range: nothing is offered
+   * - ``unknown``
+     - No index you have has a package with it
+   * - ``unlicensed``
+     - Only a paid package has it (nothing is offered before licences)
+
+``have`` is the version you have, and ``from`` is where it came from: the package, ``loose``, or ``""`` (the
+app's own). ``install`` is ``{package, version, update}``, the newest version of the package that has it in
+range. ``update`` is true when you already have that package. It is ``null`` whenever no version is known to
+fit: an install is offered only when one is (simplicial#237's rule). A library or a block is offered by its
+package's name: the Modelica library ``Buildings`` as the package ``buildings``.
+
+A hub lists the packages it needs in ``.malachite/hub.toml``:
+
+.. code-block:: toml
+
+   [packages]
+   optimization = "^0.2.0"                       # from an index
+   mytools = { path = "packages/mytools" }       # one that lives in the hub
+
+Each is a need of kind ``package``. One that lives in the hub is wanted at exactly the version its manifest
+there says, and its ``install`` adds ``path``, the folder to install it from. A path that leaves the hub, or
+a folder with no ``.malachite/hub.toml``, is refused.
+
 The version rule
 ----------------
 

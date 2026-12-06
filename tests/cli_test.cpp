@@ -2479,6 +2479,111 @@ void index_entry(const fs::path& root, const std::string& name, const std::strin
 
 }  // namespace
 
+// A need (kind, name, range) against what you have and the indexes (paperboat#259, P7.1): one row each, with the one
+// install known to fit (simplicial#237's rule), found through provides.
+TEST_CASE("package check: each need's state, and an install only when a version is known to fit", "[cli][check]") {
+  const fs::path lab = index_folder("lab");
+  const auto entry = [&](const std::string& pkg, const std::string& version, const std::string& kind, const std::string& addon, const std::string& provides,
+                         const std::string& extra = "") {
+    fs::create_directories(lab / "packages" / pkg);
+    std::ofstream(lab / "packages" / pkg / (version + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n" << extra << "[[addon]]\nkind = \"" << kind
+        << "\"\nname = \"" << addon << "\"\nprovides = [" << provides << "]\n"
+        << "source = { git = \"https://example.org/" << pkg << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+  };
+  entry("control", "0.2.0", "toolkit", "control", "\"lqr\"");
+  entry("control", "0.3.1", "toolkit", "control", "\"lqr\", \"kalman\"");
+  entry("buildings", "10.0.0", "modelica-library", "Buildings", "");
+  entry("ibpsa", "2.1.0", "modelica-library", "IBPSA", "");
+  entry("ibpsa", "3.0.1", "modelica-library", "IBPSA", "");
+  entry("control-pro", "1.0.0", "toolkit", "control-pro", "", "entitlement = [\"paperboatlab/control-pro\"]\n");
+  REQUIRE(cli({"index", "add", "lab", lab.string()}).ok());
+  // what you have: ibpsa 2.1.0 (a package) and a loose toolkit big 1.0.0
+  fs::create_directories(kHome / "packages");
+  std::ofstream(kHome / "packages" / "installed.toml")
+      << "[[package]]\nname = \"ibpsa\"\nversion = \"2.1.0\"\nsource = \"index:lab\"\n"
+      << "[[addon]]\nkind = \"modelica-library\"\nname = \"IBPSA\"\nversion = \"2.1.0\"\nowner = \"ibpsa\"\nowners = [\"ibpsa\"]\n"
+      << "[[addon]]\nkind = \"toolkit\"\nname = \"big\"\nversion = \"1.0.0\"\nowner = \"loose\"\n";
+
+  const json needs = json::array({
+      {{"kind", "toolkit"}, {"name", "control"}, {"range", "^0.3.1"}},
+      {{"kind", "toolkit"}, {"name", "kalman"}},
+      {{"kind", "modelica-library"}, {"name", "Buildings"}, {"range", "10.0.0"}},
+      {{"kind", "modelica-library"}, {"name", "IBPSA"}, {"range", "^3.0.0"}},
+      {{"kind", "toolkit"}, {"name", "big"}, {"range", "^0.2.0"}},
+      {{"kind", "toolkit"}, {"name", "vision"}, {"range", "^0.1.0"}},
+      {{"kind", "modelica-library"}, {"name", "Modelica"}, {"range", "4.0.0"}, {"have", "4.0.0"}},
+      {{"kind", "toolkit"}, {"name", "control-pro"}, {"range", "^1.0.0"}},
+      {{"kind", "modelica-library"}, {"name", "IBPSA"}, {"range", "^2.0.0"}},
+  });
+  const auto r = cli({"package", "check", "--needs", needs.dump(), "--json"});
+  INFO(r.stderr_text << r.stdout_text);
+  REQUIRE(r.ok());
+  const json j = json::parse(r.stdout_text);
+  REQUIRE(j.size() == needs.size());
+  const auto install = [](const json& row) { return row["install"].is_null() ? std::string("-") : row["install"]["package"].get<std::string>() + " " + row["install"]["version"].get<std::string>(); };
+  CHECK(j[0]["state"] == "missing");
+  CHECK(install(j[0]) == "control 0.3.1");
+  CHECK(j[0]["range"] == "^0.3.1");
+  CHECK(j[1]["state"] == "missing");  // a block's name, found through provides
+  CHECK(install(j[1]) == "control 0.3.1");
+  CHECK(j[2]["state"] == "missing");
+  CHECK(install(j[2]) == "buildings 10.0.0");  // a library offered by its package's name
+  CHECK(j[3]["state"] == "old");
+  CHECK(j[3]["have"] == "2.1.0");
+  CHECK(j[3]["from"] == "ibpsa");
+  CHECK(install(j[3]) == "ibpsa 3.0.1");
+  CHECK(j[3]["install"]["update"] == true);  // the package is installed: an update
+  CHECK(j[4]["state"] == "newer");  // a newer major version: nothing offered
+  CHECK(j[4]["have"] == "1.0.0");
+  CHECK(j[4]["from"] == "loose");
+  CHECK(install(j[4]) == "-");
+  CHECK(j[5]["state"] == "unknown");
+  CHECK(install(j[5]) == "-");
+  CHECK(j[6]["state"] == "ok");  // the app's own (omc's Modelica)
+  CHECK(j[6]["have"] == "4.0.0");
+  CHECK(j[7]["state"] == "unlicensed");  // paid, and no licence until P10
+  CHECK(install(j[7]) == "-");
+  CHECK(j[8]["state"] == "ok");
+  CHECK(j[8]["from"] == "ibpsa");
+
+  // words for a person, and refusals
+  CHECK_THAT(cli({"package", "check", "--needs", needs.dump()}).stdout_text, ContainsSubstring("control ^0.3.1: isn't installed · install control 0.3.1"));
+  CHECK(cli({"package", "check", "--needs", "not json"}).exit_code == 2);
+  CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit"}])"}).exit_code == 2);  // a need has a name
+  CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit","name":"x","range":"~>1"}])"}).exit_code == 2);  // a range fits() can't read
+  CHECK(cli({"package", "check"}).exit_code == 2);  // needs or a folder
+
+  // a hub: .malachite/hub.toml [packages], an index package and one that lives in the hub
+  const fs::path hub = kHome / "hub";
+  fs::create_directories(hub / ".malachite");
+  fs::create_directories(hub / "packages" / "mytools");
+  std::ofstream(hub / ".malachite" / "hub.toml") << "id = \"h1\"\nname = \"Pump study\"\n\n[packages]\ncontrol = \"^0.3.0\"\nibpsa = \"^2.0.0\"\nmytools = { path = \"packages/mytools\" }\n";
+  std::ofstream(hub / "packages" / "mytools" / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"mytools\"\nversion = \"0.2.0\"\n";
+  const auto h = cli({"package", "check", hub.string(), "--json"});
+  INFO(h.stderr_text);
+  REQUIRE(h.ok());
+  json hj = json::parse(h.stdout_text);
+  REQUIRE(hj.size() == 3);
+  std::map<std::string, json> by;
+  for (const auto& row : hj) by[row["name"]] = row;
+  CHECK(by["control"]["kind"] == "package");
+  CHECK(by["control"]["state"] == "missing");
+  CHECK(install(by["control"]) == "control 0.3.1");
+  CHECK(by["ibpsa"]["state"] == "ok");
+  CHECK(by["mytools"]["state"] == "missing");
+  CHECK(by["mytools"]["range"] == "0.2.0");  // the hub's own version, exactly
+  CHECK(install(by["mytools"]) == "mytools 0.2.0");
+  CHECK(by["mytools"]["install"]["path"] == fs::weakly_canonical(hub / "packages" / "mytools").string());
+  // a folder that isn't a hub, and a path entry that leaves the hub
+  CHECK(cli({"package", "check", (kHome / "packages").string()}).exit_code == 2);
+  std::ofstream(hub / ".malachite" / "hub.toml") << "[packages]\nevil = { path = \"../outside\" }\n";
+  CHECK(cli({"package", "check", hub.string()}).exit_code == 2);
+
+  fs::remove(kHome / "packages" / "installed.toml");
+  REQUIRE(cli({"index", "remove", "lab"}).ok());
+}
+
 TEST_CASE("index add, list, remove; search and provides read every index", "[cli][index]") {
   const fs::path lab = index_folder("lab");
   index_entry(lab, "control", "0.2.0", "\"lqr\"");
