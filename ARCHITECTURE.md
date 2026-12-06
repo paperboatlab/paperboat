@@ -55,7 +55,9 @@ flowchart LR
   (`wasm-build`, pb#300) has its own recipe, `wasm-build.Containerfile` (`images.toml`'s `file`): wasi-sdk, CMake,
   Ninja and the engine's WebAssembly SDK built from simplicial at a pinned commit (`simplicial`, passed as a build
   arg); `runtimes/wasm-build/` is an exec-only runtime with no native recipe whose `lib/build-module.sh` builds a
-  station's `station.wasm`.
+  station's `station.wasm`; `paperboat module build` (`module_build` in `src/cli/main.cpp`) runs it in an exec lease
+  (the station read-only, a work folder of its own, then `station.wasm` and `station.wasm.json` to `build-wasm/`), and
+  refuses with the fix (install podman) when no container backend can run it.
 - `src/daemon/main.cpp`: socket server, cleaner, signals, idle exit.
 - `src/cli/commands.toml`: the platform's command registry (every command's words, usage, group,
   alias), embedded into the CLI at build time; the Launcher and TUI read the same file. An installed
