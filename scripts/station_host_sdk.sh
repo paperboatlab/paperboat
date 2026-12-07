@@ -4,7 +4,7 @@
 #   <dir>/sdk         its native SDK, static (PAPERBOAT_SHARED_LIBS=OFF), installed: the host links its protocol
 #                     (core::Session, serve, main) and never computes with it
 #   <dir>/modules     with the tests (not --sdk-only): Simplicial's test station (engine/tests/module-station) and
-#                     tests/station-host/hungry and nan built as station.wasm, with Simplicial's pinned wasi-sdk
+#                     tests/station-host/hungry, nan and files built as station.wasm, with Simplicial's pinned wasi-sdk
 # and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
 set -euo pipefail
 SIMPLICIAL_COMMIT=b090aba9d0fed8e741f7914b4f178623e7fb175f  # main with W4 (station ABI 2), as images.toml; the 0.4.0 tag once released
@@ -45,11 +45,13 @@ if [ "$sdk_only" != --sdk-only ]; then
     "$src/scripts/build_station_module.sh" "$src/engine/tests/module-station" "$dir/modules/module-station" >&2
     "$src/scripts/build_station_module.sh" "$here/tests/station-host/hungry" "$dir/modules/hungry" >&2
     "$src/scripts/build_station_module.sh" "$here/tests/station-host/nan" "$dir/modules/nan" >&2
+    "$src/scripts/build_station_module.sh" "$here/tests/station-host/files" "$dir/modules/files" >&2
     echo "$stamp" > "$dir/modules.stamp"
   fi
   args+=(-DPAPERBOAT_TEST_STATION_MODULE="$dir/modules/module-station/station.wasm"
          -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$src/engine/tests/module-station/descriptor.toml"
          -DPAPERBOAT_TEST_HUNGRY_MODULE="$dir/modules/hungry/station.wasm"
-         -DPAPERBOAT_TEST_NAN_MODULE="$dir/modules/nan/station.wasm")
+         -DPAPERBOAT_TEST_NAN_MODULE="$dir/modules/nan/station.wasm"
+         -DPAPERBOAT_TEST_FILES_MODULE="$dir/modules/files/station.wasm")
 fi
 printf '%s\n' "${args[@]}"

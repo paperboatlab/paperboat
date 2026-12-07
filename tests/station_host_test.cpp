@@ -1,7 +1,8 @@
 // paperboat-station (pb#301), run as Simplicial runs it: a station's module served live over the protocol's
 // WebSocket and run headless (--run), every number from the module. The test station is Simplicial's own
 // (engine/tests/module-station: a tank fed a Number, its level on a Scope), built as a module from the pinned SDK;
-// hungry (tests/station-host/hungry) grows past the station's memory.
+// hungry (tests/station-host/hungry) grows past the station's memory; files (tests/station-host/files) reads and
+// writes the station's files.
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -20,6 +21,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "module_page.hpp"
@@ -37,6 +39,7 @@ const fs::path kHost = PAPERBOAT_STATION_BIN;
 const fs::path kModule = PAPERBOAT_TEST_STATION_MODULE, kDescriptor = PAPERBOAT_TEST_STATION_DESCRIPTOR;
 const fs::path kHungry = PAPERBOAT_TEST_HUNGRY_MODULE, kHungryDescriptor = PAPERBOAT_TEST_HUNGRY_DESCRIPTOR;
 const fs::path kNan = PAPERBOAT_TEST_NAN_MODULE, kNanDescriptor = PAPERBOAT_TEST_NAN_DESCRIPTOR;
+const fs::path kFiles = PAPERBOAT_TEST_FILES_MODULE, kFilesDescriptor = PAPERBOAT_TEST_FILES_DESCRIPTOR;
 
 // A home of the test's own: the precompile cache goes there, never in the user's
 fs::path home() {
@@ -277,4 +280,53 @@ TEST_CASE("every NaN a module records reaches the Records sink canonical, a numb
   // the payload the module wrote is not a canonical NaN: the host changed it
   CHECK(bits(station::canonical(std::bit_cast<double>(std::uint64_t{0x7ff4000000000001}))) == kCanonical);
   CHECK(bits(station::canonical(1.5)) == bits(1.5));
+}
+
+TEST_CASE("a module reads its station's folder and writes its output/, nothing else (pb#392)") {
+  // a station of files' module in a folder of its own, its Copy reading `from` and writing `to`
+  const auto station = [](const std::string& name, const std::string& from, const std::string& to) {
+    const fs::path dir = home() / "files" / name;
+    fs::create_directories(dir / "data");
+    std::ofstream(dir / "data" / "in.txt") << "21\n";
+    std::stringstream text;
+    text << std::ifstream(kFilesDescriptor).rdbuf();
+    std::string d = text.str();
+    const auto set = [&](const std::string& was, const std::string& now) { d.replace(d.find(was), was.size(), now); };
+    set("from = \"data/in.txt\"", "from = \"" + from + "\"");
+    set("to = \"output/out.txt\"", "to = \"" + to + "\"");
+    std::ofstream(dir / "descriptor.toml") << d;
+    return dir;
+  };
+  const auto finished = [](const paperboat::ProcessResult& r) {
+    const auto f = of_type(lines(r.stdout_text), "run.finished");
+    REQUIRE(f.size() == 1);
+    return f[0];
+  };
+
+  // named relative to the station: read from its folder, written into its output/, which the host makes
+  const fs::path ok = station("ok", "data/in.txt", "output/out.txt");
+  auto r = headless(kFiles, ok / "descriptor.toml");
+  INFO(r.stdout_text + r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK(finished(r)["status"] == "done");
+  std::stringstream out;
+  out << std::ifstream(ok / "output" / "out.txt").rdbuf();
+  CHECK(out.str() == "42\n");
+
+  // outside the folder: absolute, or above it, fails naming the path; and the folder itself is read-only
+  std::ofstream(home() / "files" / "secret.txt") << "7\n";
+  for (const auto& [name, from, to, says] : std::vector<std::tuple<std::string, std::string, std::string, std::string>>{
+           {"absolute", (home() / "files" / "secret.txt").string(), "output/out.txt", "cannot read \"" + (home() / "files" / "secret.txt").string() + "\""},
+           {"above", "../secret.txt", "output/out.txt", "cannot read \"../secret.txt\""},
+           {"readonly", "data/in.txt", "data/out.txt", "cannot write \"data/out.txt\""},
+           {"writes-above", "data/in.txt", "output/../../out.txt", "cannot write \"output/../../out.txt\""}}) {
+    const fs::path dir = station(name, from, to);
+    r = headless(kFiles, dir / "descriptor.toml");
+    INFO(name << ": " << r.stdout_text + r.stderr_text);
+    CHECK(r.exit_code == 1);
+    CHECK(finished(r)["status"] == "failed");
+    CHECK_THAT(finished(r).value("error", ""), ContainsSubstring(says));
+  }
+  CHECK_FALSE(fs::exists(home() / "files" / "readonly" / "data" / "out.txt"));
+  CHECK_FALSE(fs::exists(home() / "files" / "out.txt"));
 }

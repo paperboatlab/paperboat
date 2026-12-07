@@ -1,0 +1,13 @@
+# paperboat-station's test station for a module's files (pb#392): Copy reads a number from `from` (named relative to
+# the station's folder, as a file param is) and writes it, doubled, to `to`. The host gives the module the station's
+# folder read-only and its output/ folder read-write, nothing else: the tests change `from` and `to` to paths it can't
+# reach and to one it can't write.
+domain = "files"
+import = ["base", "signal", "board"]
+
+[graph]
+nodes = [
+  { id = "copy", type = "copy", params = { from = "data/in.txt", to = "output/out.txt" }, pos = [0, 0] },
+  { id = "scope", type = "scope", pos = [200, 0] },
+]
+edges = [{ from = ["copy", "y"], to = ["scope", "a"] }]

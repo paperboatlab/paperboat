@@ -78,6 +78,23 @@ struct RunHooks {
   bool out_of_memory = false;
 };
 
+// The station's files, as a module sees them (pb#392): its folder read-only as /, so a file param named relative to
+// the station (data/in.json: the module's catalog has no folder of its own, and WASI's working folder is /) reads
+// it, and its output/ folder read-write as /output, made when the station starts if it can be (a read-only station,
+// an example's, has none, and writing there fails). Nothing else: a path outside the folder, absolute or with .., is
+// one WASI can't open, and the block's own error names it.
+void preopen_station(wasi_config_t* wasi, const fs::path& dir) {
+  if (dir.empty()) return;
+  std::error_code ec;
+  const fs::path folder = fs::weakly_canonical(fs::absolute(dir, ec), ec);
+  if (ec || !fs::is_directory(folder, ec)) return;
+  if (!wasi_config_preopen_dir(wasi, folder.string().c_str(), "/", false))
+    throw std::runtime_error("can't give the station's module its folder " + folder.string());
+  fs::create_directories(folder / "output", ec);
+  if (fs::is_directory(folder / "output", ec) && !wasi_config_preopen_dir(wasi, (folder / "output").string().c_str(), "/output", true))
+    throw std::runtime_error("can't give the station's module its folder " + (folder / "output").string());
+}
+
 // One instance of a station's module in a store of its own (Wasmtime's stores are one thread's at a time): opened on
 // its station, with one page.
 class Instance {
@@ -86,9 +103,10 @@ class Instance {
     store_ = wasmtime_store_new(m.engine.get(), nullptr, nullptr);
     cx_ = wasmtime_store_context(store_);
     module_cache::limit(store_);
-    // WASI with nothing in it but stderr and the clocks: no files, no environment, no arguments
+    // WASI with stderr, the clocks and the station's files (pb#392), nothing else: no environment, no arguments
     wasi_config_t* wasi = wasi_config_new();
     wasi_config_inherit_stderr(wasi);
+    preopen_station(wasi, m.dir);
     check(wasmtime_context_set_wasi(cx_, wasi), "WASI");
     linker_ = wasmtime_linker_new(m.engine.get());
     check(wasmtime_linker_define_wasi(linker_), "WASI");

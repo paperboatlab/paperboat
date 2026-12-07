@@ -127,7 +127,8 @@ jobs:
           [ -s out-main/station.wasm ] || { echo "::error::no station.wasm from simplicial main's test station"; exit 1; }
           echo "$IMAGE: simplicial main's station.wasm $(sha256sum out-main/station.wasm | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
   # paperboat-station (pb#301): built against Simplicial's SDK at its pin (scripts/station_host_sdk.sh) and run as
-  # Simplicial runs it, live and headless, on Simplicial's test station's module and one that outgrows its memory
+  # Simplicial runs it, live and headless, on Simplicial's test station's module, one that outgrows its memory, one
+  # with NaNs and one that reads and writes the station's files
   station-host:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -174,7 +175,8 @@ jobs:
             -DPAPERBOAT_TEST_STATION_MODULE="$RUNNER_TEMP/modules/module-station/station.wasm" \
             -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$PWD/$d/simplicial/engine/tests/module-station/descriptor.toml" \
             -DPAPERBOAT_TEST_HUNGRY_MODULE="$RUNNER_TEMP/modules/hungry/station.wasm" \
-            -DPAPERBOAT_TEST_NAN_MODULE="$RUNNER_TEMP/modules/nan/station.wasm"
+            -DPAPERBOAT_TEST_NAN_MODULE="$RUNNER_TEMP/modules/nan/station.wasm" \
+            -DPAPERBOAT_TEST_FILES_MODULE="$RUNNER_TEMP/modules/files/station.wasm"
       - run: ctest --test-dir build -L station-host --output-on-failure
   linux:
     runs-on: ubuntu-24.04
