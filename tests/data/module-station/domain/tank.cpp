@@ -1,6 +1,8 @@
 // A tank: x' = (u − x)/tau, outputs x, y = x + d·u (feedthrough when d ≠ 0) and u; linear, so it gives its matrices.
 #include "domain/tank.hpp"
 
+#include "domain/feedthrough.h"
+
 #include <optional>
 #include <span>
 #include <string>
@@ -21,7 +23,7 @@ class Tank final : public paperboat::NumericModel {
   }
   void outputs_into(double, std::span<const double> x, std::span<const double> u, std::span<double> y) const override {
     y[0] = x[0];
-    y[1] = x[0] + d_ * u[0];
+    y[1] = tank_feedthrough(x[0], d_, u[0]);  // in C (#346)
     y[2] = u[0];
   }
   bool feedthrough() const override { return d_ != 0; }
