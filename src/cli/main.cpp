@@ -2961,10 +2961,16 @@ void unpack(const std::string& file, const fs::path& dir) {
   refuse_links_out(dir, "package");
 }
 
+// `--to <folder>` (else here) as a full path without `.` or `..`: `/home/me/./mytools` is never what a user is told
+fs::path out_folder(Args& a) {
+  fs::path p = fs::absolute(a.get("--to", ".")).lexically_normal();
+  return p.has_filename() || p == p.root_path() ? p : p.parent_path();  // `/home/me/`: its trailing separator gone
+}
+
 // `package new <name> [--to <folder>]`: <folder>/<name>/paperboat-package.toml to start from.
 int package_new(Args& a) {
   const std::string name = need_arg(a, "package name");
-  const fs::path dir = fs::absolute(a.get("--to", ".")) / name;
+  const fs::path dir = out_folder(a) / name;
   const std::string text = "# A Paperboat package (the technical manual's Packages page). Add one [[addon]] per piece; try it with\n"
                            "# `paperboat package install --from " + dir.string() + "`, share it with `paperboat package pack`.\n"
                            "paperboat-package = 1\n\n[package]\nname        = \"" + name + "\"\nversion     = \"0.1.0\"\ndescription = \"\"\n"
@@ -3140,7 +3146,7 @@ int package_make(Args& a) {
   static const std::regex kLicense(R"([A-Za-z0-9][A-Za-z0-9.+()-]*( +(AND|OR|WITH|and|or|with) +[A-Za-z0-9(][A-Za-z0-9.+()-]*)*)");
   if (a.has("--license") && !std::regex_match(a.get("--license"), kLicense))
     throw Failure("'" + a.get("--license") + "' isn't a licence (an SPDX identifier or expression: MIT, Apache-2.0 OR MIT)", 2);
-  const fs::path dir = (hub ? hub->root / "packages" : fs::absolute(a.get("--to", "."))) / name;
+  const fs::path dir = (hub ? hub->root / "packages" : out_folder(a)) / name;
   const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
   const std::string version = "0.1.0";  // a made package starts here; the --json answer says it, so no app assumes it
   std::string text = "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
@@ -3223,7 +3229,7 @@ int package_pack(Args& a) {
                         " isn't in the package",
                     2);
   refuse_links_out(dir, "folder");
-  const fs::path out = fs::absolute(a.get("--to", ".")), file = out / (p.name + "-" + p.version + ".pbpkg");
+  const fs::path out = out_folder(a), file = out / (p.name + "-" + p.version + ".pbpkg");
   if (fs::exists(file, ec)) throw Failure(file.string() + " is packed already: a change is a new version (package.version)", 2);
   fs::create_directories(out);
   // written outside the folder it packs (review of pb#275), and never with an archive in it: a .pbpkg packed into the

@@ -2634,6 +2634,15 @@ TEST_CASE("package make --dry-run: each file and what takes it, nothing written"
   CHECK(listed == std::vector<std::string>{"a.kit", "flow.csv", "lib/b.kit"});
   CHECK(fj["addons"][0]["files"].size() == 2);
   CHECK(cli({"package", "make", "mytools", mine.string(), "--to", to.string()}).exit_code == 2);  // making names its files
+  // no --to: the folder it runs in, said as a plain full path (never `<folder>/./mytools`, as a dry make from Simplicial said), and so is a
+  // --to with `.` or `..` in it
+  const auto here = cli({"package", "make", "mytools", (mine / "a.kit").string(), "--dry-run", "--json"}, {}, {}, mine);
+  INFO(here.stderr_text);
+  REQUIRE(here.ok());
+  CHECK(json::parse(here.stdout_text)["folder"] == (fs::absolute(mine).lexically_normal() / "mytools").string());
+  const auto dots = cli({"package", "make", "mytools", (mine / "a.kit").string(), "--to", (mine / "lib" / ".." / ".").string(), "--dry-run", "--json"});
+  REQUIRE(dots.ok());
+  CHECK(json::parse(dots.stdout_text)["folder"] == (fs::absolute(mine).lexically_normal() / "mytools").string());
   remove_app("demo");
 }
 
