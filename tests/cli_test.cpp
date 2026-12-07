@@ -3952,6 +3952,38 @@ TEST_CASE("a read during index update never sees the copy half swapped: reads ho
   REQUIRE(cli({"index", "remove", "swaprace"}).ok());
 }
 
+TEST_CASE("a refresh never waits for a read: its own command's returns at once, another's after a bounded wait, using the copy (pb#367)", "[cli][index]") {
+  signed_git_index("held");
+  // one command: load_indexes keeps each index read (shared), then refreshes it forced; flock is per open file, so
+  // waiting for the lock alone would wait for itself
+  const auto start = std::chrono::steady_clock::now();
+  auto r = cli({"package", "search", "control", "--json"}, {}, {{"PAPERBOAT_TEST_REFRESH_AFTER_LOAD", "1"}});
+  INFO(r.stderr_text);
+  CHECK(lists_control(r));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index held is in use by this command: using the copy from"));
+  CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+
+  // another command reads it (an install holds it for minutes); a refresh that is due, and a forced one, use the copy
+  const fs::path go = kHome / "go-held", stamp = kHome / "cache" / "indexes" / "held" / ".paperboat-fetched";
+  fs::remove(go), fs::remove(go.string() + ".held");
+  auto reader = std::async(std::launch::async, [&] { return search_held("index-refreshed:" + go.string()); });
+  wait_for(go.string() + ".held");
+  fs::last_write_time(stamp, fs::file_time_type::clock::now() - std::chrono::hours(2));
+  const std::vector<std::pair<std::string, std::string>> short_wait = {{"PAPERBOAT_TEST_INDEX_WAIT_MS", "500"}};
+  r = cli({"package", "search", "control", "--json"}, {}, short_wait);
+  INFO(r.stderr_text);
+  CHECK(lists_control(r));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index held is in use by another command: using the copy from"));
+  CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "held" / ".paperboat-failed"));  // in use isn't offline
+  r = cli({"index", "update", "held"}, {}, short_wait);
+  CHECK(r.exit_code == 1);  // an update asked for that couldn't fetch says so
+  CHECK_THAT(r.stderr_text, ContainsSubstring("in use by another command"));
+  std::ofstream(go) << "go\n";
+  CHECK(lists_control(reader.get()));
+  REQUIRE(cli({"index", "update", "held"}).ok());  // the read done, it fetches
+  REQUIRE(cli({"index", "remove", "held"}).ok());
+}
+
 TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a published version never changed (pb#256)", "[cli][index]") {
   // a toolkit repository with a tag, and an index whose entry pins it
   const fs::path tk = kHome / "repos" / "tk", idx = kHome / "check-index";

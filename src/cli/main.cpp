@@ -46,7 +46,6 @@
 #include <optional>
 #include <regex>
 #include <set>
-#include <utility>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -711,7 +710,6 @@ struct FileLock {
     }
   }
   ~FileLock() { if (fd >= 0) ::close(fd); }
-  FileLock(FileLock&& o) noexcept : fd(std::exchange(o.fd, -1)) {}
   FileLock(const FileLock&) = delete;
   FileLock& operator=(const FileLock&) = delete;
 };
@@ -3277,15 +3275,58 @@ fs::path index_dir(const IndexSource& s) { return git_index(s.source) ? paths::h
 
 void test_hold(const std::string& step);
 
+// This process's own reads of each index, counted: its fetch never waits on them, since flock is per open file and it
+// would wait on itself (a forced refresh after load_indexes in one command).
+std::map<std::string, int>& index_readers() {
+  static std::map<std::string, int> held;
+  return held;
+}
+// One read of an index: its lock held shared (pb#367).
+struct IndexRead {
+  FileLock lock;
+  std::string name;
+  IndexRead(const fs::path& file, std::string index) : lock(file, LOCK_SH), name(std::move(index)) { ++index_readers()[name]; }
+  ~IndexRead() { --index_readers()[name]; }
+  IndexRead(const IndexRead&) = delete;
+  IndexRead& operator=(const IndexRead&) = delete;
+};
+// The lock alone within `wait` (polled), else not at all (fd < 0): a read holds it shared for as long as it uses the copy,
+// an install's for minutes, and a refresh never waits that long.
+struct TimedLock {
+  int fd = -1;
+  TimedLock(const fs::path& lock, std::chrono::milliseconds wait) {
+    std::error_code ec;
+    fs::create_directories(lock.parent_path(), ec);
+    fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0) throw Failure("can't lock " + lock.string() + ": " + std::strerror(errno));
+    for (const auto until = std::chrono::steady_clock::now() + wait; ::flock(fd, LOCK_EX | LOCK_NB) != 0;) {
+      if (std::chrono::steady_clock::now() >= until) {
+        ::close(fd), fd = -1;
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+  ~TimedLock() { if (fd >= 0) ::close(fd); }
+  TimedLock(const TimedLock&) = delete;
+  TimedLock& operator=(const TimedLock&) = delete;
+};
+std::chrono::milliseconds index_lock_wait() {  // 10 s; the tests' PAPERBOAT_TEST_INDEX_WAIT_MS shortens it
+  const char* v = std::getenv("PAPERBOAT_TEST_INDEX_WAIT_MS");
+  return std::chrono::milliseconds(v && *v ? std::stoll(v) : 10'000);
+}
+
 // A git index cloned again when `force`, missing, or an hour old. When the fetch fails (offline), the copy there is
 // used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then.
 // One refresh of an index at a time, across processes (pb#365): the Launcher's Packages page reads twice at once, and
 // two clones into one folder failed the second and could delete the first. Each clones into a folder of its own, and
 // only a fetch that failed marks the index offline, never a lost race.
 // The fetch holds <name>.lock exclusive; every read holds it shared from its check of the copy until it is done reading
-// (`reading`, held when this returns), so a read never sees the copy half swapped (pb#367). Never unlinked: a waiter
-// holding the old file's lock would race a new one.
-bool refresh_index(const IndexSource& s, bool force, std::optional<FileLock>& reading) {
+// (`reading`, held when this returns), so a read never sees the copy half swapped (pb#367). A fetch that can't have the
+// lock within 10 s (a read of another command, an install, holds it), or that this command itself still reads, uses
+// the copy there and says so: it never waits for a read. Never unlinked: a waiter holding the old file's lock would
+// race a new one.
+bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>& reading) {
   reading.reset();
   if (!git_index(s.source)) return true;
   const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed", lock = dir.string() + ".lock";
@@ -3298,14 +3339,19 @@ bool refresh_index(const IndexSource& s, bool force, std::optional<FileLock>& re
     return t.empty() ? std::string("an earlier fetch") : t;
   };
   const auto current = [&] { return fs::exists(stamp, ec) && age(stamp) < std::chrono::hours(1); };
-  // once per process unless forced: a read of this process may still hold it shared, which its own fetch would wait on
-  static std::set<std::string> refreshed;
-  reading.emplace(lock, LOCK_SH);
+  static std::set<std::string> refreshed;  // once per command unless forced
+  reading = std::make_shared<IndexRead>(lock, s.name);
   if (!force && (refreshed.contains(s.name) || current())) return true;
   reading.reset();
   refreshed.insert(s.name);
-  const bool fetched = [&] {
-    const FileLock fetching(lock);
+  const auto in_use = [&](const std::string& by) {
+    if (!fs::exists(dir, ec)) throw Failure("index " + s.name + " is in use by " + by + ": try again when it is done", 2);
+    std::cerr << "paperboat: index " << s.name << " is in use by " << by << ": using the copy from " << text(stamp) << "\n";
+    return false;
+  };
+  const bool fetched = index_readers()[s.name] > 0 ? in_use("this command") : [&] {
+    const TimedLock fetching(lock, index_lock_wait());
+    if (fetching.fd < 0) return in_use("another command");
     if (!force && current()) return true;  // fetched by another process while this one waited
     if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
       std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
@@ -3335,7 +3381,7 @@ bool refresh_index(const IndexSource& s, bool force, std::optional<FileLock>& re
     }
     return true;
   }();
-  reading.emplace(lock, LOCK_SH);  // a fetch after this one only swaps once this read is done
+  reading = std::make_shared<IndexRead>(lock, s.name);  // a fetch after this one only swaps once this read is done
   return fetched;
 }
 
@@ -3423,7 +3469,7 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
 struct LoadedIndex {
   IndexSource source;
   Index index;
-  std::shared_ptr<FileLock> reading;  // its copy held shared while it is used: an install copies its entry from it (pb#367)
+  std::shared_ptr<IndexRead> reading;  // its copy held shared while it is used: an install copies its entry from it (pb#367)
 };
 
 // Every index, read and checked; one that can't be is skipped and said, so one broken index never hides the others.
@@ -3431,16 +3477,21 @@ std::vector<LoadedIndex> load_indexes() {
   std::vector<LoadedIndex> out;
   for (const auto& s : index_sources()) {
     try {
-      std::optional<FileLock> reading;
+      std::shared_ptr<IndexRead> reading;
       refresh_index(s, false, reading);
       test_hold("index-refreshed");
       Index i = read_index(s);
       for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
-      out.push_back({s, std::move(i), reading ? std::make_shared<FileLock>(std::move(*reading)) : nullptr});
+      out.push_back({s, std::move(i), reading});
     } catch (const std::exception& e) {
       std::cerr << "paperboat: skipping index " << s.name << ": " << e.what() << "\n";
     }
   }
+  if (std::getenv("PAPERBOAT_TEST_REFRESH_AFTER_LOAD"))  // the tests' forced refresh while this command still reads them
+    for (const auto& li : out) {
+      std::shared_ptr<IndexRead> again;
+      refresh_index(li.source, true, again);
+    }
   return out;
 }
 
@@ -4602,7 +4653,7 @@ int index_list(Args& a) {
   for (const auto& s : index_sources()) {
     json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}, {"signed", !s.key.empty()}};
     try {
-      std::optional<FileLock> reading;
+      std::shared_ptr<IndexRead> reading;
       refresh_index(s, false, reading);
       read_index(s, "\x01");  // its index.toml (and signature) only: no package is named so
       std::size_t n = 0;
@@ -4640,7 +4691,7 @@ int index_add(Args& a) {
   else if (!valid_git_url(source) && !(source.starts_with("file:///") && source.find_first_of(" \t\n") == std::string::npos))
     throw Failure("'" + source + "' isn't a folder or a repository URL", 2);
   try {
-    std::optional<FileLock> reading;
+    std::shared_ptr<IndexRead> reading;
     refresh_index(s, true, reading);
     if (s.key.empty()) {  // an index that declares its key: trusted on this first add, and checked with it from now on
       const std::string declared = toml::parse_file((index_dir(s) / "index.toml").string())["signing"]["key"].value_or(std::string());
@@ -4682,7 +4733,7 @@ int index_update(Args& a) {
   bool all_fetched = true;
   for (const auto& s : index_sources())
     if (a.arg(0).empty() || s.name == a.arg(0)) {
-      std::optional<FileLock> reading;
+      std::shared_ptr<IndexRead> reading;
       const bool fetched = refresh_index(s, true, reading);
       all_fetched = all_fetched && fetched;
       read_index(s, "\x01");

@@ -489,9 +489,10 @@ was fetched ("offline: using the cache from …"), and the network isn't tried a
 ``index update`` that couldn't fetch exits 1. One fetch of an index runs at a time (an flock on
 ``cache/indexes/<name>.lock``): a command that finds one running waits for it and then reads its copy, so two
 reads at once (the Launcher's Packages page) never clone over each other or call the index offline (pb#365).
-A read holds that lock shared for as long as it uses the copy, and a fetch swaps the copy only while it holds the lock
-alone, so a read never sees a copy half swapped; an ``index update`` waits for the reads (an install, too) that are
-using the copy (pb#367).
+A read holds that lock shared for as long as it uses the copy (an install, for its whole length), and a fetch swaps the
+copy only while it holds the lock alone, so a read never sees a copy half swapped. A fetch never waits long for a read:
+when another command reads the copy for more than 10 seconds, or the same command still does, it uses the copy there
+and says so ("in use by another command: using the copy from …"), and an ``index update`` exits 1 (pb#367).
 
 ``package install <name>[@<range>]`` installs from the indexes:
 
