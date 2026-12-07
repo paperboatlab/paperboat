@@ -1132,8 +1132,9 @@ TEST_CASE("addon kinds: every declared kind, who handles it, its scope and the f
   // files that something takes from them (malachite#204)
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\", \".kit.toml\"]\n";
   const auto again = json::parse(cli({"addon", "kinds", "--json"}).stdout_text);
-  for (const auto& x : again)
-    if (x["kind"] == "demo-kit") CHECK(x["make"] == json::array({".kit", ".kit.toml"}));
+  const auto kit = std::ranges::find_if(again, [](const json& x) { return x["kind"] == "demo-kit"; });
+  REQUIRE(kit != again.end());
+  CHECK((*kit)["make"] == json::array({".kit", ".kit.toml"}));
   remove_app("demo");
 }
 
