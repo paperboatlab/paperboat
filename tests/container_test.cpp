@@ -391,6 +391,22 @@ TEST_CASE("julia: a made package installs from its folder and `using` it works",
   CHECK_THAT(out_ro, ContainsSubstring("8"));
   CHECK_THAT(exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", {"cat", "/work/deps/environments/paperboat/Manifest.toml"}}}).second,
              ContainsSubstring("path = \"../../paperboat-made/MyTools\""));
+  // with it installed, a registry package still adds: first the check (on a scratch copy of @paperboat, as every add
+  // and its --dry-run run it), then the add. The copy sits beside @paperboat, so the relative path resolves (paperboat#402)
+  const auto check = check_command(*julia->packages, {{"Crayons", "", false}});
+  REQUIRE(check);
+  const auto [code_ck, out_ck] = exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", check->first}, {"policy", check->second}});
+  INFO(out_ck);
+  CHECK(code_ck == 0);
+  CHECK_THAT(out_ck, !ContainsSubstring("CONFLICT"));
+  const auto [add_cmd, add_policy] = package_command(*julia->packages, "add", "Crayons", "", false, true);
+  const auto [code_add, out_add] = exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", add_cmd}, {"policy", add_policy}});
+  INFO(out_add);
+  CHECK(code_add == 0);
+  CHECK_THAT(out_add, ContainsSubstring("PKG Crayons"));
+  CHECK_THAT(out_add, ContainsSubstring("PKG MyTools 0.1.0"));
+  // and the check left nothing beside @paperboat
+  CHECK_THAT(exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", {"ls", "/work/deps/environments"}}}).second, !ContainsSubstring("jl_"));
   // again, a new version: the same package (its uuid kept), the new files
   std::ofstream(made / "twice.jl") << "twice(x) = 2x + 0\nthrice(x) = 3x\n";
   const auto [code3, out3] = install("MyTools", "0.2.0");
