@@ -329,6 +329,27 @@ TEST_CASE("a module reads its station's folder and writes its output/, nothing e
     for (const auto& l : of_type(lines(r.stdout_text), "log")) said += l.value("text", "") + "\n";
     CHECK_THAT(said, ContainsSubstring(says));
   }
+  // a symlink in the folder that leads out of it: not followed
+  {
+    const fs::path dir = station("link-out", "data/secret.txt", "output/out.txt");
+    fs::create_symlink(home() / "files" / "secret.txt", dir / "data" / "secret.txt");
+    r = headless(kFiles, dir / "descriptor.toml");
+    INFO(r.stdout_text + r.stderr_text);
+    CHECK(finished(r)["status"] == "failed");
+    CHECK_THAT(r.stdout_text, ContainsSubstring("cannot read \\\"data/secret.txt\\\""));
+  }
+  // an output/ that is a symlink (out of the folder): not given, so nothing is written through it, and the host says why
+  {
+    const fs::path dir = station("output-link", "data/in.txt", "output/out.txt");
+    fs::create_directories(home() / "files" / "elsewhere");
+    fs::create_directory_symlink(home() / "files" / "elsewhere", dir / "output");
+    r = headless(kFiles, dir / "descriptor.toml");
+    INFO(r.stdout_text + r.stderr_text);
+    CHECK(finished(r)["status"] == "failed");
+    CHECK_THAT(r.stdout_text, ContainsSubstring("cannot write \\\"output/out.txt\\\""));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("is a symlink, so the station's module can't write there"));
+    CHECK_FALSE(fs::exists(home() / "files" / "elsewhere" / "out.txt"));
+  }
   CHECK_FALSE(fs::exists(home() / "files" / "readonly" / "data" / "out.txt"));
   CHECK_FALSE(fs::exists(home() / "files" / "out.txt"));
 }

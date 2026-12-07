@@ -10,6 +10,7 @@
 #include <deque>
 #include <fstream>
 #include <initializer_list>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -81,8 +82,9 @@ struct RunHooks {
 // The station's files, as a module sees them (pb#392): its folder read-only as /, so a file param named relative to
 // the station (data/in.json: the module's catalog has no folder of its own, and WASI's working folder is /) reads
 // it, and its output/ folder read-write as /output, made when the station starts if it can be (a read-only station,
-// an example's, has none, and writing there fails). Nothing else: a path outside the folder, absolute or with .., is
-// one WASI can't open, and the block's own error names it.
+// an example's, has none, and writing there fails). Nothing else: a path outside the folder, absolute, with .. or
+// through a symlink that leads out, is one WASI can't open, and the block's own error names it. An output/ that is a
+// symlink isn't given (it could lead anywhere, writable): writing there fails, and the host says why on stderr.
 void preopen_station(wasi_config_t* wasi, const fs::path& dir) {
   if (dir.empty()) return;
   std::error_code ec;
@@ -90,8 +92,13 @@ void preopen_station(wasi_config_t* wasi, const fs::path& dir) {
   if (ec || !fs::is_directory(folder, ec)) return;
   if (!wasi_config_preopen_dir(wasi, folder.string().c_str(), "/", false))
     throw std::runtime_error("can't give the station's module its folder " + folder.string());
-  fs::create_directories(folder / "output", ec);
-  if (fs::is_directory(folder / "output", ec) && !wasi_config_preopen_dir(wasi, (folder / "output").string().c_str(), "/output", true))
+  const fs::path output = folder / "output";
+  if (fs::is_symlink(output, ec)) {
+    std::cerr << "paperboat-station: " << output.string() << " is a symlink, so the station's module can't write there: make it a folder\n";
+    return;
+  }
+  fs::create_directories(output, ec);
+  if (fs::is_directory(output, ec) && !wasi_config_preopen_dir(wasi, output.string().c_str(), "/output", true))
     throw std::runtime_error("can't give the station's module its folder " + (folder / "output").string());
 }
 
