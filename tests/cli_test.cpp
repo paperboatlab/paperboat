@@ -2671,7 +2671,7 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   const json oj = json::parse(o.stdout_text);  // the answer says the version it wrote, so an app needn't assume one
   CHECK(oj["version"] == toml::parse_file((hub / "packages" / "other" / "paperboat-package.toml").string())["package"]["version"].value_or(std::string()));
   CHECK(oj["version"] == "0.1.0");
-  CHECK(oj["folder"] == (hub / "packages" / "other").string());
+  CHECK(fs::equivalent(oj["folder"].get<std::string>(), hub / "packages" / "other"));  // macOS: /var is /private/var
   const std::string text = slurp(hub / ".malachite" / "hub.toml");
   CHECK_THAT(text, ContainsSubstring("# the hub's settings"));  // the rest of the file as it was
   const toml::table t = toml::parse(text);
