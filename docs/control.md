@@ -170,6 +170,14 @@ entry.station = ["julia", "--startup-file=no", "--threads=2", "{lib}/serve.jl", 
 hello_timeout = "60s"
 ```
 
+**The build image** (`runtimes/wasm-build`, pb#300) is an exec-only runtime with `[mounts] only = ["project",
+"work"]` and no native recipe. `paperboat module build <station> [--to <folder>] [--json]` is its client: one
+`acquire` with `mode: "exec"`, `command: ["sh", "/opt/pb/build-module.sh"]`, a copy of the station's `main.cpp` and
+`domain/` as a `readonly` `project` and a `work` folder of its own, then `station.wasm` and `station.wasm.json` copied
+to `<station>/build-wasm/`. When no backend can run it (no podman or docker) the CLI refuses: *install podman
+(podman.io), then try again*. Simplicial's `pack` and Articula's export call it; `docs/runtime.md` has the image and
+what it guarantees.
+
 Placeholders in `entry`: `{ipc}`, `{project}`, `{deps}`, `{work}`, `{lib}` (container paths; host
 paths for native), `{lease}` (the instance name), `{runtime}` (native: the manifest's folder).
 `<manifest folder>/lib/`, when present, is the runtime library: copied by the daemon and mounted

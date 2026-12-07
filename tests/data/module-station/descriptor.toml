@@ -1,0 +1,17 @@
+# The station module's test station (#256): a tank fed a Number, its level on a Scope.
+domain = "tanks"
+import = ["base", "math", "signal", "continuous", "board"]
+
+[station]
+objects = [{ id = "tank-1", type = "tank", props = { x0 = 0.2, tau = 1, d = 0.5 } }]
+
+[graph]
+nodes = [
+  { id = "one", type = "constant", params = { value = 0.7 }, pos = [0, 0] },
+  { id = "tank-1", type = "tank", pos = [200, 0] },
+  { id = "scope", type = "scope", pos = [400, 0] },
+]
+edges = [
+  { from = ["one", "y"], to = ["tank-1", "u"] },
+  { from = ["tank-1", "x"], to = ["scope", "a"] },
+]

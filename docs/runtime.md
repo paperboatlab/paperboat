@@ -41,7 +41,17 @@ read-only project and the folder to write as its `work`, the only two host folde
 printing the module's sha256. `paperboat module build` is the client: it copies `main.cpp` and `domain/` (what the sources'
 hash reads, never `build-wasm/`) to a folder of its own under `<home>/tmp`, never FUSE, so podman's `--userns=keep-id`
 always applies and the build runs as the user, never as root; the lease reads that copy and writes beside it, and the CLI copies the two files to `<station>/build-wasm/` (a read-only project's work folder
-can't be inside it). Its manifest pins the published image by digest, which fixes its content, and names its signer (cosign keyless: `runtime-image.yml` on `main`). The signature is checked once, in CI, when the digest is pinned (`runtime-signers`, `scripts/check_runtime_signers.py`); a lease pulls by digest and a user's machine never needs cosign. CI's `wasm-build-pinned` job builds the test station with that digest on amd64 and arm64 and requires the same bytes.
+can't be inside it). Its manifest pins the published image by digest, which fixes its content, and names its signer (cosign keyless: `runtime-image.yml` on `main`). The signature is checked once, in CI, when the digest is pinned (`runtime-signers`, `scripts/check_runtime_signers.py`); a lease pulls by digest and a user's machine never needs cosign. CI's `wasm-build-pinned` job builds the test station (at the commit the pinned image's `io.paperboat.engine` label names) with that digest on amd64 and arm64 and requires the same bytes.
+
+**What this guarantees** (W3's "done when"): a station builds to the same `station.wasm`, the same sha256, on
+Linux, macOS and Windows, with no compiler or CMake on the host. The image is Linux, amd64 or arm64: on macOS and
+Windows podman (or docker) runs it in its Linux machine, the arm64 image on Apple silicon and the amd64 one on an
+Intel Mac or a Windows PC, so every host runs one of the two images CI checks against each other
+(`wasm-build-parity` before an image is published, `wasm-build-pinned` for the digest pinned). The host only runs
+`paperboat` and podman or docker: `container_test`'s "module build: the pinned build image…" builds the test station
+(`tests/data/module-station`) through `paperboat module build` with a `PATH` that holds podman and nothing to
+compile with, twice, to the same bytes. Simplicial's `pack` and Articula's export build a C++ station's module with
+`paperboat module build`; with no podman or docker it refuses, saying to install podman.
 
 ## Control plane
 

@@ -709,3 +709,49 @@ TEST_CASE("module build: a copy of the sources read-only, as the user; the modul
   // the copy and the work folder are gone
   CHECK((!fs::exists(d.root / "home" / "tmp") || fs::is_empty(d.root / "home" / "tmp")));
 }
+
+// W3's "done when" (pb#300): a station's module from the build image runtimes/wasm-build pins, through `paperboat module
+// build`, with nothing on the host to compile with: the CLI's and the daemon's PATH hold podman and what it runs, no
+// compiler, CMake or Ninja. The test station is simplicial's engine/tests/module-station at the commit the image's SDK
+// is built from (tests/data/module-station); CI's wasm-build-pinned job checks amd64 and arm64 give the same bytes.
+TEST_CASE("module build: the pinned build image, simplicial's test station, no compiler or CMake on the host", "[podman]") {
+  NEED_PODMAN();
+  const Manifest wasm = load_manifest(fs::path(PAPERBOAT_RUNTIMES_DIR) / "wasm-build" / "runtime.toml");
+  REQUIRE(wasm.enabled);
+  REQUIRE(wasm.pinned());
+  Daemon d;
+  // a PATH of podman and the helpers rootless podman finds there: never cc, c++, clang, cmake or ninja
+  const fs::path tools = d.root / "tools";
+  fs::create_directories(tools);
+  for (const char* t : {"podman", "newuidmap", "newgidmap", "fuse-overlayfs", "slirp4netns", "pasta"})
+    if (const std::string at = which(t); !at.empty()) fs::create_symlink(at, tools / t);
+  for (const char* t : {"cc", "c++", "gcc", "g++", "clang", "clang++", "cmake", "ninja"}) CHECK_FALSE(fs::exists(tools / t));
+  d.env = {{"PATH", tools.string()}};
+  d.start();
+  const fs::path station = d.root / "station";
+  fs::copy(fs::path(PAPERBOAT_SOURCE_DIR) / "tests" / "data" / "module-station", station, fs::copy_options::recursive);
+  const auto build = [&] {
+    std::vector<std::string> argv = {std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "module", "build", station.string(), "--json"};
+    return ProcessRunner::run_sync(argv, {},
+                                   {{"PATH", tools.string()}, {"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()},
+                                    {"PAPERBOAT_HOME", (d.root / "home").string()}},
+                                   1200s);  // the first pulls the image
+  };
+  const auto first = build();
+  INFO(first.stderr_text << d.log());
+  REQUIRE(first.exit_code == 0);
+  INFO(first.stdout_text);
+  const json out = json::parse(first.stdout_text);
+  REQUIRE(out.contains("sha256"));
+  CHECK(out["abi"] == 1);
+  const std::string tag = wasm.image_ref.substr(wasm.image_ref.rfind('/') + 1);  // paperboat-runtime-wasm-build:<version>-r<n>
+  CHECK(out["build_image"] == tag);
+  CHECK(std::regex_match(out["sha256"].get<std::string>(), std::regex("[0-9a-f]{64}")));
+  std::ifstream about(station / "build-wasm" / "station.wasm.json");
+  const json record = json::parse(about);
+  CHECK(record.value("sha256", std::string()) == out["sha256"].get<std::string>());  // what pack checks (simplicial#303)
+  // the same bytes again: nothing of this machine or this run in them
+  const auto second = build();
+  REQUIRE(second.exit_code == 0);
+  CHECK(json::parse(second.stdout_text)["sha256"] == out["sha256"]);
+}
