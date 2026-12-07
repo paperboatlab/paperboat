@@ -69,7 +69,7 @@ flowchart LR
   `core::main` a page per connection; `module_page.cpp` is that page, every call into the station's module (station
   ABI 2) in Wasmtime through `paperboat::module_host`. Built against Simplicial's static SDK at a pinned commit
   (`scripts/station_host_sdk.sh`, `-DPAPERBOAT_SIMPLICIAL_SDK`), shipped in the cli package with the licences of
-  what it links in (`share/doc/paperboat-station`).
+  what it links in (`share/licenses/paperboat-station`).
 - `src/daemon/main.cpp`: socket server, cleaner, signals, idle exit.
 - `src/cli/commands.toml`: the platform's command registry (every command's words, usage, group,
   alias), embedded into the CLI at build time; the Launcher and TUI read the same file. An installed

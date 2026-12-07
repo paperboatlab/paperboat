@@ -108,7 +108,9 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
   # What it links in, with their licences beside it: Wasmtime (Apache-2.0 WITH LLVM-exception), and Simplicial's SDK
   # (GPL-3.0-only) with its own (SUNDIALS, Boost.Math, pocketfft, IXWebSocket; scripts/station_host_sdk.sh)
-  set(PAPERBOAT_STATION_DOCDIR ${CMAKE_INSTALL_DATADIR}/doc/paperboat-station)
+  # share/licenses, not share/doc: container images install no docs (Fedora's dnf tsflags=nodocs, Ubuntu's dpkg
+  # path-exclude), and rpm flags every file under share/doc as one
+  set(PAPERBOAT_STATION_DOCDIR ${CMAKE_INSTALL_DATADIR}/licenses/paperboat-station)
   install(FILES ${PAPERBOAT_WASMTIME}/LICENSE DESTINATION ${PAPERBOAT_STATION_DOCDIR}/wasmtime COMPONENT cli)
   install(DIRECTORY ${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_DATADIR}/doc/paperboat/ DESTINATION ${PAPERBOAT_STATION_DOCDIR}/simplicial
           COMPONENT cli)
