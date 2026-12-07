@@ -2558,6 +2558,37 @@ TEST_CASE("example add-ons: by id, read-only in examples/<package>/<example>; up
   fs::remove_all(kHome / "examples");  // the other example tests start without it
 }
 
+TEST_CASE("example add-ons: a failing install leaves no folder and no record (review of #398)", "[cli][package-install][examples]") {
+  fs::remove_all(kHome / "examples");
+  // a later add-on fails: the package's example, already in, goes again with the rest of the transaction
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("optim-breaks", example_addon("lqr-cart") +
+                                                      "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  example_in(dir, "lqr-cart", "LQR cart");
+  auto r = cli({"package", "install", "--from", dir.string()});
+  CHECK_FALSE(r.ok());
+  CHECK_FALSE(fs::exists(kHome / "examples" / "optim-breaks"));
+  CHECK(record("optim-breaks/lqr-cart").is_null());
+  CHECK(packages_installed().empty());
+  remove_app("demo");
+
+  // the copy itself fails (a file it can't read): no half-copied folder, and no package folder it made
+  const fs::path one = package_folder("optim-unreadable", example_addon("lqr-cart"));
+  example_in(one, "lqr-cart", "LQR cart");
+  const fs::path locked = one / "examples" / "lqr-cart" / "data.csv";
+  std::ofstream(locked) << "1,2\n";
+  fs::permissions(locked, fs::perms::none);
+  r = cli({"package", "install", "--from", one.string()});
+  fs::permissions(locked, fs::perms::owner_all);
+  if (!r.ok()) {  // root reads it anyway: then there is nothing to check
+    CHECK_FALSE(fs::exists(kHome / "examples" / "optim-unreadable"));
+    CHECK(record("optim-unreadable/lqr-cart").is_null());
+  } else {
+    REQUIRE(cli({"package", "remove", "optim-unreadable"}).ok());
+  }
+  fs::remove_all(kHome / "examples");
+}
+
 TEST_CASE("addon add example: a loose example is local/<name>; addon remove takes it out", "[cli][addon][examples]") {
   const fs::path src = kHome / "my-examples";
   fs::remove_all(src);

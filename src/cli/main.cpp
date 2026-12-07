@@ -1425,15 +1425,20 @@ void copy_example(const fs::path& from, const fs::path& to) {
   std::error_code ec;
   fs::remove_all(tmp, ec);
   fs::create_directories(tmp);
-  for (auto it = fs::recursive_directory_iterator(from); it != fs::recursive_directory_iterator(); ++it) {
-    const fs::path dest = tmp / fs::relative(it->path(), from);
-    const std::string n = it->path().filename().string();
-    if (it->is_symlink()) fs::copy_symlink(it->path(), dest);
-    else if (!it->is_directory()) fs::copy_file(it->path(), dest);
-    else if (n == "build" || n == "__pycache__" || n == ".venv" || n == ".git") it.disable_recursion_pending();
-    else fs::create_directory(dest);
+  try {  // a copy that fails (a file it can't read) leaves no half of itself (review of #398)
+    for (auto it = fs::recursive_directory_iterator(from); it != fs::recursive_directory_iterator(); ++it) {
+      const fs::path dest = tmp / fs::relative(it->path(), from);
+      const std::string n = it->path().filename().string();
+      if (it->is_symlink()) fs::copy_symlink(it->path(), dest);
+      else if (!it->is_directory()) fs::copy_file(it->path(), dest);
+      else if (n == "build" || n == "__pycache__" || n == ".venv" || n == ".git") it.disable_recursion_pending();
+      else fs::create_directory(dest);
+    }
+    fs::rename(tmp, to);
+  } catch (...) {
+    fs::remove_all(tmp, ec);
+    throw;
   }
-  fs::rename(tmp, to);
 }
 
 // An example by id, its `cache` true when it is GitHub's copy (<home>/cache/examples: replaced a day later).
@@ -2352,25 +2357,46 @@ void remove_example_folder(const fs::path& dir) {
 
 // The example in `from` as <to>: written beside it and swapped in, so a session open on the old one never sees half a
 // folder; what a build or a run leaves (build/, .venv/, __pycache__/, .git) stays behind, as `example copy` leaves it.
+// A failure on the way leaves nothing of its own: the half-copied folder goes, the one before is put back, and the
+// package's folder goes again when this made it (review of #398).
 void install_example(const fs::path& from, const fs::path& to) {
   const fs::path incoming = to.parent_path() / ("." + to.filename().string() + ".in"), old = to.parent_path() / ("." + to.filename().string() + ".old");
   std::error_code ec;
+  const bool made = !fs::exists(to.parent_path(), ec);
   fs::create_directories(to.parent_path());
-  remove_example_folder(incoming);
-  remove_example_folder(old);
-  copy_example(from, incoming);
-  if (fs::exists(to, ec)) {
-    set_writable(to, true);  // a folder without write bits can't be renamed (macOS): its write bits go once it is in place
-    fs::rename(to, old);
+  try {
+    remove_example_folder(incoming);
+    remove_example_folder(old);
+    copy_example(from, incoming);
+    if (fs::exists(to, ec)) {
+      set_writable(to, true);  // a folder without write bits can't be renamed (macOS): its write bits go once it is in place
+      fs::rename(to, old);
+    }
+    fs::rename(incoming, to);
+  } catch (...) {
+    std::error_code e;
+    if (!fs::exists(to, e) && fs::exists(old, e)) {
+      fs::rename(old, to, e);
+      set_writable(to, false);
+    }
+    set_writable(incoming, true);
+    fs::remove_all(incoming, e);
+    if (made && fs::is_empty(to.parent_path(), e)) fs::remove(to.parent_path(), e);
+    throw;
   }
-  fs::rename(incoming, to);
   set_writable(to, false);
   remove_example_folder(old);
 }
 
 // An installed example's folder goes; its package's folder too once it is empty.
+// Only an id of two names, each one a valid add-on name: a hand-edited or broken record never reaches outside
+// <home>/examples (review of #398).
 void remove_example(const std::string& id) {
-  if (id.find('/') == std::string::npos) return;
+  const auto slash = id.find('/');
+  if (slash == std::string::npos || !valid_addon_name(id.substr(0, slash)) || !valid_addon_name(id.substr(slash + 1))) {
+    std::cerr << "paperboat: '" << id << "' isn't an example's id: no folder is removed for it\n";
+    return;
+  }
   const fs::path dir = example_folder(id);
   remove_example_folder(dir);
   std::error_code ec;
@@ -2511,7 +2537,9 @@ int addon_add(Args& a) {
       }
     } stage;
     if (git) {
-      stage.p = paths::home() / "cache" / "addons" / (kind + "-" + name);  // armed first: a failed clone leaves nothing
+      std::string flat = name;  // the id's / would nest a folder that stays behind (review of #398)
+      std::ranges::replace(flat, '/', '-');
+      stage.p = paths::home() / "cache" / "addons" / (kind + "-" + flat);  // armed first: a failed clone leaves nothing
       commit = fetch_git(url, tag, stage.p), dir = stage.p;
       refuse_links_out(dir, "repository");
     }
