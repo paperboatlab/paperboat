@@ -2834,6 +2834,89 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
   fs::remove_all(kHome / "examples");
 }
 
+TEST_CASE("a git source's subdir: that folder of the repository is the add-on; inside it, never ..", "[cli][package-install][examples]") {
+  const fs::path repo = kHome / "repos" / "carts";
+  fs::remove_all(repo);
+  fs::create_directories(repo / "examples" / "pole");
+  fs::create_directories(repo / "engine");
+  std::ofstream(repo / "examples" / "pole" / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"Pole\"\ndescription = \"d\"\n";
+  std::ofstream(repo / "engine" / "solver.cpp") << "// the toolkit beside it\n";
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    const auto r = ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20));
+    REQUIRE(r.ok());
+    return r.stdout_text.substr(0, r.stdout_text.find_last_not_of('\n') + 1);
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  git({"tag", "-a", "v1.0.0", "-m", "v1.0.0"});
+  const std::string commit = git({"rev-parse", "HEAD"});
+  const std::string url = "https://example.invalid/carts.git";
+  // the repository over smart HTTP (git http-backend), since a package's git source is never file://
+  const fs::path serve = kHome / "git-http.py";
+  std::ofstream(serve) << "import http.server, os, subprocess, sys\n"
+                          "class H(http.server.BaseHTTPRequestHandler):\n"
+                          "    def go(self):\n"
+                          "        path, _, query = self.path.partition('?')\n"
+                          "        body = self.rfile.read(int(self.headers.get('Content-Length') or 0))\n"
+                          "        env = dict(os.environ, GIT_PROJECT_ROOT=sys.argv[1], GIT_HTTP_EXPORT_ALL='1', PATH_INFO=path,\n"
+                          "                   QUERY_STRING=query, REQUEST_METHOD=self.command, CONTENT_LENGTH=str(len(body)),\n"
+                          "                   CONTENT_TYPE=self.headers.get('Content-Type', ''), REMOTE_ADDR='127.0.0.1',\n"
+                          "                   HTTP_CONTENT_ENCODING=self.headers.get('Content-Encoding', ''),\n"
+                          "                   GIT_PROTOCOL=self.headers.get('Git-Protocol', ''))\n"
+                          "        out = subprocess.run(['git', 'http-backend'], input=body, env=env, capture_output=True).stdout\n"
+                          "        head, _, rest = out.partition(b'\\r\\n\\r\\n')\n"
+                          "        status, headers = 200, []\n"
+                          "        for line in head.decode().split('\\r\\n'):\n"
+                          "            k, _, v = line.partition(':')\n"
+                          "            if k.lower() == 'status': status = int(v.split()[0])\n"
+                          "            elif k: headers.append((k, v.strip()))\n"
+                          "        self.send_response(status)\n"
+                          "        for k, v in headers: self.send_header(k, v)\n"
+                          "        self.send_header('Content-Length', str(len(rest)))\n"
+                          "        self.end_headers()\n"
+                          "        self.wfile.write(rest)\n"
+                          "    do_GET = do_POST = go\n"
+                          "    def log_message(self, *a): pass\n"
+                          "http.server.HTTPServer(('127.0.0.1', 47412), H).serve_forever()\n";
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", serve.string(), repo.parent_path().string()})};
+  for (int i = 0; i < 50 && ProcessRunner::run_sync({"curl", "-s", "http://127.0.0.1:47412/"}).exit_code == 7; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const std::vector<std::pair<std::string, std::string>> local = {
+      {"GIT_CONFIG_COUNT", "1"}, {"GIT_CONFIG_KEY_0", "url.http://127.0.0.1:47412/carts/.git.insteadOf"}, {"GIT_CONFIG_VALUE_0", url}};
+  const auto addon = [&](const std::string& subdir) {
+    return "[[addon]]\nkind = \"example\"\nname = \"pole\"\nsource = { git = \"" + url + "\", tag = \"v1.0.0\", commit = \"" + commit + "\", subdir = \"" +
+           subdir + "\" }\n";
+  };
+  fs::remove_all(kHome / "examples");
+  const fs::path pkg = package_folder("subcarts", addon("examples/pole"));
+  auto r = cli({"package", "install", "--from", pkg.string()}, {}, local);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path at = kHome / "examples" / "subcarts" / "pole";
+  CHECK(fs::is_regular_file(at / "example.toml"));
+  CHECK_FALSE(fs::exists(at / "engine"));  // only that folder
+  CHECK(record("subcarts/pole")["source"] == url + "@v1.0.0#examples/pole");
+  CHECK(json::parse(cli({"package", "info", "--from", pkg.string(), "--json"}).stdout_text)["addons"][0]["source"]["subdir"] == "examples/pole");
+  REQUIRE(cli({"package", "remove", "subcarts"}).ok());
+
+  // a subdir that isn't there: nothing installed; one that leaves the repository, or is absolute: not a manifest
+  set_version(pkg, "subcarts", "1.0.0", addon("examples/nope"));
+  r = cli({"package", "install", "--from", pkg.string()}, {}, local);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("subdir examples/nope isn't a folder in the repository"));
+  CHECK(packages_installed().empty());
+  for (const std::string bad : {"../x", "/etc", "examples/../../x", "./examples"}) {
+    set_version(pkg, "subcarts", "1.0.0", addon(bad));
+    CHECK(cli({"package", "info", "--from", pkg.string()}).exit_code == 2);
+  }
+  fs::remove_all(kHome / "examples");
+}
+
 TEST_CASE("package update from git: the newest version tag; a failing new version puts the old one back", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("upgit", kKit);

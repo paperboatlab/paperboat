@@ -85,14 +85,24 @@ AddonSource read_source(const Reader& r, const toml::table& t, const std::string
       s.type = form;
     }
   if (s.type.empty()) r.fail(at.substr(0, at.size() - 1), "needs one of git, url, path, registry or store");
+  const auto inside = [&](const std::string& key, const std::string& v, const std::string& what) {
+    const fs::path p(v);
+    if (v.empty() || p.is_absolute() || v.starts_with('~') || v.find('\\') != std::string::npos ||
+        std::ranges::any_of(p, [](const fs::path& part) { return part == ".." || part == "."; }))
+      r.fail(at + key, "'" + v + "' must be relative and inside the " + what);
+  };
   if (s.type == "git") {
-    r.only(t, at, {"git", "tag", "commit"});
+    r.only(t, at, {"git", "tag", "commit", "subdir"});
     s.git = r.str(t, at, "git", true), s.tag = r.str(t, at, "tag", false), s.commit = r.str(t, at, "commit", true);
+    s.subdir = r.str(t, at, "subdir", false);
+    if (t.contains("subdir")) inside("subdir", s.subdir, "repository");
     r.match(s.git, kRemote, at + "git", "a repository URL");
     r.match(s.commit, kCommit, at + "commit", "a full commit (40 hex): a tag or branch can move");
   } else if (s.type == "url") {
-    r.only(t, at, {"url", "sha256"});
+    r.only(t, at, {"url", "sha256", "subdir"});
     s.url = r.str(t, at, "url", true), s.sha256 = r.str(t, at, "sha256", true);
+    s.subdir = r.str(t, at, "subdir", false);
+    if (t.contains("subdir")) inside("subdir", s.subdir, "archive");
     r.match(s.url, kHttps, at + "url", "an https URL");
     r.match(s.sha256, kSha256, at + "sha256", "a SHA-256 (64 hex)");
   } else if (s.type == "path") {
@@ -243,7 +253,7 @@ nlohmann::json to_json(const PackageManifest& p) {
     const auto put = [&](const char* key, const std::string& v) {
       if (!v.empty()) src[key] = v;
     };
-    put("git", s.git), put("tag", s.tag), put("commit", s.commit), put("url", s.url), put("sha256", s.sha256), put("path", s.path);
+    put("git", s.git), put("tag", s.tag), put("commit", s.commit), put("url", s.url), put("sha256", s.sha256), put("path", s.path), put("subdir", s.subdir);
     put("registry", s.registry), put("version", s.version), put("store", s.store), put("artifact", s.artifact);
     if (!s.platforms.empty()) src["platforms"] = s.platforms;
     addons.push_back({{"kind", a.kind}, {"name", a.name}, {"source", src}, {"provides", a.provides}, {"host", a.host},

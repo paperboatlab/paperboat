@@ -8,7 +8,8 @@ that already existed at that revision must be unchanged: a published version is 
 With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
 key recorded for it there: a Paperboat without it refuses the index, so the key ships in a release first.
 Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, pb#296) must say its `description` and
-`app`, which are shown before install, and its pinned git commit must have an example.toml whose `app` is that app.
+`app`, which are shown before install, and its pinned git commit must have an example.toml (in its `subdir`, else at
+the top) whose `app` is that app.
 That `paperboat index add` reads the index cleanly is checked by the CI itself. Exits 1 on any failure.
 """
 
@@ -43,13 +44,13 @@ EXAMPLE_KINDS = {h["kind"] for h in tomllib.loads((Path(__file__).resolve().pare
                  if h.get("via") == "example"}
 
 
-def example_toml(git: str, commit: str) -> dict | None:
-    """The example.toml at the top of `git` at `commit`, read; None when there is none (or it can't be fetched)."""
+def example_toml(git: str, commit: str, subdir: str = "") -> dict | None:
+    """The example.toml in `subdir` (else the top) of `git` at `commit`, read; None when there is none (or it can't be fetched)."""
     with tempfile.TemporaryDirectory() as d:
         run = lambda *a: subprocess.run(["git", "-C", d, *a], capture_output=True, text=True)
         if run("init", "-q").returncode or run("fetch", "-q", "--depth", "1", git, commit).returncode:
             return None
-        shown = run("show", "FETCH_HEAD:example.toml")
+        shown = run("show", f"FETCH_HEAD:{subdir.strip('/') + '/' if subdir else ''}example.toml")
         return tomllib.loads(shown.stdout) if shown.returncode == 0 else None
 
 
@@ -65,9 +66,10 @@ def examples(root: Path) -> list[str]:
                 bad.append(f"{at}: say its {' and '.join(missing)} (shown before the package is installed)")
             s = a.get("source", {})
             if isinstance(s, dict) and {"git", "commit"} <= s.keys():
-                t = example_toml(s["git"], s["commit"])
+                t = example_toml(s["git"], s["commit"], s.get("subdir", ""))
                 if t is None:
-                    bad.append(f"{at}: {s['git']} at {s['commit'][:12]} has no example.toml at its top")
+                    where = f"in {s['subdir']}" if s.get("subdir") else "at its top"
+                    bad.append(f"{at}: {s['git']} at {s['commit'][:12]} has no example.toml {where}")
                 elif a.get("app") and t.get("app") != a["app"] and not (t.get("kind") == "hub" and a["app"] == "malachite"):
                     bad.append(f"{at}: its app is {a['app']}, but its example.toml says {t.get('app') or 'none'}")
     return bad

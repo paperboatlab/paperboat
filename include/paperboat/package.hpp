@@ -26,6 +26,7 @@ struct AddonSource {
   std::string git, tag, commit;        // git: commit required (40 hex), tag for people
   std::string url, sha256;             // url: an archive and its SHA-256
   std::string path;                    // path: inside the package, relative, never ..
+  std::string subdir;                  // git, url: the folder in the repository or archive that is the add-on (relative, never ..)
   std::string registry, version;       // registry: the ecosystem's (General, PyPI, …) at one version
   std::string store, artifact;         // store: a gated artifact ("sha256:<hex>"), pb#262
   std::vector<std::string> platforms;  // store: os-arch it is built for

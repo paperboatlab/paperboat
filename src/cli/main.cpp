@@ -4273,6 +4273,18 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
 
 std::string g_subject;  // the package a command is about, once it knows (package install --from: its manifest's name; pb#258)
 
+// A git source's `subdir` (pb#260): that folder of the fetched repository is the add-on. It must be a folder, and stay
+// inside the repository however its links point.
+std::string in_subdir(const std::string& repo, const std::string& subdir) {
+  if (subdir.empty()) return repo;
+  std::error_code ec;
+  const fs::path root = fs::canonical(repo, ec), dir = fs::weakly_canonical(fs::path(repo) / subdir, ec);
+  const auto rel = dir.lexically_relative(root);
+  if (ec || rel.empty() || rel.begin()->string() == ".." || !fs::is_directory(dir, ec))
+    throw Failure("its subdir " + subdir + " isn't a folder in the repository", 2);
+  return dir.string();
+}
+
 int package_install(Args& a) {
   if (!a.has("--dry-run")) heal_updates(a, true);
   if (!a.has("--from") && !a.arg(0).empty()) {  // by name, from the indexes
@@ -4385,7 +4397,7 @@ int package_install(Args& a) {
           json item = {{"kind", x.kind}, {"name", x.name}, {"state", state}, {"why", step["why"]}};
           if (state == "pending") {  // what installing it later needs: the add-on's own source, and where the package was
             const auto& src = x.source;
-            item["from"] = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit},
+            item["from"] = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit}, {"subdir", src.subdir},
                             {"registry", src.registry}, {"version", src.version}};
             item["addon_version"] = addon_version(x, p);  // the version it has in its package, for when it installs
           }
@@ -4411,7 +4423,8 @@ int package_install(Args& a) {
             fs::copy(stage, kept, fs::copy_options::recursive | fs::copy_options::copy_symlinks, kec);
             fs::remove_all(kept / ".git", kec);
           }
-          recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
+          src = in_subdir(src, x.source.subdir);
+          recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag) + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
         } else {  // registry: a runtime's kind, name@version
           src = x.name + "@" + x.source.version, recorded = x.source.registry + " " + x.name + "@" + x.source.version;
         }
@@ -5458,7 +5471,8 @@ void install_waiting(Args& a) {
       } else if (get("type") == "git") {
         addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + flat_name(name));
         pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
-        src = addon_stage.p.string(), recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
+        src = in_subdir(addon_stage.p.string(), get("subdir"));
+        recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag")) + (get("subdir").empty() ? "" : "#" + get("subdir"));
       } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
         const std::string at = get("version").empty() ? "" : "@" + get("version");
         src = name + at, recorded = get("registry") + " " + name + at;

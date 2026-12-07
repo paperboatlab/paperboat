@@ -76,6 +76,13 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
      digit and only letters, digits and ``. _ + ! -``, so ``latest`` and ranges are refused;
    - ``{ store, artifact, platforms? }``: a paid artifact (see below).
 
+   A ``git`` or ``url`` source may add ``subdir``: that folder of the repository or archive is the
+   add-on, not its top (pb#260). It is relative, with no ``..`` or ``.`` part, no ``\``, not absolute
+   and not starting with ``~``, and the folder must be there, inside the repository even through links,
+   or nothing is installed. One repository can so serve a toolkit and its examples at one pinned
+   commit: ``source = { git = "…", tag = "v0.2.0", commit = "…", subdir = "examples/opt-01-beam-sizing" }``.
+   The add-on is recorded as ``<git>@<tag>#<subdir>``.
+
 **The icon.** ``icon`` names a ``.svg`` or ``.png`` file inside the package (relative, never ``..``, no
 URL). The Launcher's Packages page shows it from the installed package's kept copy, when it is a plain
 file of 64 KB or less; otherwise, and for a package that isn't installed, it shows the generic
@@ -611,7 +618,7 @@ still be what its tag points at, and with ``--base`` (a pull request's base) an 
 existed there must be unchanged: a published version is never rewritten, a new version is added.
 With ``--platform <indexes.toml>`` (a paperboat release's), a declared ``[signing]`` key must be the
 one that release records. Every example add-on must say its ``description`` and ``app``, and its pinned
-commit must have an ``example.toml`` at its top whose ``app`` is that app (pb#296).
+commit must have an ``example.toml`` (in its ``subdir``, else at its top) whose ``app`` is that app (pb#296).
 
 ``package search <text>`` lists the newest version of every package whose name, label, description,
 add-on names and descriptions, or ``provides`` has the text; with no text, every package. ``--json`` gives each its label, licence,
