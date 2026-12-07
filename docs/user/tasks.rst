@@ -65,6 +65,11 @@ Paperboat's, and still comes first in that folder. Where each kind goes: :doc:`/
 Before anything is installed, it is checked with what you already have: one that would change the
 version of a package you have is refused with the reason, and nothing changes. Python packages are
 installed for you on this computer only, so another computer needs them added again (`Known limitations <install.html#known-limitations>`_).
+``paperboat addon add julia-package <name> --dry-run`` (``python-package`` likewise) runs only that check and
+adds nothing; a kind with nothing to check (a toolkit, say) refuses ``--dry-run``. A check that is stopped
+before it finishes (killed, say) changes nothing and says so (*the check of <name> against your packages stopped
+before it finished … nothing was changed: try again*); it is not a conflict, so run it again. These are from
+Paperboat 0.4.0: in 0.3.1, ``addon add --dry-run`` added the package anyway.
 
 ``--project`` is gone: given to ``package`` or ``addon``, it fails and prints the same command without
 it, to type instead.
@@ -172,12 +177,13 @@ first Packages page on a fresh install) no longer show *could not fetch*.
 Station modules
 ---------------
 
-A C++ station runs as a WebAssembly module, ``station.wasm``. ``paperboat module build <station>``
+A C++ station will run as a WebAssembly module, ``station.wasm``. ``paperboat module build <station>``
 builds it into the station's ``build-wasm/`` (``--to <folder>`` for another folder) in Paperboat's build
 image, which has the compiler and CMake: your computer needs podman or docker, and no compiler or CMake of
 its own. The image is pulled the first time it builds. It prints the module's path, then its sha256, ABI
 and build image. Simplicial's ``pack`` builds a C++ station's module this way when it is missing or stale,
-and Articula's export to a ``.pst`` too (from their releases after Simplicial 0.2.0 and Articula 0.1.1).
+and Articula's export to a ``.pst`` too (from Simplicial 0.3.0 and Articula's release after 0.1.1, which need
+Paperboat 0.4.0).
 
 Without podman or docker it refuses, and so does ``pack``, writing no ``.pst``: *a station's module is built in
 Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io),
@@ -187,6 +193,10 @@ then try again*. The same happens when ``PAPERBOAT_BACKENDS`` names no container
 This is from Paperboat 0.4.0. In 0.3.1 there is no build image yet, so
 ``module build`` refuses (*this Paperboat has no build image (wasm-build), so it can't build a station's
 module yet*).
+
+In 0.4.0 the module is built and packed, but not run: Simplicial's Start still builds and runs the station
+natively. Running the module in Paperboat's station host comes with the next release after 0.4.0
+(`paperboat#301 <https://github.com/paperboatlab/paperboat/issues/301>`_); the cache below is for then.
 
 The first run of a module on this computer compiles it to machine code (up to a second for a large
 station); the result is kept in the precompile cache, so every later start loads it in milliseconds:

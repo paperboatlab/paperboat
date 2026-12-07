@@ -230,7 +230,9 @@ x86-64 and arm64. Measured: ~7 µs a call across a container with futex wake, ~1
 ## The precompile cache: station modules
 
 A C++ station runs as a WebAssembly module (`station.wasm`, built by `paperboat module build`, pb#300) in
-Wasmtime. Compiling a module to machine code takes up to a second (the whole toolkit is 9.3 MB); loading code compiled
+Wasmtime. (Paperboat 0.4.0 builds modules and pins the station engine below; the station host that runs them, W4,
+pb#301, comes with the next release after 0.4.0, and until then Simplicial's Start builds a station natively.)
+Compiling a module to machine code takes up to a second (the whole toolkit is 9.3 MB); loading code compiled
 before takes milliseconds. So each machine keeps what it compiled, in one cache that Paperboat's station host
 (`paperboat::module_host`, `include/paperboat/module_cache_wasmtime.hpp`) and JulixBase's Wasmtime (`wasmtime_jll`)
 both read and write:

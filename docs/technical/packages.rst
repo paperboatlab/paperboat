@@ -371,6 +371,12 @@ is Julia's, not Paperboat's, and still comes first in that folder.
   when the user has none yet); pip's error and what caused it are the reason given. A dependency that
   conflicts refuses the add with the resolver's words, and nothing is changed. ``package install``
   checks all of a package's add-ons of one runtime together, before any of its add-ons goes in.
+  Julia's scratch copy sits beside ``@paperboat``, so a made package's relative Manifest path resolves there too
+  (#402), and each check first removes what a killed check left behind (#410). A check that ends without its
+  verdict (killed, say) is not a conflict: the CLI says it *stopped before it finished*, with its exit code and
+  signal, and changes nothing (exit 1). ``addon add <runtime's kind> … --dry-run`` (and ``package add …
+  --dry-run``) is this check alone: it adds nothing and writes no record; another kind has nothing to check
+  and refuses ``--dry-run`` (exit 2) (#411, #413).
 - **A folder's own Julia environment wins in its folder:** a session's project comes first on the load
   path, so a ``Project.toml`` that pins another version of a package you have uses its own.
 - **Modelica (omc):** the user volume's ``.openmodelica/libraries``, on ``OPENMODELICALIBRARY``

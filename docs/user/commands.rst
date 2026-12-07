@@ -36,7 +36,7 @@ The Launcher's search has **Go to <page>** for each page (:doc:`launcher`), **Ab
 every ``paperboat`` command. A command with nothing to fill in runs at once; one that takes an
 argument (``<app>``, ``<folder>``) is put on the Console's line for you to finish.
 
-.. note:: Copied from ``src/cli/commands.toml`` (at v0.3.1) and the apps' ``commands.toml``; check them
+.. note:: Copied from ``src/cli/commands.toml`` (at v0.4.0) and the apps' ``commands.toml``; check them
    again before each release, or generate this list from them.
 
 Paperboat's commands
@@ -144,7 +144,8 @@ Runtimes
      - Build a C++ station's module, ``station.wasm``, in Paperboat's build image, into ``<folder>/build-wasm/`` or
        ``--to``. Needs podman or docker, and no compiler or CMake on your computer; without either it refuses and
        says to install podman. From Paperboat 0.4.0; 0.3.1 has no build image yet, so it
-       refuses: *this Paperboat has no build image (wasm-build), so it can't build a station's module yet*
+       refuses: *this Paperboat has no build image (wasm-build), so it can't build a station's module yet*.
+       Simplicial's Start doesn't run the module yet (from the next release after 0.4.0)
 
 Packages
 """"""""
@@ -157,8 +158,9 @@ Packages
      - What it does
    * - ``package list [<runtime>]``
      - The Paperboat packages installed, or a runtime's packages (yours, in every folder)
-   * - ``package add <runtime> <package>[@<version>]``
-     - Add a runtime package for you, in every folder (Julia: or a git URL); the new form is ``addon add``
+   * - ``package add <runtime> <package>[@<version>] [--dry-run]``
+     - Add a runtime package for you, in every folder (Julia: or a git URL); the new form is ``addon add``. ``--dry-run``
+       checks it against yours and adds nothing
    * - ``package remove <package> | <runtime> <package>``
      - Remove a Paperboat package and its add-ons (or a runtime package: ``addon remove``)
    * - ``package info --from <folder> | julia <package> [--refresh]``
