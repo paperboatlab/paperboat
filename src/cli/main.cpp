@@ -2049,6 +2049,12 @@ std::set<std::string> example_kinds() {
 // An example's id is <package>/<example> (pb#296): two packages may each have an example of one name, so its record,
 // its plan row and its folder (<home>/examples/<package>/<example>) all go by the id, never the bare name.
 std::string example_id(const std::string& package, const std::string& name) { return package + "/" + name; }
+// An add-on's name as one folder name: an example's id has a /, which would nest a folder that its cleanup leaves behind
+// (review of #398).
+std::string flat_name(std::string name) {
+  std::ranges::replace(name, '/', '-');
+  return name;
+}
 
 PackageManifest package_from(const std::string& from) {
   const fs::path file = fs::path(from).filename() == "paperboat-package.toml" ? fs::path(from) : fs::path(from) / "paperboat-package.toml";
@@ -2537,9 +2543,7 @@ int addon_add(Args& a) {
       }
     } stage;
     if (git) {
-      std::string flat = name;  // the id's / would nest a folder that stays behind (review of #398)
-      std::ranges::replace(flat, '/', '-');
-      stage.p = paths::home() / "cache" / "addons" / (kind + "-" + flat);  // armed first: a failed clone leaves nothing
+      stage.p = paths::home() / "cache" / "addons" / (kind + "-" + flat_name(name));  // armed first: a failed clone leaves nothing
       commit = fetch_git(url, tag, stage.p), dir = stage.p;
       refuse_links_out(dir, "repository");
     }
@@ -3700,7 +3704,7 @@ fs::path kept_source(const std::string& name, const std::string& version) { retu
 // A git add-on's checkout, kept beside its package's source: a restore installs it from here, never from the network
 // (review of pb#278: offline, or after its tag moved). A version is immutable, so a kept copy stays right for it.
 fs::path kept_addon(const std::string& name, const std::string& version, const std::string& kind, const std::string& addon) {
-  return paths::home() / "packages" / "src" / name / (version + "-addons") / (kind + "-" + addon);
+  return paths::home() / "packages" / "src" / name / (version + "-addons") / (kind + "-" + flat_name(addon));
 }
 
 void keep_source(const fs::path& dir, const std::string& name, const std::string& version) {
@@ -3849,7 +3853,7 @@ int package_install(Args& a) {
           if (fs::is_directory(kept, kec)) {  // kept by an earlier install of this version: no fetch
             src = kept.string(), pin = x.source.commit;
           } else {
-            const fs::path stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + x.name);
+            const fs::path stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + flat_name(x.name));
             addon_stage.p = stage;
             pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit);
             src = stage.string();
@@ -4846,7 +4850,7 @@ void install_waiting(Args& a) {
         src = (dir / get("path")).string();
         pin = package_commit;
       } else if (get("type") == "git") {
-        addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + name);
+        addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + flat_name(name));
         pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
         src = addon_stage.p.string(), recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
       } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
