@@ -1773,6 +1773,7 @@ TEST_CASE("a runtime's add-on from git installs as the repository at its pinned 
   plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}, {}, kNative).stdout_text);
   CHECK(addon(plan, "GitLib")["state"] == "skipped");
   CHECK_THAT(addon(plan, "GitLib")["why"].get<std::string>(), ContainsSubstring("no [packages] add_url_rev"));
+  CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
 TEST_CASE("addon remove of a runtime's add-on takes the version it recorded, not every version", "[cli][package-install]") {
