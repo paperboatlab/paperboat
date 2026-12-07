@@ -277,6 +277,21 @@ nlohmann::json to_json(const Manifest& m) {
           {"source", m.source.string()}};
 }
 
+namespace {
+// A repository URL and its revision go into a runtime's script as they are ({name}, {version} of add_url and
+// add_url_rev: Julia's Pkg.add(url="…", rev="…")). Only letters, digits and . _ ~ % + / - : @ reach it: never a quote,
+// backslash, $, parenthesis, space or ;, which could end the string and run code or replace the pinned commit.
+const std::regex kScriptUrl(
+    R"((https|git|ssh)://([A-Za-z0-9._~%-]+@)?[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(/[A-Za-z0-9._~%+/-]*)?)"
+    R"(|[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9._~%+][A-Za-z0-9._~%+/-]*)");
+const std::regex kScriptRev(R"([A-Za-z0-9._+][A-Za-z0-9._+/-]{0,127})");
+
+void check_script_url(const std::string& url, const std::string& rev) {
+  if (!std::regex_match(url, kScriptUrl)) throw std::runtime_error("not a repository URL a runtime installs from: " + url);
+  if (!rev.empty() && !std::regex_match(rev, kScriptRev)) throw std::runtime_error("not a commit or tag a runtime installs at: " + rev);
+}
+}  // namespace
+
 std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
                                                                     const std::string& version, bool url, bool user, bool path) {
   nlohmann::json policy = nlohmann::json::object();
@@ -289,6 +304,7 @@ std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packag
     if (path && (op != "add" || !has("add_path"))) throw std::runtime_error("this runtime doesn't install from a folder (no [packages] add_path)");
     // a URL at a commit (a package's git source, pb#260): add_url_rev, where the runtime has it
     if (url && !version.empty() && !has("add_url_rev")) throw std::runtime_error("this runtime doesn't install a repository at a commit (no [packages] add_url_rev)");
+    if (url && !path) check_script_url(name, version);
     const std::string part = path                ? "add_path"
                              : url               ? (version.empty() ? "add_url" : "add_url_rev")
                              : version.empty() || !has(op + "_version") ? op
@@ -307,6 +323,7 @@ std::optional<std::pair<std::vector<std::string>, nlohmann::json>> check_command
   };
   std::string script = pk.scripts.at("user_start") + pk.scripts.at("user_check");
   for (const auto& a : adds) {
+    if (a.url) check_script_url(a.name, a.version);
     const std::string* part = a.url ? part_of(a.version.empty() ? "add_url" : "add_url_rev")
                               : !a.version.empty() && part_of("add_version") ? part_of("add_version")
                                                                              : part_of("add");

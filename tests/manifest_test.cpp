@@ -419,6 +419,41 @@ TEST_CASE("python: the user's venv on every session's path; adds checked with wh
   CHECK_FALSE(add.second.contains("writable_project"));
 }
 
+// A repository URL and its commit go into Julia's script as they are (add_url, add_url_rev, pb#260): one that could
+// end the string is refused before a script is made, in an add and in the check of a user's adds.
+TEST_CASE("julia: a URL or commit that could leave the script's string is refused (add_url, add_url_rev)", "[catalog]") {
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest* m = c.resolve("julia");
+  REQUIRE(m);
+  const auto& pk = *m->packages;
+  const std::string sha = "0123456789abcdef0123456789abcdef01234567";
+  for (const std::string ok : {"https://github.com/paperboatlab/JulixOptim.jl.git", "https://github.com/a/b", "git@github.com:a/b.jl.git",
+                               "ssh://git@example.com:22/a/b.git", "https://example.com/x%20y/~me/a+b.git"}) {
+    INFO(ok);
+    const auto add = package_command(pk, "add", ok, sha, true, true).first.back();
+    CHECK_THAT(add, ContainsSubstring("Pkg.add(url=\"" + ok + "\", rev=\"" + sha + "\")"));
+    CHECK_NOTHROW(package_command(pk, "add", ok, "", true, true));
+    CHECK(check_command(pk, {{ok, sha, true}}));
+  }
+  // what would end the string: a quote, a backslash, $( ) interpolation, a space, ;, a newline, a leading -
+  for (const std::string bad : {"https://x.org/a\"); run(`id`); (\"", "https://x.org/$(run(`id`))", "https://x.org/a\\\"b", "https://x.org/a b",
+                                "https://x.org/a;b", "https://x.org/a\nb", "-https://x.org/a", "file:///etc", "ext::sh -c id", ""}) {
+    INFO(bad);
+    CHECK_THROWS_WITH(package_command(pk, "add", bad, sha, true, true), ContainsSubstring("not a repository URL"));
+    CHECK_THROWS_WITH(package_command(pk, "add", bad, "", true, true), ContainsSubstring("not a repository URL"));
+    CHECK_THROWS(check_command(pk, {{bad, sha, true}}));
+  }
+  // the pinned commit: a commit or tag, never one that replaces it (", rev=\"main) or ends the string
+  for (const std::string bad : {"main\", rev=\"dev", "a\"b", "$(x)", "-x", "a b", "a\\b"}) {
+    INFO(bad);
+    CHECK_THROWS_WITH(package_command(pk, "add", "https://github.com/a/b.git", bad, true, true), ContainsSubstring("not a commit or tag"));
+    CHECK_THROWS(check_command(pk, {{"https://github.com/a/b.git", bad, true}}));
+  }
+  CHECK_NOTHROW(package_command(pk, "add", "https://github.com/a/b.git", "v1.2.0", true, true));
+  CHECK_NOTHROW(package_command(pk, "add", "Crayons", "1.0", false, true));  // a name from General: not a URL, not checked here
+}
+
 // omc's server is unauthenticated TCP on the loopback: natively, only where no one else uses the computer (pb#184)
 TEST_CASE("native omc is refused where other users could reach its port", "[catalog]") {
   Catalog c;
