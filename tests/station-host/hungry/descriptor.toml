@@ -1,0 +1,11 @@
+# paperboat-station's test station that runs out of memory (pb#301): each step it takes `mb` more and keeps it, so a
+# run grows past the station's limit (1 GiB) and fails, and the page says why.
+domain = "hungry"
+import = ["base", "signal", "board"]
+
+[graph]
+nodes = [
+  { id = "eat", type = "eat", params = { mb = 64 }, pos = [0, 0] },
+  { id = "scope", type = "scope", pos = [200, 0] },
+]
+edges = [{ from = ["eat", "mb"], to = ["scope", "a"] }]

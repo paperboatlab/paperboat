@@ -1,0 +1,567 @@
+// The Station page over a station's module (module_page.hpp, pb#301).
+#include "module_page.hpp"
+
+#include <paperboat/core/sample.hpp>
+#include <paperboat/system.h>
+
+#include <wasi.h>
+
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <initializer_list>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace paperboat::station {
+
+namespace {
+
+namespace tk = paperboat::toolkit;
+
+std::string message_of(wasmtime_error_t* error, wasm_trap_t* trap) {
+  wasm_byte_vec_t text;
+  if (error) {
+    wasmtime_error_message(error, &text);
+    wasmtime_error_delete(error);
+  } else {
+    wasm_trap_message(trap, &text);
+    wasm_trap_delete(trap);
+  }
+  std::string out(text.data, text.size);
+  wasm_byte_vec_delete(&text);
+  while (!out.empty() && (out.back() == '\0' || out.back() == '\n')) out.pop_back();
+  return out;
+}
+
+void check(wasmtime_error_t* error, const std::string& what) {
+  if (error) throw std::runtime_error(what + ": " + message_of(error, nullptr));
+}
+
+std::string read_file(const fs::path& path, const char* what) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) throw std::runtime_error(std::string("can't read the station's ") + what + " " + path.string());
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// The module stopped inside a call (a trap: out of bounds, unreachable, its stack), or Wasmtime refused the call.
+struct Trapped : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+wasmtime_val_t I(int32_t v) {
+  wasmtime_val_t x;
+  x.kind = WASMTIME_I32;
+  x.of.i32 = v;
+  return x;
+}
+wasmtime_val_t F(double v) {
+  wasmtime_val_t x;
+  x.kind = WASMTIME_F64;
+  x.of.f64 = v;
+  return x;
+}
+
+// What a page's run gives the module as it goes, and what it hears back (the host's imports, during pb_page_run).
+struct RunHooks {
+  const core::Emit& emit;
+  const core::Records& records;
+  const core::LiveRun& live;
+  const std::stop_token& stop;
+  std::optional<tk::KeySet> keys_sent = std::nullopt;
+  bool out_of_memory = false;
+};
+
+// One instance of a station's module in a store of its own (Wasmtime's stores are one thread's at a time): opened on
+// its station, with one page.
+class Instance {
+ public:
+  Instance(const StationModule& m, const core::PageStart& start) {
+    store_ = wasmtime_store_new(m.engine.get(), nullptr, nullptr);
+    cx_ = wasmtime_store_context(store_);
+    module_cache::limit(store_);
+    // WASI with nothing in it but stderr and the clocks: no files, no environment, no arguments
+    wasi_config_t* wasi = wasi_config_new();
+    wasi_config_inherit_stderr(wasi);
+    check(wasmtime_context_set_wasi(cx_, wasi), "WASI");
+    linker_ = wasmtime_linker_new(m.engine.get());
+    check(wasmtime_linker_define_wasi(linker_), "WASI");
+    define("input", {WASM_I32, WASM_I32, WASM_F64}, {WASM_F64}, &on_input);
+    define("emit", {WASM_I32, WASM_I32, WASM_I32}, {}, &on_emit);
+    define("records", {WASM_I32, WASM_I32}, {}, &on_records);
+    define("poll", {WASM_I32}, {WASM_I32}, &on_poll);
+    wasm_trap_t* trap = nullptr;
+    check(wasmtime_linker_instantiate(linker_, cx_, m.module.get(), &instance_, &trap), "the station's module can't start");
+    if (trap) throw std::runtime_error("the station's module can't start: " + message_of(nullptr, trap));
+    wasmtime_extern_t memory;
+    if (!wasmtime_instance_export_get(cx_, &instance_, "memory", 6, &memory) || memory.kind != WASMTIME_EXTERN_MEMORY)
+      throw std::runtime_error("the station's module has no memory: it isn't a station module");
+    memory_ = memory.of.memory;
+    call("_initialize", {});
+    if (const int32_t abi = i32("pb_abi", {}); abi < 2)
+      throw std::runtime_error("the station's module was built for station ABI " + std::to_string(abi) +
+                               "; paperboat-station needs ABI 2: build it again (paperboat module build <station>)");
+    const int32_t d = put(m.descriptor);
+    if (i32("pb_open", {I(d), I(static_cast<int32_t>(m.descriptor.size()))}) != PB_OK)
+      throw std::runtime_error("the station didn't open: " + error());
+    free(d);
+    const std::string psf = start.psf.is_null() ? "" : start.psf.dump(), run = start.run.is_null() ? "" : start.run.dump();
+    const int32_t p = put(psf), r = put(run);
+    page_ = i32("pb_page_new", {I(p), I(static_cast<int32_t>(psf.size())), I(r), I(static_cast<int32_t>(run.size()))});
+    free(p);
+    free(r);
+    if (page_ <= 0) throw std::runtime_error("the station's page didn't start: " + error());
+  }
+  ~Instance() {
+    if (linker_) wasmtime_linker_delete(linker_);
+    if (store_) wasmtime_store_delete(store_);
+  }
+  Instance(const Instance&) = delete;
+  Instance& operator=(const Instance&) = delete;
+
+  int32_t page() const { return page_; }
+  bool broken() const { return broken_; }
+
+  // A pb_page_* call whose answer is text, parsed. Throws Trapped, or std::runtime_error with pb_error for a refusal.
+  json answer(const char* name, std::initializer_list<std::string_view> texts, std::initializer_list<wasmtime_val_t> after = {}) {
+    std::vector<int32_t> placed;
+    std::vector<wasmtime_val_t> args = {I(page_)};
+    for (const auto t : texts) {
+      placed.push_back(put(t));
+      args.push_back(I(placed.back()));
+      args.push_back(I(static_cast<int32_t>(t.size())));
+    }
+    args.insert(args.end(), after.begin(), after.end());
+    const int32_t at = call(name, args)->of.i32;
+    for (const int32_t p : placed) free(p);
+    if (at == 0) throw std::runtime_error(error());
+    return json::parse(text(at));
+  }
+
+  // pb_page_run, its hooks given to the host's imports as it goes. Returns its status.
+  int32_t run(RunHooks& hooks, const std::string& id, const std::string& graph, const std::string& station, const std::string& variables,
+              const std::string& settings, bool paced) {
+    hooks_ = &hooks;
+    struct Clear {
+      RunHooks*& h;
+      ~Clear() { h = nullptr; }
+    } clear{hooks_};
+    std::vector<int32_t> placed;
+    std::vector<wasmtime_val_t> args = {I(page_)};
+    for (const std::string* t : {&id, &graph, &station, &variables, &settings}) {
+      placed.push_back(put(*t));
+      args.push_back(I(placed.back()));
+      args.push_back(I(static_cast<int32_t>(t->size())));
+    }
+    args.push_back(I(paced ? 1 : 0));
+    const int32_t status = call("pb_page_run", args)->of.i32;
+    for (const int32_t p : placed) free(p);
+    return status;
+  }
+
+  std::string error() { return text(i32("pb_error", {})); }
+
+ private:
+  using Callback = wasm_trap_t* (*)(void*, wasmtime_caller_t*, const wasmtime_val_t*, size_t, wasmtime_val_t*, size_t);
+
+  void define(const char* name, std::initializer_list<wasm_valkind_t> params, std::initializer_list<wasm_valkind_t> results, Callback fn) {
+    wasm_valtype_vec_t p, r;
+    wasm_valtype_vec_new_uninitialized(&p, params.size());
+    wasm_valtype_vec_new_uninitialized(&r, results.size());
+    size_t i = 0;
+    for (const auto k : params) p.data[i++] = wasm_valtype_new(k);
+    i = 0;
+    for (const auto k : results) r.data[i++] = wasm_valtype_new(k);
+    wasm_functype_t* type = wasm_functype_new(&p, &r);
+    wasmtime_error_t* e = wasmtime_linker_define_func(linker_, "paperboat_host", 14, name, std::strlen(name), type, fn, this, nullptr);
+    wasm_functype_delete(type);
+    check(e, std::string("paperboat_host.") + name);
+  }
+
+  std::optional<wasmtime_val_t> call(const char* name, std::span<const wasmtime_val_t> args) {
+    wasmtime_extern_t f;
+    if (!wasmtime_instance_export_get(cx_, &instance_, name, std::strlen(name), &f) || f.kind != WASMTIME_EXTERN_FUNC)
+      throw std::runtime_error(std::string("the station's module has no ") + name + ": it isn't a station module");
+    wasm_functype_t* type = wasmtime_func_type(cx_, &f.of.func);
+    const size_t n = wasm_functype_results(type)->size;
+    wasm_functype_delete(type);
+    wasmtime_val_t result{};
+    wasm_trap_t* trap = nullptr;
+    if (wasmtime_error_t* e = wasmtime_func_call(cx_, &f.of.func, args.data(), args.size(), &result, n, &trap)) {
+      broken_ = true;
+      throw Trapped(message_of(e, nullptr));
+    }
+    if (trap) {
+      broken_ = true;
+      throw Trapped(message_of(nullptr, trap));
+    }
+    if (n == 0) return std::nullopt;
+    return result;
+  }
+  std::optional<wasmtime_val_t> call(const char* name, std::initializer_list<wasmtime_val_t> args) {
+    return call(name, std::span<const wasmtime_val_t>(args.begin(), args.size()));
+  }
+  int32_t i32(const char* name, std::initializer_list<wasmtime_val_t> args) { return call(name, args)->of.i32; }
+
+  uint8_t* data() { return wasmtime_memory_data(cx_, &memory_); }
+  size_t size() { return wasmtime_memory_data_size(cx_, &memory_); }
+  void bounds(int64_t at, size_t n) {
+    if (at < 0 || static_cast<size_t>(at) > size() || n > size() - static_cast<size_t>(at))
+      throw std::runtime_error("the station's module gave a place outside its memory");
+  }
+  // Text into the module's memory (pb_alloc): its address there, 0 for none.
+  int32_t put(std::string_view t) {
+    if (t.empty()) return 0;
+    const int32_t at = i32("pb_alloc", {I(static_cast<int32_t>(t.size()))});
+    if (at == 0) throw std::runtime_error("the station's module has no memory left for " + std::to_string(t.size()) + " bytes");
+    bounds(at, t.size());
+    std::memcpy(data() + at, t.data(), t.size());
+    return at;
+  }
+  void free(int32_t at) {
+    if (at) call("pb_free", {I(at)});
+  }
+  std::string text(int32_t at) {
+    if (at == 0) return {};
+    bounds(at, 0);
+    const auto* begin = reinterpret_cast<const char*>(data() + at);
+    const auto* end = static_cast<const char*>(std::memchr(begin, '\0', size() - static_cast<size_t>(at)));
+    if (!end) throw std::runtime_error("the station's module gave text with no end");
+    return {begin, end};
+  }
+
+  // A host function's caller: calls back into the module go through its context while the host function runs.
+  struct Inside {
+    Instance& in;
+    wasmtime_context_t* outer;
+    Inside(Instance& instance, wasmtime_caller_t* caller) : in(instance), outer(instance.cx_) { in.cx_ = wasmtime_caller_context(caller); }
+    ~Inside() { in.cx_ = outer; }
+  };
+  template <class F>
+  static wasm_trap_t* guarded(void* env, wasmtime_caller_t* caller, F&& f) {
+    auto& self = *static_cast<Instance*>(env);
+    try {
+      const Inside inside(self, caller);
+      f(self);
+      return nullptr;
+    } catch (const std::exception& e) {
+      const std::string why = std::string("paperboat-station: ") + e.what();
+      return wasmtime_trap_new(why.data(), why.size());
+    }
+  }
+
+  // paperboat_host.input: a system run's callback input. A page never asks for one.
+  static wasm_trap_t* on_input(void*, wasmtime_caller_t*, const wasmtime_val_t*, size_t, wasmtime_val_t* results, size_t) {
+    results[0] = F(0.0);
+    return nullptr;
+  }
+
+  static wasm_trap_t* on_emit(void* env, wasmtime_caller_t* caller, const wasmtime_val_t* args, size_t, wasmtime_val_t*, size_t) {
+    return guarded(env, caller, [&](Instance& self) {
+      if (!self.hooks_) return;
+      const int32_t at = args[1].of.i32, n = args[2].of.i32;
+      self.bounds(at, static_cast<size_t>(n));
+      json m = json::parse(std::string_view(reinterpret_cast<const char*>(self.data() + at), static_cast<size_t>(n)));
+      // the C++ library's word for memory the module couldn't have: in a module, its 1 GiB
+      if (m.value("type", "") == "log" && m.value("level", "") == "error" && m.value("text", "").find("bad_alloc") != std::string::npos) {
+        m["text"] = out_of_memory();
+        self.hooks_->out_of_memory = true;
+      }
+      if (m.value("type", "") == "run.finished" && self.hooks_->out_of_memory) m["error"] = out_of_memory();
+      self.hooks_->emit(m);
+    });
+  }
+
+  static wasm_trap_t* on_records(void* env, wasmtime_caller_t* caller, const wasmtime_val_t* args, size_t, wasmtime_val_t*, size_t) {
+    return guarded(env, caller, [&](Instance& self) {
+      if (!self.hooks_) return;
+      const int32_t run = args[0].of.i32, count = args[1].of.i32;
+      if (count <= 0) return;
+      const int32_t records = self.i32("pb_run_record_data", {I(run)}), values = self.i32("pb_run_values", {I(run)});
+      const std::string text = self.text(self.i32("pb_run_text", {I(run)}));
+      self.bounds(records, static_cast<size_t>(count) * sizeof(pb_record));
+      std::map<uint32_t, std::string> names;
+      const auto name = [&](uint32_t i) -> const std::string& {
+        auto it = names.find(i);
+        if (it == names.end()) it = names.emplace(i, self.text(self.i32("pb_run_name", {I(run), I(static_cast<int32_t>(i))}))).first;
+        return it->second;
+      };
+      std::deque<tk::PortDef> components;  // a vector's component names and units, alive while the samples are read
+      std::map<uint32_t, const tk::PortDef*> component_of;
+      std::vector<core::Sample> samples;
+      samples.reserve(static_cast<size_t>(count));
+      for (int32_t i = 0; i < count; ++i) {
+        pb_record r;
+        std::memcpy(&r, self.data() + records + static_cast<size_t>(i) * sizeof r, sizeof r);
+        core::Sample s{.node = name(r.node), .port = name(r.port), .t = r.t, .index = (r.kind & PB_RECORD_INDEX) != 0};
+        const uint32_t kind = r.kind & ~PB_RECORD_INDEX;
+        if (kind == PB_RECORD_NUMBER) {
+          self.bounds(values + static_cast<int64_t>(r.first) * 8, 8);
+          double v;
+          std::memcpy(&v, self.data() + values + static_cast<size_t>(r.first) * 8, 8);
+          s.v = v;
+        } else if (kind == PB_RECORD_VECTOR) {
+          self.bounds(values + static_cast<int64_t>(r.first) * 8, static_cast<size_t>(r.count) * 8);
+          std::vector<double> v(r.count);
+          std::memcpy(v.data(), self.data() + values + static_cast<size_t>(r.first) * 8, static_cast<size_t>(r.count) * 8);
+          s.v = std::move(v);
+        } else {
+          if (static_cast<size_t>(r.first) + r.count > text.size()) throw std::runtime_error("a record's text is outside the run's");
+          s.v = text.substr(r.first, r.count);
+        }
+        if (r.components != PB_NONE) {
+          auto it = component_of.find(r.components);
+          if (it == component_of.end()) {
+            tk::PortDef& port = components.emplace_back();
+            for (const auto& c : json::parse(name(r.components))) port.components.push_back({.id = c.value("id", ""), .unit = c.value("unit", "")});
+            it = component_of.emplace(r.components, &port).first;
+          }
+          s.components = it->second;
+        }
+        samples.push_back(std::move(s));
+      }
+      if (self.hooks_->records) self.hooks_->records(samples);
+      else
+        for (const auto& s : samples) self.hooks_->emit(core::signal_message(s));
+    });
+  }
+
+  // paperboat_host.poll: what the page sent since (the keys held down, changed variables, a new speed), given back into
+  // the run; non-zero when the session stopped it.
+  static wasm_trap_t* on_poll(void* env, wasmtime_caller_t* caller, const wasmtime_val_t* args, size_t, wasmtime_val_t* results, size_t) {
+    results[0] = I(0);
+    return guarded(env, caller, [&](Instance& self) {
+      if (!self.hooks_) return;
+      RunHooks& h = *self.hooks_;
+      const int32_t run = args[0].of.i32;
+      const auto give = [&](const char* name, const std::string& text) {
+        const int32_t at = self.put(text);
+        const int32_t status = self.i32(name, {I(run), I(at), I(static_cast<int32_t>(text.size()))});
+        self.free(at);
+        if (status != PB_OK) throw std::runtime_error(std::string(name) + ": " + self.error());
+      };
+      if (h.live.keys) {
+        tk::KeySet keys = h.live.keys();
+        if (!h.keys_sent || *h.keys_sent != keys) {
+          give("pb_page_keys", json(keys).dump());
+          h.keys_sent = std::move(keys);
+        }
+      }
+      if (h.live.tune)
+        if (const auto vars = h.live.tune()) give("pb_page_tune", vars->dump());
+      if (h.live.speed)
+        if (const auto speed = h.live.speed()) {
+          if (self.i32("pb_page_speed", {I(run), F(*speed)}) != PB_OK) throw std::runtime_error("pb_page_speed: " + self.error());
+        }
+      results[0] = I(h.stop.stop_requested() ? 1 : 0);
+    });
+  }
+
+  wasmtime_store_t* store_ = nullptr;
+  wasmtime_context_t* cx_ = nullptr;
+  wasmtime_linker_t* linker_ = nullptr;
+  wasmtime_instance_t instance_{};
+  wasmtime_memory_t memory_{};
+  int32_t page_ = 0;
+  bool broken_ = false;
+  RunHooks* hooks_ = nullptr;
+};
+
+core::PageError page_error(const json& out) {
+  const auto kind = out.value("kind", "") == "variables" ? core::PageError::Kind::variables : core::PageError::Kind::station;
+  return core::PageError(kind, out.value("error", ""), out.value("at", json()));
+}
+
+// The run settings pb_page_info gives, as the session keeps them.
+core::RunSettings run_settings(const json& run) {
+  core::RunSettings s = core::with_overrides(core::RunSettings{}, run);
+  s.mode = run.value("mode", "clock") == "once" ? core::RunSettings::Mode::Once : core::RunSettings::Mode::Clock;
+  return s;
+}
+
+void say_failed(const core::Emit& emit, const std::string& id, const std::string& why) {
+  emit({{"type", "log"}, {"level", "error"}, {"text", why}});
+  emit({{"type", "run.finished"}, {"run", id}, {"status", "failed"}, {"error", why}});
+}
+
+class ModulePage final : public core::Page {
+ public:
+  ModulePage(const StationModule& m, const core::PageStart& start) : module_(m), start_(start), ui_(std::make_unique<Instance>(m, start)) {
+    const json i = ui_->answer("pb_page_info", {});
+    info_ = {.engine = i.value("engine", ""),
+             .domain = i.value("domain", ""),
+             .dir = m.dir,
+             .station_page = i.value("station_page", ""),
+             .run = run_settings(i.value("run", json::object())),
+             .missing_imports = i.value("missing_imports", std::vector<std::string>{}),
+             .station = i.value("station", json()),
+             .variables = i.value("variables", json::array()),
+             .initial_psf = start.psf,
+             .initial_psf_name = start.psf_name};
+  }
+
+  const core::PageInfo& info() const override { return info_; }
+
+  core::PageHello hello() override {
+    const json h = ui("pb_page_hello", {});
+    return {.station_view = h.value("station_view", json()), .flows = h.value("flows", json()), .catalog = h.value("catalog", json()),
+            .graph = h.value("graph", json())};
+  }
+
+  std::vector<json> show(const json& station, const json& variables, bool report) override {
+    json out;
+    try {
+      out = ui("pb_page_show", {station.dump(), variables.dump()}, {I(report ? 1 : 0)});
+    } catch (const std::exception& e) {
+      throw core::PageError(core::PageError::Kind::station, e.what());
+    }
+    if (out.contains("error")) throw page_error(out);
+    return out.value("messages", std::vector<json>{});
+  }
+
+  json values(const json& variables) override {
+    json out;
+    try {
+      out = ui("pb_page_values", {variables.dump()});
+    } catch (const std::exception& e) {
+      throw core::PageError(core::PageError::Kind::variables, e.what());
+    }
+    if (out.contains("error")) throw page_error(out);
+    return out.value("values", json::object());
+  }
+
+  json analyse(const json& request, const json& station, const json& variables) override {
+    try {
+      return ui("pb_page_analyse", {request.dump(), station.dump(), variables.dump()});
+    } catch (const std::exception& e) {
+      return {{"type", "analysis.result"}, {"id", request.value("id", json())}, {"analysis", request.value("analysis", json())}, {"error", e.what()}};
+    }
+  }
+
+  core::FlowStart flow_start(const json& psf) override {
+    const json out = ui("pb_page_flow_start", {psf.is_null() ? std::string() : psf.dump()});
+    if (out.contains("error")) throw std::invalid_argument(out.value("error", ""));
+    return {.graph = out.value("graph", json()), .station = out.value("station", json()), .variables = out.value("variables", json::array()),
+            .run = out.value("run", json()), .misfits = out.value("misfits", std::vector<std::string>{})};
+  }
+
+  std::string run(const std::string& id, const json& graph, const json& station, const json& variables, const json& settings,
+                  const core::Emit& emit, const core::Records& records, const core::LiveRun& live, const std::stop_token& stop) override {
+    std::lock_guard lock(run_mutex_);
+    try {
+      if (!runner_ || runner_->broken()) {
+        runner_.reset();
+        runner_ = std::make_unique<Instance>(module_, start_);
+      }
+    } catch (const std::exception& e) {
+      emit({{"type", "run.started"}, {"run", id}});
+      say_failed(emit, id, e.what());
+      return "failed";
+    }
+    RunHooks hooks{.emit = emit, .records = records, .live = live, .stop = stop};
+    int32_t status = PB_E_FAILED;
+    try {
+      status = runner_->run(hooks, id, graph.dump(), station.is_null() ? "" : station.dump(), variables.is_null() ? "" : variables.dump(),
+                            settings.is_null() ? "" : settings.dump(), live.paced);
+    } catch (const Trapped& e) {
+      // the module stopped mid-run: its run said nothing more, so the host says how it ended
+      say_failed(emit, id, hooks.out_of_memory ? out_of_memory() : std::string("the station's module stopped: ") + e.what());
+      return "failed";
+    } catch (const std::exception& e) {
+      say_failed(emit, id, e.what());
+      return "failed";
+    }
+    if (status == PB_OK) return "done";
+    if (status == PB_CANCELLED) return "cancelled";
+    if (status != PB_E_FAILED) say_failed(emit, id, runner_->error());  // refused before it ran: nothing said yet
+    return "failed";
+  }
+
+ private:
+  // A call on the session's instance, made again after a trap left it broken.
+  json ui(const char* name, std::initializer_list<std::string_view> texts, std::initializer_list<wasmtime_val_t> after = {}) {
+    std::lock_guard lock(ui_mutex_);
+    if (!ui_ || ui_->broken()) {
+      ui_.reset();
+      ui_ = std::make_unique<Instance>(module_, start_);
+    }
+    try {
+      return ui_->answer(name, texts, after);
+    } catch (const Trapped& e) {
+      throw std::runtime_error(std::string("the station's module stopped: ") + e.what());
+    }
+  }
+
+  const StationModule& module_;
+  core::PageStart start_;
+  core::PageInfo info_;
+  std::mutex ui_mutex_, run_mutex_;
+  std::unique_ptr<Instance> ui_;      // the session's calls, on its socket's thread
+  std::unique_ptr<Instance> runner_;  // runs, on the run's thread
+};
+
+class FailedPage final : public core::Page {
+ public:
+  FailedPage(std::string engine, std::string why) : why_(std::move(why)) { info_.engine = std::move(engine); }
+  const core::PageInfo& info() const override { return info_; }
+  core::PageHello hello() override {
+    return {.station_view = {{"view", "scene"}}, .flows = json::array({"signal"}), .catalog = {{"type", "catalog"}, {"blocks", json::array()}},
+            .graph = {{"nodes", json::array()}, {"edges", json::array()}}};
+  }
+  std::vector<json> show(const json&, const json&, bool) override { throw core::PageError(core::PageError::Kind::station, why_); }
+  json values(const json&) override { return json::object(); }
+  json analyse(const json& request, const json&, const json&) override {
+    return {{"type", "analysis.result"}, {"id", request.value("id", json())}, {"analysis", request.value("analysis", json())}, {"error", why_}};
+  }
+  core::FlowStart flow_start(const json&) override {
+    return {.graph = {{"nodes", json::array()}, {"edges", json::array()}}, .station = nullptr, .variables = json::array()};
+  }
+  std::string run(const std::string& id, const json&, const json&, const json&, const json&, const core::Emit& emit, const core::Records&,
+                  const core::LiveRun&, const std::stop_token&) override {
+    emit({{"type", "run.started"}, {"run", id}});
+    say_failed(emit, id, why_);
+    return "failed";
+  }
+
+ private:
+  std::string why_;
+  core::PageInfo info_;
+};
+
+}  // namespace
+
+std::string out_of_memory() {
+  return "the station ran out of memory: a station may use " + std::to_string(module_cache::kStationMemory >> 30) + " GiB";
+}
+
+StationModule load(const fs::path& wasm, const fs::path& descriptor, const fs::path& cache_root) {
+  StationModule m{.engine = module_cache::station_engine(), .module = nullptr, .descriptor = read_file(descriptor, "descriptor"),
+                  .dir = descriptor.parent_path()};
+  const std::string bytes = read_file(wasm, "module");
+  try {
+    m.module = module_cache::compile(m.engine.get(), bytes, cache_root).module;
+  } catch (const std::exception& e) {
+    throw std::runtime_error(std::string("the station's module can't run here: ") + e.what());
+  }
+  return m;
+}
+
+std::unique_ptr<core::Page> module_page(const StationModule& module, const core::PageStart& start) {
+  try {
+    return std::make_unique<ModulePage>(module, start);
+  } catch (const Trapped& e) {
+    throw std::runtime_error(std::string("the station's module stopped as it opened: ") + e.what());
+  }
+}
+
+std::unique_ptr<core::Page> failed_page(std::string engine, std::string why) {
+  return std::make_unique<FailedPage>(std::move(engine), std::move(why));
+}
+
+}  // namespace paperboat::station

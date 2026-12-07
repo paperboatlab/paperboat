@@ -1,0 +1,242 @@
+// paperboat-station (pb#301), run as Simplicial runs it: a station's module served live over the protocol's
+// WebSocket and run headless (--run), every number from the module. The test station is Simplicial's own
+// (engine/tests/module-station: a tank fed a Number, its level on a Scope), built as a module from the pinned SDK;
+// hungry (tests/station-host/hungry) grows past the station's memory.
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <ixwebsocket/IXWebSocket.h>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "paperboat/process.hpp"
+#include "wasm_bytes.hpp"
+
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+using Catch::Matchers::ContainsSubstring;
+using paperboat::ProcessRunner;
+
+namespace {
+
+const fs::path kHost = PAPERBOAT_STATION_BIN;
+const fs::path kModule = PAPERBOAT_TEST_STATION_MODULE, kDescriptor = PAPERBOAT_TEST_STATION_DESCRIPTOR;
+const fs::path kHungry = PAPERBOAT_TEST_HUNGRY_MODULE, kHungryDescriptor = PAPERBOAT_TEST_HUNGRY_DESCRIPTOR;
+
+// A home of the test's own: the precompile cache goes there, never in the user's
+fs::path home() {
+  static const fs::path h = [] {
+    const fs::path p = fs::temp_directory_path() / ("pb-station-host-test-" + std::to_string(::getpid()));
+    fs::create_directories(p);
+    return p;
+  }();
+  return h;
+}
+std::vector<std::pair<std::string, std::string>> env() { return {{"PAPERBOAT_HOME", home().string()}}; }
+
+std::vector<json> lines(const std::string& text) {
+  std::vector<json> out;
+  std::istringstream in(text);
+  for (std::string line; std::getline(in, line);)
+    if (!line.empty()) out.push_back(json::parse(line));
+  return out;
+}
+std::vector<json> of_type(const std::vector<json>& messages, const std::string& type) {
+  std::vector<json> out;
+  for (const auto& m : messages)
+    if (m.value("type", "") == type) out.push_back(m);
+  return out;
+}
+
+paperboat::ProcessResult headless(const fs::path& module, const fs::path& descriptor, std::vector<std::string> more = {}) {
+  std::vector<std::string> args = {kHost.string(), "--module", module.string(), "--descriptor", descriptor.string(), "--run"};
+  args.insert(args.end(), more.begin(), more.end());
+  return ProcessRunner::run_sync(args, {}, env(), std::chrono::seconds(60));
+}
+
+// The protocol's client, as the page is: every message it got, samples unbatched (a `signals` message's list)
+struct Client {
+  ix::WebSocket ws;
+  std::mutex mutex;
+  std::condition_variable got;
+  std::vector<json> messages;
+  bool open = false;
+
+  explicit Client(int port) {
+    ws.setUrl("ws://127.0.0.1:" + std::to_string(port) + "/");
+    ws.disableAutomaticReconnection();
+    ws.setOnMessageCallback([this](const ix::WebSocketMessagePtr& m) {
+      std::lock_guard lock(mutex);
+      if (m->type == ix::WebSocketMessageType::Open) open = true;
+      if (m->type == ix::WebSocketMessageType::Message) {
+        json j = json::parse(m->str);
+        if (j.value("type", "") == "signals")
+          for (auto& s : j["list"]) messages.push_back(std::move(s));
+        else messages.push_back(std::move(j));
+      }
+      got.notify_all();
+    });
+  }
+  bool wait_for(const std::string& type, std::chrono::seconds within = std::chrono::seconds(30)) {
+    std::unique_lock lock(mutex);
+    return got.wait_for(lock, within, [&] {
+      for (const auto& m : messages)
+        if (m.value("type", "") == type) return true;
+      return false;
+    });
+  }
+  std::vector<json> all() {
+    std::lock_guard lock(mutex);
+    return messages;
+  }
+};
+
+// A station host on a port of its own, stopped by its PID when the test ends
+struct Live {
+  int pid = -1;
+  int port = 0;
+  Live(const fs::path& module, const fs::path& descriptor) {
+    static int next = 47600 + static_cast<int>(::getpid() % 200);
+    port = next++;
+    pid = ProcessRunner::run_detached({kHost.string(), "--module", module.string(), "--descriptor", descriptor.string(), "--port",
+                                       std::to_string(port)},
+                                      {}, env(), home() / ("host-" + std::to_string(port) + ".log"));
+    REQUIRE(pid > 0);
+  }
+  ~Live() {
+    if (pid > 0) ProcessRunner::kill_pid(pid);
+  }
+  // A client connected once the host listens
+  std::unique_ptr<Client> connect() {
+    for (int i = 0; i < 100; ++i) {
+      auto c = std::make_unique<Client>(port);
+      c->ws.start();
+      {
+        std::unique_lock lock(c->mutex);
+        if (c->got.wait_for(lock, std::chrono::milliseconds(200), [&] { return c->open; })) return c;
+      }
+      c->ws.stop();
+    }
+    FAIL("paperboat-station never listened on " << port);
+    return nullptr;
+  }
+};
+
+}  // namespace
+
+TEST_CASE("paperboat-station --run runs the station's starter in its module, as the station's own --run") {
+  const auto r = headless(kModule, kDescriptor);
+  INFO(r.stderr_text);
+  REQUIRE(r.exit_code == 0);
+  const auto messages = lines(r.stdout_text);
+  const auto signals = of_type(messages, "signal");
+  CHECK(signals.size() == 101);  // the starter's Scope, t = 0 … 1 at dt 0.01
+  CHECK(signals.front() == json({{"type", "signal"}, {"node", "scope"}, {"port", "a"}, {"t", 0.0}, {"v", 0.2}}));
+  REQUIRE_FALSE(of_type(messages, "run.finished").empty());
+  CHECK(of_type(messages, "run.finished").back()["status"] == "done");
+  // --var and --duration reach it as they reach the station's own program
+  const auto shorter = headless(kModule, kDescriptor, {"--duration", "0.5"});
+  CHECK(of_type(lines(shorter.stdout_text), "signal").size() == 51);
+  // the module was compiled once, then loaded from the precompile cache
+  bool cached = false;
+  for (const auto& e : fs::recursive_directory_iterator(home() / "cache" / "modules"))
+    if (e.path().extension() == ".cwasm") cached = true;
+  CHECK(cached);
+}
+
+TEST_CASE("paperboat-station serves the Station page live: the handshake, and a run's samples equal to --run's") {
+  const auto want = of_type(lines(headless(kModule, kDescriptor).stdout_text), "signal");
+  REQUIRE(want.size() == 101);
+
+  Live host(kModule, kDescriptor);
+  auto client = host.connect();
+  REQUIRE(client->wait_for("graph.load"));
+  const auto hello = of_type(client->all(), "hello");
+  REQUIRE(hello.size() == 1);
+  CHECK(hello[0]["engine"] == "module-station");
+  CHECK_FALSE(of_type(client->all(), "catalog").empty());
+  CHECK_FALSE(of_type(client->all(), "scene").empty());
+  const json graph = of_type(client->all(), "graph.load")[0]["graph"];
+
+  client->ws.send(json({{"type", "graph.run"}, {"graph", graph}, {"settings", json::object()}}).dump());
+  REQUIRE(client->wait_for("run.finished", std::chrono::seconds(60)));
+  const auto all = client->all();
+  CHECK(of_type(all, "run.finished").back()["status"] == "done");
+  auto got = of_type(all, "signal");
+  REQUIRE(got.size() == want.size());
+  for (std::size_t i = 0; i < got.size(); ++i) {
+    INFO("sample " << i);
+    CHECK(got[i] == want[i]);
+  }
+  client->ws.stop();
+}
+
+TEST_CASE("a station that grows past its 1 GiB fails, and its run says why, live and headless") {
+  const auto r = headless(kHungry, kHungryDescriptor);
+  CHECK(r.exit_code == 1);
+  const auto finished = of_type(lines(r.stdout_text), "run.finished");
+  REQUIRE(finished.size() == 1);
+  CHECK(finished[0]["status"] == "failed");
+  CHECK_THAT(finished[0].value("error", ""), ContainsSubstring("ran out of memory") && ContainsSubstring("1 GiB"));
+
+  Live host(kHungry, kHungryDescriptor);
+  auto client = host.connect();
+  REQUIRE(client->wait_for("graph.load"));
+  const json graph = of_type(client->all(), "graph.load")[0]["graph"];
+  client->ws.send(json({{"type", "graph.run"}, {"graph", graph}, {"settings", json::object()}}).dump());
+  REQUIRE(client->wait_for("run.finished", std::chrono::seconds(60)));
+  const auto live = of_type(client->all(), "run.finished");
+  CHECK(live.back()["status"] == "failed");
+  CHECK_THAT(live.back().value("error", ""), ContainsSubstring("ran out of memory"));
+  // the host goes on: the next run starts in a fresh instance, and fails the same way
+  client->ws.send(json({{"type", "graph.run"}, {"graph", graph}, {"settings", json::object()}}).dump());
+  for (int i = 0; i < 300 && of_type(client->all(), "run.finished").size() < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  CHECK(of_type(client->all(), "run.finished").size() == 2);
+  client->ws.stop();
+}
+
+TEST_CASE("a module the station engine refuses still gets a page, whose runs say why") {
+  const fs::path relaxed = home() / "relaxed.wasm";
+  std::ofstream(relaxed, std::ios::binary) << wasm_bytes::kRelaxed;
+  const auto r = headless(relaxed, kDescriptor);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("can't run here"));
+  const auto finished = of_type(lines(r.stdout_text), "run.finished");
+  REQUIRE(finished.size() == 1);
+  CHECK(finished[0]["status"] == "failed");
+  CHECK_THAT(finished[0].value("error", ""), ContainsSubstring("can't run here"));
+
+  Live host(relaxed, kDescriptor);
+  auto client = host.connect();
+  REQUIRE(client->wait_for("hello"));
+  client->ws.send(json({{"type", "graph.run"}, {"graph", {{"nodes", json::array()}, {"edges", json::array()}}}, {"settings", json::object()}}).dump());
+  REQUIRE(client->wait_for("run.finished"));
+  CHECK_THAT(of_type(client->all(), "run.finished").back().value("error", ""), ContainsSubstring("can't run here"));
+  client->ws.stop();
+}
+
+TEST_CASE("a module for station ABI 1 is refused with how to build it again") {
+  // an ABI 1 module: instantiates (its imports are a subset), then pb_abi says 1
+  const std::string abi1 = [] {
+    using namespace wasm_bytes;
+    // (func (export "pb_abi") (result i32) i32.const 1) (memory (export "memory") 1) (func (export "_initialize"))
+    return wasm({section(1, vec({bytes({0x60, 0x00, 0x01, 0x7f}), bytes({0x60, 0x00, 0x00})})), section(3, vec({bytes({0x00}), bytes({0x01})})),
+                 section(5, vec({bytes({0x00, 0x01})})),
+                 section(7, vec({named("pb_abi") + bytes({0x00, 0x00}), named("memory") + bytes({0x02, 0x00}), named("_initialize") + bytes({0x00, 0x01})})),
+                 section(10, vec({body(bytes({0x41, 0x01})), body("")}))});
+  }();
+  const fs::path module = home() / "abi1.wasm";
+  std::ofstream(module, std::ios::binary) << abi1;
+  const auto r = headless(module, kDescriptor);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("station ABI 1") && ContainsSubstring("paperboat module build"));
+}

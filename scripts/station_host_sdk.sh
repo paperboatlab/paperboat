@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# usage: scripts/station_host_sdk.sh <dir> [--sdk-only] : what paperboat-station (pb#301) builds against, in <dir>
+#   <dir>/simplicial  Simplicial at SIMPLICIAL_COMMIT (a commit names its content: the pin)
+#   <dir>/sdk         its native SDK, static (PAPERBOAT_SHARED_LIBS=OFF), installed: the host links its protocol
+#                     (core::Session, serve, main) and never computes with it
+#   <dir>/modules     with the tests (not --sdk-only): Simplicial's test station (engine/tests/module-station) and
+#                     tests/station-host/hungry built as station.wasm, with Simplicial's pinned wasi-sdk
+# and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
+set -euo pipefail
+SIMPLICIAL_COMMIT=4bbad65550ba96fdd8d876bf50cb02c826b3b3e0  # until W4's Simplicial release: #353, #354 and #355
+here=$(cd "$(dirname "$0")/.." && pwd)
+dir=${1:?usage: scripts/station_host_sdk.sh <dir> [--sdk-only]}
+sdk_only=${2:-}
+mkdir -p "$dir"
+dir=$(cd "$dir" && pwd)
+src=$dir/simplicial
+export CMAKE_GENERATOR=${CMAKE_GENERATOR:-Ninja} CMAKE_BUILD_PARALLEL_LEVEL=${JOBS:-2}
+
+if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT" ]; then
+  rm -rf "$src"
+  git init -q "$src"
+  git -C "$src" fetch -q --depth 1 https://github.com/paperboatlab/simplicial "$SIMPLICIAL_COMMIT"
+  git -C "$src" checkout -q FETCH_HEAD
+fi
+
+if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT" ]; then
+  rm -rf "$dir/sdk" "$dir/sdk-build"
+  nice -n 15 cmake -S "$src/engine" -B "$dir/sdk-build" -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_BUILD_TESTS=OFF -DPAPERBOAT_BUILD_TOOLS=OFF \
+    -DPAPERBOAT_SHARED_LIBS=OFF -DPAPERBOAT_INSTALL=ON -DCMAKE_INSTALL_PREFIX="$dir/sdk" ${CMAKE_OSX_DEPLOYMENT_TARGET:+-DCMAKE_OSX_DEPLOYMENT_TARGET=$CMAKE_OSX_DEPLOYMENT_TARGET} >&2
+  nice -n 15 cmake --build "$dir/sdk-build" >&2
+  nice -n 15 cmake --install "$dir/sdk-build" >&2
+  echo "$SIMPLICIAL_COMMIT" > "$dir/sdk.stamp"
+fi
+args=(-DPAPERBOAT_SIMPLICIAL_SDK="$dir/sdk")
+
+if [ "$sdk_only" != --sdk-only ]; then
+  stamp="$SIMPLICIAL_COMMIT $(cat "$here"/tests/station-host/hungry/main.cpp "$here"/tests/station-host/hungry/domain/* | sha256sum | cut -d' ' -f1)"
+  if [ "$(cat "$dir/modules.stamp" 2>/dev/null || true)" != "$stamp" ]; then
+    eval "$("$src/scripts/wasm_toolchain.sh" "$dir/wasm-tools")"
+    export WASI_SDK_PREFIX
+    rm -rf "$dir/modules"
+    "$src/scripts/build_station_module.sh" "$src/engine/tests/module-station" "$dir/modules/module-station" >&2
+    "$src/scripts/build_station_module.sh" "$here/tests/station-host/hungry" "$dir/modules/hungry" >&2
+    echo "$stamp" > "$dir/modules.stamp"
+  fi
+  args+=(-DPAPERBOAT_TEST_STATION_MODULE="$dir/modules/module-station/station.wasm"
+         -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$src/engine/tests/module-station/descriptor.toml"
+         -DPAPERBOAT_TEST_HUNGRY_MODULE="$dir/modules/hungry/station.wasm")
+fi
+printf '%s\n' "${args[@]}"

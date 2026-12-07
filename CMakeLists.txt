@@ -14,6 +14,13 @@ include(GNUInstallDirs)
 
 option(PAPERBOAT_BUILD_TESTS "Build the Catch2 tests" ${PROJECT_IS_TOP_LEVEL})
 
+# paperboat-station (pb#301) builds against Simplicial's native SDK, static (PAPERBOAT_SIMPLICIAL_SDK, its install
+# prefix), with Wasmtime's C API (PAPERBOAT_WASMTIME). The SDK's prefix comes first, so this build takes its nlohmann_json.
+set(PAPERBOAT_SIMPLICIAL_SDK "" CACHE PATH "Simplicial's SDK, native and static (its install prefix): builds paperboat-station")
+if(PAPERBOAT_SIMPLICIAL_SDK)
+  list(PREPEND CMAKE_PREFIX_PATH ${PAPERBOAT_SIMPLICIAL_SDK})
+endif()
+
 include(FetchContent)
 # The system's first (json-devel, nlohmann-json3-dev, brew's nlohmann-json); else the release, from three URLs:
 # ExternalProject tries each in turn, so a failed download (GitHub's asset store answering 618, pb#218) is tried again.
@@ -87,6 +94,18 @@ if(PAPERBOAT_WASMTIME)
   if(UNIX AND NOT APPLE)
     target_link_libraries(paperboat_module_host PUBLIC m)
   endif()
+endif()
+
+# The station host (pb#301): a station's Station page and headless runs, every number from its module (station ABI 2)
+if(PAPERBOAT_SIMPLICIAL_SDK)
+  if(NOT PAPERBOAT_WASMTIME)
+    message(FATAL_ERROR "paperboat-station needs PAPERBOAT_WASMTIME (scripts/wasmtime.sh) as well as PAPERBOAT_SIMPLICIAL_SDK")
+  endif()
+  set(PAPERBOAT_NO_INSTALLED_TOOLKITS ON)  # this machine's toolkits never go into the host
+  find_package(Paperboat 0.2 CONFIG REQUIRED)
+  add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
+  target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
+  install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
 endif()
 
 add_executable(paperboatd src/daemon/main.cpp)
