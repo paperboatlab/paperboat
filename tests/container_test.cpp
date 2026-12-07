@@ -617,7 +617,8 @@ fs::path fake_build_runtime(const fs::path& extra, const std::pair<std::string, 
   const fs::path dir = extra / "wasm-build";
   fs::create_directories(dir / "lib");
   std::ofstream toml(dir / "runtime.toml");
-  toml << "name = \"wasm-build\"\nversion = \"0.0.1\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+  // above the shipped wasm-build's version (enabled since its image is pinned): the highest version is the one leased
+  toml << "name = \"wasm-build\"\nversion = \"99.0.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
        << "[image]\nref = \"" << image.first << "\"\ndigest = \"" << image.second << "\"\n[mounts]\nonly = [\"project\", \"work\"]\n";
   // the installation's copy, never mounted: the image's own build runs
   std::ofstream(dir / "lib" / "build-module.sh") << "echo 'the installation copy ran' >&2; exit 7\n";
