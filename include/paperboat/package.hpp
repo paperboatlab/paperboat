@@ -39,6 +39,8 @@ struct Addon {
   std::string host;                   // a range over the declaring app's or runtime's version
   bool optional = false;              // its failure doesn't fail the package
   std::string edition;                // installed only with an entitlement covering it (pb#262)
+  std::string description;            // what it is, in a line (an example's, shown and searched before install, pb#296)
+  std::string app;                    // the app it opens in, when it is opened in one (an example's, pb#296)
 };
 
 struct PackageManifest {

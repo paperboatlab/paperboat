@@ -54,6 +54,10 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
    - ``provides``: what the add-on provides (block types, modules, libraries).
    - ``host``: a version range over the app or runtime that declares the kind.
    - ``optional = true``: the add-on may fail without failing the package.
+   - ``description``: what it is, in one line (at most 500 characters). ``package search`` matches it,
+     and an index shows it before the package is installed (an example's, pb#296).
+   - ``app``: the app it opens in, for an add-on that is opened in one (an example). It is said before
+     install; installed, an example's own ``example.toml`` decides.
    - An add-on is unique by kind and name within a package.
 
 ``source``
@@ -168,6 +172,13 @@ paperboat-examples is retired (P9), its groups are listed too; a package example
 don't have, whose newest version in an index has that example, it offers to install the package: in a
 terminal it asks, installs it and opens the example. With ``--json`` or no terminal it fails (exit 2),
 and ``--json`` gives ``{"error", "install": {"package", "version", "command"}}`` for an app to offer.
+
+**Before install.** An index entry lists a package's add-ons, so its examples are known before it is
+installed. ``package search <text>`` also matches every add-on's name and ``description`` (and gives
+both, with ``app``, in ``--json``). ``example search <text> --index`` adds the examples of the packages
+you don't have, from the newest version in the index that owns each name: ``source`` ``index``, with
+``package``, ``version``, ``index`` and ``install`` (the command); in a table, ``(install <package>
+<version>)``.
 
 Adding one add-on: ``paperboat addon``
 --------------------------------------

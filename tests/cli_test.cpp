@@ -2688,6 +2688,52 @@ TEST_CASE("example list|search|open over installed packages: ids, --package, the
   fs::remove_all(kHome / "examples");
 }
 
+TEST_CASE("examples from the index: package search finds a package by its examples; example search --index lists them", "[cli][examples]") {
+  const fs::path index = kHome / "ex-index3";
+  fs::remove_all(index);
+  fs::create_directories(index / "packages" / "carts");
+  std::ofstream(index / "index.toml") << "paperboat-index = 1\nname = \"ex-index3\"\n";
+  std::ofstream(index / "packages" / "carts" / "2.0.0.toml")
+      << "paperboat-package = 1\n[package]\nname = \"carts\"\nversion = \"2.0.0\"\ndescription = \"Carts\"\n[[addon]]\nkind = \"example\"\nname = \"pole\"\n"
+         "description = \"Balance an inverted pendulum\"\napp = \"simplicial\"\n"
+         "source = { git = \"https://example.com/carts.git\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+  REQUIRE(cli({"index", "add", "ex-index3", index.string()}).ok());
+  const std::pair<std::string, std::string> none{"PAPERBOAT_EXAMPLES_DIR", (kHome / "no-such-examples").string()};
+
+  // package search: an example's name and line find its package; each add-on says its description and app
+  auto r = cli({"package", "search", "pendulum", "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  auto j = json::parse(r.stdout_text);
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["name"] == "carts");
+  CHECK(j[0]["addons"][0]["description"] == "Balance an inverted pendulum");
+  CHECK(j[0]["addons"][0]["app"] == "simplicial");
+
+  // example search: not without --index; with it, marked with the package to install
+  CHECK_THAT(cli({"example", "search", "pendulum"}, {}, {none}).stdout_text, ContainsSubstring("No example matches"));
+  r = cli({"example", "search", "pendulum", "--index", "--json"}, {}, {none});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  j = json::parse(r.stdout_text);
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["id"] == "carts/pole");
+  CHECK(j[0]["source"] == "index");
+  CHECK(j[0]["app"] == "simplicial");
+  CHECK(j[0]["version"] == "2.0.0");
+  CHECK(j[0]["install"] == "paperboat package install carts");
+  CHECK(json::parse(cli({"example", "search", "--index", "pole", "--json"}, {}, {none}).stdout_text).size() == 1);  // --index first, then the text
+  CHECK(json::parse(cli({"example", "search", "pole", "--app", "julix", "--index", "--json"}, {}, {none}).stdout_text).empty());
+  CHECK_THAT(cli({"example", "search", "pole", "--index"}, {}, {none}).stdout_text, ContainsSubstring("(install carts 2.0.0)"));
+
+  // the manifest: an add-on's app is a name, its description one line
+  const fs::path bad = package_folder("badex", "[[addon]]\nkind = \"example\"\nname = \"x\"\napp = \"no such app\"\nsource = { path = \"kits/kit-a\" }\n");
+  CHECK(cli({"package", "info", "--from", bad.string()}).exit_code == 2);
+  set_version(bad, "badex", "1.0.0", "[[addon]]\nkind = \"example\"\nname = \"x\"\ndescription = \"two\\nlines\"\nsource = { path = \"kits/kit-a\" }\n");
+  CHECK(cli({"package", "info", "--from", bad.string()}).exit_code == 2);
+  REQUIRE(cli({"index", "remove", "ex-index3"}).ok());
+}
+
 TEST_CASE("package update from git: the newest version tag; a failing new version puts the old one back", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("upgit", kKit);
@@ -4895,7 +4941,7 @@ TEST_CASE("the Packages page's reads: every package in the indexes with its add-
   const json all = json::parse(cli({"package", "search", "--json"}).stdout_text);  // no word: every package
   REQUIRE(all.size() == 2);
   CHECK(all[0]["name"] == "ctl");
-  CHECK(all[0]["addons"] == json{{{"kind", "demo-kit"}, {"name", "ctl"}, {"provides", {"ctl_block"}}}});
+  CHECK(all[0]["addons"] == json{{{"kind", "demo-kit"}, {"name", "ctl"}, {"provides", {"ctl_block"}}, {"description", ""}, {"app", ""}}});
   CHECK(all[0]["license"] == "GPL-3.0-only");
   CHECK(all[0]["signed"] == false);
   CHECK(json::parse(cli({"package", "search", "opt", "--json"}).stdout_text).size() == 1);

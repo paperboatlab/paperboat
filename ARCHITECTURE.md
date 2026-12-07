@@ -243,6 +243,9 @@ flowchart LR
   paperboat-examples' groups whose id no package has; `--package`, and `example search <text>` over id, name,
   description, app and package. `example open` of a package that isn't installed but is in an index offers to install it
   (a terminal asks; `--json` fails with `install: {package, version, command}`); `example copy` makes the copy writable.
+  Before install, an add-on's optional `description` and `app` (in the manifest) are known from the index: `package
+  search` matches add-on names and descriptions, and `example search --index` adds the examples of packages you don't
+  have (`source` index, `install`). A valued flag never takes a following `--flag` as its value.
 
 ## 3. Invariants
 

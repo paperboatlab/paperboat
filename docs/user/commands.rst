@@ -78,8 +78,9 @@ Examples
      - What it does
    * - ``example list [--app <app>] [--package <package>] [--refresh]``
      - The examples, each with the app it opens in: your packages' (``<package>/<example>``) and paperboat-examples'
-   * - ``example search <text> [--app <app>]``
-     - The examples with every word of the text in their id, name, description, app or package
+   * - ``example search <text> [--app <app>] [--index]``
+     - The examples with every word of the text in their id, name, description, app or package; ``--index``: the
+       examples of packages you don't have too, each with the package to install
    * - ``example open <example> [--to <folder>] [--no-open]``
      - Open an example where it is, in its app (--to: where its Copy goes). One in a package you don't have: it offers
        to install the package (with ``--json``, it says the command)
@@ -179,7 +180,7 @@ Packages
    * - ``package pack [<folder>] [--to <folder>]``
      - Check a package and write it as one ``.pbpkg`` file to share
    * - ``package search [<text>] | julia <name> [--refresh]``
-     - Search the Paperboat indexes, every package without a word (``package search julia <name>``: Julia's General registry)
+     - Search the Paperboat indexes (names, descriptions, and their add-ons' names and descriptions), every package without a word (``package search julia <name>``: Julia's General registry)
    * - ``package check --needs <json> | <hub folder>``
      - What a file or a hub needs: what you have, and the install known to fit; a range it can't read is said on its row
    * - ``package provides <kind> <symbol>``

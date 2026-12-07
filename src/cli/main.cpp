@@ -160,7 +160,8 @@ Args parse(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string s = argv[i];
     if (s == "--json") a.json_out = true;
-    else if (std::ranges::find(kValued, s) != kValued.end() && i + 1 < argc) a.opt[s] = argv[++i];
+    // a valued flag takes the next word, never another flag (`example search lqr --index --json`)
+    else if (std::ranges::find(kValued, s) != kValued.end() && i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) a.opt[s] = argv[++i];
     else if (s.starts_with("--") && s.size() > 2) a.opt[s] = "1";
     else plain.push_back(s);
   }
@@ -1456,13 +1457,20 @@ int example_list(Args& a) {
 
 // `example search <text> [--app <app>]`: the examples with every word of the text in their id, name, description, app or
 // package, as `example list` gives them.
+std::vector<json> index_examples();  // the examples of packages you don't have, from the indexes (below)
+
 int example_search(Args& a) {
+  // `--index` takes no value here: `example search --index lqr` is the text after it
+  if (a.has("--index") && a.get("--index") != "1" && a.pos.empty()) a.pos = {a.get("--index")}, a.opt["--index"] = "1";
   const std::string text = lower(need_arg(a, "text to search for")), app = a.get("--app");
   std::vector<std::string> words;
   std::istringstream in(text);
   for (std::string w; in >> w;) words.push_back(w);
   json out = json::array();
-  for (auto& x : every_example(false, false)) {
+  std::vector<json> all = every_example(false, false);
+  if (a.has("--index"))
+    for (auto& x : index_examples()) all.push_back(std::move(x));
+  for (auto& x : all) {
     if (!app.empty() && x["app"] != app) continue;
     const std::string hay = lower(x["id"].get<std::string>() + " " + x["name"].get<std::string>() + " " + x["description"].get<std::string>() + " " +
                                   x["app"].get<std::string>() + " " + (x["package"].is_string() ? x["package"].get<std::string>() : ""));
@@ -1470,7 +1478,12 @@ int example_search(Args& a) {
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No example matches \"" << a.arg(0) << "\"\n", 0;
-  print_examples(out);
+  std::vector<std::vector<std::string>> rows;
+  for (const auto& x : out)
+    rows.push_back({x["id"], x["app"], x["name"],
+                    x["source"] == "index" ? "(install " + x["package"].get<std::string>() + " " + x["version"].get<std::string>() + ") " + x["description"].get<std::string>()
+                                           : x["description"].get<std::string>()});
+  print_table({"EXAMPLE", "APP", "NAME", "DESCRIPTION"}, rows);
   return 0;
 }
 
@@ -4178,6 +4191,39 @@ std::optional<json> index_example(const std::string& id) {
   return json{{"package", package}, {"version", m->version}, {"addons", static_cast<int>(m->addons.size())}};
 }
 
+// The examples of the packages you don't have, from the indexes (`example search --index`, pb#296): the newest version
+// of each package (its owning index's), each example add-on as an entry with `source` index, its package and version,
+// `install` (the command) and what its manifest says (`name`, `description`, `app`). Unreadable indexes are skipped.
+std::vector<json> index_examples() {
+  std::set<std::string> have;
+  for (const auto& r : load_all().packages) have.insert(r["name"].value_or(std::string()));
+  const auto kinds = example_kinds();
+  std::vector<LoadedIndex> indexes;
+  try {
+    StdoutToStderr quiet;
+    indexes = load_indexes();
+  } catch (const std::exception& e) {
+    std::cerr << "paperboat: the indexes: " << e.what() << "\n";
+    return {};
+  }
+  std::vector<json> out;
+  for (const auto& li : indexes) {
+    std::set<std::string> names;
+    for (const auto& e : li.index.entries) names.insert(e.name());
+    for (const auto& n : names) {
+      if (have.contains(n) || owner_of(indexes, n) != &li) continue;
+      const PackageManifest* m = li.index.newest(n, "");
+      if (!m) continue;
+      for (const auto& x : m->addons)
+        if (kinds.contains(x.kind))
+          out.push_back({{"id", example_id(n, x.name)}, {"app", x.app}, {"kind", ""}, {"name", x.name}, {"description", x.description},
+                         {"path", nullptr}, {"root", nullptr}, {"cache", false}, {"source", "index"}, {"package", n}, {"version", m->version},
+                         {"index", li.source.name}, {"install", "paperboat package install " + n}});
+    }
+  }
+  return out;
+}
+
 // Each package of the indexes with a toolkit add-on, as toolkits.toml lists it (pb#256): the newest version's repo,
 // description, dependencies (needs) and provides (blocks), and every version's tag and commit. A name is its owner's.
 json index_toolkits() {
@@ -5121,12 +5167,15 @@ int package_index_search(Args& a) {
       const PackageManifest* m = li.index.newest(n, "");
       if (!m) continue;
       std::string hay = m->name + " " + m->label + " " + m->description;
-      for (const auto& x : m->addons)
+      for (const auto& x : m->addons) {
+        hay += " " + x.name + " " + x.description;  // an example's name and line too (pb#296)
         for (const auto& p : x.provides) hay += " " + p;
+      }
       if (lower_text(hay).find(want) == std::string::npos) continue;
       const LoadedIndex* owner = owner_of(indexes, n);
       json addons = json::array();
-      for (const auto& x : m->addons) addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}});
+      for (const auto& x : m->addons)
+        addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}, {"description", x.description}, {"app", x.app}});
       out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()},
                      {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher},
                      {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});

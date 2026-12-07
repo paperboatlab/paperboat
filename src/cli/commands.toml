@@ -66,8 +66,8 @@ group = "Examples"
 [[command]]
 id = "example.search"
 name = "example search"
-args = "<text> [--app <app>]"
-desc = "The examples whose id, name, description, app or package has every word of the text"
+args = "<text> [--app <app>] [--index]"
+desc = "The examples whose id, name, description, app or package has every word of the text (--index: packages you don't have too)"
 group = "Examples"
 
 [[command]]
