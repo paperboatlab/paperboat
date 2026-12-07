@@ -486,13 +486,20 @@ format and how to publish a version; its CI checks every pull request and signs 
 ``<PAPERBOAT_HOME>/cache/indexes/<name>`` and fetched again when the copy is an hour old, or by
 ``index update``. When the fetch fails (offline), the last copy is used and said, with the time it
 was fetched ("offline: using the cache from …"), and the network isn't tried again for 10 minutes. An
-``index update`` that couldn't fetch exits 1. One fetch of an index runs at a time (an flock on
-``cache/indexes/<name>.lock``): a command that finds one running waits for it and then reads its copy, so two
-reads at once (the Launcher's Packages page) never clone over each other or call the index offline (pb#365).
-A read holds that lock shared for as long as it uses the copy (an install, for its whole length), and a fetch swaps the
-copy only while it holds the lock alone, so a read never sees a copy half swapped. A fetch never waits long for a read:
-when another command reads the copy for more than 10 seconds, or the same command still does, it uses the copy there
-and says so ("in use by another command: using the copy from …"), and an ``index update`` exits 1 (pb#367).
+``index update`` that couldn't fetch exits 1.
+
+Two locks keep fetches and reads apart, so no read waits on a fetch:
+
+- ``cache/indexes/<name>.fetch.lock``: one fetch of an index at a time. A fetch holds it while it clones into a
+  folder of its own, so two fetches never clone over each other or call the index offline (pb#365). Reads never
+  take it: a read whose copy is due while another command fetches uses the copy it has ("being fetched by another
+  command: using the copy from …"). Only a read with no copy yet waits for that fetch, and then fetches only if it
+  still needs to; an ``index update`` waits for it and then fetches again (pb#369).
+- ``cache/indexes/<name>.lock``: the copy. A read holds it shared for as long as it uses the copy (an install, for
+  its whole length). A fetch takes it alone only to swap in its new copy (a remove and a rename), so a read never
+  sees a copy half swapped (pb#367). A fetch never waits long for a read: when another command reads the copy for
+  more than 10 seconds, or the same command still does, it keeps the copy there and says so ("in use by another
+  command: using the copy from …"), and an ``index update`` exits 1.
 
 ``package install <name>[@<range>]`` installs from the indexes:
 

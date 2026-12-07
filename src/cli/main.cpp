@@ -3321,15 +3321,19 @@ std::chrono::milliseconds index_lock_wait() {  // 10 s; the tests' PAPERBOAT_TES
 // One refresh of an index at a time, across processes (pb#365): the Launcher's Packages page reads twice at once, and
 // two clones into one folder failed the second and could delete the first. Each clones into a folder of its own, and
 // only a fetch that failed marks the index offline, never a lost race.
-// The fetch holds <name>.lock exclusive; every read holds it shared from its check of the copy until it is done reading
-// (`reading`, held when this returns), so a read never sees the copy half swapped (pb#367). A fetch that can't have the
-// lock within 10 s (a read of another command, an install, holds it), or that this command itself still reads, uses
-// the copy there and says so: it never waits for a read. Never unlinked: a waiter holding the old file's lock would
-// race a new one.
+// Two locks, never unlinked (a waiter holding the old file's lock would race a new one):
+// - <name>.fetch.lock: fetchers only, held exclusive while cloning into their own folder. Readers never touch it, so no
+//   read waits on a clone (pb#369). A read whose copy is due while another command fetches uses the copy it has; one
+//   with no copy at all, or an update asked for, waits for that fetch and then sees whether it still needs one.
+// - <name>.lock: the copy. Every read holds it shared from its check of the copy until it is done reading (`reading`,
+//   held when this returns), so a read never sees the copy half swapped (pb#367). The swap takes it exclusive, for the
+//   remove and the rename only: within 10 s, else the fetch keeps the copy there and says so. It never waits long for a
+//   read (an install holds one for minutes), nor at all for one of this command's own (flock is per open file).
 bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>& reading) {
   reading.reset();
   if (!git_index(s.source)) return true;
-  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed", lock = dir.string() + ".lock";
+  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed", lock = dir.string() + ".lock",
+                 fetch_lock = dir.string() + ".fetch.lock";
   std::error_code ec;
   const auto age = [&](const fs::path& f) { return fs::file_time_type::clock::now() - fs::last_write_time(f, ec); };
   const auto text = [](const fs::path& f) {
@@ -3342,17 +3346,24 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
   static std::set<std::string> refreshed;  // once per command unless forced
   reading = std::make_shared<IndexRead>(lock, s.name);
   if (!force && (refreshed.contains(s.name) || current())) return true;
+  const bool have = fs::exists(dir, ec);
   reading.reset();
   refreshed.insert(s.name);
-  const auto in_use = [&](const std::string& by) {
-    if (!fs::exists(dir, ec)) throw Failure("index " + s.name + " is in use by " + by + ": try again when it is done", 2);
-    std::cerr << "paperboat: index " << s.name << " is in use by " << by << ": using the copy from " << text(stamp) << "\n";
+  const auto keep = [&](const std::string& why) {
+    if (!fs::exists(dir, ec)) throw Failure("index " + s.name + " is " + why + ": try again when it is done", 2);
+    std::cerr << "paperboat: index " << s.name << " is " << why << ": using the copy from " << text(stamp) << "\n";
     return false;
   };
-  const bool fetched = index_readers()[s.name] > 0 ? in_use("this command") : [&] {
-    const TimedLock fetching(lock, index_lock_wait());
-    if (fetching.fd < 0) return in_use("another command");
-    if (!force && current()) return true;  // fetched by another process while this one waited
+  const bool fetched = index_readers()[s.name] > 0 ? keep("in use by this command") : [&] {
+    std::optional<TryLock> tried;
+    std::optional<FileLock> waited;
+    if (have && !force) {  // a copy to read meanwhile: never wait for another command's fetch
+      tried.emplace(fetch_lock);
+      if (tried->fd < 0) return keep("being fetched by another command");
+    } else {
+      waited.emplace(fetch_lock);
+    }
+    if (!force && current()) return true;  // fetched by another command while this one waited
     if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
       std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
                 << text(failed) << ")\n";
@@ -3372,6 +3383,11 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
     try {
       std::ofstream(fresh / ".paperboat-fetched") << now_utc() << "\n";
       test_hold("index-fetched");
+      const TimedLock swapping(lock, index_lock_wait());
+      if (swapping.fd < 0) {
+        fs::remove_all(fresh, ec);
+        return keep("in use by another command");
+      }
       fs::remove_all(dir);
       test_hold("index-swap");
       fs::rename(fresh, dir);

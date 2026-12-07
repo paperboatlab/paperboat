@@ -22,6 +22,9 @@
 
 #ifndef _WIN32
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #endif
 
 using namespace paperboat;
@@ -3982,6 +3985,59 @@ TEST_CASE("a refresh never waits for a read: its own command's returns at once, 
   CHECK(lists_control(reader.get()));
   REQUIRE(cli({"index", "update", "held"}).ok());  // the read done, it fetches
   REQUIRE(cli({"index", "remove", "held"}).ok());
+}
+
+TEST_CASE("no read waits for a fetch: the clone holds a lock of its own, the copy's only for its swap (pb#369)", "[cli][index]") {
+  signed_git_index("stall");
+  const fs::path cache = kHome / "cache" / "indexes" / "stall", stamp = cache / ".paperboat-fetched";
+  const auto fast_read = [&](const std::string& said = "") {
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = cli({"package", "search", "control", "--json"});
+    INFO(r.stderr_text);
+    CHECK(lists_control(r));
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(3));
+    if (!said.empty()) CHECK_THAT(r.stderr_text, ContainsSubstring(said));
+  };
+
+  // a fetch held after its clone, before its swap
+  const fs::path go = kHome / "go-stall";
+  fs::remove(go), fs::remove(go.string() + ".held");
+  auto held = std::async(std::launch::async, [&] {
+    return cli({"index", "update", "stall"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "index-fetched:" + go.string()}});
+  });
+  wait_for(go.string() + ".held");
+  fast_read();
+  fs::last_write_time(stamp, fs::file_time_type::clock::now() - std::chrono::hours(2));
+  fast_read("being fetched by another command: using the copy from");  // due, and another command fetches: the copy there
+  std::ofstream(go) << "go\n";
+  CHECK(held.get().ok());
+
+  // QA's repro: a server that never answers (git insteadOf pointing at it), `index update` stalled on it
+  const int listener = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  REQUIRE(listener >= 0);
+  sockaddr_in at{};
+  at.sin_family = AF_INET, at.sin_addr.s_addr = htonl(INADDR_LOOPBACK), at.sin_port = 0;
+  REQUIRE(::bind(listener, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0);
+  REQUIRE(::listen(listener, 16) == 0);
+  socklen_t len = sizeof at;
+  REQUIRE(::getsockname(listener, reinterpret_cast<sockaddr*>(&at), &len) == 0);
+  const std::string silent = "http://127.0.0.1:" + std::to_string(ntohs(at.sin_port)) + "/stall.git";
+  const std::string source = json::parse(cli({"index", "list", "--json"}).stdout_text)[0]["source"];
+  auto stalled = std::async(std::launch::async, [&] {
+    return cli({"index", "update", "stall"}, {},
+               {{"GIT_CONFIG_COUNT", "1"}, {"GIT_CONFIG_KEY_0", "url." + silent + ".insteadOf"}, {"GIT_CONFIG_VALUE_0", source}});
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+  CHECK(stalled.wait_for(std::chrono::seconds(0)) == std::future_status::timeout);  // still waiting on the server
+  fast_read();
+  fs::last_write_time(stamp, fs::file_time_type::clock::now() - std::chrono::hours(2));
+  fast_read("being fetched by another command");
+  ::close(listener);  // the server goes: the update fails, and keeps the copy
+  const auto u = stalled.get();
+  INFO(u.stderr_text);
+  CHECK(u.exit_code == 1);
+  CHECK(fs::exists(cache / "index.toml"));
+  REQUIRE(cli({"index", "remove", "stall"}).ok());
 }
 
 TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a published version never changed (pb#256)", "[cli][index]") {
