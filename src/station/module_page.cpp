@@ -404,7 +404,8 @@ class ModulePage final : public core::Page {
              .station = i.value("station", json()),
              .variables = i.value("variables", json::array()),
              .initial_psf = start.psf,
-             .initial_psf_name = start.psf_name};
+             .initial_psf_name = start.psf_name,
+             .rebuilds = false};  // its module is built in Paperboat's build image: a restart only relaunches the host
   }
 
   const core::PageInfo& info() const override { return info_; }
