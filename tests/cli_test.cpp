@@ -2555,6 +2555,7 @@ TEST_CASE("example add-ons: by id, read-only in examples/<package>/<example>; up
   CHECK_THAT(r.stdout_text, ContainsSubstring("optim/lqr-cart"));
   REQUIRE(cli({"package", "remove", "optim"}).ok());
   CHECK_FALSE(fs::exists(kHome / "examples" / "optim"));
+  fs::remove_all(kHome / "examples");  // the other example tests start without it
 }
 
 TEST_CASE("addon add example: a loose example is local/<name>; addon remove takes it out", "[cli][addon][examples]") {
@@ -2576,6 +2577,7 @@ TEST_CASE("addon add example: a loose example is local/<name>; addon remove take
   CHECK(cli({"addon", "add", "example", (src / "examples" / "water-tank").string(), "--name", "a/b"}).exit_code == 2);  // a loose one is local's
   REQUIRE(cli({"addon", "remove", "example", "local/water-tank"}).ok());
   CHECK_FALSE(fs::exists(kHome / "examples" / "local"));
+  fs::remove_all(kHome / "examples");  // the other example tests start without it
 }
 
 TEST_CASE("package update from git: the newest version tag; a failing new version puts the old one back", "[cli][package-install]") {
