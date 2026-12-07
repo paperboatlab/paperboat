@@ -18,12 +18,11 @@ revision = 1
 base     = "docker.io/openmodelica/openmodelica:v1.27.1-minimal@sha256:ac9a0223e69b8055d444b42f58ccb9680342b56848c68b81385bf83d7c0ba824"
 
 # The build image (paperboat#300): its own recipe, and the engine's WebAssembly SDK built from simplicial at a pinned
-# commit (`simplicial`): main's, with a station's domain/*.c compiled as C (simplicial#347, pb#385), until Simplicial's
-# next release (0.3.0), then that tag's commit. `version` is that engine's (`-dev` while it is a main commit); the
-# runtime manifest is runtimes/wasm-build/runtime.toml.
+# commit (`simplicial`): main's until the release that carries station ABI 2 (W4, #301: Simplicial 0.4.0), then that
+# tag's commit. `version` is that engine's; the runtime manifest is runtimes/wasm-build/runtime.toml.
 [wasm-build]
-version    = "0.3.0-dev"
+version    = "0.4.0-dev"
 revision   = 1
 base       = "docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
 file       = "images/wasm-build.Containerfile"
-simplicial = "e4e68ba847842ec015fefd1572516f85c63259f8"  # main, with simplicial#347 (domain/*.c) and #351; still station ABI 1. Moves to v0.3.0's commit
+simplicial = "b090aba9d0fed8e741f7914b4f178623e7fb175f"  # main, with W4's station ABI 2 (simplicial#353, #354, #355, #358, #359, #360)
