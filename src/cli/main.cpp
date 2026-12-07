@@ -2359,12 +2359,12 @@ void install_example(const fs::path& from, const fs::path& to) {
   remove_example_folder(incoming);
   remove_example_folder(old);
   copy_example(from, incoming);
-  set_writable(incoming, false);
   if (fs::exists(to, ec)) {
-    set_writable(to, true);  // a folder without write bits can't be renamed on every system
+    set_writable(to, true);  // a folder without write bits can't be renamed (macOS): its write bits go once it is in place
     fs::rename(to, old);
   }
   fs::rename(incoming, to);
+  set_writable(to, false);
   remove_example_folder(old);
 }
 
