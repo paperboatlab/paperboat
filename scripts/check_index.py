@@ -7,12 +7,15 @@ would be refused). With --base (the index is a git repository, e.g. a PR's base)
 that already existed at that revision must be unchanged: a published version is never rewritten, add a new one.
 With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
 key recorded for it there: a Paperboat without it refuses the index, so the key ships in a release first.
+Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, pb#296) must say its `description` and
+`app`, which are shown before install, and its pinned git commit must have an example.toml whose `app` is that app.
 That `paperboat index add` reads the index cleanly is checked by the CI itself. Exits 1 on any failure.
 """
 
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -32,6 +35,41 @@ def pins(root: Path) -> list[str]:
             if have != s["commit"]:
                 now = have[:12] if have else "gone"
                 bad.append(f"{f.relative_to(root)}: {a.get('name')} {s['tag']} is {now}, pinned {s['commit'][:12]}")
+    return bad
+
+
+# The kinds the platform installs as examples: paperboat's own kinds.toml, beside this script's folder.
+EXAMPLE_KINDS = {h["kind"] for h in tomllib.loads((Path(__file__).resolve().parent.parent / "kinds.toml").read_text()).get("handles", [])
+                 if h.get("via") == "example"}
+
+
+def example_toml(git: str, commit: str) -> dict | None:
+    """The example.toml at the top of `git` at `commit`, read; None when there is none (or it can't be fetched)."""
+    with tempfile.TemporaryDirectory() as d:
+        run = lambda *a: subprocess.run(["git", "-C", d, *a], capture_output=True, text=True)
+        if run("init", "-q").returncode or run("fetch", "-q", "--depth", "1", git, commit).returncode:
+            return None
+        shown = run("show", "FETCH_HEAD:example.toml")
+        return tomllib.loads(shown.stdout) if shown.returncode == 0 else None
+
+
+def examples(root: Path) -> list[str]:
+    bad = []
+    for f in sorted(root.glob("packages/*/*.toml")):
+        for a in tomllib.loads(f.read_text()).get("addon", []):
+            if a.get("kind") not in EXAMPLE_KINDS:
+                continue
+            at = f"{f.relative_to(root)}: example {a.get('name')}"
+            missing = [k for k in ("description", "app") if not a.get(k)]
+            if missing:
+                bad.append(f"{at}: say its {' and '.join(missing)} (shown before the package is installed)")
+            s = a.get("source", {})
+            if isinstance(s, dict) and {"git", "commit"} <= s.keys():
+                t = example_toml(s["git"], s["commit"])
+                if t is None:
+                    bad.append(f"{at}: {s['git']} at {s['commit'][:12]} has no example.toml at its top")
+                elif a.get("app") and t.get("app") != a["app"] and not (t.get("kind") == "hub" and a["app"] == "malachite"):
+                    bad.append(f"{at}: its app is {a['app']}, but its example.toml says {t.get('app') or 'none'}")
     return bad
 
 
@@ -76,7 +114,7 @@ def main(argv: list[str]) -> int:
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 2
     root = Path(argv[0])
-    bad = pins(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
+    bad = pins(root) + examples(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
     bad += unreleased_key(root, Path(opts["--platform"])) if "--platform" in opts else []
     print(*bad, sep="\n", file=sys.stderr) if bad else print("index ok")
     return 1 if bad else 0

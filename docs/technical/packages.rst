@@ -608,11 +608,12 @@ An index's CI runs ``scripts/check_index.py <index> [--base <rev>]``: every pinn
 still be what its tag points at, and with ``--base`` (a pull request's base) an entry that already
 existed there must be unchanged: a published version is never rewritten, a new version is added.
 With ``--platform <indexes.toml>`` (a paperboat release's), a declared ``[signing]`` key must be the
-one that release records.
+one that release records. Every example add-on must say its ``description`` and ``app``, and its pinned
+commit must have an ``example.toml`` at its top whose ``app`` is that app (pb#296).
 
-``package search <text>`` lists the newest version of every package whose name, label, description or
-``provides`` has the text; with no text, every package. ``--json`` gives each its label, licence,
-publisher, dependencies, add-ons (kind, name, ``provides``) and whether its index is signed: what the
+``package search <text>`` lists the newest version of every package whose name, label, description,
+add-on names and descriptions, or ``provides`` has the text; with no text, every package. ``--json`` gives each its label, licence,
+publisher, dependencies, add-ons (kind, name, ``provides``, ``description``, ``app``) and whether its index is signed: what the
 Launcher's Available tab lists. ``package provides <kind> <symbol>`` lists the packages with an add-on of
 that kind providing it (the block ``kalman``, the module ``JulixOptim``), the newest version that
 does. ``package search julia <name>`` is still Julia's General registry.

@@ -4533,6 +4533,37 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("v1.0.0 is " + commit.substr(0, 12)));
 
+  // an example add-on (pb#296): says its description and app, and its commit has an example.toml with that app
+  const fs::path exrepo = kHome / "repos" / "ex";
+  fs::remove_all(exrepo);
+  fs::create_directories(exrepo);
+  git(exrepo, {"init", "-q", "-b", "main"});
+  std::ofstream(exrepo / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"Pole\"\n";
+  git(exrepo, {"add", "-A"});
+  git(exrepo, {"commit", "-q", "-m", "one"});
+  git(exrepo, {"tag", "-a", "v1.0.0", "-m", "v1.0.0"});
+  const std::string excommit = git(exrepo, {"rev-parse", "HEAD"});
+  const auto example_entry = [&](const std::string& keys) {
+    fs::create_directories(idx / "packages" / "carts");
+    std::ofstream(idx / "packages" / "carts" / "1.0.0.toml")
+        << "paperboat-package = 1\n[package]\nname = \"carts\"\nversion = \"1.0.0\"\n[[addon]]\nkind = \"example\"\nname = \"pole\"\n" << keys
+        << "source = { git = \"file://" << exrepo.string() << "\", tag = \"v1.0.0\", commit = \"" << excommit << "\" }\n";
+  };
+  entry(commit);
+  example_entry("description = \"Balance it\"\napp = \"simplicial\"\n");
+  r = check();
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  example_entry("");
+  r = check();
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("example pole: say its description and app"));
+  example_entry("description = \"Balance it\"\napp = \"julix\"\n");
+  r = check();
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("its app is julix, but its example.toml says simplicial"));
+  fs::remove_all(idx / "packages" / "carts");
+
   // the index as a repository: a published version changed in a later commit is refused
   entry(commit);
   git(idx, {"init", "-q", "-b", "main"});
