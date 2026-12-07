@@ -4040,6 +4040,8 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
                     2);
   std::vector<std::string> done;
   const bool dry = a.has("--dry-run");
+  const bool dry_json = dry && a.json_out;  // each dependency's plan goes in the JSON, under its row (#387)
+  std::map<std::string, json> dep_plans;
   int plan_code = 0;
   for (const auto& f : order) {
     Cleanup stage;
@@ -4048,10 +4050,36 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
     sub.pos.clear();
     sub.opt["--from"] = stage.p.string();
     sub.opt["again"] = "paperboat package install " + name;
-    sub.json_out = sub.json_out && f.manifest.name == name;
+    sub.json_out = sub.json_out && (f.manifest.name == name || dry_json);
     int got = 0;
     try {
-      if (f.manifest.name == name) {
+      if (dry_json) {  // every plan read back, the package's printed last with its dependencies' in it
+        std::ostringstream said;
+        auto* const out = std::cout.rdbuf(said.rdbuf());
+        try {
+          got = package_install(sub);
+        } catch (...) {
+          std::cout.rdbuf(out);
+          throw;
+        }
+        std::cout.rdbuf(out);
+        // its JSON is what it printed last, from the last line that starts with { (anything before goes to stderr)
+        const std::string text = said.str();
+        std::size_t at = text.rfind("\n{");
+        at = text.starts_with("{") && at == std::string::npos ? 0 : at == std::string::npos ? text.size() : at + 1;
+        json plan = json::parse(text.substr(at), nullptr, false);
+        const bool own = f.manifest.name == name;
+        if (plan.is_discarded()) {  // none: what it said, as it said it
+          (own ? std::cout : std::cerr) << text;
+        } else {
+          std::cerr << text.substr(0, at);
+          if (plan.contains("dependencies"))  // a dependency's own are in its plan already: dependencies come first
+            for (auto& d : plan["dependencies"])
+              if (const auto it = dep_plans.find(d.value("name", std::string())); it != dep_plans.end()) d["plan"] = it->second;
+          if (own) print_json(plan);
+          else dep_plans[f.manifest.name] = std::move(plan);
+        }
+      } else if (f.manifest.name == name) {
         got = package_install(sub);
       } else {
         StdoutToStderr quiet;

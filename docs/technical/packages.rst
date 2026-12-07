@@ -518,8 +518,10 @@ Two locks keep fetches and reads apart, so no read waits on a fetch:
   one node), chosen before anything is installed. An installed dependency, or one already in the
   plan, must fit every range that asks for it, or nothing is installed;
 - then each in order, dependencies first. If one fails, every package this command installed is
-  removed again. With ``--dry-run`` it shows the plan of the package named (one JSON document with
-  ``--json``) and writes nothing (#380).
+  removed again. With ``--dry-run`` it shows the plan of the package named and writes nothing (#380).
+  With ``--json`` that is one JSON document, and each dependency it would install has its own plan in
+  it, under its row in ``dependencies`` (``"plan"``: its version, add-ons and problems, and its own
+  dependencies' the same way); an installed one has none (#387).
 
 The package is recorded as from its index (``index:<index> <name>@<version>``) and stays bound to it:
 ``package update`` looks there, and only there, for a newer version.
