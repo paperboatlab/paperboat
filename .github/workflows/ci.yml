@@ -41,6 +41,8 @@ jobs:
   # The build image runtimes/wasm-build/runtime.toml pins (pb#300), as published: its digest gives the same station.wasm
   # on amd64 and arm64 (under qemu), built from simplicial's test station at the commit the image was built from, as a lease
   # would (read-only project, no network). images.yml's parity gate checks the image it builds; this one the pin.
+  # It also builds simplicial main's test station: a pin older than what main's stations use (domain/*.c, simplicial#347,
+  # which the 0.2.0 image dropped: pb#385) fails here, not in a user's pack.
   wasm-build-pinned:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -101,6 +103,29 @@ jobs:
           echo "$IMAGE: station.wasm amd64 $a, arm64 $b" | tee -a "$GITHUB_STEP_SUMMARY"
           cat out-amd64/station.wasm.json
           [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::the pinned build image gives different station.wasm on amd64 and arm64"; exit 1; }
+      - if: steps.changes.outputs.pin != 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: paperboatlab/simplicial
+          ref: main
+          path: simplicial-main
+          sparse-checkout: engine/tests/module-station
+      - name: The pinned image builds simplicial main's test station
+        if: steps.changes.outputs.pin != 'false'
+        env:
+          IMAGE: ${{ steps.pin.outputs.image }}
+        run: |
+          set -euo pipefail
+          git -C simplicial-main log -1 --format='simplicial main: %H %s'
+          ls simplicial-main/engine/tests/module-station/domain
+          mkdir -p out-main && chmod 777 out-main
+          docker pull -q --platform linux/amd64 "$IMAGE"
+          docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp:rw,size=512m \
+            -v "$PWD/simplicial-main/engine/tests/module-station:/work/project:ro" -v "$PWD/out-main:/work/out" \
+            "$IMAGE" sh /opt/pb/build-module.sh \
+            || { echo "::error::the pinned build image can't build simplicial main's test station: publish and pin an image from a newer simplicial (images/images.toml)"; exit 1; }
+          [ -s out-main/station.wasm ] || { echo "::error::no station.wasm from simplicial main's test station"; exit 1; }
+          echo "$IMAGE: simplicial main's station.wasm $(sha256sum out-main/station.wasm | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
