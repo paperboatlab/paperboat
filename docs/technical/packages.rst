@@ -397,9 +397,10 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    runtime has a user scope; one that hasn't keeps waiting.
 ``skipped``
    A runtime's kind with no user scope can't be installed, so it is left out. A
-   runtime's kind from ``git`` or a ``path`` is left out too: a runtime
-   adds by name or URL, not from a checkout, until pb#260. ``paperboat addon add julia-package <git
-   url>`` adds one yourself.
+   runtime's kind from ``git`` is left out too: a runtime adds by name or URL, not from a checkout,
+   until pb#260. ``paperboat addon add julia-package <git url>`` adds one yourself. One from a
+   ``path`` (a made package's, ``package make``) installs through the runtime's ``add_path`` when the
+   runtime takes files (``make``, #379); for a runtime that takes none it is left out.
 ``incompatible``
    The declaring app's or runtime's version is outside the add-on's ``host`` range.
 ``conflict``
@@ -517,7 +518,8 @@ Two locks keep fetches and reads apart, so no read waits on a fetch:
   one node), chosen before anything is installed. An installed dependency, or one already in the
   plan, must fit every range that asks for it, or nothing is installed;
 - then each in order, dependencies first. If one fails, every package this command installed is
-  removed again.
+  removed again. With ``--dry-run`` it shows the plan of the package named (one JSON document with
+  ``--json``) and writes nothing (#380).
 
 The package is recorded as from its index (``index:<index> <name>@<version>``) and stays bound to it:
 ``package update`` looks there, and only there, for a newer version.

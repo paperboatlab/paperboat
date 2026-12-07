@@ -1699,21 +1699,29 @@ json kind_row(const std::string& kind) {
   return json();
 }
 
-// Review of pb#294: a runtime's [packages] add by name or URL, never from a checkout folder: an add-on of its kind from
-// git or a path is skipped (until P8, pb#260), and the rest of the package installs.
-TEST_CASE("a runtime's add-on from git or a path is skipped, and the rest of the package installs", "[cli][package-install]") {
-  const fs::path dir = package_folder("julia-path", kRuntime + "[[addon]]\nkind = \"julia-package\"\nname = \"JuliaTiny\"\nsource = { path = \"kits/kit-a\" }\n");
-  const auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}).stdout_text);
+// A made package (paperboat#259): a runtime's add-on from a path installs through its [packages] add_path, by the add-on's
+// name. QA on 0.3.1: a Julia or Modelica package made from files installed with 0 add-ons, the plan having skipped it
+// "until pb#260". From git it is still skipped (the julia-package test above).
+TEST_CASE("a runtime's add-on from a path (a made package's) installs through add_path, and is the package's", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const fs::path dir = package_folder("made-lib", "[[addon]]\nkind = \"demo-lib\"\nname = \"MadeLib\"\nsource = { path = \"kits/kit-a\" }\n");
+  const auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}, {}, kNative).stdout_text);
   CHECK(plan["ok"] == true);
-  CHECK(addon(plan, "JuliaTiny")["state"] == "skipped");
-  CHECK_THAT(addon(plan, "JuliaTiny")["why"].get<std::string>(), ContainsSubstring("pb#260"));
-  const auto r = cli({"package", "install", "--from", dir.string()});
+  CHECK(addon(plan, "MadeLib")["state"] == "install");
+  const auto r = cli({"package", "install", "--from", dir.string(), "--json"}, {}, kNative);
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("JuliaTiny skipped"));
-  CHECK(record("tinyrt")["owner"] == "julia-path");
-  CHECK(record("JuliaTiny").is_null());
-  REQUIRE(cli({"package", "remove", "julia-path"}).ok());
+  const json j = json::parse(r.stdout_text, nullptr, false);
+  CHECK(j["installed"].size() == 1);
+  CHECK(j["skipped"].empty());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"folder-MadeLib"});
+  CHECK(record("MadeLib")["owner"] == "made-lib");
+  REQUIRE(cli({"package", "remove", "made-lib"}, {}, kNative).ok());
+  // the runtime's file is folder-MadeLib, the record's MadeLib: removed by name, else a test after this one lists it
+  cli({"package", "remove", "libsrt", "folder-MadeLib"}, {}, kNative);
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+  CHECK(addons().empty());
 }
 
 // Review of pb#295: the version an add put in is recorded, and remove takes that version only (natively omc's user scope
@@ -3531,6 +3539,23 @@ TEST_CASE("package install <name>: the newest version that fits, its dependencie
 
   CHECK_THAT(cli({"package", "install", "nothing-here"}).stderr_text, ContainsSubstring("no package nothing-here in the indexes"));
   CHECK_THAT(cli({"package", "install", "ctl@^9.0.0"}).stderr_text, ContainsSubstring("no version of ctl in ^9.0.0"));
+
+  // a dry run (QA on 0.3.1, B8): the plan, exit 0, one JSON document, and nothing written: no package, no record, no
+  // index-seen hash (it wrote installed.toml outside the packages write lock, and failed)
+  const auto read = [](const fs::path& f) { return fs::exists(f) ? slurp(f) : std::string("(none)"); };
+  const std::string state_before = read(kHome / "packages" / "installed.toml"), seen_before = read(kHome / "packages" / "index-seen.toml");
+  for (const bool as_json : {false, true}) {
+    std::vector<std::string> args = {"package", "install", "ctl", "--dry-run"};
+    if (as_json) args.push_back("--json");
+    const auto d = cli(args);
+    INFO(d.stdout_text << d.stderr_text);
+    CHECK(d.ok());
+    if (as_json) CHECK(json::parse(d.stdout_text, nullptr, false)["ok"] == true);  // one document: the plan
+    CHECK(packages_installed().empty());
+    CHECK(read(kHome / "packages" / "installed.toml") == state_before);
+    CHECK(read(kHome / "packages" / "index-seen.toml") == seen_before);
+  }
+  CHECK(slurp(log).empty());  // no handler asked
 
   auto r = cli({"package", "install", "ctl"});
   INFO(r.stderr_text);

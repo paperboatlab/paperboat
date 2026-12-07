@@ -2057,7 +2057,9 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
     else if (!by[0]->runtime.empty() && project.empty() && by[0]->scope != "user") state = "skipped", why = no_user_scope(by[0]->runtime);
-    else if (!by[0]->runtime.empty() && (a.source.type == "git" || a.source.type == "path"))  // a runtime adds by name or URL, not a checkout
+    // a runtime adds by name or URL, and a made package's folder through add_path, which a runtime that takes files
+    // (`make`) has (#379); not a checkout from git, nor a folder for one that takes none
+    else if (!by[0]->runtime.empty() && (a.source.type == "git" || (a.source.type == "path" && by[0]->make.empty())))
       state = "skipped", why = "a runtime's " + a.kind + " from " + a.source.type + " isn't installed yet (pb#260): add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
@@ -4021,6 +4023,8 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
                         " since it was installed here (its pins changed): refused, nothing was installed · --accept-rewrite takes the new one",
                     2);
   std::vector<std::string> done;
+  const bool dry = a.has("--dry-run");
+  int plan_code = 0;
   for (const auto& f : order) {
     Cleanup stage;
     stage.p = stage_entry(f);
@@ -4029,12 +4033,13 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
     sub.opt["--from"] = stage.p.string();
     sub.opt["again"] = "paperboat package install " + name;
     sub.json_out = sub.json_out && f.manifest.name == name;
+    int got = 0;
     try {
       if (f.manifest.name == name) {
-        package_install(sub);
+        got = package_install(sub);
       } else {
         StdoutToStderr quiet;
-        package_install(sub);
+        got = package_install(sub);
       }
     } catch (const std::exception& e) {
       std::string undone;
@@ -4051,6 +4056,10 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
       const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
       throw Failure(std::string(e.what()) + (undone.empty() ? "" : "\n" + undone + ", installed for it, removed again"), code == 0 ? 1 : code);
     }
+    if (dry) {  // the plan only: nothing installed, so nothing recorded, and no write lock to record it under (#380)
+      plan_code = std::max(plan_code, got);
+      continue;
+    }
     const std::string hash = update::sha256_file(f.entry);
     State now = load_all();
     for (auto& r : now.packages)
@@ -4063,7 +4072,7 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
     remember_seen(f.index, f.manifest.name, f.manifest.version, hash);
     done.push_back(f.manifest.name);
   }
-  return 0;
+  return plan_code;
 }
 
 // ── packages that come with an app (RFC §8, pb#258) ──
