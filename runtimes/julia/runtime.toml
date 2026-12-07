@@ -108,7 +108,7 @@ add_path       = '''import UUIDs; let s = ENV["PAPERBOAT_SOURCE"], n = "{name}",
     rm(t; force=true, recursive=true); println("can't write $n: ", sprint(showerror, e)); exit(1)
   end
   rm(d; force=true, recursive=true); mv(t, d)
-  env = dirname(Base.active_project()); cd(() -> Pkg.develop(path=relpath(d, env)), env)
+  env = mkpath(dirname(Base.active_project())); cd(() -> Pkg.develop(path=relpath(d, env)), env)  # a first install: not there yet
 end; '''
 remove         = '''Pkg.offline(true); Pkg.rm("{name}"); '''
 list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep && println("PKG ", p.name, " ", something(p.version, "")); end'''
