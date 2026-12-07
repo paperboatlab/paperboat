@@ -1982,7 +1982,8 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
         throw std::runtime_error("a [[handles]] scope is user: add-ons are installed for the user, in every folder");
       k.after = h["after"].value_or(std::string());
       k.via = h["via"].value_or(std::string());
-      if (!k.via.empty() && (!platform || (k.via != "app" && k.via != "runtime"))) throw std::runtime_error("via is the platform's own: app or runtime");
+      if (!k.via.empty() && (!platform || (k.via != "app" && k.via != "runtime" && k.via != "example")))
+        throw std::runtime_error("via is the platform's own: app, runtime or example");
       k.cli = cli, k.install = argv_of(h, "install"), k.remove = argv_of(h, "remove"), k.list = argv_of(h, "list"), k.make = argv_of(h, "make");
       file.push_back(std::move(k));
     }
@@ -2032,15 +2033,32 @@ std::set<std::string> kinds_used(const toml::table& e, const std::string& app) {
   return used;
 }
 
+// The kinds kinds.toml gives the platform's example install (via = "example", pb#296).
+std::set<std::string> example_kinds() {
+  std::set<std::string> out;
+  for (const auto& h : entries(load_toml("kinds.toml"), "handles"))
+    if (h["via"].value_or(std::string()) == "example") out.insert(h["kind"].value_or(std::string()));
+  return out;
+}
+
+// An example's id is <package>/<example> (pb#296): two packages may each have an example of one name, so its record,
+// its plan row and its folder (<home>/examples/<package>/<example>) all go by the id, never the bare name.
+std::string example_id(const std::string& package, const std::string& name) { return package + "/" + name; }
+
 PackageManifest package_from(const std::string& from) {
   const fs::path file = fs::path(from).filename() == "paperboat-package.toml" ? fs::path(from) : fs::path(from) / "paperboat-package.toml";
   std::error_code ec;
   if (!fs::is_regular_file(file, ec)) throw Failure("no paperboat-package.toml in " + from, 2);
+  PackageManifest p;
   try {
-    return load_package(file);
+    p = load_package(file);
   } catch (const PackageError& e) {
     throw Failure(e.what(), 2);
   }
+  const auto examples = example_kinds();
+  for (Addon& x : p.addons)
+    if (examples.contains(x.kind)) x.name = example_id(p.name, x.name);
+  return p;
 }
 
 // What installing would do, add-on by add-on: install (to its handler), pending (no installed app or runtime takes its
@@ -2302,6 +2320,63 @@ std::string shell_word(const std::string& w) {
   return q + "'";
 }
 
+// ── examples in packages (pb#296): an `example` add-on is copied to <home>/examples/<package>/<example>, read-only on
+// disk (an example opens read-only; Copy makes the user's own), and replaced whole on update. ──
+
+fs::path example_folder(const std::string& id) {
+  const auto slash = id.find('/');
+  return paths::home() / "examples" / id.substr(0, slash) / id.substr(slash + 1);
+}
+
+// Write bits off (an installed example) or back on (before it is replaced or removed); links are left as they are.
+void set_writable(const fs::path& dir, bool writable) {
+  std::error_code ec;
+  if (!fs::exists(dir, ec)) return;
+  const auto bits = fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write;
+  const auto set = [&](const fs::path& p) {
+    if (fs::is_symlink(p, ec)) return;
+    if (writable) fs::permissions(p, fs::perms::owner_write, fs::perm_options::add, ec);
+    else fs::permissions(p, bits, fs::perm_options::remove, ec);
+  };
+  if (writable) set(dir);  // a folder first, so what is in it can be listed and changed
+  for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) set(it->path());
+  if (!writable) set(dir);
+}
+
+void remove_example_folder(const fs::path& dir) {
+  std::error_code ec;
+  set_writable(dir, true);
+  fs::remove_all(dir, ec);
+  if (ec) throw Failure("could not remove " + dir.string() + ": " + ec.message(), 1);
+}
+
+// The example in `from` as <to>: written beside it and swapped in, so a session open on the old one never sees half a
+// folder; what a build or a run leaves (build/, .venv/, __pycache__/, .git) stays behind, as `example copy` leaves it.
+void install_example(const fs::path& from, const fs::path& to) {
+  const fs::path incoming = to.parent_path() / ("." + to.filename().string() + ".in"), old = to.parent_path() / ("." + to.filename().string() + ".old");
+  std::error_code ec;
+  fs::create_directories(to.parent_path());
+  remove_example_folder(incoming);
+  remove_example_folder(old);
+  copy_example(from, incoming);
+  set_writable(incoming, false);
+  if (fs::exists(to, ec)) {
+    set_writable(to, true);  // a folder without write bits can't be renamed on every system
+    fs::rename(to, old);
+  }
+  fs::rename(incoming, to);
+  remove_example_folder(old);
+}
+
+// An installed example's folder goes; its package's folder too once it is empty.
+void remove_example(const std::string& id) {
+  if (id.find('/') == std::string::npos) return;
+  const fs::path dir = example_folder(id);
+  remove_example_folder(dir);
+  std::error_code ec;
+  if (fs::is_empty(dir.parent_path(), ec)) fs::remove(dir.parent_path(), ec);
+}
+
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw Failure("from where? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
@@ -2420,6 +2495,31 @@ int addon_add(Args& a) {
     fs::create_directories(dest);
     fs::copy_file(source, dest / "runtime.toml", fs::copy_options::overwrite_existing);
     runtime_added = true;
+  } else if (h.via == "example") {  // an example folder, copied to <home>/examples/<package>/<example> (pb#296)
+    if (!folder && !git) throw Failure("an example add-on is a folder with an example.toml, or a repository URL", 2);
+    // a package's example is named by its id; a loose one is local/<its folder's name, or --name>
+    if (!a.has("from-package")) name = example_id("local", name.empty() ? base(folder ? fs::canonical(source).string() : url) : name);
+    const auto slash = name.find('/');
+    if (slash == std::string::npos || !valid_addon_name(name.substr(0, slash)) || !valid_addon_name(name.substr(slash + 1)))
+      throw Failure("which name? '" + name + "' isn't one (letters, digits, . _ -): --name <name>", 2);
+    fs::path dir = fs::absolute(source);
+    struct Stage {
+      fs::path p;
+      ~Stage() {
+        std::error_code e;
+        if (!p.empty()) fs::remove_all(p, e);
+      }
+    } stage;
+    if (git) {
+      stage.p = paths::home() / "cache" / "addons" / (kind + "-" + name);  // armed first: a failed clone leaves nothing
+      commit = fetch_git(url, tag, stage.p), dir = stage.p;
+      refuse_links_out(dir, "repository");
+    }
+    if (folder) refuse_links_out(dir, "folder");
+    if (!fs::is_regular_file(dir / "example.toml", ec)) throw Failure(source + " isn't an example: it has no example.toml", 2);
+    install_example(dir, example_folder(name));
+    version = a.get("addon-version", "");
+    if (!version.empty() && !valid_version(version)) version.clear();
   } else if (h.via == "app") {  // an app's folder, linked as `app install --from` does
     if (!folder) throw Failure("an app add-on is a folder (its release, or a checkout): paperboat app install installs releases", 2);
     if (name.empty()) name = base(fs::canonical(source).string());
@@ -2456,7 +2556,7 @@ int addon_add(Args& a) {
     if (const int code = run_handler(h, h.install, name, dir, version); code != 0)
       throw Failure(h.by + " could not install " + kind + " " + name + " (exit " + std::to_string(code) + ")", 1);
   }
-  if (!valid_addon_name(name)) throw Failure("which name? '" + name + "' isn't one (letters, digits, . _ -): --name <name>", 2);
+  if (h.via != "example" && !valid_addon_name(name)) throw Failure("which name? '" + name + "' isn't one (letters, digits, . _ -): --name <name>", 2);
 
   auto rows = load_state();
   for (const auto& r : rows)  // the same tag fetched again: say when it points somewhere else now
@@ -2514,6 +2614,8 @@ int addon_remove(Args& a) {
     fs::remove_all(paths::home() / "runtimes" / name, ec);  // name is a checked add-on name: never a path
   } else if (h.via == "app") {
     remove_app(name);
+  } else if (h.via == "example") {
+    remove_example(name);
   } else {
     if (h.remove.empty() || h.cli.empty()) throw Failure(h.by + " declares " + kind + " but no remove command for it", 2);
     if (const int code = run_handler(h, h.remove, name, {}); code != 0)
@@ -2551,6 +2653,13 @@ std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::str
   if (h.via == "runtime") {
     for (const auto& d : fs::directory_iterator(paths::home() / "runtimes", ec))
       if (fs::is_regular_file(d.path() / "runtime.toml", ec) && valid_addon_name(d.path().filename().string())) out.insert(d.path().filename().string());
+    return out;
+  }
+  if (h.via == "example") {  // <home>/examples/<package>/<example>/example.toml, by id
+    for (const auto& g : fs::directory_iterator(paths::home() / "examples", ec))
+      for (const auto& x : fs::directory_iterator(g.path(), ec))
+        if (!x.path().filename().string().starts_with(".") && fs::is_regular_file(x.path() / "example.toml", ec))
+          out.insert(example_id(g.path().filename().string(), x.path().filename().string()));
     return out;
   }
   if (h.via == "app") {
@@ -2620,7 +2729,7 @@ int package_doctor(Args& a) {
       std::optional<PackageManifest> man;
       json plan;
       try {
-        man = load_package(m);
+        man = package_from(m.string());
         plan = package_plan(*man);
       } catch (const std::exception&) {
         continue;  // a kept copy it can't read: an update can't put it back either, which install says
@@ -3728,6 +3837,7 @@ int package_install(Args& a) {
         sub.pos = {x.kind, src};
         sub.opt["--name"] = x.name;
         sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
+        sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
         sub.opt["addon-version"] = addon_version(x, p);  // an app's kind: recorded at it, and told the app (QA's N2)
         sub.json_out = false;
         if (in_project) sub.opt["--project"] = project;
@@ -4719,7 +4829,7 @@ void install_waiting(Args& a) {
       }
       Args sub = a;
       sub.pos = {kind, src};
-      sub.opt = {{"--name", name}};
+      sub.opt = {{"--name", name}, {"from-package", owners.empty() ? std::string("?") : owners[0]}};  // an example: by its id (pb#296)
       if (const std::string v = r["addon_version"].value_or(std::string()); !v.empty()) sub.opt["addon-version"] = v;  // QA's N2
       sub.json_out = false;
       {
@@ -4937,7 +5047,7 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
             row["have"] = pv;
             std::error_code mec;
             if (const fs::path kept = kept_source(owners[0], pv) / "paperboat-package.toml"; !pv.empty() && fs::is_regular_file(kept, mec)) try {
-                const PackageManifest m = load_package(kept);
+                const PackageManifest m = package_from(kept.string());
                 if (const auto x = std::ranges::find_if(m.addons, [&](const Addon& ad) { return ad.kind == kind && ad.name == name; }); x != m.addons.end())
                   row["have"] = addon_version(*x, m);
               } catch (const std::exception&) {  // a kept copy it can't read: its package's version, as before

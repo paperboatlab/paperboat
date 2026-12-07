@@ -97,7 +97,7 @@ Kinds: who installs what
 An add-on's ``kind`` goes to the one installed app or runtime that declares it. Nothing in Paperboat
 names a kind or an app, so a new app brings new kinds by shipping its own declaration:
 
-- the platform's ``kinds.toml``: ``app`` and ``runtime`` (:doc:`config`);
+- the platform's ``kinds.toml``: ``app``, ``runtime`` and ``example`` (:doc:`config`);
 - a runtime's ``[packages] kind``: ``julia-package`` (julia), ``python-package`` (python),
   ``modelica-library`` (omc);
 - an installed app's ``<PAPERBOAT_HOME>/apps/<app>/addons.toml``:
@@ -125,6 +125,39 @@ names a kind or an app, so a new app brings new kinds by shipping its own declar
   digits, ``.``, ``_`` and ``-``, or ``handles`` not a list of tables) is skipped whole, with a warning.
   An app counts only while it is installed (its ``<PAPERBOAT_HOME>/apps/<app>.toml`` marker), and a
   runtime by its newest manifest.
+
+Examples in packages: the ``example`` kind
+------------------------------------------
+
+A package can hold its own examples beside its other add-ons. Each is one ``[[addon]]`` of kind ``example``
+whose source is an ordinary example folder, with an ``example.toml`` (``kind``, ``app``, ``name``,
+``description`` and its ``[[check]]``\ s, as paperboat-examples' are):
+
+.. code-block:: toml
+
+   [[addon]]
+   kind   = "example"
+   name   = "lqr-cart"
+   source = { path = "examples/lqr-cart" }
+
+The platform installs it (``via = "example"`` in ``kinds.toml``), so nothing names an app: the app it
+opens in is its own ``example.toml``'s ``app``. An example whose app isn't installed is still installed:
+it is only files.
+
+- **Its id is** ``<package>/<example>``: ``optimization/lqr-cart``. The plan, the record in
+  ``installed.toml`` and ``addon remove`` all name it so, so two packages can each have an example of one
+  name. ``paperboat addon add example <folder>`` adds a loose one as ``local/<folder's name>``.
+- **It goes to** ``<PAPERBOAT_HOME>/examples/<package>/<example>/``, copied without what a build or a run
+  leaves (``build/``, ``.venv/``, ``__pycache__/``, ``.git``), inside the package's install
+  transaction. The folder is read-only on disk: an example opens read-only, and ``example copy`` makes
+  your own.
+- ``package update`` installs the new version's folder whole, so a file the new version dropped is gone,
+  and ``package remove`` deletes it (with its package's folder once that is empty). Copies you made are
+  never touched.
+- ``package doctor`` reports a recorded example whose folder is gone, and one that is there but not
+  recorded.
+
+Listing, searching and opening a package's examples is the next step (pb#296).
 
 Adding one add-on: ``paperboat addon``
 --------------------------------------

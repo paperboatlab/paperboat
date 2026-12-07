@@ -234,6 +234,11 @@ flowchart LR
   `build/`, `.venv/`, `__pycache__/`, `.git/`), never over a folder already there, prints that path, and with
   `--open` opens the copy. Every app's Ctrl+K has **Open example: <name>** for its own examples, and an example's
   window shows the kit's `ExampleBanner` from those parameters: its servers call these three commands.
+  A package's examples are add-ons of kind `example` (pb#296), installed by the platform (`kinds.toml` `via =
+  "example"`): each is copied without what a run leaves, read-only, into `<home>/examples/<package>/<example>/` and
+  recorded by its id `<package>/<example>` (`package_from` names it so, so two packages never share one); a loose
+  `addon add example` is `local/<name>`. Adding one over itself writes the new folder beside it and swaps it in;
+  update removes the old version's folder and installs the new one's whole; remove deletes it; doctor checks it is there.
 
 ## 3. Invariants
 

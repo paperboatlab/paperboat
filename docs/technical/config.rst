@@ -108,7 +108,8 @@ then on ``PATH``, then in a ``paperboat`` checkout next to its own. One ``[[tool
 The platform's add-on kinds: ``kinds.toml``
 -------------------------------------------
 
-The add-on kinds Paperboat itself installs for packages (:doc:`packages`): ``app`` and ``runtime``.
+The add-on kinds Paperboat itself installs for packages (:doc:`packages`): ``app``, ``runtime`` and
+``example``.
 Installed beside ``apps.toml``. One ``[[handles]]`` each, with these keys:
 
 - ``kind`` and ``label``;
@@ -116,7 +117,8 @@ Installed beside ``apps.toml``. One ``[[handles]]`` each, with these keys:
 - ``make``: the file name endings ``package make`` turns into this kind's add-ons
   (``.runtime.toml``);
 - ``via``: how the platform installs it. ``app`` links a folder, as ``app install --from`` does.
-  ``runtime`` copies a ``runtime.toml`` into ``<PAPERBOAT_HOME>/runtimes/<name>/``.
+  ``runtime`` copies a ``runtime.toml`` into ``<PAPERBOAT_HOME>/runtimes/<name>/``. ``example`` copies
+  an example folder, read-only, into ``<PAPERBOAT_HOME>/examples/<package>/<example>/``.
 
 Every other kind is declared by whoever installs it: a runtime's ``[packages] kind``, or an installed
 app's ``<PAPERBOAT_HOME>/apps/<app>/addons.toml``. An app's ``[[handles]]`` adds ``install``,
