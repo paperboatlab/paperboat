@@ -173,8 +173,19 @@ Station modules
 ---------------
 
 A C++ station runs as a WebAssembly module, ``station.wasm``. ``paperboat module build <station>``
-builds it into the station's ``build-wasm/`` (podman or docker), but Paperboat 0.3.1 has no build image
-yet, so there it refuses (*this Paperboat has no build image (wasm-build), so it can't build a station's
+builds it into the station's ``build-wasm/`` (``--to <folder>`` for another folder) in Paperboat's build
+image, which has the compiler and CMake: your computer needs podman or docker, and no compiler or CMake of
+its own. The image is pulled the first time it builds. It prints the module's path, then its sha256, ABI
+and build image. Simplicial's ``pack`` builds a C++ station's module this way when it is missing or stale,
+and Articula's export to a ``.pst`` too (from their releases after Simplicial 0.2.0 and Articula 0.1.1).
+
+Without podman or docker it refuses, and so does ``pack``, writing no ``.pst``: *a station's module is built in
+Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io),
+then try again*. The same happens when ``PAPERBOAT_BACKENDS`` names no container backend
+(``native``, say).
+
+This is from the next release after Paperboat 0.3.1. In 0.3.1 there is no build image yet, so
+``module build`` refuses (*this Paperboat has no build image (wasm-build), so it can't build a station's
 module yet*).
 
 The first run of a module on this computer compiles it to machine code (up to a second for a large

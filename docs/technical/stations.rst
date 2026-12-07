@@ -25,10 +25,16 @@ builds it from the station's sources as they are (``main.cpp`` and ``domain/``) 
 with no network, as your user, that sees two host folders only: a copy of those sources, read-only, and the folder it
 writes the module to. The copy is in Paperboat's own folder, so a station in a cloud (FUSE) folder builds the same way. ``station.wasm`` and ``station.wasm.json`` (its ABI, the build image and its
 sources' hash, which ``pack`` checks) land in ``<station>/build-wasm/``, or ``--to``. ``--json`` prints ``module``,
-``sha256``, ``abi``, ``build_image`` and ``sources``. It needs podman or docker: without either it refuses and says to
-install podman, as ``pack`` does for a C++ station. In Paperboat 0.3.1 the build image (``runtimes/wasm-build``) is
-not enabled yet (``enabled = false``: its image wasn't published and pinned), so ``module build`` refuses there with
-*this Paperboat has no build image (wasm-build), so it can't build a station's module yet*. A station's module, once
+``sha256``, ``abi``, ``build_image`` and ``sources``. It needs podman or docker, and no compiler or CMake on the host:
+without a container backend it can use (none installed, or ``PAPERBOAT_BACKENDS`` naming none) it refuses and says
+to install podman. Simplicial's ``pack`` builds a C++ station's missing or stale module through it, and refuses
+without podman or docker rather than pack one without a module (simplicial#348); Articula's export to a ``.pst``
+calls it too (articula#200). Both are merged after Simplicial 0.2.0 and Articula 0.1.1, so they come with
+their next releases. The build image is pinned by digest, ``paperboat-runtime-wasm-build:0.2.0-r1`` (built
+from Simplicial v0.2.0's engine, amd64 and arm64, the same module bytes on both). This is from the next release after
+Paperboat 0.3.1: in 0.3.1 the build image (``runtimes/wasm-build``) is not enabled yet (``enabled = false``: its image
+wasn't published and pinned), so ``module build`` refuses there with *this Paperboat has no build image (wasm-build),
+so it can't build a station's module yet*. A station's module, once
 built, is compiled to machine code once per machine and kept in the precompile cache, ``<PAPERBOAT_HOME>/cache/modules/``
 (`docs/runtime.md <https://github.com/paperboatlab/paperboat/blob/main/docs/runtime.md>`_, *The precompile cache*).
 

@@ -18,7 +18,9 @@ What you need
   own is older). On macOS: ``brew install node`` or the installer from `nodejs.org <https://nodejs.org/>`_.
 - **Podman** (or Docker) runs the Julia, Python and OpenModelica runtimes in containers. The packages
   suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or
-  OpenModelica on your ``PATH``.
+  OpenModelica on your ``PATH``. A C++ station's module is built only in a container: to build or pack one
+  (``paperboat module build``, Simplicial's ``pack``, Articula's export to a ``.pst``) you need podman or
+  docker, but no compiler or CMake (from the next release after 0.3.1; in 0.3.1 ``module build`` refuses).
 
 Install
 -------
