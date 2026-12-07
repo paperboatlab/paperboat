@@ -246,6 +246,10 @@ flowchart LR
   Before install, an add-on's optional `description` and `app` (in the manifest) are known from the index: `package
   search` matches add-on names and descriptions, and `example search --index` adds the examples of packages you don't
   have (`source` index, `install`). A valued flag never takes a following `--flag` as its value.
+  `example check` is paperboat-examples' golden harness (`golden.py`) in the CLI: each `[[check]]` of an
+  `example.toml` runs headless and its results (`simplicial` protocol lines, `csv`, `json`, `toml`, `exit`) are compared
+  with its golden file; `{<app>}` in a command is `$<APP>_DIR` or the installed app. An id or `--package` runs in a
+  scratch copy (installed examples are read-only), a folder in place; `--update` only for a folder. docs/technical/examples.rst.
 
 ## 3. Invariants
 

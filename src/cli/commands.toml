@@ -71,6 +71,13 @@ desc = "The examples whose id, name, description, app or package has every word 
 group = "Examples"
 
 [[command]]
+id = "example.check"
+name = "example check"
+args = "<example|folder>… [--package <package>] [--update] [--strict] [--list]"
+desc = "Run examples headless and compare their results with their golden files (example.toml's [[check]]s)"
+group = "Examples"
+
+[[command]]
 id = "example.open"
 name = "example open"
 args = "<example> [--to <folder>] [--no-open]"

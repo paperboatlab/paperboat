@@ -16,6 +16,7 @@ protocols themselves are specified in this repository's ``docs/*.md`` and linked
    toolkits
    modelica
    packages
+   examples
    apps
    building
    docs

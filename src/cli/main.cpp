@@ -1588,6 +1588,424 @@ int example_copy(Args& a) {
   return 0;
 }
 
+// ── `example check` (pb#296): paperboat-examples' golden harness (its golden.py and docs/golden.md), moved into
+// paperboat with example.toml. Each [[check]] runs an example headless and compares its results with the golden file
+// beside it, within tolerances: ok, FAIL, skip (a tool or an app it names is missing here) or pending. ──
+
+using ojson = nlohmann::ordered_json;  // a golden file keeps its results in their order, so a diff shows which one moved
+
+struct CheckSkip : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+// A command's words: {dir} is the check's folder, {example} the example's, {repo} the folder its group is in (where
+// paperboat-examples' tools/ are); any other {<app>} is that app's folder: $<APP>_DIR, else the installed app's.
+std::vector<std::string> fill_words(const toml::array& words, const fs::path& cwd, const fs::path& example, const fs::path& repo) {
+  std::vector<std::string> out;
+  static const std::regex kPlace(R"(\{([a-z][a-z0-9-]*)\})");
+  for (const auto& w : words) {
+    std::string word = w.value_or(std::string()), done;
+    std::smatch m;
+    while (std::regex_search(word, m, kPlace)) {
+      const std::string name = m[1].str();
+      std::string place;
+      if (name == "dir") place = cwd.string();
+      else if (name == "example") place = example.string();
+      else if (name == "repo") place = repo.string();
+      else {
+        std::string env = name;
+        for (auto& c : env) c = c == '-' ? '_' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        const char* d = std::getenv((env + "_DIR").c_str());
+        std::error_code ec;
+        place = d && *d ? d : fs::is_directory(app_dir(name), ec) ? fs::canonical(app_dir(name), ec).string() : "";
+        if (place.empty() || !fs::is_directory(place, ec)) throw CheckSkip("no " + name + " here (install it, or set $" + env + "_DIR to a checkout)");
+      }
+      done += m.prefix().str() + place;
+      word = m.suffix().str();
+    }
+    out.push_back(done + word);
+  }
+  return out;
+}
+
+ProcessResult run_step(const std::vector<std::string>& cmd, const fs::path& cwd, double timeout) {
+  const auto r = ProcessRunner::run_sync(cmd, cwd, {}, std::chrono::milliseconds(static_cast<long long>(timeout * 1000)));
+  if (!r.ok()) {
+    std::string words, tail = r.stderr_text.empty() ? r.stdout_text : r.stderr_text;
+    for (const auto& w : cmd) words += (words.empty() ? "" : " ") + w;
+    while (!tail.empty() && std::isspace(static_cast<unsigned char>(tail.back()))) tail.pop_back();
+    if (tail.size() > 600) tail = tail.substr(tail.size() - 600);
+    throw std::runtime_error(words + (r.timed_out ? " timed out" : " exited " + std::to_string(r.exit_code)) + (tail.empty() ? "" : "\n" + tail));
+  }
+  return r;
+}
+
+// A station's --run: protocol messages as JSON lines, ending with run.finished.
+ojson read_simplicial(const std::string& out) {
+  std::vector<ojson> msgs;
+  std::istringstream in(out);
+  for (std::string line; std::getline(in, line);)
+    if (line.starts_with("{")) msgs.push_back(ojson::parse(line, nullptr, false));
+  if (msgs.empty() || !msgs.back().is_object() || msgs.back().value("type", "") != "run.finished") throw std::runtime_error("no run.finished in the output");
+  ojson signals = ojson::object(), logs = ojson::array();
+  for (const auto& m : msgs) {
+    if (!m.is_object()) continue;
+    if (m.value("type", "") == "signal" && m.contains("v") && m["v"].is_number() && m.contains("node")) signals[m["node"].get<std::string>()] = m["v"];
+    if (m.value("type", "") == "log" && m.contains("text")) logs.push_back(m["text"]);
+  }
+  return {{"status", msgs.back().value("status", ojson())}, {"signals", signals}, {"logs", logs}};
+}
+
+// One CSV row's fields: a field may be "quoted", with "" for a quote.
+std::vector<std::string> csv_fields(const std::string& line) {
+  std::vector<std::string> out(1);
+  bool quoted = false;
+  for (std::size_t i = 0; i < line.size(); ++i) {
+    const char c = line[i];
+    if (quoted && c == '"' && i + 1 < line.size() && line[i + 1] == '"') out.back() += '"', ++i;
+    else if (c == '"') quoted = !quoted;
+    else if (c == ',' && !quoted) out.emplace_back();
+    else if (c != '\r') out.back() += c;
+  }
+  return out;
+}
+
+// A CSV with a header row (OpenModelica's <Model>_res.csv): the named columns, each a list of numbers.
+ojson read_table(const fs::path& file, std::vector<std::string> names) {
+  std::ifstream in(file);
+  std::string line;
+  if (!in || !std::getline(in, line)) throw std::runtime_error(file.filename().string() + " has no rows");
+  const auto head = csv_fields(line);
+  std::vector<std::vector<std::string>> rows;
+  while (std::getline(in, line))
+    if (!line.empty()) rows.push_back(csv_fields(line));
+  if (rows.empty()) throw std::runtime_error(file.filename().string() + " has no rows");
+  if (names.empty()) names = head;
+  std::string missing;
+  for (const auto& n : names)
+    if (std::ranges::find(head, n) == head.end()) missing += (missing.empty() ? "" : ", ") + n;
+  if (!missing.empty()) throw std::runtime_error(file.filename().string() + " has no column " + missing);
+  ojson out = ojson::object();
+  for (const auto& n : names) {
+    const auto col = static_cast<std::size_t>(std::ranges::find(head, n) - head.begin());
+    ojson values = ojson::array();
+    for (const auto& r : rows) values.push_back(col < r.size() ? std::stod(r[col]) : 0.0);
+    out[n] = values;
+  }
+  return out;
+}
+
+ojson toml_json(const toml::table& t) {
+  std::ostringstream o;
+  o << toml::json_formatter{t};
+  return ojson::parse(o.str());
+}
+
+// JSON or TOML of named results (a script's saved results, a hub's results.toml, what a --json command prints).
+ojson read_data(const std::string& text, bool is_toml, const std::vector<std::string>& names) {
+  const ojson data = is_toml ? toml_json(toml::parse(text)) : ojson::parse(text);
+  if (names.empty()) return data;
+  ojson out = ojson::object();
+  for (const auto& n : names) {
+    if (!data.contains(n)) throw std::runtime_error("no result " + n + " in what the run wrote");
+    out[n] = data[n];
+  }
+  return out;
+}
+
+// Python's math.isclose: within atol, or rtol of the larger.
+bool close_to(const ojson& got, const ojson& want, double atol, double rtol) {
+  if (want.is_array()) {
+    if (!got.is_array() || got.size() != want.size()) return false;
+    for (std::size_t i = 0; i < want.size(); ++i)
+      if (!close_to(got[i], want[i], atol, rtol)) return false;
+    return true;
+  }
+  if (want.is_number() && !want.is_boolean()) {
+    if (!got.is_number() || got.is_boolean()) return false;
+    const double g = got.get<double>(), w = want.get<double>();
+    return g == w || std::abs(g - w) <= std::max(rtol * std::max(std::abs(g), std::abs(w)), atol);
+  }
+  return got == want;
+}
+
+std::string shown(const ojson& v) { return v.is_string() ? v.get<std::string>() : v.dump(); }
+
+std::vector<std::string> compare_results(const ojson& got, const ojson& want, const toml::table& check) {
+  const double atol = check["atol"].value_or(1e-9), rtol = check["rtol"].value_or(0.0);
+  std::vector<std::string> problems;
+  for (const auto& [name, value] : want.items()) {
+    if (!got.contains(name)) {
+      problems.push_back("no result " + name);
+      continue;
+    }
+    const double t = check["tol"][name].value_or(atol);
+    const ojson& g = got[name];
+    if (close_to(g, value, t, rtol)) continue;
+    if (value.is_array() && g.is_array() && g.size() == value.size()) {
+      for (std::size_t i = 0; i < value.size(); ++i)
+        if (!close_to(g[i], value[i], t, rtol)) {
+          problems.push_back(name + "[" + std::to_string(i) + "] = " + shown(g[i]) + ", expected " + shown(value[i]));
+          break;
+        }
+    } else if (value.is_array()) {
+      problems.push_back(name + " = " + std::to_string(g.is_array() ? g.size() : 1) + " values, expected " + std::to_string(value.size()));
+    } else {
+      problems.push_back(name + " = " + shown(g) + ", expected " + shown(value));
+    }
+  }
+  return problems;
+}
+
+std::string fmt_g(double v, int digits = 6) {
+  std::ostringstream o;
+  o << std::setprecision(digits) << v;
+  return o.str();
+}
+
+// expected.json, as Simplicial's own `check` reads it: {"status", "signals": {node: value | [value, tolerance]},
+// "logs": [a substring of a log line]}.
+std::vector<std::string> compare_simplicial(const ojson& got, const ojson& want) {
+  std::vector<std::string> problems;
+  const ojson status = want.value("status", ojson("done"));
+  if (got["status"] != status) problems.push_back("status " + shown(got["status"]) + ", expected " + shown(status));
+  const ojson signals = want.value("signals", ojson::object());
+  for (const auto& [node, w] : signals.items()) {
+    const double value = w.is_array() ? w[0].get<double>() : w.get<double>(), tol = w.is_array() ? w[1].get<double>() : 1e-9;
+    if (!got["signals"].contains(node)) problems.push_back("no signal from " + node);
+    else if (const double g = got["signals"][node].get<double>(); std::abs(g - value) > tol)
+      problems.push_back(node + " = " + fmt_g(g) + ", expected " + fmt_g(value) + " ± " + fmt_g(tol));
+  }
+  for (const auto& text : want.value("logs", ojson::array()))
+    if (std::ranges::none_of(got["logs"], [&](const ojson& l) { return l.get<std::string>().find(text.get<std::string>()) != std::string::npos; }))
+      problems.push_back("no log line contains '" + text.get<std::string>() + "'");
+  return problems;
+}
+
+// --update of an expected.json: the new values, each signal keeping its tolerance; status and log lines as written.
+ojson update_simplicial(const ojson& got, ojson want) {
+  if (want.contains("signals"))
+    for (auto& [node, w] : want["signals"].items())
+      if (got["signals"].contains(node)) {
+        const double v = std::round(got["signals"][node].get<double>() * 1e6) / 1e6;
+        w = w.is_array() ? ojson::array({v, w[1]}) : ojson(v);
+      }
+  return want;
+}
+
+// JSON with one result per line (a list stays on its line), so a diff shows which one moved.
+// One value on one line as Python's json.dumps writes it (", " and ": "), so a file golden.py wrote doesn't churn.
+std::string dump_line(const ojson& v) {
+  std::string out;
+  if (v.is_array()) {
+    for (const auto& x : v) out += (out.empty() ? "" : ", ") + dump_line(x);
+    return "[" + out + "]";
+  }
+  if (v.is_object()) {
+    for (const auto& [k, x] : v.items()) out += (out.empty() ? "" : ", ") + ojson(k).dump(-1, ' ', false) + ": " + dump_line(x);
+    return "{" + out + "}";
+  }
+  return v.dump(-1, ' ', false);
+}
+
+std::string dump_results(const ojson& v, const std::string& indent = "") {
+  if (!v.is_object() || v.empty()) return dump_line(v);
+  const std::string inner = indent + "  ";
+  std::string out = "{\n";
+  bool first = true;
+  for (const auto& [k, x] : v.items()) out += (first ? "" : ",\n") + inner + ojson(k).dump() + ": " + dump_results(x, inner), first = false;
+  return out + "\n" + indent + "}";
+}
+
+std::vector<std::string> run_golden_check(const fs::path& example, const fs::path& repo, const toml::table& check, bool update) {
+  if (const auto* req = check["requires"].as_array())
+    for (const auto& t : *req)
+      if (paperboat::which(t.value_or(std::string())).empty()) throw CheckSkip("needs " + t.value_or(std::string()));
+  const fs::path cwd = example / check["dir"].value_or(std::string("."));
+  const double timeout = check["timeout"].value_or(600.0);
+  if (const auto* build = check["build"].as_array())
+    for (const auto& step : *build)
+      if (const auto* words = step.as_array()) run_step(fill_words(*words, cwd, example, repo), cwd, timeout);
+  const auto* run = check["run"].as_array();
+  if (!run) throw std::runtime_error("no run = [command …]");
+  const auto r = run_step(fill_words(*run, cwd, example, repo), cwd, timeout);
+  const std::string kind = check["output"].value_or(std::string());
+  std::vector<std::string> names;
+  if (const auto* v = check["vars"].as_array())
+    for (const auto& n : *v) names.push_back(n.value_or(std::string()));
+  if (kind == "exit") return {};
+  ojson got;
+  const auto slurp_file = [&](const std::string& f) {
+    std::ifstream in(cwd / f);
+    if (!in) throw std::runtime_error("the run wrote no " + f);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  if (kind == "simplicial") got = read_simplicial(r.stdout_text);
+  else if (kind == "csv") got = read_table(cwd / check["file"].value_or(std::string()), names);
+  else if (kind == "json" || kind == "toml") got = read_data(check.contains("file") ? slurp_file(check["file"].value_or(std::string())) : r.stdout_text, kind == "toml", names);
+  else throw std::runtime_error("unknown output '" + kind + "' (simplicial, csv, json, toml, exit)");
+  const fs::path golden = example / check["golden"].value_or(std::string());
+  if (update) {
+    if (kind == "simplicial") {
+      std::ifstream in(golden);
+      got = update_simplicial(got, ojson::parse(std::string(std::istreambuf_iterator<char>(in), {})));
+    }
+    std::ofstream(golden) << dump_results(got) << "\n";
+    return {};
+  }
+  std::error_code ec;
+  if (!fs::is_regular_file(golden, ec)) return {"no golden file " + check["golden"].value_or(std::string()) + " (run with --update)"};
+  std::ifstream in(golden);
+  const ojson want = ojson::parse(std::string(std::istreambuf_iterator<char>(in), {}));
+  return kind == "simplicial" ? compare_simplicial(got, want) : compare_results(got, want, check);
+}
+
+// The examples a word names: an example's folder, a folder of them (legacy/, build/ and node_modules/ left out), or an id.
+struct NamedExample {
+  std::string name;
+  fs::path dir;
+  bool source = false;  // a folder given by its path (a checkout: run in place, --update writes there); else an installed or cached one
+  bool operator==(const NamedExample&) const = default;
+};
+
+std::vector<NamedExample> examples_named(Args& a) {
+  std::vector<NamedExample> out;
+  std::optional<std::vector<json>> all;
+  const auto every = [&]() -> std::vector<json>& {
+    if (!all) all = every_example(false, true);
+    return *all;
+  };
+  std::error_code ec;
+  for (const auto& w : a.pos) {
+    const fs::path p = fs::absolute(w).lexically_normal();
+    if (fs::is_regular_file(p / "example.toml", ec)) {
+      out.push_back({p.string(), p, true});
+    } else if (fs::is_directory(p, ec)) {
+      for (auto it = fs::recursive_directory_iterator(p, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        const std::string n = it->path().filename().string();
+        if (it->is_directory() && (n == "legacy" || n == "build" || n == "node_modules" || n.starts_with("."))) it.disable_recursion_pending();
+        else if (n == "example.toml" && it->is_regular_file()) out.push_back({it->path().parent_path().lexically_relative(p).generic_string(), it->path().parent_path(), true});
+      }
+    } else {
+      const auto x = std::ranges::find_if(every(), [&](const json& e) { return e["id"] == w; });
+      if (x == every().end()) throw Failure("no example " + w + " (an id, an example's folder or a folder of them)", 2);
+      out.push_back({w, fs::path((*x)["path"].get<std::string>()), false});
+    }
+  }
+  if (a.has("--package")) {
+    std::size_t n = 0;
+    for (const auto& x : every())
+      if (x["package"] == a.get("--package")) out.push_back({x["id"].get<std::string>(), fs::path(x["path"].get<std::string>()), false}), ++n;
+    if (n == 0) throw Failure("package " + a.get("--package") + " has no examples installed · paperboat example list --package " + a.get("--package"), 2);
+  }
+  if (out.empty() && a.pos.empty() && !a.has("--package")) throw Failure("which examples? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
+  std::ranges::sort(out, {}, [](const NamedExample& x) { return x.name; });
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+// `example check <id>|<folder>… [--package <name>] [--update] [--strict] [--list]`: each check prints ok, FAIL, skip
+// or pending; a skip fails too with --strict (a CI with its tools). Exit 1 when one failed.
+int example_check(Args& a) {
+  const bool update = a.has("--update"), strict = a.has("--strict"), listing = a.has("--list");
+  std::map<std::string, int> counts;
+  json rows = json::array();
+  const auto say = [&](const std::string& status, const std::string& label, const std::vector<std::string>& problems, const std::string& note = "") {
+    ++counts[status];
+    rows.push_back({{"example", label}, {"status", status}, {"problems", problems}});
+    if (a.json_out) return;
+    std::cout << std::left << std::setw(7) << status << " " << label << note;
+    for (const auto& p : problems) std::cout << "\n        " << p;
+    std::cout << std::endl;
+  };
+  for (const auto& named : examples_named(a)) {
+    const std::string& name = named.name;
+    // an installed or cached example is read-only and never changed: its checks run in a scratch copy, and its golden
+    // files are updated where it comes from (its package's source), never here
+    if (update && !named.source) {
+      say("FAIL", name, {"--update writes golden files: name the example's own folder (its package's source), not its id"});
+      continue;
+    }
+    struct Scratch {
+      fs::path p;
+      ~Scratch() {
+        std::error_code e;
+        if (!p.empty()) fs::remove_all(p, e);
+      }
+    } scratch;
+    fs::path dir = named.dir;
+    if (!named.source && !listing) {
+      scratch.p = fs::temp_directory_path() / ("paperboat-check-" + std::to_string(::getpid()) + "-" + std::to_string(counts.size() + rows.size()));
+      fs::create_directories(scratch.p);
+      copy_example(named.dir, scratch.p / named.dir.filename());
+      dir = scratch.p / named.dir.filename();
+      set_writable(dir, true);
+    }
+    toml::table m;
+    try {
+      m = toml::parse_file((dir / "example.toml").string());
+    } catch (const std::exception& e) {
+      say("FAIL", name, {std::string("example.toml: ") + e.what()});
+      continue;
+    }
+    std::vector<std::string> missing;
+    for (const char* k : {"kind", "app", "name", "description"})
+      if (!m.contains(k)) missing.emplace_back(k);
+    if (!missing.empty()) {
+      std::string list;
+      for (const auto& k : missing) list += (list.empty() ? "" : ", ") + k;
+      say("FAIL", name, {"example.toml needs " + list});
+      continue;
+    }
+    if (listing) {
+      if (a.json_out) rows.push_back({{"example", name}, {"app", m["app"].value_or(std::string())}, {"name", m["name"].value_or(std::string())},
+                                      {"description", m["description"].value_or(std::string())}, {"pending", m.contains("pending")}});
+      else std::cout << std::left << std::setw(10) << m["app"].value_or(std::string()) << " " << name << ": " << m["name"].value_or(std::string()) << " · "
+                     << m["description"].value_or(std::string()) << (m.contains("pending") ? " (pending)" : "") << "\n";
+      continue;
+    }
+    if (m.contains("pending")) {
+      say("pending", name, {m["pending"].value_or(std::string())});
+      continue;
+    }
+    const auto* checks = m["check"].as_array();
+    if (!checks || checks->empty()) {
+      say("FAIL", name, {"no [[check]] and not pending"});
+      continue;
+    }
+    for (const auto& c : *checks) {
+      const auto* check = c.as_table();
+      if (!check) continue;
+      const std::string label = checks->size() > 1 ? name + " " + (*check)["name"].value_or(std::string()) : name;
+      if (check->contains("pending")) {
+        say("pending", label, {(*check)["pending"].value_or(std::string())});
+        continue;
+      }
+      std::string status = "ok";
+      std::vector<std::string> problems;
+      try {
+        problems = run_golden_check(dir, named.dir.parent_path().parent_path(), *check, update);
+        if (!problems.empty()) status = "FAIL";
+      } catch (const CheckSkip& e) {
+        status = strict ? "FAIL" : "skip", problems = {e.what()};
+      } catch (const std::exception& e) {
+        status = "FAIL", problems = {e.what()};
+      }
+      say(status, label, problems, update && status == "ok" ? " (golden updated)" : "");
+    }
+  }
+  if (listing) return a.json_out ? (print_json(rows), 0) : 0;
+  if (a.json_out) {
+    print_json({{"checks", rows}, {"counts", counts}});
+  } else {
+    std::string sum;
+    for (const char* k : {"ok", "FAIL", "skip", "pending"})
+      if (counts[k]) sum += (sum.empty() ? "" : ", ") + std::to_string(counts[k]) + " " + k;
+    std::cout << (sum.empty() ? "no examples" : sum) << "\n";
+  }
+  return counts["FAIL"] ? 1 : 0;
+}
+
 int runtime_list(Args& a) {
   ControlClient& c = daemon(a);
   const json r = c.call("runtimes.list");
@@ -6111,7 +6529,7 @@ const std::map<std::string, Handler>& handlers() {
       {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update},
       {"app.uninstall", app_uninstall}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs},
       {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info},
-      {"example.list", example_list}, {"example.search", example_search}, {"example.open", example_open}, {"example.copy", example_copy},
+      {"example.list", example_list}, {"example.search", example_search}, {"example.check", example_check}, {"example.open", example_open}, {"example.copy", example_copy},
       {"runtime.list", runtime_list}, {"module.build", module_build}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats},
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},

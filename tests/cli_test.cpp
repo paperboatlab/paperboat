@@ -2734,6 +2734,89 @@ TEST_CASE("examples from the index: package search finds a package by its exampl
   REQUIRE(cli({"index", "remove", "ex-index3"}).ok());
 }
 
+TEST_CASE("example check: each [[check]] run headless against its golden file; --update, --strict, skip, pending", "[cli][examples]") {
+  const fs::path ex = kHome / "golden" / "demo";
+  fs::remove_all(kHome / "golden");
+  const auto put = [](const fs::path& f, const std::string& text) {
+    fs::create_directories(f.parent_path());
+    std::ofstream(f) << text;
+  };
+  const auto manifest = [&](const fs::path& dir, const std::string& checks) {
+    put(dir / "example.toml", "kind = \"flow\"\napp = \"simplicial\"\nname = \"Demo\"\ndescription = \"d\"\n" + checks);
+  };
+  // json: what the run prints; csv: a file it writes (quoted header, as OpenModelica's); simplicial: protocol lines; exit
+  manifest(ex / "json",
+           "[[check]]\nrun = [\"sh\", \"-c\", \"echo '{\\\"x\\\": 1.0000001, \\\"y\\\": [1, 2], \\\"z\\\": 9}'\"]\noutput = \"json\"\nvars = [\"x\", \"y\"]\n"
+           "golden = \"golden.json\"\natol = 1e-3\n");
+  put(ex / "json" / "golden.json", "{\n  \"x\": 1.0,\n  \"y\": [1, 2]\n}\n");
+  manifest(ex / "csv", "[[check]]\nrun = [\"sh\", \"-c\", \"printf '\\\"time\\\",\\\"x\\\"\\\\n0,1\\\\n1,2.5\\\\n' > res.csv\"]\noutput = \"csv\"\nfile = \"res.csv\"\n"
+                       "vars = [\"time\", \"x\"]\ngolden = \"golden.json\"\n");
+  put(ex / "csv" / "golden.json", "{\n  \"time\": [0, 1],\n  \"x\": [1, 2.5]\n}\n");
+  manifest(ex / "station", "[[check]]\nrun = [\"sh\", \"-c\", \"echo '{\\\"type\\\":\\\"signal\\\",\\\"node\\\":\\\"n1\\\",\\\"v\\\":0.5}'; "
+                           "echo '{\\\"type\\\":\\\"log\\\",\\\"text\\\":\\\"settled at 0.5\\\"}'; echo '{\\\"type\\\":\\\"run.finished\\\",\\\"status\\\":\\\"done\\\"}'\"]\n"
+                           "output = \"simplicial\"\ngolden = \"expected.json\"\n");
+  put(ex / "station" / "expected.json", "{\"status\": \"done\", \"signals\": {\"n1\": [0.4, 0.2]}, \"logs\": [\"settled\"]}\n");
+  manifest(ex / "builds", "[[check]]\nbuild = [[\"sh\", \"-c\", \"mkdir -p build && touch build/made\"]]\nrun = [\"test\", \"-f\", \"{dir}/build/made\"]\noutput = \"exit\"\n");
+  manifest(ex / "waits", "pending = \"ex#1: not yet\"\n");
+  manifest(ex / "tools", "[[check]]\nrequires = [\"no-such-tool-here\"]\nrun = [\"true\"]\noutput = \"exit\"\n");
+  manifest(ex / "app", "[[check]]\nrun = [\"test\", \"-d\", \"{nosuchapp}\"]\noutput = \"exit\"\n");
+
+  auto r = cli({"example", "check", ex.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 0);  // a skip and a pending are said, not failed
+  CHECK_THAT(r.stdout_text, ContainsSubstring("ok      json"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("ok      csv"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("ok      station"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("ok      builds"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("pending waits"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs no-such-tool-here"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("no nosuchapp here (install it, or set $NOSUCHAPP_DIR"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("4 ok, 2 skip, 1 pending"));
+  CHECK(cli({"example", "check", ex.string(), "--strict"}).exit_code == 1);  // CI, with its tools: a skip fails
+  CHECK(cli({"example", "check", (ex / "app").string()}, {}, {{"NOSUCHAPP_DIR", kHome.string()}}).ok());  // {app}: $<APP>_DIR
+
+  // a result off its golden value: FAIL, saying which and by how much
+  put(ex / "csv" / "golden.json", "{\n  \"time\": [0, 1],\n  \"x\": [1, 2.4]\n}\n");
+  put(ex / "station" / "expected.json", "{\"status\": \"done\", \"signals\": {\"n1\": [0.4, 0.01]}, \"logs\": [\"never said\"]}\n");
+  r = cli({"example", "check", (ex / "csv").string(), (ex / "station").string(), "--json"});
+  CHECK(r.exit_code == 1);
+  const json j = json::parse(r.stdout_text);
+  CHECK(j["counts"]["FAIL"] == 2);
+  CHECK_THAT(j.dump(), ContainsSubstring("x[1] = 2.5, expected 2.4"));
+  CHECK_THAT(j.dump(), ContainsSubstring("n1 = 0.5, expected 0.4 ± 0.01"));
+  CHECK_THAT(j.dump(), ContainsSubstring("no log line contains 'never said'"));
+
+  // --update rewrites them from a run: one result per line; an expected.json keeps each tolerance and its logs
+  REQUIRE(cli({"example", "check", (ex / "csv").string(), (ex / "station").string(), "--update"}).ok());
+  CHECK(slurp(ex / "csv" / "golden.json") == "{\n  \"time\": [0.0, 1.0],\n  \"x\": [1.0, 2.5]\n}\n");  // as golden.py wrote them
+  const json e = json::parse(slurp(ex / "station" / "expected.json"));
+  CHECK(e["signals"]["n1"] == json::array({0.5, 0.01}));
+  CHECK(e["logs"] == json::array({"never said"}));
+  CHECK(cli({"example", "check", (ex / "json").string(), "--list"}).stdout_text.find("Demo · d") != std::string::npos);
+  manifest(ex / "bad", "");
+  fs::remove(ex / "bad" / "example.toml");
+  put(ex / "bad" / "example.toml", "kind = \"flow\"\n");
+  CHECK_THAT(cli({"example", "check", (ex / "bad").string()}).stdout_text, ContainsSubstring("example.toml needs app, name, description"));
+
+  // an installed package's examples: --package, run in a scratch copy (they are read-only), never --update by id
+  const fs::path pkg = package_folder("checked", example_addon("demo"));
+  fs::remove_all(pkg / "examples");
+  fs::create_directories(pkg / "examples");
+  fs::copy(ex / "builds", pkg / "examples" / "demo", fs::copy_options::recursive);
+  REQUIRE(cli({"package", "install", "--from", pkg.string()}).ok());
+  r = cli({"example", "check", "--package", "checked"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("ok      checked/demo"));
+  CHECK_FALSE(fs::exists(kHome / "examples" / "checked" / "demo" / "build"));  // nothing written into it
+  CHECK(cli({"example", "check", "checked/demo"}).ok());
+  CHECK(cli({"example", "check", "checked/demo", "--update"}).exit_code == 1);
+  CHECK(cli({"example", "check", "--package", "nothing-installed"}).exit_code == 2);
+  CHECK(cli({"example", "check"}).exit_code == 2);
+  REQUIRE(cli({"package", "remove", "checked"}).ok());
+  fs::remove_all(kHome / "examples");
+}
+
 TEST_CASE("package update from git: the newest version tag; a failing new version puts the old one back", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("upgit", kKit);

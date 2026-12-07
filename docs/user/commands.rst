@@ -81,6 +81,8 @@ Examples
    * - ``example search <text> [--app <app>] [--index]``
      - The examples with every word of the text in their id, name, description, app or package; ``--index``: the
        examples of packages you don't have too, each with the package to install
+   * - ``example check <example|folder>… [--package <package>] [--update] [--strict] [--list]``
+     - Run examples headless and compare their results with their golden files (:doc:`../technical/examples`)
    * - ``example open <example> [--to <folder>] [--no-open]``
      - Open an example where it is, in its app (--to: where its Copy goes). One in a package you don't have: it offers
        to install the package (with ``--json``, it says the command)

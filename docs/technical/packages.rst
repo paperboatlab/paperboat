@@ -173,6 +173,8 @@ don't have, whose newest version in an index has that example, it offers to inst
 terminal it asks, installs it and opens the example. With ``--json`` or no terminal it fails (exit 2),
 and ``--json`` gives ``{"error", "install": {"package", "version", "command"}}`` for an app to offer.
 
+A package tests its examples with ``paperboat example check --package <name>`` (:doc:`examples`).
+
 **Before install.** An index entry lists a package's add-ons, so its examples are known before it is
 installed. ``package search <text>`` also matches every add-on's name and ``description`` (and gives
 both, with ``app``, in ``--json``). ``example search <text> --index`` adds the examples of the packages
