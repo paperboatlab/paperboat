@@ -4,6 +4,7 @@
 // demand); with --json the CLI prints the daemon's objects unchanged, for scripts and the front ends.
 
 #include <cerrno>
+#include <cstdlib>
 #include <fcntl.h>
 #include <cstring>
 #include <arpa/inet.h>
@@ -1817,11 +1818,23 @@ std::string dump_results(const ojson& v, const std::string& indent = "") {
   return out + "\n" + indent + "}";
 }
 
+// A check's dir, file and golden: a path inside the example, never absolute, from ~, with a \ or with a .. part, so
+// neither a run nor --update reaches outside it (review of #401)
+std::string confined(const toml::table& check, const char* key, const std::string& fallback) {
+  const std::string v = check[key].value_or(fallback);
+  const fs::path p(v);
+  bool bad = p.has_root_name() || p.has_root_directory() || v.starts_with('~') || v.find('\\') != std::string::npos;
+  for (const auto& part : p) bad = bad || part == "..";
+  if (bad) throw std::runtime_error(std::string(key) + " = \"" + v + "\" isn't a path inside the example (relative, no ..)");
+  return v;
+}
+
 std::vector<std::string> run_golden_check(const fs::path& example, const fs::path& repo, const toml::table& check, bool update) {
   if (const auto* req = check["requires"].as_array())
     for (const auto& t : *req)
       if (paperboat::which(t.value_or(std::string())).empty()) throw CheckSkip("needs " + t.value_or(std::string()));
-  const fs::path cwd = example / check["dir"].value_or(std::string("."));
+  const fs::path cwd = example / confined(check, "dir", ".");
+  const std::string file = confined(check, "file", ""), golden_name = confined(check, "golden", "");
   const double timeout = check["timeout"].value_or(600.0);
   if (const auto* build = check["build"].as_array())
     for (const auto& step : *build)
@@ -1841,10 +1854,10 @@ std::vector<std::string> run_golden_check(const fs::path& example, const fs::pat
     return std::string(std::istreambuf_iterator<char>(in), {});
   };
   if (kind == "simplicial") got = read_simplicial(r.stdout_text);
-  else if (kind == "csv") got = read_table(cwd / check["file"].value_or(std::string()), names);
-  else if (kind == "json" || kind == "toml") got = read_data(check.contains("file") ? slurp_file(check["file"].value_or(std::string())) : r.stdout_text, kind == "toml", names);
+  else if (kind == "csv") got = read_table(cwd / file, names);
+  else if (kind == "json" || kind == "toml") got = read_data(check.contains("file") ? slurp_file(file) : r.stdout_text, kind == "toml", names);
   else throw std::runtime_error("unknown output '" + kind + "' (simplicial, csv, json, toml, exit)");
-  const fs::path golden = example / check["golden"].value_or(std::string());
+  const fs::path golden = example / golden_name;
   if (update) {
     if (kind == "simplicial") {
       std::ifstream in(golden);
@@ -1854,7 +1867,7 @@ std::vector<std::string> run_golden_check(const fs::path& example, const fs::pat
     return {};
   }
   std::error_code ec;
-  if (!fs::is_regular_file(golden, ec)) return {"no golden file " + check["golden"].value_or(std::string()) + " (run with --update)"};
+  if (!fs::is_regular_file(golden, ec)) return {"no golden file " + golden_name + " (run with --update)"};
   std::ifstream in(golden);
   const ojson want = ojson::parse(std::string(std::istreambuf_iterator<char>(in), {}));
   return kind == "simplicial" ? compare_simplicial(got, want) : compare_results(got, want, check);
@@ -1935,8 +1948,10 @@ int example_check(Args& a) {
     } scratch;
     fs::path dir = named.dir;
     if (!named.source && !listing) {
-      scratch.p = fs::temp_directory_path() / ("paperboat-check-" + std::to_string(::getpid()) + "-" + std::to_string(counts.size() + rows.size()));
-      fs::create_directories(scratch.p);
+      // always a new folder of our own, never one (or a link) someone made first at a name they could guess (review of #401)
+      std::string made = (fs::temp_directory_path() / "paperboat-check-XXXXXX").string();
+      if (!::mkdtemp(made.data())) throw Failure("could not make a scratch folder: " + std::string(std::strerror(errno)), 1);
+      scratch.p = made;
       copy_example(named.dir, scratch.p / named.dir.filename());
       dir = scratch.p / named.dir.filename();
       set_writable(dir, true);

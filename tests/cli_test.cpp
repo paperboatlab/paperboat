@@ -2798,6 +2798,20 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
   put(ex / "bad" / "example.toml", "kind = \"flow\"\n");
   CHECK_THAT(cli({"example", "check", (ex / "bad").string()}).stdout_text, ContainsSubstring("example.toml needs app, name, description"));
 
+  // golden, file and dir stay inside the example: never absolute, never .. (review of #401), and --update writes nothing outside
+  manifest(ex / "out-golden", "[[check]]\nrun = [\"sh\", \"-c\", \"echo '{\\\"x\\\": 1}'\"]\noutput = \"json\"\ngolden = \"../../outside.json\"\n");
+  manifest(ex / "out-file", "[[check]]\nrun = [\"true\"]\noutput = \"csv\"\nfile = \"/etc/hostname\"\ngolden = \"g.json\"\n");
+  manifest(ex / "out-dir", "[[check]]\ndir = \"..\"\nrun = [\"touch\", \"ran-here\"]\noutput = \"exit\"\n");
+  for (const char* name : {"out-golden", "out-file", "out-dir"}) {
+    INFO(name);
+    r = cli({"example", "check", (ex / name).string(), "--update"});
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stdout_text, ContainsSubstring("isn't a path inside the example"));
+  }
+  CHECK_FALSE(fs::exists(kHome / "golden" / "outside.json"));
+  CHECK_FALSE(fs::exists(ex / "ran-here"));
+  for (const char* name : {"out-golden", "out-file", "out-dir"}) fs::remove_all(ex / name);
+
   // an installed package's examples: --package, run in a scratch copy (they are read-only), never --update by id
   const fs::path pkg = package_folder("checked", example_addon("demo"));
   fs::remove_all(pkg / "examples");

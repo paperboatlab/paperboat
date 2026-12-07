@@ -36,7 +36,9 @@ tolerances. It is paperboat-examples' harness (``golden.py``), moved into paperb
    tol = { x = 1e-3 }             # optional: an atol per result
 
 ``kind``, ``app``, ``name`` and ``description`` are required, on a pending example too: ``example
-list`` reads them.
+list`` reads them. ``dir``, ``file`` and ``golden`` are paths inside the example: relative, with no
+``..`` part, not from ``~``, and no ``\``. One that isn't fails its check, so neither a run nor
+``--update`` reaches outside the example.
 
 Commands are argument lists, run without a shell. In any word, ``{dir}`` is the check's folder and
 ``{example}`` the example's (absolute: to mount one in a container). ``{repo}`` is the folder its group
@@ -90,7 +92,8 @@ missing here) or ``pending``. Only ``FAIL`` fails the run (exit 1). ``--json`` g
 
 A folder named by its path is run in place, as a checkout is, and ``--update`` writes there. An
 installed or cached example, named by its id or by ``--package``, is read-only: its checks run in a
-scratch copy that is removed afterwards, and ``--update`` is refused (update the golden files in the
+scratch copy (a new folder of its own in the temporary folder, made with ``mkdtemp``) that is removed
+afterwards, and ``--update`` is refused (update the golden files in the
 package's own source, then release it).
 
 How each kind runs headless (a station's own ``--run``, Julia scripts with ``julia``, Modelica models
