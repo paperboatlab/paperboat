@@ -771,7 +771,7 @@ TEST_CASE("module build: the pinned build image, simplicial's test station, no c
   INFO(first.stdout_text);
   const json out = json::parse(first.stdout_text);
   REQUIRE(out.contains("sha256"));
-  CHECK(out["abi"] == 1);
+  CHECK(out["abi"] == 2);  // the image's SDK is simplicial main with W4's Station page calls (pb#301)
   const std::string tag = wasm.image_ref.substr(wasm.image_ref.rfind('/') + 1);  // paperboat-runtime-wasm-build:<version>-r<n>
   CHECK(out["build_image"] == tag);
   CHECK(std::regex_match(out["sha256"].get<std::string>(), std::regex("[0-9a-f]{64}")));
