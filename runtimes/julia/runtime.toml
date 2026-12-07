@@ -62,7 +62,8 @@ add_url        = '''Pkg.add(url="{name}"); '''
 # else a fresh one; [deps] each `using` it finds where it is installed) and src/<Name>.jl, which includes the files
 # and exports their top-level functions; then Pkg.develop. Nothing is changed when it is refused: the new version is
 # written beside the old one (<Name>.new) and takes its place only once it is whole (review of #336). The files are
-# included in their names' order.
+# included in their names' order. Pkg.develop gets the path relative to the environment, so the Manifest records it so (../../paperboat-made/<Name>)
+# and a read-only lease, where the shared depot is /work/shared-deps, finds it too (paperboat#386).
 make           = [".jl"]
 add_path       = '''import UUIDs; let s = ENV["PAPERBOAT_SOURCE"], n = "{name}", d = joinpath(first(DEPOT_PATH), "paperboat-made", n)
   Base.isidentifier(n) || (println("$n isn't a Julia package name: letters, digits and _, not starting with a digit"); exit(1))
@@ -107,7 +108,7 @@ add_path       = '''import UUIDs; let s = ENV["PAPERBOAT_SOURCE"], n = "{name}",
     rm(t; force=true, recursive=true); println("can't write $n: ", sprint(showerror, e)); exit(1)
   end
   rm(d; force=true, recursive=true); mv(t, d)
-  Pkg.develop(path=d)
+  env = dirname(Base.active_project()); cd(() -> Pkg.develop(path=relpath(d, env)), env)
 end; '''
 remove         = '''Pkg.offline(true); Pkg.rm("{name}"); '''
 list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep && println("PKG ", p.name, " ", something(p.version, "")); end'''

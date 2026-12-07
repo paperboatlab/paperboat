@@ -737,6 +737,8 @@ runtime's ``add_path`` in a user-scope lease that has the add-on's folder read-o
   functions. Its uuid is fresh the first time and kept on every later install. Each ``using`` in the files
   is a dependency, found where it is installed (``@paperboat``, the standard library); one that isn't
   installed is refused, naming it. Then ``Pkg.develop`` adds it to ``@paperboat``, so every folder has it.
+  The Manifest records it relative to ``@paperboat`` (``../../paperboat-made/MyTools``), so an example's
+  read-only lease, which sees the shared depot at another path, loads it too.
   The files are included in their names' order, so a file that uses a type or a function from another must
   come after it (``a.jl`` can't use what ``b.jl`` defines; rename them, ``1-types.jl``, ``2-fit.jl``).
 - **omc** writes ``MyTools <version>`` in the user's libraries: one model is wrapped in a ``package.mo``
