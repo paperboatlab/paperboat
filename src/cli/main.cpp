@@ -5905,9 +5905,11 @@ int with_report(Args& a, const Handler& run) {
     WriteLock checking(command_words(a), true);
     return run(a);
   }
-  // held from before the record is read until after its report: the whole command (NEW-3); doctor only with --fix
-  std::optional<WriteLock> writing;
-  if (a.cmd->id != "package.doctor" || a.has("--fix")) writing.emplace(command_words(a), true);
+  // doctor without --fix changes nothing, and holds no lock: a change another command makes while it reads would be
+  // reported as its own (the Launcher's Developer tab, read again after Repair, said a terminal's install was its)
+  if (a.cmd->id == "package.doctor" && !a.has("--fix")) return run(a);
+  // held from before the record is read until after its report: the whole command (NEW-3)
+  const WriteLock writing(command_words(a), true);
   const auto before = recorded();
   const auto finish = [&](int code, const std::string& why) {
     const auto after = recorded();
