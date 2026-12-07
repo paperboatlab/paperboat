@@ -17,6 +17,12 @@ owned=("$me" "$me/.local" "$me/.config" "$me/Documents" "/run/user/$(id -u)" /tm
 keep=(PAPERBOATD PAPERBOAT_BIN PAPERBOAT_EXAMPLES_DIR)
 kept() { case " ${keep[*]} PAPERBOAT_SANDBOX " in *" $1 "*) return 0 ;; esac; return 1; }
 
+# your desktop: a display, session bus or compositor socket of yours lets a sandboxed app (an e2e's Electron) open
+# on your screen or talk to your session. -- drops them, --check refuses them. A display of the sandbox's own is
+# an Xvfb started in it (xvfb-run under sandbox.sh: its XAUTHORITY in the sandbox's TMPDIR)
+desktop=(WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SWAYSOCK I3SOCK HYPRLAND_INSTANCE_SIGNATURE NIRI_SOCKET)
+own_display() { [ -n "${DISPLAY:-}" ] && [ -n "${XAUTHORITY:-}" ] && inside "$XAUTHORITY" "$1"; }
+
 inside() { case $(realpath -m "$1")/ in "$(realpath -m "$2")"/*) return 0 ;; esac; return 1; }
 private() {  # a sandbox dir: not one of yours, nor in ~/.local, ~/.config, ~/Documents or your runtime dir, nor above your home
   local d; d=$(realpath -m "$1")
@@ -39,6 +45,10 @@ if [ "${1:-}" = --check ]; then
   inside "$rt" "$sb" || inside "$rt" "/run/user/$(id -u)/pb-sandbox" ||
     fail "XDG_RUNTIME_DIR ($rt) is neither in the sandbox nor in /run/user/$(id -u)/pb-sandbox"
   [ -n "${CONTAINERS_STORAGE_CONF:-}" ] && inside "$CONTAINERS_STORAGE_CONF" "$sb" || fail "CONTAINERS_STORAGE_CONF is not the sandbox's"
+  for v in "${desktop[@]}"; do [ -z "${!v:-}" ] || fail "$v is set: an app would reach your desktop"; done
+  [ -z "${DISPLAY:-}" ] || own_display "$sb" ||
+    fail "DISPLAY ($DISPLAY) is not an Xvfb started in the sandbox (xvfb-run under scripts/sandbox.sh)"
+  [ -n "${DISPLAY:-}" ] || [ -z "${XAUTHORITY:-}" ] || fail "XAUTHORITY is set: an app would reach your desktop"
   for v in CONTAINER_HOST CONTAINER_CONNECTION DOCKER_HOST; do
     [ -z "${!v:-}" ] || fail "$v is set: podman (or docker) would use that service's store"
   done
@@ -86,12 +96,12 @@ cgroup_manager = "cgroupfs"
 events_logger = "file"
 lock_type = "file"
 CONF
-# the desktop's Wayland socket, in your runtime dir, by its full path: an e2e's Electron still finds its display
-case ${WAYLAND_DISPLAY:-/} in /*) ;; *) [ -z "${XDG_RUNTIME_DIR:-}" ] || export WAYLAND_DISPLAY=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ;; esac
+own_display "$dir" || unset DISPLAY XAUTHORITY  # an e2e's Electron gets an Xvfb: xvfb-run under sandbox.sh
+unset "${desktop[@]}"
 for v in $(compgen -e | grep '^PAPERBOAT_'); do kept "$v" || unset "$v"; done
 export PAPERBOAT_SANDBOX=$dir CONTAINERS_STORAGE_CONF=$dir/storage.conf CONTAINERS_CONF_OVERRIDE=$dir/containers.conf
 export PAPERBOAT_RUNTIME_DIR=$dir/paperboat PAPERBOAT_HOME=$dir/home TMPDIR=$dir/tmp XDG_RUNTIME_DIR=$run
 export XDG_DATA_HOME=$dir/data XDG_STATE_HOME=$dir/state XDG_CONFIG_HOME=$dir/config
 export HOME=$dir/user XDG_DOCUMENTS_DIR=$dir/user/Documents  # a test's new hub lands in ~/Documents/paperboat
-unset CONTAINER_HOST CONTAINER_CONNECTION DOCKER_HOST DBUS_SESSION_BUS_ADDRESS
+unset CONTAINER_HOST CONTAINER_CONNECTION DOCKER_HOST
 exec "$@"

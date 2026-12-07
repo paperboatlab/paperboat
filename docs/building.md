@@ -27,7 +27,7 @@ Optional, for one check each:
 | --- | --- |
 | `rpmbuild` | `cpack -G RPM` (the `paperboat-cli` and `paperboat-devel` packages) |
 | Chromium (`chromium`, `google-chrome`, the Flatpak, or `CHROME=<binary>`) | `simplicial`'s `npm run e2e`; skipped without one |
-| Xvfb (`xvfb-run`) | the Launcher's Electron e2e on a machine with no display |
+| Xvfb (`xvfb-run`) | the Launcher's Electron e2e: its window opens in an Xvfb, never on your desktop |
 | Sphinx and the `shibuya` theme (`pip install sphinx shibuya`) | building an app's `docs/` the way the org site does |
 | OpenCV and Ipopt (development packages) | the optional toolkits `simplicial-toolkit-opencv` and `-optimization` |
 | Julia | the `native` backend's tests; skipped without it |
@@ -82,7 +82,7 @@ npm ci
 npm run typecheck -w @paperboat/client && npm test -w @paperboat/client
 npm run typecheck -w @paperboat/cli && npm test -w @paperboat/cli && npm run build -w @paperboat/cli
 npm run typecheck -w @paperboat/launcher && npm run build -w @paperboat/launcher
-npm run e2e -w @paperboat/launcher            # xvfb-run -a … without a display
+npm run e2e -w @paperboat/launcher            # in an Xvfb of the sandbox's own, never on your desktop
 ```
 
 **`paperboat-ui`**

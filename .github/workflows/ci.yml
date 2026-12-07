@@ -185,4 +185,4 @@ jobs:
       - name: launcher (typecheck, build, e2e on Electron against build/paperboat)
         run: |
           npm run typecheck -w @paperboat/launcher && npm run build -w @paperboat/launcher
-          xvfb-run -a npm run e2e -w @paperboat/launcher
+          npm run e2e -w @paperboat/launcher  # its own Xvfb, in the sandbox
