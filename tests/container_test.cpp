@@ -382,6 +382,15 @@ TEST_CASE("julia: a made package installs from its folder and `using` it works",
   INFO(out2);
   CHECK(code2 == 0);
   CHECK_THAT(out2, ContainsSubstring("6 1.5 5 false"));  // its functions exported, nothing else
+  // a read-only lease (an example's) has the shared depot at /work/shared-deps, not /work/deps: @paperboat's Manifest
+  // records the package relative to itself, so it is found there too (paperboat#386)
+  const auto [code_ro, out_ro] = exec(*c, {{"runtime", "julia"}, {"project", folder.string()}, {"readonly", true}, {"command", {"julia", "--startup-file=no", "-e",
+                                     "using MyTools; println(twice(4))"}}});
+  INFO(out_ro);
+  CHECK(code_ro == 0);
+  CHECK_THAT(out_ro, ContainsSubstring("8"));
+  CHECK_THAT(exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", {"cat", "/work/deps/environments/paperboat/Manifest.toml"}}}).second,
+             ContainsSubstring("path = \"../../paperboat-made/MyTools\""));
   // again, a new version: the same package (its uuid kept), the new files
   std::ofstream(made / "twice.jl") << "twice(x) = 2x + 0\nthrice(x) = 3x\n";
   const auto [code3, out3] = install("MyTools", "0.2.0");
