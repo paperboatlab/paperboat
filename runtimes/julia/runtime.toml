@@ -115,8 +115,9 @@ list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep && prin
 # for every folder (pb#257): @paperboat in the shared depot, which a user-scope lease has writable as /work/deps
 user_start     = '''import Pkg; Pkg.activate("paperboat"; shared=true, io=devnull); '''
 # the RFC's check (§7): the adds first on a scratch copy of @paperboat, where Pkg resolves them with what it has; a
-# conflict fails there (Pkg's "Unsatisfiable requirements …") and @paperboat is never touched
-user_check     = '''try; ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"; let s = dirname(Base.active_project()), t = mktempdir(); for f in ("Project.toml", "Manifest.toml"); isfile(joinpath(s, f)) && cp(joinpath(s, f), joinpath(t, f)); end; Pkg.activate(t; io=devnull); end; '''
+# conflict fails there (Pkg's "Unsatisfiable requirements …") and @paperboat is never touched. The copy sits beside
+# @paperboat (environments/jl_…, removed when Julia exits), so a made package's relative path resolves (paperboat#402)
+user_check     = '''try; ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"; let s = dirname(Base.active_project()), t = mktempdir(dirname(s)); for f in ("Project.toml", "Manifest.toml"); isfile(joinpath(s, f)) && cp(joinpath(s, f), joinpath(t, f)); end; Pkg.activate(t; io=devnull); end; '''
 user_check_end = '''catch e; for l in split(sprint(showerror, e), '\n'); println("CONFLICT ", l); end; exit(3); end'''
 
 [native]
