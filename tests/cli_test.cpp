@@ -2639,7 +2639,7 @@ TEST_CASE("package make --dry-run: each file and what takes it, nothing written"
   const auto here = cli({"package", "make", "mytools", (mine / "a.kit").string(), "--dry-run", "--json"}, {}, {}, mine);
   INFO(here.stderr_text);
   REQUIRE(here.ok());
-  CHECK(json::parse(here.stdout_text)["folder"] == (fs::absolute(mine).lexically_normal() / "mytools").string());
+  CHECK(json::parse(here.stdout_text)["folder"] == (fs::canonical(mine) / "mytools").string());  // the folder it runs in, as the system gives it (macOS: /private/var/…)
   const auto dots = cli({"package", "make", "mytools", (mine / "a.kit").string(), "--to", (mine / "lib" / ".." / ".").string(), "--dry-run", "--json"});
   REQUIRE(dots.ok());
   CHECK(json::parse(dots.stdout_text)["folder"] == (fs::absolute(mine).lexically_normal() / "mytools").string());
