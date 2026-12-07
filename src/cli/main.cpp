@@ -1904,7 +1904,7 @@ std::vector<NamedExample> examples_named(Args& a) {
   return out;
 }
 
-// `example check <id>|<folder>… [--package <name>] [--update] [--strict] [--list]`: each check prints ok, FAIL, skip
+// `example check <id>|<folder>… [--list] [--update] [--strict] [--package <name>]`: each check prints ok, FAIL, skip
 // or pending; a skip fails too with --strict (a CI with its tools). Exit 1 when one failed.
 int example_check(Args& a) {
   const bool update = a.has("--update"), strict = a.has("--strict"), listing = a.has("--list");

@@ -73,7 +73,7 @@ group = "Examples"
 [[command]]
 id = "example.check"
 name = "example check"
-args = "<example|folder>… [--package <package>] [--update] [--strict] [--list]"
+args = "<example|folder>… [--list] [--update] [--strict] [--package <package>]"
 desc = "Run examples headless and compare their results with their golden files (example.toml's [[check]]s)"
 group = "Examples"
 
