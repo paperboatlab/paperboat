@@ -8,6 +8,7 @@
 
 #include <wasmtime.h>
 
+#include <cstdint>
 #include <memory>
 #include <string_view>
 
@@ -24,14 +25,27 @@ struct ModuleDelete {
 };
 using Module = std::unique_ptr<wasmtime_module_t, ModuleDelete>;
 
+struct EngineDelete {
+  void operator()(wasm_engine_t* e) const { wasm_engine_delete(e); }
+};
+using Engine = std::unique_ptr<wasm_engine_t, EngineDelete>;
+
+// The station engine (pb#301): the one Wasmtime config a station module runs under, everywhere.
+Engine station_engine();
+
+// A station's memory: its linear memory may grow to 1 GiB, no further (memory.grow fails, as out of memory).
+inline constexpr std::int64_t kStationMemory = std::int64_t(1) << 30;
+// Holds a store's instances to a station's limits: kStationMemory of linear memory, one instance.
+void limit(wasmtime_store_t* store);
+
 struct Compiled {
   Module module;
   From from = From::compiled;
 };
 
 // `wasm`'s module for `engine`. Throws (storing nothing) when Wasmtime can't compile it. A cache that can't be
-// written doesn't fail the run: the module is compiled each time instead. Engines whose config differs from the
-// default (the one JulixBase uses too) recompile over each other's .cwasm: use the default.
+// written doesn't fail the run: the module is compiled each time instead. Engines whose config differs recompile over
+// each other's .cwasm: use station_engine() (JulixBase sets the same config, docs/runtime.md).
 Compiled compile(wasm_engine_t* engine, std::string_view wasm, const fs::path& root = module_cache::root());
 
 }  // namespace paperboat::module_cache

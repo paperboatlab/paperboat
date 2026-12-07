@@ -249,8 +249,27 @@ both read and write:
   `fpu sse2 avx2` → `x86_64-bf17f8520e471888`. In Julia:
   `bytes2hex(sha256(join(sort(unique(split(text))), " ")))[1:16]`.
 - `<sha256>`: the module's bytes, lowercase hex: a rebuilt module is a new file.
-- `.cwasm`: a header, then what Wasmtime's `Module::serialize` writes (`wasmtime_module_serialize`, with the default
-  engine config), the payload.
+- `.cwasm`: a header, then what Wasmtime's `Module::serialize` writes (`wasmtime_module_serialize`, with the station
+  engine's config, below), the payload.
+
+**The station engine** (pb#301): every station module runs in one Wasmtime config, everywhere, and every writer of
+the cache compiles with it (`paperboat::module_cache::station_engine()`). It differs from Wasmtime 48's default
+only in what could give other bits on another CPU, and in exceptions:
+
+| Setting | Value | C API (`wasmtime_config_…_set`) | Julia (`wasmtime_jll`) |
+| --- | --- | --- | --- |
+| relaxed SIMD | off | `wasm_relaxed_simd` false, `wasm_relaxed_simd_deterministic` true | the same calls through `ccall` |
+| threads, shared memory | off | `wasm_threads` false, `shared_memory` false | |
+| SIMD | on | `wasm_simd` true | |
+| Cranelift's NaN canonicalisation | off (the default) | `cranelift_nan_canonicalization` false | |
+| exceptions | on (a module throws C++ exceptions, in the new encoding) | `wasm_exceptions` true | |
+
+A module using relaxed SIMD or threads doesn't compile. A NaN keeps the bits the CPU gave it: a host makes every NaN
+it reads canonical (`paperboat/system.h`'s NaN rule), which is why canonicalisation can stay off (it costs 3–5× on
+float code). An engine with another config can't load this one's `.cwasm` (Wasmtime refuses it) and recompiles over
+it. Each instance's store is held to **1 GiB of linear memory** and one instance (`module_cache::limit()`,
+`wasmtime_store_limiter`): past it `memory.grow` fails, as it does in a module out of memory, and the station's run
+fails with its own message.
 
 **The header ties the file to its name.** Wasmtime checks a `.cwasm` only against its own version, config and CPU,
 never against the module it was compiled from, and its `deserialize` is unsafe on bytes it didn't write: a `.cwasm`

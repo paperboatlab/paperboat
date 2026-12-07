@@ -9,6 +9,8 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
+#include <cstdint>
 #include <stdexcept>
 
 #include <unistd.h>
@@ -177,4 +179,142 @@ TEST_CASE("module host: a .cwasm in a folder others can write to is never loaded
   CHECK((fs::status(cpu_dir).permissions() & fs::perms::group_all) == fs::perms::none);  // the store closed it again
   CHECK(mc::compile(engine.e, kSeven, root).from == mc::From::cache);
   fs::remove_all(root);
+}
+
+namespace {
+
+// Modules made by hand, a byte at a time, for what the station engine allows (pb#301)
+std::string leb(std::uint64_t v) {
+  std::string out;
+  do {
+    unsigned char b = v & 0x7f;
+    v >>= 7;
+    if (v) b |= 0x80;
+    out += static_cast<char>(b);
+  } while (v);
+  return out;
+}
+std::string bytes(std::initializer_list<int> b) {
+  std::string out;
+  for (const int c : b) out += static_cast<char>(c);
+  return out;
+}
+std::string vec(std::initializer_list<std::string> items) {
+  std::string out = leb(items.size());
+  for (const auto& i : items) out += i;
+  return out;
+}
+std::string section(int id, const std::string& body) { return bytes({id}) + leb(body.size()) + body; }
+std::string body(const std::string& code) {  // no locals
+  const std::string b = bytes({0x00}) + code + bytes({0x0b});
+  return leb(b.size()) + b;
+}
+std::string named(const std::string& name) { return leb(name.size()) + name; }
+std::string wasm(std::initializer_list<std::string> sections) {
+  std::string out("\0asm\1\0\0\0", 8);
+  for (const auto& s : sections) out += s;
+  return out;
+}
+std::string f64(std::uint64_t bits) {
+  std::string out = bytes({0x44});
+  for (int i = 0; i < 8; ++i) out += static_cast<char>((bits >> (8 * i)) & 0xff);
+  return out;
+}
+
+// () -> v128: f32x4.relaxed_madd of three zero vectors
+const std::string kRelaxed = [] {
+  const std::string zero = bytes({0xfd, 0x0c}) + std::string(16, '\0');
+  return wasm({section(1, vec({bytes({0x60, 0x00, 0x01, 0x7b})})), section(3, vec({bytes({0x00})})),
+               section(10, vec({body(zero + zero + zero + bytes({0xfd, 0x85, 0x02}))}))});
+}();
+// A shared memory (threads)
+const std::string kShared = wasm({section(5, vec({bytes({0x03, 0x01, 0x01})}))});
+// A tag and a function that throws it (exceptions)
+const std::string kThrows = wasm({section(1, vec({bytes({0x60, 0x00, 0x00})})), section(3, vec({bytes({0x00})})),
+                                  section(13, vec({bytes({0x00, 0x00})})), section(7, vec({named("boom") + bytes({0x00, 0x00})})),
+                                  section(10, vec({body(bytes({0x08, 0x00}))}))});
+// "nan": () -> i64, the bits of a NaN with a payload plus 0
+constexpr std::uint64_t kPayloadNaN = 0x7ff4000000000001, kCanonicalNaN = 0x7ff8000000000000;
+const std::string kNaN = wasm({section(1, vec({bytes({0x60, 0x00, 0x01, 0x7e})})), section(3, vec({bytes({0x00})})),
+                               section(7, vec({named("nan") + bytes({0x00, 0x00})})),
+                               section(10, vec({body(f64(kPayloadNaN) + f64(0) + bytes({0xa0, 0xbd}))}))});
+// "grow": (pages: i32) -> i32, memory.grow on a memory of one page with no maximum
+const std::string kGrow = wasm({section(1, vec({bytes({0x60, 0x01, 0x7f, 0x01, 0x7f})})), section(3, vec({bytes({0x00})})),
+                                section(5, vec({bytes({0x00, 0x01})})), section(7, vec({named("grow") + bytes({0x00, 0x00})})),
+                                section(10, vec({body(bytes({0x20, 0x00, 0x40, 0x00}))}))});
+
+// `wasm` compiled for `engine`: null with Wasmtime's reason when it refuses it
+mc::Module compiled(wasm_engine_t* engine, const std::string& wasm, std::string* why = nullptr) {
+  wasmtime_module_t* m = nullptr;
+  if (wasmtime_error_t* e = wasmtime_module_new(engine, reinterpret_cast<const std::uint8_t*>(wasm.data()), wasm.size(), &m)) {
+    wasm_byte_vec_t msg;
+    wasmtime_error_message(e, &msg);
+    if (why) *why = std::string(msg.data, msg.size);
+    wasm_byte_vec_delete(&msg);
+    wasmtime_error_delete(e);
+    return nullptr;
+  }
+  return mc::Module(m);
+}
+
+// Calls `name` (one i32 argument when `arg` is given) in a new instance of `m` in `store`: its one result
+wasmtime_val_t call(wasmtime_store_t* store, const wasmtime_module_t* m, const char* name, std::optional<std::int32_t> arg = {}) {
+  wasmtime_context_t* cx = wasmtime_store_context(store);
+  wasmtime_instance_t inst;
+  wasm_trap_t* trap = nullptr;
+  wasmtime_error_t* e = wasmtime_instance_new(cx, m, nullptr, 0, &inst, &trap);
+  REQUIRE(!e);
+  REQUIRE(!trap);
+  wasmtime_extern_t f;
+  REQUIRE(wasmtime_instance_export_get(cx, &inst, name, std::strlen(name), &f));
+  wasmtime_val_t in{}, out{};
+  if (arg) in.kind = WASMTIME_I32, in.of.i32 = *arg;
+  e = wasmtime_func_call(cx, &f.of.func, arg ? &in : nullptr, arg ? 1 : 0, &out, 1, &trap);
+  REQUIRE(!e);
+  REQUIRE(!trap);
+  return out;
+}
+
+struct Store {
+  wasmtime_store_t* s;
+  explicit Store(wasm_engine_t* e) : s(wasmtime_store_new(e, nullptr, nullptr)) {}
+  ~Store() { wasmtime_store_delete(s); }
+};
+
+}  // namespace
+
+TEST_CASE("module host: the station engine is the pinned one: no relaxed SIMD, no threads, exceptions, NaNs as computed (pb#301)",
+          "[module_cache]") {
+  const mc::Engine engine = mc::station_engine();
+  std::string why;
+  // relaxed SIMD and threads could give other bits on another CPU: a module using them doesn't compile
+  CHECK_FALSE(compiled(engine.get(), kRelaxed, &why));
+  CHECK_THAT(why, Catch::Matchers::ContainsSubstring("relaxed"));
+  CHECK_FALSE(compiled(engine.get(), kShared, &why));
+  CHECK_THAT(why, Catch::Matchers::ContainsSubstring("thread"));
+  // a station module uses exceptions (the new encoding)
+  CHECK(compiled(engine.get(), kThrows, &why));
+  INFO(why);
+  // NaNs as the CPU computes them, not canonicalised (3-5x slower on float code): the host canonicalises what it reads
+  const auto nan = compiled(engine.get(), kNaN);
+  REQUIRE(nan);
+  const Store store(engine.get());
+  const auto bits = static_cast<std::uint64_t>(call(store.s, nan.get(), "nan").of.i64);
+  CHECK((bits & 0x7ff0000000000000) == 0x7ff0000000000000);  // a NaN
+  CHECK(bits != kCanonicalNaN);                              // its payload kept
+}
+
+TEST_CASE("module host: a station's store holds its memory to 1 GiB (pb#301)", "[module_cache]") {
+  const mc::Engine engine = mc::station_engine();
+  const auto grow = compiled(engine.get(), kGrow);
+  REQUIRE(grow);
+  const Store store(engine.get());
+  mc::limit(store.s);
+  STATIC_REQUIRE(mc::kStationMemory == std::int64_t(1) << 30);
+  CHECK(call(store.s, grow.get(), "grow", 16383).of.i32 == 1);  // to 16384 pages of 64 KiB: 1 GiB, allowed
+  const Store other(engine.get());
+  mc::limit(other.s);
+  CHECK(call(other.s, grow.get(), "grow", 16384).of.i32 == -1);  // past it: memory.grow fails, as in any module out of memory
+  const Store unlimited(engine.get());
+  CHECK(call(unlimited.s, grow.get(), "grow", 16384).of.i32 == 1);  // the limit is the store's, set by limit()
 }

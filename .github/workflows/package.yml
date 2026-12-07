@@ -191,6 +191,11 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_PRERELEASE="$pre"
       - run: ninja -C build
       - run: ./build/tests/paperboat_tests && ./build/tests/paperboat_cli_tests
+      # the station engine on macOS too, against the pinned Wasmtime (pb#301): a build of its own, not packaged yet
+      - run: |
+          cmake -S . -B build-wasmtime -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+          ninja -C build-wasmtime paperboat_module_host_tests && ./build-wasmtime/tests/paperboat_module_host_tests
       - run: cd build && cpack -G productbuild
       # the pre-release in the name (pb#83); a beta's pkg, installed first, is upgraded by this one
       - name: a beta's pkg says so, and this one installs over it
