@@ -486,7 +486,9 @@ format and how to publish a version; its CI checks every pull request and signs 
 ``<PAPERBOAT_HOME>/cache/indexes/<name>`` and fetched again when the copy is an hour old, or by
 ``index update``. When the fetch fails (offline), the last copy is used and said, with the time it
 was fetched ("offline: using the cache from …"), and the network isn't tried again for 10 minutes. An
-``index update`` that couldn't fetch exits 1.
+``index update`` that couldn't fetch exits 1. One fetch of an index runs at a time (an flock on
+``cache/indexes/<name>.lock``): a command that finds one running waits for it and then reads its copy, so two
+reads at once (the Launcher's Packages page) never clone over each other or call the index offline (pb#365).
 
 ``package install <name>[@<range>]`` installs from the indexes:
 

@@ -3264,8 +3264,13 @@ bool git_index(const std::string& source) {
 
 fs::path index_dir(const IndexSource& s) { return git_index(s.source) ? paths::home() / "cache" / "indexes" / s.name : fs::path(s.source); }
 
+void test_hold(const std::string& step);
+
 // A git index cloned again when `force`, missing, or an hour old. When the fetch fails (offline), the copy there is
 // used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then.
+// One refresh of an index at a time, across processes (pb#365): the Launcher's Packages page reads twice at once, and
+// two clones into one folder failed the second and could delete the first. Each clones into a folder of its own, and
+// only a fetch that failed marks the index offline, never a lost race.
 bool refresh_index(const IndexSource& s, bool force) {
   if (!git_index(s.source)) return true;
   const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed";
@@ -3277,19 +3282,19 @@ bool refresh_index(const IndexSource& s, bool force) {
     std::getline(in, t);
     return t.empty() ? std::string("an earlier fetch") : t;
   };
-  if (!force && fs::exists(stamp, ec) && age(stamp) < std::chrono::hours(1)) return true;
+  const auto current = [&] { return fs::exists(stamp, ec) && age(stamp) < std::chrono::hours(1); };
+  if (!force && current()) return true;
+  const FileLock lock(dir.string() + ".lock");  // never unlinked: a waiter holding the old file's lock would race a new one
+  if (!force && current()) return true;          // fetched by another process while this one waited
   if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
     std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
               << text(failed) << ")\n";
     return false;
   }
-  const fs::path fresh = dir.string() + ".fetching";
+  const fs::path fresh = dir.string() + ".fetching-" + std::to_string(::getpid());
+  fs::remove_all(fresh, ec);  // a process of the same pid killed mid-fetch
   try {
     fetch_git(s.source, "", fresh);
-    std::ofstream(fresh / ".paperboat-fetched") << now_utc() << "\n";
-    fs::remove_all(dir, ec);
-    fs::rename(fresh, dir);
-    return true;
   } catch (const std::exception& e) {
     fs::remove_all(fresh, ec);
     if (!fs::exists(dir, ec)) throw;
@@ -3297,6 +3302,16 @@ bool refresh_index(const IndexSource& s, bool force) {
     std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (" << e.what() << ")\n";
     return false;
   }
+  try {
+    std::ofstream(fresh / ".paperboat-fetched") << now_utc() << "\n";
+    test_hold("index-fetched");
+    fs::remove_all(dir);
+    fs::rename(fresh, dir);
+  } catch (...) {
+    fs::remove_all(fresh, ec);
+    throw;
+  }
+  return true;
 }
 
 // A signed index (pb#256): SHA256SUMS lists index.toml and every entry with its SHA-256, and SHA256SUMS.sig is

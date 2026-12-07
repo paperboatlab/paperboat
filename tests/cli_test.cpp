@@ -3522,6 +3522,61 @@ TEST_CASE("an index offline: the cache is used and said, an explicit update fail
   REQUIRE(cli({"index", "remove", "faraway"}).ok());
 }
 
+TEST_CASE("two refreshes of an index at once: from a cold cache both read it, and a stale one is fetched once, never called offline (pb#365)", "[cli][index]") {
+  const fs::path remote = index_folder("together");
+  index_entry(remote, "control", "0.3.0", "\"lqr\"");
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", remote.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  REQUIRE(cli({"index", "add", "together", "file://" + remote.string()}).ok());
+  const fs::path indexes = kHome / "cache" / "indexes", cache = indexes / "together";
+  const auto fetching = [&] {
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(indexes, ec))
+      if (e.path().filename().string().starts_with("together.fetching")) return true;
+    return false;
+  };
+  // the first holds after its clone, its folder whole; the second starts then (the old code failed it on that folder)
+  const auto both = [&](const std::string& name) {
+    const fs::path go = kHome / ("go-" + name);
+    auto first = std::async(std::launch::async, [&] {
+      return cli({"package", "search", "control", "--json"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "index-fetched:" + go.string()}});
+    });
+    for (int i = 0; i < 400 && !fetching(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    REQUIRE(fetching());
+    auto second = std::async(std::launch::async, [&] { return cli({"package", "search", "control", "--json"}); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));  // the second waits for the first's lock meanwhile
+    std::ofstream(go) << "go\n";
+    return std::pair{first.get(), second.get()};
+  };
+
+  fs::remove_all(cache);  // cold: no copy yet
+  auto [a, b] = both("cold");
+  INFO(a.stderr_text << "\n" << b.stderr_text);
+  REQUIRE(a.ok());
+  REQUIRE(b.ok());
+  CHECK(json::parse(a.stdout_text)[0]["version"] == "0.3.0");
+  CHECK(json::parse(b.stdout_text)[0]["version"] == "0.3.0");
+  CHECK_FALSE(fetching());
+  CHECK_FALSE(fs::exists(cache / ".paperboat-failed"));
+
+  // stale: an hour old, so both would fetch; the second finds it fetched once it has the lock
+  fs::last_write_time(cache / ".paperboat-fetched", fs::file_time_type::clock::now() - std::chrono::hours(2));
+  auto [c, d] = both("stale");
+  INFO(c.stderr_text << "\n" << d.stderr_text);
+  REQUIRE(c.ok());
+  REQUIRE(d.ok());
+  CHECK_THAT(c.stderr_text + d.stderr_text, !ContainsSubstring("offline"));
+  CHECK_FALSE(fetching());
+  CHECK_FALSE(fs::exists(cache / ".paperboat-failed"));
+  CHECK(json::parse(d.stdout_text)[0]["version"] == "0.3.0");
+  REQUIRE(cli({"index", "remove", "together"}).ok());
+}
+
 // ── review of pb#283: the whole plan first, the newest version across indexes, a rewritten entry never silently taken ──
 
 TEST_CASE("package install <name>: a failure rolls back the whole closure, and a diamond installs each package once", "[cli][index]") {
