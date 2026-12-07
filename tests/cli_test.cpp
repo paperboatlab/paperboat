@@ -3423,6 +3423,7 @@ TEST_CASE("package check compares the version a package's add-on was installed a
 
   REQUIRE(cli({"package", "remove", "kitpkg"}).ok());
   fs::remove(log);
+  remove_app("demo");  // its rewritten demo would be the next test's (package doctor's "couldn't list", seed 2370257149)
 }
 
 // pb#344: package check offers only an install that would happen. Not a package you have at that version already (its
