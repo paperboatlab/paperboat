@@ -3568,7 +3568,16 @@ TEST_CASE("package install <name>: the newest version that fits, its dependencie
     const auto d = cli(args);
     INFO(d.stdout_text << d.stderr_text);
     CHECK(d.ok());
-    if (as_json) CHECK(json::parse(d.stdout_text, nullptr, false)["ok"] == true);  // one document: the plan
+    if (as_json) {
+      json plan = json::parse(d.stdout_text, nullptr, false);  // not const: a missing key reads as null
+      CHECK(plan["ok"] == true);  // one document: the plan
+      // and its dependency's plan in it, under its row, never on stderr (#387)
+      REQUIRE(plan["dependencies"].size() == 1);
+      CHECK(plan["dependencies"][0]["name"] == "opt");
+      CHECK(plan["dependencies"][0]["plan"]["package"]["version"] == "0.1.1");
+      CHECK(plan["dependencies"][0]["plan"]["addons"].size() == 1);
+      CHECK(d.stderr_text.empty());
+    }
     CHECK(packages_installed().empty());
     CHECK(read(kHome / "packages" / "installed.toml") == state_before);
     CHECK(read(kHome / "packages" / "index-seen.toml") == seen_before);
