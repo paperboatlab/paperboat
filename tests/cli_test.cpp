@@ -2914,6 +2914,35 @@ TEST_CASE("a git source's subdir: that folder of the repository is the add-on; i
     set_version(pkg, "subcarts", "1.0.0", addon(bad));
     CHECK(cli({"package", "info", "--from", pkg.string()}).exit_code == 2);
   }
+
+  // links (review of #404): a subdir that is a link to the repository's top, out of it, or to /tmp, and an example
+  // whose file links out: each refused, nothing installed
+  int n = 0;
+  for (const auto& [subdir, link, target] : std::vector<std::tuple<std::string, std::string, std::string>>{
+           {"examples/top", "examples/top", ".."},
+           {"examples/out", "examples/out", "../.."},
+           {"examples/tmp", "examples/tmp", "/tmp"},
+           {"examples/pole", "examples/pole/leak", "/etc/hostname"}}) {
+    INFO(subdir << " -> " << target);
+    for (const char* l : {"examples/top", "examples/out", "examples/tmp", "examples/pole/leak"}) fs::remove(repo / l);
+    fs::create_symlink(target, repo / link);
+    git({"add", "-A"});
+    git({"commit", "-q", "-m", "link " + std::to_string(++n)});
+    const std::string tag = "v1.0." + std::to_string(n);
+    git({"tag", "-a", tag, "-m", tag});
+    // a version of its own: a version's checkout is kept, and a published version never changes its pin
+    set_version(pkg, "subcarts", "1.0." + std::to_string(n),
+                "[[addon]]\nkind = \"example\"\nname = \"pole\"\nsource = { git = \"" + url + "\", tag = \"" + tag + "\", commit = \"" +
+                    git({"rev-parse", "HEAD"}) + "\", subdir = \"" + subdir + "\" }\n");
+    r = cli({"package", "install", "--from", pkg.string()}, {}, local);
+    CHECK(r.exit_code == 2);
+    CHECK(packages_installed().empty());
+    CHECK_FALSE(fs::exists(kHome / "examples" / "subcarts"));
+    const bool said = r.stderr_text.find("links outside") != std::string::npos ||
+                      r.stderr_text.find("isn't a folder in the repository") != std::string::npos ||
+                      r.stderr_text.find("isn't an example") != std::string::npos;
+    CHECK(said);
+  }
   fs::remove_all(kHome / "examples");
 }
 

@@ -81,7 +81,9 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
    and not starting with ``~``, and the folder must be there, inside the repository even through links,
    or nothing is installed. One repository can so serve a toolkit and its examples at one pinned
    commit: ``source = { git = "…", tag = "v0.2.0", commit = "…", subdir = "examples/opt-01-beam-sizing" }``.
-   The add-on is recorded as ``<git>@<tag>#<subdir>``.
+   The add-on is recorded as ``<git>@<tag>#<subdir>``. On a ``url`` source, ``subdir`` is read and
+   checked the same way, but it applies only once archive sources install (pb#256): until then a
+   ``url`` add-on is ``unsupported`` in the plan, with or without one.
 
 **The icon.** ``icon`` names a ``.svg`` or ``.png`` file inside the package (relative, never ``..``, no
 URL). The Launcher's Packages page shows it from the installed package's kept copy, when it is a plain

@@ -4277,10 +4277,12 @@ std::string g_subject;  // the package a command is about, once it knows (packag
 // inside the repository however its links point.
 std::string in_subdir(const std::string& repo, const std::string& subdir) {
   if (subdir.empty()) return repo;
-  std::error_code ec;
-  const fs::path root = fs::canonical(repo, ec), dir = fs::weakly_canonical(fs::path(repo) / subdir, ec);
+  std::error_code rec, dec, iec;  // each call's own (review of #404)
+  const fs::path root = fs::canonical(repo, rec);
+  if (rec) throw Failure("could not read the repository's folder " + repo + ": " + rec.message(), 1);
+  const fs::path dir = fs::weakly_canonical(fs::path(repo) / subdir, dec);
   const auto rel = dir.lexically_relative(root);
-  if (ec || rel.empty() || rel.begin()->string() == ".." || !fs::is_directory(dir, ec))
+  if (dec || rel.empty() || *rel.begin() == ".." || !fs::is_directory(dir, iec) || iec)
     throw Failure("its subdir " + subdir + " isn't a folder in the repository", 2);
   return dir.string();
 }
