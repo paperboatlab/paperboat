@@ -319,7 +319,9 @@ TEST_CASE("a module reads its station's folder and writes its output/, nothing e
            {"absolute", (home() / "files" / "secret.txt").string(), "output/out.txt", "cannot read \"" + (home() / "files" / "secret.txt").string() + "\""},
            {"above", "../secret.txt", "output/out.txt", "cannot read \"../secret.txt\""},
            {"readonly", "data/in.txt", "data/out.txt", "cannot write \"data/out.txt\""},
-           {"writes-above", "data/in.txt", "output/../../out.txt", "cannot write \"output/../../out.txt\""}}) {
+           // the engine normalizes a block's file param before the block has it (graph.cpp, as natively): the
+           // error names the path the station refers to, normalized
+           {"writes-above", "data/in.txt", "output/../../out.txt", "cannot write \"../out.txt\""}}) {
     const fs::path dir = station(name, from, to);
     r = headless(kFiles, dir / "descriptor.toml");
     INFO(name << ": " << r.stdout_text + r.stderr_text);
