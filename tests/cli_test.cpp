@@ -2910,6 +2910,24 @@ TEST_CASE("a git source's subdir: that folder of the repository is the add-on; i
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("subdir examples/nope isn't a folder in the repository"));
   CHECK(packages_installed().empty());
+
+  // the same version from a folder, pinned to a new commit (review of #404): the new commit installs, never the
+  // checkout kept from the one before (which has no examples/nope)
+  fs::create_directories(repo / "examples" / "nope");
+  std::ofstream(repo / "examples" / "nope" / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"Nope\"\ndescription = \"d\"\n";
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "nope"});
+  git({"tag", "-a", "v1.0.0-nope", "-m", "nope"});
+  set_version(pkg, "subcarts", "1.0.0",
+              "[[addon]]\nkind = \"example\"\nname = \"nope\"\nsource = { git = \"" + url + "\", tag = \"v1.0.0-nope\", commit = \"" +
+                  git({"rev-parse", "HEAD"}) + "\", subdir = \"examples/nope\" }\n");
+  r = cli({"package", "install", "--from", pkg.string()}, {}, local);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::is_regular_file(kHome / "examples" / "subcarts" / "nope" / "example.toml"));
+  REQUIRE(cli({"package", "remove", "subcarts"}).ok());
+  fs::remove_all(repo / "examples" / "nope");
+
   for (const std::string bad : {"../x", "/etc", "examples/../../x", "./examples"}) {
     set_version(pkg, "subcarts", "1.0.0", addon(bad));
     CHECK(cli({"package", "info", "--from", pkg.string()}).exit_code == 2);
@@ -2930,8 +2948,8 @@ TEST_CASE("a git source's subdir: that folder of the repository is the add-on; i
     git({"commit", "-q", "-m", "link " + std::to_string(++n)});
     const std::string tag = "v1.0." + std::to_string(n);
     git({"tag", "-a", tag, "-m", tag});
-    // a version of its own: a version's checkout is kept, and a published version never changes its pin
-    set_version(pkg, "subcarts", "1.0." + std::to_string(n),
+    // the same version each time: a kept checkout is a commit's, so each new commit is fetched
+    set_version(pkg, "subcarts", "1.0.0",
                 "[[addon]]\nkind = \"example\"\nname = \"pole\"\nsource = { git = \"" + url + "\", tag = \"" + tag + "\", commit = \"" +
                     git({"rev-parse", "HEAD"}) + "\", subdir = \"" + subdir + "\" }\n");
     r = cli({"package", "install", "--from", pkg.string()}, {}, local);
@@ -3513,7 +3531,7 @@ TEST_CASE("a git add-on is installed from its kept copy, never fetched again, wh
   // a package whose add-on's repository can't be reached; its copy kept as an install keeps it
   const fs::path dir = package_folder("offline", "[[addon]]\nkind = \"demo-kit\"\nname = \"far\"\n"
                                                  "source = { git = \"https://example.invalid/far.git\", tag = \"v1\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n");
-  const fs::path kept = kHome / "packages" / "src" / "offline" / "1.0.0-addons" / "demo-kit-far";
+  const fs::path kept = kHome / "packages" / "src" / "offline" / "1.0.0-addons" / "demo-kit-far-0123456789abcdef0123456789abcdef01234567";
   fs::create_directories(kept);
   std::ofstream(kept / "kit.toml") << "name = \"far\"\n";
   const auto r = cli({"package", "install", "--from", dir.string()});
@@ -4052,8 +4070,9 @@ void kit_entry(const fs::path& root, const std::string& name, const std::string&
       << "[[addon]]\nkind = \"demo-kit\"\nname = \"" << name << "\"\nprovides = [\"" << name << "_block\"]\n"
       << "source = { git = \"https://example.invalid/" << name << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
 }
+// its kept copy: at the entry's commit, as kept_addon keys it
 void keep_kit(const std::string& name, const std::string& version) {
-  const fs::path kept = kHome / "packages" / "src" / name / (version + "-addons") / ("demo-kit-" + name);
+  const fs::path kept = kHome / "packages" / "src" / name / (version + "-addons") / ("demo-kit-" + name + "-0123456789abcdef0123456789abcdef01234567");
   fs::create_directories(kept);
   std::ofstream(kept / "kit.toml") << "name = \"" << name << "\"\n";
 }

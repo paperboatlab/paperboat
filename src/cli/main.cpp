@@ -4252,9 +4252,11 @@ std::vector<LoadedIndex> load_indexes() {
 fs::path kept_source(const std::string& name, const std::string& version) { return paths::home() / "packages" / "src" / name / version; }
 
 // A git add-on's checkout, kept beside its package's source: a restore installs it from here, never from the network
-// (review of pb#278: offline, or after its tag moved). A version is immutable, so a kept copy stays right for it.
-fs::path kept_addon(const std::string& name, const std::string& version, const std::string& kind, const std::string& addon) {
-  return paths::home() / "packages" / "src" / name / (version + "-addons") / (kind + "-" + flat_name(addon));
+// (review of pb#278: offline, or after its tag moved). Keyed by its pinned commit too: a --from folder can change a pin
+// without a new version, and a kept copy at another commit is never reused (review of pb#404).
+fs::path kept_addon(const std::string& name, const std::string& version, const std::string& kind, const std::string& addon,
+                    const std::string& commit) {
+  return paths::home() / "packages" / "src" / name / (version + "-addons") / (kind + "-" + flat_name(addon) + "-" + commit);
 }
 
 void keep_source(const fs::path& dir, const std::string& name, const std::string& version) {
@@ -4412,9 +4414,9 @@ int package_install(Args& a) {
           src = (dir / x.source.path).string(), recorded = (fs::path(source) / x.source.path).string();
           if (!commit.empty()) recorded = source + "#" + x.source.path;  // in a repository: the repository and the path in it
         } else if (x.source.type == "git") {
-          const fs::path kept = kept_addon(p.name, p.version, x.kind, x.name);
+          const fs::path kept = kept_addon(p.name, p.version, x.kind, x.name, x.source.commit);
           std::error_code kec;
-          if (fs::is_directory(kept, kec)) {  // kept by an earlier install of this version: no fetch
+          if (fs::is_directory(kept, kec)) {  // kept by an earlier install of this version at this commit: no fetch
             src = kept.string(), pin = x.source.commit;
           } else {
             const fs::path stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + flat_name(x.name));

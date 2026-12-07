@@ -750,7 +750,8 @@ each ``package`` command tries again, and ``package doctor`` reports it.
 
 ``package install`` keeps a copy of each installed version's source, without ``.git``, in
 ``<PAPERBOAT_HOME>/packages/src/<name>/<version>/``, and of each git add-on's checkout in
-``<version>-addons/``. That is what an update puts back, from disk and never the network, so it works
+``<version>-addons/``, one per pinned commit (a folder can change a pin without a new version, and
+a copy at another commit is never reused). That is what an update puts back, from disk and never the network, so it works
 offline, even after an add-on's tag has moved or the folder it came from has changed. ``package
 remove`` deletes it. A registry add-on (a runtime's, such as a Julia package) is still added through
 its runtime's registry.
