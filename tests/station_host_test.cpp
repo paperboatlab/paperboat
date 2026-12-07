@@ -325,7 +325,9 @@ TEST_CASE("a module reads its station's folder and writes its output/, nothing e
     INFO(name << ": " << r.stdout_text + r.stderr_text);
     CHECK(r.exit_code == 1);
     CHECK(finished(r)["status"] == "failed");
-    CHECK_THAT(finished(r).value("error", ""), ContainsSubstring(says));
+    std::string said;  // the block's error, as the run logs it
+    for (const auto& l : of_type(lines(r.stdout_text), "log")) said += l.value("text", "") + "\n";
+    CHECK_THAT(said, ContainsSubstring(says));
   }
   CHECK_FALSE(fs::exists(home() / "files" / "readonly" / "data" / "out.txt"));
   CHECK_FALSE(fs::exists(home() / "files" / "out.txt"));

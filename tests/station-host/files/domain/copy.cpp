@@ -9,7 +9,12 @@ namespace files {
 namespace {
 
 struct Copy final : paperboat::NumericBlock {
-  explicit Copy(const paperboat::Values& p) : from(paperboat::get_text(p, "from")), to(paperboat::get_text(p, "to")) {}
+  // a file param is text: the block's config, as the descriptor's graph gives it
+  Copy(const paperboat::Values&, const paperboat::Config& config) : from(text(config, "from")), to(text(config, "to")) {}
+  static std::string text(const paperboat::Config& config, const std::string& id) {
+    const auto it = config.find(id);
+    return it == config.end() ? std::string() : it->second;
+  }
   void step_into(const paperboat::Context&, paperboat::Ports ports) override {
     if (!done) {
       std::ifstream in(from);
