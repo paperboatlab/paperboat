@@ -21,13 +21,14 @@ let page: Page;
 
 const shot = (name: string) => page.screenshot({path: join(here, '../test-results', `packages-${name}.png`)}).catch(() => {});
 
-// a package of the index: one demo-kit add-on, its source kept as an earlier install would have
+// a package of the index: one demo-kit add-on, its source kept as an earlier install would have (by its commit, pb#404)
 function kit(name: string, version: string, description: string) {
+  const commit = `${'0123456789abcdef'.repeat(2)}01234567`;
   mkdirSync(join(lab, 'packages', name), {recursive: true});
   writeFileSync(join(lab, 'packages', name, `${version}.toml`), `paperboat-package = 1\n[package]\nname = "${name}"\nversion = "${version}"\n` +
     `description = "${description}"\nlicense = "MIT"\n[[addon]]\nkind = "demo-kit"\nname = "${name}"\nprovides = ["${name}_block"]\n` +
-    `source = { git = "https://example.invalid/${name}.git", tag = "v${version}", commit = "${'0123456789abcdef'.repeat(2)}01234567" }\n`);
-  const kept = join(home, 'packages/src', name, `${version}-addons`, `demo-kit-${name}`);
+    `source = { git = "https://example.invalid/${name}.git", tag = "v${version}", commit = "${commit}" }\n`);
+  const kept = join(home, 'packages/src', name, `${version}-addons`, `demo-kit-${name}-${commit}`);
   mkdirSync(kept, {recursive: true});
   writeFileSync(join(kept, 'kit.toml'), `name = "${name}"\n`);
 }
