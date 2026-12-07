@@ -1672,7 +1672,8 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                                  "user_check = 'S=$(mktemp -d); cp -R \"$L/.\" \"$S\"; L=$S; '\n"
                                  "user_check_end = 'true'\n"
                                : "")
-                      << "add = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; touch \"$L/{name}\"; '\n"
+                      // Kill*: the check (or add) killed, as SIGKILL would (pb#410)
+                      << "add = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; Kill*) kill -9 $$;; esac; touch \"$L/{name}\"; '\n"
                          "add_version = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; echo {version} > \"$L/{name}\"; '\n"
                          // from a URL, as Pkg adds one: the file keeps the URL, so a test sees how it went in
                          "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%.git}\"; '\n"
@@ -1732,6 +1733,51 @@ TEST_CASE("addon remove of a runtime's add-on takes the version it recorded, not
   CHECK(record("Foo")["version"] == "1");  // what the runtime's list says it has
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"removed-Foo-1"});
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
+// QA on 0.4.0 (pb#411): addon add --dry-run is the check alone. It added the package and wrote installed.toml without
+// the write lock, so a later real add recorded it as there before. And a check that was killed isn't a conflict (pb#410).
+TEST_CASE("addon add --dry-run checks and adds nothing; a killed check says it stopped", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const auto state = [] {
+    std::ifstream in(kHome / "installed.toml");
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  const std::string before = state();
+  auto r = cli({"addon", "add", "demo-lib", "Foo", "--dry-run"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Foo: the check against your packages passed; nothing was added (--dry-run)"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("write lock"));
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
+  CHECK(record("Foo").is_null());
+  CHECK(state() == before);
+  const auto j = json::parse(cli({"addon", "add", "demo-lib", "Foo@2", "--dry-run", "--json"}, {}, kNative).stdout_text);
+  CHECK(j["dry_run"] == true);
+  CHECK(j["checked"] == true);
+  CHECK(j["version"] == "2");
+  // a conflict is refused as it is without --dry-run
+  r = cli({"addon", "add", "demo-lib", "BadFoo", "--dry-run"}, {}, kNative);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("Unsatisfiable requirements detected for BadFoo"));
+  // a killed check: no conflict to tell, it stopped
+  r = cli({"addon", "add", "demo-lib", "KillFoo"}, {}, kNative);
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("the check of KillFoo against your packages stopped before it finished"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("conflicts with your packages"));
+  CHECK(record("KillFoo").is_null());
+  // a kind with no check: --dry-run is refused, nothing done
+  r = cli({"addon", "add", "runtime", (kHome / "src" / "libs.runtime.toml").string(), "--dry-run"}, {}, kNative);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("has nothing to check"));
+  // then the real add records it as its own, not as there before
+  REQUIRE(cli({"addon", "add", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(record("Foo").value("there_before", std::string()).empty());
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }

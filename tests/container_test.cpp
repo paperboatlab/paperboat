@@ -393,6 +393,9 @@ TEST_CASE("julia: a made package installs from its folder and `using` it works",
              ContainsSubstring("path = \"../../paperboat-made/MyTools\""));
   // with it installed, a registry package still adds: first the check (on a scratch copy of @paperboat, as every add
   // and its --dry-run run it), then the add. The copy sits beside @paperboat, so the relative path resolves (paperboat#402)
+  // a check killed before Julia's exit left its copy there (paperboat#410): the next check removes it
+  REQUIRE(exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", {"sh", "-c",
+                    "mkdir /work/deps/environments/jl_K1lLed && cp /work/deps/environments/paperboat/*.toml /work/deps/environments/jl_K1lLed/"}}}).first == 0);
   const auto check = check_command(*julia->packages, {{"Crayons", "", false}});
   REQUIRE(check);
   const auto [code_ck, out_ck] = exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", check->first}, {"policy", check->second}});
