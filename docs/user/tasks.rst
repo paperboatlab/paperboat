@@ -184,7 +184,7 @@ Paperboat's build image, which needs podman or docker, and neither is here: inst
 then try again*. The same happens when ``PAPERBOAT_BACKENDS`` names no container backend
 (``native``, say).
 
-This is from the next release after Paperboat 0.3.1. In 0.3.1 there is no build image yet, so
+This is from Paperboat 0.4.0. In 0.3.1 there is no build image yet, so
 ``module build`` refuses (*this Paperboat has no build image (wasm-build), so it can't build a station's
 module yet*).
 

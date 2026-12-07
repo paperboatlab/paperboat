@@ -20,7 +20,7 @@ What you need
   suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or
   OpenModelica on your ``PATH``. A C++ station's module is built only in a container: to build or pack one
   (``paperboat module build``, Simplicial's ``pack``, Articula's export to a ``.pst``) you need podman or
-  docker, but no compiler or CMake (from the next release after 0.3.1; in 0.3.1 ``module build`` refuses).
+  docker, but no compiler or CMake (from 0.4.0; in 0.3.1 ``module build`` refuses).
 
 Install
 -------

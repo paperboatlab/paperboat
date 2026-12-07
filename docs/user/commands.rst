@@ -143,7 +143,7 @@ Runtimes
    * - ``module build <folder> [--to <folder>]``
      - Build a C++ station's module, ``station.wasm``, in Paperboat's build image, into ``<folder>/build-wasm/`` or
        ``--to``. Needs podman or docker, and no compiler or CMake on your computer; without either it refuses and
-       says to install podman. From the next release after 0.3.1; Paperboat 0.3.1 has no build image yet, so it
+       says to install podman. From Paperboat 0.4.0; 0.3.1 has no build image yet, so it
        refuses: *this Paperboat has no build image (wasm-build), so it can't build a station's module yet*
 
 Packages
