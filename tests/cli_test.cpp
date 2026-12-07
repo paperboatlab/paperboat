@@ -2903,6 +2903,11 @@ TEST_CASE("a git source's subdir: that folder of the repository is the add-on; i
   CHECK(record("subcarts/pole")["source"] == url + "@v1.0.0#examples/pole");
   CHECK(json::parse(cli({"package", "info", "--from", pkg.string(), "--json"}).stdout_text)["addons"][0]["source"]["subdir"] == "examples/pole");
   REQUIRE(cli({"package", "remove", "subcarts"}).ok());
+  const auto no_stage = [&] {  // its checkout's stage is gone, its id's / nesting no folder that stays (review of #398)
+    std::error_code ec;
+    return !fs::exists(kHome / "cache" / "addons", ec) || fs::is_empty(kHome / "cache" / "addons", ec);
+  };
+  CHECK(no_stage());
 
   // a subdir that isn't there: nothing installed; one that leaves the repository, or is absolute: not a manifest
   set_version(pkg, "subcarts", "1.0.0", addon("examples/nope"));
@@ -2961,6 +2966,7 @@ TEST_CASE("a git source's subdir: that folder of the repository is the add-on; i
                       r.stderr_text.find("isn't an example") != std::string::npos;
     CHECK(said);
   }
+  CHECK(no_stage());
   fs::remove_all(kHome / "examples");
 }
 
