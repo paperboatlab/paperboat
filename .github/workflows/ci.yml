@@ -39,7 +39,7 @@ jobs:
       - if: steps.changes.outputs.signers != 'false'
         run: scripts/check_runtime_signers.py
   # The build image runtimes/wasm-build/runtime.toml pins (pb#300), as published: its digest gives the same station.wasm
-  # on amd64 and arm64 (under qemu), built from simplicial's test station at the commit images.toml pins, as a lease
+  # on amd64 and arm64 (under qemu), built from simplicial's test station at the commit the image was built from, as a lease
   # would (read-only project, no network). images.yml's parity gate checks the image it builds; this one the pin.
   wasm-build-pinned:
     runs-on: ubuntu-24.04
@@ -58,15 +58,27 @@ jobs:
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import tomllib
           m = tomllib.load(open("runtimes/wasm-build/runtime.toml", "rb"))
-          v = tomllib.load(open("images/images.toml", "rb"))["wasm-build"]
           repo = m['image']['ref'].rsplit(':', 1)[0]  # by digest alone: docker refuses a tag and a digest together
-          print(f"image={repo}@{m['image']['digest']}\nsimplicial={v['simplicial']}")
+          print(f"image={repo}@{m['image']['digest']}")
           PY
+      # the test station at the simplicial commit the pinned image was built from (its io.paperboat.engine label), which
+      # images.toml may already have moved on from while a new image waits to be published and pinned
+      - id: engine
+        if: steps.changes.outputs.pin != 'false'
+        env:
+          IMAGE: ${{ steps.pin.outputs.image }}
+        run: |
+          set -euo pipefail
+          docker pull -q --platform linux/amd64 "$IMAGE" >/dev/null
+          commit=$(docker image inspect --format '{{ index .Config.Labels "io.paperboat.engine" }}' "$IMAGE")
+          [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$IMAGE names no simplicial commit (io.paperboat.engine)"; exit 1; }
+          docker image rm -f "$IMAGE" >/dev/null
+          echo "simplicial=$commit" | tee -a "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.pin != 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: paperboatlab/simplicial
-          ref: ${{ steps.pin.outputs.simplicial }}
+          ref: ${{ steps.engine.outputs.simplicial }}
           path: simplicial
           sparse-checkout: engine/tests/module-station
       - if: steps.changes.outputs.pin != 'false'
