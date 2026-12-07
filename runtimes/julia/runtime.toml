@@ -57,6 +57,8 @@ start          = '''import Pkg; Pkg.activate(ENV["PAPERBOAT_PROJECT"]; io=devnul
 add            = '''Pkg.add(Pkg.PackageSpec(name="{name}")); '''
 add_version    = '''Pkg.add(Pkg.PackageSpec(name="{name}", version="{version}")); '''
 add_url        = '''Pkg.add(url="{name}"); '''
+# a package's git source (pb#260): the repository at the commit its manifest pins, never wherever its tag is now
+add_url_rev    = '''Pkg.add(url="{name}", rev="{version}"); '''
 # a made package (paperboat#259): `package make` takes .jl files; add_path installs them from the lease's read-only
 # source folder as a package in the depot (paperboat-made/<Name>): a Project.toml (its uuid kept from the last time,
 # else a fresh one; [deps] each `using` it finds where it is installed) and src/<Name>.jl, which includes the files

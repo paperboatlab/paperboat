@@ -2228,6 +2228,14 @@ Manifest with_packages(const std::string& runtime) {
   throw Failure("packages are for the " + names + " runtimes, not " + runtime.substr(0, runtime.find('@')), 2);
 }
 
+// Whether `runtime` installs a repository at a commit (its [packages] add_url_rev): a package's git source of its kind
+// (pb#260). The user scope's own part counts too, as package_command reads it.
+bool runtime_takes_git(const std::string& runtime) {
+  const Catalog catalog = default_catalog();
+  const Manifest* m = catalog.resolve(runtime);
+  return m && m->packages && (m->packages->scripts.contains("add_url_rev") || m->packages->scripts.contains("user_add_url_rev"));
+}
+
 // "Plots@1.40" -> ("Plots", "1.40")
 std::pair<std::string, std::string> spec(const std::string& s) {
   const auto at = s.find('@');
@@ -2310,6 +2318,10 @@ int packages(Args& a, const std::string& op) {
     name = a.arg(1);
     if (!std::ranges::all_of(name, [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || std::string("._-+~:/%@").find(ch) != std::string::npos; }))
       throw Failure("which package? " + name + " isn't a URL Pkg can add", 2);
+    // a package's git source (pb#260): the repository at its pinned commit (add_url_rev); it goes into the script too
+    version = a.get("rev");
+    static const std::regex kCommit("[0-9a-f]{40}");
+    if (!version.empty() && !std::regex_match(version, kCommit)) throw Failure("'" + version + "' isn't a full commit", 2);
   } else if (op != "list") {
     std::tie(name, version) = spec(a.arg(1));
     if (!safe_name(name) || (!version.empty() && !safe_name(version))) throw Failure("which package? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
@@ -2621,9 +2633,13 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
     else if (!by[0]->runtime.empty() && project.empty() && by[0]->scope != "user") state = "skipped", why = no_user_scope(by[0]->runtime);
     // a runtime adds by name or URL, and a made package's folder through add_path, which a runtime that takes files
-    // (`make`) has (#379); not a checkout from git, nor a folder for one that takes none
-    else if (!by[0]->runtime.empty() && (a.source.type == "git" || (a.source.type == "path" && by[0]->make.empty())))
-      state = "skipped", why = "a runtime's " + a.kind + " from " + a.source.type + " isn't installed yet (pb#260): add it yourself, paperboat addon add " + a.kind;
+    // (`make`) has (#379); a git source as the repository at its pinned commit, where the runtime has add_url_rev
+    // (pb#260), and never a subfolder of one; not a folder for one that takes none
+    else if (!by[0]->runtime.empty() && a.source.type == "git" && (!runtime_takes_git(by[0]->runtime) || !a.source.subdir.empty()))
+      state = "skipped", why = a.source.subdir.empty() ? by[0]->runtime + " doesn't install a repository at a commit (no [packages] add_url_rev)"
+                                                       : "a runtime's " + a.kind + " is a whole repository, never its subdir";
+    else if (!by[0]->runtime.empty() && a.source.type == "path" && by[0]->make.empty())
+      state = "skipped", why = "a runtime's " + a.kind + " from a folder isn't installed (its runtime takes no files): add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
     else state = "install", why = "→ " + by[0]->label;
@@ -4376,9 +4392,10 @@ int package_install(Args& a) {
     const auto kinds = declared_kinds();
     for (std::size_t i = 0; i < p.addons.size(); ++i) {
       const Addon& x = p.addons[i];
-      if (plan["addons"][i]["state"] != "install" || x.source.type != "registry") continue;  // a git or path source isn't one a runtime adds
+      if (plan["addons"][i]["state"] != "install" || (x.source.type != "registry" && x.source.type != "git")) continue;  // a path isn't one a runtime adds
       for (const auto& k : kinds)
-        if (k.kind == x.kind && !k.runtime.empty() && k.scope == "user") for_everyone[k.runtime].push_back({x.name, x.source.version, false});
+        if (k.kind == x.kind && !k.runtime.empty() && k.scope == "user")
+          for_everyone[k.runtime].push_back(x.source.type == "git" ? PackageAdd{x.source.git, x.source.commit, true} : PackageAdd{x.name, x.source.version, false});
     }
     StdoutToStderr quiet;
     for (const auto& [runtime, adds] : for_everyone) check_for_every_folder(a, with_packages(runtime), adds);
@@ -4396,7 +4413,8 @@ int package_install(Args& a) {
         const Addon& x = p.addons[i];
         const json& step = plan["addons"][i];
         const std::string state = step["state"].get<std::string>();
-        const bool in_project = !project.empty() && !step["handler"].is_null() && step["handler"]["by"].get<std::string>().starts_with("runtime ");
+        const bool runtime_kind = !step["handler"].is_null() && step["handler"]["by"].get<std::string>().starts_with("runtime ");
+        const bool in_project = !project.empty() && runtime_kind;
         const std::string where = in_project ? project : "";
         if (state == "adopt" || state == "share") {
           (state == "adopt" ? adopted : shared).push_back({x.kind, x.name, where, "", ""});
@@ -4418,6 +4436,9 @@ int package_install(Args& a) {
         if (x.source.type == "path") {
           src = (dir / x.source.path).string(), recorded = (fs::path(source) / x.source.path).string();
           if (!commit.empty()) recorded = source + "#" + x.source.path;  // in a repository: the repository and the path in it
+        } else if (x.source.type == "git" && runtime_kind) {  // the runtime fetches it, at the pinned commit (pb#260)
+          src = x.source.git, pin = x.source.commit;
+          recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
         } else if (x.source.type == "git") {
           const fs::path kept = kept_addon(p.name, p.version, x.kind, x.name, x.source.commit);
           std::error_code kec;
@@ -4440,6 +4461,7 @@ int package_install(Args& a) {
         Args sub = a;
         sub.pos = {x.kind, src};
         sub.opt["--name"] = x.name;
+        if (x.source.type == "git" && runtime_kind) sub.opt["rev"] = x.source.commit, sub.opt["checked"] = "1";  // checked above
         sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
         sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
         sub.opt["addon-version"] = addon_version(x, p);  // an app's kind: recorded at it, and told the app (QA's N2)
@@ -5477,6 +5499,10 @@ void install_waiting(Args& a) {
         }
         src = (dir / get("path")).string();
         pin = package_commit;
+      } else if (get("type") == "git" && !h.runtime.empty()) {  // a runtime's kind: the repository at its commit (pb#260)
+        if (!runtime_takes_git(h.runtime) || !get("subdir").empty()) throw Failure(h.runtime + " doesn't install a repository at a commit", 2);
+        src = get("git"), pin = get("commit");
+        recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
       } else if (get("type") == "git") {
         addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + flat_name(name));
         pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
@@ -5491,6 +5517,7 @@ void install_waiting(Args& a) {
       Args sub = a;
       sub.pos = {kind, src};
       sub.opt = {{"--name", name}, {"from-package", owners.empty() ? std::string("?") : owners[0]}};  // an example: by its id (pb#296)
+      if (get("type") == "git" && !h.runtime.empty()) sub.opt["rev"] = get("commit");
       if (const std::string v = r["addon_version"].value_or(std::string()); !v.empty()) sub.opt["addon-version"] = v;  // QA's N2
       sub.json_out = false;
       {

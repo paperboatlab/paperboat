@@ -1039,12 +1039,11 @@ TEST_CASE("package info --from reads a package's manifest", "[cli][package]") {
 
 TEST_CASE("package install --dry-run: each add-on goes to whoever declares its kind, or waits", "[cli][package]") {
   // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml (for every
-  // folder, pb#257), but adds by name or URL: JulixOptim, from git, is skipped until pb#260
+  // folder, pb#257) and adds a repository at a commit (add_url_rev): JulixOptim, from git, installs (pb#260)
   auto j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
   CHECK(j["ok"] == true);
   CHECK(j["dry_run"] == true);
-  CHECK(addon(j, "JulixOptim")["state"] == "skipped");  // from git: not yet (pb#260), and the rest installs
-  CHECK_THAT(addon(j, "JulixOptim")["why"].get<std::string>(), ContainsSubstring("pb#260"));
+  CHECK(addon(j, "JulixOptim")["state"] == "install");
   CHECK(addon(j, "JulixOptim")["handler"]["by"] == "runtime julia");
   CHECK(addon(j, "optimization")["state"] == "pending");
   CHECK(addon(j, "optimization")["handler"].is_null());
@@ -1662,7 +1661,7 @@ TEST_CASE("package install --from git: the package's repository at a tag, its co
 
 // A runtime of the test's own, run natively by sh, whose [packages] keep a file per package in its volume: in the user
 // volume for the user scope (user_start), in the project's otherwise. `user` false: it has no user scope.
-void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std::string>>& env = {}, bool versioned = false) {
+void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std::string>>& env = {}, bool versioned = false, bool git = true) {
   const fs::path file = kHome / "src" / "libs.runtime.toml";
   const std::string dir = versioned ? "vlibs" : "libs";
   fs::create_directories(file.parent_path());
@@ -1681,6 +1680,9 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                          "add_version = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; echo {version} > \"$L/{name}\"; '\n"
                          // from a URL, as Pkg adds one: the file keeps the URL, so a test sees how it went in
                          "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%.git}\"; '\n"
+                      // a URL at a commit (a package's git source, pb#260): the file keeps both
+                      << (git ? "add_url_rev = 'n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%.git}\"; '\n" : "")
+                      << 
                          // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in
                          "make = ['.lib']\nadd_path = 'touch \"$L/folder-{name}\"; '\n"
                          "remove = 'rm -f \"$L/{name}\"; '\n"
@@ -1706,7 +1708,7 @@ json kind_row(const std::string& kind) {
 
 // A made package (paperboat#259): a runtime's add-on from a path installs through its [packages] add_path, by the add-on's
 // name. QA on 0.3.1: a Julia or Modelica package made from files installed with 0 add-ons, the plan having skipped it
-// "until pb#260". From git it is still skipped (the julia-package test above).
+// "until pb#260". From git, see the add_url_rev test below.
 TEST_CASE("a runtime's add-on from a path (a made package's) installs through add_path, and is the package's", "[cli][package-install]") {
   libs_runtime(true, kNative);
   const fs::path dir = package_folder("made-lib", "[[addon]]\nkind = \"demo-lib\"\nname = \"MadeLib\"\nsource = { path = \"kits/kit-a\" }\n");
@@ -1731,6 +1733,48 @@ TEST_CASE("a runtime's add-on from a path (a made package's) installs through ad
 
 // Review of pb#295: the version an add put in is recorded, and remove takes that version only (natively omc's user scope
 // is the host's own ~/.openmodelica/libraries, where other versions of the library may be the user's own).
+
+TEST_CASE("a runtime's add-on from git installs as the repository at its pinned commit (add_url_rev, pb#260)", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const std::string url = "https://example.invalid/me/GitLib.jl.git", commit = "0123456789abcdef0123456789abcdef01234567";
+  const auto addon_at = [&](const std::string& extra) {
+    return "[[addon]]\nkind = \"demo-lib\"\nname = \"GitLib\"\nsource = { git = \"" + url + "\", tag = \"v0.2.0\", commit = \"" + commit + "\"" + extra +
+           " }\n";
+  };
+  const fs::path dir = package_folder("git-lib", addon_at(""));
+  auto plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}, {}, kNative).stdout_text);
+  CHECK(addon(plan, "GitLib")["state"] == "install");
+  auto r = cli({"package", "install", "--from", dir.string(), "--json"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  // the runtime was given the URL and the commit: never a checkout, nor the tag (which can move)
+  const auto listed = cli({"package", "list", "libsrt", "--json"}, {}, kNative);
+  CHECK(names_in(listed.stdout_text) == std::vector<std::string>{"GitLib.jl"});
+  const json rec = record("GitLib");
+  CHECK(rec["owner"] == "git-lib");
+  CHECK(rec["source"] == url + "@v0.2.0");
+  CHECK_FALSE(fs::exists(kHome / "cache" / "addons" / "pkg-demo-lib-GitLib"));
+  std::string given;
+  std::getline(std::ifstream(kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs" / "GitLib.jl"), given);
+  CHECK(given == url + " " + commit);
+  REQUIRE(cli({"package", "remove", "git-lib"}, {}, kNative).ok());
+  CHECK(record("GitLib").is_null());
+  fs::remove(kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs" / "GitLib.jl");  // this runtime's remove takes a name, not the URL's file
+
+  // a subfolder of a repository is never a runtime's package: left out, and said
+  package_folder("git-lib", addon_at(", subdir = \"sub\""));
+  plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}, {}, kNative).stdout_text);
+  CHECK(addon(plan, "GitLib")["state"] == "skipped");
+  CHECK_THAT(addon(plan, "GitLib")["why"].get<std::string>(), ContainsSubstring("never its subdir"));
+
+  // a runtime without add_url_rev: left out, and the why names what it lacks
+  libs_runtime(true, kNative, false, false);
+  package_folder("git-lib", addon_at(""));
+  plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}, {}, kNative).stdout_text);
+  CHECK(addon(plan, "GitLib")["state"] == "skipped");
+  CHECK_THAT(addon(plan, "GitLib")["why"].get<std::string>(), ContainsSubstring("no [packages] add_url_rev"));
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
 TEST_CASE("addon remove of a runtime's add-on takes the version it recorded, not every version", "[cli][package-install]") {
   libs_runtime(true, kNative, true);
   REQUIRE(cli({"addon", "add", "demo-lib", "Foo@2"}, {}, kNative).ok());

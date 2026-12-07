@@ -154,7 +154,9 @@ the catalog). From the Julia one:
   without it has none. ``kind`` is the add-on kind it installs for Paperboat packages
   (``julia-package``; :doc:`packages`). ``run`` (the command, ``{script}`` filled in) runs ``start`` + the op's part
   (``add``, ``add_version`` when a version is given, ``add_url`` for a URL, which only a runtime with it
-  accepts, ``remove``, ``remove_version``) + ``list``, with ``{name}`` and ``{version}`` filled in; ``list``
+  accepts, ``add_url_rev`` for a URL at a commit, ``{version}`` (a package's ``git`` source of this kind, which
+  installs only where the runtime has it, pb#260; Julia: ``Pkg.add(url=…, rev=…)``), ``remove``,
+  ``remove_version``) + ``list``, with ``{name}`` and ``{version}`` filled in; ``list``
   prints ``PKG <name> <version>`` lines. ``writes_project`` makes the project writable for add and remove
   (Julia's Project.toml). ``user_start`` gives the runtime a **user scope** (pb#257): what is added
   goes in once for every folder (a runtime without one can't install its packages: user scope only,

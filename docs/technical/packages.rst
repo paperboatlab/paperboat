@@ -468,11 +468,13 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    why; it never fails the app's install. A runtime's kind installs for every folder when the
    runtime has a user scope; one that hasn't keeps waiting.
 ``skipped``
-   A runtime's kind with no user scope can't be installed, so it is left out. A
-   runtime's kind from ``git`` is left out too: a runtime adds by name or URL, not from a checkout,
-   until pb#260. ``paperboat addon add julia-package <git url>`` adds one yourself. One from a
-   ``path`` (a made package's, ``package make``) installs through the runtime's ``add_path`` when the
-   runtime takes files (``make``, #379); for a runtime that takes none it is left out.
+   A runtime's kind with no user scope can't be installed, so it is left out. A runtime's kind from
+   ``git`` is the repository at its pinned commit, which the runtime fetches itself (its ``add_url_rev``;
+   Julia's ``Pkg.add(url=…, rev=<commit>)``, pb#260): never a checkout, and never the tag, which can
+   move. It is left out where the runtime has no ``add_url_rev``, and when the source names a
+   ``subdir`` (a runtime's package is a whole repository). One from a ``path`` (a made package's,
+   ``package make``) installs through the runtime's ``add_path`` when the runtime takes files
+   (``make``, #379); for a runtime that takes none it is left out.
 ``incompatible``
    The declaring app's or runtime's version is outside the add-on's ``host`` range.
 ``conflict``

@@ -194,8 +194,8 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   }
   if (m.image_ref.empty() && m.native_requires.empty()) fail(source, "image", "a runtime needs an [image] or a [native] recipe");
   if (const auto* p = t["packages"].as_table()) {
-    static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "remove", "remove_version",
-                                                   "add_path", "user_start", "user_list", "user_add", "user_add_version", "user_add_url", "user_add_path",
+    static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "add_url_rev", "remove", "remove_version",
+                                                   "add_path", "user_start", "user_list", "user_add", "user_add_version", "user_add_url", "user_add_url_rev", "user_add_path",
                                                    "user_remove", "user_remove_version", "user_check", "user_check_end"};
     Packages pk;
     for (const auto& [k, v] : *p) {
@@ -287,7 +287,12 @@ std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packag
   std::string script = has("start") ? part_of("start") : "";
   if (op != "list") {
     if (path && (op != "add" || !has("add_path"))) throw std::runtime_error("this runtime doesn't install from a folder (no [packages] add_path)");
-    const std::string part = path ? "add_path" : url ? "add_url" : version.empty() || !has(op + "_version") ? op : op + "_version";
+    // a URL at a commit (a package's git source, pb#260): add_url_rev, where the runtime has it
+    if (url && !version.empty() && !has("add_url_rev")) throw std::runtime_error("this runtime doesn't install a repository at a commit (no [packages] add_url_rev)");
+    const std::string part = path                ? "add_path"
+                             : url               ? (version.empty() ? "add_url" : "add_url_rev")
+                             : version.empty() || !has(op + "_version") ? op
+                                                                        : op + "_version";
     script += expand({part_of(part)}, {{"name", name}, {"version", version}})[0];
   }
   script += part_of("list");
@@ -302,7 +307,9 @@ std::optional<std::pair<std::vector<std::string>, nlohmann::json>> check_command
   };
   std::string script = pk.scripts.at("user_start") + pk.scripts.at("user_check");
   for (const auto& a : adds) {
-    const std::string* part = a.url ? part_of("add_url") : !a.version.empty() && part_of("add_version") ? part_of("add_version") : part_of("add");
+    const std::string* part = a.url ? part_of(a.version.empty() ? "add_url" : "add_url_rev")
+                              : !a.version.empty() && part_of("add_version") ? part_of("add_version")
+                                                                             : part_of("add");
     if (!part) part = part_of("add");
     script += expand({*part}, {{"name", a.name}, {"version", a.version}})[0];
   }

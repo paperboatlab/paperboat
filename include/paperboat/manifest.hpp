@@ -42,7 +42,8 @@ struct Packages {
   std::vector<std::pair<std::string, std::string>> shelf;  // {name, note}: a few to start from
   bool writes_project = false;        // add and remove change the project's own files: it is writable for them
   std::vector<std::string> run;
-  // start, list, add, add_version (a version given), add_url (a URL given: allowed only with it), remove, remove_version.
+  // start, list, add, add_version (a version given), add_url (a URL given: allowed only with it), add_url_rev (a URL at a
+  // commit, {version}: a package's git source, pb#260), remove, remove_version.
   // The user scope (pb#257): user_start, and user_<part> for any part it does differently. user_check: what switches a
   // user-scope script to a scratch copy, where the adds run first (the RFC's check, §7)
   std::map<std::string, std::string> scripts;
