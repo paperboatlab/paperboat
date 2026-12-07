@@ -192,7 +192,7 @@ group = "Packages"
 [[command]]
 id = "package.add"
 name = "package add"
-args = "<runtime> <package>[@<version>]"
+args = "<runtime> <package>[@<version>] [--dry-run]"
 desc = "Add a runtime package for you, in every folder (Julia: or a git URL); the new form is addon add"
 group = "Packages"
 
@@ -316,7 +316,7 @@ group = "Packages"
 [[command]]
 id = "addon.add"
 name = "addon add"
-args = "<kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>]"
+args = "<kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>] [--dry-run]"
 desc = "Add one add-on, with no package: a toolkit, a runtime package, a library"
 group = "Packages"
 

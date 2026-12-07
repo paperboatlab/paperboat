@@ -1729,6 +1729,13 @@ void check_for_every_folder(Args& a, const Manifest& m, const std::vector<Packag
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
     if (line.starts_with("CONFLICT ")) why += line.substr(9) + "\n";
+  // a check that ended without its words and not with the conflict's exit (3, user_check_end's): it stopped (killed,
+  // say), so nothing is known about a conflict (QA on 0.4.0, pb#410)
+  if (why.empty() && code != 3)
+    throw Failure("the check of " + names + " against your packages stopped before it finished (exit " + std::to_string(code) +
+                      (code > 128 ? ", signal " + std::to_string(code - 128) : "") + "); nothing was changed: try again" +
+                      (out.empty() ? "" : "\n" + tail_of(out)),
+                  1);
   throw Failure(names + " can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
                     (why.empty() ? tail_of(out) : why),
                 1);
@@ -1778,6 +1785,12 @@ int packages(Args& a, const std::string& op) {
     if (!safe_name(name) || (!version.empty() && !safe_name(version))) throw Failure("which package? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
   }
   if (user && op == "add" && !path && !a.has("checked")) check_for_every_folder(a, m, {{name, version, url}});
+  if (op == "add" && a.has("--dry-run")) {  // the check alone (pb#411): nothing is added or written
+    const bool checked = user && !path;
+    if (a.json_out) print_json(json{{"dry_run", true}, {"runtime", m.name}, {"name", name}, {"version", version}, {"for", user ? "every folder" : project.string()}, {"checked", checked}});
+    else std::cout << a.arg(1) << ": " << (checked ? "the check against your packages passed" : "nothing to check") << "; nothing was added (--dry-run)\n";
+    return 0;
+  }
   std::vector<std::string> cmd;
   json policy;
   try {
@@ -2345,6 +2358,7 @@ int addon_add(Args& a) {
       }
       std::cout.rdbuf(out);
     }
+    if (a.has("--dry-run")) return std::cout << shown.str(), 0;  // checked, nothing added: no record (pb#411)
     const std::string asked = spec(source).second;
     for (const auto& p : last_packages)
       if (p["name"] == name && !had.contains(p["version"].get<std::string>()) && (version.empty() || p["version"] == asked))
@@ -2390,6 +2404,8 @@ int addon_add(Args& a) {
       for (const auto& p : last_packages) table.push_back({p["name"], p["version"]});
       print_table({"PACKAGE", "VERSION"}, table);
     }
+  } else if (a.has("--dry-run")) {  // pb#411: only a runtime's package has a check to run
+    throw Failure("addon add --dry-run checks a runtime's package against yours; a " + kind + " add-on has nothing to check: leave out --dry-run", 2);
   } else if (h.via == "runtime") {  // a runtime manifest, where the catalog finds it
     if (!file) throw Failure("a runtime add-on is its runtime.toml file", 2);
     Manifest m;
@@ -5739,7 +5755,14 @@ void report_refusal(Args& a, const std::string& why) {
 // Runs a command that can change packages and tells paperboatd what it did: packages.changed when the record differs
 // afterwards, packages.failed when an install, update or remove was refused or rolled back (the record as it was).
 int with_report(Args& a, const Handler& run) {
-  if (!changes_packages(a.cmd->id) || a.has("--dry-run")) return run(a);
+  if (!changes_packages(a.cmd->id)) return run(a);
+  if (a.has("--dry-run")) {
+    // an add's dry run is its check, which resolves on a scratch copy beside @paperboat (pb#402) and sweeps a killed
+    // check's leftovers (pb#410): under the write lock, as a real add, so no other check is live; nothing is reported
+    if (a.cmd->id != "addon.add" && a.cmd->id != "package.add") return run(a);
+    WriteLock checking(command_words(a), true);
+    return run(a);
+  }
   // held from before the record is read until after its report: the whole command (NEW-3); doctor only with --fix
   std::optional<WriteLock> writing;
   if (a.cmd->id != "package.doctor" || a.has("--fix")) writing.emplace(command_words(a), true);

@@ -535,7 +535,7 @@ TEST_CASE("[packages] user_check: the adds on a scratch copy first", "[manifest]
   Catalog c;
   c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
   const auto& julia = *c.resolve("julia")->packages;
-  CHECK(julia.scripts.at("user_check").find("mktempdir(mkpath(dirname(s)))") != std::string::npos);
+  CHECK(julia.scripts.at("user_check").find("mktempdir(e)") != std::string::npos);
   CHECK(julia.scripts.at("user_check_end").find("CONFLICT") != std::string::npos);  // Pkg's words, not its stack
   CHECK(julia.scripts.at("user_check").find("JULIA_PKG_PRECOMPILE_AUTO") != std::string::npos);  // a resolve: the real add precompiles
 }

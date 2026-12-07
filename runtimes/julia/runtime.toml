@@ -116,8 +116,10 @@ list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep && prin
 user_start     = '''import Pkg; Pkg.activate("paperboat"; shared=true, io=devnull); '''
 # the RFC's check (§7): the adds first on a scratch copy of @paperboat, where Pkg resolves them with what it has; a
 # conflict fails there (Pkg's "Unsatisfiable requirements …") and @paperboat is never touched. The copy sits beside
-# @paperboat (environments/jl_…, made if it isn't there yet, removed when Julia exits), so a made package's relative path resolves (paperboat#402)
-user_check     = '''try; ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"; let s = dirname(Base.active_project()), t = mktempdir(mkpath(dirname(s))); for f in ("Project.toml", "Manifest.toml"); isfile(joinpath(s, f)) && cp(joinpath(s, f), joinpath(t, f)); end; Pkg.activate(t; io=devnull); end; '''
+# @paperboat (environments/jl_…, made if it isn't there yet, removed when Julia exits), so a made package's relative path resolves (paperboat#402).
+# A check killed before Julia's exit leaves its copy: the next one removes every jl_… there first. A check (and an add's
+# --dry-run) holds the packages write lock, so none of them is another's live copy (paperboat#410)
+user_check     = '''try; ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"; let s = dirname(Base.active_project()), e = mkpath(dirname(s)); for x in readdir(e); startswith(x, "jl_") && length(x) == 9 && rm(joinpath(e, x); force=true, recursive=true); end; t = mktempdir(e); for f in ("Project.toml", "Manifest.toml"); isfile(joinpath(s, f)) && cp(joinpath(s, f), joinpath(t, f)); end; Pkg.activate(t; io=devnull); end; '''
 user_check_end = '''catch e; for l in split(sprint(showerror, e), '\n'); println("CONFLICT ", l); end; exit(3); end'''
 
 [native]
