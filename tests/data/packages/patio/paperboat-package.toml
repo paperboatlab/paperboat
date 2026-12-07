@@ -7,7 +7,7 @@ name        = "patio"
 version     = "0.1.0"
 description = "ROS 2 workbench, and ROS for Simplicial, Articula and Julia"
 license     = "GPL-3.0-only"
-paperboat   = ">=0.4.0"
+paperboat   = ">=99.0.0"  # newer than any Paperboat: the plan refuses it (a release once met >=0.4.0)
 entitlement = "paperboatlab/patio-pro"
 editions    = ["community", "pro"]
 

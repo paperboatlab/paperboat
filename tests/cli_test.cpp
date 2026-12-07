@@ -1097,9 +1097,9 @@ TEST_CASE("package install --dry-run: the platform's kinds, paid add-ons and Pap
   CHECK(addon(j, "PatioROS")["handler"]["by"] == "runtime omc");  // modelica-library: omc's runtime.toml
   CHECK(addon(j, "ros2-pro")["state"] == "unlicensed");         // paid packages aren't switched on (pb#262)
   CHECK(j["dependencies"][0]["name"] == "optimization");
-  // patio needs Paperboat >=0.4.0: the plan says so and fails
+  // patio needs Paperboat >=99.0.0, newer than any: the plan says so and fails
   CHECK(j["ok"] == false);
-  CHECK_THAT(j["problems"][0].get<std::string>(), ContainsSubstring(">=0.4.0"));
+  CHECK_THAT(j["problems"][0].get<std::string>(), ContainsSubstring(">=99.0.0"));
   CHECK(r.exit_code == 1);
 }
 
