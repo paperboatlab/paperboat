@@ -489,6 +489,9 @@ was fetched ("offline: using the cache from …"), and the network isn't tried a
 ``index update`` that couldn't fetch exits 1. One fetch of an index runs at a time (an flock on
 ``cache/indexes/<name>.lock``): a command that finds one running waits for it and then reads its copy, so two
 reads at once (the Launcher's Packages page) never clone over each other or call the index offline (pb#365).
+A read holds that lock shared for as long as it uses the copy, and a fetch swaps the copy only while it holds the lock
+alone, so a read never sees a copy half swapped; an ``index update`` waits for the reads (an install, too) that are
+using the copy (pb#367).
 
 ``package install <name>[@<range>]`` installs from the indexes:
 
@@ -564,7 +567,9 @@ What is checked:
 - ``index.toml``'s ``serial`` (``sign_index.py`` raises it at every signing, to at least the time) must
   not be lower than the highest this Paperboat has seen for the index
   (``<PAPERBOAT_HOME>/index-serials.toml``): an older signed snapshot, replayed to take a version back
-  or bring a removed package back, is refused. A signed index without a serial is refused.
+  or bring a removed package back, is refused. A signed index without a serial is refused. The record is
+  written under its own lock (``index-serials.toml.lock``) and only goes up; a read whose serial can't be recorded
+  still reads the index and says so (pb#367).
   ``index remove`` forgets it.
 
 **Turning signing on for paperboatlab's index** goes in this order, or every Paperboat without the key

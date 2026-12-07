@@ -18,6 +18,7 @@
 #include <set>
 #include <thread>
 #include <future>
+#include <atomic>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -3845,6 +3846,110 @@ TEST_CASE("a signed index's serial only goes up: an older signed snapshot is ref
     CHECK(json::parse(cli({"package", "search", "o", "--json"}).stdout_text).size() == 2);
   }
   fs::remove(kHome / "indexes.toml");
+}
+
+namespace {
+
+// A signed index served from git (file://), as paperboatlab's is from GitHub, added with its key.
+void signed_git_index(const std::string& name) {
+  const fs::path idx = index_folder(name), key = kHome / "keys" / name;
+  const std::string pub = test_key(key);
+  index_entry(idx, "control", "0.3.0", "\"lqr\"");
+  REQUIRE(sign(idx, key).ok());
+  for (std::vector<std::string> args : {std::vector<std::string>{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "one"}}) {
+    args.insert(args.begin(), {"git", "-C", idx.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  }
+  const auto r = cli({"index", "add", name, "file://" + idx.string(), "--key", pub});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+}
+bool lists_control(const ProcessResult& r) {
+  const auto j = json::parse(r.stdout_text, nullptr, false);
+  return r.ok() && j.is_array() && !j.empty() && j[0]["name"] == "control";
+}
+void wait_for(const fs::path& f) {
+  for (int i = 0; i < 400 && !fs::exists(f); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  REQUIRE(fs::exists(f));
+}
+ProcessResult search_held(const std::string& hold) {
+  return cli({"package", "search", "control", "--json"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", hold}});
+}
+
+}  // namespace
+
+TEST_CASE("two reads of a signed index at once both read it: its serial is recorded under a lock, from a file of each its own (pb#367)", "[cli][index]") {
+  signed_git_index("serialrace");
+  const fs::path go = kHome / "go-serial";
+  fs::remove(go), fs::remove(go.string() + ".held");
+  fs::remove(kHome / "index-serials.toml");  // both see a serial new here, as on a fresh install
+  // the first holds between writing its serial and renaming it into place; the second writes its own meanwhile
+  auto first = std::async(std::launch::async, [&] { return search_held("serial-written:" + go.string()); });
+  wait_for(go.string() + ".held");
+  auto second = std::async(std::launch::async, [&] { return cli({"package", "search", "control", "--json"}); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));
+  std::ofstream(go) << "go\n";
+  const auto a = first.get(), b = second.get();
+  INFO(a.stderr_text << "\n" << b.stderr_text);
+  CHECK(lists_control(a));
+  CHECK(lists_control(b));
+  CHECK(toml::parse_file((kHome / "index-serials.toml").string())["serialrace"].value_or(std::int64_t{0}) > 0);
+
+  // and many rounds from a cold cache, as QA's repro: two searches at once, never one that lists nothing
+  const fs::path cache = kHome / "cache" / "indexes" / "serialrace";
+  int lost = 0;
+  for (int round = 0; round < 15; ++round) {
+    fs::remove_all(cache), fs::remove(kHome / "index-serials.toml");
+    auto x = std::async(std::launch::async, [&] { return cli({"package", "search", "control", "--json"}); });
+    auto y = std::async(std::launch::async, [&] { return cli({"package", "search", "control", "--json"}); });
+    const auto rx = x.get(), ry = y.get();
+    if (!lists_control(rx) || !lists_control(ry)) ++lost, UNSCOPED_INFO(rx.stderr_text << "\n" << ry.stderr_text);
+  }
+  CHECK(lost == 0);
+  REQUIRE(cli({"index", "remove", "serialrace"}).ok());
+}
+
+TEST_CASE("a read during index update never sees the copy half swapped: reads hold the index shared, the fetch exclusive (pb#367)", "[cli][index]") {
+  signed_git_index("swaprace");
+  const fs::path go_read = kHome / "go-read", go_swap = kHome / "go-swap";
+  for (const auto& f : {go_read, go_swap}) fs::remove(f), fs::remove(f.string() + ".held");
+  // a read that has checked the copy and not read it yet; a forced update then wants to swap it
+  auto read = std::async(std::launch::async, [&] { return search_held("index-refreshed:" + go_read.string()); });
+  wait_for(go_read.string() + ".held");
+  auto update = std::async(std::launch::async, [&] {
+    return cli({"index", "update", "swaprace"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "index-swap:" + go_swap.string()}});
+  });
+  for (int i = 0; i < 30 && !fs::exists(go_swap.string() + ".held"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const bool swapped_under_the_read = fs::exists(go_swap.string() + ".held");
+  std::ofstream(go_read) << "go\n";
+  const auto r = read.get();
+  INFO(r.stderr_text);
+  CHECK_FALSE(swapped_under_the_read);  // the update waited for the read
+  CHECK(lists_control(r));
+  wait_for(go_swap.string() + ".held");  // then it swaps
+  std::ofstream(go_swap) << "go\n";
+  const auto u = update.get();
+  INFO(u.stderr_text);
+  CHECK(u.ok());
+
+  // and many rounds: forced updates in a loop, reads in another, every read lists the index
+  std::atomic<bool> updating = true;
+  auto updates = std::async(std::launch::async, [&] {
+    int failed = 0;
+    for (int i = 0; i < 10; ++i) failed += cli({"index", "update", "swaprace"}).ok() ? 0 : 1;
+    updating = false;
+    return failed;
+  });
+  int reads = 0, lost = 0;
+  while (updating) {
+    const auto x = cli({"package", "search", "control", "--json"});
+    ++reads;
+    if (!lists_control(x)) ++lost, UNSCOPED_INFO(x.stderr_text);
+  }
+  CHECK(updates.get() == 0);
+  CHECK(reads > 0);
+  CHECK(lost == 0);
+  REQUIRE(cli({"index", "remove", "swaprace"}).ok());
 }
 
 TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a published version never changed (pb#256)", "[cli][index]") {

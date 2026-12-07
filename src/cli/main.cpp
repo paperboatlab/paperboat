@@ -46,6 +46,7 @@
 #include <optional>
 #include <regex>
 #include <set>
+#include <utility>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -696,19 +697,21 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
 // free port, and the one whose server couldn't bind wrote the record, hiding the other's server. Held until scope end:
 // a slow start holds every open of that app (any folder) for up to its 30 s to listen.
 // One holder at a time, across processes: an flock on `lock`, held until scope end.
+// `op` LOCK_SH: one of many readers, while no one holds it LOCK_EX.
 struct FileLock {
   int fd;
-  explicit FileLock(const fs::path& lock) {
+  explicit FileLock(const fs::path& lock, int op = LOCK_EX) {
     std::error_code ec;
     fs::create_directories(lock.parent_path(), ec);
     fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (fd < 0 || ::flock(fd, LOCK_EX) != 0) {   // unlocked, two writers would lose each other's work
+    if (fd < 0 || ::flock(fd, op) != 0) {   // unlocked, two writers would lose each other's work
       const std::string why = std::strerror(errno);
       if (fd >= 0) ::close(fd);
       throw Failure("can't lock " + lock.string() + ": " + why);
     }
   }
   ~FileLock() { if (fd >= 0) ::close(fd); }
+  FileLock(FileLock&& o) noexcept : fd(std::exchange(o.fd, -1)) {}
   FileLock(const FileLock&) = delete;
   FileLock& operator=(const FileLock&) = delete;
 };
@@ -3279,9 +3282,13 @@ void test_hold(const std::string& step);
 // One refresh of an index at a time, across processes (pb#365): the Launcher's Packages page reads twice at once, and
 // two clones into one folder failed the second and could delete the first. Each clones into a folder of its own, and
 // only a fetch that failed marks the index offline, never a lost race.
-bool refresh_index(const IndexSource& s, bool force) {
+// The fetch holds <name>.lock exclusive; every read holds it shared from its check of the copy until it is done reading
+// (`reading`, held when this returns), so a read never sees the copy half swapped (pb#367). Never unlinked: a waiter
+// holding the old file's lock would race a new one.
+bool refresh_index(const IndexSource& s, bool force, std::optional<FileLock>& reading) {
+  reading.reset();
   if (!git_index(s.source)) return true;
-  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed";
+  const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed", lock = dir.string() + ".lock";
   std::error_code ec;
   const auto age = [&](const fs::path& f) { return fs::file_time_type::clock::now() - fs::last_write_time(f, ec); };
   const auto text = [](const fs::path& f) {
@@ -3291,35 +3298,45 @@ bool refresh_index(const IndexSource& s, bool force) {
     return t.empty() ? std::string("an earlier fetch") : t;
   };
   const auto current = [&] { return fs::exists(stamp, ec) && age(stamp) < std::chrono::hours(1); };
-  if (!force && current()) return true;
-  const FileLock lock(dir.string() + ".lock");  // never unlinked: a waiter holding the old file's lock would race a new one
-  if (!force && current()) return true;          // fetched by another process while this one waited
-  if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
-    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
-              << text(failed) << ")\n";
-    return false;
-  }
-  const fs::path fresh = dir.string() + ".fetching-" + std::to_string(::getpid());
-  fs::remove_all(fresh, ec);  // a process of the same pid killed mid-fetch
-  try {
-    fetch_git(s.source, "", fresh);
-  } catch (const std::exception& e) {
-    fs::remove_all(fresh, ec);
-    if (!fs::exists(dir, ec)) throw;
-    std::ofstream(failed) << now_utc() << "\n";
-    std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (" << e.what() << ")\n";
-    return false;
-  }
-  try {
-    std::ofstream(fresh / ".paperboat-fetched") << now_utc() << "\n";
-    test_hold("index-fetched");
-    fs::remove_all(dir);
-    fs::rename(fresh, dir);
-  } catch (...) {
-    fs::remove_all(fresh, ec);
-    throw;
-  }
-  return true;
+  // once per process unless forced: a read of this process may still hold it shared, which its own fetch would wait on
+  static std::set<std::string> refreshed;
+  reading.emplace(lock, LOCK_SH);
+  if (!force && (refreshed.contains(s.name) || current())) return true;
+  reading.reset();
+  refreshed.insert(s.name);
+  const bool fetched = [&] {
+    const FileLock fetching(lock);
+    if (!force && current()) return true;  // fetched by another process while this one waited
+    if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
+      std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
+                << text(failed) << ")\n";
+      return false;
+    }
+    const fs::path fresh = dir.string() + ".fetching-" + std::to_string(::getpid());
+    fs::remove_all(fresh, ec);  // a process of the same pid killed mid-fetch
+    try {
+      fetch_git(s.source, "", fresh);
+    } catch (const std::exception& e) {
+      fs::remove_all(fresh, ec);
+      if (!fs::exists(dir, ec)) throw;
+      std::ofstream(failed) << now_utc() << "\n";
+      std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (" << e.what() << ")\n";
+      return false;
+    }
+    try {
+      std::ofstream(fresh / ".paperboat-fetched") << now_utc() << "\n";
+      test_hold("index-fetched");
+      fs::remove_all(dir);
+      test_hold("index-swap");
+      fs::rename(fresh, dir);
+    } catch (...) {
+      fs::remove_all(fresh, ec);
+      throw;
+    }
+    return true;
+  }();
+  reading.emplace(lock, LOCK_SH);  // a fetch after this one only swaps once this read is done
+  return fetched;
 }
 
 // A signed index (pb#256): SHA256SUMS lists index.toml and every entry with its SHA-256, and SHA256SUMS.sig is
@@ -3340,13 +3357,17 @@ std::int64_t seen_serial(const std::string& index) {
   if (!fs::exists(serials_file(), ec)) return 0;
   return toml::parse_file(serials_file().string())[index].value_or(std::int64_t{0});
 }
+// Written by every read that sees a newer serial, so under its own lock, from a temp file of this process's own (pb#367:
+// two reads at once renamed one shared temp file away from each other). A serial only goes up.
 void set_serial(const std::string& index, std::optional<std::int64_t> serial) {
+  const FileLock writing(serials_file().string() + ".lock");
   std::error_code ec;
   toml::table t = fs::exists(serials_file(), ec) ? toml::parse_file(serials_file().string()) : toml::table{};
-  if (serial) t.insert_or_assign(index, *serial);
+  if (serial) t.insert_or_assign(index, std::max(*serial, t[index].value_or(std::int64_t{0})));
   else t.erase(index);
-  const fs::path tmp = serials_file().string() + ".new";
+  const fs::path tmp = serials_file().string() + ".new-" + std::to_string(::getpid());
   std::ofstream(tmp) << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n" << t << "\n";
+  test_hold("serial-written");
   fs::rename(tmp, serials_file());
 }
 
@@ -3383,7 +3404,11 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
   if (const auto seen = seen_serial(s.name); i.serial < seen)
     throw Failure("index " + s.name + ": serial " + std::to_string(i.serial) + " is older than " + std::to_string(seen) +
                   ", already seen here: an old snapshot replayed, refused", 2);
-  else if (i.serial > seen) set_serial(s.name, i.serial);
+  else if (i.serial > seen) try {
+      set_serial(s.name, i.serial);
+    } catch (const std::exception& e) {  // the index read is checked already: only its record is lost, never the read (pb#367)
+      i.warnings.push_back("couldn't record serial " + std::to_string(i.serial) + ": " + e.what());
+    }
   std::erase_if(i.entries, [&](const IndexEntry& e) {
     const std::string rel = (fs::path("packages") / e.name() / e.file.filename()).generic_string();
     const auto it = sums.find(rel);
@@ -3398,6 +3423,7 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
 struct LoadedIndex {
   IndexSource source;
   Index index;
+  std::shared_ptr<FileLock> reading;  // its copy held shared while it is used: an install copies its entry from it (pb#367)
 };
 
 // Every index, read and checked; one that can't be is skipped and said, so one broken index never hides the others.
@@ -3405,10 +3431,12 @@ std::vector<LoadedIndex> load_indexes() {
   std::vector<LoadedIndex> out;
   for (const auto& s : index_sources()) {
     try {
-      refresh_index(s, false);
+      std::optional<FileLock> reading;
+      refresh_index(s, false, reading);
+      test_hold("index-refreshed");
       Index i = read_index(s);
       for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
-      out.push_back({s, std::move(i)});
+      out.push_back({s, std::move(i), reading ? std::make_shared<FileLock>(std::move(*reading)) : nullptr});
     } catch (const std::exception& e) {
       std::cerr << "paperboat: skipping index " << s.name << ": " << e.what() << "\n";
     }
@@ -4001,11 +4029,13 @@ void set_pin(const std::string& name, const std::string& app, bool yours) {
 // short (killed, a power cut) is put right by the next package command, or reported by doctor (review of pb#278).
 fs::path update_journal(const std::string& name) { return paths::home() / "packages" / "updating" / (name + ".toml"); }
 bool in_update = false;  // an update's own installs never put right the update they are part of
-// The tests' stand-in for a slow install: PAPERBOAT_TEST_HOLD_AFTER=<step>:<file> waits there until <file> is (60 s at most).
+// The tests' stand-in for a slow install: PAPERBOAT_TEST_HOLD_AFTER=<step>:<file> writes <file>.held, then waits there until
+// <file> is (60 s at most).
 void test_hold(const std::string& step) {
   const char* v = std::getenv("PAPERBOAT_TEST_HOLD_AFTER");
   if (!v || !std::string_view(v).starts_with(step + ":")) return;
   const fs::path go = std::string(v).substr(step.size() + 1);
+  std::ofstream(go.string() + ".held") << ::getpid() << "\n";  // a test sees it got here
   for (int i = 0; i < 1200 && !fs::exists(go); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 
@@ -4572,7 +4602,8 @@ int index_list(Args& a) {
   for (const auto& s : index_sources()) {
     json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}, {"signed", !s.key.empty()}};
     try {
-      refresh_index(s, false);
+      std::optional<FileLock> reading;
+      refresh_index(s, false, reading);
       read_index(s, "\x01");  // its index.toml (and signature) only: no package is named so
       std::size_t n = 0;
       std::error_code dec;
@@ -4609,7 +4640,8 @@ int index_add(Args& a) {
   else if (!valid_git_url(source) && !(source.starts_with("file:///") && source.find_first_of(" \t\n") == std::string::npos))
     throw Failure("'" + source + "' isn't a folder or a repository URL", 2);
   try {
-    refresh_index(s, true);
+    std::optional<FileLock> reading;
+    refresh_index(s, true, reading);
     if (s.key.empty()) {  // an index that declares its key: trusted on this first add, and checked with it from now on
       const std::string declared = toml::parse_file((index_dir(s) / "index.toml").string())["signing"]["key"].value_or(std::string());
       if (!declared.empty()) {
@@ -4650,7 +4682,8 @@ int index_update(Args& a) {
   bool all_fetched = true;
   for (const auto& s : index_sources())
     if (a.arg(0).empty() || s.name == a.arg(0)) {
-      const bool fetched = refresh_index(s, true);
+      std::optional<FileLock> reading;
+      const bool fetched = refresh_index(s, true, reading);
       all_fetched = all_fetched && fetched;
       read_index(s, "\x01");
       if (!a.json_out && fetched) std::cout << "index " << s.name << (git_index(s.source) ? " is up to date\n" : " is a folder: read as it is\n");
