@@ -185,6 +185,14 @@ and build image. Simplicial's ``pack`` builds a C++ station's module this way wh
 and Articula's export to a ``.pst`` too (from Simplicial 0.3.0 and Articula's release after 0.1.1, which need
 Paperboat 0.4.0).
 
+**Toolkits.** A station that uses an optional toolkit (its ``toolkit_requirements.toml``, its ``station.toml``'s
+``toolkits`` or its descriptor's ``import`` names control, optimization or opencv) gets it linked into its
+module from the build image, with the toolkits it needs (control brings optimization): you install nothing for a
+C++ station. ``paperboat module toolkits <station>`` lists them. A toolkit the image doesn't carry (meshop, a
+third party's) means no module yet: ``module build`` refuses, naming it, and Simplicial runs the station natively
+and says why. In a module, a block that reads a file (a problem, a picture) reads it from the station's folder,
+named relative to it, and Save writes into its ``output/`` folder; nothing outside the station's folder can be read.
+
 Without podman or docker it refuses, and so does ``pack``, writing no ``.pst``: *a station's module is built in
 Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io),
 then try again*. The same happens when ``PAPERBOAT_BACKENDS`` names no container backend

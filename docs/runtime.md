@@ -53,6 +53,18 @@ Intel Mac or a Windows PC, so every host runs one of the two images CI checks ag
 compile with, twice, to the same bytes. Simplicial's `pack` and Articula's export build a C++ station's module with
 `paperboat module build`; with no podman or docker it refuses, saying to install podman.
 
+**Optional toolkits** (pb#392). The image carries control, optimization and opencv as WebAssembly static libraries,
+with OSQP, NLopt and OpenCV's core, imgproc and imgcodecs, under `$PAPERBOAT_SDK/toolkits/<name>` (simplicial's
+`build_wasm_deps.sh` and `build_wasm_toolkits.sh`, at the commits `images.toml`'s `toolkits` pins). The manifest's
+`[toolkits]` lists what the pinned image carries: `<name> = { version, sources, needs }`, `sources` being the hash of
+what builds the toolkit. `module build` reads the toolkits a station names (`station.toml`'s `toolkits`,
+`toolkit_requirements.toml`'s `toolkits` and `required`, the descriptor's `import` and a block's `use =
+"<toolkit>/…"`), keeps those the image carries, closes them over `needs`, and passes them by name
+(`STATION_TOOLKITS`) to `build-module.sh`; `station.wasm.json`'s `toolkits` must say the same, or the build fails.
+The module's sources hash gains a line `toolkit/<name> <version> <sources>` per toolkit, which
+`paperboat module toolkits --json` gives Simplicial (`toolkits`, and `missing`: toolkits the registry knows and the
+image doesn't carry, which leave the station without a module, started natively).
+
 ## Control plane
 
 Frames on the socket: `[u32 little-endian length][UTF-8 JSON]`. Each side may send at any time.

@@ -153,6 +153,10 @@ Runtimes
        says to install podman. From Paperboat 0.4.0; 0.3.1 has no build image yet, so it
        refuses: *this Paperboat has no build image (wasm-build), so it can't build a station's module yet*.
        Simplicial's Start doesn't run the module yet (from the next release after 0.4.0)
+   * - ``module toolkits <folder> [--json]``
+     - The optional toolkits (control, optimization, opencv) a C++ station's module links from the build image,
+       with their versions, and those it names that the image doesn't carry (``missing``): such a station has no
+       module yet, and Simplicial starts it natively. From the next release after 0.4.0
 
 Packages
 """"""""
