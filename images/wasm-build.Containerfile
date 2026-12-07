@@ -5,7 +5,7 @@
 # The image is the base, the tools for its architecture and the SDK: no host compiler, no git, no network need.
 #
 #   podman build --build-arg BASE=docker.io/library/debian@sha256:... --build-arg SIMPLICIAL=<commit> \
-#                --build-arg VERSION=0.2.0-dev -f images/wasm-build.Containerfile -t paperboat-runtime-wasm-build:dev .
+#                --build-arg VERSION=0.2.0 -f images/wasm-build.Containerfile -t paperboat-runtime-wasm-build:dev .
 ARG BASE
 
 # The engine's WebAssembly SDK, from simplicial at a pinned commit (its release's once one carries it)
