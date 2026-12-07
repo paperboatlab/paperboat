@@ -531,11 +531,11 @@ TEST_CASE("[packages] user_check: the adds on a scratch copy first", "[manifest]
   // one opens what the other closes (Julia's try … catch): never one alone
   CHECK_THROWS_WITH(parse_manifest(base + "user_check = 'S; '\n"), ContainsSubstring("packages.user_check_end"));
   CHECK_THROWS_WITH(parse_manifest(base + "user_check_end = 'E'\n"), ContainsSubstring("packages.user_check"));
-  // the shipped ones: Julia resolves on a copy of @paperboat
+  // the shipped ones: Julia resolves on a copy of @paperboat, beside it, so a made package's relative path resolves (#402)
   Catalog c;
   c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
   const auto& julia = *c.resolve("julia")->packages;
-  CHECK(julia.scripts.at("user_check").find("mktempdir()") != std::string::npos);
+  CHECK(julia.scripts.at("user_check").find("mktempdir(dirname(s))") != std::string::npos);
   CHECK(julia.scripts.at("user_check_end").find("CONFLICT") != std::string::npos);  // Pkg's words, not its stack
   CHECK(julia.scripts.at("user_check").find("JULIA_PKG_PRECOMPILE_AUTO") != std::string::npos);  // a resolve: the real add precompiles
 }
