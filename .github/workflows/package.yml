@@ -1,6 +1,6 @@
 # Packages: rpm and deb (x86_64) and a macOS .pkg (arm64). Every push builds and tests them; a v* tag
 # attaches them to the GitHub release. Windows: see the issues labelled `packaging`.
-#   paperboat-cli   paperboat, paperboatd, runtimes, registries; Requires paperboat-devel
+#   paperboat-cli   paperboat, paperboatd, paperboat-station (pb#301), runtimes, registries; Requires paperboat-devel
 #   paperboat-devel headers, libpaperboat_runtime.a, find_package(paperboat)
 #   paperboat-launcher the Launcher (electron-builder, apps/launcher/electron-builder.cjs); Requires paperboat-cli;
 #                      on macOS a dmg (paperboat-launcher.app)
@@ -23,14 +23,24 @@ jobs:
     runs-on: ubuntu-24.04
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
     steps:
-      - run: dnf -y install git cmake ninja-build gcc-c++ rpm-build nodejs npm json-devel  # the system json: no download (pb#218)
+      - run: dnf -y install git cmake ninja-build gcc-c++ rpm-build nodejs npm json-devel xz  # the system json: no download (pb#218)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: npm ci && npm run build -w @paperboat/cli
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/station-host
+          key: station-host-sdk-rpm-x64-${{ hashFiles('scripts/station_host_sdk.sh') }}
+      # paperboat-station (pb#301) goes in the cli package: Simplicial's SDK at its pin, once per pin (cached)
+      - name: Simplicial's SDK and Wasmtime, for paperboat-station
+        run: |
+          JOBS=4 scripts/station_host_sdk.sh .cache/station-host --sdk-only > "$RUNNER_TEMP/station-host.args"
+          echo "-DPAPERBOAT_WASMTIME=$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" >> "$RUNNER_TEMP/station-host.args"
       - run: |
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
             case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DPAPERBOAT_PRERELEASE="$pre"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DPAPERBOAT_PRERELEASE="$pre" \
+            $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G RPM
       - name: install and use
@@ -38,6 +48,9 @@ jobs:
           dnf -y install build/paperboat-cli-*.rpm build/paperboat-devel-*.rpm
           paperboat help >/dev/null && paperboat toolkits
           test -f /usr/share/paperboat/cli/main.js
+          paperboat-station --help | grep -q -- --module  # the station host, with what it links in beside it
+          test -f /usr/share/doc/paperboat-station/wasmtime/LICENSE && test -f /usr/share/doc/paperboat-station/simplicial/LICENSE
+          test -f /usr/share/doc/paperboat-station/simplicial/ixwebsocket/LICENSE.txt
           mkdir -p /tmp/c && cd /tmp/c
           printf 'cmake_minimum_required(VERSION 3.25)\nproject(c CXX)\nset(CMAKE_CXX_STANDARD 20)\nfind_package(paperboat REQUIRED)\nadd_executable(c c.cpp)\ntarget_link_libraries(c PRIVATE paperboat::runtime)\n' > CMakeLists.txt
           printf '#include <paperboat/paths.hpp>\n#include <iostream>\nint main() { std::cout << paperboat::paths::control_socket() << "\\n"; }\n' > c.cpp
@@ -108,11 +121,21 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with: { node-version: 22, cache: npm }
       - run: npm ci && npm run build -w @paperboat/cli
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/station-host
+          key: station-host-sdk-deb-x64-${{ hashFiles('scripts/station_host_sdk.sh') }}
+      # paperboat-station (pb#301) goes in the cli package: Simplicial's SDK at its pin, once per pin (cached)
+      - name: Simplicial's SDK and Wasmtime, for paperboat-station
+        run: |
+          JOBS=4 CXX=g++-14 CC=gcc-14 scripts/station_host_sdk.sh .cache/station-host --sdk-only > "$RUNNER_TEMP/station-host.args"
+          echo "-DPAPERBOAT_WASMTIME=$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" >> "$RUNNER_TEMP/station-host.args"
       - run: |
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
             case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 -DPAPERBOAT_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DPAPERBOAT_PRERELEASE="$pre"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 -DPAPERBOAT_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DPAPERBOAT_PRERELEASE="$pre" \
+            $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G DEB
       - name: install and use
@@ -126,6 +149,8 @@ jobs:
           dpkg-query -W -f '${Status}' paperboat-cli | grep -q 'install ok installed$'
           paperboat help >/dev/null && paperboat toolkits
           test -f /usr/share/paperboat/cli/main.js
+          paperboat-station --help | grep -q -- --module  # the station host, with what it links in beside it
+          test -f /usr/share/doc/paperboat-station/wasmtime/LICENSE && test -f /usr/share/doc/paperboat-station/simplicial/ixwebsocket/LICENSE.txt
           mkdir -p /tmp/c && cd /tmp/c
           printf 'cmake_minimum_required(VERSION 3.25)\nproject(c CXX)\nset(CMAKE_CXX_STANDARD 20)\nfind_package(paperboat REQUIRED)\nadd_executable(c c.cpp)\ntarget_link_libraries(c PRIVATE paperboat::runtime)\n' > CMakeLists.txt
           printf '#include <paperboat/paths.hpp>\n#include <iostream>\nint main() { std::cout << paperboat::paths::control_socket() << "\\n"; }\n' > c.cpp
@@ -184,11 +209,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: brew install ninja nlohmann-json  # Homebrew's json: no download (pb#218); the pkg carries its header
       - run: npm ci && npm run build -w @paperboat/cli
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/station-host
+          key: station-host-sdk-macos-arm-${{ hashFiles('scripts/station_host_sdk.sh') }}
+      # paperboat-station (pb#301) goes in the pkg's cli component: Simplicial's SDK at its pin, once per pin (cached)
+      - name: Simplicial's SDK and Wasmtime, for paperboat-station
+        run: |
+          CMAKE_OSX_DEPLOYMENT_TARGET=14.0 JOBS=3 scripts/station_host_sdk.sh .cache/station-host --sdk-only > "$RUNNER_TEMP/station-host.args"
+          echo "-DPAPERBOAT_WASMTIME=$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" >> "$RUNNER_TEMP/station-host.args"
       - run: |
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
             case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_PRERELEASE="$pre"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_PRERELEASE="$pre" \
+            $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: ./build/tests/paperboat_tests && ./build/tests/paperboat_cli_tests
       # the station engine on macOS too, against the pinned Wasmtime (pb#301): a build of its own, not packaged yet
@@ -209,6 +244,8 @@ jobs:
           cmake build -DPAPERBOAT_PRERELEASE="$pre" && ninja -C build paperboat paperboatd  # back to this build's
           sudo installer -pkg build/paperboat-*.pkg -target /
           /usr/local/bin/paperboat --version | grep -qx "paperboat $v${pre:+-$pre}"
+          /usr/local/bin/paperboat-station --help | grep -q -- --module  # the station host (pb#301), and its licences
+          test -f /usr/local/share/doc/paperboat-station/wasmtime/LICENSE && test -f /usr/local/share/doc/paperboat-station/simplicial/LICENSE
           pkgutil --pkg-info org.paperboatlab.paperboat.cli | grep -qx "version: $v${pre:+-$pre}"
       # and over the pkgs users have: the newest release's, and the last with a plain 0.2.0 receipt
       - run: scripts/macos-pkg-upgrade.sh build/paperboat-*-Darwin.pkg

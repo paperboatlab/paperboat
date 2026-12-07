@@ -29,6 +29,9 @@ if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT" ]; th
     -DPAPERBOAT_SHARED_LIBS=OFF -DPAPERBOAT_INSTALL=ON -DCMAKE_INSTALL_PREFIX="$dir/sdk" ${CMAKE_OSX_DEPLOYMENT_TARGET:+-DCMAKE_OSX_DEPLOYMENT_TARGET=$CMAKE_OSX_DEPLOYMENT_TARGET} >&2
   nice -n 15 cmake --build "$dir/sdk-build" >&2
   nice -n 15 cmake --install "$dir/sdk-build" >&2
+  # IXWebSocket (BSD-3-Clause) is linked in too: its licence beside the others the SDK installs
+  doc=$(dirname "$(find "$dir/sdk" -path '*/doc/paperboat/LICENSE' | head -1)")
+  mkdir -p "$doc/ixwebsocket" && cp "$dir/sdk-build/_deps/ixwebsocket-src/LICENSE.txt" "$doc/ixwebsocket/"
   echo "$SIMPLICIAL_COMMIT" > "$dir/sdk.stamp"
 fi
 args=(-DPAPERBOAT_SIMPLICIAL_SDK="$dir/sdk")

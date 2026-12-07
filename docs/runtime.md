@@ -356,4 +356,8 @@ paperboat-station --module <station.wasm> --descriptor <descriptor.toml> [--port
 - **Built against Simplicial's SDK at a pin.** `scripts/station_host_sdk.sh` builds Simplicial's native SDK, static,
   at `SIMPLICIAL_COMMIT`; `-DPAPERBOAT_SIMPLICIAL_SDK=<it>` with `-DPAPERBOAT_WASMTIME` builds the host
   (`paperboat-station`) and its tests (`paperboat_station_host_tests`: Simplicial's test station live and headless,
-  `tests/station-host/hungry` past its memory, a refused module, an ABI 1 module).
+  `tests/station-host/hungry` past its memory, a refused module, an ABI 1 module). CI runs them on Linux and macOS.
+- **Shipped beside `paperboat`.** The cli package (deb, rpm, the macOS pkg) installs `paperboat-station` in the same
+  `bin` as `paperboat` and `paperboatd`, and what it links in with their licences under
+  `share/doc/paperboat-station`: Wasmtime (Apache-2.0 WITH LLVM-exception) and Simplicial's SDK (GPL-3.0-only) with
+  SUNDIALS, Boost.Math, pocketfft and IXWebSocket. It needs nothing but the C and C++ runtimes.

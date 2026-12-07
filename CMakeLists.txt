@@ -106,6 +106,12 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
   install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
+  # What it links in, with their licences beside it: Wasmtime (Apache-2.0 WITH LLVM-exception), and Simplicial's SDK
+  # (GPL-3.0-only) with its own (SUNDIALS, Boost.Math, pocketfft, IXWebSocket; scripts/station_host_sdk.sh)
+  set(PAPERBOAT_STATION_DOCDIR ${CMAKE_INSTALL_DATADIR}/doc/paperboat-station)
+  install(FILES ${PAPERBOAT_WASMTIME}/LICENSE DESTINATION ${PAPERBOAT_STATION_DOCDIR}/wasmtime COMPONENT cli)
+  install(DIRECTORY ${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_DATADIR}/doc/paperboat/ DESTINATION ${PAPERBOAT_STATION_DOCDIR}/simplicial
+          COMPONENT cli)
 endif()
 
 add_executable(paperboatd src/daemon/main.cpp)
@@ -162,7 +168,7 @@ configure_file(LICENSE ${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt COPYONLY)  # prod
 set(CPACK_RESOURCE_FILE_LICENSE ${CMAKE_CURRENT_BINARY_DIR}/LICENSE.txt)
 set(CPACK_COMPONENTS_ALL cli devel)
 set(CPACK_COMPONENT_CLI_DISPLAY_NAME "Paperboat CLI")
-set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and the registries")
+set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and the registries, and paperboat-station (Simplicial's station host)")
 set(CPACK_COMPONENT_CLI_DEPENDS devel)
 set(CPACK_COMPONENT_DEVEL_DISPLAY_NAME "Paperboat development files")
 set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, library and CMake package for paperboat::runtime")
