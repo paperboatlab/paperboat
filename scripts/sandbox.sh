@@ -20,7 +20,8 @@ kept() { case " ${keep[*]} PAPERBOAT_SANDBOX " in *" $1 "*) return 0 ;; esac; re
 # your desktop: a display, session bus or compositor socket of yours lets a sandboxed app (an e2e's Electron) open
 # on your screen or talk to your session. -- drops them, --check refuses them. A display of the sandbox's own is
 # an Xvfb started in it (xvfb-run under sandbox.sh: its XAUTHORITY in the sandbox's TMPDIR)
-desktop=(WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SWAYSOCK I3SOCK HYPRLAND_INSTANCE_SIGNATURE NIRI_SOCKET)
+desktop=(WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SWAYSOCK I3SOCK HYPRLAND_INSTANCE_SIGNATURE NIRI_SOCKET
+  GNOME_SETUP_DISPLAY)  # GNOME's Xwayland display, :1 beside your DISPLAY
 own_display() { [ -n "${DISPLAY:-}" ] && [ -n "${XAUTHORITY:-}" ] && inside "$XAUTHORITY" "$1"; }
 
 inside() { case $(realpath -m "$1")/ in "$(realpath -m "$2")"/*) return 0 ;; esac; return 1; }

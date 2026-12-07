@@ -71,8 +71,8 @@ with() { "${bare[@]}" scripts/sandbox.sh -- env "$@" scripts/sandbox.sh --check 
 [ "$("${bare[@]}" scripts/sandbox.sh -- scripts/sandbox.sh -- printenv PAPERBOAT_SANDBOX)" = "$sb" ] || fail "-- in a sandbox made another"
 # your desktop: -- drops its display, session bus and compositor sockets (an e2e's Electron opened on your screen), --check refuses them
 desk=(WAYLAND_DISPLAY=wayland-0 WAYLAND_SOCKET=3 DISPLAY=:0 XAUTHORITY=/run/user/$uid/xauth DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus
-  SWAYSOCK=/run/user/$uid/sway.sock I3SOCK=/run/user/$uid/i3.sock HYPRLAND_INSTANCE_SIGNATURE=x NIRI_SOCKET=/run/user/$uid/niri.sock)
-left=$("${bare[@]}" "${desk[@]}" XDG_RUNTIME_DIR=/run/user/$uid scripts/sandbox.sh -- env | grep -E '^(WAYLAND_DISPLAY|WAYLAND_SOCKET|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|SWAYSOCK|I3SOCK|HYPRLAND_INSTANCE_SIGNATURE|NIRI_SOCKET)=' || true)
+  SWAYSOCK=/run/user/$uid/sway.sock I3SOCK=/run/user/$uid/i3.sock HYPRLAND_INSTANCE_SIGNATURE=x NIRI_SOCKET=/run/user/$uid/niri.sock GNOME_SETUP_DISPLAY=:1)
+left=$("${bare[@]}" "${desk[@]}" XDG_RUNTIME_DIR=/run/user/$uid scripts/sandbox.sh -- env | grep -E '^(WAYLAND_DISPLAY|WAYLAND_SOCKET|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|SWAYSOCK|I3SOCK|HYPRLAND_INSTANCE_SIGNATURE|NIRI_SOCKET|GNOME_SETUP_DISPLAY)=' || true)
 [ -z "$left" ] || fail "-- kept your desktop: $(echo $left)"
 for d in "${desk[@]}"; do ! with "$d" || fail "--check took ${d%%=*}"; done
 ! with DISPLAY=:0 XAUTHORITY="$sb/tmp/xvfb-run.x/Xauthority.y" WAYLAND_DISPLAY=wayland-0 || fail "--check took WAYLAND_DISPLAY beside an Xvfb"
