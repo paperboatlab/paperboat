@@ -3,7 +3,8 @@
 # station's module, station.wasm, from its folder as it is (main.cpp and domain/; default /work/project, read-only)
 # against the engine's WebAssembly SDK ($PAPERBOAT_SDK) with the image's wasi-sdk ($WASI_SDK_PREFIX), and copy it
 # with station.wasm.json (its ABI, $PAPERBOAT_BUILD_IMAGE and its sources' hash) to <out dir> (default /work/out).
-# Toolkits to link in: STATION_TOOLKITS (static WebAssembly libraries, ;-separated). Prints the module's sha256.
+# Toolkits to link in: STATION_TOOLKITS (;-separated: names of the toolkits under $PAPERBOAT_SDK/toolkits, with those
+# they need, or static WebAssembly libraries). Prints the module's sha256.
 set -eu
 station=${1:-/work/project}
 out=${2:-/work/out}

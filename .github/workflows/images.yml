@@ -28,7 +28,7 @@ jobs:
           images = tomllib.load(open("images/images.toml", "rb"))
           rows = [{"name": n, "version": v["version"], "revision": str(v["revision"]), "base": v["base"],
                    "file": v.get("file", "images/Containerfile"),
-                   "args": f"SIMPLICIAL={v['simplicial']}" if "simplicial" in v else ""} for n, v in images.items()]
+                   "args": "\n".join(f"{k.upper()}={v[k]}" for k in ("simplicial", "toolkits") if k in v)} for n, v in images.items()]
           print("matrix=" + json.dumps({"include": rows}))
           PY
   image:  # published only once the build image's parity gate has passed
@@ -52,7 +52,9 @@ jobs:
 
   # The build image gives the same station.wasm on amd64 and arm64 (pb#300): both images are built here (arm64 under
   # qemu), each builds simplicial's test station (engine/tests/module-station, at the commit images.toml pins) as a
-  # lease would (read-only project, no network, a tmpfs /tmp), and the two sha256 must be equal.
+  # lease would (read-only project, no network, a tmpfs /tmp), and the two sha256 must be equal. So does the examples'
+  # cart-pole, which links the control and optimization toolkits the image carries, and the opencv toolkit's parts
+# counter, which links opencv (pb#392).
   wasm-build-parity:
     runs-on: ubuntu-24.04
     permissions:
@@ -65,7 +67,8 @@ jobs:
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import tomllib
           v = tomllib.load(open("images/images.toml", "rb"))["wasm-build"]
-          print(f"simplicial={v['simplicial']}\nbase={v['base']}\nversion={v['version']}\nrevision={v['revision']}")
+          print(f"simplicial={v['simplicial']}\ntoolkits={v['toolkits']}\nbase={v['base']}\nversion={v['version']}\nrevision={v['revision']}")
+          print("opencv=" + dict(t.split("=") for t in v["toolkits"].split())["opencv"])
           PY
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -73,11 +76,24 @@ jobs:
           ref: ${{ steps.pin.outputs.simplicial }}
           path: simplicial
           sparse-checkout: engine/tests/module-station
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: paperboatlab/paperboat-examples
+          ref: 45c6fb92b07c12c88bafd79f5e8beb62be27e7fd
+          path: examples
+          sparse-checkout: simplicial/02-cart-pole-cpp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: paperboatlab/simplicial-toolkit-opencv
+          ref: ${{ steps.pin.outputs.opencv }}
+          path: opencv
+          sparse-checkout: examples/ocv-01-parts-counter
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
       - name: Build the image for each architecture, and the test station in it
         env:
           SIMPLICIAL: ${{ steps.pin.outputs.simplicial }}
+          TOOLKITS: ${{ steps.pin.outputs.toolkits }}
           BASE: ${{ steps.pin.outputs.base }}
           VERSION: ${{ steps.pin.outputs.version }}
           REVISION: ${{ steps.pin.outputs.revision }}
@@ -85,11 +101,17 @@ jobs:
           set -euo pipefail
           for arch in amd64 arm64; do
             docker buildx build --platform "linux/$arch" --load -t "wasm-build:$arch" -f images/wasm-build.Containerfile \
-              --build-arg BASE="$BASE" --build-arg SIMPLICIAL="$SIMPLICIAL" --build-arg VERSION="$VERSION" \
-              --build-arg REVISION="$REVISION" .
-            mkdir -p "out-$arch" && chmod 777 "out-$arch"
+              --build-arg BASE="$BASE" --build-arg SIMPLICIAL="$SIMPLICIAL" --build-arg TOOLKITS="$TOOLKITS" \
+              --build-arg VERSION="$VERSION" --build-arg REVISION="$REVISION" .
+            mkdir -p "out-$arch" "cart-pole-$arch" "parts-counter-$arch" && chmod 777 "out-$arch" "cart-pole-$arch" "parts-counter-$arch"
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
               -v "$PWD/simplicial/engine/tests/module-station:/work/project:ro" -v "$PWD/out-$arch:/work/out" \
+              "wasm-build:$arch" sh /opt/pb/build-module.sh
+            docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m -e STATION_TOOLKITS=control \
+              -v "$PWD/examples/simplicial/02-cart-pole-cpp:/work/project:ro" -v "$PWD/cart-pole-$arch:/work/out" \
+              "wasm-build:$arch" sh /opt/pb/build-module.sh
+            docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m -e STATION_TOOLKITS=opencv \
+              -v "$PWD/opencv/examples/ocv-01-parts-counter:/work/project:ro" -v "$PWD/parts-counter-$arch:/work/out" \
               "wasm-build:$arch" sh /opt/pb/build-module.sh
           done
       - name: The same station.wasm on both
@@ -98,3 +120,15 @@ jobs:
           echo "station.wasm: amd64 $a, arm64 $b" | tee -a "$GITHUB_STEP_SUMMARY"
           cat out-amd64/station.wasm.json
           [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::the build image gives different station.wasm on amd64 and arm64"; exit 1; }
+          a=$(sha256sum cart-pole-amd64/station.wasm | cut -d' ' -f1) b=$(sha256sum cart-pole-arm64/station.wasm | cut -d' ' -f1)
+          echo "the cart-pole's station.wasm (control, optimization): amd64 $a, arm64 $b" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat cart-pole-amd64/station.wasm.json
+          grep -q '"name": "control"' cart-pole-amd64/station.wasm.json && grep -q '"name": "optimization"' cart-pole-amd64/station.wasm.json \
+            || { echo "::error::the cart-pole's station.wasm.json doesn't name the toolkits it links"; exit 1; }
+          [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::the build image gives different cart-pole station.wasm on amd64 and arm64"; exit 1; }
+          a=$(sha256sum parts-counter-amd64/station.wasm | cut -d' ' -f1) b=$(sha256sum parts-counter-arm64/station.wasm | cut -d' ' -f1)
+          echo "the opencv parts counter's station.wasm (opencv): amd64 $a, arm64 $b" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat parts-counter-amd64/station.wasm.json
+          grep -q '"name": "opencv"' parts-counter-amd64/station.wasm.json \
+            || { echo "::error::the parts counter's station.wasm.json doesn't name the opencv toolkit"; exit 1; }
+          [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::the build image gives different parts-counter station.wasm on amd64 and arm64"; exit 1; }

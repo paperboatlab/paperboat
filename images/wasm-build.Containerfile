@@ -2,9 +2,11 @@
 # by sha256 (images/wasm-build-tools.sh) and the engine by commit, so a station's module
 # (runtimes/wasm-build/lib/build-module.sh) is the same bytes on every machine. The engine's SDK is WebAssembly, the
 # same for every architecture: it is built once, on the build machine's own architecture, and copied into each.
-# The image is the base, the tools for its architecture and the SDK: no host compiler, no git, no network need.
+# The image is the base, the tools for its architecture and the SDK, with the optional toolkits a station's module links
+# (pb#392): no host compiler, no git, no network need.
 #
 #   podman build --build-arg BASE=docker.io/library/debian@sha256:... --build-arg SIMPLICIAL=<commit> \
+#                --build-arg TOOLKITS="optimization=<commit> control=<commit> opencv=<commit>" \
 #                --build-arg VERSION=0.2.0 -f images/wasm-build.Containerfile -t paperboat-runtime-wasm-build:dev .
 ARG BASE
 
@@ -44,11 +46,23 @@ RUN set -eu; git init -q /llvm && cd /llvm \
     && cmake --build /crt-build && cmake --install /crt-build \
     && test -f /opt/compiler-rt/lib/wasm32-unknown-wasip1/libclang_rt.builtins.a \
     && cd / && rm -rf /llvm /crt-build
-RUN set -eu; test -n "${SIMPLICIAL}"; git init -q /src && cd /src \
+# The optional toolkits (pb#392), each at its release's commit (TOOLKITS: "<name>=<commit> ...", a toolkit after those
+# it needs), built into the SDK as WebAssembly static libraries with their dependencies (OSQP, OpenCV's core, imgproc and
+# imgcodecs, NLopt, each pinned by sha256 in simplicial's scripts/build_wasm_deps.sh): /opt/paperboat/engine/toolkits/<name>.
+ARG TOOLKITS
+RUN set -eu; test -n "${SIMPLICIAL}"; test -n "${TOOLKITS}"; git init -q /src && cd /src \
     && git fetch -q --depth 1 https://github.com/paperboatlab/simplicial "${SIMPLICIAL}" \
     && git checkout -q FETCH_HEAD && test "$(git rev-parse HEAD)" = "${SIMPLICIAL}" \
     && JOBS=${JOBS:-$(nproc)} scripts/build_wasm_sdk.sh /opt/paperboat/engine \
-    && cd / && rm -rf /src
+    && JOBS=${JOBS:-$(nproc)} scripts/build_wasm_deps.sh /opt/paperboat/engine osqp opencv nlopt \
+    && dirs="" && for t in ${TOOLKITS}; do \
+         name=${t%%=*} commit=${t#*=}; git init -q "/toolkits/$name" \
+         && git -C "/toolkits/$name" fetch -q --depth 1 "https://github.com/paperboatlab/simplicial-toolkit-$name" "$commit" \
+         && git -C "/toolkits/$name" checkout -q FETCH_HEAD && test "$(git -C "/toolkits/$name" rev-parse HEAD)" = "$commit" \
+         && dirs="$dirs /toolkits/$name/engine/toolkit/$name" || exit 1; \
+       done \
+    && JOBS=${JOBS:-$(nproc)} scripts/build_wasm_toolkits.sh /opt/paperboat/engine $dirs \
+    && cd / && rm -rf /src /toolkits
 
 # The tools for the image's own architecture
 FROM ${BASE} AS tools
@@ -63,6 +77,7 @@ ARG BASE
 ARG VERSION
 ARG REVISION=dev
 ARG SIMPLICIAL
+ARG TOOLKITS
 ARG SOURCE=https://github.com/paperboatlab/paperboat
 ARG COMMIT=unknown
 COPY --from=tools /opt/wasi-sdk /opt/wasi-sdk
@@ -83,4 +98,5 @@ LABEL org.opencontainers.image.title="paperboat-runtime-wasm-build" \
       org.opencontainers.image.licenses="GPL-3.0-only" \
       io.paperboat.protocol="paperboat-runtime/0" \
       io.paperboat.runtime="wasm-build" \
-      io.paperboat.engine="${SIMPLICIAL}"
+      io.paperboat.engine="${SIMPLICIAL}" \
+      io.paperboat.toolkits="${TOOLKITS}"
