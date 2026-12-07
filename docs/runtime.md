@@ -292,6 +292,7 @@ host compiles the module again and replaces the file. Rules for every writer:
 
 `paperboat runtime prune` removes `.cwasm` files unused for 30 days, whatever their Wasmtime version (JulixBase's
 may differ from Paperboat's), along with temp files a writer left a day ago and the folders this leaves empty.
-`--json` lists them in `modules: [{path, bytes}]`. A host that keeps one module loaded for more than 30 days loses only
+`--json` lists them in `modules: [{path, bytes}]`. Deleting `cache/modules` (or any file in it) is always safe: a
+missing `.cwasm` is a miss, and the module is compiled again the next time it loads. A host that keeps one module loaded for more than 30 days loses only
 the cache file: its code is in its own memory, copied there by `deserialize`, and the next host to load the module
 compiles it again.

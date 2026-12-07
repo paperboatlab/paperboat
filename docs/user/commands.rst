@@ -36,8 +36,8 @@ The Launcher's search has **Go to <page>** for each page (:doc:`launcher`), **Ab
 every ``paperboat`` command. A command with nothing to fill in runs at once; one that takes an
 argument (``<app>``, ``<folder>``) is put on the Console's line for you to finish.
 
-.. note:: Copied from ``src/cli/commands.toml`` (at 7bbfba3) and the apps' ``commands.toml``; check them
-   again before the release, or generate this list from them.
+.. note:: Copied from ``src/cli/commands.toml`` (at v0.3.1) and the apps' ``commands.toml``; check them
+   again before each release, or generate this list from them.
 
 Paperboat's commands
 ~~~~~~~~~~~~~~~~~~~~
@@ -141,7 +141,9 @@ Runtimes
    * - ``runtime events``
      - Follow runtime events as they happen
    * - ``module build <folder> [--to <folder>]``
-     - Build a C++ station's module, ``station.wasm``, in Paperboat's build image (podman or docker)
+     - Build a C++ station's module, ``station.wasm``, in Paperboat's build image (podman or docker). Paperboat 0.3.1
+       has no build image yet, so it refuses: *this Paperboat has no build image (wasm-build), so it can't build a
+       station's module yet*
 
 Packages
 """"""""
@@ -170,7 +172,7 @@ Packages
      - Make a package from your own files: each to the kind that takes it
    * - ``package pack [<folder>] [--to <folder>]``
      - Check a package and write it as one ``.pbpkg`` file to share
-   * - ``package search [<text>]``
+   * - ``package search [<text>] | julia <name> [--refresh]``
      - Search the Paperboat indexes, every package without a word (``package search julia <name>``: Julia's General registry)
    * - ``package check --needs <json> | <hub folder>``
      - What a file or a hub needs: what you have, and the install known to fit; a range it can't read is said on its row
@@ -212,6 +214,8 @@ Paperboat
      - Show or set the update channel
    * - ``daemon status|stop``
      - The runtime daemon (paperboatd)
+   * - ``settings [set [<json>]]``
+     - Every app's settings (``settings.json``); ``set`` merges the ones given
    * - ``launcher [--page apps|stations|packages|runtimes|hubs|console] [--runtime <runtime>]``
      - Open the Launcher, on a page and a runtime
    * - ``about``

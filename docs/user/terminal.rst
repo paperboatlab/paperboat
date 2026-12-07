@@ -29,6 +29,10 @@ resolver's own words::
    ✓ control 0.3.1 installed · 4 add-ons · from the Launcher
    ✗ robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control) · nothing was changed · from the terminal
 
+A package command typed while another one changes packages is refused with the one that runs
+(``paperboat package update qa-crayons is running; try again when it is done``): run it again when that
+one is done (:ref:`one-writer-at-a-time`).
+
 The terminal UI never starts ``paperboatd`` for this. When one starts after it (``/app open``, a
 runtime, another terminal), it follows it from the next command it runs.
 

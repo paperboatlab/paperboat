@@ -88,8 +88,9 @@ blocks and every version's pin, and ``toolkits.toml``'s entries for the rest (``
 ``toolkit install`` and Toolkits window read ``paperboat toolkit list --json``.
 
 For one release ``toolkits.toml`` is still shipped, made from the index
-(``scripts/toolkits_from_index.py``), for the Simplicial builds that read it. The Launcher's Toolkits page
-and the docs site (one site per toolkit at ``/toolkits/<name>/``) read it too. Installed, it is
+(``scripts/toolkits_from_index.py``), for the Simplicial builds that read it. The docs site (one site per
+toolkit at ``/toolkits/<name>/``) reads it too; the Launcher's Packages page, which took the Toolkits page's place,
+reads the index (``package search``). Installed, it is
 ``share/paperboat/toolkits.toml``. Simplicial reads it directly at ``$PAPERBOAT_DATA_DIR`` or when its
 ``paperboat`` is older. Otherwise it looks beside the ``paperboat`` it was started by (``$PAPERBOAT_BIN``),
 then on ``PATH``, then in a ``paperboat`` checkout next to its own. One ``[[toolkits]]`` each:

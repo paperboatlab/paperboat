@@ -91,6 +91,11 @@ changed and where it started (*robotics-lab can't be installed · RigidBodyDynam
 that the command said. The open apps that use the kind pick the change up themselves
 (:ref:`package-changes-in-apps`).
 
+One change runs at a time. A change asked for while another runs (in the Launcher, a terminal or an
+app) is refused at once, nothing changed, with the one that runs: *paperboat package update qa-crayons
+is running; try again when it is done* (:ref:`one-writer-at-a-time`). Browsing the page never waits for
+a change or for an index being fetched: it shows the copy of the index it has.
+
 .. note:: Screenshot needed: ``paperboat-launcher-packages-light.webp`` (and ``-dark``).
 
 Runtimes

@@ -76,7 +76,7 @@ it, to type instead.
 Packages a folder had from before
 ---------------------------------
 
-Before 2026-12-06, a package could be added to one folder only. What a folder had then stays there and
+Before Paperboat 0.3.1, a package could be added to one folder only. What a folder had then stays there and
 keeps working in that folder. To have it in every folder, run ``paperboat package doctor``, which lists
 each one, then ``paperboat package doctor --fix`` (Launcher › Packages › Developer › **Repair**): it
 installs each for you, through the same check, and drops the folder's record. Nothing in the folder is
@@ -103,6 +103,86 @@ Launcher's bell and in the terminal UI, and each open app that uses its kind pic
 Each app's manual says more: `Julix <https://paperboatlab.org/apps/julix/>`_,
 `Malachite <https://paperboatlab.org/apps/malachite/>`_, `Articula <https://paperboatlab.org/apps/articula/>`_,
 `Simplicial <https://paperboatlab.org/apps/simplicial/>`_.
+
+Make a package from your own files
+----------------------------------
+
+Launcher › Packages, **Make a package…** in the bar. Choose a hub (when Malachite is installed) or a
+folder: its files show under their folders, each with what takes it (a file nothing takes is greyed).
+Name the package, check the licence and choose where it goes: in the hub's ``packages/`` or in a folder of
+yours. **It becomes** shows the add-ons it will have. With **Install it for me now** on, it is installed
+as well, and the notification offers **Save as .pbpkg…**, one file to share (:doc:`launcher`).
+
+In a terminal:
+
+.. code-block:: sh
+
+   paperboat package make mytools a.jl b.jl --license MIT        # ./mytools, from the files named
+   paperboat package make mytools a.jl --hub ~/hubs/pump-study    # in the hub's packages/ instead
+   paperboat package install --from mytools                       # install it for you
+   paperboat package pack mytools                                 # mytools-0.1.0.pbpkg
+
+``--dry-run`` says what each file would become and writes nothing. Julia ``.jl`` files become a Julia
+package and Modelica ``.mo`` files a Modelica library, named after the package (``my-tools`` becomes
+``MyTools``: ``using MyTools``); an app's own files become an add-on of its kind. Make copies your
+files and never moves them. A hub's own packages install with ``package install --from <its folder> --hub
+<hub folder>``, and ``paperboat package check <hub folder>`` says what a hub needs, what you have, and
+where an install would come from. The details: :doc:`/technical/packages`.
+
+.. _one-writer-at-a-time:
+
+When another command is changing packages
+-----------------------------------------
+
+One command changes packages at a time. While one runs (an install, an update, a remove, ``addon add``
+or ``addon remove``, ``package doctor --fix``, or ``app install``, ``app update`` or ``app uninstall``),
+another one that changes packages is refused at once, with exit 2, and says which is running::
+
+   paperboat: paperboat package update qa-crayons is running; try again when it is done
+
+Nothing was changed: run it again when that one is done. The Launcher and the terminal UI say the same
+words. The first command holds the lock for as long as it runs, which for an install that precompiles
+Julia packages can be minutes. Commands that only read (``package list``, ``package status``, ``package
+check``, ``package doctor`` without ``--fix``, the Packages page, a ``--dry-run``) never wait and are
+never refused.
+
+There is no stale lock to clear: the lock goes with the process that held it, so one that crashed or was
+killed blocks nothing. If the command it names is still running and stuck, stop it (Ctrl C in its
+terminal); the next package command puts a cut-short update right.
+
+When an index can't be fetched
+------------------------------
+
+Packages are found in indexes (``paperboat index list``); a git index is copied to this computer and
+fetched again when the copy is an hour old, or by ``paperboat index update``. A read never waits for a
+fetch, and says on stderr when it uses the copy it has:
+
+- ``index <name>: offline: using the cache from <time> (…)``: the fetch failed (no network, say). The
+  copy is used, and the network isn't tried again for 10 minutes.
+- ``index <name> is being fetched by another command: using the copy from <time>``: another command (the
+  Launcher's Packages page, say) is fetching it right now.
+- ``index <name> is in use by another command: using the copy from <time>``: the fetch finished, but
+  another command (an install, say) has been reading the copy for more than 10 seconds, so the copy is
+  kept as it was.
+
+``paperboat index update`` exits 1 when it couldn't fetch or couldn't swap in its new copy; run it again
+later. Only a command with no copy at all yet waits for a fetch already under way. Two reads at once (the
+first Packages page on a fresh install) no longer show *could not fetch*.
+
+Station modules
+---------------
+
+A C++ station runs as a WebAssembly module, ``station.wasm``. ``paperboat module build <station>``
+builds it into the station's ``build-wasm/`` (podman or docker), but Paperboat 0.3.1 has no build image
+yet, so there it refuses (*this Paperboat has no build image (wasm-build), so it can't build a station's
+module yet*).
+
+The first run of a module on this computer compiles it to machine code (up to a second for a large
+station); the result is kept in the precompile cache, so every later start loads it in milliseconds:
+``<PAPERBOAT_HOME>/cache/modules/`` (``~/.local/share/paperboat/cache/modules/`` unless
+``PAPERBOAT_HOME`` or ``XDG_DATA_HOME`` is set). ``paperboat runtime prune`` removes the modules no run
+used for 30 days (``--dry-run`` lists them first). To clear it all, delete that folder: each module is
+compiled again the next time it runs.
 
 See what is running, and stop it
 --------------------------------

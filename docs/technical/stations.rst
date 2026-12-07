@@ -26,7 +26,11 @@ with no network, as your user, that sees two host folders only: a copy of those 
 writes the module to. The copy is in Paperboat's own folder, so a station in a cloud (FUSE) folder builds the same way. ``station.wasm`` and ``station.wasm.json`` (its ABI, the build image and its
 sources' hash, which ``pack`` checks) land in ``<station>/build-wasm/``, or ``--to``. ``--json`` prints ``module``,
 ``sha256``, ``abi``, ``build_image`` and ``sources``. It needs podman or docker: without either it refuses and says to
-install podman, as ``pack`` does for a C++ station.
+install podman, as ``pack`` does for a C++ station. In Paperboat 0.3.1 the build image (``runtimes/wasm-build``) is
+not enabled yet (``enabled = false``: its image wasn't published and pinned), so ``module build`` refuses there with
+*this Paperboat has no build image (wasm-build), so it can't build a station's module yet*. A station's module, once
+built, is compiled to machine code once per machine and kept in the precompile cache, ``<PAPERBOAT_HOME>/cache/modules/``
+(`docs/runtime.md <https://github.com/paperboatlab/paperboat/blob/main/docs/runtime.md>`_, *The precompile cache*).
 
 ``station.toml`` and ``descriptor.toml``
 ----------------------------------------
