@@ -42,7 +42,10 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
                   const fs::path& cwd = {}) {
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
   env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()},
-                          {"PAPERBOAT_LAUNCHER_SOCKET", ""}});  // never a running Launcher's (a test's own, given first, wins)
+                          {"PAPERBOAT_LAUNCHER_SOCKET", ""},
+                          // never GitHub: a test that reached it cached the real paperboat-examples for the next one (an
+                          // example's id is looked up there too); a test that wants a GitHub names its own
+                          {"PAPERBOAT_GITHUB_API", "file:///nowhere"}});  // never a running Launcher's (a test's own, given first, wins)
   // by default no platform index: the shipped indexes.toml is paperboatlab's on GitHub, never read by a test (the
   // other data files aren't in this folder, so they're the build's)
   const fs::path no_indexes = kHome / "no-indexes";  // made each time: tests remove kHome
