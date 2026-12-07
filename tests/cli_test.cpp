@@ -3159,6 +3159,22 @@ TEST_CASE("package check compares the version a package's add-on was installed a
   CHECK_THAT(cli({"package", "check", "--needs", json::array({need("^1.0.0"), {{"kind", "demo-kit"}, {"name", "other"}, {"range", "^0.1"}}}).dump()}).stdout_text,
              ContainsSubstring("other ^0.1: '^0.1' isn't a range Paperboat reads"));
 
+  // one whose kept manifest gives the add-on a version of its own (a tag): taken at that, as an install records it now
+  {
+    const fs::path kept = kHome / "packages" / "src" / "kitpkg" / "1.0.0" / "paperboat-package.toml";
+    REQUIRE(fs::is_regular_file(kept));
+    std::string text = slurp(kept);
+    const std::string from = "source = { path = \"kits/kit-a\" }";
+    REQUIRE(text.find(from) != std::string::npos);
+    text.replace(text.find(from), from.size(),
+                 "source = { git = \"https://example.invalid/kit-a.git\", tag = \"v0.3.1\", commit = \"0123456789abcdef0123456789abcdef01234567\" }");
+    std::ofstream(kept) << text;
+  }
+  j = check(json::array({need("^0.3.0"), need("^1.0.0")}));
+  CHECK(j[0]["state"] == "ok");
+  CHECK(j[0]["have"] == "0.3.1");
+  CHECK(j[1]["state"] == "old");
+
   REQUIRE(cli({"package", "remove", "kitpkg"}).ok());
   fs::remove(log);
 }

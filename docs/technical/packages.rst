@@ -841,8 +841,8 @@ library), and ``range`` is read by the version rule below. ``have`` is optional:
 
 ``have`` is the version you have, and ``from`` is where it came from: the package, ``loose``, or ``""`` (the
 app's own). A package's add-on is compared at the version it was installed at; one recorded before versions were
-(an app's kind, before QA's N2) is taken at its package's version. Only a loose add-on with no version (a checkout)
-fits any range. ``install`` is ``{package, version, update, index}``, the newest version of the package that has it in
+(an app's kind, before QA's N2) is taken at the version its package's kept manifest gives it, as an install records it
+now, else at its package's version. Only a loose add-on with no version (a checkout) fits any range. ``install`` is ``{package, version, update, index}``, the newest version of the package that has it in
 range. ``update`` is true when you already have that package; ``index`` is the name of the index it comes from,
 for an app to say ("optimization ^0.2 · from paperboat-index"). It is ``null`` whenever no version is known to
 fit: an install is offered only when one is (simplicial#237's rule). A library or a block is offered by its

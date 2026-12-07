@@ -4658,10 +4658,21 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
       if (r["kind"].value_or(std::string()) == kind && r["name"].value_or(std::string()) == name && r["state"].value_or(std::string("installed")) != "pending") {
         const auto owners = owners_of(r);
         row["have"] = r["version"].value_or(std::string()), row["from"] = owners.empty() ? "loose" : owners[0];
-        // a package's add-on recorded before its version was (QA's N2): its package's, what an add-on's version is unless
-        // its manifest says otherwise. Never an empty one, which fits any range as a checkout does
+        // a package's add-on recorded before its version was (QA's N2): the version it has in its package's kept manifest
+        // (a tag or a registry version, as an install now records it), else its package's. Never an empty one, which fits
+        // any range as a checkout does
         if (row["have"] == "" && !owners.empty())
-          if (const auto* p = installed_package(owners[0])) row["have"] = (*p)["version"].value_or(std::string());
+          if (const auto* p = installed_package(owners[0])) {
+            const std::string pv = (*p)["version"].value_or(std::string());
+            row["have"] = pv;
+            std::error_code mec;
+            if (const fs::path kept = kept_source(owners[0], pv) / "paperboat-package.toml"; !pv.empty() && fs::is_regular_file(kept, mec)) try {
+                const PackageManifest m = load_package(kept);
+                if (const auto x = std::ranges::find_if(m.addons, [&](const Addon& ad) { return ad.kind == kind && ad.name == name; }); x != m.addons.end())
+                  row["have"] = addon_version(*x, m);
+              } catch (const std::exception&) {  // a kept copy it can't read: its package's version, as before
+              }
+          }
         break;
       }
   }
