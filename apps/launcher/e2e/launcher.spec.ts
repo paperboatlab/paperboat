@@ -100,10 +100,12 @@ test("the kit's faces: the interface in Schibsted Grotesk, code in IBM Plex Mono
   expect(faces.loaded).toEqual([1, 1]);
 });
 
-test("the Launcher's name, an app's name and a card's head are the body face, never Funnel Display (paperboat-ui#150)", async () => {
+test("the wordmark and an app's name are Funnel Display (the logo); the window's title and a card's head the body face (paperboat-ui#239)", async () => {
   await expect(page.locator('.acard .an').first()).toBeVisible();
-  const faces = await page.evaluate(() => ['.wm', '.wt', '.acard .an', '.detail-card-head b'].map((s) => getComputedStyle(document.querySelector(s)!).fontFamily));
-  for (const f of faces) expect(f).toMatch(/^"?Schibsted Grotesk"?,/);
+  const face = (s: string) => page.evaluate((s) => getComputedStyle(document.querySelector(s)!).fontFamily, s);
+  for (const s of ['.win > .bar .wm', '.acard .an']) expect(await face(s)).toMatch(/^"?Funnel Display"?,/);
+  for (const s of ['.wt', '.detail-card-head b']) expect(await face(s)).toMatch(/^"?Schibsted Grotesk"?,/);
+  expect(await page.evaluate(async () => [(await document.fonts.load('400 22px "Funnel Display"')).length, (await document.fonts.load('600 22px "Funnel Display"')).length])).toEqual([1, 1]);
 });
 
 test('apps: install a checkout, open it in its own window, stop it', async () => {
