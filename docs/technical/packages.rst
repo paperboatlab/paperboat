@@ -189,7 +189,8 @@ installed. ``package search <text>`` also matches every add-on's name and ``desc
 both, with ``app``, in ``--json``). ``example search <text> --index`` adds the examples of the packages
 you don't have, from the newest version in the index that owns each name: ``source`` ``index``, with
 ``package``, ``version``, ``index`` and ``install`` (the command); in a table, ``(install <package>
-<version>)``.
+<version>)``. ``example list --index`` lists them after the rest, every one at once: an app's Ctrl+K reads
+``example list --app <app> --index --json`` and offers to install the package when one is opened.
 
 Adding one add-on: ``paperboat addon``
 --------------------------------------

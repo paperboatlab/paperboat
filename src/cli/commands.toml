@@ -59,7 +59,7 @@ group = "Apps"
 id = "example.list"
 name = "example list"
 alias = ["examples"]
-args = "[--app <app>] [--package <package>] [--refresh]"
+args = "[--app <app>] [--package <package>] [--index] [--refresh]"
 desc = "The examples, each with the app it opens in"
 group = "Examples"
 

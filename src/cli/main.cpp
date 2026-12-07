@@ -1438,16 +1438,26 @@ std::vector<json> every_example(bool refresh, bool pending) {
 
 void print_examples(const json& out) {
   std::vector<std::vector<std::string>> rows;
-  for (const auto& x : out) rows.push_back({x["id"], x["app"], x["name"], x["description"]});
+  for (const auto& x : out)
+    rows.push_back({x["id"], x["app"], x["name"],
+                    x["source"] == "index" ? "(install " + x["package"].get<std::string>() + " " + x["version"].get<std::string>() + ") " + x["description"].get<std::string>()
+                                           : x["description"].get<std::string>()});
   print_table({"EXAMPLE", "APP", "NAME", "DESCRIPTION"}, rows);
 }
 
+std::vector<json> index_examples();  // the examples of packages you don't have, from the indexes (below)
+
 // --json: each with `root`, the folder its group is in (an app knows an example's folder by it, pb#85): for a package's,
 // <home>/examples, so <root>/<package>/<example> is its folder and <package>/<example> its id, as for paperboat-examples.
+// --index: then the examples of packages you don't have, as `example search --index` gives them (an app's Ctrl+K reads
+// them all at once, pb#296).
 int example_list(Args& a) {
   const std::string app = a.get("--app"), package = a.get("--package");
   json out = json::array();
-  for (auto& x : every_example(a.has("--refresh"), false))
+  std::vector<json> all = every_example(a.has("--refresh"), false);
+  if (a.has("--index"))
+    for (auto& x : index_examples()) all.push_back(std::move(x));
+  for (auto& x : all)
     if ((app.empty() || x["app"] == app) && (package.empty() || x["package"] == package)) out.push_back(std::move(x));
   if (a.json_out) return print_json(out), 0;
   if (out.empty())
@@ -1458,7 +1468,6 @@ int example_list(Args& a) {
 
 // `example search <text> [--app <app>]`: the examples with every word of the text in their id, name, description, app or
 // package, as `example list` gives them.
-std::vector<json> index_examples();  // the examples of packages you don't have, from the indexes (below)
 
 int example_search(Args& a) {
   // `--index` takes no value here: `example search --index lqr` is the text after it
@@ -1480,11 +1489,7 @@ int example_search(Args& a) {
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No example matches \"" << a.arg(0) << "\"\n", 0;
   std::vector<std::vector<std::string>> rows;
-  for (const auto& x : out)
-    rows.push_back({x["id"], x["app"], x["name"],
-                    x["source"] == "index" ? "(install " + x["package"].get<std::string>() + " " + x["version"].get<std::string>() + ") " + x["description"].get<std::string>()
-                                           : x["description"].get<std::string>()});
-  print_table({"EXAMPLE", "APP", "NAME", "DESCRIPTION"}, rows);
+  print_examples(out);
   return 0;
 }
 

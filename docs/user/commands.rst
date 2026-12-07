@@ -76,8 +76,9 @@ Examples
 
    * - Command
      - What it does
-   * - ``example list [--app <app>] [--package <package>] [--refresh]``
-     - The examples, each with the app it opens in: your packages' (``<package>/<example>``) and paperboat-examples'
+   * - ``example list [--app <app>] [--package <package>] [--index] [--refresh]``
+     - The examples, each with the app it opens in: your packages' (``<package>/<example>``) and paperboat-examples';
+       ``--index``: then the examples of packages you don't have, each with the package to install
    * - ``example search <text> [--app <app>] [--index]``
      - The examples with every word of the text in their id, name, description, app or package; ``--index``: the
        examples of packages you don't have too, each with the package to install

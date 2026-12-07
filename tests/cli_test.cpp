@@ -2729,6 +2729,19 @@ TEST_CASE("examples from the index: package search finds a package by its exampl
   CHECK(json::parse(cli({"example", "search", "pole", "--app", "julix", "--index", "--json"}, {}, {none}).stdout_text).empty());
   CHECK_THAT(cli({"example", "search", "pole", "--index"}, {}, {none}).stdout_text, ContainsSubstring("(install carts 2.0.0)"));
 
+  // example list: not without --index; with it, every one at once, after yours
+  CHECK(json::parse(cli({"example", "list", "--json"}, {}, {none}).stdout_text).empty());
+  r = cli({"example", "list", "--app", "simplicial", "--index", "--json"}, {}, {none});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  j = json::parse(r.stdout_text);
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["id"] == "carts/pole");
+  CHECK(j[0]["source"] == "index");
+  CHECK(json::parse(cli({"example", "list", "--app", "julix", "--index", "--json"}, {}, {none}).stdout_text).empty());
+  CHECK(json::parse(cli({"example", "list", "--package", "carts", "--index", "--json"}, {}, {none}).stdout_text).size() == 1);
+  CHECK_THAT(cli({"example", "list", "--index"}, {}, {none}).stdout_text, ContainsSubstring("(install carts 2.0.0)"));
+
   // the manifest: an add-on's app is a name, its description one line
   const fs::path bad = package_folder("badex", "[[addon]]\nkind = \"example\"\nname = \"x\"\napp = \"no such app\"\nsource = { path = \"kits/kit-a\" }\n");
   CHECK(cli({"package", "info", "--from", bad.string()}).exit_code == 2);
