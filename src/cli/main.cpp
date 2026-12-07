@@ -2405,7 +2405,7 @@ int addon_add(Args& a) {
       print_table({"PACKAGE", "VERSION"}, table);
     }
   } else if (a.has("--dry-run")) {  // pb#411: only a runtime's package has a check to run
-    throw Failure("addon add --dry-run checks a runtime's package against yours; a " + kind + " add-on has nothing to check: leave out --dry-run", 2);
+    throw Failure("addon add --dry-run checks a runtime's package against yours; an add-on of kind " + kind + " has nothing to check: leave out --dry-run", 2);
   } else if (h.via == "runtime") {  // a runtime manifest, where the catalog finds it
     if (!file) throw Failure("a runtime add-on is its runtime.toml file", 2);
     Manifest m;

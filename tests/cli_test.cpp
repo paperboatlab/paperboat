@@ -1772,7 +1772,7 @@ TEST_CASE("addon add --dry-run checks and adds nothing; a killed check says it s
   // a kind with no check: --dry-run is refused, nothing done
   r = cli({"addon", "add", "runtime", (kHome / "src" / "libs.runtime.toml").string(), "--dry-run"}, {}, kNative);
   CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("has nothing to check"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("an add-on of kind runtime has nothing to check"));
   // then the real add records it as its own, not as there before
   REQUIRE(cli({"addon", "add", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(record("Foo").value("there_before", std::string()).empty());
