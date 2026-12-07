@@ -14,7 +14,7 @@ owned=("$me" "$me/.local" "$me/.config" "$me/Documents" "/run/user/$(id -u)" /tm
   "$me/.cache" "$me/.cache/pbs" "${XDG_CACHE_HOME:-$me/.cache}/pbs")  # pbs holds the sandboxes: one is a folder in it
 # PAPERBOAT_* it doesn't set itself: only these, programs and inputs a test runs or reads; every other one is dropped
 # (a running Launcher's socket, your own data folders) and --check refuses a path in one outside the sandbox
-keep=(PAPERBOATD PAPERBOAT_BIN PAPERBOAT_EXAMPLES_DIR)
+keep=(PAPERBOATD PAPERBOAT_BIN PAPERBOAT_EXAMPLES_DIR PAPERBOAT_E2E_BACKGROUND)  # the last: the e2e behind your windows (macos-test.sh)
 kept() { case " ${keep[*]} PAPERBOAT_SANDBOX " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # your desktop: a display, session bus or compositor socket of yours lets a sandboxed app (an e2e's Electron) open
@@ -24,10 +24,13 @@ desktop=(WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SWAYSOCK I3SOCK
   GNOME_SETUP_DISPLAY)  # GNOME's Xwayland display, :1 beside your DISPLAY
 own_display() { [ -n "${DISPLAY:-}" ] && [ -n "${XAUTHORITY:-}" ] && inside "$XAUTHORITY" "$1"; }
 
-inside() { case $(realpath -m "$1")/ in "$(realpath -m "$2")"/*) return 0 ;; esac; return 1; }
+# a path resolved, whether or not it exists: GNU realpath -m; macOS's realpath has no -m
+if realpath -m / >/dev/null 2>&1; then rpath() { realpath -m "$1"; }
+else rpath() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }; fi
+inside() { case $(rpath "$1")/ in "$(rpath "$2")"/*) return 0 ;; esac; return 1; }
 private() {  # a sandbox dir: not one of yours, nor in ~/.local, ~/.config, ~/Documents or your runtime dir, nor above your home
-  local d; d=$(realpath -m "$1")
-  for o in "${owned[@]}"; do [ "$d" != "$(realpath -m "$o")" ] || return 1; done
+  local d; d=$(rpath "$1")
+  for o in "${owned[@]}"; do [ "$d" != "$(rpath "$o")" ] || return 1; done
   for o in "$me/.local" "$me/.config" "$me/Documents" "/run/user/$(id -u)"; do ! inside "$d" "$o" || return 1; done
   for o in "$me" "/run/user/$(id -u)"; do ! inside "$o" "$d" || return 1; done  # /home would hold all of yours
 }
@@ -72,7 +75,7 @@ if [ "${1:-}" = -- ]; then
   set -- "${PAPERBOAT_SANDBOX:-${XDG_CACHE_HOME:-$HOME/.cache}/pbs/$(printf %s "$checkout" | sha256sum | cut -c1-8)}" "$@"
 fi
 [ $# -ge 2 ] || { sed -n 2p "$0" >&2; exit 2; }
-dir=$(realpath -m "$1"); shift
+dir=$(rpath "$1"); shift
 private "$dir" || { echo "sandbox.sh: $dir can't be a sandbox (one of your own places)" >&2; exit 2; }
 mkdir -p "$dir"/{storage,tmp,paperboat,home,data,state,config,user/Documents}
 chmod 700 "$dir/paperboat"

@@ -62,7 +62,11 @@ test('a change made elsewhere (another app, a hand edit) shows at once', async (
 test('a write that gets no answer in 10 s (its lock held) is killed: the page shows the file, nothing lands later', async () => {
   test.setTimeout(60_000);
   // another writer holds settings.json's lock (flock, as the CLI takes it) for 14 s
-  const holder = spawn('flock', [join(home, 'settings.json.lock'), 'sleep', '14'], {stdio: 'ignore'});
+  // (macOS has no flock(1): the same flock(2) from python3)
+  const lock = join(home, 'settings.json.lock');
+  const holder = process.platform === 'darwin'
+    ? spawn('python3', ['-c', 'import fcntl, sys, time; f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(14)', lock], {stdio: 'ignore'})
+    : spawn('flock', [lock, 'sleep', '14'], {stdio: 'ignore'});
   await new Promise(r => setTimeout(r, 300));
   await page.keyboard.press('Control+Comma');
   const settings = page.getByRole('dialog', {name: 'Settings'});
