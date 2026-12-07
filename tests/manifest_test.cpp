@@ -214,6 +214,25 @@ TEST_CASE("[mounts] only: the host folders a lease gets, all of them by default"
   CHECK_THROWS_WITH(parse_manifest(std::string(kMinimal) + "[mounts]\nonly = [\"project\"]\n"), ContainsSubstring("ipc"));
 }
 
+TEST_CASE("[toolkits]: the optional toolkits a build image carries for station modules (pb#392)", "[manifest]") {
+  CHECK(parse_manifest(kMinimal).toolkits.empty());
+  const std::string a(64, 'a'), b(64, 'b');
+  const Manifest m = parse_manifest(std::string(kMinimal) + "[toolkits]\noptimization = { version = \"0.1.1\", sources = \"" + a +
+                                    "\" }\ncontrol = { version = \"0.3.0\", sources = \"" + b + "\", needs = [\"optimization\"] }\n");
+  REQUIRE(m.toolkits.size() == 2);
+  CHECK(m.toolkits.at("control").version == "0.3.0");
+  CHECK(m.toolkits.at("control").sources == b);
+  CHECK(m.toolkits.at("control").needs == std::vector<std::string>{"optimization"});
+  CHECK(m.toolkits.at("optimization").needs.empty());
+  const auto bad = [&](const std::string& t) { return std::string(kMinimal) + "[toolkits]\n" + t + "\n"; };
+  CHECK_THROWS_WITH(parse_manifest(bad("control = { version = \"1\", sources = \"abc\" }")), ContainsSubstring("toolkits.control.sources"));
+  CHECK_THROWS_WITH(parse_manifest(bad("control = { version = \"1\", sources = \"" + a + "\", needs = [\"optimization\"] }")),
+                    ContainsSubstring("toolkits.control.needs"));
+  CHECK_THROWS_WITH(parse_manifest(bad("control = { version = \"1\", sources = \"" + a + "\", from = \"x\" }")), ContainsSubstring("toolkits.control.from"));
+  CHECK_THROWS_WITH(parse_manifest(bad("Control = { version = \"1\", sources = \"" + a + "\" }")), ContainsSubstring("toolkits.Control"));
+  CHECK_THROWS_WITH(parse_manifest(bad("control = \"0.3.0\"")), ContainsSubstring("toolkits.control"));
+}
+
 TEST_CASE("isolation defaults are the strictest", "[policy]") {
   const Manifest m = parse_manifest(kMinimal);
   LaunchSpec spec;
