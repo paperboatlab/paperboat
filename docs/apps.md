@@ -10,8 +10,9 @@ group, with its output in `<runtime dir>/sessions/<app>-<port>.log`.
 
 ## Examples (pb#85)
 
-An example is opened where it is: a paperboat-examples checkout, `$PAPERBOAT_EXAMPLES_DIR`, or
-GitHub's copy in `<home>/cache/examples`. Its server is told so explicitly; it doesn't need to work it
+An example is opened where it is: an installed package's in `<home>/examples/<package>/<example>`
+(pb#296), a paperboat-examples checkout, `$PAPERBOAT_EXAMPLES_DIR`, or GitHub's copy in
+`<home>/cache/examples`. Its server is told so explicitly; it doesn't need to work it
 out from where the folder is.
 
 | what | where |
@@ -19,7 +20,8 @@ out from where the folder is.
 | `PAPERBOAT_EXAMPLE=<id>` | the server's environment, when `example open <id>` started it (`hubs/lab`, `julix/02-plots`). Never set otherwise: a server started for a plain folder or a copy (`example copy --open`) has none, even when paperboat itself was run with one |
 | `"example": "<id>"` | the session's record (`session list --json`, `app open --json`); `""` for a plain folder |
 | `?example=<id>&name=<name>[&to=<folder>][&cache=1]` | the page's URL, as before (pb#75), for the kit's `ExampleBanner` |
-| `root` | every entry of `example list --json` (and `example open --json`): the folder the examples are in, so a server can tell whether a folder is an example's without knowing the rules for finding them |
+| `root` | every entry of `example list --json` (and `example open --json`): the folder the examples are in, so a server can tell whether a folder is an example's without knowing the rules for finding them. Every example is `<root>/<group>/<example>` with the id `<group>/<example>`; for a package's, `root` is `<home>/examples` and the group is the package |
+| `source`, `package`, `version` | every entry of `example list --json`: `package` (an installed package's: its name and version), `local` (one added with `addon add example`) or `examples` (paperboat-examples'; `package` and `version` null) |
 
 `example open` reuses a running session on the example's folder only when that session was opened as
 the same example; a server started on the same folder by `app open` is a different session (and `app

@@ -753,7 +753,8 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   const auto all = json::parse(run({"example", "list", "--json"}).stdout_text);
   REQUIRE(all.size() == 2);  // the pending one is left out
   CHECK(all[0] == json{{"id", "hubs/lab"}, {"app", "malachite"}, {"kind", "hub"}, {"name", "Lab"}, {"description", "A study across the apps"},
-                       {"path", (repo / "hubs" / "lab").string()}, {"root", repo.string()}});  // root: where examples are
+                       {"path", (repo / "hubs" / "lab").string()}, {"root", repo.string()}, {"source", "examples"}, {"package", nullptr},
+                       {"version", nullptr}, {"cache", false}});  // root: where examples are; source: paperboat-examples (pb#296)
   CHECK(all[1]["id"] == "simplicial/09-synth-cpp");
   const auto sx = json::parse(run({"examples", "--app", "simplicial", "--json"}).stdout_text);
   REQUIRE(sx.size() == 1);
@@ -2609,6 +2610,82 @@ TEST_CASE("addon add example: a loose example is local/<name>; addon remove take
   REQUIRE(cli({"addon", "remove", "example", "local/water-tank"}).ok());
   CHECK_FALSE(fs::exists(kHome / "examples" / "local"));
   fs::remove_all(kHome / "examples");  // the other example tests start without it
+}
+
+TEST_CASE("example list|search|open over installed packages: ids, --package, the --json fields; one not installed is offered", "[cli][examples]") {
+  const fs::path repo = kHome / "ex-repo";
+  fs::remove_all(repo);
+  fs::remove_all(kHome / "examples");
+  fs::create_directories(repo / "simplicial" / "01-thermostat");
+  std::ofstream(repo / "simplicial" / "01-thermostat" / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"Thermostat\"\ndescription = \"A room\"\n";
+  fs::create_directories(repo / "optim" / "lqr-cart");  // a group with a package's id: the package's wins
+  std::ofstream(repo / "optim" / "lqr-cart" / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"Old cart\"\n";
+  const std::pair<std::string, std::string> dir{"PAPERBOAT_EXAMPLES_DIR", repo.string()};
+  const fs::path pkg = package_folder("optim", example_addon("lqr-cart") + example_addon("fit-curve"));
+  example_in(pkg, "lqr-cart", "LQR cart");
+  example_in(pkg, "fit-curve", "Fit a curve");
+  std::ofstream(pkg / "examples" / "fit-curve" / "example.toml") << "kind = \"notebook\"\napp = \"julix\"\nname = \"Fit a curve\"\ndescription = \"Least squares\"\n";
+  REQUIRE(cli({"package", "install", "--from", pkg.string()}).ok());
+
+  auto all = json::parse(cli({"example", "list", "--json"}, {}, {dir}).stdout_text);
+  REQUIRE(all.size() == 3);
+  CHECK(all[0]["id"] == "optim/fit-curve");
+  CHECK(all[1]["id"] == "optim/lqr-cart");
+  CHECK(all[1]["name"] == "LQR cart");  // the package's, not paperboat-examples' group of that name
+  CHECK(all[1]["source"] == "package");
+  CHECK(all[1]["package"] == "optim");
+  CHECK(all[1]["version"] == "1.0.0");
+  CHECK(all[1]["root"] == (kHome / "examples").string());  // <root>/<package>/<example> is its folder, as for every example
+  CHECK(all[1]["path"] == (kHome / "examples" / "optim" / "lqr-cart").string());
+  CHECK(all[2]["source"] == "examples");
+  CHECK(json::parse(cli({"example", "list", "--package", "optim", "--json"}, {}, {dir}).stdout_text).size() == 2);
+  const auto julix = json::parse(cli({"example", "list", "--app", "julix", "--json"}, {}, {dir}).stdout_text);  // Ctrl+K's list: no app change
+  REQUIRE(julix.size() == 1);
+  CHECK(julix[0]["id"] == "optim/fit-curve");
+
+  // search: every word, over id, name, description, app and package
+  auto found = json::parse(cli({"example", "search", "least julix", "--json"}, {}, {dir}).stdout_text);
+  REQUIRE(found.size() == 1);
+  CHECK(found[0]["id"] == "optim/fit-curve");
+  CHECK(json::parse(cli({"example", "search", "OPTIM", "--json"}, {}, {dir}).stdout_text).size() == 2);
+  CHECK(json::parse(cli({"example", "search", "room", "--app", "julix", "--json"}, {}, {dir}).stdout_text).empty());
+  CHECK_THAT(cli({"example", "search", "nothing-like-it"}, {}, {dir}).stdout_text, ContainsSubstring("No example matches"));
+
+  // paperboat-examples out of reach: the packages' are still listed, and that is said
+  const auto offline = cli({"example", "list", "--json"}, {}, {{"PAPERBOAT_EXAMPLES_DIR", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}});
+  REQUIRE(offline.ok());
+  CHECK(json::parse(offline.stdout_text).size() >= 2);
+
+  // copy: the user's own, writable
+  const fs::path mine = kHome / "my-copies";
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  REQUIRE(cli({"example", "copy", "optim/lqr-cart", "--to", mine.string()}, {}, {dir}).ok());
+  CHECK(writable(mine / "lqr-cart" / "example.toml"));
+
+  // a package that isn't installed, in an index: not found here, so the install is said (with --json, for an app)
+  const fs::path index = kHome / "ex-index";
+  fs::remove_all(index);
+  fs::create_directories(index / "packages" / "carts");
+  std::ofstream(index / "index.toml") << "paperboat-index = 1\nname = \"ex-index\"\n";
+  std::ofstream(index / "packages" / "carts" / "2.0.0.toml")
+      << "paperboat-package = 1\n[package]\nname = \"carts\"\nversion = \"2.0.0\"\n[[addon]]\nkind = \"example\"\nname = \"pole\"\n"
+         "source = { git = \"https://example.com/carts.git\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+  REQUIRE(cli({"index", "add", "ex-index", index.string()}).ok());
+  const auto offer = cli({"example", "open", "carts/pole", "--json"}, {}, {dir});
+  CHECK(offer.exit_code == 2);
+  const json o = json::parse(offer.stdout_text);
+  CHECK(o["install"]["package"] == "carts");
+  CHECK(o["install"]["version"] == "2.0.0");
+  CHECK(o["install"]["command"] == "paperboat package install carts");
+  CHECK_THAT(cli({"example", "open", "carts/pole"}, {}, {dir}).stderr_text, ContainsSubstring("paperboat package install carts"));  // no terminal: said
+  CHECK(cli({"example", "open", "carts/nope", "--json"}, {}, {dir}).exit_code == 2);
+  CHECK_THAT(cli({"example", "open", "carts/nope"}, {}, {dir}).stderr_text, ContainsSubstring("no example carts/nope"));
+
+  REQUIRE(cli({"index", "remove", "ex-index"}).ok());
+  REQUIRE(cli({"package", "remove", "optim"}).ok());
+  CHECK(json::parse(cli({"example", "list", "--json"}, {}, {dir}).stdout_text)[0]["source"] == "examples");  // gone with it; the group is back
+  fs::remove_all(kHome / "examples");
 }
 
 TEST_CASE("package update from git: the newest version tag; a failing new version puts the old one back", "[cli][package-install]") {

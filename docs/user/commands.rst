@@ -76,10 +76,13 @@ Examples
 
    * - Command
      - What it does
-   * - ``example list [--app <app>] [--refresh]``
-     - The examples, each with the app it opens in
+   * - ``example list [--app <app>] [--package <package>] [--refresh]``
+     - The examples, each with the app it opens in: your packages' (``<package>/<example>``) and paperboat-examples'
+   * - ``example search <text> [--app <app>]``
+     - The examples with every word of the text in their id, name, description, app or package
    * - ``example open <example> [--to <folder>] [--no-open]``
-     - Open an example where it is, in its app (--to: where its Copy goes)
+     - Open an example where it is, in its app (--to: where its Copy goes). One in a package you don't have: it offers
+       to install the package (with ``--json``, it says the command)
    * - ``example copy <example> --to <folder> [--open]``
      - Copy an example into a folder of yours (and open the copy)
 

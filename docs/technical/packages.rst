@@ -157,7 +157,17 @@ it is only files.
 - ``package doctor`` reports a recorded example whose folder is gone, and one that is there but not
   recorded.
 
-Listing, searching and opening a package's examples is the next step (pb#296).
+Once its package is installed, ``example list`` and ``example search`` list an example with the rest,
+``--package <name>`` lists one package's, and every app's Ctrl+K has it as **Open example: …** (the apps
+read ``example list --app <app>``). ``--json`` gives each entry ``source`` (``package``, ``local`` or
+``examples``), ``package``, ``version`` and ``root`` (``<PAPERBOAT_HOME>/examples``, so the folder is
+``<root>/<package>/<example>`` as for paperboat-examples' ``<root>/<group>/<example>``). Until
+paperboat-examples is retired (P9), its groups are listed too; a package example with the same id wins.
+
+``example open <package>/<example>`` opens it in place, read-only, as every example. For a package you
+don't have, whose newest version in an index has that example, it offers to install the package: in a
+terminal it asks, installs it and opens the example. With ``--json`` or no terminal it fails (exit 2),
+and ``--json`` gives ``{"error", "install": {"package", "version", "command"}}`` for an app to offer.
 
 Adding one add-on: ``paperboat addon``
 --------------------------------------

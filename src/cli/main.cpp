@@ -150,7 +150,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub"};
+const std::vector<std::string> kValued = {"--app", "--project", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -1384,7 +1384,7 @@ std::vector<json> examples(const fs::path& root, bool pending) {
   for (const auto& g : fs::directory_iterator(root, ec))
     for (const auto& x : fs::directory_iterator(g.path(), ec)) {
       const fs::path m = x.path() / "example.toml";
-      if (!fs::is_regular_file(m, ec)) continue;
+      if (x.path().filename().string().starts_with(".") || !fs::is_regular_file(m, ec)) continue;  // an install's .x.in or .x.old
       try {
         const toml::table t = toml::parse_file(m.string());
         if (!pending && t.contains("pending")) continue;
@@ -1400,21 +1400,77 @@ std::vector<json> examples(const fs::path& root, bool pending) {
   return out;
 }
 
-// --json: each with `root`, the folder the examples are in (an app knows an example's folder by it, pb#85).
-int example_list(Args& a) {
-  const std::string app = a.get("--app");
-  json out = json::array();
-  const fs::path root = examples_root(a.has("--refresh"));
-  for (auto& x : examples(root, false))
-    if (app.empty() || x["app"] == app) {
-      x["root"] = root.string();
-      out.push_back(std::move(x));
-    }
-  if (a.json_out) return print_json(out), 0;
-  if (out.empty()) return std::cout << "No examples" << (app.empty() ? "" : " for " + app) << " yet.\n", 0;
+std::string lower(std::string s) {
+  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+
+void set_writable(const fs::path& dir, bool writable);
+std::vector<json> package_examples(bool pending);  // the installed packages' (below, by the record)
+std::optional<json> index_example(const std::string& id);
+int package_install(Args& a);
+
+// Every example: the installed packages' and the loose ones' (<home>/examples, pb#296), then paperboat-examples' (until
+// it is retired, P9) whose id no package's has: a group moved into its app's package wins. Each entry has `source`
+// (package, local or examples), `package` and `version` (null but a package's), `root` and `cache`. paperboat-examples
+// out of reach is said, not fatal, when packages have examples.
+std::vector<json> every_example(bool refresh, bool pending) {
+  std::vector<json> out = package_examples(pending);
+  std::set<std::string> ids;
+  for (const auto& x : out) ids.insert(x["id"].get<std::string>());
+  try {
+    const fs::path root = examples_root(refresh);
+    for (auto& x : examples(root, pending))
+      if (!ids.contains(x["id"].get<std::string>())) {
+        x["source"] = "examples", x["package"] = nullptr, x["version"] = nullptr;
+        x["root"] = root.string(), x["cache"] = root == paths::home() / "cache" / "examples";
+        out.push_back(std::move(x));
+      }
+  } catch (const Failure& e) {
+    if (out.empty()) throw;
+    std::cerr << "paperboat: " << e.what() << "\n";
+  }
+  std::ranges::sort(out, {}, [](const json& x) { return x["id"].get<std::string>(); });
+  return out;
+}
+
+void print_examples(const json& out) {
   std::vector<std::vector<std::string>> rows;
   for (const auto& x : out) rows.push_back({x["id"], x["app"], x["name"], x["description"]});
   print_table({"EXAMPLE", "APP", "NAME", "DESCRIPTION"}, rows);
+}
+
+// --json: each with `root`, the folder its group is in (an app knows an example's folder by it, pb#85): for a package's,
+// <home>/examples, so <root>/<package>/<example> is its folder and <package>/<example> its id, as for paperboat-examples.
+int example_list(Args& a) {
+  const std::string app = a.get("--app"), package = a.get("--package");
+  json out = json::array();
+  for (auto& x : every_example(a.has("--refresh"), false))
+    if ((app.empty() || x["app"] == app) && (package.empty() || x["package"] == package)) out.push_back(std::move(x));
+  if (a.json_out) return print_json(out), 0;
+  if (out.empty())
+    return std::cout << "No examples" << (app.empty() ? "" : " for " + app) << (package.empty() ? "" : " in package " + package) << " yet.\n", 0;
+  print_examples(out);
+  return 0;
+}
+
+// `example search <text> [--app <app>]`: the examples with every word of the text in their id, name, description, app or
+// package, as `example list` gives them.
+int example_search(Args& a) {
+  const std::string text = lower(need_arg(a, "text to search for")), app = a.get("--app");
+  std::vector<std::string> words;
+  std::istringstream in(text);
+  for (std::string w; in >> w;) words.push_back(w);
+  json out = json::array();
+  for (auto& x : every_example(false, false)) {
+    if (!app.empty() && x["app"] != app) continue;
+    const std::string hay = lower(x["id"].get<std::string>() + " " + x["name"].get<std::string>() + " " + x["description"].get<std::string>() + " " +
+                                  x["app"].get<std::string>() + " " + (x["package"].is_string() ? x["package"].get<std::string>() : ""));
+    if (std::ranges::all_of(words, [&](const std::string& w) { return hay.find(w) != std::string::npos; })) out.push_back(std::move(x));
+  }
+  if (a.json_out) return print_json(out), 0;
+  if (out.empty()) return std::cout << "No example matches \"" << a.arg(0) << "\"\n", 0;
+  print_examples(out);
   return 0;
 }
 
@@ -1441,15 +1497,32 @@ void copy_example(const fs::path& from, const fs::path& to) {
   }
 }
 
-// An example by id, its `cache` true when it is GitHub's copy (<home>/cache/examples: replaced a day later).
-json find_example(const std::string& id) {
-  const fs::path root = examples_root(false);
-  for (auto& x : examples(root, true))
-    if (x["id"] == id) {
-      x["cache"] = root == paths::home() / "cache" / "examples";
-      x["root"] = root.string();
-      return x;
+// An example by id. One of a package you don't have, found in the indexes, is offered (pb#296, the owner's choice): in
+// a terminal it asks, installs the package and goes on; with --json or no terminal it fails with the install command,
+// for an app to offer (its `install`).
+json find_example(Args& a, const std::string& id) {
+  for (auto& x : every_example(false, true))
+    if (x["id"] == id) return x;
+  if (const auto offer = index_example(id)) {
+    const std::string package = (*offer)["package"], version = (*offer)["version"], command = "paperboat package install " + package;
+    const std::string what = id + " is an example in package " + package + " " + version + ", which isn't installed";
+    if (a.json_out || !::isatty(0) || !::isatty(1)) {
+      Failure f(what + ": " + command, 2);
+      f.extra = {{"install", {{"package", package}, {"version", version}, {"command", command}}}};
+      throw f;
     }
+    std::cout << what << ". Install it (" << (*offer)["addons"].get<int>() << " add-ons) and open the example? [y/N] " << std::flush;
+    std::string answer;
+    if (!std::getline(std::cin, answer) || (answer != "y" && answer != "Y" && answer != "yes")) throw Failure("not installed: " + command + " installs it", 1);
+    Args install = a;
+    install.pos = {package};
+    install.opt.clear();
+    for (const auto& c : registry())
+      if (c.id == "package.install") install.cmd = &c;
+    if (const int code = package_install(install); code != 0) throw Failure(package + " was not installed", code);
+    for (auto& x : every_example(false, true))
+      if (x["id"] == id) return x;
+  }
   throw Failure("no example " + id + "; paperboat example list shows them", 2);
 }
 
@@ -1473,7 +1546,7 @@ std::string url_escape(const std::string& v) {
 // ?example=<id>&name=<name>, &to=<folder> (where its Copy puts it: --to, the folder the user opened it from)
 // and &cache=1 (changes there aren't kept), so it shows the kit's ExampleBanner (pb#75).
 int example_open(Args& a) {
-  json ex = find_example(need_arg(a, "example"));
+  json ex = find_example(a, need_arg(a, "example"));
   std::string query = "?example=" + url_escape(ex["id"]) + "&name=" + url_escape(ex["name"]);
   if (a.has("--to")) query += "&to=" + url_escape(to_folder(a).string());
   if (ex["cache"].get<bool>()) query += "&cache=1";
@@ -1488,10 +1561,11 @@ int example_open(Args& a) {
 // Copy an example into <folder>/<its folder's name> (never over a folder there), printing that path; --open: then
 // open the copy in its app.
 int example_copy(Args& a) {
-  json ex = find_example(need_arg(a, "example"));
+  json ex = find_example(a, need_arg(a, "example"));
   const fs::path from = ex["path"].get<std::string>(), to = to_folder(a) / from.filename();
   if (fs::exists(to)) throw Failure(to.string() + " is there already; copy it to another folder", 2);
   copy_example(from, to);
+  set_writable(to, true);  // yours to change, though a package's installed example is read-only (pb#296)
   ex["path"] = to.string();
   ex["cache"] = false;
   bool fresh = false;
@@ -1881,10 +1955,6 @@ std::map<std::string, std::pair<std::string, std::string>> general(bool refresh,
   return out;
 }
 
-std::string lower(std::string s) {
-  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
 
 // search and info: the runtimes whose [packages] search is Julia's General (the only registry client here)
 void julia_only(const std::string& runtime) {
@@ -2407,6 +2477,34 @@ void remove_example(const std::string& id) {
   remove_example_folder(dir);
   std::error_code ec;
   if (fs::is_empty(dir.parent_path(), ec)) fs::remove(dir.parent_path(), ec);
+}
+
+// The installed examples (<home>/examples/<package>/<example>), each as `examples` gives it, with whose it is from its
+// record: a package's (`source` package, its `package` and `version`), or a loose one's (`local`). A folder no record
+// names isn't listed (package doctor says so).
+std::vector<json> package_examples(bool pending) {
+  const fs::path root = paths::home() / "examples";
+  std::error_code ec;
+  if (!fs::is_directory(root, ec)) return {};
+  const auto kinds = example_kinds();
+  const State s = load_all();
+  std::vector<json> out;
+  for (auto& x : examples(root, pending)) {
+    const auto r = std::ranges::find_if(s.addons, [&](const toml::table& t) {
+      return kinds.contains(t["kind"].value_or(std::string())) && t["name"].value_or(std::string()) == x["id"].get<std::string>();
+    });
+    if (r == s.addons.end()) continue;
+    const auto owners = owners_of(*r);
+    x["source"] = owners.empty() ? "local" : "package", x["package"] = nullptr, x["version"] = nullptr;
+    if (!owners.empty()) {
+      x["package"] = owners[0];
+      for (const auto& p : s.packages)
+        if (p["name"].value_or(std::string()) == owners[0]) x["version"] = p["version"].value_or(std::string());
+    }
+    x["root"] = root.string(), x["cache"] = false;
+    out.push_back(std::move(x));
+  }
+  return out;
 }
 
 int addon_add(Args& a) {
@@ -4055,6 +4153,29 @@ const LoadedIndex* owner_of(const std::vector<LoadedIndex>& indexes, const std::
         std::ranges::any_of(li.index.entries, [&](const IndexEntry& e) { return e.name() == name; }))
       return &li;
   return nullptr;
+}
+
+// An example of a package that isn't installed, from the indexes (pb#296): the newest version of <package> that has an
+// example add-on <example>, as {package, version, addons}; none when no index has it.
+std::optional<json> index_example(const std::string& id) {
+  const auto slash = id.find('/');
+  if (slash == std::string::npos) return std::nullopt;
+  const std::string package = id.substr(0, slash), name = id.substr(slash + 1);
+  if (!valid_addon_name(package) || !valid_addon_name(name)) return std::nullopt;
+  for (const auto& r : load_all().packages)
+    if (r["name"].value_or(std::string()) == package) return std::nullopt;  // installed: its examples are what it has
+  const auto kinds = example_kinds();
+  std::vector<LoadedIndex> indexes;
+  try {
+    StdoutToStderr quiet;
+    indexes = load_indexes();
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  const LoadedIndex* li = owner_of(indexes, package);
+  const PackageManifest* m = li ? li->index.newest(package, "") : nullptr;
+  if (!m || std::ranges::none_of(m->addons, [&](const Addon& x) { return kinds.contains(x.kind) && x.name == name; })) return std::nullopt;
+  return json{{"package", package}, {"version", m->version}, {"addons", static_cast<int>(m->addons.size())}};
 }
 
 // Each package of the indexes with a toolkit add-on, as toolkits.toml lists it (pb#256): the newest version's repo,
@@ -5941,7 +6062,7 @@ const std::map<std::string, Handler>& handlers() {
       {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update},
       {"app.uninstall", app_uninstall}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs},
       {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info},
-      {"example.list", example_list}, {"example.open", example_open}, {"example.copy", example_copy},
+      {"example.list", example_list}, {"example.search", example_search}, {"example.open", example_open}, {"example.copy", example_copy},
       {"runtime.list", runtime_list}, {"module.build", module_build}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats},
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},

@@ -54,13 +54,20 @@ args = "<app>"
 desc = "Stop a running app"
 group = "Apps"
 
-# ── Examples (paperboat-examples; every app's Ctrl+K has Open example: <name>, pb#72) ──
+# ── Examples (installed packages' and paperboat-examples'; every app's Ctrl+K has Open example: <name>, pb#72, pb#296) ──
 [[command]]
 id = "example.list"
 name = "example list"
 alias = ["examples"]
-args = "[--app <app>] [--refresh]"
+args = "[--app <app>] [--package <package>] [--refresh]"
 desc = "The examples, each with the app it opens in"
+group = "Examples"
+
+[[command]]
+id = "example.search"
+name = "example search"
+args = "<text> [--app <app>]"
+desc = "The examples whose id, name, description, app or package has every word of the text"
 group = "Examples"
 
 [[command]]

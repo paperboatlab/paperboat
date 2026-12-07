@@ -239,6 +239,10 @@ flowchart LR
   recorded by its id `<package>/<example>` (`package_from` names it so, so two packages never share one); a loose
   `addon add example` is `local/<name>`. Adding one over itself writes the new folder beside it and swaps it in;
   update removes the old version's folder and installs the new one's whole; remove deletes it; doctor checks it is there.
+  `example list` reads them first (`root` `<home>/examples`, `source` package or local, `package`, `version`), then
+  paperboat-examples' groups whose id no package has; `--package`, and `example search <text>` over id, name,
+  description, app and package. `example open` of a package that isn't installed but is in an index offers to install it
+  (a terminal asks; `--json` fails with `install: {package, version, command}`); `example copy` makes the copy writable.
 
 ## 3. Invariants
 
