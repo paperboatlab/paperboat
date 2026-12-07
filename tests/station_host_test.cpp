@@ -8,16 +8,21 @@
 #include <ixwebsocket/IXWebSocket.h>
 #include <nlohmann/json.hpp>
 
+#include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <span>
 #include <sstream>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "module_page.hpp"
 #include "paperboat/process.hpp"
 #include "wasm_bytes.hpp"
 
@@ -31,6 +36,7 @@ namespace {
 const fs::path kHost = PAPERBOAT_STATION_BIN;
 const fs::path kModule = PAPERBOAT_TEST_STATION_MODULE, kDescriptor = PAPERBOAT_TEST_STATION_DESCRIPTOR;
 const fs::path kHungry = PAPERBOAT_TEST_HUNGRY_MODULE, kHungryDescriptor = PAPERBOAT_TEST_HUNGRY_DESCRIPTOR;
+const fs::path kNan = PAPERBOAT_TEST_NAN_MODULE, kNanDescriptor = PAPERBOAT_TEST_NAN_DESCRIPTOR;
 
 // A home of the test's own: the precompile cache goes there, never in the user's
 fs::path home() {
@@ -239,4 +245,36 @@ TEST_CASE("a module for station ABI 1 is refused with how to build it again") {
   const auto r = headless(module, kDescriptor);
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stdout_text, ContainsSubstring("station ABI 1") && ContainsSubstring("paperboat module build"));
+}
+
+TEST_CASE("every NaN a module records reaches the Records sink canonical, a number's and a vector's components (pb#301)") {
+  namespace station = paperboat::station;
+  const station::StationModule module = station::load(kNan, kNanDescriptor, home() / "modules");
+  const auto page = station::module_page(module, {});
+  std::vector<paperboat::core::Sample> got;
+  std::vector<json> said;
+  const paperboat::core::Records records = [&](std::span<const paperboat::core::Sample> samples) { got.insert(got.end(), samples.begin(), samples.end()); };
+  std::stop_source stop;
+  const std::string status = page->run("r1", page->hello().graph, page->info().station, page->info().variables, json::object(),
+                                       [&](const json& m) { said.push_back(m); }, records, {.paced = false}, stop.get_token());
+  INFO(json(said).dump());
+  REQUIRE(status == "done");
+  const auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+  constexpr std::uint64_t kCanonical = 0x7ff8000000000000;
+  std::size_t numbers = 0, vectors = 0;
+  for (const auto& s : got) {
+    if (const double* v = std::get_if<double>(&s.v)) {
+      ++numbers;
+      CHECK(bits(*v) == kCanonical);
+    } else if (const auto* vec = std::get_if<std::vector<double>>(&s.v)) {
+      ++vectors;
+      REQUIRE(vec->size() == 2);
+      for (double x : *vec) CHECK(bits(x) == kCanonical);
+    }
+  }
+  CHECK(numbers > 0);
+  CHECK(vectors > 0);
+  // the payload the module wrote is not a canonical NaN: the host changed it
+  CHECK(bits(station::canonical(std::bit_cast<double>(std::uint64_t{0x7ff4000000000001}))) == kCanonical);
+  CHECK(bits(station::canonical(1.5)) == bits(1.5));
 }

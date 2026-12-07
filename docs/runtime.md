@@ -346,8 +346,17 @@ paperboat-station --module <station.wasm> --descriptor <descriptor.toml> [--port
   messages, and gives the run the keys held down, changed variables and speed at each poll.
 - **Its instances.** Each connection's page has two instances of the module, each in a store of its own held to the
   station's limits: one for the page's calls (the socket's thread), one for its runs (the run's thread). The module is
-  compiled once through the precompile cache with the station engine (above); WASI gives it stderr and the clocks, no
-  files, environment or arguments.
+  compiled once through the precompile cache with the station engine (above).
+- **What WASI gives a module, exactly** (preview 1, Wasmtime's): the clocks (`clock_time_get`, `clock_res_get`, and
+  `poll_oneoff` on a clock, which is how a paced run sleeps), `random_get` (the host's random bytes; Wasmtime's WASI
+  always has it), and stderr, which goes to the host's stderr. Nothing else: no preopened folders (so no files), no
+  environment variables, no arguments, no stdin or stdout, no sockets.
+- **NaNs leave canonical.** Every number a run records (a number, each component of a vector) reaches the session as
+  the canonical quiet NaN (`0x7ff8000000000000`) when it is a NaN, whatever bits the module's arithmetic gave it, so
+  two CPUs record the same bits. JSON writes a NaN as `null` anyway.
+- **No epoch interruption.** A run stops at its next `paperboat_host.poll` (every step, and while it waits to keep real
+  time). A module that never returns to a poll (a block that loops forever) can't be stopped from the page: only ending
+  `paperboat-station` stops it. The host sets no fuel or epoch deadline, so nothing slows a module down to check.
 - **When a station can't run, the run says why.** A run that outgrows the 1 GiB fails with *the station ran out of
   memory: a station may use 1 GiB*; a module that traps fails with what stopped it, and the next run starts in a fresh
   instance. A module the station engine refuses (relaxed SIMD, threads), one for station ABI 1 (*build it again:
@@ -356,7 +365,8 @@ paperboat-station --module <station.wasm> --descriptor <descriptor.toml> [--port
 - **Built against Simplicial's SDK at a pin.** `scripts/station_host_sdk.sh` builds Simplicial's native SDK, static,
   at `SIMPLICIAL_COMMIT`; `-DPAPERBOAT_SIMPLICIAL_SDK=<it>` with `-DPAPERBOAT_WASMTIME` builds the host
   (`paperboat-station`) and its tests (`paperboat_station_host_tests`: Simplicial's test station live and headless,
-  `tests/station-host/hungry` past its memory, a refused module, an ABI 1 module). CI runs them on Linux and macOS.
+  `tests/station-host/hungry` past its memory, `tests/station-host/nan`'s payload NaNs canonical in the Records sink,
+  a refused module, an ABI 1 module). CI runs them on Linux and macOS.
 - **Shipped beside `paperboat`.** The cli package (deb, rpm, the macOS pkg) installs `paperboat-station` in the same
   `bin` as `paperboat` and `paperboatd`, and what it links in with their licences under
   `share/doc/paperboat-station`: Wasmtime (Apache-2.0 WITH LLVM-exception) and Simplicial's SDK (GPL-3.0-only) with

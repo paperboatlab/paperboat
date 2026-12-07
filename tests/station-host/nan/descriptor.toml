@@ -1,0 +1,19 @@
+# paperboat-station's test station whose numbers are NaNs with a payload (pb#301): a Nan gives 0x7ff4000000000001, a
+# number on one Scope and, through a Mux, both components of a vector on another. The host makes each one canonical
+# before the Records sink has it.
+domain = "nans"
+import = ["base", "signal", "board"]
+
+[graph]
+nodes = [
+  { id = "nan", type = "nan", pos = [0, 0] },
+  { id = "mux", type = "mux", pos = [200, 100] },
+  { id = "number", type = "scope", pos = [400, 0] },
+  { id = "vector", type = "scope", pos = [400, 100] },
+]
+edges = [
+  { from = ["nan", "y"], to = ["number", "a"] },
+  { from = ["nan", "y"], to = ["mux", "a"] },
+  { from = ["nan", "y"], to = ["mux", "b"] },
+  { from = ["mux", "y"], to = ["vector", "a"] },
+]

@@ -8,6 +8,8 @@
 #include <paperboat/core/page.hpp>
 #include <paperboat/core/server.hpp>
 
+#include <bit>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -40,6 +42,10 @@ std::unique_ptr<core::Page> module_page(const StationModule& module, const core:
 // A page for a station that can't start (its module refused, its station not opening): the handshake with nothing in
 // it, and every run failed with `why` as its error, so the page says why where it shows a run's failure.
 std::unique_ptr<core::Page> failed_page(std::string engine, std::string why);
+
+// A number as it leaves the module (the hub note's NaN rule): a NaN's bits are the module's arithmetic's and differ by
+// CPU, so every NaN becomes the one canonical quiet NaN (0x7ff8000000000000) before a record reaches the session.
+inline double canonical(double v) { return v != v ? std::bit_cast<double>(std::uint64_t{0x7ff8000000000000}) : v; }
 
 // What a run's failure says when the module ran out of memory: the station's limit (module_cache::kStationMemory).
 std::string out_of_memory();

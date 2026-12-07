@@ -173,7 +173,8 @@ jobs:
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" \
             -DPAPERBOAT_TEST_STATION_MODULE="$RUNNER_TEMP/modules/module-station/station.wasm" \
             -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$PWD/$d/simplicial/engine/tests/module-station/descriptor.toml" \
-            -DPAPERBOAT_TEST_HUNGRY_MODULE="$RUNNER_TEMP/modules/hungry/station.wasm"
+            -DPAPERBOAT_TEST_HUNGRY_MODULE="$RUNNER_TEMP/modules/hungry/station.wasm" \
+            -DPAPERBOAT_TEST_NAN_MODULE="$RUNNER_TEMP/modules/nan/station.wasm"
       - run: ctest --test-dir build -L station-host --output-on-failure
   linux:
     runs-on: ubuntu-24.04

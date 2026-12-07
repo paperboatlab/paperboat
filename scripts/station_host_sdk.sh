@@ -4,7 +4,7 @@
 #   <dir>/sdk         its native SDK, static (PAPERBOAT_SHARED_LIBS=OFF), installed: the host links its protocol
 #                     (core::Session, serve, main) and never computes with it
 #   <dir>/modules     with the tests (not --sdk-only): Simplicial's test station (engine/tests/module-station) and
-#                     tests/station-host/hungry built as station.wasm, with Simplicial's pinned wasi-sdk
+#                     tests/station-host/hungry and nan built as station.wasm, with Simplicial's pinned wasi-sdk
 # and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
 set -euo pipefail
 SIMPLICIAL_COMMIT=4bbad65550ba96fdd8d876bf50cb02c826b3b3e0  # until W4's Simplicial release: #353, #354 and #355
@@ -37,17 +37,19 @@ fi
 args=(-DPAPERBOAT_SIMPLICIAL_SDK="$dir/sdk")
 
 if [ "$sdk_only" != --sdk-only ]; then
-  stamp="$SIMPLICIAL_COMMIT $(cat "$here"/tests/station-host/hungry/main.cpp "$here"/tests/station-host/hungry/domain/* | sha256sum | cut -d' ' -f1)"
+  stamp="$SIMPLICIAL_COMMIT $(cat "$here"/tests/station-host/*/main.cpp "$here"/tests/station-host/*/domain/* | sha256sum | cut -d' ' -f1)"
   if [ "$(cat "$dir/modules.stamp" 2>/dev/null || true)" != "$stamp" ]; then
     eval "$("$src/scripts/wasm_toolchain.sh" "$dir/wasm-tools")"
     export WASI_SDK_PREFIX
     rm -rf "$dir/modules"
     "$src/scripts/build_station_module.sh" "$src/engine/tests/module-station" "$dir/modules/module-station" >&2
     "$src/scripts/build_station_module.sh" "$here/tests/station-host/hungry" "$dir/modules/hungry" >&2
+    "$src/scripts/build_station_module.sh" "$here/tests/station-host/nan" "$dir/modules/nan" >&2
     echo "$stamp" > "$dir/modules.stamp"
   fi
   args+=(-DPAPERBOAT_TEST_STATION_MODULE="$dir/modules/module-station/station.wasm"
          -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$src/engine/tests/module-station/descriptor.toml"
-         -DPAPERBOAT_TEST_HUNGRY_MODULE="$dir/modules/hungry/station.wasm")
+         -DPAPERBOAT_TEST_HUNGRY_MODULE="$dir/modules/hungry/station.wasm"
+         -DPAPERBOAT_TEST_NAN_MODULE="$dir/modules/nan/station.wasm")
 fi
 printf '%s\n' "${args[@]}"

@@ -305,11 +305,12 @@ class Instance {
           self.bounds(values + static_cast<int64_t>(r.first) * 8, 8);
           double v;
           std::memcpy(&v, self.data() + values + static_cast<size_t>(r.first) * 8, 8);
-          s.v = v;
+          s.v = canonical(v);
         } else if (kind == PB_RECORD_VECTOR) {
           self.bounds(values + static_cast<int64_t>(r.first) * 8, static_cast<size_t>(r.count) * 8);
           std::vector<double> v(r.count);
           std::memcpy(v.data(), self.data() + values + static_cast<size_t>(r.first) * 8, static_cast<size_t>(r.count) * 8);
+          for (double& x : v) x = canonical(x);
           s.v = std::move(v);
         } else {
           if (static_cast<size_t>(r.first) + r.count > text.size()) throw std::runtime_error("a record's text is outside the run's");
