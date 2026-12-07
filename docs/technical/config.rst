@@ -156,7 +156,11 @@ the catalog). From the Julia one:
   (``add``, ``add_version`` when a version is given, ``add_url`` for a URL, which only a runtime with it
   accepts, ``add_url_rev`` for a URL at a commit, ``{version}`` (a package's ``git`` source of this kind, which
   installs only where the runtime has it, pb#260; Julia: ``Pkg.add(url=…, rev=…)``), ``remove``,
-  ``remove_version``) + ``list``, with ``{name}`` and ``{version}`` filled in; ``list``
+  ``remove_version``) + ``list``, with ``{name}`` and ``{version}`` filled in as they are. For ``add_url`` and
+  ``add_url_rev`` the URL and the commit are checked first: an ``https``, ``git`` or ``ssh`` URL (or
+  ``user@host:path``) of letters, digits and ``. _ ~ % + / - : @``, and a commit or tag of letters, digits and
+  ``. _ + / -``; anything else (a quote, a backslash, ``$``, a parenthesis, a space) is refused before a script is
+  made, so neither can leave the script's string. ``list``
   prints ``PKG <name> <version>`` lines. ``writes_project`` makes the project writable for add and remove
   (Julia's Project.toml). ``user_start`` gives the runtime a **user scope** (pb#257): what is added
   goes in once for every folder (a runtime without one can't install its packages: user scope only,
