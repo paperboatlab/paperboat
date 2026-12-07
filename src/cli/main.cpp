@@ -2073,11 +2073,110 @@ int runtime_pull(Args& a) {
 constexpr const char* kBuildRuntime = "wasm-build";
 std::string tail_of(const std::string& out);
 
+// The optional toolkits a C++ station's module links (pb#392), as the build image carries them ([toolkits] in its
+// runtime.toml): those its station.toml (`toolkits`), toolkit_requirements.toml (`toolkits`, as names or {name}, and
+// `required`) and descriptor (`import`, a block's or object's `use = "<toolkit>/…"`) name, as Simplicial reads them,
+// with the toolkits they need, sorted by name. A name the image doesn't carry is a built-in package (base, board, …),
+// unless the toolkit registry has it: then the station can't have a module, and this says so.
+struct StationToolkit {
+  std::string name;
+  Manifest::Toolkit kit;
+};
+std::vector<StationToolkit> station_toolkits(const fs::path& station) {
+  const Catalog catalog = default_catalog();
+  const Manifest* image = catalog.resolve(kBuildRuntime);
+  const std::map<std::string, Manifest::Toolkit> none;
+  const auto& carried = image ? image->toolkits : none;
+  std::vector<std::string> named;
+  const auto add = [&](const std::string& n) {
+    if (!n.empty() && std::ranges::find(named, n) == named.end()) named.push_back(n);
+  };
+  const auto read = [&](const fs::path& f) -> toml::table {
+    std::error_code ec;
+    if (!fs::is_regular_file(f, ec)) return {};
+    try {
+      return toml::parse_file(f.string());
+    } catch (const toml::parse_error& e) {
+      throw Failure(f.string() + " isn't valid TOML: " + std::string(e.description()), 2);
+    }
+  };
+  const auto names = [&](const toml::node* n) {
+    if (const auto* arr = n ? n->as_array() : nullptr)
+      for (const auto& x : *arr) {
+        if (const auto v = x.value<std::string>()) add(*v);
+        else if (const auto* t = x.as_table()) add((*t)["name"].value_or(std::string()));
+      }
+  };
+  const toml::table manifest = read(station / "station.toml");
+  names(manifest["station"]["toolkits"].node());
+  const toml::table reqs = read(station / "toolkit_requirements.toml");
+  names(reqs.get("toolkits"));
+  names(reqs.get("required"));
+  const toml::table descriptor = read(station / manifest["station"]["descriptor"].value_or(std::string("descriptor.toml")));
+  names(descriptor.get("import"));
+  for (const char* section : {"blocks", "objects"})
+    if (const auto* arr = descriptor[section].as_array())
+      for (const auto& x : *arr)
+        if (const auto* t = x.as_table()) {
+          const std::string use = (*t)["use"].value_or(std::string());
+          if (const auto slash = use.find('/'); slash != std::string::npos) add(use.substr(0, slash));
+        }
+  std::set<std::string> registry;  // the optional toolkits there are: the index's and toolkits.toml's
+  for (const auto& [n, t] : index_toolkits().items()) registry.insert(n);
+  try {
+    for (const auto& e : entries(load_toml("toolkits.toml"), "toolkits"))
+      if (e["kind"].value_or(std::string()) == "optional") registry.insert(e["name"].value_or(std::string()));
+  } catch (const Failure&) {}  // no toolkits.toml in this installation: the index's
+  std::vector<std::string> todo;
+  for (const auto& n : named)
+    if (carried.contains(n)) todo.push_back(n);
+    else if (registry.contains(n))
+      throw Failure(station.string() + " needs the " + n + " toolkit, which Paperboat's build image doesn't carry" +
+                    (carried.empty() ? "" : " (it carries " + [&] {
+                      std::string list;
+                      for (const auto& [k, v] : carried) list += (list.empty() ? "" : ", ") + k;
+                      return list;
+                    }() + ")") + ", so its module can't link it");
+  std::map<std::string, Manifest::Toolkit> out;
+  while (!todo.empty()) {
+    const std::string n = todo.back();
+    todo.pop_back();
+    if (out.contains(n)) continue;
+    const auto& kit = carried.at(n);
+    out.emplace(n, kit);
+    for (const auto& need : kit.needs) todo.push_back(need);
+  }
+  std::vector<StationToolkit> list;
+  for (const auto& [n, kit] : out) list.push_back({n, kit});
+  return list;
+}
+
+json toolkits_json(const std::vector<StationToolkit>& kits) {
+  json out = json::array();
+  for (const auto& k : kits) out.push_back({{"name", k.name}, {"version", k.kit.version}, {"sources", k.kit.sources}, {"from", "image"}});
+  return out;
+}
+
+// What a station's module links (pb#392): Simplicial's pack and start put these in the module's sources hash, so a
+// build image carrying another version makes the module stale.
+int module_toolkits(Args& a) {
+  const fs::path station = fs::absolute(need_arg(a, "station folder")).lexically_normal();
+  if (!fs::is_directory(station)) throw Failure("no folder " + station.string(), 2);
+  const auto kits = station_toolkits(station);
+  if (a.json_out) return print_json({{"toolkits", toolkits_json(kits)}}), 0;
+  if (kits.empty()) return std::cout << "It links no optional toolkit.\n", 0;
+  std::vector<std::vector<std::string>> rows;
+  for (const auto& k : kits) rows.push_back({k.name, k.kit.version, "the build image"});
+  print_table({"TOOLKIT", "VERSION", "FROM"}, rows);
+  return 0;
+}
+
 int module_build(Args& a) {
   const fs::path station = fs::absolute(need_arg(a, "station folder")).lexically_normal();
   if (!fs::is_directory(station)) throw Failure("no folder " + station.string(), 2);
   if (!fs::is_regular_file(station / "main.cpp"))
     throw Failure(station.string() + " has no main.cpp: only a C++ station has a module to build", 2);
+  const auto kits = station_toolkits(station);
   const fs::path out = fs::absolute(a.has("--to") ? fs::path(a.get("--to")) : station / "build-wasm").lexically_normal();
   ControlClient& c = daemon(a);
   const json listed = c.call("runtimes.list");
@@ -2113,7 +2212,14 @@ int module_build(Args& a) {
   if (!ec && fs::is_directory(station / "domain")) fs::copy(station / "domain", sources / "domain", fs::copy_options::recursive, ec);
   if (ec) throw Failure("can't copy the station's sources to " + sources.string() + ": " + ec.message());
   if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
-  json args = {{"runtime", kBuildRuntime}, {"command", json::array({"sh", "/opt/pb/build-module.sh"})}, {"project", sources.string()},
+  // the toolkits it links, by name: the image's station_module finds them in its SDK (STATION_TOOLKITS)
+  json command = json::array({"sh", "/opt/pb/build-module.sh"});
+  if (!kits.empty()) {
+    std::string names;
+    for (const auto& k : kits) names += (names.empty() ? "" : ";") + k.name;
+    command = json::array({"env", "STATION_TOOLKITS=" + names, "sh", "/opt/pb/build-module.sh"});
+  }
+  json args = {{"runtime", kBuildRuntime}, {"command", command}, {"project", sources.string()},
                {"readonly", true}, {"work", work.string()}};
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   int code = -1;
@@ -2133,6 +2239,13 @@ int module_build(Args& a) {
     throw Failure(std::string("the build image wrote no readable station.wasm.json: ") + e.what());
   }
   if (!fs::is_regular_file(work / "station.wasm")) throw Failure("the build image wrote no station.wasm");
+  // what it linked is what this Paperboat says it links (module toolkits), or Simplicial would find the module stale
+  json linked = json::array();
+  for (const auto& t : about.value("toolkits", json::array()))
+    if (t.is_object()) linked.push_back({{"name", t.value("name", "")}, {"version", t.value("version", "")}, {"sources", t.value("sources", "")}, {"from", "image"}});
+  if (linked != toolkits_json(kits))
+    throw Failure("the build image linked other toolkits (" + linked.dump() + ") than its runtime manifest lists for this station (" +
+                  toolkits_json(kits).dump() + "): its runtime.toml's [toolkits] isn't the pinned image's");
   fs::create_directories(out, ec);
   if (ec) throw Failure("can't make " + out.string() + ": " + ec.message());
   for (const char* f : {"station.wasm", "station.wasm.json"}) {
@@ -2143,7 +2256,8 @@ int module_build(Args& a) {
   const std::string sha = update::sha256_file(module);
   if (a.json_out)
     return print_json({{"module", module.string()}, {"sha256", sha}, {"abi", about.value("abi", 0)},
-                       {"build_image", about.value("build_image", "")}, {"sources", about.value("sources", "")}}),
+                       {"build_image", about.value("build_image", "")}, {"sources", about.value("sources", "")},
+                       {"toolkits", toolkits_json(kits)}}),
            0;
   std::cout << module.string() << "\n";
   std::cerr << "sha256 " << sha << " · ABI " << about.value("abi", 0) << " · " << about.value("build_image", "") << "\n";
@@ -6595,7 +6709,7 @@ const std::map<std::string, Handler>& handlers() {
       {"app.uninstall", app_uninstall}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs},
       {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info},
       {"example.list", example_list}, {"example.search", example_search}, {"example.check", example_check}, {"example.open", example_open}, {"example.copy", example_copy},
-      {"runtime.list", runtime_list}, {"module.build", module_build}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats},
+      {"runtime.list", runtime_list}, {"module.build", module_build}, {"module.toolkits", module_toolkits}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats},
       {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},

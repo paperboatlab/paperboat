@@ -102,7 +102,8 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   }
   for (const auto& [k, v] : t) {
     static const std::vector<std::string> known = {"name", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
-                                                   "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps"};
+                                                   "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps",
+                                                   "toolkits"};
     if (std::ranges::find(known, std::string(k.str())) == known.end()) fail(source, std::string(k.str()), "unknown key");
   }
 
@@ -193,6 +194,25 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
         fail(source, "native.host_env", "\"" + k + "\" is not a variable of [env]");
   }
   if (m.image_ref.empty() && m.native_requires.empty()) fail(source, "image", "a runtime needs an [image] or a [native] recipe");
+  if (const auto* kits = t.get("toolkits")) {
+    if (!kits->is_table()) fail(source, "toolkits", "a table: <name> = { version, sources, needs }");
+    static const std::regex kit_re("^[a-z][a-z0-9_]*$"), hash_re("^[0-9a-f]{64}$");
+    for (const auto& [k, v] : *kits->as_table()) {
+      const std::string key = "toolkits." + std::string(k.str());
+      if (!std::regex_match(std::string(k.str()), kit_re)) fail(source, key, "a toolkit's name: lowercase letters, digits and '_'");
+      const auto* kit = v.as_table();
+      if (!kit) fail(source, key, "a table: { version, sources, needs }");
+      for (const auto& [f, _] : *kit)
+        if (f.str() != "version" && f.str() != "sources" && f.str() != "needs") fail(source, key + "." + std::string(f.str()), "unknown key (version, sources, needs)");
+      Manifest::Toolkit tk{.version = str(*kit, "version", source, true), .sources = str(*kit, "sources", source, true),
+                           .needs = strings(kit->get("needs"), source, key + ".needs")};
+      if (!std::regex_match(tk.sources, hash_re)) fail(source, key + ".sources", "the sha256 of its sources: 64 lowercase hex");
+      m.toolkits.emplace(std::string(k.str()), std::move(tk));
+    }
+    for (const auto& [name, tk] : m.toolkits)
+      for (const auto& need : tk.needs)
+        if (!m.toolkits.contains(need)) fail(source, "toolkits." + name + ".needs", "\"" + need + "\" is not a toolkit it carries");
+  }
   if (const auto* p = t["packages"].as_table()) {
     static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "add_url_rev", "remove", "remove_version",
                                                    "add_path", "user_start", "user_list", "user_add", "user_add_version", "user_add_url", "user_add_url_rev", "user_add_path",

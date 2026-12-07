@@ -94,6 +94,14 @@ struct Manifest {
 
   std::optional<Packages> packages;
 
+  // [toolkits] (the build image's, pb#392): the optional toolkits its WebAssembly SDK carries for a station's module,
+  // as the image's build wrote them: name -> {version, sources (the hash of what builds it), needs}
+  struct Toolkit {
+    std::string version, sources;
+    std::vector<std::string> needs;
+  };
+  std::map<std::string, Toolkit> toolkits;
+
   std::chrono::seconds hello_timeout{30};
   fs::path source;  // the file it was read from
 

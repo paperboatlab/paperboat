@@ -195,6 +195,13 @@ args = "<folder> [--to <folder>]"
 desc = "Build a C++ station's module, station.wasm, in Paperboat's build image"
 group = "Runtimes"
 
+[[command]]
+id = "module.toolkits"
+name = "module toolkits"
+args = "<folder>"
+desc = "The optional toolkits a C++ station's module links, as the build image carries them"
+group = "Runtimes"
+
 # ── Packages ──
 [[command]]
 id = "package.list"
