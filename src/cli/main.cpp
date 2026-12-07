@@ -3063,6 +3063,17 @@ std::string module_name(const std::string& package) {
   return out;
 }
 
+// One installed package as `package list --json` gives it; `package make --dry-run` gives the same row for a name taken.
+json package_row(const State& s, const toml::table& r) {
+  const std::string name = r["name"].value_or(std::string());
+  int installed = 0, pending = 0;
+  for (const auto& x : s.addons)
+    if (owned_by(x, name)) ++(x["state"].value_or(std::string("installed")) == "pending" ? pending : installed);
+  return {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())},
+          {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())},
+          {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
+}
+
 int package_make(Args& a) {
   const std::string name = need_arg(a, "package name");
   std::vector<std::string> files(a.pos.begin() + 1, a.pos.end());
@@ -3129,9 +3140,10 @@ int package_make(Args& a) {
     throw Failure("'" + a.get("--license") + "' isn't a licence (an SPDX identifier or expression: MIT, Apache-2.0 OR MIT)", 2);
   const fs::path dir = (hub ? hub->root / "packages" : fs::absolute(a.get("--to", "."))) / name;
   const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
+  const std::string version = "0.1.0";  // a made package starts here; the --json answer says it, so no app assumes it
   std::string text = "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
                      "# page). Try it with `paperboat package install --from " + dir.string() + "`; share it with `paperboat package pack`.\n"
-                     "paperboat-package = 1\n\n[package]\nname        = \"" + name + "\"\nversion     = \"0.1.0\"\n";
+                     "paperboat-package = 1\n\n[package]\nname        = \"" + name + "\"\nversion     = \"" + version + "\"\n";
   text += a.has("--license") ? "license     = \"" + a.get("--license") + "\"\n" : "# license   = \"MIT\"\n";
   std::vector<std::pair<fs::path, fs::path>> copies;  // from, to (inside the package)
   for (const auto& [kind, paths] : by_kind) {
@@ -3167,7 +3179,11 @@ int package_make(Args& a) {
       const KindHandler& h = the_handler(kinds, kind);
       addons.push_back({{"kind", kind}, {"name", h.via == "runtime" ? "" : h.runtime.empty() ? name : module_name(name)}, {"files", fl}});
     }
-    const json out = {{"name", name}, {"folder", dir.string()}, {"files", file_list}, {"addons", addons}, {"there", fs::exists(dir, ec)}};
+    json installed = nullptr;  // the installed package of that name, if one is: the app can say the name is taken
+    const State s = load_all();
+    for (const auto& r : s.packages)
+      if (r["name"].value_or(std::string()) == name) installed = package_row(s, r);
+    const json out = {{"name", name}, {"folder", dir.string()}, {"files", file_list}, {"addons", addons}, {"there", fs::exists(dir, ec)}, {"installed", installed}};
     if (a.json_out) return print_json(out), 0;
     for (const auto& f : file_list) std::cout << f["file"].get<std::string>() << ": " << (f["kind"].is_null() ? "nothing takes it" : f["kind"].get<std::string>()) << "\n";
     return 0;
@@ -3187,7 +3203,7 @@ int package_make(Args& a) {
   }
   std::ofstream(dir / "paperboat-package.toml") << text;
   if (hub) write_hub_toml(*hub, hub_text);  // last, once the folder is made
-  if (a.json_out) return print_json({{"name", name}, {"folder", dir.string()}, {"files", copies.size()}, {"hub", hub ? json(hub->name) : json(nullptr)}}), 0;
+  if (a.json_out) return print_json({{"name", name}, {"version", version}, {"folder", dir.string()}, {"files", copies.size()}, {"hub", hub ? json(hub->name) : json(nullptr)}}), 0;
   std::cout << "made " << dir.string() << ": ";
   bool first = true;
   for (const auto& [kind, paths] : by_kind) std::cout << (first ? "" : ", ") << kind << " (" << paths.size() << (paths.size() == 1 ? " file)" : " files)"), first = false;
@@ -4595,15 +4611,7 @@ int package_list_installed(Args& a) {
   heal_updates(a, true);
   const State s = load_all();
   json out = json::array();
-  for (const auto& r : s.packages) {
-    const std::string name = r["name"].value_or(std::string());
-    int installed = 0, pending = 0;
-    for (const auto& x : s.addons)
-      if (owned_by(x, name)) ++(x["state"].value_or(std::string("installed")) == "pending" ? pending : installed);
-    out.push_back({{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())},
-                   {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())},
-                   {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}});
-  }
+  for (const auto& r : s.packages) out.push_back(package_row(s, r));
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No packages installed · paperboat package install --from <folder>|<git url>\n", 0;
   std::vector<std::vector<std::string>> rows;

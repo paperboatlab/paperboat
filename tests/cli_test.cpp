@@ -2598,7 +2598,19 @@ TEST_CASE("package make --dry-run: each file and what takes it, nothing written"
   CHECK(j["addons"][0]["name"] == "mytools");
   CHECK(j["addons"][0]["files"].size() == 1);
   CHECK(j["folder"] == (to / "mytools").string());
+  CHECK(j["installed"].is_null());  // no package of that name installed
   CHECK_FALSE(fs::exists(to));  // nothing written
+  // a name an installed package has: `installed` is its row, as `package list --json` gives it (so the app can say so)
+  REQUIRE(cli({"package", "install", "--from", package_folder("made-taken", kKit).string()}).ok());
+  const auto t = cli({"package", "make", "made-taken", (mine / "a.kit").string(), "--to", to.string(), "--dry-run", "--json"});
+  INFO(t.stderr_text);
+  REQUIRE(t.ok());
+  json row;
+  for (const auto& p : packages_installed())
+    if (p["name"] == "made-taken") row = p;
+  CHECK(json::parse(t.stdout_text)["installed"] == row);
+  CHECK(row["version"] == "1.0.0");
+  REQUIRE(cli({"package", "remove", "made-taken"}).ok());
   // a folder (the Launcher's Choose a folder…): every file in it and under it, by name, the hidden ones left out
   fs::create_directories(mine / "lib");
   fs::create_directories(mine / ".git");
@@ -2653,7 +2665,13 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   CHECK(fs::exists(hub / "packages" / "mytools" / "demo-kit" / "a.kit"));
-  REQUIRE(cli({"package", "make", "other", (mine / "a.kit").string(), "--hub", hub.string()}).ok());
+  const auto o = cli({"package", "make", "other", (mine / "a.kit").string(), "--hub", hub.string(), "--json"});
+  INFO(o.stderr_text);
+  REQUIRE(o.ok());
+  const json oj = json::parse(o.stdout_text);  // the answer says the version it wrote, so an app needn't assume one
+  CHECK(oj["version"] == toml::parse_file((hub / "packages" / "other" / "paperboat-package.toml").string())["package"]["version"].value_or(std::string()));
+  CHECK(oj["version"] == "0.1.0");
+  CHECK(oj["folder"] == (hub / "packages" / "other").string());
   const std::string text = slurp(hub / ".malachite" / "hub.toml");
   CHECK_THAT(text, ContainsSubstring("# the hub's settings"));  // the rest of the file as it was
   const toml::table t = toml::parse(text);

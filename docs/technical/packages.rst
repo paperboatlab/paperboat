@@ -708,7 +708,8 @@ own, named after its runtime.
 ``addon kinds --json`` gives each kind's endings as ``make``, so an app's *Make a package…* can list the
 files that something takes before it asks ``make --dry-run`` what they become.
 
-``make`` copies the files and never moves them. It writes the manifest at ``0.1.0``, with
+``make`` copies the files and never moves them. It writes the manifest at ``0.1.0`` (``--json`` says the
+``version`` it wrote, with ``name``, ``folder``, ``files`` and ``hub``), with
 ``--license`` if given (an SPDX identifier or expression, such as ``MIT`` or ``Apache-2.0 OR MIT``;
 anything else is refused, as it is written into the manifest). Everything is checked before anything is
 written, so a refusal leaves no half-made folder. It refuses:
@@ -750,8 +751,9 @@ words, and nothing is installed.
 ``<name> = { path = "packages/<name>" }`` to the hub's ``.malachite/hub.toml [packages]``. The rest of that
 file is left as it was. A name the hub already lists is refused. ``--dry-run --json`` writes nothing and
 says what ``make`` would do: each file with the kind that takes it (``kind``, ``label``, ``by``; ``null`` when
-nothing does, rather than a refusal), the add-ons, and the folder. Make a package's dialog shows that before
-anything is made. With ``--dry-run`` a folder may stand for its files: every file in it and under it, by name,
+nothing does, rather than a refusal), the add-ons, the folder, and ``installed``: the installed package of that
+name, the row ``package list --json`` gives for it, or ``null``. Make a package's dialog shows that before
+anything is made, and says when the name is one you have installed already (from where). With ``--dry-run`` a folder may stand for its files: every file in it and under it, by name,
 leaving out hidden ones (``.git``, ``.malachite``); that is how the Launcher lists a folder or a hub you choose.
 Making itself still names its files.
 
