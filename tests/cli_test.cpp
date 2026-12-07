@@ -22,6 +22,7 @@
 
 #ifndef _WIN32
 #include <unistd.h>
+#include <fcntl.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -4013,8 +4014,9 @@ TEST_CASE("no read waits for a fetch: the clone holds a lock of its own, the cop
   CHECK(held.get().ok());
 
   // QA's repro: a server that never answers (git insteadOf pointing at it), `index update` stalled on it
-  const int listener = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
   REQUIRE(listener >= 0);
+  REQUIRE(::fcntl(listener, F_SETFD, FD_CLOEXEC) == 0);  // no child keeps it open (macOS has no SOCK_CLOEXEC)
   sockaddr_in at{};
   at.sin_family = AF_INET, at.sin_addr.s_addr = htonl(INADDR_LOOPBACK), at.sin_port = 0;
   REQUIRE(::bind(listener, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0);
