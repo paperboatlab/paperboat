@@ -144,10 +144,16 @@ TEST_CASE("module toolkits: the optional toolkits a station's module links, as t
   CHECK(r.ok());
   CHECK_THAT(r.stdout_text, ContainsSubstring("links no optional toolkit"));
   // a toolkit the registry has and the image doesn't carry
-  r = cli({"module", "toolkits", station("mesher", "", "import = [\"meshop\"]\n"), "--json"}, data);
-  CHECK_FALSE(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("needs the meshop toolkit, which Paperboat's build image doesn't carry"));
+  // a toolkit the registry has and the image doesn't carry: missing (Simplicial starts it natively), and no module
+  r = cli({"module", "toolkits", station("mesher", "", "import = [\"meshop\", \"control\"]\n"), "--json"}, data);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["missing"] == json::array({"meshop"}));
+  CHECK(json::parse(r.stdout_text)["toolkits"].size() == 2);
+  r = cli({"module", "toolkits", (kHome / "mesher").string()}, data);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("mesher needs the meshop toolkit, which Paperboat's build image doesn't carry "
+                                              "(it carries control, optimization), so it has no module yet"));
   r = cli({"module", "build", (kHome / "mesher").string()}, data);
+  CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("needs the meshop toolkit"));
   fs::remove_all(kHome / "runtimes");
 }

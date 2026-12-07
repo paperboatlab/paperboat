@@ -2077,12 +2077,18 @@ std::string tail_of(const std::string& out);
 // runtime.toml): those its station.toml (`toolkits`), toolkit_requirements.toml (`toolkits`, as names or {name}, and
 // `required`) and descriptor (`import`, a block's or object's `use = "<toolkit>/…"`) name, as Simplicial reads them,
 // with the toolkits they need, sorted by name. A name the image doesn't carry is a built-in package (base, board, …),
-// unless the toolkit registry has it: then the station can't have a module, and this says so.
+// unless the toolkit registry has it: then it is missing, and the station can't have a module until the image carries
+// it (Simplicial starts it natively meanwhile, saying why).
 struct StationToolkit {
   std::string name;
   Manifest::Toolkit kit;
 };
-std::vector<StationToolkit> station_toolkits(const fs::path& station) {
+struct StationToolkits {
+  std::vector<StationToolkit> linked;
+  std::vector<std::string> missing;  // optional toolkits it names that the image doesn't carry
+  std::string carried;               // what the image carries, for the message
+};
+StationToolkits station_toolkits(const fs::path& station) {
   const Catalog catalog = default_catalog();
   const Manifest* image = catalog.resolve(kBuildRuntime);
   const std::map<std::string, Manifest::Toolkit> none;
@@ -2122,21 +2128,20 @@ std::vector<StationToolkit> station_toolkits(const fs::path& station) {
           if (const auto slash = use.find('/'); slash != std::string::npos) add(use.substr(0, slash));
         }
   std::set<std::string> registry;  // the optional toolkits there are: the index's and toolkits.toml's
-  for (const auto& [n, t] : index_toolkits().items()) registry.insert(n);
+  const json index = index_toolkits();
+  for (const auto& [n, t] : index.items()) registry.insert(n);
   try {
-    for (const auto& e : entries(load_toml("toolkits.toml"), "toolkits"))
+    const toml::table listed = load_toml("toolkits.toml");
+    for (const auto& e : entries(listed, "toolkits"))
       if (e["kind"].value_or(std::string()) == "optional") registry.insert(e["name"].value_or(std::string()));
   } catch (const Failure&) {}  // no toolkits.toml in this installation: the index's
+  StationToolkits result;
+  for (const auto& [k, v] : carried) result.carried += (result.carried.empty() ? "" : ", ") + k;
   std::vector<std::string> todo;
   for (const auto& n : named)
     if (carried.contains(n)) todo.push_back(n);
-    else if (registry.contains(n))
-      throw Failure(station.string() + " needs the " + n + " toolkit, which Paperboat's build image doesn't carry" +
-                    (carried.empty() ? "" : " (it carries " + [&] {
-                      std::string list;
-                      for (const auto& [k, v] : carried) list += (list.empty() ? "" : ", ") + k;
-                      return list;
-                    }() + ")") + ", so its module can't link it");
+    else if (registry.contains(n)) result.missing.push_back(n);
+  std::ranges::sort(result.missing);
   std::map<std::string, Manifest::Toolkit> out;
   while (!todo.empty()) {
     const std::string n = todo.back();
@@ -2146,9 +2151,16 @@ std::vector<StationToolkit> station_toolkits(const fs::path& station) {
     out.emplace(n, kit);
     for (const auto& need : kit.needs) todo.push_back(need);
   }
-  std::vector<StationToolkit> list;
-  for (const auto& [n, kit] : out) list.push_back({n, kit});
-  return list;
+  for (const auto& [n, kit] : out) result.linked.push_back({n, kit});
+  return result;
+}
+
+std::string missing_text(const fs::path& station, const StationToolkits& kits) {
+  std::string names;
+  for (const auto& n : kits.missing) names += (names.empty() ? "the " : ", ") + n;
+  return station.filename().string() + " needs " + names + (kits.missing.size() == 1 ? " toolkit" : " toolkits") +
+         ", which Paperboat's build image doesn't carry" + (kits.carried.empty() ? "" : " (it carries " + kits.carried + ")") +
+         ", so it has no module yet";
 }
 
 json toolkits_json(const std::vector<StationToolkit>& kits) {
@@ -2162,11 +2174,12 @@ json toolkits_json(const std::vector<StationToolkit>& kits) {
 int module_toolkits(Args& a) {
   const fs::path station = fs::absolute(need_arg(a, "station folder")).lexically_normal();
   if (!fs::is_directory(station)) throw Failure("no folder " + station.string(), 2);
-  const auto kits = station_toolkits(station);
-  if (a.json_out) return print_json({{"toolkits", toolkits_json(kits)}}), 0;
-  if (kits.empty()) return std::cout << "It links no optional toolkit.\n", 0;
+  const auto all = station_toolkits(station);
+  if (a.json_out) return print_json({{"toolkits", toolkits_json(all.linked)}, {"missing", all.missing}}), 0;
+  if (!all.missing.empty()) std::cerr << missing_text(station, all) << "\n";
+  if (all.linked.empty()) return std::cout << "It links no optional toolkit.\n", 0;
   std::vector<std::vector<std::string>> rows;
-  for (const auto& k : kits) rows.push_back({k.name, k.kit.version, "the build image"});
+  for (const auto& k : all.linked) rows.push_back({k.name, k.kit.version, "the build image"});
   print_table({"TOOLKIT", "VERSION", "FROM"}, rows);
   return 0;
 }
@@ -2176,7 +2189,9 @@ int module_build(Args& a) {
   if (!fs::is_directory(station)) throw Failure("no folder " + station.string(), 2);
   if (!fs::is_regular_file(station / "main.cpp"))
     throw Failure(station.string() + " has no main.cpp: only a C++ station has a module to build", 2);
-  const auto kits = station_toolkits(station);
+  const auto all = station_toolkits(station);
+  if (!all.missing.empty()) throw Failure(missing_text(station, all), 2);
+  const auto& kits = all.linked;
   const fs::path out = fs::absolute(a.has("--to") ? fs::path(a.get("--to")) : station / "build-wasm").lexically_normal();
   ControlClient& c = daemon(a);
   const json listed = c.call("runtimes.list");

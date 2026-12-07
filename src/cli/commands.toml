@@ -199,7 +199,7 @@ group = "Runtimes"
 id = "module.toolkits"
 name = "module toolkits"
 args = "<folder>"
-desc = "The optional toolkits a C++ station's module links, as the build image carries them"
+desc = "The optional toolkits a C++ station's module links from the build image, and those it lacks"
 group = "Runtimes"
 
 # ── Packages ──
