@@ -1369,6 +1369,95 @@ std::vector<std::string> sync_pins(Args& a, const std::string& app);
 void drop_pins(Args& a, const std::string& app);
 std::vector<std::string> pins_missing(const std::string& app);
 std::string app_label(const std::string& app);
+
+// What every install of an app ends with, once its folder is in place: its record, its desktop entry, its runtimes,
+// the add-ons that waited for its kinds, and the packages that come with it.
+void finish_app_install(Args& a, const std::string& app, const toml::table& e, const std::string& version, const std::string& from) {
+  write_marker(app, version, from);
+  write_desktop_entry(app, e, !from.empty());
+  pull_runtimes(a, e);
+  install_waiting(a);  // the kinds it declares may be what packages' add-ons wait for
+  sync_pins(a, app);   // the packages that come with it
+}
+
+// An app a package's install put in place (P9): what was there before waits in <home>/apps/.<app>.was until the package
+// is installed (then it goes), or is put back if the package fails.
+struct AppSwap {
+  std::string app;
+  bool had = false;    // an app was there before
+  std::string marker;  // its <app>.toml
+};
+std::vector<AppSwap> g_app_swaps;
+fs::path put_aside(const std::string& app) { return paths::home() / "apps" / ("." + app + ".was"); }
+
+// An app from an archive (P9): copied, never linked, from `from` (the archive's folder in the cache) to <home>/apps/<app>.
+// As `app install --from` it needs an app.toml naming it (or an apps.toml entry), and no clash with an installed app.
+void install_app_copy(Args& a, const std::string& app, const fs::path& from, const std::string& version) {
+  const auto own = app_manifest(from);
+  if (own && (*own)["name"].value_or(std::string()) != app)
+    throw Failure("the app add-on " + app + " is " + (*own)["name"].value_or(std::string()) + " (its app.toml)", 2);
+  const auto listed = own ? own : listed_entry(app);
+  if (!listed) throw Failure("the app add-on " + app + " has no app.toml", 2);
+  const toml::table& e = *listed;
+  if (std::error_code ec; !fs::is_regular_file(from / e["launch"].value_or(std::string()), ec))
+    throw Failure("the app add-on " + app + " has no " + e["launch"].value_or(std::string()), 2);
+  if (!sessions_of(app).empty()) throw Failure(app + " is running; paperboat app stop " + app + " first", 2);
+  refuse_clashes(app, e);
+  const fs::path apps = paths::home() / "apps", fresh = apps / ("." + app + ".new");
+  std::error_code ec;
+  fs::create_directories(apps);
+  fs::remove_all(fresh, ec);
+  fs::copy(from, fresh, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  if (ec) {
+    fs::remove_all(fresh, ec);
+    throw Failure("could not copy the app " + app + " into " + apps.string(), 1);
+  }
+  AppSwap swap{app, false, ""};
+  fs::remove_all(put_aside(app), ec);
+  if (fs::exists(fs::symlink_status(app_dir(app), ec))) {  // a release, or a link to a checkout: only the link moves
+    fs::rename(app_dir(app), put_aside(app), ec);
+    if (ec) throw Failure("could not move " + app_dir(app).string() + " aside: " + ec.message(), 1);
+    swap.had = true;
+    std::ifstream in(app_marker(app));
+    swap.marker.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  g_app_swaps.push_back(swap);
+  fs::rename(fresh, app_dir(app), ec);
+  if (ec) throw Failure("could not put " + app + " in place: " + ec.message(), 1);
+  finish_app_install(a, app, e, version, "");
+}
+
+void remove_app(const std::string& app);
+
+// A package that failed: each app it put in place goes, and what was there comes back. Says what it put back.
+std::string put_back_apps(std::size_t mark) {
+  std::string said;
+  while (g_app_swaps.size() > mark) {
+    const AppSwap s = g_app_swaps.back();
+    g_app_swaps.pop_back();
+    remove_app(s.app);
+    if (!s.had) continue;
+    std::error_code ec;
+    fs::rename(put_aside(s.app), app_dir(s.app), ec);
+    if (!s.marker.empty()) std::ofstream(app_marker(s.app)) << s.marker;
+    try {
+      write_desktop_entry(s.app, registry_entry(s.app), !installed(s.app)["from"].get<std::string>().empty());
+    } catch (const std::exception&) {
+    }
+    said += ec ? " app " + s.app + " (could not be put back: " + ec.message() + ");" : " app " + s.app + " as it was;";
+  }
+  return said;
+}
+
+// A package that installed: what its apps took the place of goes.
+void drop_put_aside(std::size_t mark) {
+  while (g_app_swaps.size() > mark) {
+    std::error_code ec;
+    fs::remove_all(put_aside(g_app_swaps.back().app), ec);
+    g_app_swaps.pop_back();
+  }
+}
+
 int app_install(Args& a) {
   const std::string spec = need_arg(a, "app");
   const std::string app = spec.substr(0, spec.find('@'));
@@ -1400,11 +1489,7 @@ int app_install(Args& a) {
     install_release(app, rel);
     version = rel["version"].get<std::string>();
   }
-  write_marker(app, version, from);
-  write_desktop_entry(app, e, !from.empty());
-  pull_runtimes(a, e);
-  install_waiting(a);  // the kinds it declares may be what packages' add-ons wait for
-  sync_pins(a, app);   // the packages that come with it
+  finish_app_install(a, app, e, version, from);
   if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}}), 0;
   std::cout << "installed " << app << (from.empty() ? " " + version : " from " + from) << " · paperboat app open " << app << "\n";
   return 0;
@@ -3222,7 +3307,8 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
                                                        : "a runtime's " + a.kind + " is a whole repository, never its subdir";
     else if (!by[0]->runtime.empty() && a.source.type == "path" && by[0]->make.empty())
       state = "skipped", why = "a runtime's " + a.kind + " from a folder isn't installed (its runtime takes no files): add it yourself, paperboat addon add " + a.kind;
-    else if (a.source.type == "url") state = "unsupported", why = "an archive source installs with the index (pb#256)";
+    else if (!by[0]->runtime.empty() && a.source.type == "url")
+      state = "skipped", why = "a runtime's " + a.kind + " from an archive isn't installed yet: add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
     else state = "install", why = "→ " + by[0]->label;
     if (state == "install") {
@@ -3761,12 +3847,16 @@ int addon_add(Args& a) {
   } else if (h.via == "app") {  // an app's folder, linked as `app install --from` does
     if (!folder) throw say("paperboat.msg.app-addon-folder", {}, 2);
     if (name.empty()) name = base(fs::canonical(source).string());
-    Args install = a;
-    install.pos = {name};
-    install.opt["--from"] = source;
-    for (const auto& c : registry())
-      if (c.id == "app.install") install.cmd = &c;
-    if (const int code = app_install(install); code != 0) return code;
+    if (a.has("copy")) {  // a package's, from an archive (P9): a copy swapped in, put back if the package fails
+      install_app_copy(a, name, source, a.get("addon-version"));
+    } else {
+      Args install = a;
+      install.pos = {name};
+      install.opt["--from"] = source;
+      for (const auto& c : registry())
+        if (c.id == "app.install") install.cmd = &c;
+      if (const int code = app_install(install); code != 0) return code;
+    }
   } else {  // an app's own kind: its install words, with a folder
     if (!folder && !git) throw say("paperboat.msg.not-a-source", {{"source", source}}, 2);
     if (h.install.empty() || h.cli.empty()) throw say("paperboat.msg.no-install-command", {{"by", h.by}, {"kind", kind}}, 2);
@@ -4336,15 +4426,17 @@ std::optional<std::uint64_t> stdout_bytes(const std::vector<std::string>& argv, 
 //   files, folders and links only, never a fifo, a device or a hard link;
 // - size: every member's bytes streamed out of the archive and counted, never parsed from text and never kept, stopped
 //   past 2 GiB (PAPERBOAT_UNPACK_LIMIT lowers it); past 64 MiB never more than 1000 times its compressed size.
-// Then it is extracted, and no link may leave it. A .pbpkg is a gzip tarball of a package's folder (`package pack`).
-void unpack(const std::string& file, const fs::path& dir) {
+// Then it is extracted, and no link may leave it. A .pbpkg is a gzip tarball of a package's folder (`package pack`); an
+// archive source's .tar.gz (P9) is held to the same, said as `shown` (its URL) and `what` ("archive").
+void unpack(const std::string& file, const fs::path& dir, const std::string& shown = "", const std::string& what = "package") {
   std::uint64_t limit = std::uint64_t{2} << 30, max_members = 50000;
   if (const char* l = std::getenv("PAPERBOAT_UNPACK_LIMIT"); l && *l) limit = std::strtoull(l, nullptr, 10);
   if (const char* l = std::getenv("PAPERBOAT_UNPACK_MAX_MEMBERS"); l && *l) max_members = std::strtoull(l, nullptr, 10);
-  const auto refuse = [&](const std::string& why) { throw say("paperboat.msg.archive-refused", {{"file", file}, {"why", why}}, 2); };
+  const std::string named = shown.empty() ? file : shown;
+  const auto refuse = [&](const std::string& why) { throw say("paperboat.msg.archive-refused", {{"file", named}, {"why", why}}, 2); };
   const auto lines = [&](std::vector<std::string> argv) {
     const auto r = ProcessRunner::run_sync(argv, {}, {}, std::chrono::minutes(2));
-    if (!r.ok()) throw say("paperboat.msg.not-an-archive", {{"file", file}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 2);
+    if (!r.ok()) throw say("paperboat.msg.not-an-archive", {{"file", named}, {"what", what}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 2);
     std::vector<std::string> out;
     std::istringstream in(r.stdout_text);
     for (std::string l; std::getline(in, l);) out.push_back(l);
@@ -4358,7 +4450,7 @@ void unpack(const std::string& file, const fs::path& dir) {
     const std::string& n = names[i];
     const fs::path m(n);
     if (m.is_absolute() || n.starts_with('/') || std::ranges::any_of(m, [](const fs::path& part) { return part == ".."; }))
-      refuse("has a member outside the package (" + n + ")");
+      refuse("has a member outside the " + what + " (" + n + ")");
     std::string key = m.lexically_normal().generic_string();  // tk//x, tk/./x and ./tk/x are all tk/x
     while (!key.empty() && key.back() == '/') key.pop_back();
     if (!key.empty() && key != "." && !seen.insert(key).second) refuse("has " + key + " twice");
@@ -4378,9 +4470,9 @@ void unpack(const std::string& file, const fs::path& dir) {
   fs::remove_all(dir, ec);
   fs::create_directories(dir);
   const auto x = ProcessRunner::run_sync({"tar", "-xzf", file, "-C", dir.string(), "--no-same-owner"}, {}, {}, std::chrono::minutes(5));
-  if (!x.ok()) throw say("paperboat.msg.tar-failed", {{"file", file}, {"error", x.stderr_text}}, 2);
+  if (!x.ok()) throw say("paperboat.msg.tar-failed", {{"file", named}, {"error", x.stderr_text}}, 2);
   open_up(dir);  // a folder member of mode 0644 would be neither readable nor removable
-  refuse_links_out(dir, "package");
+  refuse_links_out(dir, what);
 }
 
 // `--to <folder>` (else here) as a full path without `.` or `..`: `/home/me/./mytools` is never what a user is told
@@ -5013,6 +5105,54 @@ std::string in_subdir(const std::string& repo, const std::string& subdir) {
   return dir.string();
 }
 
+// An archive source (P9, pb#261): `url` downloaded once into <home>/cache/sources/<sha256>, checked against `sha256`,
+// unpacked as a .pbpkg is (no member outside it, no link out, no fifo, device or hard link, its size capped), and its
+// one top folder kept there. The add-on is that folder, or its `subdir`: one download serves every add-on that names
+// the archive (an app and its examples). https only; the tests' PAPERBOAT_TEST_HTTPS=<file:// folder> stands in for
+// the web (https://host/path is <folder>/host/path), and the SHA-256 is checked all the same.
+fs::path fetch_archive(const std::string& url, const std::string& sha256) {
+  static const std::regex kSha("[0-9a-f]{64}");
+  if (!std::regex_match(sha256, kSha)) throw Failure(url + ": its sha256 isn't a SHA-256 (64 hex)", 2);
+  const fs::path sources = paths::home() / "cache" / "sources", kept = sources / sha256;
+  const auto top = [](const fs::path& dir, std::vector<std::string>* names = nullptr) -> fs::path {
+    std::vector<fs::path> in;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(dir, ec)) in.push_back(e.path());
+    if (names) {
+      for (const auto& x : in) names->push_back(x.filename().string());
+      std::ranges::sort(*names);
+    }
+    if (in.size() != 1 || fs::is_symlink(in[0], ec) || !fs::is_directory(in[0], ec)) return {};
+    return in[0];
+  };
+  std::error_code ec;
+  if (fs::is_directory(kept, ec))
+    if (fs::path t = top(kept); !t.empty()) return t;  // fetched before: never again
+  fs::create_directories(sources);
+  const std::string tmp = "." + sha256.substr(0, 16) + "-" + std::to_string(::getpid());
+  Cleanup file, stage;
+  file.p = sources / (tmp + ".tar.gz"), stage.p = sources / (tmp + ".unpack");
+  std::vector<std::string> curl{"curl", "-fsSL", "-o", file.p.string()};
+  std::string from = url;
+  if (const char* t = std::getenv("PAPERBOAT_TEST_HTTPS"); t && *t && url.starts_with("https://")) from = std::string(t) + "/" + url.substr(8);
+  else curl.insert(curl.end(), {"--proto", "=https", "--proto-redir", "=https"});
+  curl.push_back(from);
+  if (const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::minutes(10)); !r.ok())
+    throw Failure("could not download " + url + (r.stderr_text.empty() ? "" : ": " + r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)), 1);
+  if (update::sha256_file(file.p) != sha256) throw Failure(url + " doesn't match the SHA-256 its package gives, so nothing was installed", 2);
+  unpack(file.p.string(), stage.p, url, "archive");
+  if (std::vector<std::string> names; top(stage.p, &names).empty()) {
+    std::string listed;
+    for (std::size_t i = 0; i < names.size() && i < 4; ++i) listed += (i ? ", " : "") + names[i];
+    throw Failure(url + " has " + (names.empty() ? std::string("nothing") : listed) + " at its top: an archive holds one folder, so nothing was installed", 2);
+  }
+  fs::rename(stage.p, kept, ec);  // another install may have got there first: theirs is the same bytes
+  if (!ec) stage.p.clear();
+  const fs::path t = top(kept);
+  if (t.empty()) throw Failure("could not keep " + url + " in " + kept.string(), 1);
+  return t;
+}
+
 int package_install(Args& a) {
   if (!a.has("--dry-run")) heal_updates(a, true);
   if (!a.has("--from") && !a.arg(0).empty()) {  // by name, from the indexes
@@ -5114,6 +5254,7 @@ int package_install(Args& a) {
   std::vector<Done> installed, adopted, shared;
   std::vector<Done> replaced;  // yours, at the version you had (`source`): put back if the install fails
   json pending = json::array(), skipped = json::array();
+  const std::size_t swaps = g_app_swaps.size();
   {
     StdoutToStderr quiet;
     try {
@@ -5133,7 +5274,7 @@ int package_install(Args& a) {
           if (state == "pending") {  // what installing it later needs: the add-on's own source, and where the package was
             const auto& src = x.source;
             item["from"] = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit}, {"subdir", src.subdir},
-                            {"registry", src.registry}, {"version", src.version}};
+                            {"registry", src.registry}, {"version", src.version}, {"url", src.url}, {"sha256", src.sha256}};
             item["addon_version"] = addon_version(x, p);  // the version it has in its package, for when it installs
           }
           (state == "pending" ? pending : skipped).push_back(std::move(item));
@@ -5163,6 +5304,9 @@ int package_install(Args& a) {
           }
           src = in_subdir(src, x.source.subdir);
           recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag) + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
+        } else if (x.source.type == "url") {  // an archive, fetched once for all its add-ons (P9)
+          src = in_subdir(fetch_archive(x.source.url, x.source.sha256).string(), x.source.subdir);
+          recorded = x.source.url + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
         } else {  // registry: a runtime's kind, name@version
           src = x.name + "@" + x.source.version, recorded = x.source.registry + " " + x.name + "@" + x.source.version;
         }
@@ -5172,6 +5316,7 @@ int package_install(Args& a) {
         if (x.source.type == "git" && runtime_kind) sub.opt["rev"] = x.source.commit, sub.opt["checked"] = "1";  // checked above
         sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
         sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
+        if (x.source.type == "url") sub.opt["copy"] = "1";  // an app from an archive: a copy, never a link to the cache
         sub.opt["addon-version"] = addon_version(x, p);  // an app's kind: recorded at it, and told the app (QA's N2)
         sub.json_out = false;
         if (in_project) sub.opt["--project"] = project;
@@ -5218,6 +5363,7 @@ int package_install(Args& a) {
           undone += " your " + r.kind + " " + r.name + " " + r.source + " (could not be put back: " + x.what() + ");";
         }
       }
+      undone += put_back_apps(swaps);
       const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
       throw say("paperboat.msg.install-rolled-back", {{"package", p.name}, {"version", p.version}, {"error", e.what()}, {"undone", undone.empty() ? "" : "\nrolled back:" + undone}}, code == 0 ? 1 : code);
     }
@@ -5268,6 +5414,7 @@ int package_install(Args& a) {
   if (hub) rec.insert("hub", hub->id), rec.insert("hub_name", hub->name), rec.insert("hub_path", hub->root.string());
   s.packages.push_back(rec);
   save_all(s);
+  drop_put_aside(swaps);
   keep_source(dir, p.name, p.version);
 
   json done = json::array();
@@ -6237,6 +6384,9 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
         pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
         src = in_subdir(addon_stage.p.string(), get("subdir"));
         recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag")) + (get("subdir").empty() ? "" : "#" + get("subdir"));
+      } else if (get("type") == "url" && h.runtime.empty()) {  // an archive (P9): from the cache, else fetched again
+        src = in_subdir(fetch_archive(get("url"), get("sha256")).string(), get("subdir"));
+        recorded = get("url") + (get("subdir").empty() ? "" : "#" + get("subdir"));
       } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
         const std::string at = get("version").empty() ? "" : "@" + get("version");
         src = name + at, recorded = get("registry") + " " + name + at;
