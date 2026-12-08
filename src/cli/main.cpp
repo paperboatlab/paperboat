@@ -3326,16 +3326,14 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
     else if (!by[0]->runtime.empty() && project.empty() && by[0]->scope != "user") state = "skipped", why = no_user_scope(by[0]->runtime).what();
-    // a runtime adds by name or URL, and a made package's folder through add_path, which a runtime that takes files
-    // (`make`) has (#379); a git source as the repository at its pinned commit, where the runtime has add_url_rev
-    // (pb#260), and never a subfolder of one; not a folder for one that takes none
-    else if (!by[0]->runtime.empty() && a.source.type == "git" && (!runtime_takes_git(by[0]->runtime) || !a.source.subdir.empty()))
-      state = "skipped", why = a.source.subdir.empty() ? by[0]->runtime + " doesn't install a repository at a commit (no [packages] add_url_rev)"
-                                                       : "a runtime's " + a.kind + " is a whole repository, never its subdir";
-    else if (!by[0]->runtime.empty() && a.source.type == "path" && by[0]->make.empty())
-      state = "skipped", why = "a runtime's " + a.kind + " from a folder isn't installed (its runtime takes no files): add it yourself, paperboat addon add " + a.kind;
-    else if (!by[0]->runtime.empty() && a.source.type == "url")
-      state = "skipped", why = "a runtime's " + a.kind + " from an archive isn't installed yet: add it yourself, paperboat addon add " + a.kind;
+    // a runtime adds by name or URL, and a folder through add_path, which a runtime that takes files (`make`) has: a
+    // made package's (#379), and a repository's subdir or an archive's folder, which paperboat fetches (P9, pb#261); a
+    // whole repository at its pinned commit, where the runtime has add_url_rev (pb#260); not a folder for one that takes none
+    else if (!by[0]->runtime.empty() && a.source.type == "git" && a.source.subdir.empty() && !runtime_takes_git(by[0]->runtime))
+      state = "skipped", why = by[0]->runtime + " doesn't install a repository at a commit (no [packages] add_url_rev)";
+    else if (!by[0]->runtime.empty() && (a.source.type == "path" || a.source.type == "url" || a.source.type == "git") && by[0]->make.empty())
+      state = "skipped", why = "a runtime's " + a.kind + " from " + (a.source.type == "path" ? "a folder" : a.source.type == "url" ? "an archive" : "a repository's subdir") +
+                               " isn't installed: " + by[0]->runtime + " takes no folder (no [packages] add_path); add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
     else state = "install", why = "→ " + by[0]->label;
     if (state == "install") {
@@ -5277,8 +5275,9 @@ int package_install(Args& a) {
     const auto kinds = declared_kinds();
     for (std::size_t i = 0; i < p.addons.size(); ++i) {
       const Addon& x = p.addons[i];
+      // a folder (a path, an archive's, a repository's subdir) isn't one a runtime adds by name or URL: it has no check
       const std::string st = plan["addons"][i]["state"];
-      if ((st != "install" && st != "replace") || (x.source.type != "registry" && x.source.type != "git")) continue;  // a path isn't one a runtime adds
+      if ((st != "install" && st != "replace") || (x.source.type != "registry" && (x.source.type != "git" || !x.source.subdir.empty()))) continue;
       for (const auto& k : kinds)
         if (k.kind == x.kind && !k.runtime.empty() && k.scope == "user")
           for_everyone[k.runtime].push_back(x.source.type == "git" ? PackageAdd{x.source.git, x.source.commit, true} : PackageAdd{x.name, x.source.version, false});
@@ -5324,7 +5323,7 @@ int package_install(Args& a) {
         if (x.source.type == "path") {
           src = (dir / x.source.path).string(), recorded = (fs::path(source) / x.source.path).string();
           if (!commit.empty()) recorded = source + "#" + x.source.path;  // in a repository: the repository and the path in it
-        } else if (x.source.type == "git" && runtime_kind) {  // the runtime fetches it, at the pinned commit (pb#260)
+        } else if (x.source.type == "git" && runtime_kind && x.source.subdir.empty()) {  // the runtime fetches it, at the pinned commit (pb#260)
           src = x.source.git, pin = x.source.commit;
           recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
         } else if (x.source.type == "git") {
@@ -5352,7 +5351,7 @@ int package_install(Args& a) {
         Args sub = a;
         sub.pos = {x.kind, src};
         sub.opt["--name"] = x.name;
-        if (x.source.type == "git" && runtime_kind) sub.opt["rev"] = x.source.commit, sub.opt["checked"] = "1";  // checked above
+        if (x.source.type == "git" && runtime_kind && x.source.subdir.empty()) sub.opt["rev"] = x.source.commit, sub.opt["checked"] = "1";  // checked above
         sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
         sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
         if (x.source.type == "url") sub.opt["copy"] = "1";  // an app from an archive: a copy, never a link to the cache
@@ -6415,16 +6414,17 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
         }
         src = (dir / get("path")).string();
         pin = package_commit;
-      } else if (get("type") == "git" && !h.runtime.empty()) {  // a runtime's kind: the repository at its commit (pb#260)
-        if (!runtime_takes_git(h.runtime) || !get("subdir").empty()) throw say("paperboat.msg.no-commit-install", {{"runtime", h.runtime}}, 2);
+      } else if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) {  // a runtime's kind: the repository at its commit (pb#260)
+        if (!runtime_takes_git(h.runtime)) throw say("paperboat.msg.no-commit-install", {{"runtime", h.runtime}}, 2);
         src = get("git"), pin = get("commit");
         recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
       } else if (get("type") == "git") {
+        if (!h.runtime.empty() && h.make.empty()) throw Failure(h.runtime + " takes no folder (no [packages] add_path)", 2);  // a subdir
         addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + flat_name(name));
         pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
         src = in_subdir(addon_stage.p.string(), get("subdir"));
         recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag")) + (get("subdir").empty() ? "" : "#" + get("subdir"));
-      } else if (get("type") == "url" && h.runtime.empty()) {  // an archive (P9): from the cache, else fetched again
+      } else if (get("type") == "url" && (h.runtime.empty() || !h.make.empty())) {  // an archive (P9): from the cache, else fetched again
         src = in_subdir(fetch_archive(get("url"), get("sha256")).string(), get("subdir"));
         recorded = get("url") + (get("subdir").empty() ? "" : "#" + get("subdir"));
       } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
@@ -6436,8 +6436,9 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
       Args sub = a;
       sub.pos = {kind, src};
       sub.opt = {{"--name", name}, {"from-package", owners.empty() ? std::string("?") : owners[0]}};  // an example: by its id (pb#296)
-      if (get("type") == "git" && !h.runtime.empty()) sub.opt["rev"] = get("commit");
-      if (const std::string v = r["addon_version"].value_or(std::string()); !v.empty()) sub.opt["addon-version"] = v;  // QA's N2
+      if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) sub.opt["rev"] = get("commit");
+      if (const std::string v = r["addon_version"].value_or(std::string()); !v.empty())
+        sub.opt["addon-version"] = v, sub.opt["made-version"] = v;  // QA's N2; a runtime's folder installs at it (add_path)
       sub.json_out = false;
       {
         StdoutToStderr quiet;

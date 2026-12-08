@@ -60,15 +60,29 @@ add_url        = '''Pkg.add(url="{name}"); '''
 # a package's git source (pb#260): the repository at the commit its manifest pins, never wherever its tag is now
 add_url_rev    = '''Pkg.add(url="{name}", rev="{version}"); '''
 # a made package (paperboat#259): `package make` takes .jl files; add_path installs them from the lease's read-only
-# source folder as a package in the depot (paperboat-made/<Name>): a Project.toml (its uuid kept from the last time,
+# source folder as a package in the depot. A folder with its own Project.toml (a package's, from a repository's subdir or
+# an archive: P9, pb#261) is copied there whole as it is, its name the add-on's, then Pkg.develop; else the made one is (paperboat-made/<Name>): a Project.toml (its uuid kept from the last time,
 # else a fresh one; [deps] each `using` it finds where it is installed) and src/<Name>.jl, which includes the files
 # and exports their top-level functions; then Pkg.develop. Nothing is changed when it is refused: the new version is
 # written beside the old one (<Name>.new) and takes its place only once it is whole (review of #336). The files are
 # included in their names' order. Pkg.develop gets the path relative to the environment, so the Manifest records it so (../../paperboat-made/<Name>)
 # and a read-only lease, where the shared depot is /work/shared-deps, finds it too (paperboat#386).
 make           = [".jl"]
-add_path       = '''import UUIDs; let s = ENV["PAPERBOAT_SOURCE"], n = "{name}", d = joinpath(first(DEPOT_PATH), "paperboat-made", n)
+add_path       = '''import UUIDs, TOML; let s = ENV["PAPERBOAT_SOURCE"], n = "{name}", d = joinpath(first(DEPOT_PATH), "paperboat-made", n)
   Base.isidentifier(n) || (println("$n isn't a Julia package name: letters, digits and _, not starting with a digit"); exit(1))
+  if isfile(joinpath(s, "Project.toml"))  # a package's own folder (P9, pb#261): taken whole, its uuid and files as they are
+    own = try get(TOML.parsefile(joinpath(s, "Project.toml")), "name", "") catch; "" end
+    own == n || (println("its Project.toml names ", isempty(own) ? "no package" : own, ", not $n"); exit(1))
+    t = d * ".new"; rm(t; force=true, recursive=true)
+    try
+      cp(s, t)
+      for (r, _, fs) in walkdir(t); chmod(r, 0o755); for f in fs; islink(joinpath(r, f)) || chmod(joinpath(r, f), 0o644); end; end
+    catch e
+      rm(t; force=true, recursive=true); println("can't write $n: ", sprint(showerror, e)); exit(1)
+    end
+    rm(d; force=true, recursive=true); mv(t, d)
+    env = mkpath(dirname(Base.active_project())); cd(() -> Pkg.develop(path=relpath(d, env)), env)
+  else
   fs = sort(filter(f -> endswith(f, ".jl"), readdir(s)))
   isempty(fs) && (println("no .jl files in the package to install"); exit(1))
   "$n.jl" in fs && (println("$n.jl is the package's own file: rename yours"); exit(1))
@@ -111,6 +125,7 @@ add_path       = '''import UUIDs; let s = ENV["PAPERBOAT_SOURCE"], n = "{name}",
   end
   rm(d; force=true, recursive=true); mv(t, d)
   env = mkpath(dirname(Base.active_project())); cd(() -> Pkg.develop(path=relpath(d, env)), env)  # a first install: not there yet
+  end
 end; '''
 remove         = '''Pkg.offline(true); Pkg.rm("{name}"); '''
 list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep && println("PKG ", p.name, " ", something(p.version, "")); end'''
