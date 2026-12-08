@@ -6297,6 +6297,57 @@ TEST_CASE("an app's packages: installed with it at its version, refused to remov
   fs::remove_all(kHome);
 }
 
+// review of #463: a package whose app (from an archive) is rolled back takes that app's pins with it; an app put back
+// has its own pins again
+TEST_CASE("archive sources: an app rolled back takes its pins with it, and the app put back has its own again", "[cli][package-install][archive][app-pins]") {
+  fs::remove_all(kHome);
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("pins"), data = kHome / "pins-data";
+  kit_entry(lab, "plots", "0.4.1");
+  kit_entry(lab, "plots", "0.5.0");
+  keep_kit("plots", "0.4.1");
+  keep_kit("plots", "0.5.0");
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  std::ofstream(data / "indexes.toml") << "";
+  std::ofstream(kHome / "demo-list.json") << "[{\"name\": \"plots\"}]";
+  REQUIRE(cli({"index", "add", "pins", lab.string()}, data).ok());
+  const fs::path rel = app_release("pinner", "2.0.0", 47263);
+  std::ofstream(rel / "app.toml", std::ios::app) << "[packages]\nplots = \"0.4.1\"\n";
+  const std::string sha = publish("pinner-2.0.0.tar.gz", kHome / "rel", {"pinner-2.0.0"});
+  const fs::path dir = package_folder("pinner", url_addon("app", "pinner", "pinner-2.0.0.tar.gz", sha) +
+                                                    url_addon("example", "nothing", "pinner-2.0.0.tar.gz", sha, "examples/nothing"));
+  // none before: neither the app nor the package it pins after
+  auto r = cli({"package", "install", "--from", dir.string()}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("rolled back"));
+  CHECK_FALSE(fs::exists(fs::symlink_status(kHome / "apps" / "pinner")));
+  CHECK(packages_installed().empty());
+  // a checkout that pins another version: put back with its own pin
+  keep_kit("plots", "0.4.1");
+  keep_kit("plots", "0.5.0");
+  const fs::path checkout = app_release("pinner", "1.0.0", 47263);
+  std::ofstream(checkout / "app.toml", std::ios::app) << "[packages]\nplots = \"0.5.0\"\n";
+  r = cli({"app", "install", "pinner", "--from", checkout.string()}, data);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  REQUIRE(packages_installed().size() == 1);
+  REQUIRE(packages_installed()[0]["version"] == "0.5.0");
+  r = cli({"package", "install", "--from", dir.string()}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("app pinner as it was"));
+  CHECK(fs::is_symlink(kHome / "apps" / "pinner"));
+  const auto pk = packages_installed();
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["name"] == "plots");
+  CHECK(pk[0]["version"] == "0.5.0");  // the checkout's pin, not the rolled-back app's
+  CHECK(cli({"app", "uninstall", "pinner"}, data).ok());
+  CHECK(packages_installed().empty());
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("an app's pin never loses the package you had: back from its kept source, and yours from a folder stays", "[cli][app-pins]") {
   handler_app("demo-kit");
   const fs::path lab = index_folder("pins");
