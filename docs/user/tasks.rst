@@ -230,5 +230,7 @@ See what is running, and stop it
 
 Launcher › Apps (sessions) and Runtimes (instances); ``paperboat session list``,
 ``paperboat session stop <session>``.
+Stopping a session ends its app server and everything that server started, such as Simplicial's scratchpad
+and the stations it ran; paperboatd and the Launcher keep running.
 
 .. note:: TODO: the steps, and what stopping a runtime does to an open app.

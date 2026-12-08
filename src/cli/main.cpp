@@ -47,6 +47,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -706,6 +707,21 @@ bool port_free(int port) {
 // app share the overflow range.
 constexpr int kOverflowFirst = 30500, kOverflowLast = 30599;
 
+// What a session's server is started with, PAPERBOAT_SESSION=<its tag>, and so all it starts: stop_session ends each
+// process started with it, as well as the server's process group, which one in a session of its own (setsid) has left
+// (Simplicial's scratchpad and stations: QA of 0.5.0, S1). The tag is new for each start, never an earlier one's.
+constexpr const char* kSessionVar = "PAPERBOAT_SESSION";
+std::string session_tag(const std::string& id) {
+  std::random_device rd;
+  std::ostringstream tag;
+  tag << id << '-' << std::hex << rd() << rd();
+  return tag.str();
+}
+
+// A Launcher or a browser the CLI starts for a session's server outlives that session: never started with its tag.
+// (A paperboatd drops it itself: an app may start it without the CLI.)
+void not_the_sessions() { ::unsetenv(kSessionVar); }
+
 // Start <app>'s server on a folder: `<launch> <folder> --port <port>`, detached, its output in a log.
 // Its home port (or the one asked for, waited on for up to 5 s), else the first free one in the overflow range;
 // ready once it listens. `example`: the folder is that example (its id), told to the server as
@@ -737,7 +753,8 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   if (!project.empty()) argv.insert(argv.begin() + 1, project.string());  // none: the app's Start page
   const char* h = std::getenv("HOME");
   ::unsetenv("PAPERBOAT_EXAMPLE");  // ours, if paperboat was run by an example's server: never handed on
-  std::vector<std::pair<std::string, std::string>> env;
+  const std::string tag = session_tag(id);
+  std::vector<std::pair<std::string, std::string>> env{{kSessionVar, tag}};
   if (!example.empty()) env.emplace_back("PAPERBOAT_EXAMPLE", example);
   // the package changes it starts are "from" it in the bell, and it acts on the changes to the kinds it uses (pb#258)
   env.emplace_back("PAPERBOAT_FROM", app);
@@ -756,7 +773,7 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
     throw Failure(app + " did not listen on port " + std::to_string(p) + " within 30 s:\n" + tail(log, 20));
   }
   const json s = {{"id", id},   {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid},
-                  {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}};
+                  {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}};
   std::ofstream(sessions_dir() / (id + ".json")) << s.dump(2);
   return s;
 }
@@ -894,9 +911,12 @@ struct AppLock : FileLock {
   explicit AppLock(const std::string& app) : FileLock(sessions_dir() / (app + ".lock")) {}
 };
 
-// A session's whole process group, then its record.
+// A session's whole process group and every process started with its tag, then its record. A record from before
+// tags has only its group.
 void stop_session(const json& s) {
   ProcessRunner::kill_pgid(s["pid"].get<int>(), SIGTERM, 3000);
+  if (const std::string tag = s.value("tag", ""); !tag.empty())
+    ProcessRunner::kill_started_with(std::string(kSessionVar) + "=" + tag, SIGTERM, 3000);
   std::error_code ec;
   fs::remove(sessions_dir() / (s["id"].get<std::string>() + ".json"), ec);
 }
@@ -941,6 +961,7 @@ fs::path launcher_socket() {
 // asked on its socket, with no second Chromium to start (one with no usable sandbox dies before it hands --open
 // over). Else the Launcher runs with --open and starts; one that dies at once (that sandbox): the browser.
 void open_url(const std::string& url, const std::string& title = "") {
+  not_the_sessions();
   const char* forced = std::getenv("PAPERBOAT_LAUNCHER");
   const bool browser = forced && std::string(forced) == "browser";
   if (const fs::path sock = launcher_socket(); !browser && !sock.empty() && fs::exists(sock)) try {
@@ -981,6 +1002,7 @@ int paperboat_launcher(Args& a) {
     throw Failure("no page '" + a.get("--page") + "' · apps, stations, packages, runtimes, hubs or console", 2);
   for (const std::string k : {"--page", "--runtime"})
     if (a.has(k)) cmd.insert(cmd.end(), {k, a.get(k)});
+  not_the_sessions();
   ProcessRunner::run_detached(cmd);
   if (a.json_out) return print_json({{"page", a.get("--page", "apps")}, {"runtime", a.get("--runtime")}}), 0;
   return 0;

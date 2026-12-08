@@ -22,7 +22,9 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -369,6 +371,18 @@ int listen_on(const fs::path& socket) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // One an app's server started (Simplicial starts it without the CLI) has that session's tag, PAPERBOAT_SESSION, and
+  // the session's stop would end it with every app's runtimes (the CLI's stop_session): it runs again without it.
+  if (std::getenv("PAPERBOAT_SESSION")) {
+    ::unsetenv("PAPERBOAT_SESSION");
+#ifdef __linux__
+    const std::string self = "/proc/self/exe";
+#else
+    const std::string self = (paths::exe_dir() / fs::path(argv[0]).filename()).string();
+#endif
+    ::execv(self.c_str(), argv);
+    std::cerr << "paperboatd: serving with a session's tag, as it can't run again without it: " << std::strerror(errno) << "\n";
+  }
   fs::path socket;
   fs::path state = paths::home() / "state";
   std::vector<fs::path> runtime_dirs;
