@@ -429,7 +429,8 @@ TEST_CASE("julia: a URL or commit that could leave the script's string is refuse
   const auto& pk = *m->packages;
   const std::string sha = "0123456789abcdef0123456789abcdef01234567";
   for (const std::string ok : {"https://github.com/paperboatlab/JulixOptim.jl.git", "https://github.com/a/b", "git@github.com:a/b.jl.git",
-                               "ssh://git@example.com:22/a/b.git", "https://example.com/x%20y/~me/a+b.git"}) {
+                               "ssh://git@example.com:22/a/b.git", "https://example.com/x%20y/~me/a+b.git",
+                               "file:///work/deps/src/Tiny", "file:///home/me/repos/a_b.jl"}) {
     INFO(ok);
     const auto add = package_command(pk, "add", ok, sha, true, true).first.back();
     CHECK_THAT(add, ContainsSubstring("Pkg.add(url=\"" + ok + "\", rev=\"" + sha + "\")"));
@@ -438,7 +439,7 @@ TEST_CASE("julia: a URL or commit that could leave the script's string is refuse
   }
   // what would end the string: a quote, a backslash, $( ) interpolation, a space, ;, a newline, a leading -
   for (const std::string bad : {"https://x.org/a\"); run(`id`); (\"", "https://x.org/$(run(`id`))", "https://x.org/a\\\"b", "https://x.org/a b",
-                                "https://x.org/a;b", "https://x.org/a\nb", "-https://x.org/a", "file:///etc", "ext::sh -c id", ""}) {
+                                "https://x.org/a;b", "https://x.org/a\nb", "-https://x.org/a", "file:///a\"b", "file:///a b", "file://relative", "file:///", "ext::sh -c id", ""}) {
     INFO(bad);
     CHECK_THROWS_WITH(package_command(pk, "add", bad, sha, true, true), ContainsSubstring("not a repository URL"));
     CHECK_THROWS_WITH(package_command(pk, "add", bad, "", true, true), ContainsSubstring("not a repository URL"));

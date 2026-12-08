@@ -283,7 +283,8 @@ namespace {
 // backslash, $, parenthesis, space or ;, which could end the string and run code or replace the pinned commit.
 const std::regex kScriptUrl(
     R"((https|git|ssh)://([A-Za-z0-9._~%-]+@)?[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?(/[A-Za-z0-9._~%+/-]*)?)"
-    R"(|[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9._~%+][A-Za-z0-9._~%+/-]*)");
+    R"(|[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9._~%+][A-Za-z0-9._~%+/-]*)"
+    R"(|file:///[A-Za-z0-9._~%+][A-Za-z0-9._~%+/-]*)");  // a local repository, by its absolute path
 const std::regex kScriptRev(R"([A-Za-z0-9._+][A-Za-z0-9._+/-]{0,127})");
 
 void check_script_url(const std::string& url, const std::string& rev) {
