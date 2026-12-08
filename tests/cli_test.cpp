@@ -3428,6 +3428,184 @@ TEST_CASE("package update from a folder: the newer version replaces the installe
   remove_app("demo");
 }
 
+// ── archive sources (P9, pb#261): {url, sha256, subdir}, fetched once into <home>/cache/sources/<sha256> ──
+
+namespace {
+// The tests' web: https://example.org/<file> is <kHome>/web/example.org/<file> (PAPERBOAT_TEST_HTTPS).
+const fs::path kWeb = kHome / "web";
+std::vector<std::pair<std::string, std::string>> web() { return {{"PAPERBOAT_TEST_HTTPS", "file://" + kWeb.string()}}; }
+
+// <web>/example.org/<file>, a .tar.gz of `folder`'s `members` (each a name in it), and its SHA-256
+std::string publish(const std::string& file, const fs::path& folder, const std::vector<std::string>& members) {
+  const fs::path to = kWeb / "example.org" / file;
+  fs::create_directories(to.parent_path());
+  std::vector<std::string> argv = {"tar", "-czf", to.string(), "-C", folder.string()};
+  argv.insert(argv.end(), members.begin(), members.end());
+  REQUIRE(ProcessRunner::run_sync(argv).ok());
+  return paperboat::update::sha256_file(to);
+}
+// One made by Python's tarfile, for what tar won't make: a member `top/<name>` of type `kind` (file, link), its `target`
+std::string publish_odd(const std::string& file, const std::string& name, const std::string& kind, const std::string& target = "") {
+  const fs::path to = kWeb / "example.org" / file;
+  fs::create_directories(to.parent_path());
+  const std::string py = "import io, sys, tarfile\n"
+                         "with tarfile.open(sys.argv[1], 'w:gz') as t:\n"
+                         "  d = tarfile.TarInfo('top'); d.type = tarfile.DIRTYPE; d.mode = 0o755; t.addfile(d)\n"
+                         "  i = tarfile.TarInfo(sys.argv[2])\n"
+                         "  if sys.argv[3] == 'link':\n    i.type = tarfile.SYMTYPE; i.linkname = sys.argv[4]; t.addfile(i)\n"
+                         "  else:\n    i.size = 2; t.addfile(i, io.BytesIO(b'x\\n'))\n";
+  REQUIRE(ProcessRunner::run_sync({"python3", "-c", py, to.string(), name, kind, target}).ok());
+  return paperboat::update::sha256_file(to);
+}
+std::string url_addon(const std::string& kind, const std::string& name, const std::string& file, const std::string& sha, const std::string& subdir = "") {
+  return "[[addon]]\nkind = \"" + kind + "\"\nname = \"" + name + "\"\nsource = { url = \"https://example.org/" + file + "\", sha256 = \"" + sha + "\"" +
+         (subdir.empty() ? "" : ", subdir = \"" + subdir + "\"") + " }\n";
+}
+// An app's release folder: <kHome>/rel/<name>-<version>, with its app.toml, a server and an example
+fs::path app_release(const std::string& name, const std::string& version, int port) {
+  const fs::path dir = kHome / "rel" / (name + "-" + version);
+  fs::create_directories(dir / "bin");
+  fs::create_directories(dir / "examples" / "hello");
+  std::ofstream(dir / "app.toml") << "name = \"" << name << "\"\nlabel = \"Demo " << version << "\"\nlaunch = \"bin/serve\"\nport = " << port << "\n";
+  std::ofstream(dir / "bin" / "serve") << "#!/bin/sh\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  fs::permissions(dir / "bin" / "serve", fs::perms::owner_all);
+  std::ofstream(dir / "examples" / "hello" / "example.toml") << "kind = \"flow\"\napp = \"" << name << "\"\nname = \"Hello\"\n";
+  return dir;
+}
+}  // namespace
+
+TEST_CASE("archive sources: a wrong SHA-256, two top folders, a path out and a link out are refused, nothing installed", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const fs::path two = kHome / "two";
+  fs::create_directories(two / "a");
+  fs::create_directories(two / "b");
+  std::ofstream(two / "a" / "example.toml") << "kind = \"flow\"\n";
+  const std::string good = publish("two.tar.gz", two, {"a"}), both = publish("both.tar.gz", two, {"a", "b"});
+  const std::vector<std::tuple<std::string, std::string, std::string>> cases = {
+      {"two.tar.gz", std::string(64, '0'), "doesn't match the SHA-256 its package gives"},
+      {"both.tar.gz", both, "has a, b at its top: an archive holds one folder"},
+      {"out.tar.gz", publish_odd("out.tar.gz", "top/../../evil", "file"), "has a member outside the archive"},
+      {"link.tar.gz", publish_odd("link.tar.gz", "top/out", "link", "/etc"), "links outside itself"},
+      {"gone.tar.gz", good, "could not download https://example.org/gone.tar.gz"},
+  };
+  for (const auto& [file, sha, said] : cases) {
+    const fs::path dir = package_folder("arch", url_addon("example", "x", file, sha));
+    const auto r = cli({"package", "install", "--from", dir.string()}, {}, web());
+    INFO(file << ": " << r.stderr_text);
+    CHECK(r.exit_code != 0);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(said));
+    CHECK(packages_installed().empty());
+    CHECK_FALSE(fs::exists(kHome / "examples" / "arch"));
+    CHECK_FALSE(fs::exists(kHome / "cache" / "sources" / sha));
+    CHECK((!fs::exists(kHome / "cache" / "sources") || fs::is_empty(kHome / "cache" / "sources")));  // nothing half-done left
+  }
+  // the good one plans to install, where it was unsupported before
+  const fs::path ok = package_folder("arch", url_addon("example", "x", "two.tar.gz", good));
+  const auto plan = json::parse(cli({"package", "install", "--from", ok.string(), "--dry-run", "--json"}, {}, web()).stdout_text);
+  CHECK(plan["addons"][0]["state"] == "install");
+  CHECK(cli({"package", "install", "--from", ok.string()}, {}, web()).ok());
+  CHECK(cli({"package", "remove", "arch"}).ok());  // its example is read-only: removed as a package's
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("archive sources: an app and an example from one archive, downloaded once; the app a copy", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  app_release("demoapp", "1.0.0", 47260);
+  const std::string sha = publish("demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  const fs::path dir = package_folder("demoapp", url_addon("app", "demoapp", "demoapp-1.0.0.tar.gz", sha) +
+                                                     url_addon("example", "hello", "demoapp-1.0.0.tar.gz", sha, "examples/hello"));
+  auto r = cli({"package", "install", "--from", dir.string()}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::is_directory(kHome / "apps" / "demoapp" / "bin"));
+  CHECK_FALSE(fs::is_symlink(kHome / "apps" / "demoapp"));  // a copy, never a link into the cache
+  CHECK(fs::is_regular_file(kHome / "apps" / "demoapp" / "app.toml"));
+  CHECK(fs::is_regular_file(kHome / "examples" / "demoapp" / "hello" / "example.toml"));
+  CHECK(fs::is_directory(kHome / "cache" / "sources" / sha / "demoapp-1.0.0"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".demoapp.was"));
+  const json app = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp");
+  CHECK(app["label"] == "Demo 1.0.0");
+  CHECK(app["installed"]["version"] == "1.0.0");
+  CHECK(app["installed"]["from"] == "");
+  CHECK(record("demoapp")["source"] == "https://example.org/demoapp-1.0.0.tar.gz");
+  CHECK(record("demoapp/hello")["source"] == "https://example.org/demoapp-1.0.0.tar.gz#examples/hello");
+  // the cache serves it again: the web's copy is gone
+  fs::remove(kWeb / "example.org" / "demoapp-1.0.0.tar.gz");
+  REQUIRE(cli({"package", "remove", "demoapp"}, data).ok());
+  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp.toml"));
+  CHECK_FALSE(fs::exists(kHome / "examples" / "demoapp"));
+  r = cli({"package", "install", "--from", dir.string()}, data, web());
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK(fs::is_directory(kHome / "apps" / "demoapp" / "bin"));
+  REQUIRE(cli({"package", "remove", "demoapp"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("archive sources: a later add-on's failure rolls the app back, and what was there comes back", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  app_release("demoapp", "2.0.0", 47261);
+  const std::string sha = publish("demoapp-2.0.0.tar.gz", kHome / "rel", {"demoapp-2.0.0"});
+  const fs::path dir = package_folder("demoapp", url_addon("app", "demoapp", "demoapp-2.0.0.tar.gz", sha) +
+                                                     url_addon("example", "nothing", "demoapp-2.0.0.tar.gz", sha, "examples/nothing"));
+  // none before: none after
+  auto r = cli({"package", "install", "--from", dir.string()}, data, web());
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("rolled back"));
+  CHECK_FALSE(fs::exists(fs::symlink_status(kHome / "apps" / "demoapp")));
+  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp.toml"));
+  CHECK(packages_installed().empty());
+  // a checkout installed before: linked again, as it was
+  const fs::path checkout = app_release("demoapp", "0.9.0", 47261);
+  REQUIRE(cli({"app", "install", "demoapp", "--from", checkout.string()}, data).ok());
+  r = cli({"package", "install", "--from", dir.string()}, data, web());
+  INFO(r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("app demoapp as it was"));
+  CHECK(fs::is_symlink(kHome / "apps" / "demoapp"));
+  CHECK(fs::canonical(kHome / "apps" / "demoapp") == fs::canonical(checkout));
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["installed"]["from"] == fs::canonical(checkout).string());
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".demoapp.was"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".demoapp.new"));
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("archive sources: an add-on that waits installs from its archive when its kind comes", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data", kit = kHome / "kits" / "kit-z";
+  fs::create_directories(data);
+  fs::create_directories(kit);
+  std::ofstream(data / "apps.toml") << "";
+  std::ofstream(kit / "kit.toml") << "name = \"kit-z\"\n";
+  const std::string sha = publish("kit-z.tar.gz", kHome / "kits", {"kit-z"});
+  const fs::path dir = package_folder("kits", url_addon("zed-kind", "kit-z", "kit-z.tar.gz", sha));
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, data, web()).ok());
+  CHECK(record("kit-z")["state"] == "pending");
+  // the app that takes it: its kind's install copies the folder it is given
+  const fs::path src = app_folder("taker", 47262);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/kit\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"zed-kind\"\nlabel = \"Zeds\"\nscope = \"user\"\n"
+                                     << "install = [\"install\", \"{name}\", \"{dir}\"]\nremove = [\"remove\", \"{name}\"]\nlist = [\"list\"]\n";
+  std::ofstream(src / "bin" / "kit") << "#!/bin/sh\n[ \"$1\" = install ] && cp -r \"$3\" '" << (kHome / "got").string() << "'\nexit 0\n";
+  fs::permissions(src / "bin" / "kit", fs::perms::owner_all);
+  const auto r = cli({"app", "install", "taker", "--from", src.string()}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("installed the waiting add-on zed-kind kit-z"));
+  CHECK(fs::is_regular_file(kHome / "got" / "kit.toml"));
+  CHECK(record("kit-z")["source"] == "https://example.org/kit-z.tar.gz");
+  CHECK(cli({"app", "uninstall", "taker"}, data).ok());
+  fs::remove_all(kHome);
+}
+
 // ── examples in packages (pb#296): the platform's `example` kind ──
 
 namespace {
