@@ -699,3 +699,900 @@ id = "paperboat.msg.dev-channel"
 title = "the dev channel builds from main: update your checkout"
 meaning = "The dev channel has no releases: it is a checkout of main."
 fix = "Pull and build the checkout."
+
+# ── packages: a runtime's ──
+
+[[message]]
+id = "paperboat.msg.packages-wrong-runtime"
+title = "packages are for the {runtimes} runtimes, not {runtime}"
+params = { runtimes = "the runtimes that take packages", runtime = "the runtime given" }
+meaning = "Only some runtimes take packages, and this one doesn't."
+fix = "Name one of the runtimes it lists."
+
+[[message]]
+id = "paperboat.msg.check-stopped"
+title = "the check of {packages} against your packages stopped before it finished (exit {code}{signal}); nothing was changed: try again{log}"
+params = { packages = "the packages checked", code = "its exit code", signal = "the signal that stopped it, when one did", log = "its last lines, when it wrote any" }
+meaning = "Paperboat checks a package against yours before it installs it, and the check was cut short."
+fix = "Try again; if it keeps stopping, read its last lines."
+
+[[message]]
+id = "paperboat.msg.conflicts"
+title = "{packages} can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n{why}"
+params = { packages = "the packages", why = "what the resolver said" }
+meaning = "The runtime's resolver found no versions that fit both this package and yours."
+fix = "Read what the resolver said; remove or update what it names, or install another version."
+
+[[message]]
+id = "paperboat.msg.no-user-scope"
+title = "{runtime} has no user scope (no [packages] user_start in its runtime.toml), so its packages can't be installed: packages are installed for you, in every folder"
+params = { runtime = "the runtime" }
+meaning = "Packages are installed for you, in every folder, and this runtime has no place for them."
+fix = "Use a runtime that takes packages (paperboat runtime list)."
+
+[[message]]
+id = "paperboat.msg.no-project-folder"
+title = "no project folder {path}"
+params = { path = "the folder given" }
+meaning = "The folder given to --project isn't there."
+fix = "Check the path."
+
+[[message]]
+id = "paperboat.msg.project-folder-only"
+title = "a folder installs for every folder only: leave out --project"
+meaning = "A package from a folder is installed for you, in every folder."
+fix = "Run the command again without --project."
+
+[[message]]
+id = "paperboat.msg.bad-package-spec"
+title = "which name? {name} can't be a package's"
+params = { name = "what was given" }
+meaning = "What was given can't be a package's name."
+fix = "Give the package's name, as its registry has it."
+
+[[message]]
+id = "paperboat.msg.not-a-pkg-url"
+title = "which package? {name} isn't a URL Pkg can add"
+params = { name = "what was given" }
+meaning = "Julia's Pkg adds a package from a repository URL, and this isn't one."
+fix = "Give the repository's URL (https://…), or the package's name."
+
+[[message]]
+id = "paperboat.msg.not-a-commit"
+title = "'{version}' isn't a full commit"
+params = { version = "what was given" }
+meaning = "A package pinned at a commit needs the commit's full hash."
+fix = "Give all 40 characters of the commit."
+
+[[message]]
+id = "paperboat.msg.runtime-refused"
+title = "{runtime}: {error}"
+params = { runtime = "the runtime", error = "why, in its words" }
+meaning = "The runtime's manifest refused what was asked."
+fix = "Read its words, and change what they name."
+
+[[message]]
+id = "paperboat.msg.command-failed"
+title = "paperboat {command} failed (exit {code}):\n{log}"
+params = { command = "the command", code = "its exit code", log = "its last lines" }
+meaning = "The runtime's package tool failed."
+fix = "Read its last lines."
+
+[[message]]
+id = "paperboat.msg.registry-offline"
+title = "offline: the General registry can't be reached ({error}); paperboat package add julia <name> still adds by name"
+params = { error = "why" }
+meaning = "Searching Julia's packages reads the General registry, which couldn't be fetched."
+fix = "Check the connection; adding a package by its name still works."
+
+[[message]]
+id = "paperboat.msg.registry-empty"
+title = "Registry.toml has no packages"
+meaning = "The General registry was fetched but lists no packages: cut short."
+fix = "Try again."
+
+[[message]]
+id = "paperboat.msg.registry-general"
+title = "the registry is Julia's General; add a {runtime} package by its name (paperboat package add)"
+params = { runtime = "the runtime" }
+meaning = "Only Julia's packages are searched in a registry."
+fix = "Add the package by its name."
+
+[[message]]
+id = "paperboat.msg.search-what"
+title = "search for what? paperboat {command} {args}"
+params = { command = "the command", args = "its arguments" }
+meaning = "Searching needs words to search for."
+fix = "Give them, as the usage line shows."
+
+[[message]]
+id = "paperboat.msg.from-where"
+title = "from where? paperboat {command} {args}"
+params = { command = "the command", args = "its arguments" }
+meaning = "The command needs a source: a folder, a file or a repository URL."
+fix = "Give one, as the usage line shows."
+
+[[message]]
+id = "paperboat.msg.provides-what"
+title = "provides what? paperboat {command} {args}"
+params = { command = "the command", args = "its arguments" }
+meaning = "The command needs the add-on to look for."
+fix = "Give it, as the usage line shows."
+
+[[message]]
+id = "paperboat.msg.check-what"
+title = "check what? paperboat {command} {args}"
+params = { command = "the command", args = "its arguments" }
+meaning = "The command needs what to check."
+fix = "Give it, as the usage line shows."
+
+[[message]]
+id = "paperboat.msg.no-registry-package"
+title = "no package named {package} in the General registry"
+params = { package = "the name given" }
+meaning = "Julia's General registry has no package of that name."
+fix = "Check the name."
+
+# ── packages: Paperboat's ──
+
+[[message]]
+id = "paperboat.msg.no-package-toml"
+title = "no paperboat-package.toml in {folder}"
+params = { folder = "the folder" }
+meaning = "A Paperboat package is a folder with a paperboat-package.toml, and this one has none."
+fix = "Give the package's own folder, or make one (paperboat package new)."
+
+[[message]]
+id = "paperboat.msg.package-invalid"
+title = "{error}"
+params = { error = "what is wrong with the package, and where" }
+meaning = "The package's paperboat-package.toml isn't one Paperboat can install."
+fix = "Fix what it names; paperboat package check says the same before you publish."
+
+[[message]]
+id = "paperboat.msg.no-kind-taker"
+title = "no installed app or runtime takes {kind} · paperboat addon kinds lists the kinds that are"
+params = { kind = "the add-on kind" }
+meaning = "Add-ons of a kind are installed by the app or runtime that takes them, and none installed takes this one."
+fix = "Install the app that takes it, or check the kind with paperboat addon kinds."
+
+[[message]]
+id = "paperboat.msg.kind-twice"
+title = "{kind} is declared by both {first} and {second}: one of them must go"
+params = { kind = "the add-on kind", first = "one app or runtime", second = "the other" }
+meaning = "Two installed apps or runtimes say they take the same kind."
+fix = "Remove one of them."
+
+[[message]]
+id = "paperboat.msg.unreadable-fix"
+title = "{file} can't be read ({error}): fix or remove it"
+params = { file = "the file", error = "why" }
+meaning = "A file Paperboat keeps (what is installed, your indexes) isn't one it can read."
+fix = "Fix it where the error says, or remove it: Paperboat starts afresh."
+
+[[message]]
+id = "paperboat.msg.write-failed"
+title = "could not write {file}"
+params = { file = "the file" }
+meaning = "A file couldn't be written."
+fix = "Check that the folder is writable and there is room on the disk."
+
+[[message]]
+id = "paperboat.msg.cant-remove"
+title = "could not remove {path}: {error}"
+params = { path = "the folder", error = "why" }
+meaning = "A folder couldn't be removed."
+fix = "Check that nothing holds it open, and that you may change it."
+
+[[message]]
+id = "paperboat.msg.with-hint"
+title = "{error}\n{hint}"
+params = { error = "why it couldn't be added by name", hint = "the package that provides it" }
+meaning = "The add-on isn't in the runtime's registry by that name, but a Paperboat package provides it."
+fix = "Install the package it names."
+
+# ── add-ons ──
+
+[[message]]
+id = "paperboat.msg.dry-run-nothing"
+title = "addon add --dry-run checks a runtime's package against yours; an add-on of kind {kind} has nothing to check: leave out --dry-run"
+params = { kind = "the add-on kind" }
+meaning = "Only a runtime's package can be checked before it is installed."
+fix = "Run it again without --dry-run."
+
+[[message]]
+id = "paperboat.msg.runtime-addon-file"
+title = "a runtime add-on is its runtime.toml file"
+meaning = "A runtime is added from its runtime.toml."
+fix = "Give the runtime.toml."
+
+[[message]]
+id = "paperboat.msg.not-a-runtime"
+title = "not a runtime: {error}"
+params = { error = "what is wrong with it" }
+meaning = "The file isn't a runtime manifest Paperboat can read."
+fix = "Fix what it names."
+
+[[message]]
+id = "paperboat.msg.bad-runtime-name"
+title = "runtime name '{name}' isn't one"
+params = { name = "the name" }
+meaning = "A runtime's name is letters, digits and . _ -."
+fix = "Rename it in its runtime.toml."
+
+[[message]]
+id = "paperboat.msg.example-addon-what"
+title = "an example add-on is a folder with an example.toml, or a repository URL"
+meaning = "An example is added from its folder or its repository."
+fix = "Give one of those."
+
+[[message]]
+id = "paperboat.msg.bad-name"
+title = "which name? '{name}' isn't one (letters, digits, . _ -): --name <name>"
+params = { name = "the name" }
+meaning = "An add-on's name is letters, digits and . _ -."
+fix = "Give one with --name."
+
+[[message]]
+id = "paperboat.msg.not-an-example"
+title = "{source} isn't an example: it has no example.toml"
+params = { source = "the folder" }
+meaning = "An example is a folder with an example.toml."
+fix = "Give an example's folder."
+
+[[message]]
+id = "paperboat.msg.app-addon-folder"
+title = "an app add-on is a folder (its release, or a checkout): paperboat app install installs releases"
+meaning = "An app is added from its folder."
+fix = "Give the folder, or install the app's release with paperboat app install."
+
+[[message]]
+id = "paperboat.msg.not-a-source"
+title = "'{source}' isn't a folder, a file or a repository URL"
+params = { source = "what was given" }
+meaning = "An add-on comes from a folder, a file or a repository."
+fix = "Check the path or the URL."
+
+[[message]]
+id = "paperboat.msg.no-install-command"
+title = "{by} declares {kind} but no install command for it"
+params = { by = "the app or runtime", kind = "the add-on kind" }
+meaning = "The app or runtime that takes the kind doesn't say how to install it."
+fix = "Tell its authors; update it when they have."
+
+[[message]]
+id = "paperboat.msg.no-remove-command"
+title = "{by} declares {kind} but no remove command for it"
+params = { by = "the app or runtime", kind = "the add-on kind" }
+meaning = "The app or runtime that takes the kind doesn't say how to remove it."
+fix = "Tell its authors; update it when they have."
+
+[[message]]
+id = "paperboat.msg.addon-install-failed"
+title = "{by} could not install {kind} {name} (exit {code})"
+params = { by = "the app or runtime", kind = "the add-on kind", name = "the add-on", code = "its exit code" }
+meaning = "The app or runtime that takes the add-on failed to install it; what it said is above."
+fix = "Read what it said, and try again."
+
+[[message]]
+id = "paperboat.msg.addon-install-failed-why"
+title = "{by} could not install {kind} {name} (exit {code}): {error}"
+params = { by = "the app or runtime", kind = "the add-on kind", name = "the add-on", code = "its exit code", error = "the last it said" }
+meaning = "The app or runtime that takes the add-on failed to install it, and took out what it had written; the end of what it said is given."
+fix = "Read what it said, and try again."
+
+[[message]]
+id = "paperboat.msg.addon-still-waits"
+title = "{package} is installed, but its {kind} {name} still waits · paperboat package doctor --fix installs it"
+params = { package = "the package", kind = "the add-on kind", name = "the add-on" }
+meaning = "The app that takes this add-on is here now, but the add-on isn't installed yet. Installing the package again isn't the way."
+fix = "Run paperboat package doctor --fix."
+
+[[message]]
+id = "paperboat.msg.addon-still-waits-failed"
+title = "{package} is installed, but its {kind} {name} still waits (its install failed: {error}) · fix that, then paperboat package doctor --fix installs it"
+params = { package = "the package", kind = "the add-on kind", name = "the add-on", error = "why its install failed" }
+meaning = "The add-on's install failed when the app that takes it came, so the package isn't whole."
+fix = "Fix what its install said, then run paperboat package doctor --fix."
+
+[[message]]
+id = "paperboat.msg.addon-remove-failed"
+title = "{by} could not remove {kind} {name} (exit {code})"
+params = { by = "the app or runtime", kind = "the add-on kind", name = "the add-on", code = "its exit code" }
+meaning = "The app or runtime that takes the add-on failed to remove it; what it said is above."
+fix = "Read what it said, and try again."
+
+[[message]]
+id = "paperboat.msg.addon-not-added"
+title = "no {kind} {name}{where} was added · paperboat addon list"
+params = { kind = "the add-on kind", name = "the add-on", where = "the folder, when one was given" }
+meaning = "No add-on of that kind and name is installed."
+fix = "Check with paperboat addon list."
+
+[[message]]
+id = "paperboat.msg.addon-from-package"
+title = "{kind} {name} came with package {package}: paperboat package remove {package}"
+params = { kind = "the add-on kind", name = "the add-on", package = "its package" }
+meaning = "An add-on that came with a package goes with its package."
+fix = "Remove the package (the command it gives)."
+
+[[message]]
+id = "paperboat.msg.addon-step-failed"
+title = "{kind} {name} failed (exit {code})"
+params = { kind = "the add-on kind", name = "the add-on", code = "its exit code" }
+meaning = "Installing one of the package's add-ons failed; what it said is above."
+fix = "Read what it said, and try again."
+
+[[message]]
+id = "paperboat.msg.addon-not-package"
+title = "{kind} {name} isn't {package}'s again"
+params = { kind = "the add-on kind", name = "the add-on", package = "the package" }
+meaning = "Putting a package back, one of its add-ons didn't come back as the package's."
+fix = "Run paperboat package doctor --fix."
+
+# ── package archives, new packages ──
+
+[[message]]
+id = "paperboat.msg.archive-refused"
+title = "{file} {why}: refused, nothing was installed"
+params = { file = "the archive", why = "what it holds that a package never does" }
+meaning = "A package archive is unpacked only when every member is a plain file, folder or link inside it, within the size limits."
+fix = "Nothing to do with this archive: get the package from its source."
+
+[[message]]
+id = "paperboat.msg.not-an-archive"
+title = "{file} isn't a package archive (tar: {error})"
+params = { file = "the file", error = "what tar said" }
+meaning = "A .pbpkg is a gzip tarball of a package's folder, and this isn't one."
+fix = "Check the file; paperboat package pack makes one."
+
+[[message]]
+id = "paperboat.msg.tar-failed"
+title = "tar couldn't unpack {file}: {error}"
+params = { file = "the archive", error = "what tar said" }
+meaning = "The archive passed the checks but couldn't be unpacked."
+fix = "Check there is room on the disk, and try again."
+
+[[message]]
+id = "paperboat.msg.bad-package-name"
+title = "'{name}' isn't a package name (a-z, 0-9 and -)"
+params = { name = "the name" }
+meaning = "A package's name is lower-case letters, digits and -."
+fix = "Give one."
+
+[[message]]
+id = "paperboat.msg.folder-there"
+title = "{folder} is there already"
+params = { folder = "the folder" }
+meaning = "Paperboat never writes over a folder that is there."
+fix = "Give another name or place, or move the folder."
+
+[[message]]
+id = "paperboat.msg.too-many-files"
+title = "{folder} has more than 2000 files: choose the folder that holds yours"
+params = { folder = "the folder" }
+meaning = "A package is made from your files, and this folder holds too many to be them."
+fix = "Choose the folder that holds the package's files."
+
+[[message]]
+id = "paperboat.msg.hub-or-to"
+title = "--hub or --to: a package goes in a hub's packages/ or a folder, not both"
+meaning = "A package is made in one place."
+fix = "Give one of the two."
+
+[[message]]
+id = "paperboat.msg.is-a-folder"
+title = "{path} is a folder: name the files in it"
+params = { path = "the folder" }
+meaning = "A package is made from files."
+fix = "Name the files."
+
+[[message]]
+id = "paperboat.msg.no-file"
+title = "no file {path}"
+params = { path = "the path" }
+meaning = "There is no file at the path."
+fix = "Check the path."
+
+[[message]]
+id = "paperboat.msg.no-maker"
+title = "no installed app or runtime makes an add-on of {file} · paperboat addon kinds"
+params = { file = "the file" }
+meaning = "Each file becomes an add-on of the app or runtime that takes it, and none installed takes this one."
+fix = "Install the app that takes it, or leave the file out."
+
+[[message]]
+id = "paperboat.msg.maker-twice"
+title = "{file} is taken by both {first} and {second}: make it with one of them only"
+params = { file = "the file", first = "one app or runtime", second = "the other" }
+meaning = "Two installed apps or runtimes take the file."
+fix = "Make the package from the app whose file it is."
+
+[[message]]
+id = "paperboat.msg.bad-licence"
+title = "'{licence}' isn't a licence (an SPDX identifier or expression: MIT, Apache-2.0 OR MIT)"
+params = { licence = "what was given" }
+meaning = "A package's licence is an SPDX identifier or expression."
+fix = "Give one, as the examples show."
+
+[[message]]
+id = "paperboat.msg.package-not-made"
+title = "can't make that package: {error}"
+params = { error = "why" }
+meaning = "The package's manifest couldn't be made from what was given."
+fix = "Fix what it names."
+
+[[message]]
+id = "paperboat.msg.named-twice"
+title = "{file} is named twice: rename one of them"
+params = { file = "the file's name" }
+meaning = "Two of the files have the same name, and a package's files sit side by side."
+fix = "Rename one of them."
+
+[[message]]
+id = "paperboat.msg.addon-path-outside"
+title = "addon[{index}] {kind} {name}: its path {path} isn't in the package"
+params = { index = "the add-on's place in the manifest", kind = "its kind", name = "its name", path = "its path" }
+meaning = "An add-on's files are inside its package's folder."
+fix = "Fix the path in paperboat-package.toml."
+
+[[message]]
+id = "paperboat.msg.packed-already"
+title = "{file} is packed already: a change is a new version (package.version)"
+params = { file = "the archive" }
+meaning = "A version of a package is packed once; a change is another version."
+fix = "Raise package.version in paperboat-package.toml, then pack again."
+
+[[message]]
+id = "paperboat.msg.pack-failed"
+title = "could not pack {folder}: {error}"
+params = { folder = "the package", error = "what tar said" }
+meaning = "The archive couldn't be made."
+fix = "Check there is room on the disk."
+
+[[message]]
+id = "paperboat.msg.could-not-write"
+title = "could not write {path}: {error}"
+params = { path = "the file", error = "why" }
+meaning = "A file couldn't be written."
+fix = "Check that the folder is writable and there is room on the disk."
+
+# ── hubs ──
+
+[[message]]
+id = "paperboat.msg.not-a-hub"
+title = "{folder} isn't a hub: no .malachite/hub.toml"
+params = { folder = "the folder" }
+meaning = "A hub is a folder Malachite keeps, with .malachite/hub.toml."
+fix = "Give a hub's folder; open the folder in Malachite to make it one."
+
+[[message]]
+id = "paperboat.msg.hub-no-id"
+title = "{file} has no id: open the hub in Malachite once"
+params = { file = "the hub's hub.toml" }
+meaning = "A hub gets its id the first time Malachite opens it."
+fix = "Open the hub in Malachite, then try again."
+
+[[message]]
+id = "paperboat.msg.hub-unreadable"
+title = "{file} can't be read: {error}"
+params = { file = "the file", error = "where, and why" }
+meaning = "The hub's hub.toml isn't one Paperboat can read."
+fix = "Fix it where the error says."
+
+[[message]]
+id = "paperboat.msg.hub-has-package"
+title = "{hub} already has {package} in its [packages]"
+params = { hub = "the hub", package = "the package" }
+meaning = "The hub already uses the package."
+fix = "Nothing to do; change its entry in hub.toml to change the version."
+
+[[message]]
+id = "paperboat.msg.hub-unwritten"
+title = "can't add {package} to {file}: it didn't read back as written"
+params = { package = "the package", file = "the hub's hub.toml" }
+meaning = "Paperboat writes the line and reads the file again, and the package wasn't there."
+fix = "Write the package's line in [packages] yourself."
+
+[[message]]
+id = "paperboat.msg.hub-packages-form"
+title = "can't add {package} to {file}: {error} · its [packages] is written inline or by dotted keys: write it as a [packages] table"
+params = { package = "the package", file = "the hub's hub.toml", error = "why" }
+meaning = "Paperboat adds a line to a [packages] table, and this file writes its packages another way."
+fix = "Write them as a [packages] table, then try again."
+
+[[message]]
+id = "paperboat.msg.hub-package-name"
+title = "{file}: [packages] {name} isn't a package name"
+params = { file = "the hub's hub.toml", name = "the entry" }
+meaning = "Each entry of a hub's [packages] is a package's name."
+fix = "Fix the name."
+
+[[message]]
+id = "paperboat.msg.hub-package-outside"
+title = "{file}: [packages] {name}'s path leaves the hub"
+params = { file = "the hub's hub.toml", name = "the entry" }
+meaning = "A hub's own package is inside the hub."
+fix = "Give a path inside the hub (packages/<name>)."
+
+[[message]]
+id = "paperboat.msg.hub-package-entry"
+title = "{file}: [packages] {name}: {error}"
+params = { file = "the hub's hub.toml", name = "the entry", error = "what is wrong with it" }
+meaning = "An entry of a hub's [packages] isn't one Paperboat can read."
+fix = "Fix what it names."
+
+[[message]]
+id = "paperboat.msg.hub-package-value"
+title = "{file}: [packages] {name} is a range (\"^0.2\") or { path = \"packages/{name}\" }"
+params = { file = "the hub's hub.toml", name = "the entry" }
+meaning = "An entry is a version range, or the path of the hub's own package."
+fix = "Write it one of the two ways."
+
+[[message]]
+id = "paperboat.msg.not-hub-package"
+title = "{folder} isn't one of {hub}'s packages ({packages})"
+params = { folder = "the folder", hub = "the hub", packages = "the hub's packages folder" }
+meaning = "A hub's package is installed from the hub's packages folder."
+fix = "Give a folder in it."
+
+[[message]]
+id = "paperboat.msg.installed-elsewhere"
+title = "{package} is installed from {source}, not from hub {hub}: keep yours, or remove it (paperboat package remove {package}) and install the hub's"
+params = { package = "the package", source = "where yours came from", hub = "the hub" }
+meaning = "You have the package from somewhere else; the hub's isn't installed over it."
+fix = "Keep yours, or remove it and install the hub's."
+
+# ── installing ──
+
+[[message]]
+id = "paperboat.msg.repo-unreadable"
+title = "could not read the repository's folder {repo}: {error}"
+params = { repo = "the folder", error = "why" }
+meaning = "The fetched repository couldn't be read."
+fix = "Try again."
+
+[[message]]
+id = "paperboat.msg.subdir-not-folder"
+title = "its subdir {subdir} isn't a folder in the repository"
+params = { subdir = "the subdir given" }
+meaning = "The package's subdir (#…) isn't a folder of the repository."
+fix = "Check the subdir."
+
+[[message]]
+id = "paperboat.msg.which-package-install"
+title = "which package? paperboat package install <name>[@<range>] | --from <folder>|<git url>[@<tag>]"
+meaning = "Installing needs the package: a name from an index, or a folder or repository."
+fix = "Give one, as the usage line shows."
+
+[[message]]
+id = "paperboat.msg.no-package-at"
+title = "no package at {source}: a folder or a repository URL"
+params = { source = "what was given" }
+meaning = "There is no package where it says."
+fix = "Check the path or the URL."
+
+[[message]]
+id = "paperboat.msg.package-installed-remove"
+title = "{package} {version} is installed · paperboat package remove {package} first"
+params = { package = "the package", version = "the version installed" }
+meaning = "A package from a folder or a repository isn't installed over the one you have."
+fix = "Remove yours first (the command it gives)."
+
+[[message]]
+id = "paperboat.msg.package-cant-install"
+title = "{package} {version} can't be installed; nothing was changed:{why}"
+params = { package = "the package", version = "its version", why = "the problems, one a line" }
+meaning = "The install plan has problems: what is missing or doesn't fit."
+fix = "Read the problems, and change what they name."
+
+[[message]]
+id = "paperboat.msg.needs-package"
+title = "{package} needs package {dep} {range}{have}: install it first (paperboat package install --from …)"
+params = { package = "the package", dep = "the package it needs", range = "the versions it takes", have = "the version you have, when you have one" }
+meaning = "A package from a folder needs another, which isn't installed in a version it takes."
+fix = "Install that one first."
+
+[[message]]
+id = "paperboat.msg.install-rolled-back"
+title = "{package} {version} was not installed: {error}{undone}"
+params = { package = "the package", version = "its version", error = "why", undone = "the add-ons taken out again, when there were any" }
+meaning = "Installing failed part way; what it had installed was taken out again."
+fix = "Read why, and try again."
+
+[[message]]
+id = "paperboat.msg.no-installed-package"
+title = "no package {package} is installed · paperboat package list"
+params = { package = "the name given" }
+meaning = "No installed package has the name."
+fix = "Check with paperboat package list."
+
+[[message]]
+id = "paperboat.msg.needed-by"
+title = "{needer} needs it: paperboat package remove {needer} first"
+params = { needer = "the package that needs it" }
+meaning = "Another installed package needs this one."
+fix = "Remove that one first, or keep both."
+
+[[message]]
+id = "paperboat.msg.needs-installed"
+title = "{needer} needs {package} {range}, and {version} is installed"
+params = { needer = "the package that needs it", package = "the package", range = "the versions it takes", version = "the version you have" }
+meaning = "The version you have doesn't fit what the package needs."
+fix = "Update the package (paperboat package update), or install another version of the one that needs it."
+
+[[message]]
+id = "paperboat.msg.needs-planned"
+title = "{needer} needs {package} {range}, and the plan has {version}"
+params = { needer = "the package that needs it", package = "the package", range = "the versions it takes", version = "the version the plan chose" }
+meaning = "Two packages being installed need versions of a third that don't fit together."
+fix = "Install them one at a time, or other versions of them."
+
+[[message]]
+id = "paperboat.msg.dependency-circle"
+title = "the dependencies go round in a circle: {package} needs itself"
+params = { package = "the package" }
+meaning = "The package needs itself, through the packages it needs."
+fix = "Tell the package's authors."
+
+[[message]]
+id = "paperboat.msg.no-version"
+title = "no version of {package} in {range}{index} · paperboat package search {package}"
+params = { package = "the package", range = "the versions asked for", index = "the index, when one was named" }
+meaning = "The indexes have the package, but no version in that range."
+fix = "Search for its versions, and ask for one they have."
+
+[[message]]
+id = "paperboat.msg.no-package-in"
+title = "no package {package} in {where} · paperboat package search, paperboat index list"
+params = { package = "the package", where = "the indexes, or the index named" }
+meaning = "No index has a package of that name."
+fix = "Check the name, and the indexes you have."
+
+[[message]]
+id = "paperboat.msg.installed-update"
+title = "{package} is installed · paperboat package update {package}"
+params = { package = "the package" }
+meaning = "The package is installed already."
+fix = "Update it with the command it gives."
+
+[[message]]
+id = "paperboat.msg.no-index"
+title = "no index {index} · paperboat index list"
+params = { index = "the name given" }
+meaning = "There is no index of that name."
+fix = "Check with paperboat index list."
+
+[[message]]
+id = "paperboat.msg.index-rewrote"
+title = "index {index} rewrote {package} {version} since it was installed here (its pins changed): refused, nothing was installed · --accept-rewrite takes the new one"
+params = { index = "the index", package = "the package", version = "its version" }
+meaning = "A version of a package is never supposed to change, and the index changed this one's pins."
+fix = "Take the new one with --accept-rewrite if you trust the index."
+
+[[message]]
+id = "paperboat.msg.install-undone"
+title = "{error}\n{undone}, installed for it, removed again"
+params = { error = "why", undone = "the packages installed for it" }
+meaning = "Installing failed, and the packages installed for it were taken out again."
+fix = "Read why, and try again."
+
+# ── updating, removing ──
+
+[[message]]
+id = "paperboat.msg.no-index-has"
+title = "no index has {package} {version}, so {package} stays at {was}"
+params = { package = "the package", version = "the version asked for", was = "the version you have" }
+meaning = "No index has the version asked for."
+fix = "Search for its versions (paperboat package search)."
+
+[[message]]
+id = "paperboat.msg.update-not-restored"
+title = "{package} {version} failed ({error}), and {was} couldn't be put back ({why}): paperboat package install --from {kept}"
+params = { package = "the package", version = "the new version", error = "why it failed", was = "the version you had", why = "why it couldn't be put back", kept = "where the old one is kept" }
+meaning = "The update failed, and the version you had couldn't be put back."
+fix = "Install the old one from where it is kept (the command it gives)."
+
+[[message]]
+id = "paperboat.msg.update-back"
+title = "{error}; {package} {was} is back"
+params = { error = "why the update failed", package = "the package", was = "the version you had" }
+meaning = "The update failed; the version you had is back."
+fix = "Read why, and try again."
+
+[[message]]
+id = "paperboat.msg.update-failed-back"
+title = "{package} {version} failed ({error}); {package} {was} is back"
+params = { package = "the package", version = "the new version", error = "why", was = "the version you had" }
+meaning = "The update failed; the version you had is back."
+fix = "Read why, and try again."
+
+[[message]]
+id = "paperboat.msg.comes-with-app"
+title = "{package} comes with {app}: it goes when {app} goes"
+params = { package = "the package", app = "the app" }
+meaning = "An app's own packages are installed and removed with it."
+fix = "Nothing to do; uninstalling the app removes it."
+
+[[message]]
+id = "paperboat.msg.updates-with-app"
+title = "{package} comes with {app}: it updates when {app} updates"
+params = { package = "the package", app = "the app" }
+meaning = "An app pins its own packages; they update with it."
+fix = "Update the app (paperboat app update)."
+
+[[message]]
+id = "paperboat.msg.tags-unread"
+title = "could not read the tags of {url}: {error}"
+params = { url = "the repository", error = "what git said" }
+meaning = "Updating a package from a repository reads its tags, which couldn't be read."
+fix = "Check the connection and the URL."
+
+[[message]]
+id = "paperboat.msg.addons-projects"
+title = "{package}'s add-ons are in more than one project: paperboat package doctor --fix installs them for you first"
+params = { package = "the package" }
+meaning = "The package's add-ons were installed per folder, from before packages were yours in every folder."
+fix = "Run the command it gives, then update."
+
+[[message]]
+id = "paperboat.msg.index-gone"
+title = "{package} came from index {index}, which isn't there any more · paperboat index list"
+params = { package = "the package", index = "the index" }
+meaning = "The index the package came from was removed."
+fix = "Add the index again, or install the package from another."
+
+[[message]]
+id = "paperboat.msg.package-renamed"
+title = "{source} is package {name} now, not {package}"
+params = { source = "the folder or repository", name = "the package there now", package = "the one you have" }
+meaning = "The source the package came from holds another package now."
+fix = "Install that one if you want it; keep yours as it is."
+
+[[message]]
+id = "paperboat.msg.update-doesnt-fit"
+title = "{needer} needs {package} {range}: {next} doesn't fit, so {package} stays at {version}"
+params = { needer = "the package that needs it", package = "the package", range = "the versions it takes", next = "the newest", version = "the version you have" }
+meaning = "Another package needs a version the update would leave."
+fix = "Update that one first."
+
+[[message]]
+id = "paperboat.msg.update-cant-install"
+title = "{package} {next} can't install, so {package} stays at {version}:{why}"
+params = { package = "the package", next = "the newest", version = "the version you have", why = "the problems, one a line" }
+meaning = "The update's plan has problems."
+fix = "Read the problems, and change what they name."
+
+[[message]]
+id = "paperboat.msg.no-commit-install"
+title = "{runtime} doesn't install a repository at a commit"
+params = { runtime = "the runtime" }
+meaning = "This runtime's packages can't be pinned at a commit."
+fix = "Give a tag or a version."
+
+[[message]]
+id = "paperboat.msg.source-cant-install"
+title = "its {type} source can't install here"
+params = { type = "the source's type" }
+meaning = "The add-on's source is of a kind this Paperboat doesn't install."
+fix = "Update Paperboat."
+
+# ── indexes ──
+
+[[message]]
+id = "paperboat.msg.index-busy"
+title = "index {index} is {why}: try again when it is done"
+params = { index = "the index", why = "what another command is doing to it" }
+meaning = "Another command is reading or refreshing the index."
+fix = "Wait for it to end, then run this again."
+
+[[message]]
+id = "paperboat.msg.index-bad-key"
+title = "index {index}: the key recorded for it isn't one Ed25519 public key: refused"
+params = { index = "the index" }
+meaning = "The key you recorded for the index isn't one Paperboat can use."
+fix = "Add the index again with its right key (paperboat index add --key)."
+
+[[message]]
+id = "paperboat.msg.index-unsigned"
+title = "index {index} isn't signed (no {file}), but a key is recorded for it: refused"
+params = { index = "the index", file = "the signature file" }
+meaning = "You recorded a key for the index, and it came without a signature."
+fix = "Tell the index's keepers; until it is signed, nothing of it is installed."
+
+[[message]]
+id = "paperboat.msg.index-signature"
+title = "index {index}: its signature doesn't verify with the key recorded for it: refused"
+params = { index = "the index" }
+meaning = "The index wasn't signed with its key: changed on the way, or by someone else."
+fix = "Don't install from it; tell the index's keepers."
+
+[[message]]
+id = "paperboat.msg.index-mismatch"
+title = "index {index}: its index.toml doesn't match its signature: refused"
+params = { index = "the index" }
+meaning = "The index's file isn't the one that was signed."
+fix = "Don't install from it; tell the index's keepers."
+
+[[message]]
+id = "paperboat.msg.index-no-serial"
+title = "index {index} is signed without a serial: refused"
+params = { index = "the index" }
+meaning = "A signed index carries a serial, so an old copy can't be passed off as new."
+fix = "Tell the index's keepers."
+
+[[message]]
+id = "paperboat.msg.index-replayed"
+title = "index {index}: serial {serial} is older than {seen}, already seen here: an old snapshot replayed, refused"
+params = { index = "the index", serial = "its serial", seen = "the newest seen here" }
+meaning = "The index is older than one already read here: an old copy passed off as new."
+fix = "Don't install from it; tell the index's keepers."
+
+[[message]]
+id = "paperboat.msg.bad-index-name"
+title = "'{name}' isn't an index name (a-z, 0-9 and -)"
+params = { name = "the name" }
+meaning = "An index's name is lower-case letters, digits and -."
+fix = "Give one."
+
+[[message]]
+id = "paperboat.msg.index-exists"
+title = "there is an index {index} already"
+params = { index = "the name" }
+meaning = "Index names are unique."
+fix = "Give another name, or remove the one there."
+
+[[message]]
+id = "paperboat.msg.bad-key"
+title = "--key: '{key}' isn't an Ed25519 public key (ssh-ed25519 AAAA…)"
+params = { key = "what was given" }
+meaning = "An index's key is an Ed25519 public key."
+fix = "Give it as ssh-keygen writes it."
+
+[[message]]
+id = "paperboat.msg.not-folder-or-url"
+title = "'{source}' isn't a folder or a repository URL"
+params = { source = "what was given" }
+meaning = "An index comes from a folder or a repository."
+fix = "Check the path or the URL."
+
+[[message]]
+id = "paperboat.msg.index-key-bad"
+title = "its [signing] key isn't an Ed25519 public key"
+meaning = "The index names its signing key, and it isn't one Paperboat can use."
+fix = "Tell the index's keepers."
+
+[[message]]
+id = "paperboat.msg.not-an-index"
+title = "not an index: {error} (an index has index.toml and packages/<name>/<version>.toml)"
+params = { error = "what is wrong with it" }
+meaning = "The source isn't an index Paperboat can read."
+fix = "Check the source."
+
+[[message]]
+id = "paperboat.msg.platform-index"
+title = "{index} is the platform's own index: it can't be removed"
+params = { index = "the index" }
+meaning = "The platform's index comes with Paperboat."
+fix = "Nothing to do."
+
+# ── checks ──
+
+[[message]]
+id = "paperboat.msg.needs-json-list"
+title = "--needs is a JSON list: [{\"kind\":\"toolkit\",\"name\":\"control\",\"range\":\"^0.3.1\"}]"
+meaning = "--needs takes what is needed as a JSON list."
+fix = "Give it as the message shows."
+
+[[message]]
+id = "paperboat.msg.needs-list-form"
+title = "--needs is a JSON list of {kind, name, range}"
+meaning = "--needs takes what is needed as a JSON list."
+fix = "Give each need as an object with kind, name and range."
+
+[[message]]
+id = "paperboat.msg.need-form"
+title = "each need is {\"kind\", \"name\", \"range\"?, \"have\"?}: {need}"
+params = { need = "the need given" }
+meaning = "A need is an object with kind and name, and maybe range and have."
+fix = "Give it in that form."

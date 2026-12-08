@@ -81,7 +81,7 @@ test('the CLI\'s catalogue: every id it says is in it and every one in it is sai
       assert.ok(ids.has(m[1]), `${file}: ${m[1]} isn't in src/cli/messages.toml`);
       used.add(m[1]);
     }
-  assert.ok(used.size > 90, 'the ids read from src/cli');
+  assert.ok(used.size > 200, 'the ids read from src/cli');
   assert.deepEqual([...ids].filter(id => !used.has(id)), [], 'in the catalogue, said nowhere');
   const seen = new Set<string>();
   for (const m of platform) {
@@ -92,10 +92,13 @@ test('the CLI\'s catalogue: every id it says is in it and every one in it is sai
     const holes = new Set([...m.title.matchAll(/\{(\w+)\}/g)].map(x => x[1]));
     assert.deepEqual([...holes].sort(), Object.keys(m.params ?? {}).sort(), `${m.id}: its {values} and params`);
   }
-  // a refusal is said by its id: no Failure with its own words where the CLI's are converted (src/cli/said.hpp)
+  // a refusal is said by its id (src/cli/said.hpp): a Failure is made from the catalogue's words, or passes on the
+  // words of what it caught (the lib's FetchError: its words are the lib's, a later step)
   const main = cli.find(f => f.file === 'src/cli/main.cpp')!.text;
-  for (const words of ['" is missing from this installation"', '"no session named "', '"paperboatd went away"', '"no command \''])
-    assert.ok(!main.includes(`Failure(${words}`) && !main.includes(words.slice(0, -1)), `main.cpp says ${words} inline`);
+  const made = [...main.matchAll(/(?:throw|return) Failure\(([^;]*);/g)].map(m => m[1]);
+  assert.deepEqual(made.filter(m => !/^said::words\(|^e\.what\(\), e\.code\)$/.test(m) && !m.startsWith('e.what(), code == 0')), [],
+    'a Failure with its own words: say(id, values)');
+  assert.doesNotMatch(main, /Failure [a-z]+\("/, 'a Failure with its own words');
 });
 
 test('a failed command\'s toast links Learn more to the CLI\'s message, in the platform\'s docs', () => {

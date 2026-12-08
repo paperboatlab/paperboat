@@ -4,6 +4,8 @@
 // `npm run docs:export -w @paperboat/launcher` writes the catalogue to docs/export/paperboat/messages.json.
 #pragma once
 
+#include <algorithm>
+#include <cctype>
 #include <initializer_list>
 #include <stdexcept>
 #include <string>
@@ -41,6 +43,12 @@ inline std::string words(std::string_view id, Values values = {}) {
         }
         out.append(t.substr(i, open - i));
         const auto key = t.substr(open + 1, close - open - 1);
+        // a hole is {word}, as the kit's: any other brace is the words' own (`{ path = "packages/{name}" }`)
+        if (key.empty() || !std::ranges::all_of(key, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; })) {
+          out += '{';
+          i = open + 1;
+          continue;
+        }
         bool filled = false;
         for (const auto& [k, v] : values)
           if (k == key) {

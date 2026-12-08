@@ -492,6 +492,626 @@
       "id": "paperboat.msg.dev-channel",
       "kind": "message",
       "title": "the dev channel builds from main: update your checkout"
+    },
+    {
+      "id": "paperboat.msg.packages-wrong-runtime",
+      "kind": "message",
+      "title": "packages are for the {runtimes} runtimes, not {runtime}"
+    },
+    {
+      "id": "paperboat.msg.check-stopped",
+      "kind": "message",
+      "title": "the check of {packages} against your packages stopped before it finished (exit {code}{signal}); nothing was changed: try again{log}"
+    },
+    {
+      "id": "paperboat.msg.conflicts",
+      "kind": "message",
+      "title": "{packages} can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n{why}"
+    },
+    {
+      "id": "paperboat.msg.no-user-scope",
+      "kind": "message",
+      "title": "{runtime} has no user scope (no [packages] user_start in its runtime.toml), so its packages can't be installed: packages are installed for you, in every folder"
+    },
+    {
+      "id": "paperboat.msg.no-project-folder",
+      "kind": "message",
+      "title": "no project folder {path}"
+    },
+    {
+      "id": "paperboat.msg.project-folder-only",
+      "kind": "message",
+      "title": "a folder installs for every folder only: leave out --project"
+    },
+    {
+      "id": "paperboat.msg.bad-package-spec",
+      "kind": "message",
+      "title": "which name? {name} can't be a package's"
+    },
+    {
+      "id": "paperboat.msg.not-a-pkg-url",
+      "kind": "message",
+      "title": "which package? {name} isn't a URL Pkg can add"
+    },
+    {
+      "id": "paperboat.msg.not-a-commit",
+      "kind": "message",
+      "title": "'{version}' isn't a full commit"
+    },
+    {
+      "id": "paperboat.msg.runtime-refused",
+      "kind": "message",
+      "title": "{runtime}: {error}"
+    },
+    {
+      "id": "paperboat.msg.command-failed",
+      "kind": "message",
+      "title": "paperboat {command} failed (exit {code}):\n{log}"
+    },
+    {
+      "id": "paperboat.msg.registry-offline",
+      "kind": "message",
+      "title": "offline: the General registry can't be reached ({error}); paperboat package add julia <name> still adds by name"
+    },
+    {
+      "id": "paperboat.msg.registry-empty",
+      "kind": "message",
+      "title": "Registry.toml has no packages"
+    },
+    {
+      "id": "paperboat.msg.registry-general",
+      "kind": "message",
+      "title": "the registry is Julia's General; add a {runtime} package by its name (paperboat package add)"
+    },
+    {
+      "id": "paperboat.msg.search-what",
+      "kind": "message",
+      "title": "search for what? paperboat {command} {args}"
+    },
+    {
+      "id": "paperboat.msg.from-where",
+      "kind": "message",
+      "title": "from where? paperboat {command} {args}"
+    },
+    {
+      "id": "paperboat.msg.provides-what",
+      "kind": "message",
+      "title": "provides what? paperboat {command} {args}"
+    },
+    {
+      "id": "paperboat.msg.check-what",
+      "kind": "message",
+      "title": "check what? paperboat {command} {args}"
+    },
+    {
+      "id": "paperboat.msg.no-registry-package",
+      "kind": "message",
+      "title": "no package named {package} in the General registry"
+    },
+    {
+      "id": "paperboat.msg.no-package-toml",
+      "kind": "message",
+      "title": "no paperboat-package.toml in {folder}"
+    },
+    {
+      "id": "paperboat.msg.package-invalid",
+      "kind": "message",
+      "title": "{error}"
+    },
+    {
+      "id": "paperboat.msg.no-kind-taker",
+      "kind": "message",
+      "title": "no installed app or runtime takes {kind} · paperboat addon kinds lists the kinds that are"
+    },
+    {
+      "id": "paperboat.msg.kind-twice",
+      "kind": "message",
+      "title": "{kind} is declared by both {first} and {second}: one of them must go"
+    },
+    {
+      "id": "paperboat.msg.unreadable-fix",
+      "kind": "message",
+      "title": "{file} can't be read ({error}): fix or remove it"
+    },
+    {
+      "id": "paperboat.msg.write-failed",
+      "kind": "message",
+      "title": "could not write {file}"
+    },
+    {
+      "id": "paperboat.msg.cant-remove",
+      "kind": "message",
+      "title": "could not remove {path}: {error}"
+    },
+    {
+      "id": "paperboat.msg.with-hint",
+      "kind": "message",
+      "title": "{error}\n{hint}"
+    },
+    {
+      "id": "paperboat.msg.dry-run-nothing",
+      "kind": "message",
+      "title": "addon add --dry-run checks a runtime's package against yours; an add-on of kind {kind} has nothing to check: leave out --dry-run"
+    },
+    {
+      "id": "paperboat.msg.runtime-addon-file",
+      "kind": "message",
+      "title": "a runtime add-on is its runtime.toml file"
+    },
+    {
+      "id": "paperboat.msg.not-a-runtime",
+      "kind": "message",
+      "title": "not a runtime: {error}"
+    },
+    {
+      "id": "paperboat.msg.bad-runtime-name",
+      "kind": "message",
+      "title": "runtime name '{name}' isn't one"
+    },
+    {
+      "id": "paperboat.msg.example-addon-what",
+      "kind": "message",
+      "title": "an example add-on is a folder with an example.toml, or a repository URL"
+    },
+    {
+      "id": "paperboat.msg.bad-name",
+      "kind": "message",
+      "title": "which name? '{name}' isn't one (letters, digits, . _ -): --name <name>"
+    },
+    {
+      "id": "paperboat.msg.not-an-example",
+      "kind": "message",
+      "title": "{source} isn't an example: it has no example.toml"
+    },
+    {
+      "id": "paperboat.msg.app-addon-folder",
+      "kind": "message",
+      "title": "an app add-on is a folder (its release, or a checkout): paperboat app install installs releases"
+    },
+    {
+      "id": "paperboat.msg.not-a-source",
+      "kind": "message",
+      "title": "'{source}' isn't a folder, a file or a repository URL"
+    },
+    {
+      "id": "paperboat.msg.no-install-command",
+      "kind": "message",
+      "title": "{by} declares {kind} but no install command for it"
+    },
+    {
+      "id": "paperboat.msg.no-remove-command",
+      "kind": "message",
+      "title": "{by} declares {kind} but no remove command for it"
+    },
+    {
+      "id": "paperboat.msg.addon-install-failed",
+      "kind": "message",
+      "title": "{by} could not install {kind} {name} (exit {code})"
+    },
+    {
+      "id": "paperboat.msg.addon-remove-failed",
+      "kind": "message",
+      "title": "{by} could not remove {kind} {name} (exit {code})"
+    },
+    {
+      "id": "paperboat.msg.addon-not-added",
+      "kind": "message",
+      "title": "no {kind} {name}{where} was added · paperboat addon list"
+    },
+    {
+      "id": "paperboat.msg.addon-from-package",
+      "kind": "message",
+      "title": "{kind} {name} came with package {package}: paperboat package remove {package}"
+    },
+    {
+      "id": "paperboat.msg.addon-step-failed",
+      "kind": "message",
+      "title": "{kind} {name} failed (exit {code})"
+    },
+    {
+      "id": "paperboat.msg.addon-not-package",
+      "kind": "message",
+      "title": "{kind} {name} isn't {package}'s again"
+    },
+    {
+      "id": "paperboat.msg.archive-refused",
+      "kind": "message",
+      "title": "{file} {why}: refused, nothing was installed"
+    },
+    {
+      "id": "paperboat.msg.not-an-archive",
+      "kind": "message",
+      "title": "{file} isn't a package archive (tar: {error})"
+    },
+    {
+      "id": "paperboat.msg.tar-failed",
+      "kind": "message",
+      "title": "tar couldn't unpack {file}: {error}"
+    },
+    {
+      "id": "paperboat.msg.bad-package-name",
+      "kind": "message",
+      "title": "'{name}' isn't a package name (a-z, 0-9 and -)"
+    },
+    {
+      "id": "paperboat.msg.folder-there",
+      "kind": "message",
+      "title": "{folder} is there already"
+    },
+    {
+      "id": "paperboat.msg.too-many-files",
+      "kind": "message",
+      "title": "{folder} has more than 2000 files: choose the folder that holds yours"
+    },
+    {
+      "id": "paperboat.msg.hub-or-to",
+      "kind": "message",
+      "title": "--hub or --to: a package goes in a hub's packages/ or a folder, not both"
+    },
+    {
+      "id": "paperboat.msg.is-a-folder",
+      "kind": "message",
+      "title": "{path} is a folder: name the files in it"
+    },
+    {
+      "id": "paperboat.msg.no-file",
+      "kind": "message",
+      "title": "no file {path}"
+    },
+    {
+      "id": "paperboat.msg.no-maker",
+      "kind": "message",
+      "title": "no installed app or runtime makes an add-on of {file} · paperboat addon kinds"
+    },
+    {
+      "id": "paperboat.msg.maker-twice",
+      "kind": "message",
+      "title": "{file} is taken by both {first} and {second}: make it with one of them only"
+    },
+    {
+      "id": "paperboat.msg.bad-licence",
+      "kind": "message",
+      "title": "'{licence}' isn't a licence (an SPDX identifier or expression: MIT, Apache-2.0 OR MIT)"
+    },
+    {
+      "id": "paperboat.msg.package-not-made",
+      "kind": "message",
+      "title": "can't make that package: {error}"
+    },
+    {
+      "id": "paperboat.msg.named-twice",
+      "kind": "message",
+      "title": "{file} is named twice: rename one of them"
+    },
+    {
+      "id": "paperboat.msg.addon-path-outside",
+      "kind": "message",
+      "title": "addon[{index}] {kind} {name}: its path {path} isn't in the package"
+    },
+    {
+      "id": "paperboat.msg.packed-already",
+      "kind": "message",
+      "title": "{file} is packed already: a change is a new version (package.version)"
+    },
+    {
+      "id": "paperboat.msg.pack-failed",
+      "kind": "message",
+      "title": "could not pack {folder}: {error}"
+    },
+    {
+      "id": "paperboat.msg.could-not-write",
+      "kind": "message",
+      "title": "could not write {path}: {error}"
+    },
+    {
+      "id": "paperboat.msg.not-a-hub",
+      "kind": "message",
+      "title": "{folder} isn't a hub: no .malachite/hub.toml"
+    },
+    {
+      "id": "paperboat.msg.hub-no-id",
+      "kind": "message",
+      "title": "{file} has no id: open the hub in Malachite once"
+    },
+    {
+      "id": "paperboat.msg.hub-unreadable",
+      "kind": "message",
+      "title": "{file} can't be read: {error}"
+    },
+    {
+      "id": "paperboat.msg.hub-has-package",
+      "kind": "message",
+      "title": "{hub} already has {package} in its [packages]"
+    },
+    {
+      "id": "paperboat.msg.hub-unwritten",
+      "kind": "message",
+      "title": "can't add {package} to {file}: it didn't read back as written"
+    },
+    {
+      "id": "paperboat.msg.hub-packages-form",
+      "kind": "message",
+      "title": "can't add {package} to {file}: {error} · its [packages] is written inline or by dotted keys: write it as a [packages] table"
+    },
+    {
+      "id": "paperboat.msg.hub-package-name",
+      "kind": "message",
+      "title": "{file}: [packages] {name} isn't a package name"
+    },
+    {
+      "id": "paperboat.msg.hub-package-outside",
+      "kind": "message",
+      "title": "{file}: [packages] {name}'s path leaves the hub"
+    },
+    {
+      "id": "paperboat.msg.hub-package-entry",
+      "kind": "message",
+      "title": "{file}: [packages] {name}: {error}"
+    },
+    {
+      "id": "paperboat.msg.hub-package-value",
+      "kind": "message",
+      "title": "{file}: [packages] {name} is a range (\"^0.2\") or { path = \"packages/{name}\" }"
+    },
+    {
+      "id": "paperboat.msg.not-hub-package",
+      "kind": "message",
+      "title": "{folder} isn't one of {hub}'s packages ({packages})"
+    },
+    {
+      "id": "paperboat.msg.installed-elsewhere",
+      "kind": "message",
+      "title": "{package} is installed from {source}, not from hub {hub}: keep yours, or remove it (paperboat package remove {package}) and install the hub's"
+    },
+    {
+      "id": "paperboat.msg.repo-unreadable",
+      "kind": "message",
+      "title": "could not read the repository's folder {repo}: {error}"
+    },
+    {
+      "id": "paperboat.msg.subdir-not-folder",
+      "kind": "message",
+      "title": "its subdir {subdir} isn't a folder in the repository"
+    },
+    {
+      "id": "paperboat.msg.which-package-install",
+      "kind": "message",
+      "title": "which package? paperboat package install <name>[@<range>] | --from <folder>|<git url>[@<tag>]"
+    },
+    {
+      "id": "paperboat.msg.no-package-at",
+      "kind": "message",
+      "title": "no package at {source}: a folder or a repository URL"
+    },
+    {
+      "id": "paperboat.msg.package-installed-remove",
+      "kind": "message",
+      "title": "{package} {version} is installed · paperboat package remove {package} first"
+    },
+    {
+      "id": "paperboat.msg.package-cant-install",
+      "kind": "message",
+      "title": "{package} {version} can't be installed; nothing was changed:{why}"
+    },
+    {
+      "id": "paperboat.msg.needs-package",
+      "kind": "message",
+      "title": "{package} needs package {dep} {range}{have}: install it first (paperboat package install --from …)"
+    },
+    {
+      "id": "paperboat.msg.install-rolled-back",
+      "kind": "message",
+      "title": "{package} {version} was not installed: {error}{undone}"
+    },
+    {
+      "id": "paperboat.msg.no-installed-package",
+      "kind": "message",
+      "title": "no package {package} is installed · paperboat package list"
+    },
+    {
+      "id": "paperboat.msg.needed-by",
+      "kind": "message",
+      "title": "{needer} needs it: paperboat package remove {needer} first"
+    },
+    {
+      "id": "paperboat.msg.needs-installed",
+      "kind": "message",
+      "title": "{needer} needs {package} {range}, and {version} is installed"
+    },
+    {
+      "id": "paperboat.msg.needs-planned",
+      "kind": "message",
+      "title": "{needer} needs {package} {range}, and the plan has {version}"
+    },
+    {
+      "id": "paperboat.msg.dependency-circle",
+      "kind": "message",
+      "title": "the dependencies go round in a circle: {package} needs itself"
+    },
+    {
+      "id": "paperboat.msg.no-version",
+      "kind": "message",
+      "title": "no version of {package} in {range}{index} · paperboat package search {package}"
+    },
+    {
+      "id": "paperboat.msg.no-package-in",
+      "kind": "message",
+      "title": "no package {package} in {where} · paperboat package search, paperboat index list"
+    },
+    {
+      "id": "paperboat.msg.installed-update",
+      "kind": "message",
+      "title": "{package} is installed · paperboat package update {package}"
+    },
+    {
+      "id": "paperboat.msg.no-index",
+      "kind": "message",
+      "title": "no index {index} · paperboat index list"
+    },
+    {
+      "id": "paperboat.msg.index-rewrote",
+      "kind": "message",
+      "title": "index {index} rewrote {package} {version} since it was installed here (its pins changed): refused, nothing was installed · --accept-rewrite takes the new one"
+    },
+    {
+      "id": "paperboat.msg.install-undone",
+      "kind": "message",
+      "title": "{error}\n{undone}, installed for it, removed again"
+    },
+    {
+      "id": "paperboat.msg.no-index-has",
+      "kind": "message",
+      "title": "no index has {package} {version}, so {package} stays at {was}"
+    },
+    {
+      "id": "paperboat.msg.update-not-restored",
+      "kind": "message",
+      "title": "{package} {version} failed ({error}), and {was} couldn't be put back ({why}): paperboat package install --from {kept}"
+    },
+    {
+      "id": "paperboat.msg.update-back",
+      "kind": "message",
+      "title": "{error}; {package} {was} is back"
+    },
+    {
+      "id": "paperboat.msg.update-failed-back",
+      "kind": "message",
+      "title": "{package} {version} failed ({error}); {package} {was} is back"
+    },
+    {
+      "id": "paperboat.msg.comes-with-app",
+      "kind": "message",
+      "title": "{package} comes with {app}: it goes when {app} goes"
+    },
+    {
+      "id": "paperboat.msg.updates-with-app",
+      "kind": "message",
+      "title": "{package} comes with {app}: it updates when {app} updates"
+    },
+    {
+      "id": "paperboat.msg.tags-unread",
+      "kind": "message",
+      "title": "could not read the tags of {url}: {error}"
+    },
+    {
+      "id": "paperboat.msg.addons-projects",
+      "kind": "message",
+      "title": "{package}'s add-ons are in more than one project: paperboat package doctor --fix installs them for you first"
+    },
+    {
+      "id": "paperboat.msg.index-gone",
+      "kind": "message",
+      "title": "{package} came from index {index}, which isn't there any more · paperboat index list"
+    },
+    {
+      "id": "paperboat.msg.package-renamed",
+      "kind": "message",
+      "title": "{source} is package {name} now, not {package}"
+    },
+    {
+      "id": "paperboat.msg.update-doesnt-fit",
+      "kind": "message",
+      "title": "{needer} needs {package} {range}: {next} doesn't fit, so {package} stays at {version}"
+    },
+    {
+      "id": "paperboat.msg.update-cant-install",
+      "kind": "message",
+      "title": "{package} {next} can't install, so {package} stays at {version}:{why}"
+    },
+    {
+      "id": "paperboat.msg.no-commit-install",
+      "kind": "message",
+      "title": "{runtime} doesn't install a repository at a commit"
+    },
+    {
+      "id": "paperboat.msg.source-cant-install",
+      "kind": "message",
+      "title": "its {type} source can't install here"
+    },
+    {
+      "id": "paperboat.msg.index-busy",
+      "kind": "message",
+      "title": "index {index} is {why}: try again when it is done"
+    },
+    {
+      "id": "paperboat.msg.index-bad-key",
+      "kind": "message",
+      "title": "index {index}: the key recorded for it isn't one Ed25519 public key: refused"
+    },
+    {
+      "id": "paperboat.msg.index-unsigned",
+      "kind": "message",
+      "title": "index {index} isn't signed (no {file}), but a key is recorded for it: refused"
+    },
+    {
+      "id": "paperboat.msg.index-signature",
+      "kind": "message",
+      "title": "index {index}: its signature doesn't verify with the key recorded for it: refused"
+    },
+    {
+      "id": "paperboat.msg.index-mismatch",
+      "kind": "message",
+      "title": "index {index}: its index.toml doesn't match its signature: refused"
+    },
+    {
+      "id": "paperboat.msg.index-no-serial",
+      "kind": "message",
+      "title": "index {index} is signed without a serial: refused"
+    },
+    {
+      "id": "paperboat.msg.index-replayed",
+      "kind": "message",
+      "title": "index {index}: serial {serial} is older than {seen}, already seen here: an old snapshot replayed, refused"
+    },
+    {
+      "id": "paperboat.msg.bad-index-name",
+      "kind": "message",
+      "title": "'{name}' isn't an index name (a-z, 0-9 and -)"
+    },
+    {
+      "id": "paperboat.msg.index-exists",
+      "kind": "message",
+      "title": "there is an index {index} already"
+    },
+    {
+      "id": "paperboat.msg.bad-key",
+      "kind": "message",
+      "title": "--key: '{key}' isn't an Ed25519 public key (ssh-ed25519 AAAA…)"
+    },
+    {
+      "id": "paperboat.msg.not-folder-or-url",
+      "kind": "message",
+      "title": "'{source}' isn't a folder or a repository URL"
+    },
+    {
+      "id": "paperboat.msg.index-key-bad",
+      "kind": "message",
+      "title": "its [signing] key isn't an Ed25519 public key"
+    },
+    {
+      "id": "paperboat.msg.not-an-index",
+      "kind": "message",
+      "title": "not an index: {error} (an index has index.toml and packages/<name>/<version>.toml)"
+    },
+    {
+      "id": "paperboat.msg.platform-index",
+      "kind": "message",
+      "title": "{index} is the platform's own index: it can't be removed"
+    },
+    {
+      "id": "paperboat.msg.needs-json-list",
+      "kind": "message",
+      "title": "--needs is a JSON list: [{\"kind\":\"toolkit\",\"name\":\"control\",\"range\":\"^0.3.1\"}]"
+    },
+    {
+      "id": "paperboat.msg.needs-list-form",
+      "kind": "message",
+      "title": "--needs is a JSON list of {kind, name, range}"
+    },
+    {
+      "id": "paperboat.msg.need-form",
+      "kind": "message",
+      "title": "each need is {\"kind\", \"name\", \"range\"?, \"have\"?}: {need}"
     }
   ]
 }

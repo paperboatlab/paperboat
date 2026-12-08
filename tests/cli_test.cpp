@@ -6279,7 +6279,7 @@ TEST_CASE("every message the CLI says is in its catalogue, and its {values} fill
   const std::regex said_id(R"re("(paperboat\.msg\.[a-z0-9-]+)")re");
   std::set<std::string> ids;
   for (auto it = std::sregex_iterator(code.begin(), code.end(), said_id); it != std::sregex_iterator(); ++it) ids.insert((*it)[1]);
-  CHECK(ids.size() > 90);
+  CHECK(ids.size() > 200);
   for (const auto& id : ids) {
     INFO(id);
     CHECK_NOTHROW(said::words(id));
