@@ -7033,3 +7033,99 @@ TEST_CASE("the fixture index with an app's package reads here: its app listed be
   CHECK(json::parse(cli({"package", "search", "--json"}, data).stdout_text).size() == 2);
   fs::remove_all(kHome);
 }
+
+// ── apps installed before 0.6.0 (P9 PR 6): adopted by their index package, nothing downloaded; a checkout stays loose ──
+
+namespace {
+// An app as 0.5.0 installed it from its GitHub release: its folder (no link), its marker with the version, no record
+void old_install(const std::string& app, const std::string& version, int port) {
+  const fs::path rel = app_release(app, version, port);
+  fs::create_directories(kHome / "apps");
+  fs::copy(rel, kHome / "apps" / app, fs::copy_options::recursive);
+  std::ofstream(kHome / "apps" / app / "stamp") << "installed by 0.5.0\n";  // gone if anything reinstalled it
+  std::ofstream(kHome / "apps" / (app + ".toml")) << "version = \"" << version << "\"\n";
+}
+}  // namespace
+
+TEST_CASE("apps from before 0.6.0: package doctor --fix adopts each into its index package, nothing downloaded; a checkout stays loose", "[cli][app][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  app_entry(lab, "demoapp", "1.0.0", 30475);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  old_install("demoapp", "1.0.0", 30475);
+  const fs::path checkout = app_release("localapp", "0.1.0", 30480);
+  REQUIRE(cli({"app", "install", "localapp", "--from", checkout.string()}, data).ok());
+  fs::remove_all(kWeb);  // nothing may be downloaded: the web is gone
+  fs::remove_all(kHome / "cache" / "sources");
+
+  // doctor says it, and how
+  auto r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 1.0.0 was installed before 0.6.0: package demoapp (index lab) has it"));
+  CHECK(packages_installed().empty());
+
+  r = cli({"package", "doctor", "--fix"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("adopted app demoapp 1.0.0 into package demoapp (index lab): nothing was downloaded"));
+  const auto pk = packages_installed();
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["name"] == "demoapp");
+  CHECK(pk[0]["version"] == "1.0.0");
+  CHECK(pk[0]["source"] == "index:lab demoapp@1.0.0");
+  CHECK(record("demoapp")["owner"] == "demoapp");
+  CHECK(fs::is_regular_file(kHome / "apps" / "demoapp" / "stamp"));  // never reinstalled
+  CHECK(fs::is_regular_file(kHome / "examples" / "demoapp" / "hello" / "example.toml"));  // from the app's own folder
+  CHECK(record("localapp")["owner"] == "loose");  // a checkout: recorded, never a package's
+  CHECK(record("localapp")["source"] == fs::canonical(checkout).string());
+  const json list = json::parse(cli({"app", "list", "--json"}, data).stdout_text);
+  CHECK(app_named(list, "demoapp")["source"] == "index");
+  CHECK(app_named(list, "localapp")["source"] == "checkout");
+  // again: nothing more to do
+  r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text);
+  CHECK(r.ok());
+
+  // an app.toml that isn't its index's: said
+  std::ofstream(kHome / "apps" / "demoapp" / "app.toml", std::ios::app) << "# changed here\n";
+  r = cli({"package", "doctor"}, data);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp's app.toml isn't the one index lab has for demoapp 1.0.0"));
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
+  CHECK(cli({"app", "uninstall", "localapp"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("apps from before 0.6.0: the first package command adopts them; one at a version the index hasn't is said, and app update installs its package", "[cli][app][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  app_entry(lab, "demoapp", "1.0.0", 30475);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  old_install("demoapp", "1.0.0", 30475);
+  // a package command that changes nothing of the app's adopts it on the way
+  const fs::path other = package_folder("other", "[[addon]]\nkind = \"zed-kind\"\nname = \"z\"\nsource = { path = \"kits/kit-a\" }\n");  // waits
+  auto r = cli({"package", "install", "--from", other.string()}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("adopted app demoapp 1.0.0 into package demoapp"));
+  CHECK(record("demoapp")["owner"] == "demoapp");
+  REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
+  REQUIRE(cli({"package", "remove", "other"}, data).ok());
+
+  // at a version the index hasn't: recorded loose, said; app update installs its package in its place
+  old_install("demoapp", "0.9.0", 30475);
+  r = cli({"package", "doctor", "--fix"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 0.9.0 is in no index at that version (package demoapp has 1.0.0): paperboat app update demoapp"));
+  CHECK(record("demoapp")["owner"] == "loose");
+  CHECK(packages_installed().empty());
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed()[0]["version"] == "1.0.0");
+  CHECK(record("demoapp")["owner"] == "demoapp");
+  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp" / "stamp"));  // the package's copy took its place
+  REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
+  fs::remove_all(kHome);
+}
