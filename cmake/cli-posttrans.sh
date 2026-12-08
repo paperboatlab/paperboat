@@ -9,12 +9,14 @@
 case "${1:-}" in abort-* | triggered | remove | purge) exit 0 ;; esac
 proc=${PAPERBOAT_PROC:-/proc}  # the tests' stand-in for /proc
 for d in "$proc"/[0-9]*; do
-  [ "$(readlink "$d/exe" 2>/dev/null)" = "/usr/bin/paperboatd (deleted)" ] || continue
-  uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$d/status" 2>/dev/null)
   sock=$(tr '\0' '\n' <"$d/cmdline" 2>/dev/null | sed -n '/^--socket$/{n;p;q;}')
+  uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$d/status" 2>/dev/null)
   [ -n "$uid" ] && [ -n "$sock" ] || continue
   entry=$(getent passwd "$uid") || continue
   user=${entry%%:*} home=$(echo "$entry" | cut -d: -f6)
+  # root without CAP_SYS_PTRACE (a container's) can't read another user's exe link: its owner can
+  exe=$(readlink "$d/exe" 2>/dev/null) || exe=$(runuser -u "$user" -- readlink "$d/exe" 2>/dev/null) || continue
+  [ "$exe" = "/usr/bin/paperboatd (deleted)" ] || continue
   runuser -u "$user" -- env HOME="$home" /usr/bin/paperboat daemon stop --if-idle --socket "$sock" >/dev/null 2>&1 </dev/null || :
 done
 exit 0
