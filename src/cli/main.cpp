@@ -2559,8 +2559,9 @@ json toolkits_json(const std::vector<StationToolkit>& kits) {
 
 // What a station's module links (pb#392): Simplicial's pack and start put these in the module's sources hash, so a
 // build image carrying another version makes the module stale.
+fs::path station_folder(Args& a);
 int module_toolkits(Args& a) {
-  const fs::path station = fs::absolute(need_arg(a, "station folder")).lexically_normal();
+  const fs::path station = station_folder(a);
   if (!fs::is_directory(station)) throw say("paperboat.msg.no-folder", {{"path", station.string()}}, 2);
   const auto all = station_toolkits(station);
   if (a.json_out) return print_json({{"toolkits", toolkits_json(all.linked)}, {"missing", all.missing}}), 0;
@@ -2607,8 +2608,16 @@ json install_web_parts(const fs::path& work, const std::vector<StationToolkit>& 
   return done;
 }
 
+// A station folder as given, absolute and normal, never ending in a separator: "." and "lab/opt-01/" have their name
+// (QA of P8, B8: "building 's module")
+fs::path station_folder(Args& a) {
+  fs::path p = fs::absolute(need_arg(a, "station folder")).lexically_normal();
+  if (!p.has_filename() && p.has_parent_path() && p.parent_path() != p) p = p.parent_path();
+  return p;
+}
+
 int module_build(Args& a) {
-  const fs::path station = fs::absolute(need_arg(a, "station folder")).lexically_normal();
+  const fs::path station = station_folder(a);
   if (!fs::is_directory(station)) throw say("paperboat.msg.no-folder", {{"path", station.string()}}, 2);
   if (!fs::is_regular_file(station / "main.cpp"))
     throw say("paperboat.msg.no-main-cpp", {{"station", station.string()}}, 2);
