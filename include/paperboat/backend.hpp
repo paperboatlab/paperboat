@@ -84,8 +84,9 @@ std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::
 // state = where native instances keep their pid records.
 std::unique_ptr<Backend> make_native_backend(const fs::path& state);
 
-// The isolation flags a spec turns into for an OCI engine (also in the run record).
-std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::string& engine, bool selinux);
+// The isolation flags a spec turns into for an OCI engine (also in the run record). rootless: the engine runs as the
+// user (Availability::rootless), so its container root is the user on the host.
+std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::string& engine, bool selinux, bool rootless = false);
 
 std::string which(const std::string& program);  // "" when not on PATH
 

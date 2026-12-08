@@ -49,6 +49,32 @@ the manifest's `mounts.ipc`, `<control socket>.ipc/<lease>`, the daemon's own: s
 A **policy** (only ever weakens the defaults): `network`, `devices` (`["/dev/video0"]`), `gpu`,
 `ipc_host`, `writable_project`.
 
+### Who writes the project
+
+The project is the folder the user opened. Whether a lease's runtime may write it depends on what the
+lease asks for. The rest of the sandbox stays the same in every row: no network unless the policy
+says so, a read-only root, and the package folders as [runtime.md](runtime.md) says.
+
+| the lease asks for | podman, docker | native |
+| --- | --- | --- |
+| nothing (the default) | read-only (`:ro`) | the user's own folder: the runtime is the user's own process, with no sandbox |
+| `policy.writable_project` | read-write (`:rw`); the lease's `weakened` says `writable project` | the same, read-write |
+| `"readonly": true` (an example) | read-only, and refused with `writable_project` | read-only (Landlock, `sandbox-exec`) or refused |
+
+A file the runtime writes in the project belongs to the user, never to root or to another id. Podman
+runs with `--userns=keep-id`, or under its own rootless mapping for a project on FUSE, where container
+root is the user. Rootful docker runs as `--user <uid>:<gid>`. Rootless docker runs as container root,
+which is the user on the host: there, `--user` would be one of the user's subordinate ids. On macOS,
+the podman machine keeps the user's id, and Docker Desktop's shared folders write as the user. The
+native backend runs as the user.
+
+Which apps ask for what. A Julix session and Articula's omc ask for `writable_project` on a folder the
+user opened, so a script's `save("figure.svg", fig)` or CSV lands beside it (the owner, 2026-12-08).
+Both ask for `"readonly": true` on an example. A Simplicial station asks for neither on a folder: the
+station reads its project and writes nothing there. It asks for `"readonly": true` on an example.
+`paperboat package` asks for `writable_project` for a runtime whose `[packages] writes_project` is set,
+for example Julia's `Project.toml`.
+
 ### Read-only projects (examples, pb#85)
 
 `"readonly": true` asks for a project the runtime can read and run but never write: what an app asks

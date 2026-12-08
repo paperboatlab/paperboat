@@ -22,6 +22,8 @@
 #include <numeric>
 #include <tuple>
 
+#include <sys/stat.h>
+
 using namespace test;
 using namespace paperboat;
 using Catch::Matchers::ContainsSubstring;
@@ -729,6 +731,76 @@ TEST_CASE("a read-only project can be read but never written", "[runtime]") {
     rt.open_fast(8);  // its shared memory is in the lease's ipc folder: writable
     CHECK(rt.call_fast(rt.bind(inst, "step"), std::vector<double>{1, 2}) == std::vector<double>{2, 4});
     CHECK_FALSE(fs::exists(rig.project / "__pycache__"));
+  }
+}
+
+// The opened folder is the user's (the owner, 2026-12-08): a Julix session asks for policy.writable_project, so
+// `save("figure.svg", fig)` or a CSV a script writes lands beside the script, the user's own file (keep-id in podman,
+// the user's own process natively), never root's or a subordinate id's. An example (`readonly`) still refuses.
+TEST_CASE("julia: a session with policy.writable_project writes into the opened folder as the user; an example's can't", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  INFO("julia on " << backend);
+  Daemon d;
+  const fs::path project = d.root / "opened";
+  fs::create_directories(project / "scripts");
+  std::ofstream(project / "scripts" / "plot.jl") << "1 + 1\n";
+  d.start();
+  auto control = d.client();
+  const auto owned = [](const fs::path& p) {
+    struct stat st {};
+    return ::stat(p.c_str(), &st) == 0 && st.st_uid == ::getuid() && st.st_gid == ::getgid();
+  };
+
+  SECTION("the opened folder") {
+    const json lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend},
+                                                 {"project", project.string()}, {"policy", {{"writable_project", true}}}});
+    CHECK(lease["readonly"] == false);
+    CHECK(lease["weakened"] == json::array({"writable project"}));
+    RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+    // as Julix runs a script: in its file's folder, then relative names
+    rt.request("eval", {{"code", "cd(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"scripts\")); write(\"figure.svg\", \"<svg/>\"); "
+                                 "mkpath(\"out\"); write(joinpath(\"out\", \"data.csv\"), \"a,b\\n1,2\\n\"); "
+                                 "write(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"top.txt\"), \"x\"); nothing"}});
+    for (const auto& p : {project / "scripts" / "figure.svg", project / "scripts" / "out", project / "scripts" / "out" / "data.csv",
+                          project / "top.txt"}) {
+      INFO(p);
+      CHECK(fs::exists(p));
+      CHECK(owned(p));
+    }
+    std::ifstream csv(project / "scripts" / "out" / "data.csv");
+    CHECK(std::string(std::istreambuf_iterator<char>(csv), {}) == "a,b\n1,2\n");
+    // and it can change and remove the user's files, as the user can
+    rt.request("eval", {{"code", "rm(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"top.txt\")); nothing"}});
+    CHECK_FALSE(fs::exists(project / "top.txt"));
+    control->call("release", {{"lease", lease["id"]}});
+  }
+
+  SECTION("without the policy, a container keeps it read-only (the default)") {
+    if (backend == "native") SKIP("natively a project is the user's own folder, written as the user (docs/control.md)");
+    const json lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()}});
+    RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+    CHECK_THROWS(rt.request("eval", {{"code", "write(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"figure.svg\"), \"<svg/>\")"}}));
+    CHECK_FALSE(fs::exists(project / "figure.svg"));
+    control->call("release", {{"lease", lease["id"]}});
+  }
+
+  SECTION("an example, opened in place, refuses every write, and writable_project can't undo that") {
+    if (backend == "native" && ReadOnlyProject::mechanism().empty()) SKIP("no native sandbox for read-only projects here");
+    CHECK_THROWS_WITH(control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", project.string()},
+                                                {"readonly", true}, {"policy", {{"writable_project", true}}}}),
+                      ContainsSubstring("can't also be writable"));
+    const json lease = control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend},
+                                                 {"project", project.string()}, {"readonly", true}});
+    RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+    try {
+      rt.request("eval", {{"code", "cd(joinpath(ENV[\"PAPERBOAT_PROJECT\"], \"scripts\")); write(\"figure.svg\", \"<svg/>\")"}});
+      FAIL("the write went through");
+    } catch (const RuntimeError& e) {
+      CHECK_THAT(e.what(), ContainsSubstring("is read-only: it is an example; copy it to change it"));
+    }
+    CHECK_FALSE(fs::exists(project / "scripts" / "figure.svg"));
+    control->call("release", {{"lease", lease["id"]}});
   }
 }
 

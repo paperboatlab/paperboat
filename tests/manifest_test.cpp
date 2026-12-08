@@ -243,6 +243,19 @@ TEST_CASE("isolation defaults are the strictest", "[policy]") {
     CHECK(has(g, "/home/u/project:/work/project:ro"));
     CHECK(has(g, "/state/leases/L/ipc:/run/pb:rw"));  // no relabel once labelling is off
   }
+  SECTION("rootless docker runs as its container root, which is the user: a file written in the project is theirs") {
+    // --user uid:gid under rootless docker is one of the user's subordinate ids on the host: a file it writes is owned
+    // by a number, not the user, and it can't write the user's folders at all
+    spec.project = "/home/u/project";
+    spec.policy.writable_project = true;
+    const auto f = isolation_flags(spec, "docker", false, true);
+    CHECK_FALSE(has(f, "--user"));
+    CHECK_FALSE(has(f, "--userns=keep-id"));
+    CHECK(has(f, "/home/u/project:/work/project:rw"));
+    for (const char* x : {"--network=none", "--read-only", "--cap-drop=all", "no-new-privileges"}) CHECK(has(f, x));
+    CHECK(has(isolation_flags(spec, "docker", false, false), "--user"));  // rootful docker: the user's own ids
+    CHECK(has(isolation_flags(spec, "podman", false, true), "--userns=keep-id"));  // podman: keep-id, rootless or not
+  }
   SECTION("a project on FUSE is mounted under podman's own user mapping, not keep-id") {
     spec.project = "/home/u/Cloud/Drive/hub";
     spec.project_on_fuse = true;

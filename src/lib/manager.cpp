@@ -336,7 +336,8 @@ json Manager::acquire(const AcquireRequest& req, int client) {
                     ? std::vector<std::string>{req.readonly ? "native: environment cleaned, project read-only (" +
                                                                   ReadOnlyProject::mechanism() + ")"
                                                             : "native: environment cleaned, no sandbox"}
-                    : isolation_flags(spec, backend->name(), availability_[backend->name()].selinux);
+                    : isolation_flags(spec, backend->name(), availability_[backend->name()].selinux,
+                                      availability_[backend->name()].rootless);
   for (const auto& w : req.policy.weakened()) later({{"event", "policy.weakened"}, {"lease", l.id}, {"runtime", l.runtime}, {"what", w}});
   leases_[l.id] = std::move(lease);
 

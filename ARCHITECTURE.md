@@ -268,7 +268,10 @@ flowchart LR
    the request allows it.
 5. **Strictest by default.** `--network=none`, read-only root, tmpfs `/tmp`, `--cap-drop=all`,
    `no-new-privileges`, pid/memory/cpu limits, project read-only, rootless user mapping. Only a
-   `Policy` weakens it, and each weakening is an event (`policy.weakened`). A `readonly` request (an
+   `Policy` weakens it, and each weakening is an event (`policy.weakened`). A folder the user opened in
+   an app (a Julix session, Articula's omc) asks for `writable_project`: what the runtime writes there is
+   the user's own file, never root's or another id's, on every backend (podman keep-id; docker `--user`,
+   or container root when docker is rootless; native as the user; docs/control.md). A `readonly` request (an
    example) holds the project read-only on every backend, natively too (Landlock, `sandbox-exec`), or
    is refused (docs/control.md). The runtime's user volume (pb#257) is mounted read-only (`/work/user`)
    in every lease of a runtime with a volume per project; only a `scope = "user"` exec lease, with no

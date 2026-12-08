@@ -115,6 +115,7 @@ class OciBackend final : public Backend {
       }
       a.ok = true;
       selinux_ = a.selinux;
+      rootless_ = a.rootless;
     } catch (const std::exception& e) {
       a.detail = engine_ + " info: " + e.what();
     }
@@ -142,7 +143,7 @@ class OciBackend final : public Backend {
     const Manifest& m = *spec.manifest;
     std::vector<std::string> a = {exe_, "run", "-d", "--init", "--name", spec.name};
     for (const auto& [k, v] : spec.labels) a.insert(a.end(), {"--label", k + "=" + v});
-    for (auto& f : isolation_flags(spec, engine_, selinux_)) a.push_back(std::move(f));
+    for (auto& f : isolation_flags(spec, engine_, selinux_, rootless_)) a.push_back(std::move(f));
     for (const auto& [k, v] : m.env) a.insert(a.end(), {"-e", k + "=" + v});
     a.insert(a.end(), {"-e", "PAPERBOAT_IPC=" + m.mounts.at("ipc"), "-e", "PAPERBOAT_MODE=" + spec.mode});
     if (!spec.project.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_PROJECT=" + m.mounts.at("project")});
@@ -252,11 +253,12 @@ class OciBackend final : public Backend {
  private:
   std::string engine_, exe_;
   bool selinux_ = false;
+  bool rootless_ = false;
 };
 
 }  // namespace
 
-std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::string& engine, bool selinux) {
+std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::string& engine, bool selinux, bool rootless) {
   const Manifest& m = *spec.manifest;
   const Policy& p = spec.policy;
   std::vector<std::string> a;
@@ -274,11 +276,14 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
     // keep-id has crun mount as a subuid, which a FUSE mount without allow_other refuses ("cannot stat
     // self/fd/N: Permission denied"); podman's own mapping runs as the user too, as container root.
     if (!spec.project_on_fuse) a.emplace_back("--userns=keep-id");
-  } else {
+  } else if (!rootless) {
 #ifndef _WIN32
     a.insert(a.end(), {"--user", std::to_string(getuid()) + ":" + std::to_string(getgid())});
 #endif
   }
+  // Rootless docker: its container root is the user on the host, and any other id one of the user's subordinate ids, so
+  // --user uid:gid would write the project, work and package folders as a number that isn't the user (and couldn't
+  // write them at all). Root in the container, with no capabilities and no new privileges, is the user's own files' owner.
   // SELinux: the daemon's own folders are relabelled (:Z, private to this container); a user's project
   // never is, so a project mount turns labelling off for this container (as Squero MX#73 found).
   const bool user_files = !spec.project.empty() || !spec.source.empty();  // a source folder is the user's too
