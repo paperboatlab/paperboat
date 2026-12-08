@@ -48,6 +48,13 @@ desc = "Remove an app; your projects stay"
 group = "Apps"
 
 [[command]]
+id = "app.check"
+name = "app check"
+args = "[<folder>]"
+desc = "Check an app's folder: its app.toml and its commands"
+group = "Apps"
+
+[[command]]
 id = "app.stop"
 name = "app stop"
 args = "<app>"

@@ -430,21 +430,21 @@ std::string channel() {
 
 // ── apps and sessions ──
 
-toml::table registry_entry(const std::string& app) {
-  for (auto& e : entries(load_toml("apps.toml"), "apps"))
-    if (e["name"].value_or(std::string()) == app) return e;
-  throw Failure("no app named " + app + " in the registry; paperboat app list shows them", 2);
+// Where an app's entry came from, for its messages: "apps.toml: <app>'s", or "<folder>/app.toml:" for an app's own.
+std::string entry_of(const toml::table& e) {
+  if (const auto f = e["_from"].value<std::string>()) return *f + ":";
+  return "apps.toml: " + e["name"].value_or(std::string()) + "'s";
 }
 
 // The add-on kinds an app uses (`uses = ["julia-package"]`, pb#258): an app hears packages.changed for these. The
 // kinds it declares itself (addons.toml) it uses too; a runtime's kind (julia-package) only when it says so.
 json app_uses(const toml::table& e) {
   json out = json::array();
-  if (e["uses"] && !e["uses"].as_array()) throw Failure("apps.toml: " + e["name"].value_or(std::string()) + "'s uses is a list of kinds: uses = [\"julia-package\"]");
+  if (e["uses"] && !e["uses"].as_array()) throw Failure(entry_of(e) + " uses is a list of kinds: uses = [\"julia-package\"]");
   if (const auto* u = e["uses"].as_array())
     for (const auto& x : *u) {
       const auto kind = x.value<std::string>();
-      if (!kind || !valid_addon_name(*kind)) throw Failure("apps.toml: " + e["name"].value_or(std::string()) + "'s uses has a kind that isn't one: letters, digits, . _ -");
+      if (!kind || !valid_addon_name(*kind)) throw Failure(entry_of(e) + " uses has a kind that isn't one: letters, digits, . _ -");
       out.push_back(*kind);
     }
   return out;
@@ -454,14 +454,197 @@ json app_uses(const toml::table& e) {
 // (`packages = { julixplot = "0.4.1" }`). The app pins them: they install and go with it.
 json app_pins(const toml::table& e) {
   json out = json::object();
-  if (e["packages"] && !e["packages"].as_table()) throw Failure("apps.toml: " + e["name"].value_or(std::string()) + "'s packages is a table: packages = { julixplot = \"0.4.1\" }");
+  if (e["packages"] && !e["packages"].as_table()) throw Failure(entry_of(e) + " packages is a table: packages = { julixplot = \"0.4.1\" }");
   if (const auto* t = e["packages"].as_table())
     for (const auto& [name, v] : *t) {
       const auto version = v.value<std::string>();
       if (!version || !valid_version(*version))
-        throw Failure("apps.toml: " + e["name"].value_or(std::string()) + " pins " + std::string(name.str()) + " at a version that isn't one: exact, as \"0.4.1\"");
+        throw Failure(entry_of(e) + " packages pins " + std::string(name.str()) + " at a version that isn't one: exact, as \"0.4.1\"");
       out[std::string(name.str())] = *version;
     }
+  return out;
+}
+
+// The file types an app opens (paperboat-ui#116): bare extensions, lower case, without the dot.
+json app_opens(const toml::table& e) {
+  json out = json::array();
+  if (e["opens"] && !e["opens"].as_array()) throw Failure(entry_of(e) + " opens is a list: opens = [\"md\"]");
+  if (const auto* o = e["opens"].as_array())
+    for (const auto& x : *o) {
+      const auto ext = x.value<std::string>();
+      if (!ext || ext->empty() || !std::ranges::all_of(*ext, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }))
+        throw Failure(entry_of(e) + " opens has " + (ext ? "\"" + *ext + "\"" : std::string("a value that isn't a string")) + ": extensions in lower case, without the dot");
+      out.push_back(*ext);
+    }
+  return out;
+}
+
+// The first words an app's commands add (its entry's `commands`), as listed; a value that isn't a string is skipped.
+std::vector<std::string> app_words(const toml::table& e) {
+  std::vector<std::string> out;
+  if (const auto* c = e["commands"].as_array())
+    for (const auto& x : *c)
+      if (const auto w = x.value<std::string>()) out.push_back(*w);
+  return out;
+}
+
+// ── an app's own manifest, app.toml at the top of its folder (P9, pb#261) ──
+// It says what the app is, as its apps.toml entry did: an installed app's own app.toml wins over that entry, and an app
+// with one needs none. It has no version and no repo: the version is its package's, and so is where it comes from.
+
+const std::vector<std::string_view> kAppKeys = {"name", "label", "description", "launch", "port", "icon",
+                                                "runtimes", "commands", "opens", "uses", "packages"};
+
+// A path an app.toml names in its folder (`launch`, `icon`): relative, and inside it once its links are followed.
+std::string inside_folder(const fs::path& folder, const std::string& rel) {
+  const fs::path p(rel);
+  if (rel.empty() || p.is_absolute() || p.has_root_name()) return "'" + rel + "' isn't a path inside the app's folder";
+  const fs::path normal = p.lexically_normal();
+  if (normal.empty() || *normal.begin() == "..") return "'" + rel + "' isn't a path inside the app's folder";
+  std::error_code ec;
+  const fs::path base = fs::canonical(folder, ec), real = fs::canonical(folder / normal, ec);
+  if (ec) return "the folder has no " + rel;
+  const auto [end, _] = std::ranges::mismatch(base, real);
+  if (end != base.end() || real == base) return "'" + rel + "' leads out of the app's folder";
+  return "";
+}
+
+// Every problem of a folder's app.toml `t` (already parsed), each as "<file>: <key> …"; none: it is good.
+std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& folder) {
+  const std::string file = (folder / "app.toml").string();
+  std::vector<std::string> out;
+  const auto bad = [&](const std::string& key, const std::string& what) { out.push_back(file + ": " + key + " " + what); };
+  for (const auto& [k, v] : t) {
+    if (k.str() == "version") bad("version", "isn't for app.toml: the app's version is its package's");
+    else if (std::ranges::find(kAppKeys, k.str()) == kAppKeys.end()) bad(std::string(k.str()), "is unknown (a typo, or a newer format?)");
+  }
+  t.insert_or_assign("_from", file);
+  const auto text = [&](const char* key, bool required) -> std::optional<std::string> {
+    const auto* n = t.get(key);
+    if (!n) {
+      if (required) bad(key, "is missing");
+      return std::nullopt;
+    }
+    if (!n->is_string() || n->value<std::string>()->empty()) return bad(key, "must be a string, not empty"), std::nullopt;
+    return *n->value<std::string>();
+  };
+  if (const auto name = text("name", true); name && !std::regex_match(*name, std::regex("[a-z][a-z0-9-]*")))
+    bad("name", "'" + *name + "' isn't an app's name: lower case letters, digits and -, a letter first");
+  text("label", true);
+  text("description", false);
+  if (const auto launch = text("launch", true))
+    if (const std::string why = inside_folder(folder, *launch); !why.empty()) bad("launch", why);
+  if (const auto* port = t.get("port"); !port) bad("port", "is missing: its home port");
+  else if (const auto p = port->value<std::int64_t>(); !port->is_integer() || !p || *p < 1024 || *p > 65535)
+    bad("port", "must be a port number, 1024 to 65535 (an app's home port is 30471 to 30499)");
+  if (const auto icon = text("icon", false)) {
+    if (const std::string why = inside_folder(folder, *icon); !why.empty()) bad("icon", why);
+    else if (const std::string ext = fs::path(*icon).extension().string(); ext != ".png" && ext != ".svg") bad("icon", "must be a .png or an .svg");
+  }
+  if (const auto* r = t.get("runtimes")) {
+    const auto* rs = r->as_array();
+    if (!rs || !std::ranges::all_of(*rs, [](const toml::node& x) {
+          const auto v = x.value<std::string>();
+          return v && std::regex_match(*v, std::regex("[a-z][a-z0-9-]*@[0-9][0-9.]*"));
+        }))
+      bad("runtimes", "is a list of runtimes, each <runtime>@<version>: [\"julia@1.11\"]");
+  }
+  std::set<std::string> platform;  // the platform's own first words: an app can't take one
+  for (const auto& c : registry())
+    if (c.app.empty()) platform.insert(words(c.name).front());
+  if (const auto* c = t.get("commands")) {
+    if (!c->as_array()) bad("commands", "is a list of words: commands = [\"station\"]");
+    else
+      for (const auto& x : *c->as_array()) {
+        const auto w = x.value<std::string>();
+        if (!w || !std::regex_match(*w, std::regex("[a-z][a-z0-9-]*"))) bad("commands", "has a word that isn't one: lower case letters, digits and -");
+        else if (platform.contains(*w)) bad("commands", "has '" + *w + "', a word of paperboat's own");
+      }
+  }
+  // what its commands.toml adds must be listed, so that before it is installed `paperboat <word>` says to install it
+  if (std::error_code ec; fs::is_regular_file(folder / "commands.toml", ec)) {
+    try {
+      std::vector<Command> its;
+      add_commands(its, toml::parse_file((folder / "commands.toml").string()));
+      const auto listed = app_words(t);
+      std::set<std::string> said;
+      for (const auto& cmd : its)
+        if (const auto ws = words(cmd.name); !ws.empty() && std::ranges::find(listed, ws.front()) == listed.end() && said.insert(ws.front()).second)
+          bad("commands", "lacks '" + ws.front() + "', a word its commands.toml adds");
+    } catch (const std::exception& e) {
+      out.push_back((folder / "commands.toml").string() + ": " + e.what());
+    }
+  }
+  for (const auto& check : {app_uses, app_pins, app_opens}) {
+    try {
+      check(t);
+    } catch (const Failure& f) {
+      out.emplace_back(f.what());
+    }
+  }
+  return out;
+}
+
+// A folder's own app.toml, checked, with `_from` its file; none when the folder has none.
+std::optional<toml::table> app_manifest(const fs::path& folder) {
+  const fs::path file = folder / "app.toml";
+  if (std::error_code ec; !fs::is_regular_file(file, ec)) return std::nullopt;
+  toml::table t;
+  try {
+    t = toml::parse_file(file.string());
+  } catch (const toml::parse_error& e) {
+    throw Failure(file.string() + ": " + std::string(e.description()), 2);
+  }
+  if (const auto problems = app_manifest_problems(t, folder); !problems.empty())
+    throw Failure(problems.front() + (problems.size() > 1 ? " (and " + std::to_string(problems.size() - 1) + " more: paperboat app check " + folder.string() + ")" : ""), 2);
+  t.insert_or_assign("_from", file.string());
+  return t;
+}
+
+// apps.toml's entry for an app, if it has one; none when it hasn't, or no apps.toml ships here.
+std::optional<toml::table> listed_entry(const std::string& app) {
+  try {
+    for (auto& e : entries(load_toml("apps.toml"), "apps"))
+      if (e["name"].value_or(std::string()) == app) return e;
+  } catch (const Failure&) {  // no apps.toml beside this build
+  }
+  return std::nullopt;
+}
+
+// What an app is: an installed app's own app.toml, else its apps.toml entry. An app.toml has no repo: while releases
+// come from GitHub, its entry's stays.
+toml::table registry_entry(const std::string& app) {
+  std::optional<toml::table> listed = listed_entry(app);
+  if (valid_addon_name(app) && !installed(app).is_null())
+    if (auto own = app_manifest(app_dir(app))) {
+      if (listed && (*listed)["repo"].is_string()) own->insert_or_assign("repo", *(*listed)["repo"].value<std::string>());
+      return *own;
+    }
+  if (listed) return *listed;
+  throw Failure("no app named " + app + " in the registry; paperboat app list shows them", 2);
+}
+
+// Every app: apps.toml's, each installed one's own app.toml winning, then the installed apps no entry lists. An app.toml
+// that is broken is said once and its entry (if any) stands for it.
+std::vector<toml::table> app_entries() {
+  std::vector<toml::table> out;
+  std::set<std::string> names;
+  std::error_code ec;
+  for (const auto& e : entries(load_toml("apps.toml"), "apps")) names.insert(e["name"].value_or(std::string()));
+  for (const auto& f : fs::directory_iterator(paths::home() / "apps", ec))
+    if (f.path().extension() == ".toml") names.insert(f.path().stem().string());
+  std::vector<std::string> order;  // apps.toml's order first, then the others by name
+  for (const auto& e : entries(load_toml("apps.toml"), "apps")) order.push_back(e["name"].value_or(std::string()));
+  for (const auto& n : names)
+    if (std::ranges::find(order, n) == order.end()) order.push_back(n);
+  for (const auto& n : order) {
+    try {
+      out.push_back(registry_entry(n));
+    } catch (const Failure& f) {
+      if (auto listed = listed_entry(n)) out.push_back(*listed);
+      std::cerr << "paperboat: " << f.what() << "\n";
+    }
+  }
   return out;
 }
 
@@ -1073,34 +1256,30 @@ int app_list(Args& a) {
   json out = json::array();
   const auto running = sessions();
   std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
-  for (const auto& e : entries(load_toml("apps.toml"), "apps")) {
-    const std::string name = e["name"].value_or(std::string());
-    // the newest version on the channel; false: none there yet (planned, or only on beta); null: GitHub out of reach
+  for (const auto& e : app_entries()) {
+    const std::string name = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
+    // the newest version on the channel; false: none there yet (planned, or only on beta); null: GitHub out of reach,
+    // or an app with no repo (one of your own, from its folder)
     json available = nullptr, stale = nullptr;  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
     try {
-      const json rel = newest_release(e["repo"].value_or(std::string()), "", std::chrono::hours(1), &stale);
-      available = rel.is_null() ? json(false) : rel["version"];
+      if (!repo.empty()) {
+        const json rel = newest_release(repo, "", std::chrono::hours(1), &stale);
+        available = rel.is_null() ? json(false) : rel["version"];
+      }
     } catch (const Failure&) {
     }
-    json rts = json::array(), opens = json::array();
-    const json uses = app_uses(e), pins = app_pins(e);
+    json rts = json::array();
+    const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e);
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
-    // the file types it owns (paperboat-ui#116): bare extensions, lower case, each in one app's entry only
-    if (e["opens"] && !e["opens"].as_array()) throw Failure("apps.toml: " + name + "'s opens is a list: opens = [\"md\"]");
-    if (const auto* o = e["opens"].as_array())
-      for (const auto& x : *o) {
-        const auto ext = x.value<std::string>();
-        if (!ext || ext->empty() || !std::ranges::all_of(*ext, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }))
-          throw Failure("apps.toml: " + name + "'s opens has " + (ext ? "\"" + *ext + "\"" : std::string("a value that isn't a string")) + ": extensions in lower case, without the dot");
-        if (const auto [it, fresh] = owner.emplace(*ext, name); !fresh)
-          throw Failure("apps.toml: ." + *ext + " is in both " + it->second + "'s and " + name + "'s opens: one app opens a type");
-        opens.push_back(*ext);
-      }
+    // the file types it owns (paperboat-ui#116): each in one app's only
+    for (const auto& ext : opens)
+      if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
+        throw Failure("apps.toml: ." + ext.get<std::string>() + " is in both " + it->second + "'s and " + name + "'s opens: one app opens a type");
     out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())},
                    {"description", e["description"].value_or(std::string())}, {"installed", installed(name)},
                    {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })},
-                   {"runtimes", rts}, {"opens", opens}, {"uses", uses}, {"packages", pins}, {"repo", e["repo"].value_or(std::string())}, {"available", available}, {"stale", stale}});
+                   {"runtimes", rts}, {"opens", opens}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"stale", stale}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -1128,7 +1307,9 @@ fs::path desktop_entry(const std::string& app) {
 void write_desktop_entry(const std::string& app, const toml::table& e, bool checkout) {
 #ifdef __linux__
   std::string icon = "paperboat-launcher";
-  for (const fs::path& f : {app_dir(app) / "icon.png", app_dir(app) / "node_modules/@paperboatlab/ui/src/marks" / app / "icon.png"})
+  std::vector<fs::path> icons = {app_dir(app) / "icon.png", app_dir(app) / "node_modules/@paperboatlab/ui/src/marks" / app / "icon.png"};
+  if (const auto own = e["icon"].value<std::string>()) icons.insert(icons.begin(), app_dir(app) / *own);  // its app.toml's
+  for (const fs::path& f : icons)
     if (fs::exists(f)) { icon = fs::canonical(f).string(); break; }
   const std::string label = e["label"].value_or(app);
   std::error_code ec;
@@ -1141,6 +1322,33 @@ void write_desktop_entry(const std::string& app, const toml::table& e, bool chec
 #endif
 }
 
+// One app opens a type, and one app adds a first word (P9: the index is the referee for its apps, and an app installed
+// from a folder or a file is refused on a clash with an installed one, the owner's choice of 2026-12-08).
+void refuse_clashes(const std::string& app, const toml::table& e) {
+  const json opens = app_opens(e);
+  const auto said = app_words(e);
+  std::error_code ec;
+  for (const auto& f : fs::directory_iterator(paths::home() / "apps", ec)) {
+    const std::string other = f.path().stem().string();
+    if (f.path().extension() != ".toml" || other == app) continue;
+    toml::table theirs;
+    try {
+      theirs = registry_entry(other);
+    } catch (const std::exception&) {  // one broken or unknown: doctor's to say
+      continue;
+    }
+    for (const auto& ext : app_opens(theirs))
+      if (std::ranges::find(opens, ext) != opens.end())
+        throw Failure(app + " opens ." + ext.get<std::string>() + ", which " + other + " opens: one app opens a type, so " + app + " isn't installed", 2);
+    auto words_of = app_words(theirs);
+    for (const auto& c : registry())
+      if (c.app == other) words_of.push_back(words(c.name).front());
+    for (const auto& w : said)
+      if (std::ranges::find(words_of, w) != words_of.end())
+        throw Failure(app + " adds the command '" + w + "', which " + other + " adds: one app adds a word, so " + app + " isn't installed", 2);
+  }
+}
+
 void install_waiting(Args& a);
 std::string addon_version(const Addon& x, const PackageManifest& m);
 std::vector<std::string> sync_pins(Args& a, const std::string& app);
@@ -1151,13 +1359,20 @@ int app_install(Args& a) {
   const std::string spec = need_arg(a, "app");
   const std::string app = spec.substr(0, spec.find('@'));
   const std::string want = spec.find('@') == std::string::npos ? "" : spec.substr(spec.find('@') + 1);
-  const toml::table e = registry_entry(app);
+  if (!valid_addon_name(app)) throw Failure("which app? '" + app + "' isn't a name", 2);
+  // a folder's own app.toml says what it is (P9): it needs no apps.toml entry, and it is the app it names
+  std::optional<toml::table> own;
+  std::error_code ec;
+  const fs::path dir = a.has("--from") ? fs::canonical(a.get("--from"), ec) : fs::path();
+  if (a.has("--from") && !ec) own = app_manifest(dir);
+  if (own && (*own)["name"].value_or(std::string()) != app)
+    throw Failure((dir / "app.toml").string() + " is " + (*own)["name"].value_or(std::string()) + "'s, not " + app + "'s", 2);
+  const toml::table e = own ? *own : registry_entry(app);
   if (!sessions_of(app).empty()) throw Failure(app + " is running; paperboat app stop " + app + " first", 2);
+  refuse_clashes(app, e);
   fs::create_directories(paths::home() / "apps");
   std::string version, from;
   if (a.has("--from")) {  // a checkout, linked: what you build there is what runs
-    std::error_code ec;
-    const fs::path dir = fs::canonical(a.get("--from"), ec);
     const std::string launch = e["launch"].value_or(std::string());
     if (ec || !fs::exists(dir / launch)) throw Failure(a.get("--from") + " has no " + launch + ": is it a checkout of " + app + "?", 2);
     fs::remove_all(app_dir(app), ec);
@@ -1266,6 +1481,26 @@ int app_open(Args& a) {
   std::cout << (fresh ? "started " : "running ") << s["id"].get<std::string>() << " on " << (s["project"].get<std::string>().empty() ? "its Start page" : s["project"].get<std::string>()) << " · "
             << s["url"].get<std::string>() << "\n";
   return 0;
+}
+
+// An app's folder against the app.toml format (P9): what its CI runs, and what `app install --from` refuses on.
+int app_check(Args& a) {
+  const fs::path folder = fs::absolute(a.arg(0).empty() ? fs::current_path() : fs::path(a.arg(0))).lexically_normal();
+  const fs::path file = folder / "app.toml";
+  if (std::error_code ec; !fs::is_regular_file(file, ec)) throw Failure(folder.string() + " has no app.toml", 2);
+  std::vector<std::string> problems;
+  toml::table t;
+  try {
+    t = toml::parse_file(file.string());
+    problems = app_manifest_problems(t, folder);
+  } catch (const toml::parse_error& e) {
+    problems.push_back(file.string() + ": " + std::string(e.description()));
+  }
+  const std::string name = t["name"].value_or(std::string());
+  if (a.json_out) return print_json({{"folder", folder.string()}, {"name", name}, {"ok", problems.empty()}, {"problems", problems}}), problems.empty() ? 0 : 1;
+  for (const auto& p : problems) std::cout << p << "\n";
+  if (problems.empty()) std::cout << file.string() << ": " << name << " is a good app.toml\n";
+  return problems.empty() ? 0 : 1;
 }
 
 int app_stop(Args& a) {
@@ -6607,7 +6842,7 @@ int paperboat_about(Args& a) {
   } catch (const std::runtime_error& e) {  // the runtime dir refused (pb#176): no paperboatd can be reached here, and why
     about["daemon_error"] = e.what();
   }
-  for (const auto& e : entries(load_toml("apps.toml"), "apps"))
+  for (const auto& e : app_entries())
     if (json i = installed(e["name"].value_or(std::string())); !i.is_null()) about["apps"].push_back({{"name", e["name"].value_or(std::string())}, {"version", i["version"]}, {"from", i["from"]}});
   if (a.json_out) return print_json(about), 0;
   std::cout << "paperboat " << PAPERBOAT_VERSION << " (" << channel() << ")\n";
@@ -6730,7 +6965,7 @@ int package_status(Args& a) {
   };
   // the installed apps and the kinds each uses: its `uses`, and the kinds it declares itself
   std::vector<std::tuple<std::string, std::string, std::set<std::string>>> users;
-  for (const auto& e : entries(load_toml("apps.toml"), "apps")) {
+  for (const auto& e : app_entries()) {
     const std::string app = e["name"].value_or(std::string());
     if (installed(app).is_null()) continue;
     users.emplace_back(app, e["label"].value_or(app), kinds_used(e, app));
@@ -6901,7 +7136,7 @@ int with_report(Args& a, const Handler& run) {
 const std::map<std::string, Handler>& handlers() {
   static const std::map<std::string, Handler> h = {
       {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update},
-      {"app.uninstall", app_uninstall}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs},
+      {"app.uninstall", app_uninstall}, {"app.check", app_check}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs},
       {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info},
       {"example.list", example_list}, {"example.search", example_search}, {"example.check", example_check}, {"example.open", example_open}, {"example.copy", example_copy},
       {"runtime.list", runtime_list}, {"module.build", module_build}, {"module.toolkits", module_toolkits}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats},
