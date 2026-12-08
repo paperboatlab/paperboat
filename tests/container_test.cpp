@@ -622,7 +622,7 @@ const char* kStandInBuild =
     "if [ \"${STATION_TOOLKITS:-}\" = opencv ]; then\n"
     "  mkdir -p /work/out/web-parts/opencv && echo 'export function register() {}' > /work/out/web-parts/opencv/index.js\n"
     "  echo '.opencv {}' > /work/out/web-parts/opencv/index.css\n"
-    "  printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\", \"toolkits\": [{\"name\": \"opencv\", \"version\": \"0.2.2\", \"sources\": \"o\"}]}\\n' > /work/out/station.wasm.json\n"
+    "  printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\", \"toolkits\": [{\"name\": \"opencv\", \"version\": \"0.2.2\", \"sources\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}\\n' > /work/out/station.wasm.json\n"
     "else\n"
     "  printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\"}\\n' > /work/out/station.wasm.json\n"
     "fi\n";
@@ -655,7 +655,7 @@ fs::path fake_build_runtime(const fs::path& extra, const std::pair<std::string, 
   // above the shipped wasm-build's version (enabled since its image is pinned): the highest version is the one leased
   toml << "name = \"wasm-build\"\nversion = \"99.0.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
        << "[image]\nref = \"" << image.first << "\"\ndigest = \"" << image.second << "\"\n[mounts]\nonly = [\"project\", \"work\"]\n"
-       << "[toolkits]\nopencv = { version = \"0.2.2\", sources = \"o\" }\n";
+       << "[toolkits]\nopencv = { version = \"0.2.2\", sources = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" }\n";
   // the installation's copy, never mounted: the image's own build runs
   std::ofstream(dir / "lib" / "build-module.sh") << "echo 'the installation copy ran' >&2; exit 7\n";
   return dir;
