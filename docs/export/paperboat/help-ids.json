@@ -64,34 +64,34 @@
       "title": "no app named {app} in the registry; paperboat app list shows them"
     },
     {
-      "id": "paperboat.msg.apps-toml-uses-list",
+      "id": "paperboat.msg.app-entry-uses-list",
       "kind": "message",
-      "title": "apps.toml: {app}'s uses is a list of kinds: uses = [\"julia-package\"]"
+      "title": "{entry} uses is a list of kinds: uses = [\"julia-package\"]"
     },
     {
-      "id": "paperboat.msg.apps-toml-uses-kind",
+      "id": "paperboat.msg.app-entry-uses-kind",
       "kind": "message",
-      "title": "apps.toml: {app}'s uses has a kind that isn't one: letters, digits, . _ -"
+      "title": "{entry} uses has a kind that isn't one: letters, digits, . _ -"
     },
     {
-      "id": "paperboat.msg.apps-toml-packages-table",
+      "id": "paperboat.msg.app-entry-packages-table",
       "kind": "message",
-      "title": "apps.toml: {app}'s packages is a table: packages = { julixplot = \"0.4.1\" }"
+      "title": "{entry} packages is a table: packages = { julixplot = \"0.4.1\" }"
     },
     {
-      "id": "paperboat.msg.apps-toml-pin",
+      "id": "paperboat.msg.app-entry-pin",
       "kind": "message",
-      "title": "apps.toml: {app} pins {package} at a version that isn't one: exact, as \"0.4.1\""
+      "title": "{entry} packages pins {package} at a version that isn't one: exact, as \"0.4.1\""
     },
     {
-      "id": "paperboat.msg.apps-toml-opens-list",
+      "id": "paperboat.msg.app-entry-opens-list",
       "kind": "message",
-      "title": "apps.toml: {app}'s opens is a list: opens = [\"md\"]"
+      "title": "{entry} opens is a list: opens = [\"md\"]"
     },
     {
-      "id": "paperboat.msg.apps-toml-opens-value",
+      "id": "paperboat.msg.app-entry-opens-value",
       "kind": "message",
-      "title": "apps.toml: {app}'s opens has {value}: extensions in lower case, without the dot"
+      "title": "{entry} opens has {value}: extensions in lower case, without the dot"
     },
     {
       "id": "paperboat.msg.apps-toml-opens-twice",
@@ -102,6 +102,36 @@
       "id": "paperboat.msg.app-running",
       "kind": "message",
       "title": "{app} is running; paperboat app stop {app} first"
+    },
+    {
+      "id": "paperboat.msg.no-app-toml",
+      "kind": "message",
+      "title": "{folder} has no app.toml"
+    },
+    {
+      "id": "paperboat.msg.app-toml-unreadable",
+      "kind": "message",
+      "title": "{file}: {error}"
+    },
+    {
+      "id": "paperboat.msg.app-toml-problems",
+      "kind": "message",
+      "title": "{problem}{more}"
+    },
+    {
+      "id": "paperboat.msg.app-toml-not-its",
+      "kind": "message",
+      "title": "{file} is {name}'s, not {app}'s"
+    },
+    {
+      "id": "paperboat.msg.app-opens-taken",
+      "kind": "message",
+      "title": "{app} opens .{ext}, which {other} opens: one app opens a type, so {app} isn't installed"
+    },
+    {
+      "id": "paperboat.msg.app-command-taken",
+      "kind": "message",
+      "title": "{app} adds the command '{word}', which {other} adds: one app adds a word, so {app} isn't installed"
     },
     {
       "id": "paperboat.msg.app-not-installed",

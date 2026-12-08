@@ -142,68 +142,68 @@
       "fix": "Check the name with paperboat app list."
     },
     {
-      "id": "paperboat.msg.apps-toml-uses-list",
+      "id": "paperboat.msg.app-entry-uses-list",
       "level": "error",
       "from": "server",
-      "title": "apps.toml: {app}'s uses is a list of kinds: uses = [\"julia-package\"]",
+      "title": "{entry} uses is a list of kinds: uses = [\"julia-package\"]",
       "params": {
-        "app": "the app's entry"
+        "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:"
       },
       "meaning": "An entry of the app registry names the add-on kinds it uses in a form that isn't a list.",
       "fix": "Write it as the message shows (a registry you keep, PAPERBOAT_DATA_DIR); else install Paperboat again."
     },
     {
-      "id": "paperboat.msg.apps-toml-uses-kind",
+      "id": "paperboat.msg.app-entry-uses-kind",
       "level": "error",
       "from": "server",
-      "title": "apps.toml: {app}'s uses has a kind that isn't one: letters, digits, . _ -",
+      "title": "{entry} uses has a kind that isn't one: letters, digits, . _ -",
       "params": {
-        "app": "the app's entry"
+        "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:"
       },
       "meaning": "An add-on kind in the app registry has characters a kind can't have.",
       "fix": "Name the kind with letters, digits and . _ - only."
     },
     {
-      "id": "paperboat.msg.apps-toml-packages-table",
+      "id": "paperboat.msg.app-entry-packages-table",
       "level": "error",
       "from": "server",
-      "title": "apps.toml: {app}'s packages is a table: packages = { julixplot = \"0.4.1\" }",
+      "title": "{entry} packages is a table: packages = { julixplot = \"0.4.1\" }",
       "params": {
-        "app": "the app's entry"
+        "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:"
       },
       "meaning": "The packages an app pins are a table of names and versions.",
       "fix": "Write them as the message shows."
     },
     {
-      "id": "paperboat.msg.apps-toml-pin",
+      "id": "paperboat.msg.app-entry-pin",
       "level": "error",
       "from": "server",
-      "title": "apps.toml: {app} pins {package} at a version that isn't one: exact, as \"0.4.1\"",
+      "title": "{entry} packages pins {package} at a version that isn't one: exact, as \"0.4.1\"",
       "params": {
-        "app": "the app's entry",
+        "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:",
         "package": "the package"
       },
       "meaning": "An app pins a package at an exact version, and this one isn't.",
       "fix": "Give the exact version, as the message shows."
     },
     {
-      "id": "paperboat.msg.apps-toml-opens-list",
+      "id": "paperboat.msg.app-entry-opens-list",
       "level": "error",
       "from": "server",
-      "title": "apps.toml: {app}'s opens is a list: opens = [\"md\"]",
+      "title": "{entry} opens is a list: opens = [\"md\"]",
       "params": {
-        "app": "the app's entry"
+        "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:"
       },
       "meaning": "The file types an app opens are a list of extensions.",
       "fix": "Write them as the message shows."
     },
     {
-      "id": "paperboat.msg.apps-toml-opens-value",
+      "id": "paperboat.msg.app-entry-opens-value",
       "level": "error",
       "from": "server",
-      "title": "apps.toml: {app}'s opens has {value}: extensions in lower case, without the dot",
+      "title": "{entry} opens has {value}: extensions in lower case, without the dot",
       "params": {
-        "app": "the app's entry",
+        "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:",
         "value": "the value it has"
       },
       "meaning": "An extension an app opens is written in a way Paperboat doesn't read.",
@@ -232,6 +232,80 @@
       },
       "meaning": "An app can't be updated or removed while it runs.",
       "fix": "Stop it (the command it gives), then run this again."
+    },
+    {
+      "id": "paperboat.msg.no-app-toml",
+      "level": "error",
+      "from": "server",
+      "title": "{folder} has no app.toml",
+      "params": {
+        "folder": "the folder checked"
+      },
+      "meaning": "paperboat app check reads an app's own manifest, app.toml, at the top of its folder; there is none.",
+      "fix": "Run it in the app's folder, or write its app.toml (the platform's docs, Apps)."
+    },
+    {
+      "id": "paperboat.msg.app-toml-unreadable",
+      "level": "error",
+      "from": "server",
+      "title": "{file}: {error}",
+      "params": {
+        "file": "the app.toml",
+        "error": "what the TOML reader said"
+      },
+      "meaning": "An app's own manifest isn't valid TOML.",
+      "fix": "Fix the line the error names; paperboat app check shows the rest."
+    },
+    {
+      "id": "paperboat.msg.app-toml-problems",
+      "level": "error",
+      "from": "server",
+      "title": "{problem}{more}",
+      "params": {
+        "problem": "the first thing wrong in it",
+        "more": "how many more, and the command that lists them, or nothing"
+      },
+      "meaning": "An app's own manifest, app.toml, doesn't follow its format, so the app isn't installed or read from it.",
+      "fix": "Run paperboat app check in the app's folder: it lists every problem. Fix them, then try again."
+    },
+    {
+      "id": "paperboat.msg.app-toml-not-its",
+      "level": "error",
+      "from": "server",
+      "title": "{file} is {name}'s, not {app}'s",
+      "params": {
+        "file": "the app.toml",
+        "name": "the app it names",
+        "app": "the app asked for"
+      },
+      "meaning": "paperboat app install --from was given a folder whose app.toml names another app.",
+      "fix": "Install it by the name its app.toml has, or point --from at this app's folder."
+    },
+    {
+      "id": "paperboat.msg.app-opens-taken",
+      "level": "error",
+      "from": "server",
+      "title": "{app} opens .{ext}, which {other} opens: one app opens a type, so {app} isn't installed",
+      "params": {
+        "app": "the app being installed",
+        "ext": "the file type",
+        "other": "the installed app that opens it"
+      },
+      "meaning": "Each file type belongs to one app, and an installed app already opens this one.",
+      "fix": "Uninstall the other app first, or leave this one out."
+    },
+    {
+      "id": "paperboat.msg.app-command-taken",
+      "level": "error",
+      "from": "server",
+      "title": "{app} adds the command '{word}', which {other} adds: one app adds a word, so {app} isn't installed",
+      "params": {
+        "app": "the app being installed",
+        "word": "the command's word",
+        "other": "the installed app that adds it"
+      },
+      "meaning": "Each command word of paperboat belongs to one app, and an installed app already adds this one.",
+      "fix": "Uninstall the other app first, or leave this one out."
     },
     {
       "id": "paperboat.msg.app-not-installed",
