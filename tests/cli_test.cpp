@@ -351,6 +351,192 @@ TEST_CASE("apps.toml opens: a bad extension or one in two apps fails, saying whi
   fs::remove_all(data);
 }
 
+// ── an app's own manifest, app.toml (P9, pb#261): what its apps.toml entry said, in the app's folder ──
+
+namespace {
+// A checkout of an app with an app.toml: a server on its port, an icon, a command word and its commands.toml.
+fs::path app_folder(const std::string& name, int port, const std::string& extra = "", const std::string& word = "") {
+  const fs::path dir = kHome / (name + "-src");
+  fs::create_directories(dir / "bin");
+  std::ofstream(dir / "app.toml") << "name = \"" << name << "\"\nlabel = \"" << name << " app\"\ndescription = \"One of yours\"\n"
+                                  << "launch = \"bin/serve\"\nport = " << port << "\nicon = \"icon.png\"\n"
+                                  << (word.empty() ? "" : "commands = [\"" + word + "\"]\n") << extra;
+  std::ofstream(dir / "icon.png") << "png";
+  std::ofstream(dir / "bin" / "serve") << "#!/bin/sh\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  std::ofstream(dir / "bin" / "cli") << "#!/bin/sh\necho \"" << name << " got: $*\"\n";
+  for (const char* f : {"serve", "cli"}) fs::permissions(dir / "bin" / f, fs::perms::owner_all);
+  if (!word.empty())
+    std::ofstream(dir / "commands.toml") << "cli = \"bin/cli\"\n[[command]]\nid = \"" << name << ".go\"\nname = \"" << word
+                                         << "\"\nargs = \"<x>\"\ndesc = \"Go\"\ngroup = \"Apps\"\n";
+  return dir;
+}
+
+json app_named(const json& list, const std::string& name) {
+  for (const auto& x : list)
+    if (x["name"] == name) return x;
+  return nullptr;
+}
+}  // namespace
+
+TEST_CASE("app.toml: an app no apps.toml lists installs from its folder, opens, adds its commands and its opens", "[cli]") {
+  const fs::path data = kHome / "data", p1 = kHome / "p1";
+  fs::create_directories(data);
+  fs::create_directories(p1);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path src = app_folder("patio", 47250, "opens = [\"rosbag\"]\nuses = [\"julia-package\"]\n", "patio-go");
+  CHECK(cli({"patio-go", "x"}, data).exit_code == 2);  // not installed: no such word
+  const auto i = cli({"app", "install", "patio", "--from", src.string(), "--json"}, data);
+  INFO(i.stdout_text << i.stderr_text);
+  REQUIRE(i.ok());
+  const json app = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "patio");
+  REQUIRE(app.is_object());
+  CHECK(app["label"] == "patio app");
+  CHECK(app["description"] == "One of yours");
+  CHECK(app["opens"] == json::array({"rosbag"}));
+  CHECK(app["uses"] == json::array({"julia-package"}));
+  CHECK(app["installed"]["from"] == fs::canonical(src).string());
+  CHECK(app["available"].is_null());  // no repo: nothing to ask GitHub
+  const auto go = cli({"patio-go", "x"}, data);
+  CHECK(go.ok());
+  CHECK(go.stdout_text == "patio got: patio-go x\n");
+  const auto o = cli({"app", "open", "patio", p1.string(), "--no-open", "--json"}, data);
+  INFO(o.stdout_text << o.stderr_text);
+  REQUIRE(o.ok());
+  const json s = json::parse(o.stdout_text);
+  CHECK(s["port"] == 47250);
+  CHECK_THAT(s["url"].get<std::string>(), ContainsSubstring(":47250/"));
+#ifdef __linux__
+  std::stringstream desktop;
+  desktop << std::ifstream(kHome / "xdg" / "applications" / "paperboat-patio.desktop").rdbuf();
+  CHECK_THAT(desktop.str(), ContainsSubstring("Icon=" + fs::canonical(src / "icon.png").string()));  // its app.toml's icon
+#endif
+  CHECK(json::parse(cli({"about", "--json"}, data).stdout_text)["apps"][0]["name"] == "patio");
+  CHECK(cli({"app", "stop", "patio"}, data).ok());
+  CHECK(cli({"app", "uninstall", "patio"}, data).ok());
+  CHECK_FALSE(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "patio").is_object());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("app.toml: an installed app's own app.toml wins over its apps.toml entry", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Old\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47251\nopens = [\"old\"]\n";
+  json before = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demo");
+  CHECK(before["label"] == "Old");
+  const fs::path src = app_folder("demo", 47252, "opens = [\"new\"]\n[packages]\n");
+  REQUIRE(cli({"app", "install", "demo", "--from", src.string()}, data).ok());
+  const json after = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demo");
+  CHECK(after["label"] == "demo app");
+  CHECK(after["opens"] == json::array({"new"}));
+  CHECK(after["repo"] == "x/demo");  // where its releases are, until the index has it
+  // a folder's app.toml is the app it names
+  const auto other = cli({"app", "install", "other", "--from", src.string()}, data);
+  CHECK(other.exit_code == 2);
+  CHECK_THAT(other.stderr_text, ContainsSubstring("is demo's, not other's"));
+  CHECK(cli({"app", "uninstall", "demo"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("app.toml: a local app that clashes with an installed app is refused, the clash named", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  REQUIRE(cli({"app", "install", "first", "--from", app_folder("first", 47253, "opens = [\"md\"]\n", "first-go").string()}, data).ok());
+  const auto opens = cli({"app", "install", "second", "--from", app_folder("second", 47254, "opens = [\"txt\", \"md\"]\n").string()}, data);
+  CHECK(opens.exit_code == 2);
+  CHECK_THAT(opens.stderr_text, ContainsSubstring("second opens .md, which first opens"));
+  const auto word = cli({"app", "install", "third", "--from", app_folder("third", 47255, "", "first-go").string()}, data);
+  CHECK(word.exit_code == 2);
+  CHECK_THAT(word.stderr_text, ContainsSubstring("the command 'first-go', which first adds"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / "second"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / "third.toml"));
+  // the same port is no clash: a second app on it takes a free one when the first is open (30500-30599)
+  CHECK(cli({"app", "install", "fourth", "--from", app_folder("fourth", 47253).string()}, data).ok());
+  // and installing an app again is no clash with itself
+  CHECK(cli({"app", "install", "first", "--from", (kHome / "first-src").string()}, data).ok());
+  CHECK(cli({"app", "uninstall", "--all"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("app check: each bad field of an app.toml refused with its message", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path good = app_folder("good", 47256, "runtimes = [\"julia@1.11\"]\nopens = [\"md\"]\nuses = [\"julia-package\"]\n[packages]\njulixplot = \"0.4.1\"\n", "good-go");
+  const auto ok = cli({"app", "check", good.string(), "--json"});
+  INFO(ok.stdout_text << ok.stderr_text);
+  CHECK(ok.ok());
+  CHECK(json::parse(ok.stdout_text)["ok"] == true);
+  CHECK(json::parse(ok.stdout_text)["name"] == "good");
+  CHECK_THAT(cli({"app", "check", good.string()}).stdout_text, ContainsSubstring("good is a good app.toml"));
+  CHECK_THAT(cli({"app", "check", kHome.string()}).stderr_text, ContainsSubstring("has no app.toml"));
+  fs::create_directories(kHome / "outside");
+  std::ofstream(kHome / "outside" / "run") << "#!/bin/sh\n";
+  // each line: what replaces a field of the good one (a key's whole line), and what the check says of it
+  const std::vector<std::tuple<std::string, std::string, std::string>> cases = {
+      {"name", "", "name is missing"},
+      {"name", "name = \"Bad Name\"", "isn't an app's name"},
+      {"label", "", "label is missing"},
+      {"label", "label = 3", "label must be a string"},
+      {"launch", "", "launch is missing"},
+      {"launch", "launch = \"../outside/run\"", "isn't a path inside the app's folder"},
+      {"launch", "launch = \"/bin/sh\"", "isn't a path inside the app's folder"},
+      {"launch", "launch = \"bin/nothing\"", "the folder has no bin/nothing"},
+      {"launch", "launch = \"bin/out\"", "leads out of the app's folder"},
+      {"port", "", "port is missing"},
+      {"port", "port = 80", "must be a port number"},
+      {"port", "port = \"30475\"", "must be a port number"},
+      {"icon", "icon = \"../icon.png\"", "icon '../icon.png' isn't a path inside"},
+      {"icon", "icon = \"none.png\"", "the folder has no none.png"},
+      {"icon", "icon = \"bin/serve\"", "must be a .png or an .svg"},
+      {"runtimes", "runtimes = [\"julia\"]", "runtimes is a list of runtimes"},
+      {"commands", "commands = [\"good-go\", \"app\"]", "has 'app', a word of paperboat's own"},
+      {"commands", "commands = [\"Go Go\", \"good-go\"]", "has a word that isn't one"},
+      {"commands", "commands = []", "lacks 'good-go', a word its commands.toml adds"},
+      {"opens", "opens = [\".md\"]", "opens has \".md\""},
+      {"opens", "opens = \"md\"", "opens is a list"},
+      {"uses", "uses = [3]", "uses has a kind that isn't one"},
+      {"version", "version = \"1.0.0\"", "version isn't for app.toml: the app's version is its package's"},
+      {"colour", "colour = \"red\"", "colour is unknown"},
+      {"[packages]", "[packages]\njulixplot = \"latest\"", "pins julixplot at a version that isn't one"},
+  };
+  fs::create_symlink(kHome / "outside" / "run", good / "bin" / "out");
+  std::stringstream original;
+  original << std::ifstream(good / "app.toml").rdbuf();
+  for (const auto& [key, line, said] : cases) {
+    std::string text, l;
+    std::istringstream in(original.str());
+    bool replaced = false, in_packages = false;
+    while (std::getline(in, l)) {
+      if (l.starts_with("[packages]")) in_packages = true;
+      if (in_packages && key == "[packages]") continue;
+      if (!in_packages && (l.starts_with(key + " ") || l.starts_with(key + "="))) {
+        if (!line.empty()) text += line + "\n";
+        replaced = true;
+        continue;
+      }
+      text += l + "\n";
+    }
+    if (!replaced && key != "[packages]") text = line + "\n" + text;  // a key the good one hasn't
+    if (key == "[packages]") text += line + "\n";
+    std::ofstream(good / "app.toml") << text;
+    const auto r = cli({"app", "check", good.string(), "--json"});
+    INFO(key << " → " << line << "\n" << text << r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 1);
+    const json j = json::parse(r.stdout_text);
+    CHECK(j["ok"] == false);
+    CHECK_THAT(j["problems"].dump(), ContainsSubstring(said));
+    // and app install from it refuses, saying it
+    const auto i = cli({"app", "install", j["name"].is_string() && !j["name"].get<std::string>().empty() ? j["name"].get<std::string>() : "good",
+                        "--from", good.string()}, data);
+    CHECK(i.exit_code == 2);
+    CHECK_FALSE(fs::exists(kHome / "apps" / "good.toml"));
+  }
+  std::ofstream(good / "app.toml") << "name = \"good\"\nlabel = ";
+  CHECK(cli({"app", "check", good.string()}).exit_code == 1);  // not TOML: said, never a crash
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("the registries: the apps, the five toolkits", "[cli]") {
   const auto apps = json::parse(cli({"apps", "--json"}).stdout_text);
   REQUIRE(apps.size() >= 3);
