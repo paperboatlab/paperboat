@@ -281,6 +281,8 @@ reports, one line each, with the command that fixes it:
   which isn't recorded as its". When that add-on is loose at another version, it says so instead:
   "julia-package Crayons 4.1.1 is loose, but qa-crayons 0.2.0 asks for it at 4.1.0". Either way:
   remove the package, then install it again.
+- an app installed before 0.6.0 that its index package would adopt, one at a version no index has, and an
+  index package's app whose ``app.toml`` isn't its index's (see "Apps from the index", below).
 
 ``--fix`` adopts what is installed but not recorded (as ``loose``), drops loose records with
 nothing behind them, and installs the add-ons still waiting for a kind that is taken now. It never deletes an add-on. It never drops a record a package brought (it says
@@ -679,6 +681,23 @@ form only (there is no folder yet), and its ``name`` must be the package's app a
   for an app installed before 0.6.0 from GitHub; an app not installed is ``index`` or ``apps.toml``), ``index``
   (the index's name) and ``signed`` (its index has a key), and ``icon``, the installed app's icon file (its
   ``app.toml``'s ``icon``, else its ``icon.png``), or null.
+
+An app installed before 0.6.0, from its GitHub release (its folder and ``<PAPERBOAT_HOME>/apps/<app>.toml``, no
+record), is adopted by its package, as toolkits were in P2 (P9 PR 6):
+
+- on the first ``package install``, ``update`` or ``remove``, and on ``package doctor --fix``, an app an index
+  has at the version installed is recorded and its package installed at that version, by name. The app is
+  already there, so the package adopts it ("adopted app demoapp 1.0.0 into package demoapp (index lab):
+  nothing was downloaded"); its examples, from the same archive, are taken from the app's own folder. Nothing
+  is downloaded or installed again. From then on it is the package's: ``app uninstall`` removes the package;
+- ``package doctor`` without ``--fix`` says which apps it would adopt;
+- an app at a version its index hasn't is recorded and said ("app demoapp 0.9.0 is in no index at that version
+  (package demoapp has 1.0.0): paperboat app update demoapp"). ``app update`` installs its package in its place
+  (the app as it was comes back if that fails);
+- an app from a checkout (``app install --from``) stays yours, as it was, and so does one no index has;
+- ``package doctor`` says when an index package's app has an ``app.toml`` that isn't the one its index has for
+  that version ("app demoapp's app.toml isn't the one index lab has for demoapp 1.0.0"): ``app update`` it,
+  or remove the package and install it again.
 
 An app no index has still installs from ``apps.toml`` and its GitHub release, as before. ``apps.toml`` is made
 from the index in 0.6.0, for older ``paperboat``, and goes in 0.7.0.

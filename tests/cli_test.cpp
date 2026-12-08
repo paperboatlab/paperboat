@@ -7034,12 +7034,20 @@ TEST_CASE("the fixture index with an app's package reads here: its app listed be
   fs::remove_all(kHome);
 }
 
-// ── apps installed before 0.6.0 (P9 PR 6): adopted by their index package, nothing downloaded; a checkout stays loose ──
+// ── apps installed before 0.6.0 (P9 PR 6): adopted by their index package, nothing downloaded; a checkout stays as it was ──
 
 namespace {
+// kHome gone, with any read-only example a failed test left in it
+void wipe_home() {
+  std::error_code ec;
+  for (auto it = fs::recursive_directory_iterator(kHome, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+    if (!fs::is_symlink(it->path())) fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, ec);
+  fs::remove_all(kHome);
+}
 // An app as 0.5.0 installed it from its GitHub release: its folder (no link), its marker with the version, no record
 void old_install(const std::string& app, const std::string& version, int port) {
-  const fs::path rel = app_release(app, version, port);
+  const fs::path made = kHome / "rel" / (app + "-" + version);  // the one app_entry published, if it did
+  const fs::path rel = fs::exists(made) ? made : app_release(app, version, port);
   fs::create_directories(kHome / "apps");
   fs::copy(rel, kHome / "apps" / app, fs::copy_options::recursive);
   std::ofstream(kHome / "apps" / app / "stamp") << "installed by 0.5.0\n";  // gone if anything reinstalled it
@@ -7047,8 +7055,8 @@ void old_install(const std::string& app, const std::string& version, int port) {
 }
 }  // namespace
 
-TEST_CASE("apps from before 0.6.0: package doctor --fix adopts each into its index package, nothing downloaded; a checkout stays loose", "[cli][app][index-apps]") {
-  fs::remove_all(kHome);
+TEST_CASE("apps from before 0.6.0: package doctor --fix adopts each into its index package, nothing downloaded; a checkout stays as it was", "[cli][app][index-apps]") {
+  wipe_home();
   const fs::path data = no_apps(), lab = index_folder("lab");
   app_entry(lab, "demoapp", "1.0.0", 30475);
   REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
@@ -7077,8 +7085,7 @@ TEST_CASE("apps from before 0.6.0: package doctor --fix adopts each into its ind
   CHECK(record("demoapp")["owner"] == "demoapp");
   CHECK(fs::is_regular_file(kHome / "apps" / "demoapp" / "stamp"));  // never reinstalled
   CHECK(fs::is_regular_file(kHome / "examples" / "demoapp" / "hello" / "example.toml"));  // from the app's own folder
-  CHECK(record("localapp")["owner"] == "loose");  // a checkout: recorded, never a package's
-  CHECK(record("localapp")["source"] == fs::canonical(checkout).string());
+  CHECK(record("localapp").is_null());  // a checkout: yours as it was, never a package's
   const json list = json::parse(cli({"app", "list", "--json"}, data).stdout_text);
   CHECK(app_named(list, "demoapp")["source"] == "index");
   CHECK(app_named(list, "localapp")["source"] == "checkout");
@@ -7094,11 +7101,11 @@ TEST_CASE("apps from before 0.6.0: package doctor --fix adopts each into its ind
   CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp's app.toml isn't the one index lab has for demoapp 1.0.0"));
   CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
   CHECK(cli({"app", "uninstall", "localapp"}, data).ok());
-  fs::remove_all(kHome);
+  wipe_home();
 }
 
 TEST_CASE("apps from before 0.6.0: the first package command adopts them; one at a version the index hasn't is said, and app update installs its package", "[cli][app][index-apps]") {
-  fs::remove_all(kHome);
+  wipe_home();
   const fs::path data = no_apps(), lab = index_folder("lab");
   app_entry(lab, "demoapp", "1.0.0", 30475);
   REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
@@ -7127,5 +7134,5 @@ TEST_CASE("apps from before 0.6.0: the first package command adopts them; one at
   CHECK(record("demoapp")["owner"] == "demoapp");
   CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp" / "stamp"));  // the package's copy took its place
   REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
-  fs::remove_all(kHome);
+  wipe_home();
 }
