@@ -86,3 +86,25 @@ TEST_CASE("refuse_links_out: a link leaving the folder is refused; one inside is
   fs::create_symlink(r.root, r.dir / "sub" / "out");
   CHECK_THROWS_WITH(refuse_links_out(r.dir, "folder"), ContainsSubstring("the folder links outside itself"));
 }
+
+// `addon add <kind> <git url>@<tag>` for a runtime's kind: the runtime fetches the repository itself, so the tag is
+// resolved to its commit first and the runtime is given that commit (never the tag, which can move)
+TEST_CASE("tag_commit: a tag's commit, a light or an annotated one, and none for a tag that isn't there", "[fetch]") {
+  Repo r;
+  const std::string one = r.commit("one\n");
+  r.git({"tag", "v1"});
+  const std::string two = r.commit("two\n");
+  r.git({"tag", "-a", "-m", "two", "v2"});  // annotated: the commit it points at, not the tag object
+  r.commit("three\n");
+  CHECK(tag_commit(r.url(), "v1") == one);
+  CHECK(tag_commit(r.url(), "v2") == two);
+  try {
+    tag_commit(r.url(), "v9");
+    FAIL("a missing tag was resolved");
+  } catch (const FetchError& e) {
+    CHECK(e.code == 1);
+    CHECK_THAT(std::string(e.what()), ContainsSubstring("has no tag v9"));
+  }
+  CHECK_THROWS_AS(tag_commit(r.url(), "-bad"), FetchError);  // never an option as a tag
+  CHECK_THROWS_AS(tag_commit("ext::sh -c touch% /tmp/x", "v1"), FetchError);
+}

@@ -1835,6 +1835,91 @@ TEST_CASE("a runtime's add-on from git installs as the repository at its pinned 
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
+// The git form of a runtime's add-on (the doc bot's JulixPlot): `addon add <kind> <git url>@<tag>`, and the old
+// `package add <runtime> <git url>@<tag>`. The runtime fetches the repository itself (add_url_rev), so the tag is
+// resolved to its commit first: the runtime is given the URL and that commit, never the tag. `@<commit>` pins a commit.
+TEST_CASE("a runtime's add-on from <git url>@<tag> is the repository at the tag's commit (add_url_rev)", "[cli][addon]") {
+  // a runtime whose packages are named as Julia names a repository's (TagLib.jl → TagLib)
+  const fs::path file = kHome / "src" / "tag.runtime.toml";
+  fs::create_directories(file.parent_path());
+  std::ofstream(file) << "name = \"tagrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n"
+                         "[packages]\nkind = \"tag-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                         "start = 'L=\"$PAPERBOAT_DEPS/taglibs\"; mkdir -p \"$L\"; '\n"
+                         "user_start = 'L=\"$PAPERBOAT_DEPS/taglibs\"; mkdir -p \"$L\"; '\n"
+                         "add = 'touch \"$L/{name}\"; '\n"
+                         "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%%.*}\"; '\n"
+                         "add_url_rev = 'n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%%.*}\"; '\n"
+                         "remove = 'rm -f \"$L/{name}\"; '\n"
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
+  const fs::path repo = kHome / "repos" / "TagLib.jl";
+  fs::remove_all(repo);
+  fs::create_directories(repo);
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    const auto r = ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20));
+    REQUIRE(r.ok());
+    return r.stdout_text.substr(0, r.stdout_text.find_last_not_of('\n') + 1);
+  };
+  const auto commit = [&](const std::string& text) {
+    std::ofstream(repo / "Project.toml") << text;
+    git({"add", "."});
+    git({"commit", "-q", "-m", text});
+    return git({"rev-parse", "HEAD"});
+  };
+  git({"init", "-q", "-b", "main"});
+  const std::string one = commit("one\n");
+  git({"tag", "-a", "-m", "v0.2.0", "v0.2.0"});
+  const std::string two = commit("two\n");  // main is past the tag
+  const std::string url = "file://" + repo.string();
+  const fs::path given = kHome / "state" / "deps" / "tagrt-0-1" / "user" / "taglibs" / "TagLib";
+  const auto read_given = [&] {
+    std::string line;
+    std::getline(std::ifstream(given), line);
+    return line;
+  };
+
+  auto r = cli({"addon", "add", "tag-lib", url + "@v0.2.0"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(read_given() == url + " " + one);  // the URL and the tag's commit, not main's
+  json rec = record("TagLib");  // named as the runtime lists it, so remove finds it
+  CHECK(rec["source"] == url + "@v0.2.0");
+  CHECK(rec["commit"] == one);
+  CHECK(rec["version"] == "1");
+
+  // the tag moved: the same add says so, and pins where it is now
+  git({"tag", "-f", "-a", "-m", "moved", "v0.2.0", two});
+  r = cli({"addon", "add", "tag-lib", url + "@v0.2.0"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("v0.2.0 has moved"));
+  CHECK(read_given() == url + " " + two);
+  CHECK(record("TagLib")["commit"] == two);
+  REQUIRE(cli({"addon", "remove", "tag-lib", "TagLib"}, {}, kNative).ok());
+  CHECK_FALSE(fs::exists(given));
+  CHECK(record("TagLib").is_null());
+
+  // the old form, at a full commit: given as it is
+  r = cli({"package", "add", "tagrt", url + "@" + one}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(read_given() == url + " " + one);
+  rec = record("TagLib");
+  CHECK(rec["commit"] == one);
+  CHECK(rec["source"] == url + "@" + one);
+  REQUIRE(cli({"addon", "remove", "tag-lib", "TagLib"}, {}, kNative).ok());
+
+  // a tag that isn't there: nothing is added, nothing recorded
+  r = cli({"addon", "add", "tag-lib", url + "@v9.9.9"}, {}, kNative);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("has no tag v9.9.9"));
+  CHECK_FALSE(fs::exists(given));
+  CHECK(record("TagLib").is_null());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "tagrt"}).ok());
+}
 TEST_CASE("addon remove of a runtime's add-on takes the version it recorded, not every version", "[cli][package-install]") {
   libs_runtime(true, kNative, true);
   REQUIRE(cli({"addon", "add", "demo-lib", "Foo@2"}, {}, kNative).ok());
