@@ -6609,6 +6609,22 @@ int paperboat_about(Args& a) {
   }
   for (const auto& e : entries(load_toml("apps.toml"), "apps"))
     if (json i = installed(e["name"].value_or(std::string())); !i.is_null()) about["apps"].push_back({{"name", e["name"].value_or(std::string())}, {"version", i["version"]}, {"from", i["from"]}});
+  // the toolkits Simplicial's `toolkit install` put in <home>/toolkits/<name>, each with the version its install wrote
+  // (.paperboat-toolkit.json; none from a checkout); .build and the other hidden folders are Simplicial's own
+  std::error_code ec;
+  std::vector<std::string> names;
+  for (const auto& d : fs::directory_iterator(paths::home() / "toolkits", ec))
+    if (const std::string n = d.path().filename().string(); !n.starts_with(".") && d.is_directory(ec)) names.push_back(n);
+  std::ranges::sort(names);
+  for (const auto& n : names) {
+    std::string version;
+    try {
+      std::ifstream in(paths::home() / "toolkits" / n / ".paperboat-toolkit.json");
+      if (in) version = json::parse(in).value("version", std::string());
+    } catch (const json::exception&) {
+    }
+    about["toolkits"].push_back({{"name", n}, {"version", version}});
+  }
   if (a.json_out) return print_json(about), 0;
   std::cout << "paperboat " << PAPERBOAT_VERSION << " (" << channel() << ")\n";
   if (about.contains("daemon_error")) std::cout << "paperboatd can't run here: " << about["daemon_error"].get<std::string>() << "\n";
@@ -6617,7 +6633,10 @@ int paperboat_about(Args& a) {
                  << other_version(about["daemon"]["version"]) << "\n";
   std::cout << "apps:";
   for (const auto& x : about["apps"]) std::cout << " " << x["name"].get<std::string>() << " " << (x["from"].get<std::string>().empty() ? x["version"].get<std::string>() : "(checkout)");
-  std::cout << (about["apps"].empty() ? " none installed\n" : "\n") << "toolkits: none installed\n";
+  std::cout << (about["apps"].empty() ? " none installed\n" : "\n") << "toolkits:";
+  for (const auto& t : about["toolkits"])
+    std::cout << " " << t["name"].get<std::string>() << (t["version"].get<std::string>().empty() ? "" : " " + t["version"].get<std::string>());
+  std::cout << (about["toolkits"].empty() ? " none installed\n" : "\n");
   return 0;
 }
 
