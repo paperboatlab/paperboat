@@ -58,6 +58,7 @@ struct Fake final : Backend {
     Instance i{name_, s.name, "running", -1, 1, s.labels};
     running[s.name] = i;
     readonly[s.name] = s.readonly;
+    readonly_paths[s.name] = s.readonly_paths;
     shared_deps[s.name] = s.shared_deps;
     user[s.name] = s.user;
     source[s.name] = s.source;
@@ -102,6 +103,7 @@ struct Fake final : Backend {
   std::mutex mu;
   std::map<std::string, Instance> running;
   std::map<std::string, bool> readonly;  // what each start was asked for
+  std::map<std::string, std::vector<std::string>> readonly_paths;
   std::map<std::string, fs::path> shared_deps;
   std::map<std::string, fs::path> user;  // the user volume each start was given, read-only
   std::map<std::string, fs::path> source;  // the folder a user-scope lease installs from, read-only (paperboat#259)
@@ -592,6 +594,74 @@ TEST_CASE("a read-only project's container: the project :ro, the work folder the
   CHECK(std::ranges::find(uf, "/state/deps/omc-1-27/user:/work/user:ro") != uf.end());
   const auto ul = isolation_flags(s, "podman", true);  // SELinux, the project mounted: labelling is off, never relabelled
   CHECK(std::ranges::find(ul, "/state/deps/omc-1-27/user:/work/user:ro") != ul.end());
+}
+
+// A hub the user opened is writable for its cells, but not Malachite's own folder in it (.malachite: its id, settings,
+// history bundles, the cells' outputs): readonly_paths, kept by the container's mounts.
+TEST_CASE("readonly_paths: inside the project, no symbolic link, kept in a container and said not kept natively", "[manager]") {
+  Rig rig;
+  const fs::path hub = rig.state / "hub";
+  fs::create_directories(hub / ".malachite");
+  fs::create_directories(hub / "notes");
+  auto r = rig.req("julia", "session");
+  r.project = hub;
+  r.policy.writable_project = true;
+  r.readonly_paths = {".malachite/", "./.malachite", "not-yet"};  // one folder, said twice; one that isn't there
+  const json l = rig.manager->acquire(r, 1);
+  CHECK(l["readonly_paths"] == json::array({".malachite"}));
+  CHECK(rig.podman->readonly_paths.at(l["instance"].get<std::string>()) == std::vector<std::string>{".malachite"});
+  auto plain = r;
+  plain.readonly_paths = {};
+  const json p = rig.manager->acquire(plain, 1);
+  CHECK(p["readonly_paths"] == json::array());
+  CHECK(rig.podman->readonly_paths.at(p["instance"].get<std::string>()).empty());
+
+  for (const std::string bad : {"../other", "/etc", "", ".", "notes/../../other"}) {
+    INFO(bad);
+    auto b = r;
+    b.readonly_paths = {bad};
+    CHECK_THROWS_WITH(rig.manager->acquire(b, 1), ContainsSubstring("not a path inside the project"));
+  }
+  fs::create_directory_symlink(hub / ".malachite", hub / "link");
+  for (const std::string bad : {"link", "link/out"}) {  // a mount follows a link wherever it leads
+    INFO(bad);
+    auto b = r;
+    b.readonly_paths = {bad};
+    CHECK_THROWS_WITH(rig.manager->acquire(b, 1), ContainsSubstring("symbolic link"));
+  }
+  auto none = rig.req("julia", "session");
+  none.readonly_paths = {".malachite"};
+  CHECK_THROWS_WITH(rig.manager->acquire(none, 1), ContainsSubstring("needs a project"));
+
+  // natively the runtime is the user's own process, with no sandbox: nothing keeps them, and the lease says so
+  auto n = r;
+  n.backend = "native";
+  const json nl = rig.manager->acquire(n, 1);
+  CHECK(nl["readonly_paths"] == json::array());
+  CHECK(nl["isolation"] == json::array({"native: environment cleaned, no sandbox (readonly_paths not kept)"}));
+}
+
+TEST_CASE("readonly_paths in a container: each read-only over the read-write project", "[manager]") {
+  Manifest m = manifest("julia");
+  LaunchSpec s;
+  s.manifest = &m;
+  s.mode = "session";
+  s.name = "pb-x";
+  s.project = "/home/u/hub";
+  s.readonly_paths = {".malachite", "a b/c"};
+  s.policy.writable_project = true;
+  const auto has = [](const std::vector<std::string>& f, const std::string& x) { return std::ranges::find(f, x) != f.end(); };
+  for (const std::string engine : {"podman", "docker"}) {
+    INFO(engine);
+    const auto f = isolation_flags(s, engine, false);
+    CHECK(has(f, "/home/u/hub:/work/project:rw"));
+    CHECK(has(f, "/home/u/hub/.malachite:/work/project/.malachite:ro"));
+    CHECK(has(f, "/home/u/hub/a b/c:/work/project/a b/c:ro"));
+  }
+  s.policy.writable_project = false;  // the project is read-only already: no mount of its own
+  const auto ro = isolation_flags(s, "podman", false);
+  CHECK(has(ro, "/home/u/hub:/work/project:ro"));
+  CHECK_FALSE(has(ro, "/home/u/hub/.malachite:/work/project/.malachite:ro"));
 }
 
 TEST_CASE("[mounts] only: a lease gets those host folders and no other (pb#300)", "[manager]") {

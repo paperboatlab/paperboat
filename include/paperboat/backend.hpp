@@ -38,6 +38,7 @@ struct LaunchSpec {
   fs::path lib;                         // the runtime library (empty: none)
   Policy policy;
   bool readonly = false;                // the project can't be written (pb#85): :ro, or a sandbox natively
+  std::vector<std::string> readonly_paths;  // in a writable project, relative to it: each mounted :ro over it (they exist)
   bool project_on_fuse = false;         // rclone, sshfs, gvfs…: podman can't mount it under --userns=keep-id
   std::map<std::string, std::string> labels;
   fs::path log;                         // native: where output goes

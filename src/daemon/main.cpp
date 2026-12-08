@@ -188,6 +188,7 @@ AcquireRequest acquire_request(const json& a, const std::string& fallback_owner)
   r.work = a.value("work", std::string());
   r.policy = policy_from_json(a.value("policy", json::object()));
   r.readonly = a.value("readonly", false);
+  r.readonly_paths = a.value("readonly_paths", std::vector<std::string>{});
   r.scope = a.value("scope", std::string());
   r.source = a.value("source", std::string());
   r.backend = a.value("backend", std::string());

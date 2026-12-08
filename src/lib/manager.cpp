@@ -70,6 +70,7 @@ json to_json(const Lease& l) {
           {"instance", l.instance.name},
           {"project", l.project.string()},
           {"readonly", l.readonly},
+          {"readonly_paths", l.readonly_paths},
           {"work", l.work.string()},
           {"deps", l.deps.string()},
           {"user", l.user.string()},
@@ -194,9 +195,28 @@ json Manager::acquire(const AcquireRequest& req, int client) {
       throw std::runtime_error("the work folder " + req.work.string() + " is inside the read-only project; give it a folder of its own");
   }
 
+  // Paths kept read-only in a writable project (an app's own folder in it): each inside the project, with no symbolic
+  // link on the way (a mount follows it, wherever it leads); one not there yet is passed over. A container keeps them
+  // (isolation_flags); natively nothing does, and the lease says so.
+  if (!req.readonly_paths.empty() && project.empty()) throw std::runtime_error("readonly_paths needs a project");
+  std::vector<std::string> readonly_paths;
+  for (const auto& r : req.readonly_paths) {
+    fs::path rel = fs::path(r).lexically_normal();
+    if (!rel.empty() && !rel.has_filename()) rel = rel.parent_path();  // ".malachite/"
+    if (rel.empty() || rel.has_root_path() || rel == "." || *rel.begin() == "..")
+      throw std::runtime_error("readonly_paths: \"" + r + "\" is not a path inside the project");
+    const fs::path at = project / rel;
+    std::error_code ec;
+    if (fs::weakly_canonical(at, ec) != at || ec)
+      throw std::runtime_error("readonly_paths: \"" + r + "\" is or lies under a symbolic link; name the folder itself");
+    if (!fs::exists(at, ec)) continue;
+    if (std::ranges::find(readonly_paths, rel.generic_string()) == readonly_paths.end()) readonly_paths.push_back(rel.generic_string());
+  }
+
   std::ostringstream key;
   key << m->id() << '|' << req.mode << '|' << backend->name() << '|' << project.string() << '|' << to_json(req.policy).dump()
       << (req.readonly ? "|readonly" : "") << (user ? "|user" : "") << (source.empty() ? "" : "|source:" + source.string());
+  for (const auto& r : readonly_paths) key << "|ro:" << r;
 
   // A warm station-mode instance for the same key is reused; one still starting is waited for.
   if (req.mode == "station") {
@@ -261,6 +281,8 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   l.project = project;
   l.policy = req.policy;
   l.readonly = req.readonly;
+  // what is kept: a container keeps each (a read-only project already holds them); natively only a read-only project does
+  if (backend->name() != "native" || req.readonly) l.readonly_paths = readonly_paths;
   l.digest = m->image_digest;
   l.dir = options_.state / "leases" / l.id;
   l.work = req.work.empty() ? l.dir / "work" : req.work;
@@ -311,6 +333,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   if (m->mounts_allow("ipc")) spec.ipc = l.ipc;
   spec.policy = req.policy;
   spec.readonly = req.readonly;
+  spec.readonly_paths = readonly_paths;
 #ifdef __linux__
   struct statfs sf {};
   spec.project_on_fuse = !project.empty() && statfs(project.c_str(), &sf) == 0 && sf.f_type == 0x65735546;  // FUSE_SUPER_MAGIC
@@ -335,7 +358,9 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   l.isolation = backend->name() == "native"
                     ? std::vector<std::string>{req.readonly ? "native: environment cleaned, project read-only (" +
                                                                   ReadOnlyProject::mechanism() + ")"
-                                                            : "native: environment cleaned, no sandbox"}
+                                                            : readonly_paths.empty()
+                                                                  ? "native: environment cleaned, no sandbox"
+                                                                  : "native: environment cleaned, no sandbox (readonly_paths not kept)"}
                     : isolation_flags(spec, backend->name(), availability_[backend->name()].selinux,
                                       availability_[backend->name()].rootless);
   for (const auto& w : req.policy.weakened()) later({{"event", "policy.weakened"}, {"lease", l.id}, {"runtime", l.runtime}, {"what", w}});

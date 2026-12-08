@@ -294,6 +294,11 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   const std::string own = selinux && !user_files ? ",Z" : "";
   if (!spec.project.empty())
     a.insert(a.end(), {"-v", spec.project.string() + ":" + m.mounts.at("project") + (p.writable_project ? ":rw" : ":ro")});
+  // an app's own folder in a writable project (Malachite's .malachite): read-only over it, so the runtime can't change,
+  // remove or rename it (a mount point can't be). A read-only project holds them already.
+  if (!spec.project.empty() && p.writable_project)
+    for (const auto& r : spec.readonly_paths)
+      a.insert(a.end(), {"-v", (spec.project / r).string() + ":" + m.mounts.at("project") + "/" + r + ":ro"});
   // The deps volume is the project's, shared by every instance of the runtime for it: ":z" too. ":Z" relabels
   // it for the newest instance alone, and the one already running loses its packages (pb#168).
   if (!spec.deps.empty()) a.insert(a.end(), {"-v", spec.deps.string() + ":" + m.mounts.at("deps") + ":rw" + (own.empty() ? "" : ",z")});

@@ -39,6 +39,11 @@ struct AcquireRequest {
   // sandbox around the native process (Landlock, sandbox-exec); a backend that can't is passed over.
   // Not with policy.writable_project. The runtime's working directory is the lease's work folder.
   bool readonly = false;
+  // Paths in the project, relative to it, that the runtime can't write even when the project is writable
+  // (policy.writable_project): an app's own folder in it, as Malachite's `.malachite/`. In a container each one that
+  // exists is mounted read-only over the read-write project; natively nothing keeps them (no sandbox). One that is
+  // missing is passed over; one that leaves the project or is (or lies under) a symbolic link is refused.
+  std::vector<std::string> readonly_paths;
   // "user" (pb#257): the runtime's user volume as its deps, writable: what installs a package once for every folder.
   // Exec only, with no project. "": a project's volume (or none), with the user volume read-only beside it.
   std::string scope;
@@ -56,6 +61,7 @@ struct Lease {
   fs::path user;  // the runtime's user volume, read at mounts.user (none for a [deps] shared runtime: its deps is it)
   Policy policy;
   bool readonly = false;
+  std::vector<std::string> readonly_paths;  // those kept read-only, relative to the project (a container's only)
   Instance instance;
   std::set<int> holders;                // client ids
   std::chrono::steady_clock::time_point started, idle_since;
