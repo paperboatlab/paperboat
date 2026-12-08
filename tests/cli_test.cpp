@@ -2,6 +2,7 @@
 
 #include "paperboat/control.hpp"
 #include "paperboat/process.hpp"
+#include "text.hpp"
 #include "update.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -92,6 +93,28 @@ TEST_CASE("the platform names no app: an installed app brings its commands", "[c
   CHECK_THAT(cli({"help"}).stdout_text, ContainsSubstring("run <station>"));
   CHECK(json::parse(cli({"help", "run", "--json"}).stdout_text)["app"] == "demo");
   fs::remove_all(app);
+}
+
+TEST_CASE("a failure's tail starts at a line (QA N2)", "[cli]") {
+  using paperboat::text::tail_of;
+  CHECK(tail_of("short\noutput\n") == "short\noutput\n");
+  std::string log;
+  for (int i = 0; i < 200; ++i) log += "line " + std::to_string(i) + ": the compiler ABI info and more\n";
+  const std::string tail = tail_of(log);
+  CHECK(tail.size() <= 1500);
+  CHECK(tail.size() > 1400);
+  CHECK(tail.starts_with("line "));
+  CHECK(log.ends_with(tail));
+  CHECK(tail_of(std::string(2000, 'x')) == std::string(1500, 'x'));  // no line break: its last 1500 characters
+}
+
+TEST_CASE("module build and module toolkits name --json in their help (QA N1)", "[cli]") {
+  for (const char* cmd : {"build", "toolkits"}) {
+    const auto r = cli({"module", cmd, "--help"});
+    INFO(cmd << ": " << r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 0);
+    CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("[--json]"));
+  }
 }
 
 TEST_CASE("module build takes a C++ station's folder (pb#300)", "[cli]") {
