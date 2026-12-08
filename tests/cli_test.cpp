@@ -3546,6 +3546,36 @@ TEST_CASE("archive sources: an app and an example from one archive, downloaded o
   fs::remove_all(kHome);
 }
 
+// review of #468: the cache holds only what passed its SHA-256 check here; a folder under that name that no checked
+// download kept (a killed command's, anyone's) is never taken for the archive
+TEST_CASE("archive sources: a folder in the cache that no checked download kept is fetched again", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  app_release("demoapp", "1.0.0", 47264);
+  const std::string sha = publish("demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  const fs::path stray = kHome / "cache" / "sources" / sha / "demoapp-1.0.0";
+  fs::create_directories(stray / "bin");
+  std::ofstream(stray / "app.toml") << "name = \"demoapp\"\nlabel = \"Stray\"\nlaunch = \"bin/serve\"\nport = 47264\n";
+  std::ofstream(stray / "bin" / "serve") << "#!/bin/sh\necho stray\n";
+  const fs::path dir = package_folder("demoapp", url_addon("app", "demoapp", "demoapp-1.0.0.tar.gz", sha));
+  auto r = cli({"package", "install", "--from", dir.string()}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["label"] == "Demo 1.0.0");
+  CHECK_THAT(slurp(kHome / "apps" / "demoapp" / "bin" / "serve"), ContainsSubstring("http.server"));
+  // what the checked download kept serves the next install, the web gone
+  fs::remove(kWeb / "example.org" / "demoapp-1.0.0.tar.gz");
+  REQUIRE(cli({"package", "remove", "demoapp"}, data).ok());
+  r = cli({"package", "install", "--from", dir.string()}, data, web());
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["label"] == "Demo 1.0.0");
+  REQUIRE(cli({"package", "remove", "demoapp"}, data).ok());
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("archive sources: a later add-on's failure rolls the app back, and what was there comes back", "[cli][package-install][archive]") {
   fs::remove_all(kHome);
   const fs::path data = kHome / "data";
