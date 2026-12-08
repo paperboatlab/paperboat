@@ -2946,11 +2946,14 @@ int package_manifest_info(Args& a) {
   std::cout << "licence " << (p.license.empty() ? "(none)" : p.license) << (p.publisher.empty() ? "" : " · publisher " + p.publisher)
             << (p.paperboat.empty() ? "" : " · Paperboat " + p.paperboat) << "\n";
   std::cout << (p.addons.empty() ? "no add-ons" : "add-ons:") << "\n";
+  // columns as wide as the longest kind and name (at least 16), two spaces apart (QA of P8, B10)
+  std::size_t kind_w = 16, name_w = 16;
+  for (const Addon& x : p.addons) kind_w = std::max(kind_w, x.kind.size()), name_w = std::max(name_w, x.name.size());
   for (const Addon& x : p.addons) {
     const auto& s = x.source;
     const std::string where = s.type == "git" ? "git " + (s.tag.empty() ? s.commit.substr(0, 7) : s.tag) : s.type == "url" ? "archive" : s.type == "path" ? s.path
                               : s.type == "registry" ? s.registry + " " + s.version : "store";
-    std::cout << "  " << std::left << std::setw(18) << x.kind << std::setw(18) << x.name << where << (x.optional ? " · optional" : "")
+    std::cout << "  " << std::left << std::setw(int(kind_w + 2)) << x.kind << std::setw(int(name_w + 2)) << x.name << where << (x.optional ? " · optional" : "")
               << (x.edition.empty() ? "" : " · " + x.edition + " edition") << "\n";
   }
   for (const auto& [name, range] : p.dependencies) std::cout << "needs " << name << " " << range << "\n";
@@ -4656,8 +4659,12 @@ int package_install(Args& a) {
   if (a.has("--dry-run")) {
     if (a.json_out) return print_json(plan), plan_code;
     std::cout << p.name << " " << p.version << ": the plan (a dry run: nothing is installed)\n";
+    // columns as wide as the longest kind and name (at least 16), two spaces apart (QA of P8, B10)
+    std::size_t kind_w = 16, name_w = 16;
     for (const auto& x : plan["addons"])
-      std::cout << "  " << std::left << std::setw(18) << x["kind"].get<std::string>() << std::setw(18) << x["name"].get<std::string>()
+      kind_w = std::max(kind_w, x["kind"].get<std::string>().size()), name_w = std::max(name_w, x["name"].get<std::string>().size());
+    for (const auto& x : plan["addons"])
+      std::cout << "  " << std::left << std::setw(int(kind_w + 2)) << x["kind"].get<std::string>() << std::setw(int(name_w + 2)) << x["name"].get<std::string>()
                 << std::setw(14) << x["state"].get<std::string>() << x["why"].get<std::string>() << "\n";
     for (const auto& d : plan["dependencies"]) std::cout << "needs package " << d["name"].get<std::string>() << " " << d["range"].get<std::string>() << "\n";
     for (const auto& pr : plan["problems"]) std::cerr << "problem: " << pr.get<std::string>() << "\n";
