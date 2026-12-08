@@ -5847,7 +5847,6 @@ int package_index_search(Args& a) {
   return 0;
 }
 
-// `package provides <kind> <symbol>`: which packages have an add-on of that kind providing it (the newest version that does).
 // What a runtime's package that failed by name comes in, from the indexes: "JulixPlot comes in the package julixplot:
 // paperboat package install julixplot" (JulixPlot isn't in General: its package is in paperboat-index). "" for none.
 std::string provided_by(const std::string& kind, const std::string& name) {
@@ -5862,6 +5861,7 @@ std::string provided_by(const std::string& kind, const std::string& name) {
   return "";
 }
 
+// `package provides <kind> <symbol>`: which packages have an add-on of that kind providing it (the newest version that does).
 int package_provides(Args& a) {
   const std::string kind = need_arg(a, "kind"), symbol = a.arg(1);
   if (symbol.empty()) throw Failure("provides what? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
