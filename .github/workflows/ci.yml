@@ -204,7 +204,7 @@ jobs:
       - run: ctest --test-dir build -L station-host --output-on-failure
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45  # 25 to 29 on main: the container tests alone take 14 (their own limit is 25)
     env:
       JOBS: 4  # the runner's cores; scripts default to 2 locally
       CXX: g++-14
