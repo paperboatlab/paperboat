@@ -61,6 +61,7 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
     if (!dir.is_directory(ec) || (!only.empty() && dir.path().filename() != only)) continue;
     for (const auto& f : fs::directory_iterator(dir.path(), ec)) {
       if (f.path().extension() != ".toml") continue;
+      if (f.path().filename().string().ends_with(".app.toml")) continue;  // an entry's app.toml (P9): read beside it, below
       if (f.is_symlink(ec)) {
         skip(f.path(), "is a link: skipped (links are never followed)");
         continue;
@@ -92,7 +93,15 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
         skip(f.path(), "has a path source, and an index entry has no folder: skipped");
         continue;
       }
-      i.entries.push_back({std::move(m), f.path()});
+      IndexEntry e{std::move(m), f.path(), {}};
+      const fs::path app = f.path().parent_path() / (e.version() + ".app.toml");
+      if (fs::exists(fs::symlink_status(app, ec))) {
+        if (fs::is_symlink(fs::symlink_status(app, ec))) skip(app, "is a link: its app.toml isn't read (links are never followed)");
+        else if (!fs::is_regular_file(app, ec)) skip(app, "isn't a file: its app.toml isn't read");
+        else if (fs::file_size(app, ec) > limits.entry_bytes) skip(app, "is bigger than " + std::to_string(limits.entry_bytes) + " bytes: its app.toml isn't read");
+        else e.app_toml = app;
+      }
+      i.entries.push_back(std::move(e));
     }
   }
   std::ranges::sort(i.entries, [](const IndexEntry& a, const IndexEntry& b) {

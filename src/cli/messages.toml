@@ -333,6 +333,20 @@ params = { page = "the page asked for" }
 meaning = "The Launcher has no page of that name."
 fix = "Give one of the pages it lists."
 
+[[message]]
+id = "paperboat.msg.app-installed-update"
+title = "{app} is installed · paperboat app update {app}"
+params = { app = "the app" }
+meaning = "The app is installed already; installing it again changes nothing."
+fix = "Run paperboat app update for its newest version."
+
+[[message]]
+id = "paperboat.msg.app-package-installed-update"
+title = "{app} is installed (package {package}) · paperboat app update {app}"
+params = { app = "the app", package = "the package it came with" }
+meaning = "The app is installed already, with its package from an index; installing it again changes nothing."
+fix = "Run paperboat app update for its package's newest version."
+
 # ── sessions ──
 
 [[message]]

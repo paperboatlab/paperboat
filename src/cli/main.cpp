@@ -291,11 +291,13 @@ int run_app_command(const Command& c, const std::vector<std::string>& raw) {
   throw say("paperboat.msg.app-command-not-started", {{"app", app_of(c)}, {"program", c.exec.string()}, {"error", std::strerror(errno)}});
 }
 
+std::vector<toml::table> app_entries();
+
 // A word no command has: if an app in the registry adds it (apps.toml `commands`), say which to install.
 Failure unknown_command(const std::vector<std::string>& pos) {
   const std::string w = pos.empty() ? "" : pos[0];
   try {
-    for (const auto& e : entries(load_toml("apps.toml"), "apps")) {
+    for (const auto& e : app_entries()) {  // apps.toml's and the indexes' (P9), before they are installed
         if (const auto* cmds = e["commands"].as_array())
           for (const auto& c : *cmds)
             if (c.value_or(std::string()) == w) {
@@ -512,6 +514,7 @@ std::string inside_folder(const fs::path& folder, const std::string& rel) {
   if (rel.empty() || p.is_absolute() || p.has_root_name()) return "'" + rel + "' isn't a path inside the app's folder";
   const fs::path normal = p.lexically_normal();
   if (normal.empty() || *normal.begin() == "..") return "'" + rel + "' isn't a path inside the app's folder";
+  if (folder.empty()) return "";  // an index's app.toml (P9): no folder yet, the path's form alone
   std::error_code ec;
   const fs::path base = fs::canonical(folder, ec), real = fs::canonical(folder / normal, ec);
   if (ec) return "the folder has no " + rel;
@@ -520,9 +523,10 @@ std::string inside_folder(const fs::path& folder, const std::string& rel) {
   return "";
 }
 
-// Every problem of a folder's app.toml `t` (already parsed), each as "<file>: <key> …"; none: it is good.
-std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& folder) {
-  const std::string file = (folder / "app.toml").string();
+// Every problem of a folder's app.toml `t` (already parsed), each as "<file>: <key> …"; none: it is good. With no
+// folder (an index's app.toml beside its entry, P9) its paths are checked for their form only, said as `shown`.
+std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& folder, const std::string& shown = "") {
+  const std::string file = folder.empty() ? shown : (folder / "app.toml").string();
   std::vector<std::string> out;
   const auto bad = [&](const std::string& key, const std::string& what) { out.push_back(file + ": " + key + " " + what); };
   for (const auto& [k, v] : t) {
@@ -573,7 +577,7 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
       }
   }
   // what its commands.toml adds must be listed, so that before it is installed `paperboat <word>` says to install it
-  if (std::error_code ec; fs::is_regular_file(folder / "commands.toml", ec)) {
+  if (std::error_code ec; !folder.empty() && fs::is_regular_file(folder / "commands.toml", ec)) {
     try {
       std::vector<Command> its;
       add_commands(its, toml::parse_file((folder / "commands.toml").string()));
@@ -622,8 +626,28 @@ std::optional<toml::table> listed_entry(const std::string& app) {
   return std::nullopt;
 }
 
-// What an app is: an installed app's own app.toml, else its apps.toml entry. An app.toml has no repo: while releases
-// come from GitHub, its entry's stays.
+// An app the indexes have (P9, pb#261): the package that holds it (its newest version, not a pre-release, with an app
+// add-on and an app.toml beside its entry), and that app.toml, checked, with `_from` its file.
+struct IndexApp {
+  std::string package, version, index;
+  bool is_signed = false;  // its index is signed, and the app.toml matched the signature
+  toml::table entry;
+};
+// The indexes' apps, read once per command: from the copies here, or (`fetch`) refreshed first as package install does.
+const std::vector<IndexApp>& index_apps(bool fetch = false);
+// Whether indexes are configured but none could be read by index_apps (offline, never fetched): app list says so.
+bool no_index_read();
+std::string app_package(const std::string& app);
+std::optional<toml::table> package_record(const std::string& name);
+bool index_signed(const std::string& index);  // a key is recorded for it
+std::optional<IndexApp> index_app(const std::string& app) {
+  for (const auto& x : index_apps())
+    if (x.entry["name"].value_or(std::string()) == app) return x;
+  return std::nullopt;
+}
+
+// What an app is: an installed app's own app.toml, else its index's app.toml (P9), else its apps.toml entry. An
+// app.toml has no repo: while releases come from GitHub, its entry's stays.
 toml::table registry_entry(const std::string& app) {
   std::optional<toml::table> listed = listed_entry(app);
   if (valid_addon_name(app) && !installed(app).is_null())
@@ -631,6 +655,7 @@ toml::table registry_entry(const std::string& app) {
       if (listed && (*listed)["repo"].is_string()) own->insert_or_assign("repo", *(*listed)["repo"].value<std::string>());
       return *own;
     }
+  if (auto from_index = index_app(app)) return from_index->entry;
   if (listed) return *listed;
   throw say("paperboat.msg.no-app", {{"app", app}}, 2);
 }
@@ -644,8 +669,10 @@ std::vector<toml::table> app_entries() {
   for (const auto& e : entries(load_toml("apps.toml"), "apps")) names.insert(e["name"].value_or(std::string()));
   for (const auto& f : fs::directory_iterator(paths::home() / "apps", ec))
     if (f.path().extension() == ".toml") names.insert(f.path().stem().string());
-  std::vector<std::string> order;  // apps.toml's order first, then the others by name
+  std::vector<std::string> order;  // apps.toml's order first, then the indexes', then the others by name
   for (const auto& e : entries(load_toml("apps.toml"), "apps")) order.push_back(e["name"].value_or(std::string()));
+  for (const auto& x : index_apps())
+    if (const std::string n = x.entry["name"].value_or(std::string()); std::ranges::find(order, n) == order.end()) order.push_back(n);
   for (const auto& n : names)
     if (std::ranges::find(order, n) == order.end()) order.push_back(n);
   for (const auto& n : order) {
@@ -1263,17 +1290,58 @@ void write_marker(const std::string& app, const std::string& version, const std:
   std::ofstream(app_marker(app)) << t << "\n";
 }
 
+// Where an installed app came from (P9; the Launcher's line under its card): `source` is index (its package from an
+// index: `index` names it), file (a .pbpkg), folder (a package's folder), checkout (linked, app install --from) or
+// release (a GitHub release, as before 0.6.0); an app not installed is index or apps.toml. `package` is its package's.
+json app_origin(const std::string& app, const json& inst) {
+  json o = {{"package", nullptr}, {"source", nullptr}, {"index", nullptr}, {"signed", false}};
+  if (inst.is_null()) {
+    if (const auto x = index_app(app)) o.update({{"package", x->package}, {"source", "index"}, {"index", x->index}, {"signed", x->is_signed}});
+    else o["source"] = "apps.toml";
+    return o;
+  }
+  if (!inst["from"].get<std::string>().empty()) return o["source"] = "checkout", o;
+  const std::string package = app_package(app);
+  if (package.empty()) return o["source"] = "release", o;
+  o["package"] = package;
+  const auto rec = package_record(package);
+  const std::string src = rec ? (*rec)["source"].value_or(std::string()) : "";
+  if (src.starts_with("index:")) {
+    const std::string index = src.substr(6, src.find(' ') - 6);
+    o.update({{"source", "index"}, {"index", index}, {"signed", index_signed(index)}});
+  } else {
+    o["source"] = src.ends_with(".pbpkg") ? "file" : "folder";
+  }
+  return o;
+}
+
+// An installed app's icon file: its app.toml's `icon`, else its icon.png; null when it has none (the Paperboat mark)
+json app_icon(const std::string& app, const toml::table& e, const json& inst) {
+  if (inst.is_null()) return nullptr;
+  std::error_code ec;
+  for (const fs::path f : {e["icon"].value_or(std::string()).empty() ? fs::path() : app_dir(app) / e["icon"].value_or(std::string()), app_dir(app) / "icon.png"})
+    if (!f.empty() && fs::is_regular_file(f, ec)) return f.string();
+  return nullptr;
+}
+
 int app_list(Args& a) {
   json out = json::array();
   const auto running = sessions();
   std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
+  index_apps(true);  // the indexes refreshed first, as package install does: each app's newest version is its index's
+  if (no_index_read())
+    std::cerr << "paperboat: no index could be read (offline, or never fetched): only the apps installed and this Paperboat's own list are shown\n";
   for (const auto& e : app_entries()) {
     const std::string name = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
+    const json inst = installed(name), origin = app_origin(name, inst);
+    const auto from_index = index_app(name);
     // the newest version on the channel; false: none there yet (planned, or only on beta); null: GitHub out of reach,
-    // or an app with no repo (one of your own, from its folder)
+    // or an app with no repo (one of your own, from its folder). An index's app: its package's newest version there.
     json available = nullptr, stale = nullptr;  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
     try {
-      if (!repo.empty()) {
+      if (from_index) {
+        available = from_index->version;
+      } else if (!repo.empty()) {
         const json rel = newest_release(repo, "", std::chrono::hours(1), &stale);
         available = rel.is_null() ? json(false) : rel["version"];
       }
@@ -1288,9 +1356,11 @@ int app_list(Args& a) {
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
     out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())},
-                   {"description", e["description"].value_or(std::string())}, {"installed", installed(name)},
+                   {"description", e["description"].value_or(std::string())}, {"installed", inst},
                    {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })},
-                   {"runtimes", rts}, {"opens", opens}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"stale", stale}});
+                   {"runtimes", rts}, {"opens", opens}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"stale", stale},
+                   {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]},
+                   {"icon", app_icon(name, e, inst)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -1468,6 +1538,26 @@ void drop_put_aside(std::size_t mark) {
   }
 }
 
+// stdout to stderr while handlers and `addon add` speak, so a command's own output (and --json) stays whole.
+struct StdoutToStderr {
+  std::streambuf* old = std::cout.rdbuf(std::cerr.rdbuf());
+  ~StdoutToStderr() { std::cout.rdbuf(old); }
+};
+
+int package_install(Args& a);
+int package_update(Args& a);
+int package_remove(Args& a);
+
+// `a` as another command (package install, update, remove) with these words: its options kept, its output its own
+Args as_command(const Args& a, const std::string& id, std::vector<std::string> pos) {
+  Args sub = a;
+  sub.pos = std::move(pos);
+  sub.json_out = false;
+  for (const auto& c : registry())
+    if (c.id == id) sub.cmd = &c;
+  return sub;
+}
+
 int app_install(Args& a) {
   const std::string spec = need_arg(a, "app");
   const std::string app = spec.substr(0, spec.find('@'));
@@ -1480,6 +1570,23 @@ int app_install(Args& a) {
   if (a.has("--from") && !ec) own = app_manifest(dir);
   if (own && (*own)["name"].value_or(std::string()) != app)
     throw say("paperboat.msg.app-toml-not-its", {{"file", (dir / "app.toml").string()}, {"name", (*own)["name"].value_or(std::string())}, {"app", app}}, 2);
+  // an app the indexes have is its package (P9, pb#261): installed by name, as package install does, with its add-ons
+  if (!a.has("--from"))
+    for (const auto& x : index_apps(true))
+      if (x.entry["name"].value_or(std::string()) == app) {
+        if (!installed(app).is_null())
+          throw app_package(app).empty() ? say("paperboat.msg.app-installed-update", {{"app", app}}, 2)
+                                         : say("paperboat.msg.app-package-installed-update", {{"app", app}, {"package", app_package(app)}}, 2);
+        Args sub = as_command(a, "package.install", {x.package + (want.empty() ? "" : "@" + want)});
+        {
+          StdoutToStderr quiet;
+          if (const int code = package_install(sub); code != 0) return code;
+        }
+        if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"package", x.package}, {"index", x.index}}), 0;
+        std::cout << "installed " << app << " " << installed(app)["version"].get<std::string>() << " (package " << x.package << ", index " << x.index
+                  << ") · paperboat app open " << app << "\n";
+        return 0;
+      }
   const toml::table e = own ? *own : registry_entry(app);
   if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
   refuse_clashes(app, e);
@@ -1510,6 +1617,19 @@ int app_update(Args& a) {
   const toml::table e = registry_entry(app);
   const json i = installed(app);
   if (i.is_null()) throw say("paperboat.msg.app-not-installed", {{"app", app}}, 2);
+  if (const std::string package = app_package(app); !package.empty() && i["from"].get<std::string>().empty()) {  // its package's update (P9)
+    const std::string was = i["version"].get<std::string>();
+    if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+    Args sub = as_command(a, "package.update", {package});
+    {
+      StdoutToStderr quiet;
+      if (const int code = package_update(sub); code != 0) return code;
+    }
+    const std::string now = installed(app)["version"].get<std::string>();
+    if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", now != was}, {"package", package}}), 0;
+    std::cout << app << " " << now << (now != was ? " installed (package " + package + ")\n" : " is the newest (package " + package + ")\n");
+    return 0;
+  }
   if (!i["from"].get<std::string>().empty()) {
     if (a.json_out) return print_json({{"name", app}, {"installed", i}, {"updated", false}}), 0;
     return std::cout << app << " runs your checkout " << i["from"].get<std::string>() << ": update it there\n", 0;
@@ -1548,6 +1668,13 @@ int app_uninstall(Args& a) {
     if (installed(apps[0]).is_null()) throw say("paperboat.msg.app-not-installed", {{"app", apps[0]}}, 2);
   }
   for (const auto& app : apps) {
+    if (const std::string package = app_package(app); !package.empty()) {  // the app is its package's: the package goes (P9)
+      if (installed(app).is_null()) continue;  // gone with another app's package already
+      Args sub = as_command(a, "package.remove", {package});
+      StdoutToStderr quiet;
+      if (const int code = package_remove(sub); code != 0) return code;
+      continue;
+    }
     drop_pins(a, app);
     remove_app(app);
   }
@@ -4358,12 +4485,6 @@ int package_old_form(Args& a, const std::string& op) {
 // through `addon add` (the same handlers, the same checks); one that fails rolls back the ones before it. Add-ons no
 // installed app or runtime takes yet are recorded as pending. ──
 
-// stdout to stderr while handlers and `addon add` speak, so a command's own output (and --json) stays whole.
-struct StdoutToStderr {
-  std::streambuf* old = std::cout.rdbuf(std::cerr.rdbuf());
-  ~StdoutToStderr() { std::cout.rdbuf(old); }
-};
-
 std::string now_utc() {
   char out[32];
   const std::time_t now = std::time(nullptr);
@@ -5050,6 +5171,13 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
     else return false;
     return true;
   });
+  for (auto& e : i.entries)  // an app's app.toml beside its entry (P9): signed as the entry is, else not read
+    if (!e.app_toml.empty()) {
+      const std::string rel = (fs::path("packages") / e.name() / e.app_toml.filename()).generic_string();
+      const auto it = sums.find(rel);
+      if (it == sums.end()) i.warnings.push_back(rel + " isn't signed: its app isn't read from the index"), e.app_toml.clear();
+      else if (it->second != update::sha256_file(e.app_toml)) i.warnings.push_back(rel + " doesn't match its signature: its app isn't read from the index"), e.app_toml.clear();
+    }
   return i;
 }
 
@@ -5086,6 +5214,83 @@ std::vector<LoadedIndex> load_indexes(bool fetch = true) {
       refresh_index(li.source, true, again);
     }
   return out;
+}
+
+struct IndexAppsRead {
+  bool done = false, fetched = false, none_read = false;
+  std::vector<IndexApp> apps;
+};
+IndexAppsRead& index_apps_read() {
+  static IndexAppsRead r;
+  return r;
+}
+bool no_index_read() { return index_apps_read().none_read; }
+bool index_signed(const std::string& index) {
+  try {
+    for (const auto& s : index_sources())
+      if (s.name == index) return !s.key.empty();
+  } catch (const std::exception&) {
+  }
+  return false;
+}
+const LoadedIndex* owner_of(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& chosen);
+const std::vector<IndexApp>& index_apps(bool fetch) {
+  IndexAppsRead& r = index_apps_read();
+  if (r.done && (r.fetched || !fetch)) return r.apps;
+  r = {};
+  r.done = true, r.fetched = fetch;
+  std::vector<LoadedIndex> indexes;
+  try {
+    r.none_read = !index_sources().empty();
+    indexes = load_indexes(fetch);
+  } catch (const Failure& e) {  // your indexes.toml unreadable: said, and no index's apps
+    std::cerr << "paperboat: " << e.what() << "\n";
+    return r.apps;
+  }
+  r.none_read = r.none_read && indexes.empty();
+  std::set<std::string> names;
+  for (const auto& li : indexes) {
+    std::map<std::string, const IndexEntry*> newest;  // each package's newest version with an app and its app.toml
+    for (const auto& e : li.index.entries) {
+      if (owner_of(indexes, e.name(), "") != &li || e.app_toml.empty() || e.version().find('-') != std::string::npos) continue;
+      if (std::ranges::none_of(e.manifest.addons, [](const Addon& x) { return x.kind == "app"; })) continue;
+      if (const auto it = newest.find(e.name()); it == newest.end() || compare_versions(e.version(), it->second->version()) > 0) newest[e.name()] = &e;
+    }
+    for (const auto& [package, e] : newest) {
+      const std::string shown = "index " + li.source.name + ": " + (fs::path("packages") / package / e->app_toml.filename()).generic_string();
+      toml::table t;
+      try {
+        t = toml::parse_file(e->app_toml.string());
+      } catch (const toml::parse_error& err) {
+        std::cerr << "paperboat: " << shown << " doesn't read (" << err.description() << "): its app isn't listed\n";
+        continue;
+      }
+      if (const auto problems = app_manifest_problems(t, {}, shown); !problems.empty()) {
+        std::cerr << "paperboat: " << problems.front() << ": its app isn't listed\n";
+        continue;
+      }
+      const std::string app = t["name"].value_or(std::string());
+      const auto x = std::ranges::find_if(e->manifest.addons, [](const Addon& a) { return a.kind == "app"; });
+      if (x->name != app) {
+        std::cerr << "paperboat: " << shown << " is " << app << "'s, but the package's app is " << x->name << ": its app isn't listed\n";
+        continue;
+      }
+      if (!names.insert(app).second) continue;  // the first index that has it, as for a package's name
+      t.insert_or_assign("_from", e->app_toml.string());
+      r.apps.push_back({package, e->version(), li.source.name, !li.source.key.empty(), std::move(t)});
+    }
+  }
+  return r.apps;
+}
+
+// The package an installed app is the add-on of (P9: installed from an index, a file or a folder), else "".
+std::string app_package(const std::string& app) {
+  for (const auto& r : load_state())
+    if (r["kind"].value_or(std::string()) == "app" && r["name"].value_or(std::string()) == app) {
+      const std::string owner = r["owner"].value_or(std::string("loose"));
+      return owner == "loose" ? "" : owner;
+    }
+  return "";
 }
 
 // The installed version's source, kept in <home>/packages/src/<name>/<version>/ (without .git): what `package update`
