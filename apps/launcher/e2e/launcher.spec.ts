@@ -256,6 +256,9 @@ test('a failure says why: no release to install', async () => {
   await expect(card).toContainText('available');
   await card.getByRole('button', {name: 'Install'}).click();
   await expect(page.locator('.toast.failed')).toContainText(/Installing Demo: failed/);
+  // the CLI said its refusal by id (src/cli/said.hpp): Learn more is that message's page in the platform's docs
+  await expect(page.locator('.toast.failed').getByRole('link', {name: 'Learn more'})).toHaveAttribute('href',
+    /^https:\/\/paperboatlab\.org\/docs\/paperboat\/(next|\d[\w.-]*)\/help\/paperboat\.msg\.[a-z0-9-]+\.html$/);
   // the bar's bell keeps it, with the start of the session from the first test
   await page.getByRole('button', {name: /^Notifications/}).click();
   const notes = page.getByRole('dialog', {name: 'Notifications'});

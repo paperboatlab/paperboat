@@ -25,6 +25,7 @@
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
 #include "paperboat/version.hpp"
+#include "said.hpp"
 #include "text.hpp"
 #include "update.hpp"
 
@@ -187,11 +188,19 @@ Args parse(int argc, char** argv) {
 
 // ── output ──
 
+// A refusal: its words, its exit code, and what --json prints beside them (`msg`: its id in the catalogue, said.hpp).
 struct Failure : std::runtime_error {
   Failure(const std::string& m, int c = 1, json x = json::object()) : std::runtime_error(m), code(c), extra(std::move(x)) {}
   int code;
   json extra;
 };
+
+/** A message of the catalogue (src/cli/messages.toml) as a refusal: `throw say("paperboat.msg.no-session", {{"session",
+ *  id}}, 2)`. Its words are the catalogue's; --json prints its id as `msg`. */
+Failure say(std::string_view id, said::Values values = {}, int code = 1, json extra = json::object()) {
+  extra["msg"] = std::string(id);
+  return Failure(said::words(id, values), code, std::move(extra));
+}
 
 void print_json(const json& j) { std::cout << j.dump(2) << "\n"; }
 
@@ -237,7 +246,7 @@ fs::path data_file(const std::string& name) {
   if (const char* d = std::getenv("PAPERBOAT_DATA_DIR"); d && *d) dirs.insert(dirs.begin(), d);
   for (const fs::path& d : dirs)
     if (fs::exists(d / name)) return d / name;
-  throw Failure(name + " is missing from this installation");
+  throw say("paperboat.msg.missing-file", {{"file", name}});
 }
 
 toml::table load_toml(const std::string& name) { return toml::parse_file(data_file(name).string()); }
@@ -279,7 +288,7 @@ int run_app_command(const Command& c, const std::vector<std::string>& raw) {
   for (auto& s : argv) p.push_back(s.data());
   p.push_back(nullptr);
   ::execv(p[0], p.data());
-  throw Failure(app_of(c) + "'s command line " + c.exec.string() + " could not start: " + std::strerror(errno), 1);
+  throw say("paperboat.msg.app-command-not-started", {{"app", app_of(c)}, {"program", c.exec.string()}, {"error", std::strerror(errno)}});
 }
 
 // A word no command has: if an app in the registry adds it (apps.toml `commands`), say which to install.
@@ -291,7 +300,7 @@ Failure unknown_command(const std::vector<std::string>& pos) {
           for (const auto& c : *cmds)
             if (c.value_or(std::string()) == w) {
               const std::string app = e["name"].value_or(std::string());
-              return Failure("no command '" + w + "' · `paperboat app install " + app + "` adds it", 2, {{"app", app}});
+              return say("paperboat.msg.no-command-install-app", {{"command", w}, {"app", app}}, 2, {{"app", app}});
             }
     }
   } catch (const std::exception&) {  // no registry beside this build: just the plain answer
@@ -307,9 +316,9 @@ Failure unknown_command(const std::vector<std::string>& pos) {
     std::string typed = w, has;
     for (std::size_t i = 1; i < pos.size() && i < 3; ++i) typed += " " + pos[i];
     for (std::size_t i = 0; i < next.size() && i < 6; ++i) has += (i ? ", " : "") + next[i];
-    return Failure("no command '" + typed + "' · " + w + " has " + has + (next.size() > 6 ? ", …" : "") + ": paperboat help lists them", 2);
+    return say("paperboat.msg.no-command-in-group", {{"command", typed}, {"group", w}, {"commands", has + (next.size() > 6 ? ", …" : "")}}, 2);
   }
-  return Failure("no command '" + w + "' · paperboat help lists them", 2);
+  return say("paperboat.msg.no-command", {{"command", w}}, 2);
 }
 
 // ── the daemon ──
@@ -406,7 +415,7 @@ std::pair<int, std::string> run_in(Args& a, const json& args) {
   req["owner"] = "cli";
   lease = c.call("acquire", req)["id"].get<std::string>();
   c.listen();
-  if (!ended) throw Failure("paperboatd went away");
+  if (!ended) throw say("paperboat.msg.daemon-gone");
   const std::string out = c.call("logs", {{"lease", lease}, {"tail", 2000}})["text"].get<std::string>();
   c.call("release", {{"lease", lease}});
   return {code, out};
@@ -440,11 +449,11 @@ std::string entry_of(const toml::table& e) {
 // kinds it declares itself (addons.toml) it uses too; a runtime's kind (julia-package) only when it says so.
 json app_uses(const toml::table& e) {
   json out = json::array();
-  if (e["uses"] && !e["uses"].as_array()) throw Failure(entry_of(e) + " uses is a list of kinds: uses = [\"julia-package\"]");
+  if (e["uses"] && !e["uses"].as_array()) throw say("paperboat.msg.app-entry-uses-list", {{"entry", entry_of(e)}});
   if (const auto* u = e["uses"].as_array())
     for (const auto& x : *u) {
       const auto kind = x.value<std::string>();
-      if (!kind || !valid_addon_name(*kind)) throw Failure(entry_of(e) + " uses has a kind that isn't one: letters, digits, . _ -");
+      if (!kind || !valid_addon_name(*kind)) throw say("paperboat.msg.app-entry-uses-kind", {{"entry", entry_of(e)}});
       out.push_back(*kind);
     }
   return out;
@@ -454,12 +463,12 @@ json app_uses(const toml::table& e) {
 // (`packages = { julixplot = "0.4.1" }`). The app pins them: they install and go with it.
 json app_pins(const toml::table& e) {
   json out = json::object();
-  if (e["packages"] && !e["packages"].as_table()) throw Failure(entry_of(e) + " packages is a table: packages = { julixplot = \"0.4.1\" }");
+  if (e["packages"] && !e["packages"].as_table()) throw say("paperboat.msg.app-entry-packages-table", {{"entry", entry_of(e)}});
   if (const auto* t = e["packages"].as_table())
     for (const auto& [name, v] : *t) {
       const auto version = v.value<std::string>();
       if (!version || !valid_version(*version))
-        throw Failure(entry_of(e) + " packages pins " + std::string(name.str()) + " at a version that isn't one: exact, as \"0.4.1\"");
+        throw say("paperboat.msg.app-entry-pin", {{"entry", entry_of(e)}, {"package", std::string(name.str())}});
       out[std::string(name.str())] = *version;
     }
   return out;
@@ -468,12 +477,12 @@ json app_pins(const toml::table& e) {
 // The file types an app opens (paperboat-ui#116): bare extensions, lower case, without the dot.
 json app_opens(const toml::table& e) {
   json out = json::array();
-  if (e["opens"] && !e["opens"].as_array()) throw Failure(entry_of(e) + " opens is a list: opens = [\"md\"]");
+  if (e["opens"] && !e["opens"].as_array()) throw say("paperboat.msg.app-entry-opens-list", {{"entry", entry_of(e)}});
   if (const auto* o = e["opens"].as_array())
     for (const auto& x : *o) {
       const auto ext = x.value<std::string>();
       if (!ext || ext->empty() || !std::ranges::all_of(*ext, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }))
-        throw Failure(entry_of(e) + " opens has " + (ext ? "\"" + *ext + "\"" : std::string("a value that isn't a string")) + ": extensions in lower case, without the dot");
+        throw say("paperboat.msg.app-entry-opens-value", {{"entry", entry_of(e)}, {"value", ext ? "\"" + *ext + "\"" : std::string("a value that isn't a string")}});
       out.push_back(*ext);
     }
   return out;
@@ -593,10 +602,10 @@ std::optional<toml::table> app_manifest(const fs::path& folder) {
   try {
     t = toml::parse_file(file.string());
   } catch (const toml::parse_error& e) {
-    throw Failure(file.string() + ": " + std::string(e.description()), 2);
+    throw say("paperboat.msg.app-toml-unreadable", {{"file", file.string()}, {"error", std::string(e.description())}}, 2);
   }
   if (const auto problems = app_manifest_problems(t, folder); !problems.empty())
-    throw Failure(problems.front() + (problems.size() > 1 ? " (and " + std::to_string(problems.size() - 1) + " more: paperboat app check " + folder.string() + ")" : ""), 2);
+    throw say("paperboat.msg.app-toml-problems", {{"problem", problems.front()}, {"more", problems.size() > 1 ? " (and " + std::to_string(problems.size() - 1) + " more: paperboat app check " + folder.string() + ")" : ""}}, 2);
   t.insert_or_assign("_from", file.string());
   return t;
 }
@@ -621,7 +630,7 @@ toml::table registry_entry(const std::string& app) {
       return *own;
     }
   if (listed) return *listed;
-  throw Failure("no app named " + app + " in the registry; paperboat app list shows them", 2);
+  throw say("paperboat.msg.no-app", {{"app", app}}, 2);
 }
 
 // Every app: apps.toml's, each installed one's own app.toml winning, then the installed apps no entry lists. An app.toml
@@ -649,14 +658,14 @@ std::vector<toml::table> app_entries() {
 }
 
 std::string need_arg(Args& a, const char* what) {
-  if (a.arg(0).empty()) throw Failure(std::string("which ") + what + "? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
+  if (a.arg(0).empty()) throw say("paperboat.msg.which", {{"what", what}, {"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
   return a.arg(0);
 }
 
 // An app's or a session's name, which becomes a file name under <home>/apps or the sessions folder: never a path.
 std::string need_name(Args& a, const char* what) {
   const std::string n = need_arg(a, what);
-  if (n.find('/') != std::string::npos || n == "." || n == "..") throw Failure(std::string("no ") + what + " named " + n, 2);
+  if (n.find('/') != std::string::npos || n == "." || n == "..") throw say("paperboat.msg.no-named", {{"what", what}, {"name", n}}, 2);
   return n;
 }
 
@@ -730,7 +739,7 @@ std::string github_get(const std::string& path, const std::string& accept = "app
   const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::seconds(20));
   std::string why = r.stderr_text.substr(0, r.stderr_text.find('\n'));
   if (why.find("403") != std::string::npos) why = "GitHub's hourly limit for this address is used up";
-  if (!r.ok()) throw Failure("could not reach GitHub for " + path + (why.empty() ? "" : ": " + why));
+  if (!r.ok()) throw why.empty() ? say("paperboat.msg.github-unreachable", {{"what", path}}) : say("paperboat.msg.github-unreachable-why", {{"what", path}, {"error", why}});
   return r.stdout_text;
 }
 
@@ -812,7 +821,7 @@ json releases_of(const std::string& repo, std::chrono::seconds max_age, json* st
 // url}, files: [{name, url, digest, size}]}, or null; throws when GitHub can't be reached.
 json newest_release(const std::string& repo, const std::string& want = "", std::chrono::seconds max_age = {}, json* stale = nullptr) {
   const json all = releases_of(repo, max_age, stale);
-  if (!all.is_array()) throw Failure("could not reach GitHub for the releases of " + github_slug(repo));
+  if (!all.is_array()) throw say("paperboat.msg.github-unreachable", {{"what", "the releases of " + github_slug(repo)}});
   const std::string ch = channel();
   json newest = nullptr;
   for (const auto& rel : all) {
@@ -857,7 +866,7 @@ std::vector<json> sessions() {
 json find_session(const std::string& id) {
   for (auto& s : sessions())
     if (s["id"] == id) return s;
-  throw Failure("no session named " + id + "; paperboat session list shows them", 2);
+  throw say("paperboat.msg.no-session", {{"session", id}}, 2);
 }
 
 sockaddr_in loopback(int port) {
@@ -914,7 +923,7 @@ std::set<std::string> kinds_used(const toml::table& e, const std::string& app);
 json start_session(const std::string& app, const fs::path& project, int port = 0, const std::string& example = "") {
   const toml::table e = registry_entry(app);
   const int home = port ? port : e["port"].value_or(0);
-  if (home <= 0) throw Failure(app + " has no port in the registry");
+  if (home <= 0) throw say("paperboat.msg.app-no-port", {{"app", app}});
   std::vector<int> taken;
   for (const auto& s : sessions()) taken.push_back(s["port"].get<int>());
   auto free = [&](int p) { return std::ranges::find(taken, p) == taken.end() && port_free(p); };
@@ -924,8 +933,8 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   if (!free(p))
     for (p = kOverflowFirst; !free(p); )
       if (++p > kOverflowLast)
-        throw Failure("port " + std::to_string(home) + " is taken and no port from " + std::to_string(kOverflowFirst) + " to " +
-                      std::to_string(kOverflowLast) + " is free");
+        throw say("paperboat.msg.no-free-port", {{"port", std::to_string(home)}, {"first", std::to_string(kOverflowFirst)},
+                                         {"last", std::to_string(kOverflowLast)}});
   const std::string id = app + "-" + std::to_string(p);
   const fs::path log = sessions_dir() / (id + ".log");
   std::error_code ec;
@@ -945,15 +954,15 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   for (const auto& k : kinds_used(e, app)) uses += (uses.empty() ? "" : ",") + k;
   env.emplace_back("PAPERBOAT_USES", uses);
   const int pid = ProcessRunner::run_detached(argv, project.empty() ? fs::path(h ? h : "/") : project, env, log);
-  if (pid < 0) throw Failure("could not start " + exe.string());
+  if (pid < 0) throw say("paperboat.msg.could-not-start", {{"program", exe.string()}});
   for (int i = 0; i < 300 && !listening(p); ++i) {
     int st = 0;
-    if (::waitpid(pid, &st, WNOHANG) == pid) throw Failure(app + " ended while starting:\n" + tail(log, 20));
+    if (::waitpid(pid, &st, WNOHANG) == pid) throw say("paperboat.msg.app-ended-starting", {{"app", app}, {"log", tail(log, 20)}});
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
   if (!listening(p)) {
     ProcessRunner::kill_pgid(pid);
-    throw Failure(app + " did not listen on port " + std::to_string(p) + " within 30 s:\n" + tail(log, 20));
+    throw say("paperboat.msg.app-not-listening", {{"app", app}, {"port", std::to_string(p)}, {"log", tail(log, 20)}});
   }
   const json s = {{"id", id},   {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid},
                   {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}};
@@ -975,7 +984,7 @@ struct FileLock {
     if (fd < 0 || ::flock(fd, op) != 0) {   // unlocked, two writers would lose each other's work
       const std::string why = std::strerror(errno);
       if (fd >= 0) ::close(fd);
-      throw Failure("can't lock " + lock.string() + ": " + why);
+      throw say("paperboat.msg.cant-lock", {{"file", lock.string()}, {"error", why}});
     }
   }
   ~FileLock() { if (fd >= 0) ::close(fd); }
@@ -1008,7 +1017,7 @@ std::map<std::string, int>& package_locks() {
   static std::map<std::string, int> held;
   return held;
 }
-std::string update_running(const std::string& name) { return "an update of " + name + " is running; try again when it is done"; }
+Failure update_running(const std::string& name) { return say("paperboat.msg.update-running", {{"package", name}}, 2); }
 struct PackageLock {
   std::string name;
   int fd = -1;
@@ -1021,7 +1030,7 @@ struct PackageLock {
     }
     TryLock t(update_lock(n));
     if (t.fd < 0) {
-      if (must) throw Failure(update_running(n), 2);
+      if (must) throw update_running(n);
       return;
     }
     std::swap(fd, t.fd);
@@ -1071,7 +1080,7 @@ struct WriteLock {
       std::ifstream in(write_lock_file());
       std::string who;
       std::getline(in, who);  // empty for the moment between its taking and its writing
-      throw Failure((who.empty() ? "another package command" : who) + " is running; try again when it is done", 2);
+      throw say("paperboat.msg.command-running", {{"who", who.empty() ? "another package command" : who}}, 2);
     }
     if (::ftruncate(t.fd, 0) == 0) {
       const std::string line = what + "\n";
@@ -1178,11 +1187,11 @@ void open_url(const std::string& url, const std::string& title = "") {
 // (pb#69: an app's Manage runtimes… runs `launcher --page runtimes --runtime julia`). No Launcher: a failure.
 int paperboat_launcher(Args& a) {
   auto cmd = launcher();
-  if (cmd.empty()) throw Failure("no Launcher here · install paperboat-launcher (PAPERBOAT_LAUNCHER=browser has none)", 2);
+  if (cmd.empty()) throw say("paperboat.msg.no-launcher", {}, 2);
   // Packages took Toolkits' place (pb#258); an app's old `--page toolkits` still goes, and the Launcher opens Packages
   static const std::vector<std::string> pages = {"apps", "stations", "packages", "toolkits", "runtimes", "hubs", "console"};
   if (a.has("--page") && std::ranges::find(pages, a.get("--page")) == pages.end())
-    throw Failure("no page '" + a.get("--page") + "' · apps, stations, packages, runtimes, hubs or console", 2);
+    throw say("paperboat.msg.no-page", {{"page", a.get("--page")}}, 2);
   for (const std::string k : {"--page", "--runtime"})
     if (a.has(k)) cmd.insert(cmd.end(), {k, a.get(k)});
   not_the_sessions();
@@ -1225,23 +1234,23 @@ void install_release(const std::string& app, const json& rel) {
   const std::string asset = app + "-" + rel["version"].get<std::string>() + ".tar.gz";
   const auto files = release_files(rel);
   const auto it = std::ranges::find(files, asset, &update::Asset::name);
-  if (it == files.end()) throw Failure(app + " " + rel["version"].get<std::string>() + " has no " + asset + " (" + rel["url"].get<std::string>() + ")");
+  if (it == files.end()) throw say("paperboat.msg.release-no-asset", {{"app", app}, {"version", rel["version"].get<std::string>()}, {"asset", asset}, {"url", rel["url"].get<std::string>()}});
   const std::string sha = update::expected_sha256(*it, release_sums(files, {*it}));
-  if (sha.empty()) throw Failure("the release publishes no SHA-256 for " + asset + ", so it isn't installed (" + rel["url"].get<std::string>() + ")");
+  if (sha.empty()) throw say("paperboat.msg.release-no-sha", {{"asset", asset}, {"url", rel["url"].get<std::string>()}});
   const fs::path tgz = paths::home() / "apps" / ("." + asset), fresh = paths::home() / "apps" / ("." + app + ".new");
   std::error_code ec;
   fs::remove_all(fresh, ec);
   fs::create_directories(fresh);
   if (!ProcessRunner::run_sync(release_curl({"-o", tgz.string(), it->url}), {}, {}, std::chrono::minutes(10)).ok())
-    throw Failure("could not download " + asset);
+    throw say("paperboat.msg.download-failed", {{"file", asset}});
   if (update::sha256_file(tgz) != sha) {
     fs::remove(tgz, ec);
     fs::remove_all(fresh, ec);
-    throw Failure(asset + " doesn't match the release's SHA-256, so it isn't installed; try again later");
+    throw say("paperboat.msg.sha-mismatch", {{"asset", asset}});
   }
   const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
   fs::remove(tgz, ec);
-  if (!x.ok()) throw Failure("could not unpack " + asset + ": " + x.stderr_text);
+  if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", asset}, {"error", x.stderr_text}});
   fs::remove_all(app_dir(app), ec);  // a link to a checkout: only the link goes
   fs::rename(fresh, app_dir(app));
 }
@@ -1275,7 +1284,7 @@ int app_list(Args& a) {
     // the file types it owns (paperboat-ui#116): each in one app's only
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
-        throw Failure("apps.toml: ." + ext.get<std::string>() + " is in both " + it->second + "'s and " + name + "'s opens: one app opens a type");
+        throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
     out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())},
                    {"description", e["description"].value_or(std::string())}, {"installed", installed(name)},
                    {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })},
@@ -1339,13 +1348,13 @@ void refuse_clashes(const std::string& app, const toml::table& e) {
     }
     for (const auto& ext : app_opens(theirs))
       if (std::ranges::find(opens, ext) != opens.end())
-        throw Failure(app + " opens ." + ext.get<std::string>() + ", which " + other + " opens: one app opens a type, so " + app + " isn't installed", 2);
+        throw say("paperboat.msg.app-opens-taken", {{"app", app}, {"ext", ext.get<std::string>()}, {"other", other}}, 2);
     auto words_of = app_words(theirs);
     for (const auto& c : registry())
       if (c.app == other) words_of.push_back(words(c.name).front());
     for (const auto& w : said)
       if (std::ranges::find(words_of, w) != words_of.end())
-        throw Failure(app + " adds the command '" + w + "', which " + other + " adds: one app adds a word, so " + app + " isn't installed", 2);
+        throw say("paperboat.msg.app-command-taken", {{"app", app}, {"word", w}, {"other", other}}, 2);
   }
 }
 
@@ -1366,23 +1375,23 @@ int app_install(Args& a) {
   const fs::path dir = a.has("--from") ? fs::canonical(a.get("--from"), ec) : fs::path();
   if (a.has("--from") && !ec) own = app_manifest(dir);
   if (own && (*own)["name"].value_or(std::string()) != app)
-    throw Failure((dir / "app.toml").string() + " is " + (*own)["name"].value_or(std::string()) + "'s, not " + app + "'s", 2);
+    throw say("paperboat.msg.app-toml-not-its", {{"file", (dir / "app.toml").string()}, {"name", (*own)["name"].value_or(std::string())}, {"app", app}}, 2);
   const toml::table e = own ? *own : registry_entry(app);
-  if (!sessions_of(app).empty()) throw Failure(app + " is running; paperboat app stop " + app + " first", 2);
+  if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
   refuse_clashes(app, e);
   fs::create_directories(paths::home() / "apps");
   std::string version, from;
   if (a.has("--from")) {  // a checkout, linked: what you build there is what runs
     const std::string launch = e["launch"].value_or(std::string());
-    if (ec || !fs::exists(dir / launch)) throw Failure(a.get("--from") + " has no " + launch + ": is it a checkout of " + app + "?", 2);
+    if (ec || !fs::exists(dir / launch)) throw say("paperboat.msg.checkout-missing", {{"folder", a.get("--from")}, {"launch", launch}, {"app", app}}, 2);
     fs::remove_all(app_dir(app), ec);
     fs::create_directory_symlink(dir, app_dir(app));
     from = dir.string();
   } else {
     const json rel = newest_release(e["repo"].value_or(std::string()), want);
     if (rel.is_null())
-      throw Failure(want.empty() ? app + " has no release on the " + channel() + " channel yet; --from <folder> installs a checkout"
-                                 : "no release " + want + " of " + app, 2);
+      throw want.empty() ? say("paperboat.msg.no-release-yet", {{"app", app}, {"channel", channel()}}, 2)
+                         : say("paperboat.msg.no-release", {{"version", want}, {"app", app}}, 2);
     install_release(app, rel);
     version = rel["version"].get<std::string>();
   }
@@ -1400,7 +1409,7 @@ int app_update(Args& a) {
   const std::string app = need_arg(a, "app");
   const toml::table e = registry_entry(app);
   const json i = installed(app);
-  if (i.is_null()) throw Failure(app + " is not installed · paperboat app install " + app, 2);
+  if (i.is_null()) throw say("paperboat.msg.app-not-installed", {{"app", app}}, 2);
   if (!i["from"].get<std::string>().empty()) {
     if (a.json_out) return print_json({{"name", app}, {"installed", i}, {"updated", false}}), 0;
     return std::cout << app << " runs your checkout " << i["from"].get<std::string>() << ": update it there\n", 0;
@@ -1408,7 +1417,7 @@ int app_update(Args& a) {
   const json rel = newest_release(e["repo"].value_or(std::string()));
   const bool newer = !rel.is_null() && compare_versions(rel["version"].get<std::string>(), i["version"].get<std::string>()) > 0;
   if (newer) {
-    if (!sessions_of(app).empty()) throw Failure(app + " is running; paperboat app stop " + app + " first", 2);
+    if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
     install_release(app, rel);
     write_marker(app, rel["version"].get<std::string>(), "");
     write_desktop_entry(app, e, false);
@@ -1436,7 +1445,7 @@ int app_uninstall(Args& a) {
       if (f.path().extension() == ".toml") apps.push_back(f.path().stem().string());
   } else {
     apps.push_back(need_name(a, "app"));
-    if (installed(apps[0]).is_null()) throw Failure(apps[0] + " is not installed", 2);
+    if (installed(apps[0]).is_null()) throw say("paperboat.msg.app-not-installed", {{"app", apps[0]}}, 2);
   }
   for (const auto& app : apps) {
     drop_pins(a, app);
@@ -1455,7 +1464,7 @@ int app_uninstall(Args& a) {
 json open_app(Args& a, const std::string& app, const fs::path& project, bool& fresh, const std::string& query = "",
               const std::string& example = "") {
   registry_entry(app);
-  if (installed(app).is_null()) throw Failure(app + " is not installed · paperboat app install " + app, 2);
+  if (installed(app).is_null()) throw say("paperboat.msg.app-not-installed", {{"app", app}}, 2);
   json s = nullptr;
   {
     const AppLock lock(app);
@@ -1474,7 +1483,7 @@ int app_open(Args& a) {
   // --start (the desktop's entry): the window it has, else its Start page, on no folder
   const bool start = a.has("--start");
   const fs::path project = start ? fs::path() : fs::absolute(a.arg(1).empty() ? fs::current_path() : fs::path(a.arg(1))).lexically_normal();
-  if (!start && !fs::is_directory(project)) throw Failure(project.string() + " is not a folder", 2);
+  if (!start && !fs::is_directory(project)) throw say("paperboat.msg.not-a-folder", {{"path", project.string()}}, 2);
   bool fresh = false;
   const json s = open_app(a, app, project, fresh);
   if (a.json_out) return print_json(s), 0;
@@ -1487,7 +1496,7 @@ int app_open(Args& a) {
 int app_check(Args& a) {
   const fs::path folder = fs::absolute(a.arg(0).empty() ? fs::current_path() : fs::path(a.arg(0))).lexically_normal();
   const fs::path file = folder / "app.toml";
-  if (std::error_code ec; !fs::is_regular_file(file, ec)) throw Failure(folder.string() + " has no app.toml", 2);
+  if (std::error_code ec; !fs::is_regular_file(file, ec)) throw say("paperboat.msg.no-app-toml", {{"folder", folder.string()}}, 2);
   std::vector<std::string> problems;
   toml::table t;
   try {
@@ -1528,11 +1537,11 @@ int session_list(Args& a) {
 int session_logs(Args& a) {
   const std::string id = need_name(a, "session");
   const fs::path log = sessions_dir() / (id + ".log");
-  if (!fs::exists(log)) throw Failure("no session named " + id + "; paperboat session list shows them", 2);
+  if (!fs::exists(log)) throw say("paperboat.msg.no-session", {{"session", id}}, 2);
   const std::string n = a.get("--tail", "200");
   if (a.json_out) return print_json({{"id", id}, {"text", tail(log, std::stoul(n))}}), 0;
   ::execlp("tail", "tail", "-n", n.c_str(), "-F", log.c_str(), static_cast<char*>(nullptr));
-  throw Failure(std::string("tail could not start: ") + std::strerror(errno));
+  throw say("paperboat.msg.program-not-started", {{"program", "tail"}, {"error", std::strerror(errno)}});
 }
 
 int session_restart(Args& a) {
@@ -1609,7 +1618,7 @@ json fetch_toolkit(const toml::table& e) {
   // the releases first, through their cache and back-off: GitHub not answering them, none of the rest is asked
   json stale = nullptr;
   const json release = newest_release(repo, "", std::chrono::hours(1), &stale);
-  if (!stale.is_null()) throw Failure(stale["reason"] == "limit" ? "GitHub's hourly limit for this address is used up" : "GitHub is out of reach");
+  if (!stale.is_null()) throw say(stale["reason"] == "limit" ? "paperboat.msg.github-limit" : "paperboat.msg.github-out-of-reach");
   std::vector<std::string> blocks;
   const json tree = json::parse(github_get(slug + "/git/trees/HEAD?recursive=1"));
   for (const auto& f : tree["tree"]) {
@@ -1627,7 +1636,7 @@ json fetch_toolkit(const toml::table& e) {
         blocks.push_back(part[0] + "/" + b["type"].value_or(std::string()));
   }
   // a toolkit always has blocks: none (or a cut tree) is a bad read, never kept as the toolkit's details
-  if (tree.value("truncated", false) || blocks.empty()) throw Failure("found no blocks under " + root + " in " + slug);
+  if (tree.value("truncated", false) || blocks.empty()) throw say("paperboat.msg.no-blocks", {{"folder", root}, {"repo", slug}});
   std::ranges::sort(blocks);
   std::string version = release.is_null() ? "" : release["version"].get<std::string>();
   if (kind != "base") version = toml::parse(github_get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
@@ -1644,7 +1653,7 @@ int toolkit_info(Args& a) {
   toml::table entry;
   for (auto& e : entries(load_toml("toolkits.toml"), "toolkits"))
     if (e["name"].value_or(std::string()) == name) entry = e;
-  if (entry.empty()) throw Failure("no toolkit named " + name + "; paperboat toolkit list shows them", 2);
+  if (entry.empty()) throw say("paperboat.msg.no-toolkit", {{"toolkit", name}}, 2);
   const fs::path cache = paths::home() / "cache" / "toolkits" / (name + ".json");
   json t;
   std::error_code ec;
@@ -1658,7 +1667,7 @@ int toolkit_info(Args& a) {
       fs::create_directories(cache.parent_path());
       std::ofstream(cache) << t.dump();
     } catch (const std::exception& e) {
-      if (!t.is_object()) throw Failure("could not read " + name + "'s details from its repository (" + e.what() + "); paperboat toolkit list has its description");
+      if (!t.is_object()) throw say("paperboat.msg.toolkit-unread", {{"toolkit", name}, {"error", e.what()}});
       t["stale"] = true;
     }
   if (a.json_out) return print_json(t), 0;
@@ -1691,12 +1700,12 @@ fs::path examples_root(bool refresh) {
     std::ofstream(tgz, std::ios::binary) << body;
     const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
     fs::remove(tgz, ec);
-    if (!x.ok()) throw Failure("could not unpack them: " + x.stderr_text);
+    if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", "the examples"}, {"error", x.stderr_text}});
     fs::remove_all(kept, ec);
     fs::rename(fresh, kept);
   } catch (const std::exception& e) {
     if (!fs::is_directory(kept, ec))
-      throw Failure(std::string("could not fetch the examples (") + e.what() + "); PAPERBOAT_EXAMPLES_DIR can name a checkout of paperboat-examples");
+      throw say("paperboat.msg.examples-unfetched", {{"error", e.what()}});
     fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);  // stale beats waiting on GitHub every time
   }
   return kept;
@@ -1850,30 +1859,29 @@ json find_example(Args& a, const std::string& id) {
     const std::string package = (*offer)["package"], version = (*offer)["version"], command = "paperboat package install " + package;
     const std::string what = id + " is an example in package " + package + " " + version + ", which isn't installed";
     if (a.json_out || !::isatty(0) || !::isatty(1)) {
-      Failure f(what + ": " + command, 2);
-      f.extra = {{"install", {{"package", package}, {"version", version}, {"command", command}}}};
-      throw f;
+      throw say("paperboat.msg.example-not-installed", {{"example", id}, {"package", package}, {"version", version}, {"command", command}}, 2,
+                {{"install", {{"package", package}, {"version", version}, {"command", command}}}});
     }
     std::cout << what << ". Install it (" << (*offer)["addons"].get<int>() << " add-ons) and open the example? [y/N] " << std::flush;
     std::string answer;
-    if (!std::getline(std::cin, answer) || (answer != "y" && answer != "Y" && answer != "yes")) throw Failure("not installed: " + command + " installs it", 1);
+    if (!std::getline(std::cin, answer) || (answer != "y" && answer != "Y" && answer != "yes")) throw say("paperboat.msg.not-installed-install", {{"command", command}});
     Args install = a;
     install.pos = {package};
     install.opt.clear();
     for (const auto& c : registry())
       if (c.id == "package.install") install.cmd = &c;
-    if (const int code = package_install(install); code != 0) throw Failure(package + " was not installed", code);
+    if (const int code = package_install(install); code != 0) throw say("paperboat.msg.package-not-installed", {{"package", package}}, code);
     for (auto& x : every_example(false, true))
       if (x["id"] == id) return x;
   }
-  throw Failure("no example " + id + "; paperboat example list shows them", 2);
+  throw say("paperboat.msg.no-example", {{"example", id}}, 2);
 }
 
 // A folder named by --to, absolute.
 fs::path to_folder(Args& a) {
-  if (!a.has("--to")) throw Failure("--to <folder> is missing", 2);
+  if (!a.has("--to")) throw say("paperboat.msg.to-missing", {}, 2);
   const fs::path to = fs::absolute(a.get("--to")).lexically_normal();
-  if (!fs::is_directory(to)) throw Failure(to.string() + " is not a folder", 2);
+  if (!fs::is_directory(to)) throw say("paperboat.msg.not-a-folder", {{"path", to.string()}}, 2);
   return to;
 }
 
@@ -1906,7 +1914,7 @@ int example_open(Args& a) {
 int example_copy(Args& a) {
   json ex = find_example(a, need_arg(a, "example"));
   const fs::path from = ex["path"].get<std::string>(), to = to_folder(a) / from.filename();
-  if (fs::exists(to)) throw Failure(to.string() + " is there already; copy it to another folder", 2);
+  if (fs::exists(to)) throw say("paperboat.msg.folder-taken", {{"folder", to.string()}}, 2);
   copy_example(from, to);
   set_writable(to, true);  // yours to change, though a package's installed example is read-only (pb#296)
   ex["path"] = to.string();
@@ -2230,7 +2238,7 @@ std::vector<NamedExample> examples_named(Args& a) {
       }
     } else {
       const auto x = std::ranges::find_if(every(), [&](const json& e) { return e["id"] == w; });
-      if (x == every().end()) throw Failure("no example " + w + " (an id, an example's folder or a folder of them)", 2);
+      if (x == every().end()) throw say("paperboat.msg.no-example-where", {{"example", w}}, 2);
       out.push_back({w, fs::path((*x)["path"].get<std::string>()), false});
     }
   }
@@ -2238,9 +2246,9 @@ std::vector<NamedExample> examples_named(Args& a) {
     std::size_t n = 0;
     for (const auto& x : every())
       if (x["package"] == a.get("--package")) out.push_back({x["id"].get<std::string>(), fs::path(x["path"].get<std::string>()), false}), ++n;
-    if (n == 0) throw Failure("package " + a.get("--package") + " has no examples installed · paperboat example list --package " + a.get("--package"), 2);
+    if (n == 0) throw say("paperboat.msg.package-no-examples", {{"package", a.get("--package")}}, 2);
   }
-  if (out.empty() && a.pos.empty() && !a.has("--package")) throw Failure("which examples? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
+  if (out.empty() && a.pos.empty() && !a.has("--package")) throw say("paperboat.msg.which", {{"what", "examples"}, {"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
   std::ranges::sort(out, {}, [](const NamedExample& x) { return x.name; });
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
@@ -2252,7 +2260,7 @@ int example_check(Args& a) {
   const bool update = a.has("--update"), strict = a.has("--strict"), listing = a.has("--list");
   std::map<std::string, int> counts;
   json rows = json::array();
-  const auto say = [&](const std::string& status, const std::string& label, const std::vector<std::string>& problems, const std::string& note = "") {
+  const auto report = [&](const std::string& status, const std::string& label, const std::vector<std::string>& problems, const std::string& note = "") {
     ++counts[status];
     rows.push_back({{"example", label}, {"status", status}, {"problems", problems}});
     if (a.json_out) return;
@@ -2265,7 +2273,7 @@ int example_check(Args& a) {
     // an installed or cached example is read-only and never changed: its checks run in a scratch copy, and its golden
     // files are updated where it comes from (its package's source), never here
     if (update && !named.source) {
-      say("FAIL", name, {"--update writes golden files: name the example's own folder (its package's source), not its id"});
+      report("FAIL", name, {"--update writes golden files: name the example's own folder (its package's source), not its id"});
       continue;
     }
     struct Scratch {
@@ -2279,7 +2287,7 @@ int example_check(Args& a) {
     if (!named.source && !listing) {
       // always a new folder of our own, never one (or a link) someone made first at a name they could guess (review of #401)
       std::string made = (fs::temp_directory_path() / "paperboat-check-XXXXXX").string();
-      if (!::mkdtemp(made.data())) throw Failure("could not make a scratch folder: " + std::string(std::strerror(errno)), 1);
+      if (!::mkdtemp(made.data())) throw say("paperboat.msg.no-scratch", {{"error", std::strerror(errno)}});
       scratch.p = made;
       copy_example(named.dir, scratch.p / named.dir.filename());
       dir = scratch.p / named.dir.filename();
@@ -2289,7 +2297,7 @@ int example_check(Args& a) {
     try {
       m = toml::parse_file((dir / "example.toml").string());
     } catch (const std::exception& e) {
-      say("FAIL", name, {std::string("example.toml: ") + e.what()});
+      report("FAIL", name, {std::string("example.toml: ") + e.what()});
       continue;
     }
     std::vector<std::string> missing;
@@ -2298,7 +2306,7 @@ int example_check(Args& a) {
     if (!missing.empty()) {
       std::string list;
       for (const auto& k : missing) list += (list.empty() ? "" : ", ") + k;
-      say("FAIL", name, {"example.toml needs " + list});
+      report("FAIL", name, {"example.toml needs " + list});
       continue;
     }
     if (listing) {
@@ -2309,12 +2317,12 @@ int example_check(Args& a) {
       continue;
     }
     if (m.contains("pending")) {
-      say("pending", name, {m["pending"].value_or(std::string())});
+      report("pending", name, {m["pending"].value_or(std::string())});
       continue;
     }
     const auto* checks = m["check"].as_array();
     if (!checks || checks->empty()) {
-      say("FAIL", name, {"no [[check]] and not pending"});
+      report("FAIL", name, {"no [[check]] and not pending"});
       continue;
     }
     for (const auto& c : *checks) {
@@ -2322,7 +2330,7 @@ int example_check(Args& a) {
       if (!check) continue;
       const std::string label = checks->size() > 1 ? name + " " + (*check)["name"].value_or(std::string()) : name;
       if (check->contains("pending")) {
-        say("pending", label, {(*check)["pending"].value_or(std::string())});
+        report("pending", label, {(*check)["pending"].value_or(std::string())});
         continue;
       }
       std::string status = "ok";
@@ -2335,7 +2343,7 @@ int example_check(Args& a) {
       } catch (const std::exception& e) {
         status = "FAIL", problems = {e.what()};
       }
-      say(status, label, problems, update && status == "ok" ? " (golden updated)" : "");
+      report(status, label, problems, update && status == "ok" ? " (golden updated)" : "");
     }
   }
   if (listing) return a.json_out ? (print_json(rows), 0) : 0;
@@ -2376,7 +2384,7 @@ int runtime_list(Args& a) {
 }
 
 int runtime_pull(Args& a) {
-  if (a.arg(0).empty()) throw Failure("which runtime? paperboat runtime pull <runtime>", 2);
+  if (a.arg(0).empty()) throw say("paperboat.msg.which", {{"what", "runtime"}, {"command", "runtime pull"}, {"args", "<runtime>"}}, 2);
   ControlClient& c = daemon(a);
   if (!a.json_out) c.on_event = [](const json& e) {
     if (e["event"] == "pull.progress") std::cerr << e["line"].get<std::string>() << "\n";
@@ -2432,7 +2440,7 @@ StationToolkits station_toolkits(const fs::path& station) {
     try {
       return toml::parse_file(f.string());
     } catch (const toml::parse_error& e) {
-      throw Failure(f.string() + " isn't valid TOML: " + std::string(e.description()), 2);
+      throw say("paperboat.msg.bad-toml", {{"file", f.string()}, {"error", std::string(e.description())}}, 2);
     }
   };
   const auto names = [&](const toml::node* n) {
@@ -2491,9 +2499,7 @@ StationToolkits station_toolkits(const fs::path& station) {
           for (const auto& [k, v] : index.items()) all.insert(k);
         std::string list;
         for (const auto& k : all) list += (list.empty() ? "" : ", ") + k;
-        throw Failure(station.filename().string() + " names the toolkit " + n + ", which Paperboat doesn't know (it knows " + list +
-                          "): fix the name in its station.toml or toolkit_requirements.toml",
-                      2);
+        throw say("paperboat.msg.unknown-toolkit", {{"station", station.filename().string()}, {"toolkit", n}, {"known", list}}, 2);
       }
     }
   }
@@ -2511,12 +2517,11 @@ StationToolkits station_toolkits(const fs::path& station) {
   return result;
 }
 
-std::string missing_text(const fs::path& station, const StationToolkits& kits) {
+Failure missing_toolkits(const fs::path& station, const StationToolkits& kits) {
   std::string names;
   for (const auto& n : kits.missing) names += (names.empty() ? "the " : ", ") + n;
-  return station.filename().string() + " needs " + names + (kits.missing.size() == 1 ? " toolkit" : " toolkits") +
-         ", which Paperboat's build image doesn't carry" + (kits.carried.empty() ? "" : " (it carries " + kits.carried + ")") +
-         ", so it has no module yet";
+  return say("paperboat.msg.toolkits-missing", {{"station", station.filename().string()}, {"toolkits", names + (kits.missing.size() == 1 ? " toolkit" : " toolkits")},
+                                       {"carried", kits.carried.empty() ? "" : " (it carries " + kits.carried + ")"}}, 2);
 }
 
 json toolkits_json(const std::vector<StationToolkit>& kits) {
@@ -2529,10 +2534,10 @@ json toolkits_json(const std::vector<StationToolkit>& kits) {
 // build image carrying another version makes the module stale.
 int module_toolkits(Args& a) {
   const fs::path station = fs::absolute(need_arg(a, "station folder")).lexically_normal();
-  if (!fs::is_directory(station)) throw Failure("no folder " + station.string(), 2);
+  if (!fs::is_directory(station)) throw say("paperboat.msg.no-folder", {{"path", station.string()}}, 2);
   const auto all = station_toolkits(station);
   if (a.json_out) return print_json({{"toolkits", toolkits_json(all.linked)}, {"missing", all.missing}}), 0;
-  if (!all.missing.empty()) std::cerr << missing_text(station, all) << "\n";
+  if (!all.missing.empty()) std::cerr << missing_toolkits(station, all).what() << "\n";
   if (all.linked.empty()) return std::cout << "It links no optional toolkit.\n", 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& k : all.linked) rows.push_back({k.name, k.kit.version, "the build image"});
@@ -2577,11 +2582,11 @@ json install_web_parts(const fs::path& work, const std::vector<StationToolkit>& 
 
 int module_build(Args& a) {
   const fs::path station = fs::absolute(need_arg(a, "station folder")).lexically_normal();
-  if (!fs::is_directory(station)) throw Failure("no folder " + station.string(), 2);
+  if (!fs::is_directory(station)) throw say("paperboat.msg.no-folder", {{"path", station.string()}}, 2);
   if (!fs::is_regular_file(station / "main.cpp"))
-    throw Failure(station.string() + " has no main.cpp: only a C++ station has a module to build", 2);
+    throw say("paperboat.msg.no-main-cpp", {{"station", station.string()}}, 2);
   const auto all = station_toolkits(station);
-  if (!all.missing.empty()) throw Failure(missing_text(station, all), 2);
+  if (!all.missing.empty()) throw missing_toolkits(station, all);
   const auto& kits = all.linked;
   const fs::path out = fs::absolute(a.has("--to") ? fs::path(a.get("--to")) : station / "build-wasm").lexically_normal();
   ControlClient& c = daemon(a);
@@ -2589,16 +2594,14 @@ int module_build(Args& a) {
   const json* rt = nullptr;
   for (const auto& r : listed["runtimes"])
     if (r["name"] == kBuildRuntime) rt = &r;
-  if (!rt) throw Failure("this Paperboat has no build image (" + std::string(kBuildRuntime) + "), so it can't build a station's module yet");
+  if (!rt) throw say("paperboat.msg.no-build-image", {{"image", std::string(kBuildRuntime)}});
   std::set<std::string> available;  // the backends this daemon has and can use now
   for (const auto& b : listed["backends"])
     if (b.value("available", false)) available.insert(b["name"].get<std::string>());
   bool container = false;
   for (const auto& [b, s] : (*rt)["backends"].items())
     if (b != "native" && available.contains(b) && s["usable"].get<bool>()) container = true;
-  const std::string no_container = "a station's module is built in Paperboat's build image, which needs podman or docker, and neither "
-                                   "is here: install podman (podman.io), then try again";
-  if (!container) throw Failure(no_container);
+  if (!container) throw say("paperboat.msg.no-container");
   // The lease builds a copy of what the module is made of, main.cpp and domain/ (what the sources hash reads; never
   // build-wasm/), in Paperboat's own folder: a station in a FUSE-mounted cloud folder would lose podman's keep-id and
   // build as root. It writes into a folder of its own beside it (a read-only project's work folder can't be inside
@@ -2608,7 +2611,7 @@ int module_build(Args& a) {
   const fs::path sources = root / "station", work = root / "out";
   fs::remove_all(root, ec);
   fs::create_directories(work, ec);
-  if (ec) throw Failure("can't make " + work.string() + ": " + ec.message());
+  if (ec) throw say("paperboat.msg.cant-make", {{"path", work.string()}, {"error", ec.message()}});
   struct Gone {
     fs::path p;
     ~Gone() { std::error_code e; fs::remove_all(p, e); }
@@ -2616,7 +2619,7 @@ int module_build(Args& a) {
   fs::create_directories(sources, ec);
   if (!ec) fs::copy_file(station / "main.cpp", sources / "main.cpp", ec);
   if (!ec && fs::is_directory(station / "domain")) fs::copy(station / "domain", sources / "domain", fs::copy_options::recursive, ec);
-  if (ec) throw Failure("can't copy the station's sources to " + sources.string() + ": " + ec.message());
+  if (ec) throw say("paperboat.msg.cant-copy-sources", {{"path", sources.string()}, {"error", ec.message()}});
   if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
   // the toolkits it links, by name: the image's station_module finds them in its SDK (STATION_TOOLKITS). The station
   // sees PAPERBOAT_HAS_<TOOLKIT> for each, as its native CMakeLists.txt gives it (example 08 takes its OpenCV path by
@@ -2641,30 +2644,29 @@ int module_build(Args& a) {
   try {
     std::tie(code, log) = run_in(a, args);
   } catch (const std::runtime_error& e) {  // the daemon's own order of backends (PAPERBOAT_BACKENDS) has none that can
-    if (std::string_view(e.what()).find("no backend can run") != std::string_view::npos) throw Failure(no_container + "\n(" + e.what() + ")");
+    if (std::string_view(e.what()).find("no backend can run") != std::string_view::npos) throw say("paperboat.msg.no-container-why", {{"error", e.what()}});
     throw;
   }
-  if (code != 0) throw Failure("the module didn't build (exit " + std::to_string(code) + "):\n" + tail_of(log));
+  if (code != 0) throw say("paperboat.msg.module-build-failed", {{"code", std::to_string(code)}, {"log", tail_of(log)}});
   json about;
   try {
     std::ifstream in(work / "station.wasm.json");
     about = json::parse(in);
   } catch (const std::exception& e) {
-    throw Failure(std::string("the build image wrote no readable station.wasm.json: ") + e.what());
+    throw say("paperboat.msg.build-no-json", {{"error", e.what()}});
   }
-  if (!fs::is_regular_file(work / "station.wasm")) throw Failure("the build image wrote no station.wasm");
+  if (!fs::is_regular_file(work / "station.wasm")) throw say("paperboat.msg.build-no-wasm");
   // what it linked is what this Paperboat says it links (module toolkits), or Simplicial would find the module stale
   json linked = json::array();
   for (const auto& t : about.value("toolkits", json::array()))
     if (t.is_object()) linked.push_back({{"name", t.value("name", "")}, {"version", t.value("version", "")}, {"sources", t.value("sources", "")}, {"from", "image"}});
   if (linked != toolkits_json(kits))
-    throw Failure("the build image linked other toolkits (" + linked.dump() + ") than its runtime manifest lists for this station (" +
-                  toolkits_json(kits).dump() + "): its runtime.toml's [toolkits] isn't the pinned image's");
+    throw say("paperboat.msg.build-toolkits-differ", {{"linked", linked.dump()}, {"listed", toolkits_json(kits).dump()}});
   fs::create_directories(out, ec);
-  if (ec) throw Failure("can't make " + out.string() + ": " + ec.message());
+  if (ec) throw say("paperboat.msg.cant-make", {{"path", out.string()}, {"error", ec.message()}});
   for (const char* f : {"station.wasm", "station.wasm.json"}) {
     fs::copy_file(work / f, out / f, fs::copy_options::overwrite_existing, ec);
-    if (ec) throw Failure("can't write " + (out / f).string() + ": " + ec.message());
+    if (ec) throw say("paperboat.msg.cant-write", {{"path", (out / f).string()}, {"error", ec.message()}});
   }
   const json parts = install_web_parts(work, kits);
   const fs::path module = out / "station.wasm";
@@ -2709,10 +2711,10 @@ int runtime_logs(Args& a) {
 }
 
 int runtime_interrupt(Args& a) {
-  if (a.arg(0).empty()) throw Failure("which kernel? paperboat runtime interrupt <kernel> (runtime ps shows them)", 2);
+  if (a.arg(0).empty()) throw say("paperboat.msg.which-kernel", {}, 2);
   const json r = daemon(a).call("interrupt", {{"lease", a.arg(0)}});
   if (a.json_out) return print_json(r), 0;
-  if (!r.value("delivered", false)) throw Failure(a.arg(0) + " is not running");
+  if (!r.value("delivered", false)) throw say("paperboat.msg.not-running", {{"kernel", a.arg(0)}});
   std::cout << "interrupted " << a.arg(0) << "\n";
   return 0;
 }
@@ -6589,7 +6591,7 @@ void write_whole(const fs::path& to, const std::string& text) {
   if (ok) fs::rename(tmp, to, ec);
   if (!ok || ec) {
     fs::remove(tmp, ec);
-    throw Failure("can't write " + to.string() + ": " + (ok ? ec.message() : why) + "; the file stays as it was");
+    throw say("paperboat.msg.cant-write-kept", {{"path", to.string()}, {"error", ok ? ec.message() : why}});
   }
 }
 int paperboat_settings(Args& a) {
@@ -6597,8 +6599,8 @@ int paperboat_settings(Args& a) {
     const std::string text = !a.arg(1).empty() ? a.arg(1) : std::string(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
     bool deep = false;
     const json patch = parse_settings_json(text, &deep);
-    if (deep) throw Failure("settings set: a patch nested more than 64 deep", 2);
-    if (!patch.is_object()) throw Failure("settings set takes a JSON object (argument or stdin): the settings that changed", 2);
+    if (deep) throw say("paperboat.msg.settings-deep", {}, 2);
+    if (!patch.is_object()) throw say("paperboat.msg.settings-object", {}, 2);
     const FileLock lock(paths::home() / "settings.json.lock");
     // with the lock held no writer is mid-write: a temp file still here is one a killed writer left
     std::error_code ec;
@@ -6611,7 +6613,7 @@ int paperboat_settings(Args& a) {
     if (broken) {   // someone's settings, unreadable: kept aside, never written over; the next change starts afresh
       const fs::path kept = settings_file().string() + ".bad-" + std::to_string(std::time(nullptr));
       fs::rename(settings_file(), kept);
-      throw Failure(settings_file().string() + " isn't JSON: kept as " + kept.string() + ", nothing written; change the setting again to start a new file");
+      throw say("paperboat.msg.settings-not-json", {{"file", settings_file().string()}, {"kept", kept.string()}});
     }
     // "$fill": true: a one-time move from an app's old place (paperboat-ui#124), merged under this same lock: only keys
     // the file hasn't, a table's names it hasn't (the editor's own themes); what is there, whoever put it, stays
@@ -6628,7 +6630,7 @@ int paperboat_settings(Args& a) {
     s["rev"] = (s.contains("rev") && s["rev"].is_number_integer() ? s["rev"].get<std::int64_t>() : 0) + 1;
     write_whole(settings_file(), s.dump(2) + "\n");
   } else if (!a.arg(0).empty()) {
-    throw Failure("paperboat settings [set [<json>]]", 2);
+    throw say("paperboat.msg.usage", {{"command", "settings"}, {"args", "[set [<json>]]"}}, 2);
   }
   print_json(read_settings());
   return 0;
@@ -6637,7 +6639,7 @@ int paperboat_settings(Args& a) {
 int paperboat_channel(Args& a) {
   const std::string want = a.arg(0);
   if (!want.empty()) {
-    if (want != "release" && want != "beta" && want != "dev") throw Failure("a channel is release, beta or dev", 2);
+    if (want != "release" && want != "beta" && want != "dev") throw say("paperboat.msg.bad-channel", {}, 2);
     fs::create_directories(config_file().parent_path());
     std::ofstream(config_file()) << "channel = \"" << want << "\"\n";
   }
@@ -6708,7 +6710,7 @@ void download(const update::Asset& f, const fs::path& to) {
   t.join();
   if (!r.ok()) {
     fs::remove(part, ec);
-    throw Failure("could not download " + f.name + ": " + r.stderr_text.substr(0, r.stderr_text.find('\n')));
+    throw say("paperboat.msg.download-failed-why", {{"file", f.name}, {"error", r.stderr_text.substr(0, r.stderr_text.find('\n'))}});
   }
   if (f.size) std::cerr << "downloading " << f.name << ": " << megabytes(f.size) << " of " << megabytes(f.size) << " MB\n";
   fs::rename(part, to);
@@ -6750,38 +6752,37 @@ std::map<std::string, std::string> release_sums(const std::vector<update::Asset>
   const auto it = std::ranges::find(files, std::string("SHA256SUMS"), &update::Asset::name);
   if (it == files.end()) return {};
   const auto r = ProcessRunner::run_sync(release_curl({"--max-time", "60", it->url}), {}, {}, std::chrono::seconds(70));
-  if (!r.ok()) throw Failure("could not download the release's SHA256SUMS");
+  if (!r.ok()) throw say("paperboat.msg.download-failed", {{"file", "the release's SHA256SUMS"}});
   return update::parse_sums(r.stdout_text);
 }
 
 json update_install(Args& a, const json& newest, const std::string& ch) {
   const update::System sys = this_system();
   if (sys.kind.empty() || sys.parts.empty())
-    throw Failure("this paperboat (" + (paths::exe_dir() / "paperboat").string() + ") isn't installed from a package: update its checkout, or "
-                  "install the release with your package manager: " + newest["url"].get<std::string>());
+    throw say("paperboat.msg.not-from-package", {{"path", (paths::exe_dir() / "paperboat").string()}, {"url", newest["url"].get<std::string>()}});
   const std::string version = newest["version"].get<std::string>();
   const auto files = release_files(newest);
   std::vector<update::Asset> want;
   try {
     want = update::choose(files, sys);
   } catch (const std::runtime_error& e) {
-    throw Failure(std::string(e.what()) + " (" + newest["url"].get<std::string>() + ")");
+    throw say("paperboat.msg.update-no-file", {{"error", e.what()}, {"url", newest["url"].get<std::string>()}});
   }
   const auto sums = release_sums(files, want);
   for (const auto& f : want)
-    if (update::expected_sha256(f, sums).empty()) throw Failure("the release publishes no SHA-256 for " + f.name + ", so it isn't installed");
+    if (update::expected_sha256(f, sums).empty()) throw say("paperboat.msg.update-no-sha", {{"file", f.name}});
   std::int64_t total = 0;
   for (const auto& f : want) total += f.size;
 
   // nothing downloads before the user agrees: --yes (the Launcher's Update now), or y on a terminal
   const bool terminal = !a.json_out && ::isatty(0) && ::isatty(1);
   if (!a.has("--yes")) {
-    if (!terminal) throw Failure("paperboat update --install --yes installs Paperboat " + version + " without asking", 2);
+    if (!terminal) throw say("paperboat.msg.update-needs-yes", {{"version", version}}, 2);
     std::cout << "Install Paperboat " << version << " from the " << ch << " channel (" << want.size() << (want.size() == 1 ? " package, " : " packages, ")
               << megabytes(total) << " MB)? It asks for your password. [y/N] " << std::flush;
     std::string yes;
     std::getline(std::cin, yes);
-    if (yes != "y" && yes != "Y" && yes != "yes") throw Failure("not installed: nothing changed", 1, {{"cancelled", true}});
+    if (yes != "y" && yes != "Y" && yes != "yes") throw say("paperboat.msg.update-declined", {}, 1, {{"cancelled", true}});
   }
 
   const fs::path dir = paths::home() / "cache" / "updates" / version;
@@ -6793,7 +6794,7 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
     if (!fs::exists(to, ec) || update::sha256_file(to) != update::expected_sha256(f, sums)) download(f, to);  // a kept whole one is reused
     if (update::sha256_file(to) != update::expected_sha256(f, sums)) {
       fs::remove(to, ec);
-      throw Failure(f.name + " doesn't match the release's SHA-256, so nothing was installed; try again later");
+      throw say("paperboat.msg.update-sha-mismatch", {{"file", f.name}});
     }
     std::cerr << "checked " << f.name << ": SHA-256 matches the release\n";
     got.push_back(to);
@@ -6806,13 +6807,12 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
   const auto [code, said] = run_installer(argv, terminal && sys.kind != "pkg");  // osascript asks in a dialog: its words are read
   switch (update::outcome(sys, code, said)) {
     case update::Outcome::cancelled:
-      throw Failure("cancelled: nothing was installed, Paperboat " PAPERBOAT_VERSION " is as it was", 1, {{"cancelled", true}});
+      throw say("paperboat.msg.update-cancelled", {{"version", PAPERBOAT_VERSION}}, 1, {{"cancelled", true}});
     case update::Outcome::failed:
-      throw Failure("the install failed (" + argv[0] + " exited " + std::to_string(code) + "), Paperboat " PAPERBOAT_VERSION " is as it was" +
-                    (said.empty() ? "" : ":\n" + said));
+      throw say("paperboat.msg.update-install-failed", {{"installer", argv[0]}, {"code", std::to_string(code)}, {"version", PAPERBOAT_VERSION},
+                                              {"said", said.empty() ? "" : ":\n" + said}});
     case update::Outcome::launcher_failed:
-      throw Failure("Paperboat " + version + " is installed, but the Launcher's app was not updated (the old one is kept); try the update again:\n" + said,
-                    1, {{"installed", version}});
+      throw say("paperboat.msg.launcher-not-updated", {{"version", version}, {"said", said}}, 1, {{"installed", version}});
     case update::Outcome::installed:
       break;
   }
@@ -6839,7 +6839,7 @@ int paperboat_update(Args& a) {
   // Releases are packages (rpm, deb, pkg): --check finds the newest, --install installs it (pb#94).
   const std::string ch = channel();
   const bool install = a.has("--install");
-  if (install && ch == "dev") throw Failure("the dev channel builds from main: update your checkout", 2);
+  if (install && ch == "dev") throw say("paperboat.msg.dev-channel", {}, 2);
   const json newest = ch == "dev" ? json(nullptr) : newest_release("paperboatlab/paperboat");
   const bool behind = !newest.is_null() && compare_versions(newest["version"].get<std::string>(), PAPERBOAT_VERSION) > 0;
   json out = {{"channel", ch}, {"current", PAPERBOAT_VERSION}, {"newest", newest}, {"update", behind}};
@@ -6923,7 +6923,7 @@ int paperboat_daemon(Args& a) {
     if (a.json_out) print_json({{"stopped", true}});
     return 0;
   }
-  throw Failure("paperboat daemon status|stop [--if-idle]", 2);
+  throw say("paperboat.msg.usage", {{"command", "daemon"}, {"args", "status|stop [--if-idle]"}}, 2);
 }
 
 int paperboat_help(Args& a) {
@@ -6939,7 +6939,7 @@ int paperboat_help(Args& a) {
         if (!c.exec.empty()) std::cout << "  from " << app_of(c) << "\n";
         return 0;
       }
-    throw Failure("no command '" + q + "' · paperboat help lists them", 2);
+    throw say("paperboat.msg.no-command", {{"command", q}}, 2);
   }
   if (a.json_out) {
     json out = json::array();
@@ -7207,9 +7207,7 @@ bool from_before(const Args& a) {
     if (a.raw[i].starts_with("--project=")) continue;
     instead += " " + shell_word(a.raw[i]);
   }
-  throw Failure("--project is gone: packages are installed for you, in every folder (a folder's own Julia Project.toml still "
-                "comes first in it). Instead: " + instead,
-                2, {{"instead", instead}});
+  throw say("paperboat.msg.project-gone", {{"instead", instead}}, 2, {{"instead", instead}});
 }
 
 int main(int argc, char** argv) {
@@ -7237,7 +7235,7 @@ int main(int argc, char** argv) {
         !(a.cmd->id == "addon.remove" && from_before(a)))
       refuse_project(a);
     const auto it = handlers().find(a.cmd->id);
-    if (it == handlers().end()) throw Failure("paperboat " + a.cmd->name + " is not in this build", 2);
+    if (it == handlers().end()) throw say("paperboat.msg.not-in-build", {{"command", a.cmd->name}}, 2);
     return with_report(a, it->second);
   } catch (const Failure& f) {
     if (a.json_out) {
@@ -7246,6 +7244,10 @@ int main(int argc, char** argv) {
       print_json(e);
     } else {
       std::cerr << "paperboat: " << f.what() << "\n";
+      // the Launcher's and the TUI's client reads the words, and the id on a line of its own, which it asks for
+      // (@paperboat/client's transport); a person at a terminal gets the words alone
+      if (const char* id = std::getenv("PAPERBOAT_SAY_ID"); id && std::string_view(id) == "1" && f.extra.contains("msg"))
+        std::cerr << "paperboat-msg: " << f.extra["msg"].get<std::string>() << "\n";
     }
     return f.code;
   } catch (const std::exception& e) {

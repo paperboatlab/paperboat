@@ -36,6 +36,7 @@ test('a failure carries the CLI message', {skip}, async () => {
   const job = await c.run('app open malachite');
   assert.equal(job.state, 'failed');
   assert.match(job.error!, /paperboat app install malachite/);
+  assert.equal(job.extra?.msg, 'paperboat.msg.app-not-installed');  // its message, for Learn more
 });
 
 test('text mode: the CLI words, and its reason on failure', {skip}, async () => {
@@ -43,4 +44,19 @@ test('text mode: the CLI words, and its reason on failure', {skip}, async () => 
   assert.match((await c.run('channel', {text: true})).result as string, /^release\n$/);
   const f = await c.run('app open malachite', {text: true});
   assert.match(f.error!, /^malachite is not installed/);
+  assert.equal(f.extra?.msg, 'paperboat.msg.app-not-installed');  // the id's own line, taken out of the words
+  assert.doesNotMatch(f.error!, /paperboat-msg/);
+});
+
+test('text mode: the refusal\'s id is read off its own line, never shown; the words as they were', async () => {
+  const {writeFileSync} = await import('node:fs');
+  const fake = join(home, 'fake-paperboat');
+  writeFileSync(fake, `#!/bin/sh\n[ "$PAPERBOAT_SAY_ID" = 1 ] || { echo "paperboat: not asked" >&2; exit 2; }\necho "working" >&2\necho "paperboat: no session named x; paperboat session list shows them" >&2\necho "paperboat-msg: paperboat.msg.no-session" >&2\nexit 2\n`, {mode: 0o755});
+  const lines: string[] = [];
+  await assert.rejects(cliTransport(fake).call(['session', 'logs', 'x'], l => lines.push(l), false), (e: Error & {extra?: Record<string, unknown>}) => {
+    assert.equal(e.message, 'working\npaperboat: no session named x; paperboat session list shows them');
+    assert.deepEqual(e.extra, {msg: 'paperboat.msg.no-session'});
+    return true;
+  });
+  assert.deepEqual(lines, ['working', 'paperboat: no session named x; paperboat session list shows them']);
 });

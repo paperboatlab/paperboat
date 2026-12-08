@@ -3,7 +3,7 @@
 // and a toast's Learn more its message's entry in Messages, both at the docs of the version running (`next` for a
 // build that isn't a release: __DOCS__, scripts/build.ts). `npm run docs:export` writes INTERFACE and the catalogue
 // (messages.ts) to docs/export/launcher/help-ids.json.
-import {appDocs} from '@paperboatlab/ui';
+import {appDocs, helpUrl} from '@paperboatlab/ui';
 import type {HelpEntry} from '@paperboatlab/ui/export';
 import {MESSAGES} from './messages.ts';
 
@@ -47,3 +47,14 @@ export const {HELP, docsAt, docsUrl, toast, news, f1} = docs;
 
 /** What F1 does, for its entry in Settings › Shortcuts and keys.json. */
 export const F1_DOES = 'On a page or dialog: its page in the Interface reference. Elsewhere: the manual, for this version';
+
+/** The platform's name in the docs' URLs: the CLI's and paperboatd's messages (src/cli/messages.toml). */
+export const PLATFORM = 'paperboat';
+
+/** A failed command's Learn more: the CLI says its refusal's id as `msg` (src/cli/said.hpp), whose page is in the
+ *  platform's docs, at this version (the Launcher and the CLI are released together); a refusal without one keeps the
+ *  toast's own. */
+export const cliHelp = (job: {extra?: Record<string, unknown>}): {help?: string} => {
+  const msg = job.extra?.msg;
+  return typeof msg === 'string' && /^paperboat\.msg\.[a-z0-9-]+$/.test(msg) ? {help: helpUrl(PLATFORM, docsAt().version, msg)} : {};
+};

@@ -7,16 +7,24 @@ import {createInterface} from 'node:readline';
 export {CliError, type Transport} from './error.ts';
 import {CliError, type Transport} from './error.ts';
 
+/** A refusal's id in text mode: the CLI says it on a line of its own when PAPERBOAT_SAY_ID is set (src/cli/said.hpp);
+ *  --json says it as `msg`. */
+const SAID = /^paperboat-msg: (paperboat\.msg\.[a-z0-9-]+)$/;
+
 /** The CLI at `bin` (default: $PAPERBOAT_BIN, else `paperboat` on PATH). */
-export function cliTransport(bin = process.env.PAPERBOAT_BIN || 'paperboat', env: NodeJS.ProcessEnv = process.env): Transport {
+export function cliTransport(bin = process.env.PAPERBOAT_BIN || 'paperboat', parent: NodeJS.ProcessEnv = process.env): Transport {
+  const env = {...parent, PAPERBOAT_SAY_ID: '1'};
   return {
     call(argv, onLine, json = true) {
       return new Promise((resolve, reject) => {
         const p = spawn(bin, json ? [...argv, '--json'] : argv, {env, stdio: ['ignore', 'pipe', 'pipe']});
         let out = '';
         let err = '';
+        let msg: string | undefined;
         p.stdout.on('data', d => (out += d));
         createInterface({input: p.stderr}).on('line', l => {
+          const said = SAID.exec(l);
+          if (said) return void (msg = said[1]);
           err += l + '\n';
           onLine?.(l);
         });
@@ -25,7 +33,8 @@ export function cliTransport(bin = process.env.PAPERBOAT_BIN || 'paperboat', env
           if (!json) {
             if (code === 0) return resolve(out);
             // the CLI says why on stderr as `paperboat: <why>`
-            return reject(new CliError(err.trim().replace(/^paperboat: /, '') || `paperboat ${argv.join(' ')} failed (${code})`, code ?? 1));
+            return reject(new CliError(err.trim().replace(/^paperboat: /, '') || `paperboat ${argv.join(' ')} failed (${code})`, code ?? 1,
+              msg ? {msg} : {}));
           }
           let j: unknown;
           try {

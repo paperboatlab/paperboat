@@ -1,0 +1,467 @@
+{
+  "schema": "paperboat-help-ids/1",
+  "app": "paperboat",
+  "version": "0.6.0",
+  "ids": [
+    {
+      "id": "paperboat.msg.no-command",
+      "kind": "message",
+      "title": "no command '{command}' · paperboat help lists them"
+    },
+    {
+      "id": "paperboat.msg.no-command-in-group",
+      "kind": "message",
+      "title": "no command '{command}' · {group} has {commands}: paperboat help lists them"
+    },
+    {
+      "id": "paperboat.msg.no-command-install-app",
+      "kind": "message",
+      "title": "no command '{command}' · `paperboat app install {app}` adds it"
+    },
+    {
+      "id": "paperboat.msg.not-in-build",
+      "kind": "message",
+      "title": "paperboat {command} is not in this build"
+    },
+    {
+      "id": "paperboat.msg.which",
+      "kind": "message",
+      "title": "which {what}? paperboat {command} {args}"
+    },
+    {
+      "id": "paperboat.msg.usage",
+      "kind": "message",
+      "title": "usage: paperboat {command} {args}"
+    },
+    {
+      "id": "paperboat.msg.no-named",
+      "kind": "message",
+      "title": "no {what} named {name}"
+    },
+    {
+      "id": "paperboat.msg.project-gone",
+      "kind": "message",
+      "title": "--project is gone: packages are installed for you, in every folder (a folder's own Julia Project.toml still comes first in it). Instead: {instead}"
+    },
+    {
+      "id": "paperboat.msg.missing-file",
+      "kind": "message",
+      "title": "{file} is missing from this installation"
+    },
+    {
+      "id": "paperboat.msg.app-command-not-started",
+      "kind": "message",
+      "title": "{app}'s command line {program} could not start: {error}"
+    },
+    {
+      "id": "paperboat.msg.daemon-gone",
+      "kind": "message",
+      "title": "paperboatd went away"
+    },
+    {
+      "id": "paperboat.msg.no-app",
+      "kind": "message",
+      "title": "no app named {app} in the registry; paperboat app list shows them"
+    },
+    {
+      "id": "paperboat.msg.apps-toml-uses-list",
+      "kind": "message",
+      "title": "apps.toml: {app}'s uses is a list of kinds: uses = [\"julia-package\"]"
+    },
+    {
+      "id": "paperboat.msg.apps-toml-uses-kind",
+      "kind": "message",
+      "title": "apps.toml: {app}'s uses has a kind that isn't one: letters, digits, . _ -"
+    },
+    {
+      "id": "paperboat.msg.apps-toml-packages-table",
+      "kind": "message",
+      "title": "apps.toml: {app}'s packages is a table: packages = { julixplot = \"0.4.1\" }"
+    },
+    {
+      "id": "paperboat.msg.apps-toml-pin",
+      "kind": "message",
+      "title": "apps.toml: {app} pins {package} at a version that isn't one: exact, as \"0.4.1\""
+    },
+    {
+      "id": "paperboat.msg.apps-toml-opens-list",
+      "kind": "message",
+      "title": "apps.toml: {app}'s opens is a list: opens = [\"md\"]"
+    },
+    {
+      "id": "paperboat.msg.apps-toml-opens-value",
+      "kind": "message",
+      "title": "apps.toml: {app}'s opens has {value}: extensions in lower case, without the dot"
+    },
+    {
+      "id": "paperboat.msg.apps-toml-opens-twice",
+      "kind": "message",
+      "title": "apps.toml: .{ext} is in both {first}'s and {second}'s opens: one app opens a type"
+    },
+    {
+      "id": "paperboat.msg.app-running",
+      "kind": "message",
+      "title": "{app} is running; paperboat app stop {app} first"
+    },
+    {
+      "id": "paperboat.msg.app-not-installed",
+      "kind": "message",
+      "title": "{app} is not installed · paperboat app install {app}"
+    },
+    {
+      "id": "paperboat.msg.checkout-missing",
+      "kind": "message",
+      "title": "{folder} has no {launch}: is it a checkout of {app}?"
+    },
+    {
+      "id": "paperboat.msg.no-release-yet",
+      "kind": "message",
+      "title": "{app} has no release on the {channel} channel yet; --from <folder> installs a checkout"
+    },
+    {
+      "id": "paperboat.msg.no-release",
+      "kind": "message",
+      "title": "no release {version} of {app}"
+    },
+    {
+      "id": "paperboat.msg.release-no-asset",
+      "kind": "message",
+      "title": "{app} {version} has no {asset} ({url})"
+    },
+    {
+      "id": "paperboat.msg.release-no-sha",
+      "kind": "message",
+      "title": "the release publishes no SHA-256 for {asset}, so it isn't installed ({url})"
+    },
+    {
+      "id": "paperboat.msg.download-failed",
+      "kind": "message",
+      "title": "could not download {file}"
+    },
+    {
+      "id": "paperboat.msg.download-failed-why",
+      "kind": "message",
+      "title": "could not download {file}: {error}"
+    },
+    {
+      "id": "paperboat.msg.sha-mismatch",
+      "kind": "message",
+      "title": "{asset} doesn't match the release's SHA-256, so it isn't installed; try again later"
+    },
+    {
+      "id": "paperboat.msg.unpack-failed",
+      "kind": "message",
+      "title": "could not unpack {file}: {error}"
+    },
+    {
+      "id": "paperboat.msg.not-a-folder",
+      "kind": "message",
+      "title": "{path} is not a folder"
+    },
+    {
+      "id": "paperboat.msg.no-folder",
+      "kind": "message",
+      "title": "no folder {path}"
+    },
+    {
+      "id": "paperboat.msg.app-no-port",
+      "kind": "message",
+      "title": "{app} has no port in the registry"
+    },
+    {
+      "id": "paperboat.msg.no-free-port",
+      "kind": "message",
+      "title": "port {port} is taken and no port from {first} to {last} is free"
+    },
+    {
+      "id": "paperboat.msg.could-not-start",
+      "kind": "message",
+      "title": "could not start {program}"
+    },
+    {
+      "id": "paperboat.msg.app-ended-starting",
+      "kind": "message",
+      "title": "{app} ended while starting:\n{log}"
+    },
+    {
+      "id": "paperboat.msg.app-not-listening",
+      "kind": "message",
+      "title": "{app} did not listen on port {port} within 30 s:\n{log}"
+    },
+    {
+      "id": "paperboat.msg.no-launcher",
+      "kind": "message",
+      "title": "no Launcher here · install paperboat-launcher (PAPERBOAT_LAUNCHER=browser has none)"
+    },
+    {
+      "id": "paperboat.msg.no-page",
+      "kind": "message",
+      "title": "no page '{page}' · apps, stations, packages, runtimes, hubs or console"
+    },
+    {
+      "id": "paperboat.msg.no-session",
+      "kind": "message",
+      "title": "no session named {session}; paperboat session list shows them"
+    },
+    {
+      "id": "paperboat.msg.program-not-started",
+      "kind": "message",
+      "title": "{program} could not start: {error}"
+    },
+    {
+      "id": "paperboat.msg.cant-lock",
+      "kind": "message",
+      "title": "can't lock {file}: {error}"
+    },
+    {
+      "id": "paperboat.msg.update-running",
+      "kind": "message",
+      "title": "an update of {package} is running; try again when it is done"
+    },
+    {
+      "id": "paperboat.msg.command-running",
+      "kind": "message",
+      "title": "{who} is running; try again when it is done"
+    },
+    {
+      "id": "paperboat.msg.github-unreachable",
+      "kind": "message",
+      "title": "could not reach GitHub for {what}"
+    },
+    {
+      "id": "paperboat.msg.github-unreachable-why",
+      "kind": "message",
+      "title": "could not reach GitHub for {what}: {error}"
+    },
+    {
+      "id": "paperboat.msg.github-limit",
+      "kind": "message",
+      "title": "GitHub's hourly limit for this address is used up"
+    },
+    {
+      "id": "paperboat.msg.github-out-of-reach",
+      "kind": "message",
+      "title": "GitHub is out of reach"
+    },
+    {
+      "id": "paperboat.msg.no-blocks",
+      "kind": "message",
+      "title": "found no blocks under {folder} in {repo}"
+    },
+    {
+      "id": "paperboat.msg.no-toolkit",
+      "kind": "message",
+      "title": "no toolkit named {toolkit}; paperboat toolkit list shows them"
+    },
+    {
+      "id": "paperboat.msg.toolkit-unread",
+      "kind": "message",
+      "title": "could not read {toolkit}'s details from its repository ({error}); paperboat toolkit list has its description"
+    },
+    {
+      "id": "paperboat.msg.unknown-toolkit",
+      "kind": "message",
+      "title": "{station} names the toolkit {toolkit}, which Paperboat doesn't know (it knows {known}): fix the name in its station.toml or toolkit_requirements.toml"
+    },
+    {
+      "id": "paperboat.msg.examples-unfetched",
+      "kind": "message",
+      "title": "could not fetch the examples ({error}); PAPERBOAT_EXAMPLES_DIR can name a checkout of paperboat-examples"
+    },
+    {
+      "id": "paperboat.msg.example-not-installed",
+      "kind": "message",
+      "title": "{example} is an example in package {package} {version}, which isn't installed: {command}"
+    },
+    {
+      "id": "paperboat.msg.not-installed-install",
+      "kind": "message",
+      "title": "not installed: {command} installs it"
+    },
+    {
+      "id": "paperboat.msg.package-not-installed",
+      "kind": "message",
+      "title": "{package} was not installed"
+    },
+    {
+      "id": "paperboat.msg.no-example",
+      "kind": "message",
+      "title": "no example {example}; paperboat example list shows them"
+    },
+    {
+      "id": "paperboat.msg.no-example-where",
+      "kind": "message",
+      "title": "no example {example} (an id, an example's folder or a folder of them)"
+    },
+    {
+      "id": "paperboat.msg.package-no-examples",
+      "kind": "message",
+      "title": "package {package} has no examples installed · paperboat example list --package {package}"
+    },
+    {
+      "id": "paperboat.msg.to-missing",
+      "kind": "message",
+      "title": "--to <folder> is missing"
+    },
+    {
+      "id": "paperboat.msg.folder-taken",
+      "kind": "message",
+      "title": "{folder} is there already; copy it to another folder"
+    },
+    {
+      "id": "paperboat.msg.no-scratch",
+      "kind": "message",
+      "title": "could not make a scratch folder: {error}"
+    },
+    {
+      "id": "paperboat.msg.bad-toml",
+      "kind": "message",
+      "title": "{file} isn't valid TOML: {error}"
+    },
+    {
+      "id": "paperboat.msg.no-main-cpp",
+      "kind": "message",
+      "title": "{station} has no main.cpp: only a C++ station has a module to build"
+    },
+    {
+      "id": "paperboat.msg.toolkits-missing",
+      "kind": "message",
+      "title": "{station} needs {toolkits}, which Paperboat's build image doesn't carry{carried}, so it has no module yet"
+    },
+    {
+      "id": "paperboat.msg.no-build-image",
+      "kind": "message",
+      "title": "this Paperboat has no build image ({image}), so it can't build a station's module yet"
+    },
+    {
+      "id": "paperboat.msg.no-container",
+      "kind": "message",
+      "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again"
+    },
+    {
+      "id": "paperboat.msg.no-container-why",
+      "kind": "message",
+      "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again\n({error})"
+    },
+    {
+      "id": "paperboat.msg.cant-make",
+      "kind": "message",
+      "title": "can't make {path}: {error}"
+    },
+    {
+      "id": "paperboat.msg.cant-write",
+      "kind": "message",
+      "title": "can't write {path}: {error}"
+    },
+    {
+      "id": "paperboat.msg.cant-copy-sources",
+      "kind": "message",
+      "title": "can't copy the station's sources to {path}: {error}"
+    },
+    {
+      "id": "paperboat.msg.module-build-failed",
+      "kind": "message",
+      "title": "the module didn't build (exit {code}):\n{log}"
+    },
+    {
+      "id": "paperboat.msg.build-no-json",
+      "kind": "message",
+      "title": "the build image wrote no readable station.wasm.json: {error}"
+    },
+    {
+      "id": "paperboat.msg.build-no-wasm",
+      "kind": "message",
+      "title": "the build image wrote no station.wasm"
+    },
+    {
+      "id": "paperboat.msg.build-toolkits-differ",
+      "kind": "message",
+      "title": "the build image linked other toolkits ({linked}) than its runtime manifest lists for this station ({listed}): its runtime.toml's [toolkits] isn't the pinned image's"
+    },
+    {
+      "id": "paperboat.msg.which-kernel",
+      "kind": "message",
+      "title": "which kernel? paperboat runtime interrupt <kernel> (runtime ps shows them)"
+    },
+    {
+      "id": "paperboat.msg.not-running",
+      "kind": "message",
+      "title": "{kernel} is not running"
+    },
+    {
+      "id": "paperboat.msg.cant-write-kept",
+      "kind": "message",
+      "title": "can't write {path}: {error}; the file stays as it was"
+    },
+    {
+      "id": "paperboat.msg.settings-deep",
+      "kind": "message",
+      "title": "settings set: a patch nested more than 64 deep"
+    },
+    {
+      "id": "paperboat.msg.settings-object",
+      "kind": "message",
+      "title": "settings set takes a JSON object (argument or stdin): the settings that changed"
+    },
+    {
+      "id": "paperboat.msg.settings-not-json",
+      "kind": "message",
+      "title": "{file} isn't JSON: kept as {kept}, nothing written; change the setting again to start a new file"
+    },
+    {
+      "id": "paperboat.msg.bad-channel",
+      "kind": "message",
+      "title": "a channel is release, beta or dev"
+    },
+    {
+      "id": "paperboat.msg.not-from-package",
+      "kind": "message",
+      "title": "this paperboat ({path}) isn't installed from a package: update its checkout, or install the release with your package manager: {url}"
+    },
+    {
+      "id": "paperboat.msg.update-no-file",
+      "kind": "message",
+      "title": "{error} ({url})"
+    },
+    {
+      "id": "paperboat.msg.update-no-sha",
+      "kind": "message",
+      "title": "the release publishes no SHA-256 for {file}, so it isn't installed"
+    },
+    {
+      "id": "paperboat.msg.update-needs-yes",
+      "kind": "message",
+      "title": "paperboat update --install --yes installs Paperboat {version} without asking"
+    },
+    {
+      "id": "paperboat.msg.update-declined",
+      "kind": "message",
+      "title": "not installed: nothing changed"
+    },
+    {
+      "id": "paperboat.msg.update-sha-mismatch",
+      "kind": "message",
+      "title": "{file} doesn't match the release's SHA-256, so nothing was installed; try again later"
+    },
+    {
+      "id": "paperboat.msg.update-cancelled",
+      "kind": "message",
+      "title": "cancelled: nothing was installed, Paperboat {version} is as it was"
+    },
+    {
+      "id": "paperboat.msg.update-install-failed",
+      "kind": "message",
+      "title": "the install failed ({installer} exited {code}), Paperboat {version} is as it was{said}"
+    },
+    {
+      "id": "paperboat.msg.launcher-not-updated",
+      "kind": "message",
+      "title": "Paperboat {version} is installed, but the Launcher's app was not updated (the old one is kept); try the update again:\n{said}"
+    },
+    {
+      "id": "paperboat.msg.dev-channel",
+      "kind": "message",
+      "title": "the dev channel builds from main: update your checkout"
+    }
+  ]
+}

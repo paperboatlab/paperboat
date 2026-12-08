@@ -12,7 +12,7 @@ import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {detailsAction, expectEvent, settle} from './notes.ts';
-import {HELP, toast} from './docs.ts';
+import {HELP, cliHelp, toast} from './docs.ts';
 
 /** `hub list --json` (Malachite's): the hubs this computer knows. */
 type Hub = {id: string; name: string; path: string; missing?: boolean};
@@ -62,7 +62,7 @@ export function MakeDialog({client, status, act, show, onShow, onClose}: {
 
   const read = async (dir: string, from: Hub | null) => {
     const j = await client.run(`package make ${q(packageName(name))} ${q(dir)} --dry-run`);
-    if (j.state !== 'done') return void show(toast('launcher.msg.folder-unreadable', {folder: dir, error: j.error ?? ''}));
+    if (j.state !== 'done') return void show({...toast('launcher.msg.folder-unreadable', {folder: dir, error: j.error ?? ''}), ...cliHelp(j)});
     const d = j.result as Dry;
     setHub(from), setSource(dir), setWhere(from ? 'hub' : 'folder');
     // a hub's own packages/ aren't files to make from again (review of #339)
@@ -120,7 +120,7 @@ export function MakeDialog({client, status, act, show, onShow, onClose}: {
     setBusy(false);
     if (job.state === 'failed') {
       const why = job.error ?? '';
-      return void show({id, ...kitToast('kit.msg.package-not-made', {name, error: why.split('\n')[0]}),
+      return void show({id, ...kitToast('kit.msg.package-not-made', {name, error: why.split('\n')[0]}), ...cliHelp(job),
         actions: detailsAction({title: `${name} can't be made`, text: why})});
     }
     if (!inHub) remember(folder!);

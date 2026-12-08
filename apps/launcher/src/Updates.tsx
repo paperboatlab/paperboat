@@ -9,7 +9,7 @@ import {useStore} from '@paperboat/client/react';
 import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {CHECK_EVERY_MS, checkWords, endsWords, progressWords, restartNeeds, running, type AutoUpdate, type Check, type Installed, type Needs} from './update.ts';
-import {HELP, news, toast} from './docs.ts';
+import {HELP, cliHelp, news, toast} from './docs.ts';
 
 const INSTALL = 'update --install --yes';
 const LATER = 'paperboat.launcher.updates.later';  // the version "Later" put off: "Check and ask" doesn't ask again
@@ -76,7 +76,7 @@ export function useUpdates({client, show, launcher, auto, onAbout}: {client: Cli
     if (job.state === 'failed') {
       // a refused or dismissed password prompt changed nothing: a warning, not a failure
       if (job.extra?.cancelled) return void show({id, ...toast('launcher.msg.update-cancelled', {version: c.current})});
-      return void show({id, ...toast('launcher.msg.update-failed', {error: job.error ?? ''})});
+      return void show({id, ...toast('launcher.msg.update-failed', {error: job.error ?? ''}), ...cliHelp(job)});
     }
     const r = job.result as Installed;
     if (!r.installed) return void show({id, ...news(checkWords(r))});
@@ -92,7 +92,7 @@ export function useUpdates({client, show, launcher, auto, onAbout}: {client: Cli
   const check = useCallback(async (manual: boolean) => {
     const id = manual ? (note.current = show({...toast('launcher.msg.update-checking'), state: 'working'})) : undefined;
     const job = await client.run('update --check');
-    if (job.state === 'failed') return void (manual && show({id, ...toast('launcher.msg.update-check-failed', {error: job.error ?? ''})}));
+    if (job.state === 'failed') return void (manual && show({id, ...toast('launcher.msg.update-check-failed', {error: job.error ?? ''}), ...cliHelp(job)}));
     const c = job.result as Check, words = checkWords(c);
     if (!c.update || !c.newest) {
       if (manual) show({id, ...news(words)});

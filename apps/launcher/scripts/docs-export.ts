@@ -1,11 +1,16 @@
-// npm run docs:export [-- --check]: what the docs build reads (paperboat-ui docs/export.md) for the Launcher's own UI
-// (app "launcher"): its help ids (src/docs.ts and the catalogue), its keys (src/keys.ts, every page the rail can show),
-// the settings it shows (the kit's schema) and its messages (src/messages.ts, then the kit's), written to
-// docs/export/launcher/ (docs/export/paperboat/ is the CLI's and paperboatd's) and committed. Ctrl K's commands are
-// the CLI's (commands.toml), documented with the CLI. --check (CI): fails when a file differs from what the code makes
-// now, is missing or is left over, and writes nothing. The kit bundles the modules (esbuild), as the page gets them,
-// and writes or checks the files.
+// npm run docs:export [-- --check]: what the docs build reads (paperboat-ui docs/export.md), for two apps of this
+// repository, each in its folder of docs/export/:
+// - launcher/: the Launcher's own UI (app "launcher"): its help ids (src/docs.ts and the catalogue), its keys
+//   (src/keys.ts, every page the rail can show), the settings it shows (the kit's schema) and its messages
+//   (src/messages.ts, then the kit's). Ctrl K's commands are the CLI's (commands.toml), documented with the CLI.
+// - paperboat/: the platform (app "paperboat"): the CLI's message catalogue, src/cli/messages.toml, which the CLI
+//   embeds and says by id (src/cli/said.hpp). Its version is the platform's (CMakeLists.txt).
+// They are committed. --check (CI): fails when a file differs from what the code makes now, is missing or is left
+// over, and writes nothing. The kit bundles the modules (esbuild), as the page gets them, and writes or checks the
+// files; this script lives with the Launcher because the kit does.
+import fs from 'node:fs';
 import path from 'node:path';
+import {parse} from 'smol-toml';
 import {runDocsExport} from '@paperboatlab/ui/export/files';
 
 const root = path.join(import.meta.dirname, '..');
@@ -19,4 +24,18 @@ import pkg from './package.json';
 export const files = docsExport({app: APP, version: pkg.version, commands: KEYS(ALL_PAGES), menus: MENUS, ids: [...INTERFACE],
   messages: [...MESSAGES], kitMessages: KIT_MESSAGES, pages: {launcher: 'Launcher', editor: false}});  // no code editor: no Editor page
 `;
-process.exit(await runDocsExport({root, entry, dir: path.join(root, '../../docs/export/launcher')}));
+
+// the platform's: the CLI's catalogue, each message an error it sends (`from: "server"`), at the platform's version
+const repo = path.join(root, '../..');
+type Entry = {id: string; level?: string; title: string; params?: Record<string, string>; meaning: string; fix: string};
+const toml = parse(fs.readFileSync(path.join(repo, 'src/cli/messages.toml'), 'utf8')) as {message: Entry[]};
+const messages = toml.message.map(({id, level, title, params, meaning, fix}) => ({id, level: level ?? 'error', from: 'server', title,
+  ...(params ? {params} : {}), meaning, fix}));
+const version = fs.readFileSync(path.join(repo, 'CMakeLists.txt'), 'utf8').match(/project\(paperboat VERSION ([\d.]+)/)![1];
+const platform = `
+import {docsExport} from '@paperboatlab/ui/export';
+export const files = docsExport({app: 'paperboat', version: ${JSON.stringify(version)}, commands: [], menus: [], ids: [],
+  messages: ${JSON.stringify(messages)}});
+`;
+const launcher = await runDocsExport({root, entry, dir: path.join(repo, 'docs/export/launcher')});
+process.exit(launcher || await runDocsExport({root, entry: platform, dir: path.join(repo, 'docs/export/paperboat')}));

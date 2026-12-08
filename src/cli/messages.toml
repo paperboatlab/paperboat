@@ -1,0 +1,701 @@
+# The CLI's message catalogue (paperboat-ui docs/export.md, app "paperboat"): every refusal paperboat says, once, with
+# what it means and what to do. The code says them by id (said.hpp: `throw say("paperboat.msg.no-session",
+# {{"session", id}}, 2)`); --json prints the id as `msg` beside `error`, and the Launcher's toast of a failed command
+# has Learn more on its page. The docs' Messages page reads docs/export/paperboat/messages.json, which
+# `npm run docs:export -w @paperboat/launcher` writes from this file.
+#
+# Each [[message]]: id (paperboat.msg.<name>), title (the words; {name} where a value goes), params (each value, what
+# it is), meaning and fix (plain sentences for the docs). level is "error" unless it says otherwise.
+
+# ── commands ──
+
+[[message]]
+id = "paperboat.msg.no-command"
+title = "no command '{command}' · paperboat help lists them"
+params = { command = "the words typed" }
+meaning = "No command of paperboat, or of an installed app, starts with these words."
+fix = "Run paperboat help for the commands; an app's commands come with the app (paperboat app list)."
+
+[[message]]
+id = "paperboat.msg.no-command-in-group"
+title = "no command '{command}' · {group} has {commands}: paperboat help lists them"
+params = { command = "the words typed", group = "the words that start commands", commands = "the commands that follow them" }
+meaning = "The first words start commands, but none of them goes on as typed."
+fix = "Pick one of the commands it lists; paperboat help <group> says what each does."
+
+[[message]]
+id = "paperboat.msg.no-command-install-app"
+title = "no command '{command}' · `paperboat app install {app}` adds it"
+params = { command = "the word typed", app = "the app whose command it is" }
+meaning = "The command is an app's own, and that app isn't installed."
+fix = "Install the app (the command it names), then run the command again."
+
+[[message]]
+id = "paperboat.msg.not-in-build"
+title = "paperboat {command} is not in this build"
+params = { command = "the command" }
+meaning = "The registry has the command, but this build of paperboat doesn't run it: a build older or newer than its commands.toml."
+fix = "Update Paperboat (paperboat update), or build the checkout again."
+
+[[message]]
+id = "paperboat.msg.which"
+title = "which {what}? paperboat {command} {args}"
+params = { what = "what the command needs", command = "the command", args = "its arguments" }
+meaning = "The command needs something it wasn't given."
+fix = "Run it again with what it names, as the usage line shows."
+
+[[message]]
+id = "paperboat.msg.usage"
+title = "usage: paperboat {command} {args}"
+params = { command = "the command", args = "its arguments" }
+meaning = "The command was given arguments it doesn't take."
+fix = "Run it as the usage line shows; paperboat help <command> says more."
+
+[[message]]
+id = "paperboat.msg.no-named"
+title = "no {what} named {name}"
+params = { what = "what was named (an app, a runtime, …)", name = "the name typed" }
+meaning = "Nothing of that kind has the name."
+fix = "Check the name; the command's list (paperboat app list, runtime list, …) shows the names."
+
+[[message]]
+id = "paperboat.msg.project-gone"
+title = "--project is gone: packages are installed for you, in every folder (a folder's own Julia Project.toml still comes first in it). Instead: {instead}"
+params = { instead = "the same command without --project" }
+meaning = "Packages are installed for you, in every folder, so --project no longer does anything."
+fix = "Run the command it gives, without --project."
+
+[[message]]
+id = "paperboat.msg.missing-file"
+title = "{file} is missing from this installation"
+params = { file = "the registry file" }
+meaning = "A file Paperboat ships beside the binary (apps.toml, toolkits.toml, …) isn't there."
+fix = "Install Paperboat again; in a checkout, build it again (the build copies them)."
+
+[[message]]
+id = "paperboat.msg.app-command-not-started"
+title = "{app}'s command line {program} could not start: {error}"
+params = { app = "the app", program = "its command line program", error = "why, in the system's words" }
+meaning = "An app's command runs the app's own program, and it couldn't be started."
+fix = "Install the app again (paperboat app update <app>), or check its checkout's bin/."
+
+# ── paperboatd ──
+
+[[message]]
+id = "paperboat.msg.daemon-gone"
+title = "paperboatd went away"
+meaning = "paperboatd, the service that runs the runtimes, stopped answering in the middle of a command."
+fix = "Run the command again: paperboat starts paperboatd when it isn't running. paperboat daemon status says how it is."
+
+# ── apps ──
+
+[[message]]
+id = "paperboat.msg.no-app"
+title = "no app named {app} in the registry; paperboat app list shows them"
+params = { app = "the name typed" }
+meaning = "The apps Paperboat knows are in its registry (apps.toml); none has the name."
+fix = "Check the name with paperboat app list."
+
+[[message]]
+id = "paperboat.msg.app-entry-uses-list"
+title = "{entry} uses is a list of kinds: uses = [\"julia-package\"]"
+params = { entry = "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:" }
+meaning = "An entry of the app registry names the add-on kinds it uses in a form that isn't a list."
+fix = "Write it as the message shows (a registry you keep, PAPERBOAT_DATA_DIR); else install Paperboat again."
+
+[[message]]
+id = "paperboat.msg.app-entry-uses-kind"
+title = "{entry} uses has a kind that isn't one: letters, digits, . _ -"
+params = { entry = "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:" }
+meaning = "An add-on kind in the app registry has characters a kind can't have."
+fix = "Name the kind with letters, digits and . _ - only."
+
+[[message]]
+id = "paperboat.msg.app-entry-packages-table"
+title = "{entry} packages is a table: packages = { julixplot = \"0.4.1\" }"
+params = { entry = "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:" }
+meaning = "The packages an app pins are a table of names and versions."
+fix = "Write them as the message shows."
+
+[[message]]
+id = "paperboat.msg.app-entry-pin"
+title = "{entry} packages pins {package} at a version that isn't one: exact, as \"0.4.1\""
+params = { entry = "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:", package = "the package" }
+meaning = "An app pins a package at an exact version, and this one isn't."
+fix = "Give the exact version, as the message shows."
+
+[[message]]
+id = "paperboat.msg.app-entry-opens-list"
+title = "{entry} opens is a list: opens = [\"md\"]"
+params = { entry = "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:" }
+meaning = "The file types an app opens are a list of extensions."
+fix = "Write them as the message shows."
+
+[[message]]
+id = "paperboat.msg.app-entry-opens-value"
+title = "{entry} opens has {value}: extensions in lower case, without the dot"
+params = { entry = "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:", value = "the value it has" }
+meaning = "An extension an app opens is written in a way Paperboat doesn't read."
+fix = "Write each extension in lower case, without the dot (\"md\", not \".MD\")."
+
+[[message]]
+id = "paperboat.msg.apps-toml-opens-twice"
+title = "apps.toml: .{ext} is in both {first}'s and {second}'s opens: one app opens a type"
+params = { ext = "the extension", first = "one app", second = "the other" }
+meaning = "Two apps say they open the same file type; Paperboat gives each type one app."
+fix = "Take the extension out of one of the two entries."
+
+[[message]]
+id = "paperboat.msg.app-running"
+title = "{app} is running; paperboat app stop {app} first"
+params = { app = "the app" }
+meaning = "An app can't be updated or removed while it runs."
+fix = "Stop it (the command it gives), then run this again."
+
+
+[[message]]
+id = "paperboat.msg.no-app-toml"
+title = "{folder} has no app.toml"
+params = { folder = "the folder checked" }
+meaning = "paperboat app check reads an app's own manifest, app.toml, at the top of its folder; there is none."
+fix = "Run it in the app's folder, or write its app.toml (the platform's docs, Apps)."
+
+[[message]]
+id = "paperboat.msg.app-toml-unreadable"
+title = "{file}: {error}"
+params = { file = "the app.toml", error = "what the TOML reader said" }
+meaning = "An app's own manifest isn't valid TOML."
+fix = "Fix the line the error names; paperboat app check shows the rest."
+
+[[message]]
+id = "paperboat.msg.app-toml-problems"
+title = "{problem}{more}"
+params = { problem = "the first thing wrong in it", more = "how many more, and the command that lists them, or nothing" }
+meaning = "An app's own manifest, app.toml, doesn't follow its format, so the app isn't installed or read from it."
+fix = "Run paperboat app check in the app's folder: it lists every problem. Fix them, then try again."
+
+[[message]]
+id = "paperboat.msg.app-toml-not-its"
+title = "{file} is {name}'s, not {app}'s"
+params = { file = "the app.toml", name = "the app it names", app = "the app asked for" }
+meaning = "paperboat app install --from was given a folder whose app.toml names another app."
+fix = "Install it by the name its app.toml has, or point --from at this app's folder."
+
+[[message]]
+id = "paperboat.msg.app-opens-taken"
+title = "{app} opens .{ext}, which {other} opens: one app opens a type, so {app} isn't installed"
+params = { app = "the app being installed", ext = "the file type", other = "the installed app that opens it" }
+meaning = "Each file type belongs to one app, and an installed app already opens this one."
+fix = "Uninstall the other app first, or leave this one out."
+
+[[message]]
+id = "paperboat.msg.app-command-taken"
+title = "{app} adds the command '{word}', which {other} adds: one app adds a word, so {app} isn't installed"
+params = { app = "the app being installed", word = "the command's word", other = "the installed app that adds it" }
+meaning = "Each command word of paperboat belongs to one app, and an installed app already adds this one."
+fix = "Uninstall the other app first, or leave this one out."
+[[message]]
+id = "paperboat.msg.app-not-installed"
+title = "{app} is not installed · paperboat app install {app}"
+params = { app = "the app" }
+meaning = "The app is in the registry but not installed."
+fix = "Install it with the command it gives."
+
+[[message]]
+id = "paperboat.msg.checkout-missing"
+title = "{folder} has no {launch}: is it a checkout of {app}?"
+params = { folder = "the folder given to --from", launch = "what the app starts from", app = "the app" }
+meaning = "--from installs a checkout of the app, and the folder doesn't have what the app starts from."
+fix = "Give the folder of the app's checkout (built, when it needs a build)."
+
+[[message]]
+id = "paperboat.msg.no-release-yet"
+title = "{app} has no release on the {channel} channel yet; --from <folder> installs a checkout"
+params = { app = "the app", channel = "your update channel" }
+meaning = "The app hasn't published a release on your channel."
+fix = "Wait for one, change channel (paperboat channel beta), or install a checkout with --from."
+
+[[message]]
+id = "paperboat.msg.no-release"
+title = "no release {version} of {app}"
+params = { version = "the version asked for", app = "the app" }
+meaning = "The app has no release with that version."
+fix = "Leave out the version for the newest, or check the app's releases."
+
+[[message]]
+id = "paperboat.msg.release-no-asset"
+title = "{app} {version} has no {asset} ({url})"
+params = { app = "the app", version = "the release", asset = "the file for this system", url = "the release's page" }
+meaning = "The app's release has no file for this system."
+fix = "Try a later release; the release's page lists what it has."
+
+[[message]]
+id = "paperboat.msg.release-no-sha"
+title = "the release publishes no SHA-256 for {asset}, so it isn't installed ({url})"
+params = { asset = "the file", url = "the release's page" }
+meaning = "Paperboat installs a download only when it matches the SHA-256 the release publishes, and this one has none."
+fix = "Nothing to do here: the release has to publish it. Tell the app's authors."
+
+[[message]]
+id = "paperboat.msg.download-failed"
+title = "could not download {file}"
+params = { file = "the file" }
+meaning = "The download didn't finish."
+fix = "Check the connection and try again."
+
+[[message]]
+id = "paperboat.msg.download-failed-why"
+title = "could not download {file}: {error}"
+params = { file = "the file", error = "why, in curl's words" }
+meaning = "The download didn't finish."
+fix = "Check the connection and try again."
+
+[[message]]
+id = "paperboat.msg.sha-mismatch"
+title = "{asset} doesn't match the release's SHA-256, so it isn't installed; try again later"
+params = { asset = "the file" }
+meaning = "What was downloaded isn't what the release published: cut short, or changed on the way."
+fix = "Try again later; if it keeps failing, tell the app's authors."
+
+[[message]]
+id = "paperboat.msg.unpack-failed"
+title = "could not unpack {file}: {error}"
+params = { file = "the archive", error = "why, in tar's words" }
+meaning = "The downloaded archive couldn't be unpacked."
+fix = "Try again; check there is room on the disk."
+
+[[message]]
+id = "paperboat.msg.not-a-folder"
+title = "{path} is not a folder"
+params = { path = "the path given" }
+meaning = "The command takes a folder, and this isn't one."
+fix = "Give a folder that exists."
+
+[[message]]
+id = "paperboat.msg.no-folder"
+title = "no folder {path}"
+params = { path = "the path given" }
+meaning = "There is no folder at the path."
+fix = "Check the path."
+
+[[message]]
+id = "paperboat.msg.app-no-port"
+title = "{app} has no port in the registry"
+params = { app = "the app" }
+meaning = "Each app's server listens on the port its registry entry gives, and this one has none."
+fix = "Install Paperboat again; a registry you keep needs a port for the app."
+
+[[message]]
+id = "paperboat.msg.no-free-port"
+title = "port {port} is taken and no port from {first} to {last} is free"
+params = { port = "the app's own port", first = "the first spare one", last = "the last" }
+meaning = "Another program has the app's port, and every spare port Paperboat tries is taken too."
+fix = "Stop what holds them (paperboat session list shows Paperboat's own), then open the app again."
+
+[[message]]
+id = "paperboat.msg.could-not-start"
+title = "could not start {program}"
+params = { program = "the program" }
+meaning = "The app's server program couldn't be started."
+fix = "Install the app again (paperboat app update <app>)."
+
+[[message]]
+id = "paperboat.msg.app-ended-starting"
+title = "{app} ended while starting:\n{log}"
+params = { app = "the app", log = "the last lines of its log" }
+meaning = "The app's server stopped before it was ready."
+fix = "Read its last lines; paperboat session logs <session> shows the whole log."
+
+[[message]]
+id = "paperboat.msg.app-not-listening"
+title = "{app} did not listen on port {port} within 30 s:\n{log}"
+params = { app = "the app", port = "its port", log = "the last lines of its log" }
+meaning = "The app's server started but didn't answer in time."
+fix = "Read its last lines; open the app again, which waits again."
+
+[[message]]
+id = "paperboat.msg.no-launcher"
+title = "no Launcher here · install paperboat-launcher (PAPERBOAT_LAUNCHER=browser has none)"
+meaning = "The command opens the Launcher, and it isn't installed."
+fix = "Install the paperboat-launcher package."
+
+[[message]]
+id = "paperboat.msg.no-page"
+title = "no page '{page}' · apps, stations, packages, runtimes, hubs or console"
+params = { page = "the page asked for" }
+meaning = "The Launcher has no page of that name."
+fix = "Give one of the pages it lists."
+
+# ── sessions ──
+
+[[message]]
+id = "paperboat.msg.no-session"
+title = "no session named {session}; paperboat session list shows them"
+params = { session = "the session typed" }
+meaning = "No app session has that name: it ended, or the name is mistyped."
+fix = "Check with paperboat session list."
+
+[[message]]
+id = "paperboat.msg.program-not-started"
+title = "{program} could not start: {error}"
+params = { program = "the program", error = "why, in the system's words" }
+meaning = "A program the command runs couldn't be started."
+fix = "Check that it is installed."
+
+# ── locks ──
+
+[[message]]
+id = "paperboat.msg.cant-lock"
+title = "can't lock {file}: {error}"
+params = { file = "the lock file", error = "why" }
+meaning = "Paperboat takes a lock so that two commands don't change the same thing at once, and couldn't take it."
+fix = "Check that the folder is writable and there is room on the disk."
+
+[[message]]
+id = "paperboat.msg.update-running"
+title = "an update of {package} is running; try again when it is done"
+params = { package = "the package" }
+meaning = "The package is being updated by another command."
+fix = "Wait for it to end, then run this again."
+
+[[message]]
+id = "paperboat.msg.command-running"
+title = "{who} is running; try again when it is done"
+params = { who = "the command that holds the packages" }
+meaning = "Another command is changing packages; one at a time changes them."
+fix = "Wait for it to end, then run this again."
+
+# ── GitHub, toolkits ──
+
+[[message]]
+id = "paperboat.msg.github-unreachable"
+title = "could not reach GitHub for {what}"
+params = { what = "what was asked for" }
+meaning = "GitHub didn't answer."
+fix = "Check the connection and try again."
+
+[[message]]
+id = "paperboat.msg.github-unreachable-why"
+title = "could not reach GitHub for {what}: {error}"
+params = { what = "what was asked for", error = "why" }
+meaning = "GitHub didn't answer, or refused."
+fix = "Check the connection and try again; an hourly limit passes within the hour."
+
+[[message]]
+id = "paperboat.msg.github-limit"
+title = "GitHub's hourly limit for this address is used up"
+meaning = "GitHub answers a limited number of questions an hour from one address, and they are used up."
+fix = "Try again within the hour; GITHUB_TOKEN raises the limit."
+
+[[message]]
+id = "paperboat.msg.github-out-of-reach"
+title = "GitHub is out of reach"
+meaning = "GitHub didn't answer, and Paperboat waits a while before it asks again."
+fix = "Check the connection and try again later."
+
+[[message]]
+id = "paperboat.msg.no-blocks"
+title = "found no blocks under {folder} in {repo}"
+params = { folder = "the folder searched", repo = "the toolkit's repository" }
+meaning = "The toolkit's repository has no blocks where Paperboat looks for them."
+fix = "Tell the toolkit's authors; paperboat toolkit list has its description."
+
+[[message]]
+id = "paperboat.msg.no-toolkit"
+title = "no toolkit named {toolkit}; paperboat toolkit list shows them"
+params = { toolkit = "the name typed" }
+meaning = "Paperboat knows no toolkit of that name."
+fix = "Check the name with paperboat toolkit list."
+
+[[message]]
+id = "paperboat.msg.toolkit-unread"
+title = "could not read {toolkit}'s details from its repository ({error}); paperboat toolkit list has its description"
+params = { toolkit = "the toolkit", error = "why" }
+meaning = "The toolkit's details come from its repository, which couldn't be read."
+fix = "Check the connection and try again."
+
+[[message]]
+id = "paperboat.msg.unknown-toolkit"
+title = "{station} names the toolkit {toolkit}, which Paperboat doesn't know (it knows {known}): fix the name in its station.toml or toolkit_requirements.toml"
+params = { station = "the station", toolkit = "the name it gives", known = "the toolkits Paperboat knows" }
+meaning = "A station needs a toolkit Paperboat has never heard of: a typo, or a toolkit newer than this Paperboat."
+fix = "Fix the name where it says, or update Paperboat."
+
+# ── examples ──
+
+[[message]]
+id = "paperboat.msg.examples-unfetched"
+title = "could not fetch the examples ({error}); PAPERBOAT_EXAMPLES_DIR can name a checkout of paperboat-examples"
+params = { error = "why" }
+meaning = "The examples are downloaded once, and the download failed."
+fix = "Check the connection and try again, or point PAPERBOAT_EXAMPLES_DIR at a checkout of paperboat-examples."
+
+[[message]]
+id = "paperboat.msg.example-not-installed"
+title = "{example} is an example in package {package} {version}, which isn't installed: {command}"
+params = { example = "the example", package = "its package", version = "the package's version", command = "the command that installs it" }
+meaning = "The example comes with a package you haven't installed."
+fix = "Install the package (the command it gives), then open the example."
+
+[[message]]
+id = "paperboat.msg.not-installed-install"
+title = "not installed: {command} installs it"
+params = { command = "the command that installs it" }
+meaning = "You said no to installing the example's package, so nothing was opened."
+fix = "Run the command it gives when you want it."
+
+[[message]]
+id = "paperboat.msg.package-not-installed"
+title = "{package} was not installed"
+params = { package = "the package" }
+meaning = "Installing the package failed; what it said is above."
+fix = "Read what it said, and try again."
+
+[[message]]
+id = "paperboat.msg.no-example"
+title = "no example {example}; paperboat example list shows them"
+params = { example = "the id typed" }
+meaning = "No installed example has that id."
+fix = "Check with paperboat example list."
+
+[[message]]
+id = "paperboat.msg.no-example-where"
+title = "no example {example} (an id, an example's folder or a folder of them)"
+params = { example = "what was typed" }
+meaning = "What was given is neither an example's id nor a folder with examples."
+fix = "Give an id (paperboat example list), an example's folder, or a folder of them."
+
+[[message]]
+id = "paperboat.msg.package-no-examples"
+title = "package {package} has no examples installed · paperboat example list --package {package}"
+params = { package = "the package" }
+meaning = "The package is installed without examples, or has none."
+fix = "Check with the command it gives."
+
+[[message]]
+id = "paperboat.msg.to-missing"
+title = "--to <folder> is missing"
+meaning = "Copying an example needs the folder to copy it to."
+fix = "Add --to and a folder."
+
+[[message]]
+id = "paperboat.msg.folder-taken"
+title = "{folder} is there already; copy it to another folder"
+params = { folder = "the folder" }
+meaning = "Copying never writes over a folder that is there."
+fix = "Give another folder, or move the one that is there."
+
+[[message]]
+id = "paperboat.msg.no-scratch"
+title = "could not make a scratch folder: {error}"
+params = { error = "why" }
+meaning = "Checking examples runs them in a scratch folder, which couldn't be made."
+fix = "Check that the temporary folder ($TMPDIR) is writable and has room."
+
+# ── runtimes, modules ──
+
+[[message]]
+id = "paperboat.msg.bad-toml"
+title = "{file} isn't valid TOML: {error}"
+params = { file = "the file", error = "where, and why" }
+meaning = "A file Paperboat reads isn't TOML it can read."
+fix = "Fix the file where the error says."
+
+[[message]]
+id = "paperboat.msg.no-main-cpp"
+title = "{station} has no main.cpp: only a C++ station has a module to build"
+params = { station = "the station's folder" }
+meaning = "A station's module is built from its C++ sources, and this one has none."
+fix = "Nothing to build: a station without C++ runs as it is."
+
+[[message]]
+id = "paperboat.msg.toolkits-missing"
+title = "{station} needs {toolkits}, which Paperboat's build image doesn't carry{carried}, so it has no module yet"
+params = { station = "the station", toolkits = "the toolkits it needs", carried = "what the image carries, when it carries any" }
+meaning = "The station links toolkits the build image doesn't have."
+fix = "Update Paperboat (a newer build image may carry them), or change the station's toolkits."
+
+[[message]]
+id = "paperboat.msg.no-build-image"
+title = "this Paperboat has no build image ({image}), so it can't build a station's module yet"
+params = { image = "the build image's runtime" }
+meaning = "Building a station's module needs the build image, which this Paperboat doesn't have."
+fix = "Update Paperboat."
+
+[[message]]
+id = "paperboat.msg.no-container"
+title = "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again"
+meaning = "The build image runs in a container, and there is no podman or docker."
+fix = "Install podman, then try again."
+
+[[message]]
+id = "paperboat.msg.no-container-why"
+title = "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again\n({error})"
+params = { error = "what paperboatd said" }
+meaning = "The build image runs in a container, and no backend could run one."
+fix = "Install podman, then try again."
+
+[[message]]
+id = "paperboat.msg.cant-make"
+title = "can't make {path}: {error}"
+params = { path = "the folder", error = "why" }
+meaning = "A folder couldn't be made."
+fix = "Check that its parent is writable and there is room on the disk."
+
+[[message]]
+id = "paperboat.msg.cant-write"
+title = "can't write {path}: {error}"
+params = { path = "the file", error = "why" }
+meaning = "A file couldn't be written."
+fix = "Check that the folder is writable and there is room on the disk."
+
+[[message]]
+id = "paperboat.msg.cant-copy-sources"
+title = "can't copy the station's sources to {path}: {error}"
+params = { path = "where they go", error = "why" }
+meaning = "The build works on a copy of the station's sources, which couldn't be made."
+fix = "Check that there is room on the disk."
+
+[[message]]
+id = "paperboat.msg.module-build-failed"
+title = "the module didn't build (exit {code}):\n{log}"
+params = { code = "the build's exit code", log = "the last lines it wrote" }
+meaning = "The station's C++ didn't compile or link."
+fix = "Read the compiler's lines; fix the station's sources and build again."
+
+[[message]]
+id = "paperboat.msg.build-no-json"
+title = "the build image wrote no readable station.wasm.json: {error}"
+params = { error = "why" }
+meaning = "The build finished but its description of the module is missing or broken."
+fix = "Build again; if it keeps failing, update Paperboat."
+
+[[message]]
+id = "paperboat.msg.build-no-wasm"
+title = "the build image wrote no station.wasm"
+meaning = "The build finished but wrote no module."
+fix = "Build again; if it keeps failing, update Paperboat."
+
+[[message]]
+id = "paperboat.msg.build-toolkits-differ"
+title = "the build image linked other toolkits ({linked}) than its runtime manifest lists for this station ({listed}): its runtime.toml's [toolkits] isn't the pinned image's"
+params = { linked = "what it linked", listed = "what the manifest lists" }
+meaning = "The build image and its runtime manifest disagree on the toolkits' versions."
+fix = "Update Paperboat; in a checkout, the runtime's [toolkits] has to match the image it pins."
+
+[[message]]
+id = "paperboat.msg.which-kernel"
+title = "which kernel? paperboat runtime interrupt <kernel> (runtime ps shows them)"
+meaning = "Interrupting needs the kernel to interrupt."
+fix = "Give one of those paperboat runtime ps shows."
+
+[[message]]
+id = "paperboat.msg.not-running"
+title = "{kernel} is not running"
+params = { kernel = "the kernel" }
+meaning = "No runtime of that name is running."
+fix = "Check with paperboat runtime ps."
+
+# ── settings, channel ──
+
+[[message]]
+id = "paperboat.msg.cant-write-kept"
+title = "can't write {path}: {error}; the file stays as it was"
+params = { path = "the file", error = "why" }
+meaning = "The settings couldn't be written; the file wasn't changed."
+fix = "Check that the folder is writable and there is room on the disk."
+
+[[message]]
+id = "paperboat.msg.settings-deep"
+title = "settings set: a patch nested more than 64 deep"
+meaning = "A settings change is a JSON object, and this one is nested deeper than settings ever are."
+fix = "Send the settings that changed, as the apps do."
+
+[[message]]
+id = "paperboat.msg.settings-object"
+title = "settings set takes a JSON object (argument or stdin): the settings that changed"
+meaning = "A settings change is a JSON object of the settings that changed."
+fix = "Give one, as an argument or on stdin."
+
+[[message]]
+id = "paperboat.msg.settings-not-json"
+title = "{file} isn't JSON: kept as {kept}, nothing written; change the setting again to start a new file"
+params = { file = "the settings file", kept = "where it was moved" }
+meaning = "The settings file couldn't be read; it was set aside, never written over."
+fix = "Change the setting again; the old file is kept where it says."
+
+[[message]]
+id = "paperboat.msg.bad-channel"
+title = "a channel is release, beta or dev"
+meaning = "The update channel is one of the three."
+fix = "Give release, beta or dev."
+
+# ── update ──
+
+[[message]]
+id = "paperboat.msg.not-from-package"
+title = "this paperboat ({path}) isn't installed from a package: update its checkout, or install the release with your package manager: {url}"
+params = { path = "this paperboat", url = "the release's page" }
+meaning = "paperboat update installs packages, and this paperboat is a checkout's build."
+fix = "Pull and build the checkout, or install the release's package."
+
+[[message]]
+id = "paperboat.msg.update-no-file"
+title = "{error} ({url})"
+params = { error = "what the release lacks", url = "the release's page" }
+meaning = "The release has no package for this system."
+fix = "Install from the release's page, or wait for a release that has one."
+
+[[message]]
+id = "paperboat.msg.update-no-sha"
+title = "the release publishes no SHA-256 for {file}, so it isn't installed"
+params = { file = "the file" }
+meaning = "Paperboat installs a download only when it matches the SHA-256 the release publishes, and this one has none."
+fix = "Wait for the next release."
+
+[[message]]
+id = "paperboat.msg.update-needs-yes"
+title = "paperboat update --install --yes installs Paperboat {version} without asking"
+params = { version = "the newest version" }
+meaning = "Installing an update asks first, and there is no terminal to ask on."
+fix = "Add --yes to install without asking."
+
+[[message]]
+id = "paperboat.msg.update-declined"
+title = "not installed: nothing changed"
+meaning = "You said no to the update."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.update-sha-mismatch"
+title = "{file} doesn't match the release's SHA-256, so nothing was installed; try again later"
+params = { file = "the file" }
+meaning = "What was downloaded isn't what the release published: cut short, or changed on the way."
+fix = "Try again later."
+
+[[message]]
+id = "paperboat.msg.update-cancelled"
+title = "cancelled: nothing was installed, Paperboat {version} is as it was"
+params = { version = "the version you have" }
+meaning = "The install was cancelled (the password prompt, or the installer) before it changed anything."
+fix = "Run the update again when you want it."
+
+[[message]]
+id = "paperboat.msg.update-install-failed"
+title = "the install failed ({installer} exited {code}), Paperboat {version} is as it was{said}"
+params = { installer = "the installer", code = "its exit code", version = "the version you have", said = "what it said, when it said something" }
+meaning = "The system's installer refused the packages; nothing was changed."
+fix = "Read what it said; install the release's packages yourself when it keeps failing."
+
+[[message]]
+id = "paperboat.msg.launcher-not-updated"
+title = "Paperboat {version} is installed, but the Launcher's app was not updated (the old one is kept); try the update again:\n{said}"
+params = { version = "the version installed", said = "what the installer said" }
+meaning = "The command line was updated, the Launcher's app wasn't."
+fix = "Run the update again."
+
+[[message]]
+id = "paperboat.msg.dev-channel"
+title = "the dev channel builds from main: update your checkout"
+meaning = "The dev channel has no releases: it is a checkout of main."
+fix = "Pull and build the checkout."

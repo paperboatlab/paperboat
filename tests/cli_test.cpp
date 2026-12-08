@@ -2,6 +2,7 @@
 
 #include "paperboat/control.hpp"
 #include "paperboat/process.hpp"
+#include "said.hpp"
 #include "text.hpp"
 #include "update.hpp"
 
@@ -6006,4 +6007,38 @@ TEST_CASE("no runtime's add note speaks of a project: packages are yours, in eve
     }
   }
   CHECK(notes > 0);
+}
+
+TEST_CASE("a refusal says its message: the catalogue's words, its id as msg in --json (paperboat-ui docs/export.md)", "[cli]") {
+  auto r = cli({"nonsense", "--json"});
+  CHECK(r.exit_code == 2);
+  auto e = json::parse(r.stdout_text);
+  CHECK(e["msg"] == "paperboat.msg.no-command");
+  CHECK(e["error"] == "no command 'nonsense' · paperboat help lists them");
+  r = cli({"package", "nonsense", "--json"});
+  e = json::parse(r.stdout_text);
+  CHECK(e["msg"] == "paperboat.msg.no-command-in-group");
+  CHECK_THAT(e["error"].get<std::string>(), StartsWith("no command 'package nonsense' · package has "));
+  // what a refusal carried before stays beside it
+  r = cli({"launcher", "--page", "nope", "--json"}, {}, {{"PAPERBOAT_LAUNCHER", "browser"}});
+  e = json::parse(r.stdout_text);
+  CHECK((e["msg"] == "paperboat.msg.no-launcher" || e["msg"] == "paperboat.msg.no-page"));
+  // without --json, the words alone, as before
+  CHECK(cli({"nonsense"}).stderr_text == "paperboat: no command 'nonsense' · paperboat help lists them\n");
+}
+
+TEST_CASE("every message the CLI says is in its catalogue, and its {values} fill in", "[cli]") {
+  std::ifstream in(fs::path(PAPERBOAT_SOURCE_DIR) / "src" / "cli" / "main.cpp");
+  const std::string code((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const std::regex said_id(R"re("(paperboat\.msg\.[a-z0-9-]+)")re");
+  std::set<std::string> ids;
+  for (auto it = std::sregex_iterator(code.begin(), code.end(), said_id); it != std::sregex_iterator(); ++it) ids.insert((*it)[1]);
+  CHECK(ids.size() > 90);
+  for (const auto& id : ids) {
+    INFO(id);
+    CHECK_NOTHROW(said::words(id));
+  }
+  CHECK(said::words("paperboat.msg.no-session", {{"session", "julix-8080"}}) == "no session named julix-8080; paperboat session list shows them");
+  CHECK(said::words("paperboat.msg.no-session") == "no session named {session}; paperboat session list shows them");  // a miss shows
+  CHECK_THROWS(said::words("paperboat.msg.no-such-message"));
 }

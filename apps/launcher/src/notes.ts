@@ -5,7 +5,7 @@
 
 import {packageNote, refusalReason, type Job, type RuntimeEvent} from '@paperboat/client/browser';
 import type {Show} from './act.ts';
-import {toast} from './docs.ts';
+import {cliHelp, toast} from './docs.ts';
 
 /** How a job words its own end, in place of the event's words (Make: "mytools 0.1.0 made"): the event's note, or
  *  the job's own words when no event came; `failed` when it was refused. */
@@ -33,11 +33,11 @@ export function settle(id: number, job: Job, show: Show, title: string) {
     const [{word}] = pending.splice(at(), 1);
     if (word) {
       const why = job.state === 'failed' ? job.error ?? '' : '';
-      return void show({...word({title, detail: why ? refusalReason(why) || 'failed' : String(job.result ?? '').trim(), failed: !!why, why}), id});
+      return void show({...word({title, detail: why ? refusalReason(why) || 'failed' : String(job.result ?? '').trim(), failed: !!why, why}), ...cliHelp(job), id});
     }
     if (job.state === 'failed') {
       const why = job.error ?? '';
-      show({id, ...toast('launcher.msg.command-failed', {title, error: refusalReason(why) || 'failed'}), actions: why ? detailsAction({title, text: why}) : undefined});
+      show({id, ...toast('launcher.msg.command-failed', {title, error: refusalReason(why) || 'failed'}), ...cliHelp(job), actions: why ? detailsAction({title, text: why}) : undefined});
     } else show({id, ...toast('launcher.msg.command-done', {title, said: String(job.result ?? '').trim() || 'done'})});
   }, 3000);
 }

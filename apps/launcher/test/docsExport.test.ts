@@ -1,16 +1,23 @@
 // The Launcher's docs export and help ids (paperboat-ui docs/export.md): every id the window uses is exported and every
 // exported id is used; its toasts take their words from the catalogue (src/messages.ts), never inline;
 // docs/export/launcher/ is as the code makes it, and --check fails when it isn't. F1 itself, in the window:
-// e2e/launcher.spec.ts (help: F1 in the rail, a page or a dialog).
+// e2e/launcher.spec.ts (help: F1 in the rail, a page or a dialog). And the platform's catalogue, the CLI's words
+// (src/cli/messages.toml), exported to docs/export/paperboat/.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
+import {parse} from 'smol-toml';
 import {MESSAGES, say} from '../src/messages.ts';
 
 const root = path.join(import.meta.dirname, '..');
-const out = path.join(root, '../../docs/export/launcher');
+const repo = path.join(root, '../..');
+const out = path.join(repo, 'docs/export/launcher'), platformOut = path.join(repo, 'docs/export/paperboat');
+type Entry = {id: string; level?: string; title: string; params?: Record<string, string>; meaning: string; fix: string};
+const platform = (parse(fs.readFileSync(path.join(repo, 'src/cli/messages.toml'), 'utf8')) as {message: Entry[]}).message;
+const cli = fs.readdirSync(path.join(repo, 'src/cli')).filter(f => f.endsWith('.cpp'))
+  .map(f => ({file: `src/cli/${f}`, text: fs.readFileSync(path.join(repo, 'src/cli', f), 'utf8')}));
 const src = fs.readdirSync(path.join(root, 'src')).filter(f => /\.tsx?$/.test(f))
   .map(f => ({file: `src/${f}`, text: fs.readFileSync(path.join(root, 'src', f), 'utf8')}));
 const text = (file: string) => src.find(f => f.file === file)!.text;
@@ -67,6 +74,40 @@ test('the catalogue: ids of the form, said once, meaning and fix, every {value} 
   assert.equal(say('launcher.msg.update-installed', {version: '0.9.0', restart: null}).detail, undefined);
 });
 
+test('the CLI\'s catalogue: every id it says is in it and every one in it is said; ids of the form, {values} declared', () => {
+  const ids = new Set(platform.map(m => m.id)), used = new Set<string>();
+  for (const {file, text} of cli)
+    for (const m of text.matchAll(/"(paperboat\.msg\.[a-z0-9-]+)"/g)) {
+      assert.ok(ids.has(m[1]), `${file}: ${m[1]} isn't in src/cli/messages.toml`);
+      used.add(m[1]);
+    }
+  assert.ok(used.size > 90, 'the ids read from src/cli');
+  assert.deepEqual([...ids].filter(id => !used.has(id)), [], 'in the catalogue, said nowhere');
+  const seen = new Set<string>();
+  for (const m of platform) {
+    assert.match(m.id, /^paperboat\.msg\.[a-z0-9]+(-[a-z0-9]+)*$/);
+    assert.ok(!seen.has(m.id), `${m.id} twice`); seen.add(m.id);
+    assert.ok(m.meaning.length > 10 && m.fix.length > 5, `${m.id}: meaning and fix`);
+    assert.ok(m.level === undefined || ['error', 'warning', 'info', 'done'].includes(m.level), `${m.id}: its level`);
+    const holes = new Set([...m.title.matchAll(/\{(\w+)\}/g)].map(x => x[1]));
+    assert.deepEqual([...holes].sort(), Object.keys(m.params ?? {}).sort(), `${m.id}: its {values} and params`);
+  }
+  // a refusal is said by its id: no Failure with its own words where the CLI's are converted (src/cli/said.hpp)
+  const main = cli.find(f => f.file === 'src/cli/main.cpp')!.text;
+  for (const words of ['" is missing from this installation"', '"no session named "', '"paperboatd went away"', '"no command \''])
+    assert.ok(!main.includes(`Failure(${words}`) && !main.includes(words.slice(0, -1)), `main.cpp says ${words} inline`);
+});
+
+test('a failed command\'s toast links Learn more to the CLI\'s message, in the platform\'s docs', () => {
+  const docs = text('src/docs.ts');
+  assert.match(docs, /export const PLATFORM = 'paperboat'/);
+  assert.match(docs, /helpUrl\(PLATFORM, DOCS_VERSION, msg\)/);
+  // every toast that shows a command's error carries it
+  for (const {file, text} of src)
+    for (const m of text.matchAll(/toast\([^;]*error: (job|j)\.error[^;]*;/g))
+      assert.match(m[0], /cliHelp\((job|j)\)/, `${file}: ${m[0].slice(0, 80)}`);
+});
+
 test('no toast with its own words: each is toast(id, values), news(said) or the kit\'s kitToast', () => {
   // a show(…) spreads its words first, after the id it replaces: toast(…), kitToast(…), news(…), or a package's
   // word(…), which says them so (Packages.tsx)
@@ -101,6 +142,11 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
   assert.deepEqual([...new Set(settings.map(s => s.page))], ['General', 'Launcher']);
   const messages = JSON.parse(fs.readFileSync(path.join(out, 'messages.json'), 'utf8')).messages as {id: string; from: string}[];
   assert.ok(messages.some(m => m.id.startsWith('launcher.msg.')) && messages.some(m => m.from === 'kit'));
+  // the platform's: the CLI's catalogue, at the platform's version
+  const said = JSON.parse(fs.readFileSync(path.join(platformOut, 'messages.json'), 'utf8'));
+  assert.deepEqual([said.app, said.version], ['paperboat', fs.readFileSync(path.join(repo, 'CMakeLists.txt'), 'utf8').match(/project\(paperboat VERSION ([\d.]+)/)![1]]);
+  assert.deepEqual(said.messages.map((m: {id: string}) => m.id), platform.map(m => m.id));
+  assert.ok(said.messages.every((m: {from: string; level: string}) => m.from === 'server' && m.level === 'error'));
   // nothing left where the Launcher's export was before docs/export/launcher (the docs build reads the repository's)
   assert.ok(!fs.existsSync(path.join(root, 'docs/export')), 'apps/launcher/docs/export');
 });
@@ -120,6 +166,14 @@ test('--check fails on a stale file, a missing one or one left over, and writes 
   } finally {
     fs.writeFileSync(file, was);
     fs.rmSync(extra, {force: true});
+  }
+  // the platform's folder too
+  const pfile = path.join(platformOut, 'messages.json'), pwas = fs.readFileSync(pfile, 'utf8');
+  try {
+    fs.writeFileSync(pfile, pwas.replace('"paperboat.msg.', '"paperboat.msg.x'));
+    assert.notEqual(exportCheck().status, 0, 'a stale file of the platform\'s');
+  } finally {
+    fs.writeFileSync(pfile, pwas);
   }
   assert.equal(exportCheck().status, 0);
 });

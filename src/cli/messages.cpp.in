@@ -1,0 +1,3 @@
+// Generated from src/cli/messages.toml (CMake configure_file): the CLI's message catalogue, embedded.
+extern const char* const kMessagesToml;
+const char* const kMessagesToml = R"pbmsg(@PAPERBOAT_MESSAGES@)pbmsg";

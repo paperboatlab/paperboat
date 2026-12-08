@@ -7,7 +7,7 @@ import {quoteWord as q, type App, type Client, type Session} from '@paperboat/cl
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
-import {HELP, toast} from './docs.ts';
+import {HELP, cliHelp, toast} from './docs.ts';
 
 const mark = (app: string) => ((APPS as readonly string[]).includes(app) ? (app as (typeof APPS)[number]) : 'paperboat');
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
@@ -38,12 +38,12 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
     // as a double click on its icon does: the app on its Start page, which asks for the folder or file
     const id = show({...toast('launcher.msg.app-starting', {app: a.label}), state: 'working'});
     const job = await reopen(client, {app: a.name, project: ''}, a.label);
-    if (job.state === 'failed') return show({id, ...toast('launcher.msg.app-not-started', {app: a.label, error: job.error ?? ''})});
+    if (job.state === 'failed') return show({id, ...toast('launcher.msg.app-not-started', {app: a.label, error: job.error ?? ''}), ...cliHelp(job)});
     show({id, ...toast('launcher.msg.app-started', {app: a.label, url: (job.result as Session).url})});
   }
   async function again(s: Session) {
     const job = await reopen(client, s, s.app);
-    if (job.state === 'failed') show(toast('launcher.msg.session-not-opened', {session: s.id, error: job.error ?? ''}));
+    if (job.state === 'failed') show({...toast('launcher.msg.session-not-opened', {session: s.id, error: job.error ?? ''}), ...cliHelp(job)});
   }
   async function from(a: App) {
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
@@ -52,7 +52,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
   async function showLogs(id: string) {
     const job = await client.run(`session logs ${id}`);
     if (job.state === 'done') setLogs(job.result as {id: string; text: string});
-    else show(toast('launcher.msg.no-logs', {error: job.error ?? ''}));
+    else show({...toast('launcher.msg.no-logs', {error: job.error ?? ''}), ...cliHelp(job)});
   }
 
   return (

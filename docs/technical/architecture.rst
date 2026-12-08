@@ -13,7 +13,12 @@ The parts
 ---------
 
 - ``paperboat`` (``src/cli``): every command is an entry of ``src/cli/commands.toml``, embedded
-  at build time; each installed app adds its own (:doc:`config`).
+  at build time; each installed app adds its own (:doc:`config`). Its refusals are its message
+  catalogue, ``src/cli/messages.toml``, embedded the same way and said by id
+  (``src/cli/said.hpp``): ``--json`` prints the id as ``msg`` beside ``error``, and the client
+  reads it off its own stderr line in text mode (``PAPERBOAT_SAY_ID``), so the Launcher's toast
+  of a failed command has Learn more on the message's page. ``npm run docs:export -w
+  @paperboat/launcher`` writes the catalogue to ``docs/export/paperboat/``.
 - The Launcher (``apps/launcher``, Electron) and the terminal UI (``apps/cli``, Ink) run the CLI's
   own words through ``@paperboat/client`` (``packages/client``); neither has logic of its own.
   The Launcher's own words (its toasts) are its catalogue, ``apps/launcher/src/messages.ts``; its
