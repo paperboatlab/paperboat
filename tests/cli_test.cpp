@@ -701,6 +701,13 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   CHECK(list()["stale"] == a["stale"]);  // backing off: not asked again till then
   CHECK(seen().size() == 3);
   CHECK((fs::last_write_time(kept) == old));  // one bool: Catch can't print a file time on macOS
+  // backing off writes nothing: the .ask file stays as it was, so a poll beside it (the Launcher polls app list from
+  // two places) never reads it half written, takes no back-off and says offline instead of the limit
+  const fs::path ask = kHome / "cache" / "releases" / "x_demo.ask";
+  fs::last_write_time(ask, fs::file_time_type::clock::now() - std::chrono::hours(2));
+  const auto asked = fs::last_write_time(ask);
+  CHECK(list()["stale"] == a["stale"]);
+  CHECK((fs::last_write_time(ask) == asked));  // one bool: Catch can't print a file time on macOS
 
   // toolkit info: its releases through the same back-off, nothing else asked then; an API not named for the token
   // gets none
