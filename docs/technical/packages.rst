@@ -310,7 +310,8 @@ covers it. The fields are in ``docs/control.md``; ``from`` is ``PAPERBOAT_FROM``
 ``launcher``, the terminal UI ``tui:<pid>``), else ``terminal``.
 
 ``paperboat package status [--json]`` is the whole record in one read: each package with its add-ons,
-each add-on with where it goes (``goes_to``: the declarer and its label), the loose add-ons, the ones
+each add-on with where it goes (``goes_to``: the declarer and its label) and, for an example, the app
+it opens in (``app``, from its ``example.toml``), the loose add-ons, the ones
 waiting for their kind, and the kinds. It changes nothing.
 
 Packages that come with an app

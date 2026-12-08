@@ -155,7 +155,7 @@ with or `null`, `yours`, and `used_by`, the installed apps that use its kinds; `
 `publisher` from its manifest, and `icon`, the path of its own icon in its kept copy or `null`), the loose add-ons, the add-ons waiting for their kind,
 and every declared kind (`kind`, `by`, `label`, `version`). Each add-on is `paperboat addon list`'s
 object plus `goes_to` (`{by, label}`: who takes its kind, by the declarer's label; `null` when none
-does). With no daemon running no app is listening, so nothing is lost: a client reads
+does), and for an example `app`, the app it opens in (its `example.toml`'s). With no daemon running no app is listening, so nothing is lost: a client reads
 `packages.status` when it connects.
 
 ## Runtime manifests
