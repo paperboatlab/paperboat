@@ -8,13 +8,13 @@
 # (cosign keyless: the image workflow on main) is checked in CI when the digest is pinned (runtime-signers), and kept
 # here for audit; a user's machine never runs cosign (pb#357).
 name     = "wasm-build"
-version  = "0.4.0-dev"  # the engine's (simplicial) version its SDK is built from: main at b090aba (station ABI 2) until simplicial 0.4.0 (images.toml)
+version  = "0.4.0-dev"  # the engine's (simplicial) version its SDK is built from: main at 917adeb (station ABI 2, the toolkits for modules) until simplicial 0.4.0 (images.toml)
 protocol = "paperboat-runtime/0"
 modes    = ["exec"]
 
 [image]
-ref    = "ghcr.io/paperboatlab/paperboat-runtime-wasm-build:0.4.0-dev-r1"
-digest = "sha256:823748f1cefc4235a1b39ffef13a98adcee908686fed1d1a56c31ccbe2c6b838"  # the multi-arch index
+ref    = "ghcr.io/paperboatlab/paperboat-runtime-wasm-build:0.4.0-dev-r2"
+digest = "sha256:1739fc0416d599412365b29a9a087eb62adbc6b428cbf691a41942cab9137659"  # the multi-arch index
 arch   = ["amd64", "arm64"]
 signer = "^https://github\\.com/paperboatlab/paperboat/\\.github/workflows/runtime-image\\.yml@refs/heads/main$"
 
@@ -32,3 +32,12 @@ CMAKE_BUILD_PARALLEL_LEVEL = "2"
 memory = "4g"
 cpus   = 2
 pids   = 512
+
+# The optional toolkits the image's SDK carries for a station's module (pb#392), as its build wrote them
+# (/opt/paperboat/engine/toolkits/<name>/paperboat-toolkit.cmake): `version`, `sources` (the hash of what builds it:
+# a module's sources hash says `toolkit/<name> <version> <sources>`) and the toolkits it `needs`. images.toml's
+# `toolkits` pins their commits. `module build` links those a station names; one not here leaves it native.
+[toolkits]
+optimization = { version = "0.1.1", sources = "e5d73e1674eed752eeb8afa03200cd5cdf413eef94d03d6e4711d135a8b199b9" }
+control      = { version = "0.3.0", sources = "30185c8610a5e7a9f77d1d3a5ac24a3f461f5784e1fac2759ef5a161e14cee0c", needs = ["optimization"] }
+opencv       = { version = "0.2.2", sources = "351e076ed86fb4da6c36378c8241659d52e3b17b982f7081303b09d7566e4cd0" }

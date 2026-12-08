@@ -30,8 +30,10 @@ without a container backend it can use (none installed, or ``PAPERBOAT_BACKENDS`
 to install podman. Simplicial's ``pack`` builds a C++ station's missing or stale module through it, and refuses
 without podman or docker rather than pack one without a module (simplicial#348); Articula's export to a ``.pst``
 calls it too (articula#200). Both are merged after Simplicial 0.2.0 and Articula 0.1.1, so they come with
-their next releases (Simplicial 0.3.0), which need Paperboat 0.4.0. The build image is pinned by digest, ``paperboat-runtime-wasm-build:0.4.0-dev-r1`` (built
-from Simplicial main at b090aba, amd64 and arm64, the same module bytes on both). Its modules export station ABI 2,
+their next releases (Simplicial 0.3.0), which need Paperboat 0.4.0. The build image is pinned by digest, ``paperboat-runtime-wasm-build:0.4.0-dev-r2`` (built
+from Simplicial main at 917adeb, amd64 and arm64, the same module bytes on both). It carries the optional toolkits
+control 0.3.0, optimization 0.1.1 and opencv 0.2.2 for a station's module (pb#392; the manifest's ``[toolkits]``),
+which ``module build`` links when a station names them. Its modules export station ABI 2,
 the Station page's calls that ``paperboat-station`` serves a station through (W4, pb#301); Paperboat 0.4.0 pins
 ``0.3.0-dev-r1`` (Simplicial main at e4e68ba, ABI 1). Both compile a station's ``domain/*.c`` as C (simplicial#347);
 the 0.2.0 image before them compiled only ``domain/*.cpp`` (pb#385). The build image is enabled from

@@ -74,7 +74,22 @@ jobs:
           docker pull -q --platform linux/amd64 "$IMAGE" >/dev/null
           commit=$(docker image inspect --format '{{ index .Config.Labels "io.paperboat.engine" }}' "$IMAGE")
           [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$IMAGE names no simplicial commit (io.paperboat.engine)"; exit 1; }
+          # the toolkits it carries (pb#392), as its build wrote them, are the manifest's [toolkits]
+          docker run --rm --platform linux/amd64 --network none "$IMAGE" sh -c \
+            'cat /opt/paperboat/engine/toolkits/*/paperboat-toolkit.cmake 2>/dev/null || true' > toolkits.cmake
           docker image rm -f "$IMAGE" >/dev/null
+          python3 - toolkits.cmake <<'PY'
+          import re, sys, tomllib
+          said = open(sys.argv[1]).read()
+          image = {}
+          for name, field, value in re.findall(r'set\(PAPERBOAT_TOOLKIT_([a-z0-9_]+)_(VERSION|SOURCES|NEEDS) "([^"]*)"\)', said):
+              image.setdefault(name, {})[field.lower()] = value.split(";") if field == "NEEDS" and value else ([] if field == "NEEDS" else value)
+          pinned = {n: {"version": t["version"], "sources": t["sources"], "needs": t.get("needs", [])}
+                    for n, t in tomllib.load(open("runtimes/wasm-build/runtime.toml", "rb")).get("toolkits", {}).items()}
+          print("image:", image, "\nmanifest:", pinned)
+          if image != pinned:
+              sys.exit("::error::runtimes/wasm-build/runtime.toml's [toolkits] isn't what the pinned image carries")
+          PY
           echo "simplicial=$commit" | tee -a "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.pin != 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
