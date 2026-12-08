@@ -3262,7 +3262,6 @@ std::vector<json> package_examples(bool pending) {
 
 std::string provided_by(const std::string& kind, const std::string& name);
 
-std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::string& error);
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw Failure("from where? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
@@ -3460,17 +3459,13 @@ int addon_add(Args& a) {
     // recorded, and an empty version fits any range); an app's kind only, as a runtime records the version it added
     version = a.get("addon-version", "");
     if (!version.empty() && !valid_version(version)) version.clear();
-    // what was there before this install: kept if the install fails, as it was (a record of it, or the app lists it)
+    // recorded before this install: kept if the install fails, as it was
     const bool had = std::ranges::any_of(load_state(), [&](const toml::table& r) {
       return same_addon(r, kind, name, "") && r["state"].value_or(std::string()) != "pending";
-    }) || [&] {
-      std::string error;
-      const auto have = installed_by(h, error);
-      return have && have->contains(name);
-    }();
+    });
     if (const int code = run_handler(h, h.install, name, dir, version); code != 0) {
       // A failed install takes out what it wrote (pb#444: a toolkit whose plugin didn't build was left as installed),
-      // through the app's own remove; what was there before stays
+      // through the app's own remove; one recorded before stays
       const std::string why = handler_why();
       if (!had && !h.remove.empty()) {
         std::cerr << "taking out what " << h.by << " wrote of " << kind << " " << name << "…\n";

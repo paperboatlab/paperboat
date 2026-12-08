@@ -498,7 +498,7 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
 
    An app's install of an add-on that fails takes out what it wrote, through the app's own
    ``remove``, so the app doesn't list a half-installed one (a toolkit's sources with no plugin). One
-   that was there before the install (recorded, or listed by the app) stays as it was. A runtime's kind installs for every folder when the
+   recorded before the install stays as it was. A runtime's kind installs for every folder when the
    runtime has a user scope; one that hasn't keeps waiting.
 ``skipped``
    A runtime's kind with no user scope can't be installed, so it is left out. A runtime's kind from

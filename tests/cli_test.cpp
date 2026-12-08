@@ -2804,13 +2804,16 @@ TEST_CASE("addon add: an app's install that fails takes out what it wrote, never
   CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall breaks"));
   CHECK(record("breaks").is_null());
 
-  // the app says it has `breaks` already: a failed install again leaves it as it was
-  std::ofstream(kHome / "demo-list.json") << R"([{"name":"breaks","installed":true}])";
+  // recorded already (added before): a failed install again leaves it as it was
+  fs::create_directories(kHome / "packages");
+  std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)
+      << "\n[[addon]]\nkind = 'demo-kit'\nname = 'breaks'\nowner = 'loose'\nby = 'app demo'\nsource = 'added before'\n";
   fs::remove(log);
   r = cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string(), "--name", "breaks"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));
-  fs::remove(kHome / "demo-list.json");
+  CHECK(record("breaks")["source"] == "added before");
+  REQUIRE(cli({"addon", "remove", "demo-kit", "breaks"}).ok());
   remove_app("demo");
 }
 
