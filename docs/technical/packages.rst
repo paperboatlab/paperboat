@@ -268,6 +268,10 @@ reports, one line each, with the command that fixes it:
   runtime folder copied by hand);
 - a record whose kind nothing takes any more (not one waiting for its kind: that one is meant to
   wait, and installs when its kind comes, pb#322);
+- an add-on that still waits though an app or runtime takes its kind now: its install failed when
+  the kind came (a toolkit whose plugin couldn't build on a computer without CMake), with why, kept
+  on its record as ``failed`` (pb#444). Installing the package again is not the way (it is
+  installed): ``--fix`` tries it again, once what it lacked is there;
 - a kind two apps declare;
 - an ``addons.toml`` it had to skip;
 - a package recorded twice ("qa-crayons has 2 records (0.2.0, 0.1.0)"): remove it, then install it
@@ -278,8 +282,8 @@ reports, one line each, with the command that fixes it:
   "julia-package Crayons 4.1.1 is loose, but qa-crayons 0.2.0 asks for it at 4.1.0". Either way:
   remove the package, then install it again (QA's NEW-3).
 
-``--fix`` adopts what is installed but not recorded (as ``loose``) and drops loose records with
-nothing behind them. It never deletes an add-on. It never drops a record a package brought (it says
+``--fix`` adopts what is installed but not recorded (as ``loose``), drops loose records with
+nothing behind them, and installs the add-ons still waiting for a kind that is taken now. It never deletes an add-on. It never drops a record a package brought (it says
 to install the package again), nor one whose app's ``addons.toml`` it had to skip: those kinds are
 unknown for now, not gone. It exits 1 while something is left to fix, so a
 script can check it. A runtime's kind isn't checked: each project's own files (Julia's
@@ -488,7 +492,13 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    installs when an app or runtime that takes the kind is installed (``app install``, or ``addon add
    runtime``). Two packages waiting for the same add-on share one waiting record, so it installs once
    and both own it. It then becomes the package's like the others. One that fails keeps waiting and says
-   why; it never fails the app's install. A runtime's kind installs for every folder when the
+   why; it never fails the app's install. Its record keeps why (``failed``, in ``addon list --json``
+   too), ``package doctor`` says it, and ``package doctor --fix`` tries it again; ``package install``
+   of its package says so instead of "is installed" (pb#444).
+
+   An app's install of an add-on that fails takes out what it wrote, through the app's own
+   ``remove``, so the app doesn't list a half-installed one (a toolkit's sources with no plugin). One
+   that was there before the install (recorded, or listed by the app) stays as it was. A runtime's kind installs for every folder when the
    runtime has a user scope; one that hasn't keeps waiting.
 ``skipped``
    A runtime's kind with no user scope can't be installed, so it is left out. A runtime's kind from

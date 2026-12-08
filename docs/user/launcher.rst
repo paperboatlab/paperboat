@@ -63,6 +63,8 @@ with its count, fit the list column whole:
    (not the ones that come with an app).
 **Waiting**
    Add-ons that wait for an app or runtime that takes their kind; they go there when it is installed.
+   One whose install failed then (a toolkit needs CMake and a C++ compiler to build its plugin) keeps
+   waiting; **Doctor** says why, and **Repair** tries it again once what it lacked is there.
 **Developer**
    **Doctor** checks that what is recorded is where it should be (``paperboat package doctor``);
    **Repair** puts it back (``--fix``), including an app's packages that are missing and the

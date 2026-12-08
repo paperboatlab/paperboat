@@ -1142,6 +1142,11 @@ void write_desktop_entry(const std::string& app, const toml::table& e, bool chec
 }
 
 void install_waiting(Args& a);
+// A waiting add-on install_waiting tried: installed (error empty), or why it still waits
+struct WaitedFor {
+  std::string kind, name, owner, label, error;
+};
+std::vector<WaitedFor> try_waiting(Args& a, bool say = true);
 std::string addon_version(const Addon& x, const PackageManifest& m);
 std::vector<std::string> sync_pins(Args& a, const std::string& app);
 void drop_pins(Args& a, const std::string& app);
@@ -2972,6 +2977,7 @@ const KindHandler& the_handler(const std::vector<KindHandler>& kinds, const std:
   return *by[0];
 }
 
+const KindHandler* taker_now(const std::vector<KindHandler>& kinds, const std::string& kind);
 fs::path state_file() { return paths::home() / "packages" / "installed.toml"; }
 
 // The record: [[addon]] (what is where, and whose) and [[package]] (the packages installed: name, version, source,
@@ -3060,6 +3066,7 @@ json addon_json(const toml::table& r) {
   for (const char* k : {"kind", "name", "owner", "by", "source", "commit", "version", "there_before", "project", "added", "why"}) j[k] = r[k].value_or(std::string());
   j["state"] = r["state"].value_or(std::string("installed"));
   j["owners"] = owners_of(r);
+  if (const auto failed = r["failed"].value<std::string>()) j["failed"] = *failed;  // a waiting one's last try (pb#444)
   return j;
 }
 
@@ -3097,6 +3104,7 @@ void refuse_links_out(const fs::path& dir, const std::string& what) {
 // An app's install/remove/list words, {name} and {dir} filled in, run by its cli; its output goes to stderr as it runs.
 // `version`: the version the add-on has in its package, told the app in PAPERBOAT_ADDON_VERSION (QA's N2: Simplicial
 // recorded a toolkit installed from a folder as "local"); none for a loose add-on, which an app takes as it is.
+std::vector<std::string> handler_said;  // run_handler's last lines
 int run_handler(const KindHandler& h, const std::vector<std::string>& words, const std::string& name, const fs::path& dir, const std::string& version = "") {
   std::vector<std::string> argv{h.cli.string()};
   for (std::string w : words) {
@@ -3106,7 +3114,20 @@ int run_handler(const KindHandler& h, const std::vector<std::string>& words, con
   }
   std::vector<std::pair<std::string, std::string>> env;
   if (!version.empty()) env.emplace_back("PAPERBOAT_ADDON_VERSION", version);
-  return ProcessRunner::run_stream(argv, {}, env, [](std::string_view, std::string_view line) { std::cerr << line << "\n"; });
+  handler_said.clear();
+  return ProcessRunner::run_stream(argv, {}, env, [](std::string_view, std::string_view line) {
+    std::cerr << line << "\n";
+    if (line.find_first_not_of(" \t\r") == std::string_view::npos) return;
+    handler_said.emplace_back(line);
+    if (handler_said.size() > 2) handler_said.erase(handler_said.begin());
+  });
+}
+
+// What the handler said last (its last two lines), for a failure's why: the app's own error, not only its exit code
+std::string handler_why() {
+  std::string out;
+  for (const auto& l : handler_said) out += (out.empty() ? "" : " ") + l;
+  return out.empty() ? "" : ": " + out;
 }
 
 int addon_kinds(Args& a) {
@@ -3241,6 +3262,7 @@ std::vector<json> package_examples(bool pending) {
 
 std::string provided_by(const std::string& kind, const std::string& name);
 
+std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::string& error);
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw Failure("from where? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
@@ -3438,8 +3460,24 @@ int addon_add(Args& a) {
     // recorded, and an empty version fits any range); an app's kind only, as a runtime records the version it added
     version = a.get("addon-version", "");
     if (!version.empty() && !valid_version(version)) version.clear();
-    if (const int code = run_handler(h, h.install, name, dir, version); code != 0)
-      throw Failure(h.by + " could not install " + kind + " " + name + " (exit " + std::to_string(code) + ")", 1);
+    // what was there before this install: kept if the install fails, as it was (a record of it, or the app lists it)
+    const bool had = std::ranges::any_of(load_state(), [&](const toml::table& r) {
+      return same_addon(r, kind, name, "") && r["state"].value_or(std::string()) != "pending";
+    }) || [&] {
+      std::string error;
+      const auto have = installed_by(h, error);
+      return have && have->contains(name);
+    }();
+    if (const int code = run_handler(h, h.install, name, dir, version); code != 0) {
+      // A failed install takes out what it wrote (pb#444: a toolkit whose plugin didn't build was left as installed),
+      // through the app's own remove; what was there before stays
+      const std::string why = handler_why();
+      if (!had && !h.remove.empty()) {
+        std::cerr << "taking out what " << h.by << " wrote of " << kind << " " << name << "…\n";
+        run_handler(h, h.remove, name, {});
+      }
+      throw Failure(h.by + " could not install " + kind + " " + name + " (exit " + std::to_string(code) + ")" + why, 1);
+    }
   }
   if (h.via != "example" && !valid_addon_name(name)) throw Failure("which name? '" + name + "' isn't one (letters, digits, . _ -): --name <name>", 2);
 
@@ -3565,6 +3603,23 @@ std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::str
     return std::nullopt;
   }
   return out;
+}
+
+// Package `name`, installed, isn't whole while one of its add-ons still waits though its kind is taken now (pb#444: its
+// install failed when its kind came): installing it again is not the way, doctor --fix is. What to say, else empty.
+std::string still_waits(const State& s, const std::string& name) {
+  const auto kinds = declared_kinds();
+  for (const auto& r : s.addons) {
+    const auto owners = owners_of(r);
+    if (r["state"].value_or(std::string()) != "pending" || std::ranges::find(owners, name) == owners.end() ||
+        !taker_now(kinds, r["kind"].value_or(std::string())))
+      continue;
+    const std::string failed = r["failed"].value_or(std::string());
+    return name + " is installed, but its " + r["kind"].value_or(std::string()) + " " + r["name"].value_or(std::string()) + " still waits" +
+           (failed.empty() ? "" : " (its install failed: " + failed + ")") + " · " + (failed.empty() ? "" : "fix that, then ") +
+           "paperboat package doctor --fix installs it";
+  }
+  return {};
 }
 
 // The record against what each handler says it installed. --fix adopts what is installed but not recorded (as loose)
@@ -3726,6 +3781,33 @@ int package_doctor(Args& a) {
     fixed.push_back("installed " + kind + " " + name + " for you (it was in " + project + " only)");
   }
 
+  // An add-on still waiting, though its kind is taken now (pb#444): its install failed when its kind came (a toolkit
+  // whose plugin couldn't build: no CMake), and nothing tries it again by itself. --fix tries it, as the app's install
+  // did; once what it lacked is there, it goes in.
+  {
+    std::vector<std::pair<std::string, std::string>> due;  // what each waits for: its owner, why
+    for (const auto& r : load_state())
+      if (r["state"].value_or(std::string()) == "pending" && taker_now(kinds, r["kind"].value_or(std::string())))
+        due.emplace_back(r["kind"].value_or(std::string()) + " " + r["name"].value_or(std::string()), r["owner"].value_or(std::string()));
+    if (fix && !due.empty()) {
+      for (const auto& w : try_waiting(a, false)) {  // doctor says what it did
+        if (w.error.empty()) fixed.push_back("installed the waiting add-on " + w.kind + " " + w.name + " of package " + w.owner + " → " + w.label);
+        else problem(w.kind + " " + w.name + " of package " + w.owner + " still waits: " + w.error,
+                     "fix what it says, then paperboat package doctor --fix installs it");
+      }
+    } else {
+      for (const auto& r : load_state()) {
+        const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
+        const KindHandler* h = r["state"].value_or(std::string()) == "pending" ? taker_now(kinds, kind) : nullptr;
+        if (!h) continue;
+        const std::string failed = r["failed"].value_or(std::string());
+        problem(kind + " " + name + " of package " + r["owner"].value_or(std::string()) + " still waits, though " + h->by + " takes " + kind +
+                    " now" + (failed.empty() ? "" : ": its install failed: " + failed),
+                failed.empty() ? "paperboat package doctor --fix installs it" : "fix what it says, then paperboat package doctor --fix installs it");
+      }
+    }
+  }
+
   auto rows = load_state();
   const auto rows_before = rows.size();
   std::vector<toml::table> adopt;
@@ -3758,6 +3840,10 @@ int package_doctor(Args& a) {
         continue;
       }
       recorded.insert(name);
+      if ((*it)["state"].value_or(std::string()) == "pending") {  // waiting: said above, never adopted or dropped here
+        ++it;
+        continue;
+      }
       if (have->contains(name) || keep(*it, "is not installed")) {
         ++it;
         continue;
@@ -4665,8 +4751,10 @@ int package_install(Args& a) {
   }
   const State before = load_all();
   for (const auto& r : before.packages)
-    if (r["name"].value_or(std::string()) == p.name)
+    if (r["name"].value_or(std::string()) == p.name) {
+      if (const std::string waits = still_waits(before, p.name); !waits.empty()) throw Failure(waits, 2);
       throw Failure(p.name + " " + r["version"].value_or(std::string()) + " is installed · paperboat package remove " + p.name + " first", 2);
+    }
   if (!plan["ok"].get<bool>()) {
     std::string why;
     for (const auto& pr : plan["problems"]) why += "\n  " + pr.get<std::string>();
@@ -5122,8 +5210,10 @@ void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string&
 int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
   const auto [name, range] = spec(spec_text);
   const State s = load_all();
-  if (std::ranges::any_of(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; }))
+  if (std::ranges::any_of(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; })) {
+    if (const std::string waits = still_waits(s, name); !waits.empty()) throw Failure(waits, 2);
     throw Failure(name + " is installed · paperboat package update " + name, 2);
+  }
   if (a.has("--index") && std::ranges::none_of(indexes, [&](const LoadedIndex& li) { return li.source.name == a.get("--index"); }))
     throw Failure("no index " + a.get("--index") + " · paperboat index list", 2);
   std::vector<FoundPackage> order;
@@ -5761,19 +5851,30 @@ int package_list_installed(Args& a) {
   return 0;
 }
 
+// The one app or runtime that takes a waiting add-on of `kind` now, or none: nothing declares it yet, two do, or a
+// runtime with no user scope (it can't take it).
+const KindHandler* taker_now(const std::vector<KindHandler>& kinds, const std::string& kind) {
+  if (std::ranges::count_if(kinds, [&](const KindHandler& k) { return k.kind == kind; }) != 1) return nullptr;
+  const KindHandler& h = the_handler(kinds, kind);
+  if (!h.runtime.empty() && h.scope != "user") return nullptr;
+  return &h;
+}
+
 // Add-ons waiting for their kind (pb#255): each whose kind now has one installer (a newly installed app, or runtime)
 // goes in through `addon add`, as its package would have put it, and becomes that package's. One that fails keeps waiting
-// and says why; it never fails what installed the app.
-void install_waiting(Args& a) {
+// and says why, and its record keeps why (`failed`), so doctor says it and its --fix tries it again (pb#444: a toolkit
+// whose plugin couldn't build waited for good); it never fails what installed the app.
+std::vector<WaitedFor> try_waiting(Args& a, bool say) {
+  std::vector<WaitedFor> out;
   const State s = load_all();
   const auto kinds = declared_kinds();
   for (const auto& r : s.addons) {
     if (r["state"].value_or(std::string()) != "pending") continue;
     const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), owner = r["owner"].value_or(std::string());
     const auto owners = owners_of(r);
-    if (std::ranges::count_if(kinds, [&](const KindHandler& k) { return k.kind == kind; }) != 1) continue;
-    const KindHandler& h = the_handler(kinds, kind);
-    if (!h.runtime.empty() && h.scope != "user") continue;  // a runtime with no user scope can't take it: it waits
+    const KindHandler* taker = taker_now(kinds, kind);
+    if (!taker) continue;
+    const KindHandler& h = *taker;
     const auto* from = r["from"].as_table();
     const auto get = [&](const char* k) { return from ? (*from)[k].value_or(std::string()) : std::string(); };
     Cleanup package_stage, addon_stage;
@@ -5825,12 +5926,21 @@ void install_waiting(Args& a) {
           if (!pin.empty()) x.insert_or_assign("commit", pin);
         }
       save_all(now);
-      std::cerr << "installed the waiting add-on " << kind << " " << name << " of package " << owner << " → " << h.label << "\n";
+      if (say) std::cerr << "installed the waiting add-on " << kind << " " << name << " of package " << owner << " → " << h.label << "\n";
+      out.push_back({kind, name, owner, h.label, ""});
     } catch (const std::exception& e) {
-      std::cerr << "paperboat: the waiting add-on " << kind << " " << name << " of package " << owner << " still waits: " << e.what() << "\n";
+      if (say) std::cerr << "paperboat: the waiting add-on " << kind << " " << name << " of package " << owner << " still waits: " << e.what() << "\n";
+      out.push_back({kind, name, owner, h.label, e.what()});
+      State now = load_all();  // why, kept on its record: doctor says it
+      for (auto& x : now.addons)
+        if (same_addon(x, kind, name, "") && x["state"].value_or(std::string()) == "pending")
+          x.insert_or_assign("failed", std::string(e.what())), x.insert_or_assign("tried", now_utc());
+      save_all(now);
     }
   }
+  return out;
 }
+void install_waiting(Args& a) { try_waiting(a); }
 
 int index_list(Args& a) {
   json out = json::array();
