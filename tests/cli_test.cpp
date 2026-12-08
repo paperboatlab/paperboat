@@ -6698,16 +6698,18 @@ namespace {
 
 // An app package in an index folder: packages/<app>/<version>.toml (the app and its example, from one archive) and
 // <version>.app.toml, the app's app.toml as the index knows it before install
-void app_entry(const fs::path& index, const std::string& app, const std::string& version, int port) {
+// `words`: its commands and opens lines, else its own (<app>-word, <app>x)
+void app_entry(const fs::path& index, const std::string& app, const std::string& version, int port, const std::string& words = "") {
   const fs::path rel = app_release(app, version, port);
-  std::ofstream(rel / "app.toml", std::ios::app) << "description = \"An app from the index\"\ncommands = [\"" << app << "-word\"]\nopens = [\"" << app
-                                                 << "x\"]\nicon = \"icon.png\"\n";
+  std::ofstream(rel / "app.toml", std::ios::app) << "description = \"An app from the index\"\n"
+                                                 << (words.empty() ? "commands = [\"" + app + "-word\"]\nopens = [\"" + app + "x\"]\n" : words)
+                                                 << "icon = \"icon.png\"\n";
   std::ofstream(rel / "icon.png") << "png";
   const std::string file = app + "-" + version + ".tar.gz", sha = publish(file, kHome / "rel", {app + "-" + version});
   fs::create_directories(index / "packages" / app);
   std::ofstream(index / "packages" / app / (version + ".toml"))
       << "paperboat-package = 1\n[package]\nname = \"" << app << "\"\nversion = \"" << version << "\"\ndescription = \"The " << app << " app\"\n"
-      << url_addon("app", app, file, sha) << url_addon("example", "hello", file, sha, "examples/hello");
+      << "repo = \"https://example.org/" << app << "\"\n" << url_addon("app", app, file, sha) << url_addon("example", "hello", file, sha, "examples/hello");
   fs::copy_file(rel / "app.toml", index / "packages" / app / (version + ".app.toml"), fs::copy_options::overwrite_existing);
 }
 fs::path no_apps() {  // a data folder whose apps.toml lists none: every app here is the index's
@@ -6839,5 +6841,180 @@ TEST_CASE("apps through the index: a signed index's app.toml must match its sign
   const auto r = cli({"app", "list", "--json"}, data);
   CHECK_THAT(r.stderr_text, ContainsSubstring("1.0.0.app.toml doesn't match its signature"));
   CHECK(app_named(json::parse(r.stdout_text), "demoapp").is_null());
+  fs::remove_all(kHome);
+}
+
+// ── the index's checks for apps and runtimes (P9 PR 5): scripts/check_index.py and scripts/apps_from_index.py ──
+
+namespace {
+ProcessResult check_index(const fs::path& idx, std::vector<std::pair<std::string, std::string>> env = {}) {
+  env.insert(env.end(), web().begin(), web().end());
+  return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string()}, {}, env, std::chrono::seconds(60));
+}
+std::string out_of(const ProcessResult& r) { return r.stdout_text + r.stderr_text; }
+void replace_in(const fs::path& f, const std::string& from, const std::string& to) {
+  std::string t = slurp(f);
+  REQUIRE(t.find(from) != std::string::npos);
+  t.replace(t.find(from), from.size(), to);
+  std::ofstream(f) << t;
+}
+}  // namespace
+
+TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml beside it, its port, opens and words (P9)", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path idx = index_folder("apps-check");
+  app_entry(idx, "demoapp", "1.0.0", 30475);
+  auto r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.ok());
+  const fs::path entry = idx / "packages" / "demoapp" / "1.0.0.toml", beside = idx / "packages" / "demoapp" / "1.0.0.app.toml";
+
+  // the app.toml beside the entry is the archive's, byte for byte; and it is there
+  std::ofstream(beside, std::ios::app) << "# not the release's\n";
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("packages/demoapp/1.0.0.app.toml isn't the app.toml in its archive"));
+  fs::remove(beside);
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("packages/demoapp/1.0.0.app.toml is missing"));
+
+  // the archive: its SHA-256, and its folder <app>-<version>
+  app_entry(idx, "demoapp", "1.0.0", 30475);
+  const std::string text = slurp(entry);
+  replace_in(entry, "sha256 = \"", "sha256 = \"0");
+  {
+    std::string t = slurp(entry);
+    const auto at = t.find("sha256 = \"") + 10;
+    t.erase(at + 64, 1);  // 64 hex again, a wrong one
+    std::ofstream(entry) << t;
+  }
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("doesn't match its sha256"));
+  std::ofstream(entry) << text;
+  fs::copy_file(entry, idx / "packages" / "demoapp" / "1.0.1.toml");
+  fs::copy_file(beside, idx / "packages" / "demoapp" / "1.0.1.app.toml");
+  replace_in(idx / "packages" / "demoapp" / "1.0.1.toml", "version = \"1.0.0\"", "version = \"1.0.1\"");
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("its archive's folder is demoapp-1.0.0, not demoapp-1.0.1"));
+  fs::remove(idx / "packages" / "demoapp" / "1.0.1.toml");
+  fs::remove(idx / "packages" / "demoapp" / "1.0.1.app.toml");
+
+  // named after its package; from an archive, never git
+  replace_in(entry, "name = \"demoapp\"\nsource", "name = \"otherapp\"\nsource");
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("an app's package is named after it: app otherapp in package demoapp"));
+  std::ofstream(entry) << text;
+
+  // a home port in 30471-30499, one app's only; a file type and a first word one app's only
+  app_entry(idx, "demoapp", "1.0.0", 47270);
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("port 47270 isn't a home port (30471-30499)"));
+  app_entry(idx, "demoapp", "1.0.0", 30475);
+  app_entry(idx, "otherapp", "1.0.0", 30475);
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("port 30475 is both demoapp's and otherapp's"));
+  app_entry(idx, "otherapp", "1.0.0", 30476, "commands = [\"demoapp-word\"]\nopens = [\"demoappx\"]\n");
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring(".demoappx is opened by both demoapp and otherapp"));
+  CHECK_THAT(out_of(r), ContainsSubstring("the command word demoapp-word is both demoapp's and otherapp's"));
+  app_entry(idx, "otherapp", "1.0.0", 30476);
+  r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.ok());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("scripts/check_index.py: a runtime add-on's image is pinned by digest and its signer checked (P9)", "[cli][index]") {
+  fs::remove_all(kHome);
+  const fs::path idx = index_folder("runtime-check"), src = kHome / "rt";
+  // a cosign that says yes for one signer only: check_runtime_signers.py runs it
+  const fs::path bin = kHome / "bin";
+  fs::create_directories(bin);
+  std::ofstream(bin / "cosign") << "#!/bin/sh\ncase \"$*\" in *paperboatlab/paperboat*) exit 0;; esac\necho 'no matching signatures' >&2\nexit 1\n";
+  fs::permissions(bin / "cosign", fs::perms::owner_all);
+  const std::vector<std::pair<std::string, std::string>> env = {{"PATH", bin.string() + ":" + std::getenv("PATH")}};
+  const auto runtime = [&](const std::string& image) {
+    fs::remove_all(src);
+    fs::create_directories(src / "patio-0.1.0" / "runtime" / "ros2");
+    std::ofstream(src / "patio-0.1.0" / "runtime" / "ros2" / "runtime.toml")
+        << "name = \"ros2\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[image]\n" << image;
+    const std::string sha = publish("patio-0.1.0.tar.gz", src, {"patio-0.1.0"});
+    fs::create_directories(idx / "packages" / "patio");
+    std::ofstream(idx / "packages" / "patio" / "0.1.0.toml") << "paperboat-package = 1\n[package]\nname = \"patio\"\nversion = \"0.1.0\"\n"
+                                                             << url_addon("runtime", "ros2", "patio-0.1.0.tar.gz", sha, "runtime/ros2");
+  };
+  const std::string digest = "sha256:" + std::string(64, 'a');
+  runtime("ref = \"ghcr.io/paperboatlab/ros2:0.1.0\"\ndigest = \"" + digest + "\"\nsigner = \"https://github.com/paperboatlab/paperboat/.+\"\n");
+  auto r = check_index(idx, env);
+  INFO(out_of(r));
+  CHECK(r.ok());
+  runtime("ref = \"ghcr.io/paperboatlab/ros2:0.1.0\"\nsigner = \"https://github.com/paperboatlab/paperboat/.+\"\n");
+  r = check_index(idx, env);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("runtime ros2: its image isn't pinned by digest"));
+  runtime("ref = \"ghcr.io/paperboatlab/ros2:0.1.0\"\ndigest = \"" + digest + "\"\n");
+  r = check_index(idx, env);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("runtime ros2: its image names no signer"));
+  runtime("ref = \"ghcr.io/paperboatlab/ros2:0.1.0\"\ndigest = \"" + digest + "\"\nsigner = \"https://github.com/someone/else/.+\"\n");
+  r = check_index(idx, env);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("is not signed by https://github.com/someone/else/.+"));
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("a runtime add-on from an archive's folder installs its runtime.toml (P9)", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const fs::path src = kHome / "rt";
+  fs::create_directories(src / "kit-0.1.0" / "runtime" / "tiny");
+  std::ofstream(src / "kit-0.1.0" / "runtime" / "tiny" / "runtime.toml")
+      << "name = \"tiny\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[native]\nrequires = \"sh\"\n";
+  const std::string sha = publish("kit-0.1.0.tar.gz", src, {"kit-0.1.0"});
+  const fs::path dir = package_folder("tinykit", url_addon("runtime", "tiny", "kit-0.1.0.tar.gz", sha, "runtime/tiny"));
+  const auto r = cli({"package", "install", "--from", dir.string()}, {}, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::is_regular_file(kHome / "runtimes" / "tiny" / "runtime.toml"));
+  REQUIRE(cli({"package", "remove", "tinykit"}).ok());
+  CHECK_FALSE(fs::exists(kHome / "runtimes" / "tiny"));
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("scripts/apps_from_index.py: apps.toml's entries for the index's apps, the others kept as they are (P9)", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path idx = index_folder("apps-make"), apps = kHome / "apps.toml";
+  app_entry(idx, "demoapp", "1.0.0", 30475);
+  app_entry(idx, "demoapp", "1.1.0", 30475, "commands = [\"demoapp-word\"]\nopens = [\"demoappx\"]\nruntimes = [\"julia@1.11\"]\n"
+                                            "uses = [\"julia-package\"]\npackages = { julixplot = \"0.2.0\" }\n");
+  fs::create_directories(kHome);
+  const std::string hand = "[[apps]]\nname        = \"handapp\"\nlabel       = \"Hand\"   # written by hand\nlaunch      = \"bin/hand\"\nport        = 30477\n";
+  std::ofstream(apps) << "# The app registry\n\n" << hand << "\n[[apps]]\nname = \"demoapp\"\nlabel = \"Old\"\nlaunch = \"bin/old\"\nport = 30475\n";
+  const auto r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/apps_from_index.py", idx.string(), apps.string()}, {}, {},
+                                         std::chrono::seconds(30));
+  INFO(out_of(r));
+  REQUIRE(r.ok());
+  const std::string made = slurp(apps);
+  INFO(made);
+  CHECK(made.starts_with("# The app registry\n\n" + hand));  // the header and an app the index hasn't: as they were
+  CHECK_THAT(made, ContainsSubstring("[[apps]]\nname        = \"demoapp\"\nlabel       = \"Demo 1.1.0\"\nrepo        = \"https://example.org/demoapp\"\n"
+                                     "description = \"An app from the index\"\nruntimes    = [\"julia@1.11\"]\nlaunch      = \"bin/serve\"\nport        = 30475\n"
+                                     "commands    = [\"demoapp-word\"]\nopens       = [\"demoappx\"]\nuses        = [\"julia-package\"]\n"
+                                     "packages    = { julixplot = \"0.2.0\" }\n"));
+  CHECK_THAT(made, !ContainsSubstring("Old"));
+  CHECK_THAT(made, !ContainsSubstring("icon"));  // not a key older clients know
+  // and it reads as apps.toml: this paperboat lists both
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  fs::copy_file(apps, data / "apps.toml");
+  const json list = json::parse(cli({"app", "list", "--json"}, data).stdout_text);
+  CHECK(app_named(list, "demoapp")["label"] == "Demo 1.1.0");
+  CHECK(app_named(list, "handapp")["label"] == "Hand");
   fs::remove_all(kHome);
 }
