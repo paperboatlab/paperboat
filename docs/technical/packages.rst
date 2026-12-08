@@ -552,11 +552,15 @@ An add-on whose source is ``{ url, sha256, subdir? }`` (P9, pb#261) installs fro
   ``doesn't match the SHA-256 its package gives``, and nothing is installed or kept;
 - it is unpacked with the same checks as a ``.pbpkg`` (below, "Making a package"): no member absolute or with
   ``..``, no fifo, device or hard link, its size capped, and no link that points out of it;
-- it must hold one top folder. The add-on is that folder, or its ``subdir``.
+- it must hold one top folder. The add-on is that folder, or its ``subdir``;
+- what passed these checks is stamped ``<sha256>.ok`` beside its folder, and only a stamped folder is
+  taken from the cache. A folder there without its stamp (a command stopped halfway) is removed and
+  the archive downloaded and checked again.
 
 Then the kind's own install runs from that folder, as for a ``git`` source. An app from an archive is
 a copy in ``<PAPERBOAT_HOME>/apps/<app>``, never a link into the cache. The app that was there before
-waits beside it until the package is installed, and comes back if the package fails. An add-on from
+waits beside it until the package is installed, and comes back if the package fails, with its own
+pinned packages: those the new app brought go with it. An add-on from
 an archive that waits for its kind keeps the ``url`` and ``sha256``, and takes the archive from the
 cache (or downloads it again) when its kind arrives. A runtime's kind from an archive is ``skipped``
 for now.

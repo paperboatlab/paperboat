@@ -5133,9 +5133,15 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
     if (in.size() != 1 || fs::is_symlink(in[0], ec) || !fs::is_directory(in[0], ec)) return {};
     return in[0];
   };
+  // what a checked download kept is stamped <sha256>.ok once it is whole: only that is ever taken for the archive. A
+  // folder under that name without it (a command killed halfway, or put there by anything else) goes, and the archive
+  // is fetched and checked again (review of #468)
+  const fs::path ok = sources / (sha256 + ".ok");
   std::error_code ec;
-  if (fs::is_directory(kept, ec))
-    if (fs::path t = top(kept); !t.empty()) return t;  // fetched before: never again
+  if (fs::is_regular_file(ok, ec) && fs::is_directory(kept, ec))
+    if (fs::path t = top(kept); !t.empty()) return t;  // fetched and checked before: never again
+  fs::remove(ok, ec);
+  fs::remove_all(kept, ec);
   fs::create_directories(sources);
   const std::string tmp = "." + sha256.substr(0, 16) + "-" + std::to_string(::getpid());
   Cleanup file, stage;
@@ -5154,10 +5160,15 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
     for (std::size_t i = 0; i < names.size() && i < 4; ++i) listed += (i ? ", " : "") + names[i];
     throw Failure(url + " has " + (names.empty() ? std::string("nothing") : listed) + " at its top: an archive holds one folder, so nothing was installed", 2);
   }
-  fs::rename(stage.p, kept, ec);  // another install may have got there first: theirs is the same bytes
+  fs::rename(stage.p, kept, ec);  // another install may have got there first: kept if it is stamped (the same bytes)
+  if (ec && !fs::is_regular_file(ok)) {
+    fs::remove_all(kept, ec);
+    fs::rename(stage.p, kept, ec);
+  }
   if (!ec) stage.p.clear();
   const fs::path t = top(kept);
   if (t.empty()) throw Failure("could not keep " + url + " in " + kept.string(), 1);
+  std::ofstream(ok) << url << "\n";
   return t;
 }
 
