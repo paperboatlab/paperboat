@@ -54,14 +54,15 @@ jobs:
             while read -r u; do curl -fsSL -o "/tmp/old-${u##*/}" "$u"; done
           dnf -y install /tmp/old-paperboat-*.rpm
           useradd -m pbup
-          as() { runuser -u pbup -- env HOME=/home/pbup PAPERBOAT_BACKENDS=native "$@"; }
+          as() { runuser -u pbup -- env -u XDG_RUNTIME_DIR HOME=/home/pbup PAPERBOAT_BACKENDS=native "$@"; }
           as paperboat runtime list >/dev/null  # starts it
           old=$(as paperboat daemon status) && pid=$(echo "$old" | sed -n 's/.*(pid \([0-9]*\)).*/\1/p') && [ -n "$pid" ]
           # alive and not a zombie: the container's PID 1 doesn't reap what it inherits
           alive() { [ -e /proc/$pid ] && [ "$(sed 's/.*) \(.\).*/\1/' /proc/$pid/stat)" != Z ]; }
           dnf -y install build/paperboat-cli-*.rpm build/paperboat-devel-*.rpm  # a downgrade while main says the release's version
           for i in $(seq 100); do alive || break; sleep 0.1; done
-          ! alive || { echo "$old: still runs after the upgrade"; exit 1; }
+          ! alive || { echo "$old: still runs after the upgrade"; ls -l /proc/$pid/exe; tr '\0' ' ' </proc/$pid/cmdline; echo
+            rpm -q --scripts paperboat-cli | sed -n "/posttrans/,\$p" | tee /tmp/posttrans.sh | head -5; sh -x /tmp/posttrans.sh; alive && echo "still runs"; exit 1; }
           as paperboat runtime list >/dev/null && as paperboat daemon status | grep "^paperboatd $(paperboat --version | sed 's/^paperboat //') "
           as paperboat daemon stop && userdel -r pbup
       - name: install and use
@@ -168,13 +169,14 @@ jobs:
             while read -r u; do curl -fsSL -o "$RUNNER_TEMP/old-${u##*/}" "$u"; done
           sudo apt-get install -y "$RUNNER_TEMP"/old-paperboat-*.deb
           sudo useradd -m pbup
-          as() { sudo runuser -u pbup -- env HOME=/home/pbup PAPERBOAT_BACKENDS=native "$@"; }
+          as() { sudo runuser -u pbup -- env -u XDG_RUNTIME_DIR HOME=/home/pbup PAPERBOAT_BACKENDS=native "$@"; }
           as paperboat runtime list >/dev/null  # starts it
           old=$(as paperboat daemon status) && pid=$(echo "$old" | sed -n 's/.*(pid \([0-9]*\)).*/\1/p') && [ -n "$pid" ]
           alive() { [ -e /proc/$pid ] && [ "$(sed 's/.*) \(.\).*/\1/' /proc/$pid/stat)" != Z ]; }
           sudo apt-get install -y --allow-downgrades ./build/paperboat-cli_*.deb ./build/paperboat-devel_*.deb
           for i in $(seq 100); do alive || break; sleep 0.1; done
-          ! alive || { echo "$old: still runs after the upgrade"; exit 1; }
+          ! alive || { echo "$old: still runs after the upgrade"; ls -l /proc/$pid/exe; tr '\0' ' ' </proc/$pid/cmdline; echo
+            cp /var/lib/dpkg/info/paperboat-cli.postinst /tmp/posttrans.sh; head -3 /tmp/posttrans.sh; sudo sh -x /tmp/posttrans.sh; alive && echo "still runs"; exit 1; }
           as paperboat runtime list >/dev/null && as paperboat daemon status | grep "^paperboatd $(paperboat --version | sed 's/^paperboat //') "
           as paperboat daemon stop && sudo userdel -r pbup
       - name: install and use
