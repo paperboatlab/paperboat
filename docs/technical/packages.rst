@@ -211,7 +211,7 @@ package, index or account:
 ``<source>`` can be any of these:
 
 - a folder;
-- a git URL, with ``@<tag>`` for a tag;
+- a git URL, with ``@<tag>`` for a tag (for a runtime's kind, ``@<commit>`` too: below);
 - a file (a ``runtime.toml``);
 - for a runtime's kind, a name with an optional ``@<version>``.
 
@@ -425,6 +425,28 @@ is Julia's, not Paperboat's, and still comes first in that folder.
    paperboat addon add julia-package Example                 # in every folder's sessions: using Example
    paperboat package list julia                              # what every folder has
    paperboat addon remove julia-package Example
+
+**From a git repository, at a tag.** A runtime's package can come from a repository instead of its registry, where
+the runtime fetches one (its ``add_url``; Julia's ``Pkg.add(url=…)``), with the same ``<git url>@<tag>`` as any
+add-on. The runtime fetches the repository itself, so Paperboat first asks the repository which commit the tag is
+(``git ls-remote``, with the same protocols as its own fetch; an annotated tag gives its commit) and hands the runtime
+the URL and that commit (its ``add_url_rev``; Julia's ``Pkg.add(url=…, rev=<commit>)``), never the tag, which can
+move. ``@<commit>`` (all 40 hex digits) pins that commit as it is; with neither, it is the default branch as it is
+now. The record keeps ``source = <url>@<tag>`` and the ``commit``; adding the same ``url@tag`` again says when the
+tag has moved since, and pins where it is now. A tag the repository hasn't adds and records nothing. The add-on is
+named as the runtime lists it (``JulixPlot.jl`` is the Julia package ``JulixPlot``), or ``--name`` names it.
+
+.. code-block:: text
+
+   paperboat addon add julia-package https://github.com/paperboatlab/JulixPlot.jl@v0.2.0
+   paperboat package add julia https://github.com/paperboatlab/JulixPlot.jl@v0.2.0   # the old words, the same
+   paperboat addon remove julia-package JulixPlot
+
+**By name, from a package.** A name the runtime's registry hasn't (JulixPlot isn't in Julia's General) can still be
+a package's add-on in the indexes. ``addon add julia-package JulixPlot`` then fails with the registry's words and
+the package to install: ``JulixPlot comes in the package julixplot: paperboat package install julixplot``. JulixPlot
+is the free package ``julixplot`` in paperboat-index (the RFC's §13, P8), which installs it at its pinned tag and
+commit for every folder, with its example.
 
 Installing a package
 --------------------

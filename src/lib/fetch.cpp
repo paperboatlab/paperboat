@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <regex>
+#include <sstream>
 #include <vector>
 
 namespace paperboat {
@@ -18,10 +19,11 @@ ProcessResult git(std::vector<std::string> args, const std::string& url, std::ch
   return ProcessRunner::run_sync(args, {}, {{"GIT_TERMINAL_PROMPT", "0"}}, timeout);
 }
 
+const std::regex kTag(R"([A-Za-z0-9][A-Za-z0-9._/-]*)"), kCommit(R"([0-9a-f]{40})");
+
 }  // namespace
 
 std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin) {
-  static const std::regex kTag(R"([A-Za-z0-9][A-Za-z0-9._/-]*)"), kCommit(R"([0-9a-f]{40})");
   if (!tag.empty() && !std::regex_match(tag, kTag)) throw FetchError("which tag? '" + tag + "' isn't one", 2);
   if (!pin.empty() && !std::regex_match(pin, kCommit)) throw FetchError("'" + pin + "' isn't a full commit", 2);
   std::error_code ec;
@@ -47,6 +49,26 @@ std::string fetch_git(const std::string& url, const std::string& tag, const fs::
                          ": the tag has moved, so nothing was installed",
                      2);
   return commit;
+}
+
+std::string tag_commit(const std::string& url, const std::string& tag) {
+  if (!std::regex_match(tag, kTag)) throw FetchError("which tag? '" + tag + "' isn't one", 2);
+  const std::string ref = "refs/tags/" + tag;
+  const auto r = git({"ls-remote", "--tags", "--", url, ref, ref + "^{}"}, url, std::chrono::minutes(2));
+  if (!r.ok()) throw FetchError("could not reach " + url + ": " + r.stderr_text, 1);
+  std::string light, peeled;  // a light tag is its commit; an annotated one's commit is the ^{} line
+  std::istringstream in(r.stdout_text);
+  for (std::string line; std::getline(in, line);) {
+    const auto tab = line.find('\t');
+    if (tab == std::string::npos || !std::regex_match(line.substr(0, tab), kCommit)) continue;
+    std::string name = line.substr(tab + 1);
+    while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
+    if (name == ref) light = line.substr(0, tab);
+    else if (name == ref + "^{}") peeled = line.substr(0, tab);
+  }
+  if (!peeled.empty()) return peeled;
+  if (!light.empty()) return light;
+  throw FetchError(url + " has no tag " + tag, 1);
 }
 
 void refuse_links_out(const fs::path& dir, const std::string& what) {

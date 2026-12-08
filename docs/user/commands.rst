@@ -169,9 +169,10 @@ Packages
      - What it does
    * - ``package list [<runtime>]``
      - The Paperboat packages installed, or a runtime's packages (yours, in every folder)
-   * - ``package add <runtime> <package>[@<version>] [--dry-run]``
-     - Add a runtime package for you, in every folder (Julia: or a git URL); the new form is ``addon add``. ``--dry-run``
-       checks it against yours and adds nothing
+   * - ``package add <runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--dry-run]``
+     - Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit or a commit); the new
+       form is ``addon add``. ``--dry-run`` checks it against yours and adds nothing. A name the runtime's registry
+       hasn't, that a package in the indexes brings, says that package (``paperboat package install julixplot``)
    * - ``package remove <package> | <runtime> <package>``
      - Remove a Paperboat package and its add-ons (or a runtime package: ``addon remove``)
    * - ``package info --from <folder> | julia <package> [--refresh]``
@@ -206,8 +207,9 @@ Packages
      - What is installed for you: each package with its add-ons and where each goes, the loose and the waiting add-ons, and the kinds
    * - ``addon kinds``
      - The add-on kinds installed apps and runtimes take, and where each goes; with ``--json``, each kind's ``make``: the file endings ``package make`` turns into it
-   * - ``addon add <kind> <folder>|<git url>[@<tag>]|<file>|<name>[@<version>] [--name <name>] [--dry-run]``
+   * - ``addon add <kind> <folder>|<git url>[@<tag>|@<commit>]|<file>|<name>[@<version>] [--name <name>] [--dry-run]``
      - Add one add-on, with no package: a toolkit, a runtime package, a library, an example (``local/<name>``).
+       A runtime's package from a git URL is the repository at the tag's commit (``@<commit>``: that commit).
        ``--dry-run`` checks a runtime's package against yours and adds nothing; another kind has nothing to check and
        refuses it
    * - ``addon list [<kind>] [--loose]``

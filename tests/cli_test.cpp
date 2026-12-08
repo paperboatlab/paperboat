@@ -1847,7 +1847,8 @@ TEST_CASE("a runtime's add-on from <git url>@<tag> is the repository at the tag'
                          "[packages]\nkind = \"tag-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
                          "start = 'L=\"$PAPERBOAT_DEPS/taglibs\"; mkdir -p \"$L\"; '\n"
                          "user_start = 'L=\"$PAPERBOAT_DEPS/taglibs\"; mkdir -p \"$L\"; '\n"
-                         "add = 'touch \"$L/{name}\"; '\n"
+                         // by name, only what its registry has (Pkg: "could not be resolved")
+                         "add = 'case {name} in Known) touch \"$L/{name}\";; *) echo \"{name} not found in registry\"; exit 1;; esac; '\n"
                          "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%%.*}\"; '\n"
                          "add_url_rev = 'n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%%.*}\"; '\n"
                          "remove = 'rm -f \"$L/{name}\"; '\n"
@@ -1916,6 +1917,28 @@ TEST_CASE("a runtime's add-on from <git url>@<tag> is the repository at the tag'
   CHECK_FALSE(r.ok());
   CHECK_THAT(r.stderr_text, ContainsSubstring("has no tag v9.9.9"));
   CHECK_FALSE(fs::exists(given));
+  CHECK(record("TagLib").is_null());
+
+  // by name, where the runtime's registry hasn't it but an index's package brings it (JulixPlot is julixplot's): the
+  // failure says which package to install
+  const fs::path index = kHome / "indexes-src" / "taglab";
+  fs::remove_all(index);
+  fs::create_directories(index / "packages" / "taglib");
+  std::ofstream(index / "index.toml") << "paperboat-index = 1\nname = \"taglab\"\n";
+  std::ofstream(index / "packages" / "taglib" / "0.2.0.toml")
+      << "paperboat-package = 1\n[package]\nname = \"taglib\"\nversion = \"0.2.0\"\n[[addon]]\nkind = \"tag-lib\"\nname = \"TagLib\"\n"
+      << "provides = [\"TagLib\"]\nsource = { git = \"https://example.org/me/TagLib.jl.git\", tag = \"v0.2.0\", commit = \"" << one << "\" }\n";
+  REQUIRE(cli({"index", "add", "taglab", index.string()}).ok());
+  for (const auto& form : {std::vector<std::string>{"addon", "add", "tag-lib", "TagLib"}, std::vector<std::string>{"package", "add", "tagrt", "TagLib"}}) {
+    r = cli(form, {}, kNative);
+    CHECK_FALSE(r.ok());
+    CHECK_THAT(r.stderr_text, ContainsSubstring("TagLib not found in registry"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("TagLib comes in the package taglib: paperboat package install taglib"));
+  }
+  REQUIRE(cli({"index", "remove", "taglab"}).ok());
+  r = cli({"addon", "add", "tag-lib", "Other"}, {}, kNative);  // nothing brings it: no hint
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("comes in the package"));
   CHECK(record("TagLib").is_null());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "tagrt"}).ok());

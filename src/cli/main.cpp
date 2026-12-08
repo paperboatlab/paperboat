@@ -2958,6 +2958,13 @@ std::string fetch_git(const std::string& url, const std::string& tag, const fs::
     throw Failure(e.what(), e.code);
   }
 }
+std::string tag_commit(const std::string& url, const std::string& tag) {
+  try {
+    return paperboat::tag_commit(url, tag);
+  } catch (const FetchError& e) {
+    throw Failure(e.what(), e.code);
+  }
+}
 
 void refuse_links_out(const fs::path& dir, const std::string& what) {
   try {
@@ -3112,6 +3119,8 @@ std::vector<json> package_examples(bool pending) {
   return out;
 }
 
+std::string provided_by(const std::string& kind, const std::string& name);
+
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw Failure("from where? paperboat " + a.cmd->name + " " + a.cmd->args, 2);
@@ -3132,8 +3141,17 @@ int addon_add(Args& a) {
   if (!h.runtime.empty()) {  // a runtime's kind: into one project, or for every folder (pb#257), through its [packages] scripts
     if (!a.has("--project") && h.scope != "user") throw Failure(no_user_scope(h.runtime), 2);
     if (a.has("--project")) project = fs::absolute(a.get("--project")).string();
+    // <git url>@<tag>: the runtime fetches the repository itself (add_url_rev), so it is given the URL and the tag's
+    // commit, never the tag, which can move; <git url>@<commit> is that commit. A package's git add-on comes with its
+    // pinned commit (rev) already.
+    if (git && !tag.empty() && !a.has("rev")) {
+      static const std::regex kCommit("[0-9a-f]{40}");
+      commit = std::regex_match(tag, kCommit) ? tag : tag_commit(url, tag);
+      a.opt["rev"] = commit;
+    }
     // a URL or a folder given as a path (./Foo) by its last part, as packages() names it; else name[@version]
-    if (name.empty()) name = source.find('/') != std::string::npos ? base(source) : spec(source).first;
+    const bool named = !name.empty();
+    if (name.empty()) name = git ? base(url) : source.find('/') != std::string::npos ? base(source) : spec(source).first;
     // The versions there before: natively omc's user scope is the host's ~/.openmodelica, shared with OMEdit, so the
     // version recorded (what remove takes out again, and only that) is the one the add put in, never one it found.
     Args before = a;
@@ -3151,9 +3169,8 @@ int addon_add(Args& a) {
       }
       std::cout.rdbuf(out);
     }
-    for (const auto& p : last_packages)
-      if (p["name"] == name) had.insert(p["version"].get<std::string>());
-    a.pos = {h.runtime, source};
+    const json listed_before = last_packages;
+    a.pos = {h.runtime, git ? url : source};
     // what the add prints (the runtime's list) is kept until the old version is gone, so it never lists the one this
     // add removes (QA, pb#343's nit)
     std::ostringstream shown;
@@ -3162,6 +3179,12 @@ int addon_add(Args& a) {
       auto* const out = std::cout.rdbuf(shown.rdbuf());
       try {
         if (const int code = packages(a, "add"); code != 0) return std::cout.rdbuf(out), std::cout << shown.str(), code;
+      } catch (const Failure& e) {  // by name: an index's package may bring what the runtime's registry hasn't
+        std::cout.rdbuf(out);
+        if (git || folder || file || a.has("from-package") || e.code == 2) throw;
+        const std::string hint = provided_by(kind, spec(source).first);
+        if (hint.empty()) throw;
+        throw Failure(std::string(e.what()) + "\n" + hint, e.code, e.extra);
       } catch (...) {
         std::cout.rdbuf(out);
         throw;
@@ -3169,7 +3192,14 @@ int addon_add(Args& a) {
       std::cout.rdbuf(out);
     }
     if (a.has("--dry-run")) return std::cout << shown.str(), 0;  // checked, nothing added: no record (pb#411)
-    const std::string asked = spec(source).second;
+    // named from its URL: as the runtime lists it, which may leave out the repository's suffix (Julia: TagLib.jl is
+    // TagLib), so that remove finds it
+    const auto listed = [&](const std::string& n) { return std::ranges::any_of(last_packages, [&](const json& p) { return p["name"] == n; }); };
+    if (const auto dot = name.find('.'); git && !named && !listed(name) && dot != std::string::npos && dot > 0 && listed(name.substr(0, dot)))
+      name = name.substr(0, dot);
+    for (const auto& p : listed_before)
+      if (p["name"] == name) had.insert(p["version"].get<std::string>());
+    const std::string asked = git ? std::string() : spec(source).second;  // a URL's @ is its tag or commit
     for (const auto& p : last_packages)
       if (p["name"] == name && !had.contains(p["version"].get<std::string>()) && (version.empty() || p["version"] == asked))
         version = p["version"].get<std::string>();
@@ -5818,6 +5848,20 @@ int package_index_search(Args& a) {
 }
 
 // `package provides <kind> <symbol>`: which packages have an add-on of that kind providing it (the newest version that does).
+// What a runtime's package that failed by name comes in, from the indexes: "JulixPlot comes in the package julixplot:
+// paperboat package install julixplot" (JulixPlot isn't in General: its package is in paperboat-index). "" for none.
+std::string provided_by(const std::string& kind, const std::string& name) {
+  try {
+    for (const auto& li : load_indexes())
+      for (auto e = li.index.entries.rbegin(); e != li.index.entries.rend(); ++e)
+        for (const auto& x : e->manifest.addons)
+          if (x.kind == kind && (x.name == name || std::ranges::find(x.provides, name) != x.provides.end()))
+            return name + " comes in the package " + e->name() + ": paperboat package install " + e->name();
+  } catch (const std::exception&) {  // only a hint: the failure stands as it is
+  }
+  return "";
+}
+
 int package_provides(Args& a) {
   const std::string kind = need_arg(a, "kind"), symbol = a.arg(1);
   if (symbol.empty()) throw Failure("provides what? paperboat " + a.cmd->name + " " + a.cmd->args, 2);

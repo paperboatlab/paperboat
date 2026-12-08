@@ -20,6 +20,11 @@ struct FetchError : std::runtime_error {
 // No ext:: helper, file:// only when `url` is one, no submodules, no credential prompt.
 std::string fetch_git(const std::string& url, const std::string& tag, const std::filesystem::path& dir, const std::string& pin = "");
 
+// The commit `tag` points at in `url` (an annotated tag's commit, not the tag object), asked of the remote without a
+// checkout, with the same protocols as fetch_git. FetchError 1 when it can't be reached or has no such tag; 2 for a tag
+// that isn't one. For a runtime that fetches a repository itself (Julia's Pkg.add(url, rev)): it is given this commit.
+std::string tag_commit(const std::string& url, const std::string& tag);
+
 // Throws FetchError (2) when a link under `dir` resolves outside it; `what` names it ("folder", "repository").
 void refuse_links_out(const std::filesystem::path& dir, const std::string& what);
 
