@@ -24,8 +24,8 @@ base     = "docker.io/openmodelica/openmodelica:v1.27.1-minimal@sha256:ac9a0223e
 # ones toolkits.toml pins), a toolkit after those it needs; their dependencies are simplicial's scripts/build_wasm_deps.sh's.
 [wasm-build]
 version    = "0.4.0-dev"
-revision   = 2
+revision   = 3
 base       = "docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
 file       = "images/wasm-build.Containerfile"
-simplicial = "917adeb35a1f7ae049c208fa414593167786bfd2"  # main with W4's station ABI 2 and simplicial#364 (the toolkits for modules, pb#392)
+simplicial = "4ee53d988e2c7dbd06518d6d686524ac8eb83693"  # main with W4's station ABI 2, the toolkits for modules (simplicial#364, pb#392) and their web parts (simplicial#413, #452)
 toolkits   = "optimization=4fb48b07af4a0797471ce548675a433bfa3111fd control=2683bf8346f6ea38716ce2775d3378432722e779 opencv=509bdabdfcbbf1dbe7736e626677b5aecbc47243"  # v0.1.1, v0.3.0, v0.2.2

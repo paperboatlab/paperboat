@@ -54,7 +54,7 @@ jobs:
   # qemu), each builds simplicial's test station (engine/tests/module-station, at the commit images.toml pins) as a
   # lease would (read-only project, no network, a tmpfs /tmp), and the two sha256 must be equal. So does the examples'
   # cart-pole, which links the control and optimization toolkits the image carries, and the opencv toolkit's parts
-# counter, which links opencv (pb#392).
+# counter, which links opencv (pb#392), and leaves opencv's web part beside it (paperboat#452).
   wasm-build-parity:
     runs-on: ubuntu-24.04
     permissions:
@@ -132,3 +132,12 @@ jobs:
           grep -q '"name": "opencv"' parts-counter-amd64/station.wasm.json \
             || { echo "::error::the parts counter's station.wasm.json doesn't name the opencv toolkit"; exit 1; }
           [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::the build image gives different parts-counter station.wasm on amd64 and arm64"; exit 1; }
+          # opencv's web part, bundled at the image's build, beside the module that links it (paperboat#452)
+          for f in index.js index.css; do
+            [ -s "parts-counter-amd64/web-parts/opencv/$f" ] || { echo "::error::the build image left no web part ($f) for opencv beside the module"; exit 1; }
+            cmp -s "parts-counter-amd64/web-parts/opencv/$f" "parts-counter-arm64/web-parts/opencv/$f" \
+              || { echo "::error::opencv's web part ($f) differs on amd64 and arm64"; exit 1; }
+          done
+          grep -q 'export{' parts-counter-amd64/web-parts/opencv/index.js && grep -q 'register' parts-counter-amd64/web-parts/opencv/index.js \
+            || { echo "::error::opencv's web part exports no register(host)"; exit 1; }
+          echo "opencv's web part: $(wc -c < parts-counter-amd64/web-parts/opencv/index.js) bytes of JS" | tee -a "$GITHUB_STEP_SUMMARY"
