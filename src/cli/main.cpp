@@ -1373,7 +1373,7 @@ int app_install(Args& a) {
   const std::string spec = need_arg(a, "app");
   const std::string app = spec.substr(0, spec.find('@'));
   const std::string want = spec.find('@') == std::string::npos ? "" : spec.substr(spec.find('@') + 1);
-  if (!valid_addon_name(app)) throw Failure("which app? '" + app + "' isn't a name", 2);
+  if (!valid_addon_name(app)) throw say("paperboat.msg.app-bad-name", {{"app", app}}, 2);
   // a folder's own app.toml says what it is (P9): it needs no apps.toml entry, and it is the app it names
   std::optional<toml::table> own;
   std::error_code ec;
@@ -2600,7 +2600,7 @@ json install_web_parts(const fs::path& work, const std::vector<StationToolkit>& 
     if (ec) {
       const std::string why = ec.message();
       fs::remove_all(next, ec);
-      throw Failure("can't put " + k.name + "'s web part in " + dest.string() + ": " + why);
+      throw say("paperboat.msg.web-part-not-put", {{"toolkit", k.name}, {"dest", dest.string()}, {"error", why}});
     }
     done.push_back({{"name", k.name}, {"version", k.kit.version}, {"dir", dest.string()}});
   }

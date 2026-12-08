@@ -131,6 +131,17 @@
       "fix": "Run the command again: paperboat starts paperboatd when it isn't running. paperboat daemon status says how it is."
     },
     {
+      "id": "paperboat.msg.app-bad-name",
+      "level": "error",
+      "from": "server",
+      "title": "which app? '{app}' isn't a name",
+      "params": {
+        "app": "what was typed"
+      },
+      "meaning": "An app's name is letters, digits and . _ - only; what was typed has something else.",
+      "fix": "Check the name with paperboat app list."
+    },
+    {
       "id": "paperboat.msg.no-app",
       "level": "error",
       "from": "server",
@@ -2545,6 +2556,19 @@
       },
       "meaning": "A need is an object with kind and name, and maybe range and have.",
       "fix": "Give it in that form."
+    },
+    {
+      "id": "paperboat.msg.web-part-not-put",
+      "level": "error",
+      "from": "server",
+      "title": "can't put {toolkit}'s web part in {dest}: {error}",
+      "params": {
+        "toolkit": "the toolkit",
+        "dest": "the web-parts folder it goes to",
+        "error": "why, in the system's words"
+      },
+      "meaning": "Installing a toolkit copies its web part (the UI an app loads for it) into Paperboat's web-parts folder; the copy failed.",
+      "fix": "Check the folder is writable and the disk has room, then install the toolkit again."
     }
   ]
 }

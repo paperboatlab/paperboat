@@ -59,6 +59,11 @@
       "title": "paperboatd went away"
     },
     {
+      "id": "paperboat.msg.app-bad-name",
+      "kind": "message",
+      "title": "which app? '{app}' isn't a name"
+    },
+    {
       "id": "paperboat.msg.no-app",
       "kind": "message",
       "title": "no app named {app} in the registry; paperboat app list shows them"
@@ -1112,6 +1117,11 @@
       "id": "paperboat.msg.need-form",
       "kind": "message",
       "title": "each need is {\"kind\", \"name\", \"range\"?, \"have\"?}: {need}"
+    },
+    {
+      "id": "paperboat.msg.web-part-not-put",
+      "kind": "message",
+      "title": "can't put {toolkit}'s web part in {dest}: {error}"
     }
   ]
 }

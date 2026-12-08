@@ -90,6 +90,13 @@ fix = "Run the command again: paperboat starts paperboatd when it isn't running.
 # ── apps ──
 
 [[message]]
+id = "paperboat.msg.app-bad-name"
+title = "which app? '{app}' isn't a name"
+params = { app = "what was typed" }
+meaning = "An app's name is letters, digits and . _ - only; what was typed has something else."
+fix = "Check the name with paperboat app list."
+
+[[message]]
 id = "paperboat.msg.no-app"
 title = "no app named {app} in the registry; paperboat app list shows them"
 params = { app = "the name typed" }
@@ -1596,3 +1603,10 @@ title = "each need is {\"kind\", \"name\", \"range\"?, \"have\"?}: {need}"
 params = { need = "the need given" }
 meaning = "A need is an object with kind and name, and maybe range and have."
 fix = "Give it in that form."
+
+[[message]]
+id = "paperboat.msg.web-part-not-put"
+title = "can't put {toolkit}'s web part in {dest}: {error}"
+params = { toolkit = "the toolkit", dest = "the web-parts folder it goes to", error = "why, in the system's words" }
+meaning = "Installing a toolkit copies its web part (the UI an app loads for it) into Paperboat's web-parts folder; the copy failed."
+fix = "Check the folder is writable and the disk has room, then install the toolkit again."
