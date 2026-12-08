@@ -12,7 +12,7 @@ app=/Applications/paperboat-launcher.app dir=$(mktemp -d)
 trap 'hdiutil detach -quiet "$dir/mnt" 2>/dev/null || :; rm -rf "$dir"' EXIT
 
 # the Launcher a user has: the newest release's, marked so that a copy of the new one is told from it
-repo=${GITHUB_REPOSITORY:-paperboatlab/paperboat}
+repo=paperboatlab/paperboat  # the releases a user has before: paperboat's, a fork's run too
 tag=$(gh release list -R "$repo" -L 1 --json tagName -q '.[0].tagName')
 gh release download "$tag" -R "$repo" -p 'paperboat-launcher-*-arm64.dmg' -D "$dir/old"
 hdiutil attach "$dir"/old/*.dmg -mountpoint "$dir/mnt" -nobrowse -readonly

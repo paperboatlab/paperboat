@@ -12,7 +12,7 @@ if [ "$(uname)" = Linux ] && [ ! -e /run/.containerenv ] && [ ! -e /.dockerenv ]
   echo "install-test.sh: not in a container; run scripts/install-test-container.sh <image>" >&2; exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/user/install.rst
-repo=${GITHUB_REPOSITORY:-paperboatlab/paperboat}
+repo=paperboatlab/paperboat  # the releases a user has before: paperboat's, a fork's run too
 api() { curl -fsSL ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} "https://api.github.com/repos/$repo/$1"; }
 tag=${1:-$(api 'releases?per_page=30' | grep -o '"tag_name": *"v[^"]*-beta[^"]*"' | head -1 | cut -d'"' -f4)}
 [ -n "$tag" ] || { echo "install-test.sh: no beta release found" >&2; exit 2; }

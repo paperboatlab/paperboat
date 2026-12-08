@@ -49,7 +49,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           dnf -y install shadow-utils util-linux
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=1" |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/paperboatlab/paperboat/releases?per_page=1" |
             node -e 'for (const a of JSON.parse(require("fs").readFileSync(0))[0].assets) if (/^paperboat-(cli|devel)-.*\.x86_64\.rpm$/.test(a.name)) console.log(a.browser_download_url)' |
             while read -r u; do curl -fsSL -o "/tmp/old-${u##*/}" "$u"; done
           dnf -y install /tmp/old-paperboat-*.rpm
@@ -113,7 +113,7 @@ jobs:
         run: |
           dnf -y install cli/paperboat-cli-*.rpm cli/paperboat-devel-*.rpm
           # the newest release's Launcher (0.2.0~beta.N-1 before pb#2) upgrades to this one; no Epoch is needed
-          old=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=1" |
+          old=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/paperboatlab/paperboat/releases?per_page=1" |
             node -e 'const r = JSON.parse(require("fs").readFileSync(0))[0]; console.log(r.assets.find(a => /^paperboat-launcher-.*\.x86_64\.rpm$/.test(a.name)).browser_download_url)')
           curl -fsSL -o /tmp/old.rpm "$old" && dnf -y install /tmp/old.rpm && rpm -q paperboat-launcher
           new=apps/launcher/release/paperboat-launcher-*.rpm
@@ -164,7 +164,7 @@ jobs:
       - name: an upgrade stops a user's idle paperboatd of the release before
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=1" |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/paperboatlab/paperboat/releases?per_page=1" |
             node -e 'for (const a of JSON.parse(require("fs").readFileSync(0))[0].assets) if (/^paperboat-(cli|devel)_.*_amd64\.deb$/.test(a.name)) console.log(a.browser_download_url)' |
             while read -r u; do curl -fsSL -o "$RUNNER_TEMP/old-${u##*/}" "$u"; done
           sudo apt-get install -y "$RUNNER_TEMP"/old-paperboat-*.deb

@@ -10,7 +10,7 @@ engine=docker  # the runner's; elsewhere podman, and only a sandbox's (never you
 [ -n "${GITHUB_ACTIONS:-}" ] || { engine=podman; "$(dirname "$0")/sandbox.sh" --check; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 summary=(); [ -z "${GITHUB_STEP_SUMMARY:-}" ] || summary=(-v "$GITHUB_STEP_SUMMARY:/summary" -e GITHUB_STEP_SUMMARY=/summary)
-exec $engine run --rm --security-opt label=disable -v "$root:/src:ro" -e GH_TOKEN -e GITHUB_REPOSITORY -e INSTALL_TEST_FROM -e DEBIAN_FRONTEND=noninteractive \
+exec $engine run --rm --security-opt label=disable -v "$root:/src:ro" -e GH_TOKEN -e INSTALL_TEST_FROM -e DEBIAN_FRONTEND=noninteractive \
   -e PAPERBOAT_BACKENDS=native "${summary[@]}" "$image" bash -c '
   if command -v dnf >/dev/null; then echo assumeyes=True >> /etc/dnf/dnf.conf
   else printf "APT::Get::Assume-Yes \"true\";\nAcquire::Retries \"5\";\n" > /etc/apt/apt.conf.d/90yes && apt-get update -q && apt-get install -q curl ca-certificates; fi

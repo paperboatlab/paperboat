@@ -6,7 +6,7 @@ set -euo pipefail
 [ "$(uname)" = Darwin ] || { echo "macos-pkg-upgrade.sh: macOS only" >&2; exit 2; }
 [ $# = 1 ] || { sed -n 2p "$0" >&2; exit 2; }
 pkg=$1 want=$(basename "$1" -Darwin.pkg) && want=${want#paperboat-}
-repo=${GITHUB_REPOSITORY:-paperboatlab/paperboat} dir=$(mktemp -d)
+repo=paperboatlab/paperboat dir=$(mktemp -d)  # the releases a user has before: paperboat's, a fork's run too
 trap 'rm -rf "$dir"' EXIT
 receipt() { pkgutil --pkg-info org.paperboatlab.paperboat.cli | sed -n 's/^version: //p'; }
 q='[.[] | select(any(.assets[]; .name | %s))][0].tag_name'
