@@ -426,7 +426,7 @@ is Julia's, not Paperboat's, and still comes first in that folder.
    paperboat package list julia                              # what every folder has
    paperboat addon remove julia-package Example
 
-**From a git repository, at a tag.** A runtime's package can come from a repository instead of its registry, where
+**From a git repository, at a tag** (from Paperboat 0.5.0, pb#432). A runtime's package can come from a repository instead of its registry, where
 the runtime fetches one (its ``add_url``; Julia's ``Pkg.add(url=…)``), with the same ``<git url>@<tag>`` as any
 add-on. The runtime fetches the repository itself, so Paperboat first asks the repository which commit the tag is
 (``git ls-remote``, with the same protocols as its own fetch; an annotated tag gives its commit) and hands the runtime
@@ -445,8 +445,9 @@ named as the runtime lists it (``JulixPlot.jl`` is the Julia package ``JulixPlot
 **By name, from a package.** A name the runtime's registry hasn't (JulixPlot isn't in Julia's General) can still be
 a package's add-on in the indexes. ``addon add julia-package JulixPlot`` then fails with the registry's words and
 the package to install: ``JulixPlot comes in the package julixplot: paperboat package install julixplot``. JulixPlot
-is the free package ``julixplot`` in paperboat-index (the RFC's §13, P8; published with Paperboat 0.5.0), which
-installs it at its pinned tag and commit for every folder, with its example.
+is to be the free package ``julixplot`` in paperboat-index (the RFC's §13, P8), which installs it at its pinned tag
+and commit for every folder, with its example. It isn't in the index yet (paperboat-index#5): installing it by name
+comes with the next release; until then, add it from its repository at a tag, as above.
 
 Installing a package
 --------------------

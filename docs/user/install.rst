@@ -105,6 +105,8 @@ Update channels
 ``<PAPERBOAT_HOME>/config.toml`` as ``channel``); the Launcher has it in **Settings › Launcher**. The
 channel decides both which Paperboat release an update offers and which release ``app install`` picks.
 
+.. _updating:
+
 Updating
 ~~~~~~~~
 
@@ -115,10 +117,12 @@ installer, which asks for your password. In the Launcher, **Check for updates** 
 hours, and asks before it installs. Once the packages are installed, the Launcher asks for a restart: the open Launcher
 is still the old version until then.
 
-The running ``paperboatd`` of the version before is restarted for you when nothing runs in it: by the
-update, by the package's own install script (``dnf``, ``apt``), by ``paperboat`` the next time it connects, or by
-the daemon itself once its runtimes end. While a runtime runs in it, it keeps serving the version before, and
-``paperboat`` says so on each command; ``paperboat daemon stop`` restarts it and ends its runtimes.
+From Paperboat 0.5.0, the running ``paperboatd`` of the version before is restarted for you when nothing runs in
+it: by the update, by the package's own install script (``dnf``, ``apt``), by ``paperboat`` the next time it
+connects, or by the daemon itself once its runtimes end. While a runtime runs in it, it keeps serving the version
+before, and ``paperboat`` says so in one line on each command (``paperboat daemon status`` and ``paperboat about``
+note it too); ``paperboat daemon stop`` restarts it and ends its runtimes. The rpm and deb install scripts stop an idle
+``paperboatd`` of the release before, so an update from 0.4.0 doesn't leave the old one serving either.
 
 Known limitations
 -----------------

@@ -61,6 +61,13 @@ Paperboat's, and still comes first in that folder. Where each kind goes: :doc:`/
 - One runtime package: Launcher › Runtimes › Packages, or ``paperboat addon add julia-package <name>``
   (``python-package``, ``modelica-library`` likewise). ``paperboat package add <runtime> <name>``
   still works and says its new form.
+- A Julia package from a git repository, at a tag: from Paperboat 0.5.0, ``<git url>@<tag>`` adds it at the
+  commit the tag names, so a tag that moves later doesn't change what you have (``@<commit>`` pins a commit).
+  JulixPlot, for Julix's figures, installs this way::
+
+     paperboat package add julia https://github.com/paperboatlab/JulixPlot.jl@v0.2.0
+
+  Installing JulixPlot by name (``paperboat package install julixplot``) comes with the next release.
 
 Before anything is installed, it is checked with what you already have: one that would change the
 version of a package you have is refused with the reason, and nothing changes. Python packages are
@@ -182,15 +189,19 @@ builds it into the station's ``build-wasm/`` (``--to <folder>`` for another fold
 image, which has the compiler and CMake: your computer needs podman or docker, and no compiler or CMake of
 its own. The image is pulled the first time it builds. It prints the module's path, then its sha256, ABI
 and build image. Simplicial's ``pack`` builds a C++ station's module this way when it is missing or stale,
-and Articula's export to a ``.pst`` too (from Simplicial 0.3.0 and Articula's release after 0.1.1, which need
-Paperboat 0.4.0).
+and Articula's export to a ``.pst`` too (from Simplicial 0.3.0, which needs Paperboat 0.5.0, and Articula 0.2.0,
+which needs Paperboat 0.4.0). From Paperboat 0.5.0 and Simplicial 0.3.0, Simplicial's Start runs a C++ station
+from its module, in Paperboat's station host (``paperboat-station``): nothing is compiled on your computer, and
+a run gives the same numbers on every machine. ``pack`` takes only modules of station ABI 2 and builds an older
+one again.
 
-**Toolkits.** A station that uses an optional toolkit (its ``toolkit_requirements.toml``, its ``station.toml``'s
-``toolkits`` or its descriptor's ``import`` names control, optimization or opencv) gets it linked into its
-module from the build image, with the toolkits it needs (control brings optimization): you install nothing for a
-C++ station. ``paperboat module toolkits <station>`` lists them. A toolkit the image doesn't carry (meshop, a
-third party's) means no module yet: ``module build`` refuses, naming it, and Simplicial runs the station natively
-and says why. In a module, a block that reads a file (a problem, a picture) reads it from the station's folder,
+**Toolkits.** From Paperboat 0.5.0, a station that uses an optional toolkit (its ``toolkit_requirements.toml``,
+its ``station.toml``'s ``toolkits`` or its descriptor's ``import`` names control, optimization or opencv) gets it
+linked into its module from the build image, with the toolkits it needs (control brings optimization): you
+install nothing for a C++ station. ``paperboat module toolkits <station>`` lists them. A toolkit the image
+doesn't carry (meshop, a third party's) means no module yet: ``module build`` refuses, naming it, and Simplicial
+runs the station natively and its run notch says why; ``pack`` packs it with no module and says why. A toolkit
+name Paperboat doesn't know at all is refused, with the names it knows. In a module, a block that reads a file (a problem, a picture) reads it from the station's folder,
 named relative to it, and Save writes into its ``output/`` folder; nothing outside the station's folder can be read.
 
 Without podman or docker it refuses, and so does ``pack``, writing no ``.pst``: *a station's module is built in
@@ -202,9 +213,10 @@ This is from Paperboat 0.4.0. In 0.3.1 there is no build image yet, so
 ``module build`` refuses (*this Paperboat has no build image (wasm-build), so it can't build a station's
 module yet*).
 
-In 0.4.0 the module is built and packed, but not run: Simplicial's Start still builds and runs the station
-natively. Running the module in Paperboat's station host comes with the next release after 0.4.0
-(`paperboat#301 <https://github.com/paperboatlab/paperboat/issues/301>`_); the cache below is for then.
+In 0.4.0 the module is built and packed, but not run: Simplicial 0.2.0's Start builds and runs the station
+natively. Running the module in Paperboat's station host is from Paperboat 0.5.0 with Simplicial 0.3.0
+(`paperboat#301 <https://github.com/paperboatlab/paperboat/issues/301>`_). On an older Paperboat, Simplicial 0.3.0
+says *install Paperboat 0.5.0 or newer*.
 
 The first run of a module on this computer compiles it to machine code (up to a second for a large
 station); the result is kept in the precompile cache, so every later start loads it in milliseconds:

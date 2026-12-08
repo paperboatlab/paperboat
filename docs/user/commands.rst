@@ -147,16 +147,17 @@ Runtimes
      - Remove package volumes of deleted projects, and station modules unused for 30 days
    * - ``runtime events``
      - Follow runtime events as they happen
-   * - ``module build <folder> [--to <folder>]``
+   * - ``module build <folder> [--to <folder>] [--json]``
      - Build a C++ station's module, ``station.wasm``, in Paperboat's build image, into ``<folder>/build-wasm/`` or
        ``--to``. Needs podman or docker, and no compiler or CMake on your computer; without either it refuses and
        says to install podman. From Paperboat 0.4.0; 0.3.1 has no build image yet, so it
        refuses: *this Paperboat has no build image (wasm-build), so it can't build a station's module yet*.
-       Simplicial's Start doesn't run the module yet (from the next release after 0.4.0)
+       From 0.5.0 it links the optional toolkits the station names (control, optimization, opencv) and refuses a
+       toolkit name Paperboat doesn't know, naming the ones it knows; Simplicial 0.3.0's Start runs the module
    * - ``module toolkits <folder> [--json]``
      - The optional toolkits (control, optimization, opencv) a C++ station's module links from the build image,
        with their versions, and those it names that the image doesn't carry (``missing``): such a station has no
-       module yet, and Simplicial starts it natively. From the next release after 0.4.0
+       module yet, and Simplicial starts it natively and says why. From Paperboat 0.5.0
 
 Packages
 """"""""
@@ -171,8 +172,10 @@ Packages
      - The Paperboat packages installed, or a runtime's packages (yours, in every folder)
    * - ``package add <runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--dry-run]``
      - Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit or a commit); the new
-       form is ``addon add``. ``--dry-run`` checks it against yours and adds nothing. A name the runtime's registry
-       hasn't, that a package in the indexes brings, says that package (``paperboat package install julixplot``)
+       form is ``addon add``. ``--dry-run`` checks it against yours and adds nothing. From 0.5.0, ``<git url>@<tag>``
+       pins the commit the tag names: ``paperboat package add julia https://github.com/paperboatlab/JulixPlot.jl@v0.2.0``.
+       A name the runtime's registry hasn't, that a package in the indexes brings, says that package; JulixPlot by
+       name (``paperboat package install julixplot``) comes with the next release
    * - ``package remove <package> | <runtime> <package>``
      - Remove a Paperboat package and its add-ons (or a runtime package: ``addon remove``)
    * - ``package info --from <folder> | julia <package> [--refresh]``
@@ -231,7 +234,8 @@ Paperboat
    * - ``channel [release|beta|dev]``
      - Show or set the update channel
    * - ``daemon status|stop [--if-idle]``
-     - The runtime daemon (paperboatd)
+     - The runtime daemon (paperboatd). From 0.5.0, ``status`` notes a daemon of the version before that still
+       runs a runtime (:ref:`updating`)
    * - ``settings [set [<json>]]``
      - Every app's settings (``settings.json``); ``set`` merges the ones given
    * - ``launcher [--page apps|stations|packages|runtimes|hubs|console] [--runtime <runtime>]``

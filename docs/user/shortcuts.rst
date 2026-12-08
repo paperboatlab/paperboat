@@ -81,6 +81,9 @@ In some apps
    * - ``Ctrl Alt F``
      - Julix
      - Show or hide the Figure panel
+   * - ``Ctrl Shift F``
+     - Julix, Articula, Simplicial
+     - Focus mode: every panel collapses, and comes back as it was
    * - ``Alt M``
      - Simplicial
      - Next view mode
