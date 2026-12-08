@@ -21,6 +21,15 @@ jobs:
           git clone -q --depth 1 https://github.com/paperboatlab/paperboat-index "$RUNNER_TEMP/index"
           scripts/toolkits_from_index.py "$RUNNER_TEMP/index"
           git diff --exit-code toolkits.toml || { echo "::error::toolkits.toml differs from the index: run scripts/toolkits_from_index.py <paperboat-index>"; exit 1; }
+  # main's version is above the latest release tag (QA of 0.5.0, B9): after a tag, main moves to the next x.y.z, or its
+  # packages sort below the release's and an upgrade to them is a downgrade. Every file holding it agrees.
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { fetch-depth: 0 }  # the tags
+      - run: scripts/check_version.py
   # A pinned runtime image's signature, checked here once when its digest is pinned (owner, pb#357): a user's machine
   # pulls by digest and never runs cosign. Every runtime.toml that names image.signer must verify against it.
   runtime-signers:
