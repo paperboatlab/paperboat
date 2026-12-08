@@ -17,6 +17,7 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#include <tuple>
 #include <future>
 #include <atomic>
 
@@ -161,6 +162,31 @@ TEST_CASE("module toolkits: the optional toolkits a station's module links, as t
   r = cli({"module", "build", (kHome / "mesher").string()}, data);
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("needs the meshop toolkit"));
+  // a name no registry, index or image knows, in station.toml or toolkit_requirements.toml: refused, with the names known,
+  // never built without it (pb#392's QA, B7)
+  for (const auto& [name, toml, reqs] : {std::tuple{std::string("unknown-kit"), std::string("toolkits = [\"nosuchkit\"]\n"), std::string()},
+                                         std::tuple{std::string("unknown-req"), std::string(), std::string("toolkits = [\"nosuchkit\"]\n")}}) {
+    const std::string dir = station(name, toml, "import = [\"base\"]\n", reqs);
+    for (const auto& cmd : {std::vector<std::string>{"module", "toolkits", dir}, std::vector<std::string>{"module", "build", dir}}) {
+      r = cli(cmd, data);
+      INFO(name << " " << cmd[1] << ": " << r.stderr_text);
+      CHECK(r.exit_code == 2);
+      CHECK_THAT(r.stderr_text, ContainsSubstring(name + " names the toolkit nosuchkit, which Paperboat doesn't know"));
+      CHECK_THAT(r.stderr_text, ContainsSubstring("base, control, meshop, optimization"));
+    }
+    r = cli({"module", "toolkits", dir, "--json"}, data);
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(json::parse(r.stdout_text)["error"].get<std::string>(), ContainsSubstring("nosuchkit"));
+  }
+  // the base toolkit and Simplicial's __all__ in station.toml are no toolkit to link, nor unknown
+  r = cli({"module", "toolkits", station("builtins", "toolkits = [\"base\", \"__all__\"]\n", "import = [\"base\"]\n"), "--json"}, data);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK(json::parse(r.stdout_text)["toolkits"].empty());
+  // station.toml's `toolkit`, one name, as Simplicial reads it
+  r = cli({"module", "toolkits", station("one-kit", "toolkit = \"optimization\"\n", "import = [\"base\"]\n"), "--json"}, data);
+  CHECK(r.ok());
+  CHECK(json::parse(r.stdout_text)["toolkits"].size() == 1);
   fs::remove_all(kHome / "runtimes");
 }
 

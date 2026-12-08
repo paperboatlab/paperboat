@@ -782,4 +782,20 @@ TEST_CASE("module build: the pinned build image, simplicial's test station, no c
   const auto second = build();
   REQUIRE(second.exit_code == 0);
   CHECK(json::parse(second.stdout_text)["sha256"] == out["sha256"]);
+
+  // a station that links a toolkit sees PAPERBOAT_HAS_<TOOLKIT>, as its native CMakeLists.txt gives it (example 08,
+  // the air-hockey tracker: without it, its main.cpp takes the path for no OpenCV, pb#392's QA, B2)
+  std::ofstream(station / "station.toml") << "[station]\nname = \"tracker\"\nlanguage = \"cpp\"\ntoolkits = [\"opencv\", \"control\"]\n";
+  std::string main_cpp;
+  {
+    std::ifstream in(station / "main.cpp");
+    main_cpp.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  std::ofstream(station / "main.cpp") << "#if !defined(PAPERBOAT_HAS_OPENCV) || !defined(PAPERBOAT_HAS_CONTROL) || !defined(PAPERBOAT_HAS_OPTIMIZATION)\n"
+                                         "#error the toolkits it links aren't defined\n#endif\n#if defined(PAPERBOAT_HAS_MESHOP)\n#error not linked\n#endif\n"
+                                      << main_cpp;
+  const auto with = build();
+  INFO(with.stderr_text);
+  REQUIRE(with.exit_code == 0);
+  CHECK(json::parse(with.stdout_text)["toolkits"].size() == 3);  // control needs optimization
 }
