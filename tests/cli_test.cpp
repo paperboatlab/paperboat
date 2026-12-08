@@ -6682,3 +6682,145 @@ TEST_CASE("every message the CLI says is in its catalogue, and its {values} fill
   CHECK(said::words("paperboat.msg.no-session") == "no session named {session}; paperboat session list shows them");  // a miss shows
   CHECK_THROWS(said::words("paperboat.msg.no-such-message"));
 }
+
+// ── apps through the index (P9 PR 4, pb#261): an app is a package; its app.toml beside the entry ──
+
+namespace {
+
+// An app package in an index folder: packages/<app>/<version>.toml (the app and its example, from one archive) and
+// <version>.app.toml, the app's app.toml as the index knows it before install
+void app_entry(const fs::path& index, const std::string& app, const std::string& version, int port) {
+  const fs::path rel = app_release(app, version, port);
+  std::ofstream(rel / "app.toml", std::ios::app) << "description = \"An app from the index\"\ncommands = [\"" << app << "-word\"]\nopens = [\"" << app
+                                                 << "x\"]\nicon = \"icon.png\"\n";
+  std::ofstream(rel / "icon.png") << "png";
+  const std::string file = app + "-" + version + ".tar.gz", sha = publish(file, kHome / "rel", {app + "-" + version});
+  fs::create_directories(index / "packages" / app);
+  std::ofstream(index / "packages" / app / (version + ".toml"))
+      << "paperboat-package = 1\n[package]\nname = \"" << app << "\"\nversion = \"" << version << "\"\ndescription = \"The " << app << " app\"\n"
+      << url_addon("app", app, file, sha) << url_addon("example", "hello", file, sha, "examples/hello");
+  fs::copy_file(rel / "app.toml", index / "packages" / app / (version + ".app.toml"), fs::copy_options::overwrite_existing);
+}
+fs::path no_apps() {  // a data folder whose apps.toml lists none: every app here is the index's
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  return data;
+}
+
+}  // namespace
+
+TEST_CASE("apps through the index: listed before install, installed, updated and uninstalled as their package", "[cli][app][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  app_entry(lab, "demoapp", "1.0.0", 47270);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+
+  // before install: what the index's app.toml says, and where it comes from
+  json app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
+  CHECK(app["label"] == "Demo 1.0.0");
+  CHECK(app["description"] == "An app from the index");
+  CHECK(app["installed"].is_null());
+  CHECK(app["package"] == "demoapp");
+  CHECK(app["source"] == "index");
+  CHECK(app["index"] == "lab");
+  CHECK(app["available"] == "1.0.0");
+  CHECK(app["opens"] == json::array({"demoappx"}));
+  CHECK(app["icon"].is_null());  // not installed: the Launcher shows its own mark
+  // the hint: the word its app.toml adds, before it is installed
+  auto r = cli({"demoapp-word"}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app install demoapp` adds it"));
+
+  // app install: its package, from the index
+  r = cli({"app", "install", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::is_regular_file(kHome / "apps" / "demoapp" / "bin" / "serve"));
+  CHECK_FALSE(fs::is_symlink(kHome / "apps" / "demoapp"));
+  const auto pk = packages_installed();
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["name"] == "demoapp");
+  CHECK(pk[0]["source"] == "index:lab demoapp@1.0.0");
+  CHECK(fs::is_regular_file(kHome / "examples" / "demoapp" / "hello" / "example.toml"));
+  app = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp");
+  CHECK(app["installed"]["version"] == "1.0.0");
+  CHECK(app["package"] == "demoapp");
+  CHECK(app["source"] == "index");
+  CHECK(app["icon"] == (kHome / "apps" / "demoapp" / "icon.png").string());
+  // installed again: said, nothing changed
+  r = cli({"app", "install", "demoapp"}, data, web());
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demoapp is installed"));
+
+  // app update: the package's newer version, the app's new copy with it
+  app_entry(lab, "demoapp", "1.1.0", 47270);
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  app = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp");
+  CHECK(app["installed"]["version"] == "1.1.0");
+  CHECK(app["label"] == "Demo 1.1.0");
+  CHECK(packages_installed()[0]["version"] == "1.1.0");
+
+  // app uninstall: the whole package
+  r = cli({"app", "uninstall", "demoapp"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed().empty());
+  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
+  CHECK_FALSE(fs::exists(kHome / "examples" / "demoapp"));
+  // listed again as the index's, not installed
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["installed"].is_null());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("apps through the index: offline with a cached index, and with none cached app list says so", "[cli][app][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), remote = index_folder("remote-apps");
+  app_entry(remote, "demoapp", "1.0.0", 47271);
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", remote.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  REQUIRE(cli({"index", "add", "remote", "file://" + remote.string()}, data).ok());
+  // the index out of reach: its cached copy still serves app list, and the app installs from its archive
+  fs::rename(remote, remote.string() + ".gone");
+  auto r = cli({"index", "update", "remote"}, data);
+  CHECK_FALSE(r.ok());
+  r = cli({"app", "list", "--json"}, data, web());
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(app_named(json::parse(r.stdout_text), "demoapp")["available"] == "1.0.0");
+  r = cli({"app", "install", "demoapp"}, data, web());
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
+  // none cached and out of reach: app list says why its list is short
+  fs::remove_all(kHome / "cache" / "indexes");
+  r = cli({"app", "list"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no index could be read"));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("demoapp"));
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("apps through the index: a signed index's app.toml must match its signature", "[cli][app][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), idx = index_folder("signed-apps"), key = kHome / "keys" / "index";
+  const std::string pub = test_key(key);
+  app_entry(idx, "demoapp", "1.0.0", 47272);
+  REQUIRE(sign(idx, key).ok());
+  REQUIRE(cli({"index", "add", "signed-apps", idx.string(), "--key", pub}, data).ok());
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["label"] == "Demo 1.0.0");
+  // changed after signing: the index's app.toml is dropped, said, and the app isn't listed from it
+  std::ofstream(idx / "packages" / "demoapp" / "1.0.0.app.toml", std::ios::app) << "# changed\n";
+  const auto r = cli({"app", "list", "--json"}, data);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("1.0.0.app.toml doesn't match its signature"));
+  CHECK(app_named(json::parse(r.stdout_text), "demoapp").is_null());
+  fs::remove_all(kHome);
+}
