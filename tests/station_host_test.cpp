@@ -313,6 +313,17 @@ TEST_CASE("a module reads its station's folder and writes its output/, nothing e
   out << std::ifstream(ok / "output" / "out.txt").rdbuf();
   CHECK(out.str() == "42\n");
 
+  // the descriptor named relative to where the host starts, a bare descriptor.toml in the station's folder: the same
+  // folder (QA of P8, B6: "cannot open")
+  {
+    const fs::path here = station("bare", "data/in.txt", "output/out.txt");
+    r = ProcessRunner::run_sync({kHost.string(), "--module", kFiles.string(), "--descriptor", "descriptor.toml", "--run"}, here, env(), std::chrono::seconds(60));
+    INFO(r.stdout_text + r.stderr_text);
+    CHECK(r.exit_code == 0);
+    CHECK(finished(r)["status"] == "done");
+    CHECK(fs::exists(here / "output" / "out.txt"));
+  }
+
   // outside the folder: absolute, or above it, fails naming the path; and the folder itself is read-only
   std::ofstream(home() / "files" / "secret.txt") << "7\n";
   for (const auto& [name, from, to, says] : std::vector<std::tuple<std::string, std::string, std::string, std::string>>{
