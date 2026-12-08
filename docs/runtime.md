@@ -65,6 +65,15 @@ The module's sources hash gains a line `toolkit/<name> <version> <sources>` per 
 `paperboat module toolkits --json` gives Simplicial (`toolkits`, and `missing`: toolkits the registry knows and the
 image doesn't carry, which leave the station without a module, started natively).
 
+**Their web parts** (paperboat#452). Each toolkit's web part, the Board faces and panels its blocks bring, is bundled
+beside its library at the image's build, `$PAPERBOAT_SDK/toolkits/<name>/web-dist/` (simplicial's
+`bundle_web_part.sh`, the bundle `simplicial toolkit install` makes, with the image's pinned esbuild binary, no Node).
+`build-module.sh` copies the web parts of the toolkits it links to `<out>/web-parts/<name>/`, and `module build` puts
+each in the paperboat home as `web-parts/<name>@<version>/` (`index.js`, and `index.css` when it has styles), in place
+of an earlier one of that version; `--json` lists them (`web_parts`). The module's folder holds none. Simplicial's page
+server lists and serves them as it does an installed toolkit's (an installed one first, else the newest version), so a
+station whose module links a toolkit shows the toolkit's own faces without the toolkit installed.
+
 ## Control plane
 
 Frames on the socket: `[u32 little-endian length][UTF-8 JSON]`. Each side may send at any time.

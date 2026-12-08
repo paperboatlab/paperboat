@@ -48,7 +48,8 @@ RUN set -eu; git init -q /llvm && cd /llvm \
     && cd / && rm -rf /llvm /crt-build
 # The optional toolkits (pb#392), each at its release's commit (TOOLKITS: "<name>=<commit> ...", a toolkit after those
 # it needs), built into the SDK as WebAssembly static libraries with their dependencies (OSQP, OpenCV's core, imgproc and
-# imgcodecs, NLopt, each pinned by sha256 in simplicial's scripts/build_wasm_deps.sh): /opt/paperboat/engine/toolkits/<name>.
+# imgcodecs, NLopt, each pinned by sha256 in simplicial's scripts/build_wasm_deps.sh): /opt/paperboat/engine/toolkits/<name>,
+# with its web part beside it, web-dist/ (paperboat#452), which `module build` puts in the paperboat home for the page.
 ARG TOOLKITS
 RUN set -eu; test -n "${SIMPLICIAL}"; test -n "${TOOLKITS}"; git init -q /src && cd /src \
     && git fetch -q --depth 1 https://github.com/paperboatlab/simplicial "${SIMPLICIAL}" \
@@ -61,7 +62,7 @@ RUN set -eu; test -n "${SIMPLICIAL}"; test -n "${TOOLKITS}"; git init -q /src &&
          && git -C "/toolkits/$name" checkout -q FETCH_HEAD && test "$(git -C "/toolkits/$name" rev-parse HEAD)" = "$commit" \
          && dirs="$dirs /toolkits/$name/engine/toolkit/$name" || exit 1; \
        done \
-    && JOBS=${JOBS:-$(nproc)} scripts/build_wasm_toolkits.sh /opt/paperboat/engine $dirs \
+    && ESBUILD=/opt/tools/bin/esbuild JOBS=${JOBS:-$(nproc)} scripts/build_wasm_toolkits.sh /opt/paperboat/engine $dirs \
     && cd / && rm -rf /src /toolkits
 
 # The tools for the image's own architecture

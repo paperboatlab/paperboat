@@ -2305,6 +2305,37 @@ int module_toolkits(Args& a) {
   return 0;
 }
 
+// The web parts of the toolkits a module links (paperboat#452): the build image bundles each beside the toolkit's
+// library and its build-module.sh leaves it in <work>/web-parts/<name>/. Each goes to the paperboat home as
+// web-parts/<name>@<version>/ (index.js, and index.css when it has styles), in place of an earlier one of that version,
+// where the app that runs the module (Simplicial's page server) lists it as an installed toolkit's. What it put there.
+json install_web_parts(const fs::path& work, const std::vector<StationToolkit>& kits) {
+  json done = json::array();
+  const auto plain = [](const std::string& t) {
+    return !t.empty() && t.front() != '.' && std::ranges::all_of(t, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '+'; });
+  };
+  for (const auto& k : kits) {
+    std::error_code ec;
+    const fs::path from = work / "web-parts" / k.name;
+    if (!plain(k.name) || !plain(k.kit.version) || !fs::is_regular_file(from / "index.js", ec)) continue;
+    const fs::path dest = paths::home() / "web-parts" / (k.name + "@" + k.kit.version);
+    const fs::path next = dest.parent_path() / ("." + dest.filename().string() + "-" + std::to_string(::getpid()));
+    fs::remove_all(next, ec);
+    fs::create_directories(next, ec);
+    for (const char* f : {"index.js", "index.css"})
+      if (!ec && fs::is_regular_file(from / f)) fs::copy_file(from / f, next / f, fs::copy_options::overwrite_existing, ec);
+    if (!ec) fs::remove_all(dest, ec);
+    if (!ec) fs::rename(next, dest, ec);
+    if (ec) {
+      const std::string why = ec.message();
+      fs::remove_all(next, ec);
+      throw Failure("can't put " + k.name + "'s web part in " + dest.string() + ": " + why);
+    }
+    done.push_back({{"name", k.name}, {"version", k.kit.version}, {"dir", dest.string()}});
+  }
+  return done;
+}
+
 int module_build(Args& a) {
   const fs::path station = fs::absolute(need_arg(a, "station folder")).lexically_normal();
   if (!fs::is_directory(station)) throw Failure("no folder " + station.string(), 2);
@@ -2396,15 +2427,17 @@ int module_build(Args& a) {
     fs::copy_file(work / f, out / f, fs::copy_options::overwrite_existing, ec);
     if (ec) throw Failure("can't write " + (out / f).string() + ": " + ec.message());
   }
+  const json parts = install_web_parts(work, kits);
   const fs::path module = out / "station.wasm";
   const std::string sha = update::sha256_file(module);
   if (a.json_out)
     return print_json({{"module", module.string()}, {"sha256", sha}, {"abi", about.value("abi", 0)},
                        {"build_image", about.value("build_image", "")}, {"sources", about.value("sources", "")},
-                       {"toolkits", toolkits_json(kits)}}),
+                       {"toolkits", toolkits_json(kits)}, {"web_parts", parts}}),
            0;
   std::cout << module.string() << "\n";
   std::cerr << "sha256 " << sha << " · ABI " << about.value("abi", 0) << " · " << about.value("build_image", "") << "\n";
+  for (const auto& p : parts) std::cerr << "web part " << p["name"].get<std::string>() << " " << p["version"].get<std::string>() << " in " << p["dir"].get<std::string>() << "\n";
   return 0;
 }
 

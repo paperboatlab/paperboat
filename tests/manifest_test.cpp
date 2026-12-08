@@ -200,6 +200,39 @@ TEST_CASE("the build image is an exec-only runtime, container only, and offered 
   CHECK(m.mounts_only == std::vector<std::string>{"project", "work"});
 }
 
+// The build image's build-module.sh (paperboat#452): beside the module, the web part of each toolkit it links that has
+// one (the image bundles it at <SDK>/toolkits/<name>/web-dist/), in <out>/web-parts/<name>/, for `module build` to put
+// in the paperboat home. Here CMake is a stand-in that writes the module and its record.
+TEST_CASE("build-module.sh: the web parts of the toolkits a module links, beside it", "[manifest]") {
+  const fs::path tmp = fs::temp_directory_path() / ("pb-build-module-" + std::to_string(::getpid()));
+  fs::remove_all(tmp);
+  const fs::path station = tmp / "station", out = tmp / "out", sdk = tmp / "sdk", bin = tmp / "bin";
+  for (const auto& d : {station, out, sdk / "toolkits" / "opencv" / "web-dist", sdk / "toolkits" / "optimization", bin}) fs::create_directories(d);
+  std::ofstream(station / "main.cpp") << "int main() {}\n";
+  std::ofstream(sdk / "toolkits" / "opencv" / "web-dist" / "index.js") << "export function register() {}\n";
+  std::ofstream(sdk / "toolkits" / "opencv" / "web-dist" / "index.css") << ".x {}\n";
+  std::ofstream(bin / "cmake") << "#!/bin/sh\nif [ \"$1\" = --build ]; then echo wasm > \"$2/station.wasm\"; echo '{}' > \"$2/station.wasm.json\"; fi\n";
+  fs::permissions(bin / "cmake", fs::perms::owner_all, fs::perm_options::add);
+  const auto build = [&](const std::string& kits) {
+    return ProcessRunner::run_sync({"sh", (fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "wasm-build" / "lib" / "build-module.sh").string(), station.string(), out.string()}, {},
+                                   {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_SDK", sdk.string()}, {"WASI_SDK_PREFIX", (tmp / "wasi").string()},
+                                    {"STATION_TOOLKITS", kits}, {"TMPDIR", tmp.string()}});
+  };
+  auto r = build("optimization;opencv");
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::is_regular_file(out / "station.wasm"));
+  CHECK(fs::is_regular_file(out / "web-parts" / "opencv" / "index.js"));
+  CHECK(fs::is_regular_file(out / "web-parts" / "opencv" / "index.css"));
+  CHECK_FALSE(fs::exists(out / "web-parts" / "optimization"));  // no web part
+  // none linked: none
+  fs::remove_all(out / "web-parts");
+  r = build("");
+  REQUIRE(r.ok());
+  CHECK_FALSE(fs::exists(out / "web-parts"));
+  fs::remove_all(tmp);
+}
+
 TEST_CASE("[mounts] only: the host folders a lease gets, all of them by default", "[manifest]") {
   CHECK(parse_manifest(kMinimal).mounts_only.empty());
   const Manifest m = parse_manifest(std::string(kMinimal) + "[mounts]\nonly = [\"project\", \"work\", \"ipc\"]\nwork = \"/out\"\n");

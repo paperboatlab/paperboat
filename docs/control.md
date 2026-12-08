@@ -219,7 +219,8 @@ hello_timeout = "60s"
 "work"]` and no native recipe. `paperboat module build <station> [--to <folder>] [--json]` is its client: one
 `acquire` with `mode: "exec"`, `command: ["sh", "/opt/pb/build-module.sh"]`, a copy of the station's `main.cpp` and
 `domain/` as a `readonly` `project` and a `work` folder of its own, then `station.wasm` and `station.wasm.json` copied
-to `<station>/build-wasm/`. When no backend can run it (no podman or docker) the CLI refuses: *install podman
+to `<station>/build-wasm/`, and the linked toolkits' web parts to the paperboat home's `web-parts/<name>@<version>/`
+(paperboat#452). When no backend can run it (no podman or docker) the CLI refuses: *install podman
 (podman.io), then try again*. Simplicial's `pack` and Articula's export call it; `docs/runtime.md` has the image and
 what it guarantees.
 
