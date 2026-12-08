@@ -103,7 +103,7 @@ jobs:
       # no package cache: files a container wrote come back from actions/cache owned by the runner, which the next
       # run's containers can't use (a Julia session then exits at once); a release's run is cold anyway
       - run: echo "JOURNEYS_ROOT=$RUNNER_TEMP/journeys-run" >> "$GITHUB_ENV" && echo "JOURNEYS_DEPS=$RUNNER_TEMP/journeys-deps" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with: { node-version: 22 }
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm2cpio cpio xvfb podman
       # a runtime installs packages (Julia's, the Modelica library) from a container with the network: it must reach it
