@@ -4,7 +4,9 @@
 # Each such one is asked, as its user and on its own socket, to stop if nothing runs in it (`paperboat daemon stop
 # --if-idle`); the next client starts the new one in the user's own session. One that runs something is left alone:
 # the CLI says so when it connects, and paperboatd itself exits once nothing runs in it (one from 0.5.0 on).
-# Nothing is signalled, killed or started from here, and a failure never fails the install.
+# Nothing is signalled, killed or started from here, and a failure never fails the install. The daemon is only ever
+# reached through its socket, by the CLI running as the daemon's user with a clean environment, within 30 s: a daemon
+# that doesn't answer (stopped, hung) can't hold up the transaction.
 # Only daemons the CLI started from /usr/bin (a checkout's, a sandbox's or another prefix's are not this package's).
 case "${1:-}" in abort-* | triggered | remove | purge) exit 0 ;; esac
 proc=${PAPERBOAT_PROC:-/proc}  # the tests' stand-in for /proc
@@ -16,8 +18,9 @@ for d in "$proc"/[0-9]*; do
   # no percent sign anywhere: CPack puts this file in the rpm spec, whose macros would change it
   user=$(echo "$entry" | cut -d: -f1) home=$(echo "$entry" | cut -d: -f6)
   # root without CAP_SYS_PTRACE (a container's) can't read another user's exe link: its owner can
-  exe=$(readlink "$d/exe" 2>/dev/null) || exe=$(runuser -u "$user" -- readlink "$d/exe" 2>/dev/null) || continue
+  exe=$(readlink "$d/exe" 2>/dev/null) || exe=$(timeout 10 runuser -u "$user" -- readlink "$d/exe" 2>/dev/null) || continue
   [ "$exe" = "/usr/bin/paperboatd (deleted)" ] || continue
-  runuser -u "$user" -- env HOME="$home" /usr/bin/paperboat daemon stop --if-idle --socket "$sock" >/dev/null 2>&1 </dev/null || :
+  timeout -k 5 30 runuser -u "$user" -- env -i HOME="$home" PATH=/usr/bin:/bin \
+    /usr/bin/paperboat daemon stop --if-idle --socket "$sock" >/dev/null 2>&1 </dev/null || :
 done
 exit 0

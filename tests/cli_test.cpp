@@ -714,8 +714,8 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
     std::vector<std::string> lines;
     for (std::string line; std::getline(in, line);) lines.push_back(line);
     REQUIRE(lines.size() == 2);
-    CHECK(lines[0] == "-u someone -- env HOME=" + home.string() + " /usr/bin/paperboat daemon stop --if-idle --socket /run/user/1234/paperboat/control.sock");
-    CHECK(lines[1] == "-u other -- env HOME=/home/other /usr/bin/paperboat daemon stop --if-idle --socket /tmp/a b/control.sock");
+    CHECK(lines[0] == "-u someone -- env -i HOME=" + home.string() + " PATH=/usr/bin:/bin /usr/bin/paperboat daemon stop --if-idle --socket /run/user/1234/paperboat/control.sock");
+    CHECK(lines[1] == "-u other -- env -i HOME=/home/other PATH=/usr/bin:/bin /usr/bin/paperboat daemon stop --if-idle --socket /tmp/a b/control.sock");
   }
   {  // CPack copies it into the rpm spec, whose macros change a percent sign (${x%%:*} ran as ${x%:*})
     std::ifstream in(std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh");

@@ -148,6 +148,22 @@ void stop_daemon() {
 }
 std::atomic<long long> g_last_activity{0};
 std::atomic<int> g_in_flight{0};  // requests being answered
+std::atomic<int> g_acquiring{0};  // acquires being answered
+std::atomic<bool> g_retiring{false};  // it goes: every acquire from now on is refused
+std::mutex g_retire_mutex;
+
+// Whether paperboatd may stop now, as nothing runs in it (an upgrade replaced it, or `daemon stop --if-idle`). Once
+// it says yes, every acquire is refused, so no session starts in a daemon that is going: the acquire counts itself
+// before it looks at g_retiring, and this sets g_retiring before it looks at the count (both sequentially consistent),
+// so one of the two always sees the other.
+bool may_retire(const Manager& m) {
+  std::lock_guard lock(g_retire_mutex);
+  if (g_retiring) return true;
+  g_retiring = true;
+  if (g_acquiring == 0 && m.running() == 0) return true;
+  g_retiring = false;
+  return false;
+}
 
 long long now_s() {
   return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -240,7 +256,14 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
                   [&](std::string_view stream, std::string_view line) {
                     c.send({{"event", "pull.progress"}, {"stream", stream}, {"line", line}});
                   });
-  if (op == "acquire") return m.acquire(acquire_request(args, "client-" + std::to_string(c.id)), c.id);
+  if (op == "acquire") {
+    ++g_acquiring;
+    const struct Done {
+      ~Done() { --g_acquiring; }
+    } done;
+    if (g_retiring) throw std::runtime_error("paperboatd is stopping (an update replaced it, or it was asked to): connect again");
+    return m.acquire(acquire_request(args, "client-" + std::to_string(c.id)), c.id);
+  }
   if (op == "release") {
     m.release(args.at("lease").get<std::string>(), c.id, args.value("stop", false));
     return json::object();
@@ -258,9 +281,11 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
     return json::object();
   }
   if (op == "shutdown") {
-    // if_idle: only when nothing runs (after an upgrade, `paperboat daemon stop --if-idle`); asked here, no acquire slips in
-    if (args.value("if_idle", false))
-      if (const auto n = m.running()) throw std::runtime_error(std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run") + " in paperboatd: it keeps running");
+    // if_idle: only when nothing runs (after an upgrade, `paperboat daemon stop --if-idle`); no acquire slips in
+    if (args.value("if_idle", false) && !may_retire(m)) {
+      const auto n = std::max<std::size_t>(1, m.running());  // 0: an acquire under way
+      throw std::runtime_error(std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run") + " in paperboatd: it keeps running");
+    }
     stop_daemon();
     return json::object();
   }
@@ -495,7 +520,7 @@ int main(int argc, char** argv) {
         replaced = true;
         log(exe.string() + " was replaced (an update): exiting once nothing runs in this one");
       }
-      if (replaced && manager.running() == 0 && g_in_flight == 0 && now_s() - g_last_activity >= 3) {
+      if (replaced && manager.running() == 0 && g_in_flight == 0 && now_s() - g_last_activity >= 3 && may_retire(manager)) {
         log("nothing runs in it: exiting, so that the next client starts the new paperboatd");
         stop_daemon();
         break;
