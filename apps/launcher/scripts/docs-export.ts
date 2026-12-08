@@ -17,6 +17,6 @@ import {APP, INTERFACE} from './src/docs.ts';
 import {MESSAGES} from './src/messages.ts';
 import pkg from './package.json';
 export const files = docsExport({app: APP, version: pkg.version, commands: KEYS(ALL_PAGES), menus: MENUS, ids: [...INTERFACE],
-  messages: [...MESSAGES], kitMessages: KIT_MESSAGES, pages: {launcher: 'Launcher'}});
+  messages: [...MESSAGES], kitMessages: KIT_MESSAGES, pages: {launcher: 'Launcher', editor: false}});  // no code editor: no Editor page
 `;
 process.exit(await runDocsExport({root, entry, dir: path.join(root, '../../docs/export/launcher')}));

@@ -96,6 +96,9 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
   const keys = JSON.parse(fs.readFileSync(path.join(out, 'keys.json'), 'utf8')).keys as {keys: string; does?: string}[];
   assert.match(keys.find(k => k.keys === 'F1')?.does ?? '', /On a page or dialog: its page in the Interface reference/);
   assert.ok(keys.some(k => k.keys === 'Alt 1'), 'the pages\' keys');
+  // the settings the Launcher shows: General and its own; no Editor page (no code editor)
+  const settings = JSON.parse(fs.readFileSync(path.join(out, 'settings.json'), 'utf8')).settings as {page: string}[];
+  assert.deepEqual([...new Set(settings.map(s => s.page))], ['General', 'Launcher']);
   const messages = JSON.parse(fs.readFileSync(path.join(out, 'messages.json'), 'utf8')).messages as {id: string; from: string}[];
   assert.ok(messages.some(m => m.id.startsWith('launcher.msg.')) && messages.some(m => m.from === 'kit'));
   // nothing left where the Launcher's export was before docs/export/launcher (the docs build reads the repository's)
