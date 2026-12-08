@@ -1233,7 +1233,7 @@ int session_stop(Args& a) {
   return 0;
 }
 
-json index_toolkits();
+json index_toolkits(bool fetch = true);
 
 int toolkit_list(Args& a) {
   // base is built into Simplicial; the others are plugins Simplicial's `toolkit install` puts in <home>/toolkits/<name>
@@ -2127,20 +2127,29 @@ StationToolkits station_toolkits(const fs::path& station) {
           const std::string use = (*t)["use"].value_or(std::string());
           if (const auto slash = use.find('/'); slash != std::string::npos) add(use.substr(0, slash));
         }
-  std::set<std::string> registry;  // the optional toolkits there are: the index's and toolkits.toml's
-  const json index = index_toolkits();
-  for (const auto& [n, t] : index.items()) registry.insert(n);
-  try {
-    const toml::table listed = load_toml("toolkits.toml");
-    for (const auto& e : entries(listed, "toolkits"))
-      if (e["kind"].value_or(std::string()) == "optional") registry.insert(e["name"].value_or(std::string()));
-  } catch (const Failure&) {}  // no toolkits.toml in this installation: the index's
   StationToolkits result;
   for (const auto& [k, v] : carried) result.carried += (result.carried.empty() ? "" : ", ") + k;
-  std::vector<std::string> todo;
-  for (const auto& n : named)
-    if (carried.contains(n)) todo.push_back(n);
-    else if (registry.contains(n)) result.missing.push_back(n);
+  std::vector<std::string> todo, other;
+  for (const auto& n : named) (carried.contains(n) ? todo : other).push_back(n);
+  // A name the image doesn't carry: an optional toolkit (missing) if toolkits.toml or an index says so, else built in.
+  // Read only then, and the indexes only as their copies here: Simplicial asks at every Start, which never waits on a fetch.
+  if (!other.empty()) {
+    std::map<std::string, bool> known;  // toolkits.toml's: name -> optional
+    try {
+      for (const auto& e : entries(load_toml("toolkits.toml"), "toolkits"))
+        known[e["name"].value_or(std::string())] = e["kind"].value_or(std::string()) == "optional";
+    } catch (const Failure&) {}  // no toolkits.toml in this installation: the indexes'
+    json index;  // read once, if toolkits.toml doesn't know a name
+    for (const auto& n : other) {
+      bool optional = false;
+      if (const auto k = known.find(n); k != known.end()) optional = k->second;
+      else {
+        if (index.is_null()) index = index_toolkits(false);
+        optional = index.contains(n);
+      }
+      if (optional) result.missing.push_back(n);
+    }
+  }
   std::ranges::sort(result.missing);
   std::map<std::string, Manifest::Toolkit> out;
   while (!todo.empty()) {
@@ -4375,12 +4384,18 @@ struct LoadedIndex {
 };
 
 // Every index, read and checked; one that can't be is skipped and said, so one broken index never hides the others.
-std::vector<LoadedIndex> load_indexes() {
+// Without `fetch`, only the copies already here: a git index never fetched is skipped, unsaid, and none is refreshed.
+std::vector<LoadedIndex> load_indexes(bool fetch = true) {
   std::vector<LoadedIndex> out;
   for (const auto& s : index_sources()) {
     try {
       std::shared_ptr<IndexRead> reading;
-      refresh_index(s, false, reading);
+      if (fetch) refresh_index(s, false, reading);
+      else if (git_index(s.source)) {
+        std::error_code ec;
+        if (!fs::exists(index_dir(s), ec)) continue;
+        reading = std::make_shared<IndexRead>(index_dir(s).string() + ".lock", s.name);
+      }
       test_hold("index-refreshed");
       Index i = read_index(s);
       for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
@@ -4832,9 +4847,9 @@ std::vector<json> index_examples() {
 
 // Each package of the indexes with a toolkit add-on, as toolkits.toml lists it (pb#256): the newest version's repo,
 // description, dependencies (needs) and provides (blocks), and every version's tag and commit. A name is its owner's.
-json index_toolkits() {
+json index_toolkits(bool fetch) {
   json out = json::object();
-  const auto indexes = load_indexes();
+  const auto indexes = load_indexes(fetch);
   for (const auto& li : indexes) {
     std::vector<const PackageManifest*> kits;
     for (const auto& e : li.index.entries)

@@ -143,7 +143,13 @@ TEST_CASE("module toolkits: the optional toolkits a station's module links, as t
   r = cli({"module", "toolkits", station("plain", "", "import = [\"base\", \"board\"]\n")}, data);
   CHECK(r.ok());
   CHECK_THAT(r.stdout_text, ContainsSubstring("links no optional toolkit"));
-  // a toolkit the registry has and the image doesn't carry
+  // an index that can't be fetched: never fetched here (Simplicial asks at every Start), and its copy isn't here
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"far\"\nsource = \"file://" << (kHome / "no-such-index").string() << "\"\n";
+  r = cli({"module", "toolkits", (kHome / "plain").string()}, data);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("index"));
+  CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "far"));
+  std::ofstream(data / "indexes.toml") << "";
   // a toolkit the registry has and the image doesn't carry: missing (Simplicial starts it natively), and no module
   r = cli({"module", "toolkits", station("mesher", "", "import = [\"meshop\", \"control\"]\n"), "--json"}, data);
   REQUIRE(r.ok());
