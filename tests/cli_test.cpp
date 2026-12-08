@@ -5965,6 +5965,20 @@ TEST_CASE("packages.changed and packages.failed reach a subscriber, from the CLI
   CHECK(status["packages"][0]["addons"][0]["goes_to"] == json{{"by", "app demo"}, {"label", "Demo kits"}});
   CHECK(status["kinds"].size() >= 1);
   CHECK(c.call("licence.token", {{"entitlement", "paperboatlab/x"}}) == json{{"token", nullptr}});
+  // paperboatd's own refusal names its message, which ControlError keeps (the CLI passes it on as msg)
+  try {
+    c.call("no.such.op");
+    FAIL("an unknown op is refused");
+  } catch (const ControlError& e) {
+    CHECK(std::string(e.what()) == "unknown op \"no.such.op\"");
+    CHECK(e.msg == "paperboat.msg.unknown-op");
+  }
+  try {
+    c.call("packages.changed", {{"kinds", "not a list"}});
+    FAIL("a malformed event is refused");
+  } catch (const ControlError& e) {
+    CHECK(e.msg == "paperboat.msg.must-be-words");
+  }
 
   // refused: nothing changed, and why (from a terminal by default)
   r = cli({"package", "install", "--from", dir.string()});

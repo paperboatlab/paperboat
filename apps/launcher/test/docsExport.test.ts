@@ -16,8 +16,9 @@ const repo = path.join(root, '../..');
 const out = path.join(repo, 'docs/export/launcher'), platformOut = path.join(repo, 'docs/export/paperboat');
 type Entry = {id: string; level?: string; title: string; params?: Record<string, string>; meaning: string; fix: string};
 const platform = (parse(fs.readFileSync(path.join(repo, 'src/cli/messages.toml'), 'utf8')) as {message: Entry[]}).message;
-const cli = fs.readdirSync(path.join(repo, 'src/cli')).filter(f => f.endsWith('.cpp'))
-  .map(f => ({file: `src/cli/${f}`, text: fs.readFileSync(path.join(repo, 'src/cli', f), 'utf8')}));
+/** What says the platform's messages: the CLI and paperboatd. */
+const cli = ['src/cli', 'src/daemon'].flatMap(dir => fs.readdirSync(path.join(repo, dir)).filter(f => f.endsWith('.cpp'))
+  .map(f => ({file: `${dir}/${f}`, text: fs.readFileSync(path.join(repo, dir, f), 'utf8')})));
 const src = fs.readdirSync(path.join(root, 'src')).filter(f => /\.tsx?$/.test(f))
   .map(f => ({file: `src/${f}`, text: fs.readFileSync(path.join(root, 'src', f), 'utf8')}));
 const text = (file: string) => src.find(f => f.file === file)!.text;
@@ -74,7 +75,7 @@ test('the catalogue: ids of the form, said once, meaning and fix, every {value} 
   assert.equal(say('launcher.msg.update-installed', {version: '0.9.0', restart: null}).detail, undefined);
 });
 
-test('the CLI\'s catalogue: every id it says is in it and every one in it is said; ids of the form, {values} declared', () => {
+test('the platform\'s catalogue: every id the CLI or paperboatd says is in it and every one in it is said; ids of the form, {values} declared', () => {
   const ids = new Set(platform.map(m => m.id)), used = new Set<string>();
   for (const {file, text} of cli)
     for (const m of text.matchAll(/"(paperboat\.msg\.[a-z0-9-]+)"/g)) {
@@ -99,6 +100,10 @@ test('the CLI\'s catalogue: every id it says is in it and every one in it is sai
   assert.deepEqual(made.filter(m => !/^said::words\(|^e\.what\(\), e\.code\)$/.test(m) && !m.startsWith('e.what(), code == 0')), [],
     'a Failure with its own words: say(id, values)');
   assert.doesNotMatch(main, /Failure [a-z]+\("/, 'a Failure with its own words');
+  // paperboatd: its own refusals are said::error(id, values), never a runtime_error with its words
+  const daemon = cli.find(f => f.file === 'src/daemon/main.cpp')!.text;
+  assert.doesNotMatch(daemon, /throw std::runtime_error\(/, 'paperboatd says its refusals by id');
+  assert.match(daemon, /no\["msg"\] = e\.id/, 'its reply carries the id');
 });
 
 test('a failed command\'s toast links Learn more to the CLI\'s message, in the platform\'s docs', () => {

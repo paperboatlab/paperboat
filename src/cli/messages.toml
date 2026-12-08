@@ -1617,3 +1617,72 @@ title = "{packages} can't be installed: {host} can't be reached (offline?); noth
 params = { packages = "the packages", host = "the server", why = "what the runtime said" }
 meaning = "Checking the packages against yours needs the runtime's package server, which couldn't be reached. Nothing was installed or changed."
 fix = "Check the connection, and try again."
+
+# ── paperboatd: what it says itself (the runtimes' own refusals are the manager's, src/lib: a later step) ──
+
+[[message]]
+id = "paperboat.msg.cli-not-found"
+title = "paperboat (the CLI) not found beside {dir} or on PATH"
+params = { dir = "where paperboatd runs from" }
+meaning = "paperboatd asks the CLI what packages are installed, and can't find it."
+fix = "Install Paperboat again; paperboatd and the CLI come together."
+
+[[message]]
+id = "paperboat.msg.package-status-unreadable"
+title = "paperboat package status said nothing readable (exit {code})"
+params = { code = "its exit code" }
+meaning = "paperboatd asked the CLI what packages are installed, and couldn't read the answer."
+fix = "Run paperboat package status in a terminal to see what it says."
+
+[[message]]
+id = "paperboat.msg.package-status-failed"
+title = "paperboat package status failed (exit {code})"
+params = { code = "its exit code" }
+meaning = "paperboatd asked the CLI what packages are installed, and it failed without saying why."
+fix = "Run paperboat package status in a terminal to see what it says."
+
+[[message]]
+id = "paperboat.msg.must-be-words"
+title = "{key} must be a list of words"
+params = { key = "the request's field" }
+meaning = "A client sent paperboatd a request in a form it doesn't take."
+fix = "Update the app or the Launcher that sent it."
+
+[[message]]
+id = "paperboat.msg.must-be-list"
+title = "{key} must be a list"
+params = { key = "the request's field" }
+meaning = "A client sent paperboatd a request in a form it doesn't take."
+fix = "Update the app or the Launcher that sent it."
+
+[[message]]
+id = "paperboat.msg.packages-failed-form"
+title = "packages.failed needs package and why"
+meaning = "A client reported a failed package change without saying which or why."
+fix = "Update the app or the Launcher that sent it."
+
+[[message]]
+id = "paperboat.msg.daemon-stopping"
+title = "paperboatd is stopping (an update replaced it, or it was asked to): connect again"
+meaning = "paperboatd takes no new runtimes once it is stopping; a new one starts for the next request."
+fix = "Do it again: the client starts a new paperboatd."
+
+[[message]]
+id = "paperboat.msg.runtimes-running"
+title = "{running} in paperboatd: it keeps running"
+params = { running = "how many runtimes run" }
+meaning = "paperboatd was asked to stop when idle, and runtimes still run in it."
+fix = "Nothing to do: it stops on its own once they end (paperboat daemon stop stops it now)."
+
+[[message]]
+id = "paperboat.msg.unknown-op"
+title = "unknown op \"{op}\""
+params = { op = "the request's op" }
+meaning = "A client asked paperboatd for something it doesn't do: a client newer than paperboatd."
+fix = "Update Paperboat."
+
+[[message]]
+id = "paperboat.msg.malformed-line"
+title = "malformed JSON line"
+meaning = "A client sent paperboatd a line that isn't JSON."
+fix = "Update the app or the Launcher that sent it."

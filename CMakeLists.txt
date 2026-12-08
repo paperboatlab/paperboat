@@ -116,18 +116,20 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
           COMPONENT cli)
 endif()
 
-add_executable(paperboatd src/daemon/main.cpp)
+# The platform's message catalogue (src/cli/messages.toml, said.hpp), embedded as the command registry is below: the
+# CLI's refusals and paperboatd's, said by id.
+file(READ src/cli/messages.toml PAPERBOAT_MESSAGES)
+configure_file(src/cli/messages.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/messages.toml)
+add_executable(paperboatd src/daemon/main.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp)
+target_include_directories(paperboatd PRIVATE src/cli)
 target_compile_definitions(paperboatd PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
-target_link_libraries(paperboatd PRIVATE paperboat::runtime paperboat_warnings)
+target_link_libraries(paperboatd PRIVATE paperboat::runtime tomlplusplus::tomlplusplus paperboat_warnings)
 
 # The command registry (src/cli/commands.toml) is embedded: the CLI's dispatch, usage and help read it.
 file(READ src/cli/commands.toml PAPERBOAT_COMMANDS)
 configure_file(src/cli/commands.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/commands.toml)
-# Its words, the message catalogue (src/cli/messages.toml, said.hpp), are embedded the same way.
-file(READ src/cli/messages.toml PAPERBOAT_MESSAGES)
-configure_file(src/cli/messages.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp @ONLY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/messages.toml)
 add_executable(paperboat src/cli/main.cpp src/cli/update.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp)
 target_compile_definitions(paperboat PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
 target_link_libraries(paperboat PRIVATE paperboat::runtime tomlplusplus::tomlplusplus paperboat_warnings)

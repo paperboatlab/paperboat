@@ -3,7 +3,8 @@
 // paperboat-control/0: the daemon's API. JSON lines over a Unix socket (one object per line).
 //
 //   request   {"id": 1, "op": "acquire", "args": {...}}
-//   response  {"id": 1, "ok": true, "result": {...}}  |  {"id": 1, "ok": false, "error": "..."}
+//   response  {"id": 1, "ok": true, "result": {...}}  |  {"id": 1, "ok": false, "error": "...", "msg": "..."}
+//             (msg, when there: the refusal's id in the platform's message catalogue, src/cli/messages.toml)
 //   event     {"event": "runtime.started", ...}        (to clients that sent "subscribe")
 //
 // A lease belongs to the connection that acquired it: closing the connection releases it. The CLI,
@@ -16,13 +17,15 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace paperboat {
 
 inline constexpr const char* kControlProtocol = "paperboat-control/0";
 
 struct ControlError : std::runtime_error {
-  using std::runtime_error::runtime_error;
+  explicit ControlError(const std::string& what, std::string id = {}) : std::runtime_error(what), msg(std::move(id)) {}
+  std::string msg;  // the refusal's id in the platform's catalogue, when paperboatd said one
 };
 
 class ControlClient {

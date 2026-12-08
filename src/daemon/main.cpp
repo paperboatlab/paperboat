@@ -18,6 +18,7 @@
 #include "paperboat/manager.hpp"
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
+#include "said.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -206,23 +207,25 @@ AcquireRequest acquire_request(const json& a, const std::string& fallback_owner)
 json packages_status() {
   std::string cli = (paths::exe_dir() / "paperboat").string();
   if (!fs::exists(cli)) cli = which("paperboat");
-  if (cli.empty()) throw std::runtime_error("paperboat (the CLI) not found beside " + paths::exe_dir().string() + " or on PATH");
+  if (cli.empty()) throw said::error("paperboat.msg.cli-not-found", {{"dir", paths::exe_dir().string()}});
   const auto r = ProcessRunner::run_sync({cli, "package", "status", "--json"}, {}, {}, std::chrono::seconds(30));
   json out;
   try {
     out = json::parse(r.stdout_text);
   } catch (const json::exception&) {
-    throw std::runtime_error("paperboat package status said nothing readable (exit " + std::to_string(r.exit_code) + ")");
+    throw said::error("paperboat.msg.package-status-unreadable", {{"code", std::to_string(r.exit_code)}});
   }
-  if (!r.ok()) throw std::runtime_error(out.value("error", "paperboat package status failed (exit " + std::to_string(r.exit_code) + ")"));
+  // the CLI's own refusal, its id with it; else that it failed
+  if (!r.ok() && out.contains("error")) throw said::Said(out.value("msg", std::string()), out.value("error", std::string()));
+  if (!r.ok()) throw said::error("paperboat.msg.package-status-failed", {{"code", std::to_string(r.exit_code)}});
   return out;
 }
 
 std::vector<std::string> words_of(const json& args, const char* key) {
   const json v = args.value(key, json::array());
-  if (!v.is_array()) throw std::runtime_error(std::string(key) + " must be a list of words");
+  if (!v.is_array()) throw said::error("paperboat.msg.must-be-words", {{"key", key}});
   for (const auto& w : v)
-    if (!w.is_string()) throw std::runtime_error(std::string(key) + " must be a list of words");
+    if (!w.is_string()) throw said::error("paperboat.msg.must-be-words", {{"key", key}});
   return v.get<std::vector<std::string>>();
 }
 
@@ -232,9 +235,9 @@ json package_event(const std::string& op, const json& args) {
   if (op == "packages.changed") {
     e["kinds"] = words_of(args, "kinds");
     for (const char* key : {"added", "removed", "packages"})
-      if (!e.value(key, json::array()).is_array()) throw std::runtime_error(std::string(key) + " must be a list");
+      if (!e.value(key, json::array()).is_array()) throw said::error("paperboat.msg.must-be-list", {{"key", key}});
   } else if (!args.value("package", json()).is_string() || !args.value("why", json()).is_string()) {
-    throw std::runtime_error("packages.failed needs package and why");
+    throw said::error("paperboat.msg.packages-failed-form");
   }
   e["event"] = op;
   return e;
@@ -264,7 +267,7 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
     const struct Done {
       ~Done() { --g_acquiring; }
     } done;
-    if (g_retiring) throw std::runtime_error("paperboatd is stopping (an update replaced it, or it was asked to): connect again");
+    if (g_retiring) throw said::error("paperboat.msg.daemon-stopping");
     return m.acquire(acquire_request(args, "client-" + std::to_string(c.id)), c.id);
   }
   if (op == "release") {
@@ -287,12 +290,12 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
     // if_idle: only when nothing runs (after an upgrade, `paperboat daemon stop --if-idle`); no acquire slips in
     if (args.value("if_idle", false) && !may_retire(m)) {
       const auto n = std::max<std::size_t>(1, m.running());  // 0: an acquire under way
-      throw std::runtime_error(std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run") + " in paperboatd: it keeps running");
+      throw said::error("paperboat.msg.runtimes-running", {{"running", std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run")}});
     }
     stop_daemon();
     return json::object();
   }
-  throw std::runtime_error("unknown op \"" + op + "\"");
+  throw said::error("paperboat.msg.unknown-op", {{"op", op}});
 }
 
 void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daemon_id) {
@@ -310,7 +313,7 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
       try {
         req = json::parse(line);
       } catch (const json::exception&) {
-        c->send({{"id", nullptr}, {"ok", false}, {"error", "malformed JSON line"}});
+        c->send({{"id", nullptr}, {"ok", false}, {"error", said::words("paperboat.msg.malformed-line")}, {"msg", "paperboat.msg.malformed-line"}});
         continue;
       }
       const json id = req.value("id", json());
@@ -318,6 +321,10 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
       try {
         const json result = handle(m, *c, req.value("op", std::string()), req.value("args", json::object()), daemon_id);
         c->send({{"id", id}, {"ok", true}, {"result", result}});
+      } catch (const said::Said& e) {  // its own words: the id beside them (the CLI passes it on as msg)
+        json no = {{"id", id}, {"ok", false}, {"error", e.what()}};
+        if (!e.id.empty()) no["msg"] = e.id;
+        c->send(no);
       } catch (const std::exception& e) {
         c->send({{"id", id}, {"ok", false}, {"error", e.what()}});
       }

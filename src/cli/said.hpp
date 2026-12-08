@@ -1,7 +1,8 @@
 // The CLI's words (paperboat-ui docs/export.md): a message of its catalogue, src/cli/messages.toml (embedded, as
 // commands.toml is), its {values} filled in. A refusal says it with its id: `--json` prints the id as `msg` beside
 // `error`, and the Launcher's toast of it has Learn more on the message's page in the docs (app "paperboat").
-// `npm run docs:export -w @paperboat/launcher` writes the catalogue to docs/export/paperboat/messages.json.
+// paperboatd says its own the same way (said::error), its id as `msg` in the control protocol's error, which the CLI
+// passes on. `npm run docs:export -w @paperboat/launcher` writes the catalogue to docs/export/paperboat/messages.json.
 #pragma once
 
 #include <algorithm>
@@ -63,5 +64,14 @@ inline std::string words(std::string_view id, Values values = {}) {
     }
   throw std::logic_error("no message " + std::string(id) + " in src/cli/messages.toml");
 }
+
+/** A message as an exception, for code without a Failure of its own (paperboatd): what() is its words, id its id. */
+struct Said : std::runtime_error {
+  std::string id;
+  Said(std::string id_, const std::string& words) : std::runtime_error(words), id(std::move(id_)) {}
+};
+
+/** The message as an exception: `throw said::error("paperboat.msg.unknown-op", {{"op", op}})`. */
+inline Said error(std::string_view id, Values values = {}) { return Said(std::string(id), words(id, values)); }
 
 }  // namespace said

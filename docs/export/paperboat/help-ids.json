@@ -1142,6 +1142,56 @@
       "id": "paperboat.msg.check-offline",
       "kind": "message",
       "title": "{packages} can't be installed: {host} can't be reached (offline?); nothing was changed:\n{why}"
+    },
+    {
+      "id": "paperboat.msg.cli-not-found",
+      "kind": "message",
+      "title": "paperboat (the CLI) not found beside {dir} or on PATH"
+    },
+    {
+      "id": "paperboat.msg.package-status-unreadable",
+      "kind": "message",
+      "title": "paperboat package status said nothing readable (exit {code})"
+    },
+    {
+      "id": "paperboat.msg.package-status-failed",
+      "kind": "message",
+      "title": "paperboat package status failed (exit {code})"
+    },
+    {
+      "id": "paperboat.msg.must-be-words",
+      "kind": "message",
+      "title": "{key} must be a list of words"
+    },
+    {
+      "id": "paperboat.msg.must-be-list",
+      "kind": "message",
+      "title": "{key} must be a list"
+    },
+    {
+      "id": "paperboat.msg.packages-failed-form",
+      "kind": "message",
+      "title": "packages.failed needs package and why"
+    },
+    {
+      "id": "paperboat.msg.daemon-stopping",
+      "kind": "message",
+      "title": "paperboatd is stopping (an update replaced it, or it was asked to): connect again"
+    },
+    {
+      "id": "paperboat.msg.runtimes-running",
+      "kind": "message",
+      "title": "{running} in paperboatd: it keeps running"
+    },
+    {
+      "id": "paperboat.msg.unknown-op",
+      "kind": "message",
+      "title": "unknown op \"{op}\""
+    },
+    {
+      "id": "paperboat.msg.malformed-line",
+      "kind": "message",
+      "title": "malformed JSON line"
     }
   ]
 }

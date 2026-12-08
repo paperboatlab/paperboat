@@ -7441,8 +7441,18 @@ int main(int argc, char** argv) {
     }
     return f.code;
   } catch (const std::exception& e) {
-    if (a.json_out) print_json({{"error", e.what()}});
-    else std::cerr << "paperboat: " << e.what() << "\n";
+    // paperboatd's refusal names its message (ControlError::msg): passed on as the CLI's own are
+    const auto* daemon = dynamic_cast<const ControlError*>(&e);
+    const std::string id = daemon ? daemon->msg : "";
+    if (a.json_out) {
+      json j = {{"error", e.what()}};
+      if (!id.empty()) j["msg"] = id;
+      print_json(j);
+    } else {
+      std::cerr << "paperboat: " << e.what() << "\n";
+      if (const char* say_id = std::getenv("PAPERBOAT_SAY_ID"); say_id && std::string_view(say_id) == "1" && !id.empty())
+        std::cerr << "paperboat-msg: " << id << "\n";
+    }
     return 1;
   }
 }

@@ -26,7 +26,9 @@ The parts
   help ids (``src/docs.ts``), keys and messages are exported to ``docs/export/launcher/`` by
   ``npm run docs:export -w @paperboat/launcher``, and CI checks that they are current.
 - ``paperboatd`` (``src/daemon``, ``src/lib``): leases runtimes on a backend (Podman, Docker, or
-  natively) and speaks ``paperboat-control/0``.
+  natively) and speaks ``paperboat-control/0``. Its own refusals are messages of the same
+  catalogue (``said::error``): a refused request's reply carries the id as ``msg``, which the CLI
+  passes on.
 - The runtimes (``runtimes/<name>/runtime.toml`` and ``lib/``): Julia, Python and OpenModelica,
   speaking ``paperboat-runtime/0``.
 - ``paperboat-station`` (``src/station``): the host that runs a Simplicial station compiled to

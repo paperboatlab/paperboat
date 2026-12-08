@@ -138,7 +138,7 @@ json ControlClient::call(const std::string& op, const json& args) {
       continue;
     }
     if (msg.value("id", -1LL) != id) continue;
-    if (!msg.value("ok", false)) throw ControlError(msg.value("error", std::string("request failed")));
+    if (!msg.value("ok", false)) throw ControlError(msg.value("error", std::string("request failed")), msg.value("msg", std::string()));
     return msg.value("result", json::object());
   }
   throw ControlError("paperboatd went away");
