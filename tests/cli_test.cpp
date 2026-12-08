@@ -7085,6 +7085,8 @@ TEST_CASE("apps from before 0.6.0: package doctor --fix adopts each into its ind
   CHECK(record("demoapp")["owner"] == "demoapp");
   CHECK(fs::is_regular_file(kHome / "apps" / "demoapp" / "stamp"));  // never reinstalled
   CHECK(fs::is_regular_file(kHome / "examples" / "demoapp" / "hello" / "example.toml"));  // from the app's own folder
+  // the app's folder stood for its archive in that install only: nothing of it is in the archive cache (review of #468)
+  CHECK((!fs::exists(kHome / "cache" / "sources") || fs::is_empty(kHome / "cache" / "sources")));
   CHECK(record("localapp").is_null());  // a checkout: yours as it was, never a package's
   const json list = json::parse(cli({"app", "list", "--json"}, data).stdout_text);
   CHECK(app_named(list, "demoapp")["source"] == "index");

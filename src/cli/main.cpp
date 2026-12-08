@@ -1666,7 +1666,7 @@ int app_update(Args& a) {
           StdoutToStderr quiet;
           const int code = package_install(sub);
           g_adopting = false;
-          if (code != 0) throw Failure(x->package + " was not installed", code);
+          if (code != 0) throw say("paperboat.msg.package-not-installed", {{"package", x->package}}, code);
         } catch (...) {
           g_adopting = false;
           if (loose) {
@@ -5414,9 +5414,14 @@ std::string in_subdir(const std::string& repo, const std::string& subdir) {
 // one top folder kept there. The add-on is that folder, or its `subdir`: one download serves every add-on that names
 // the archive (an app and its examples). https only; the tests' PAPERBOAT_TEST_HTTPS=<file:// folder> stands in for
 // the web (https://host/path is <folder>/host/path), and the SHA-256 is checked all the same.
+// sha256 → the folder that stands for that archive in this command only: an app from before 0.6.0 adopted by its
+// package, its examples from its own folder (adopt_old_apps). Never the cache, which holds only checked downloads.
+std::map<std::string, fs::path> g_seeded_archives;
+
 fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   static const std::regex kSha("[0-9a-f]{64}");
   if (!std::regex_match(sha256, kSha)) throw say("paperboat.msg.archive-bad-sha", {{"url", url}}, 2);
+  if (const auto it = g_seeded_archives.find(sha256); it != g_seeded_archives.end()) return it->second;
   const fs::path sources = paths::home() / "cache" / "sources", kept = sources / sha256;
   const auto top = [](const fs::path& dir, std::vector<std::string>* names = nullptr) -> fs::path {
     std::vector<fs::path> in;
@@ -5472,8 +5477,8 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
 // Apps installed before 0.6.0 (P9, pb#261): a marker in <home>/apps/<app>.toml and no record. Each is recorded as a loose
 // `app` add-on (a checkout stays one, yours), and one whose index package has its version is adopted by that package, as
 // toolkits were in P2: the package installs by name at that version with the app already there (its plan adopts it), and
-// its add-ons from the app's own archive (its examples) are taken from the app's folder, put in the archive cache under
-// the archive's SHA-256, so nothing is downloaded or reinstalled. `fix` false: only what it would do, as problems.
+// its add-ons from the app's own archive (its examples) are taken from the app's folder, handed to that install in place
+// of the archive (never put in the archive cache), so nothing is downloaded or reinstalled. `fix` false: only what it would do, as problems.
 std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
   std::vector<AppAdoption> out;
   if (g_adopting) return out;
@@ -5482,6 +5487,11 @@ std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
     ~Done() { g_adopting = false; }
   } done;
   std::error_code ec;
+  for (const auto& f : fs::directory_iterator(paths::home() / "cache" / "sources", ec))  // a stopped adoption's seed
+    if (const std::string n = f.path().filename().string(); n.starts_with(".adopt-")) {
+      const long pid = std::strtol(n.c_str() + 7, nullptr, 10);
+      if (pid <= 0 || (::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH)) fs::remove_all(f.path(), ec);
+    }
   std::vector<std::string> apps;
   for (const auto& f : fs::directory_iterator(paths::home() / "apps", ec))
     if (f.path().extension() == ".toml" && !f.path().filename().string().starts_with(".")) apps.push_back(f.path().stem().string());
@@ -5526,23 +5536,33 @@ std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
                      "paperboat package doctor --fix adopts it into its package, with nothing downloaded"});
       continue;
     }
-    // the add-ons of its own archive (its examples): from the app's folder, as the archive's one folder in the cache
-    // only for this install: it is the archive's in part, and goes after it
+    // the add-ons of its own archive (its examples): from the app's folder, copied to a folder of this command's own
+    // (<home>/cache/sources/.adopt-<pid>, a name the cache never takes) and handed to this install only, in place of
+    // the archive. The cache itself holds only checked downloads (review of #468). A link out of it is refused.
     fs::path seeded;
+    std::string seeded_sha;
     const auto own = std::ranges::find_if(entry->manifest.addons, [&](const Addon& y) { return y.kind == h->kind; });
-    if (own != entry->manifest.addons.end() && own->source.type == "url") {
-      const fs::path kept = paths::home() / "cache" / "sources" / own->source.sha256;
-      if (!fs::exists(kept, ec)) {
-        seeded = kept;
-        const fs::path top = kept / (app + "-" + version);
-        for (const Addon& y : entry->manifest.addons)
-          if (&y != &*own && y.source.type == "url" && y.source.sha256 == own->source.sha256 && !y.source.subdir.empty() &&
-              fs::is_directory(app_dir(app) / y.source.subdir, ec)) {
-            fs::create_directories((top / y.source.subdir).parent_path());
-            fs::copy(app_dir(app) / y.source.subdir, top / y.source.subdir, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
-          }
-        if (!fs::exists(top, ec)) fs::create_directories(top, ec);  // one folder, so the cache reads as the archive's
+    if (own != entry->manifest.addons.end() && own->source.type == "url" &&
+        !fs::is_regular_file(paths::home() / "cache" / "sources" / (own->source.sha256 + ".ok"), ec)) {  // checked before: that one
+      seeded = paths::home() / "cache" / "sources" / (".adopt-" + std::to_string(::getpid()));
+      seeded_sha = own->source.sha256;
+      fs::remove_all(seeded, ec);
+      const fs::path top = seeded / (app + "-" + version);
+      fs::create_directories(top, ec);
+      for (const Addon& y : entry->manifest.addons)
+        if (&y != &*own && y.source.type == "url" && y.source.sha256 == own->source.sha256 && !y.source.subdir.empty() &&
+            fs::is_directory(app_dir(app) / y.source.subdir, ec)) {
+          fs::create_directories((top / y.source.subdir).parent_path());
+          fs::copy(app_dir(app) / y.source.subdir, top / y.source.subdir, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+        }
+      try {
+        refuse_links_out(top, "app");
+      } catch (const Failure& f) {
+        fs::remove_all(seeded, ec);
+        out.push_back({"app " + app + " " + version + " couldn't be adopted into package " + x->package + ": " + f.what(), false, "paperboat app update " + app});
+        continue;
       }
+      g_seeded_archives[seeded_sha] = top;
     }
     const std::string subject = g_subject;
     Args sub = as_command(a, "package.install", {x->package + "@" + version});
@@ -5556,7 +5576,7 @@ std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
     } catch (const std::exception& e) {
       out.push_back({"app " + app + " " + version + " couldn't be adopted into package " + x->package + ": " + e.what(), false, "paperboat app update " + app});
     }
-    if (!seeded.empty()) fs::remove_all(seeded, ec);
+    if (!seeded.empty()) g_seeded_archives.erase(seeded_sha), fs::remove_all(seeded, ec);
     g_subject = subject;
   }
   return out;

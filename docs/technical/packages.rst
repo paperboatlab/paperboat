@@ -688,8 +688,9 @@ record), is adopted by its package, as toolkits were in P2 (P9 PR 6):
 - on the first ``package install``, ``update`` or ``remove``, and on ``package doctor --fix``, an app an index
   has at the version installed is recorded and its package installed at that version, by name. The app is
   already there, so the package adopts it ("adopted app demoapp 1.0.0 into package demoapp (index lab):
-  nothing was downloaded"); its examples, from the same archive, are taken from the app's own folder. Nothing
-  is downloaded or installed again. From then on it is the package's: ``app uninstall`` removes the package;
+  nothing was downloaded"); its examples, from the same archive, are taken from the app's own folder, handed
+  to that install only and never put in the archive cache (which holds only checked downloads). A link out of
+  them is refused. Nothing is downloaded or installed again. From then on it is the package's: ``app uninstall`` removes the package;
 - ``package doctor`` without ``--fix`` says which apps it would adopt;
 - an app at a version its index hasn't is recorded and said ("app demoapp 0.9.0 is in no index at that version
   (package demoapp has 1.0.0): paperboat app update demoapp"). ``app update`` installs its package in its place
