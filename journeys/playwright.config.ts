@@ -1,0 +1,23 @@
+// One project per app (`--project julix`); `together` needs Simplicial and Julix, `launcher` only paperboat.
+import {defineConfig} from '@playwright/test';
+
+const app = (name: string, ...more: string[]) => ({name, testMatch: [`all.spec.ts`, 'hub.spec.ts', ...more], metadata: {app: name}});
+export default defineConfig({
+  testDir: '.',
+  globalSetup: './setup.ts',
+  timeout: 180_000,
+  expect: {timeout: 30_000},
+  workers: 1,
+  retries: 0,
+  reporter: [['list'], ['html', {open: 'never', outputFolder: 'report'}]],
+  outputDir: 'test-results',
+  use: {trace: 'retain-on-failure'},
+  projects: [
+    app('simplicial'),
+    app('julix', 'keys.spec.ts', 'julix.spec.ts'),
+    app('malachite', 'keys.spec.ts', 'malachite.spec.ts'),
+    app('articula', 'keys.spec.ts', 'articula.spec.ts'),
+    {name: 'together', testMatch: 'together.spec.ts'},
+    {name: 'launcher', testMatch: 'launcher.spec.ts'},
+  ],
+});

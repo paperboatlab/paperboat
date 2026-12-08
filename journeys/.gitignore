@@ -1,0 +1,6 @@
+.run/
+node_modules/
+test-results/
+shots/
+report/
+playwright-report/

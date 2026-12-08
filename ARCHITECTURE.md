@@ -174,7 +174,10 @@ flowchart LR
   `/opt/paperboat-launcher/` (no space: the setuid sandbox) linked as `/usr/bin/paperboat-launcher` (made again in `%posttrans`, `linux/posttrans.sh`: an update's old `%postun` removes it), the desktop entry from `linux/`, the kit's
   Paperboat mark as its icon. `paperboat-launcher --version`
   prints the version and exits (the job's start check). A release also carries `SHA256SUMS`. A tag's release is published only after
-  the user journeys pass on its rpms with the newest apps (paperboat-examples `journeys/`, its reusable `journeys.yml`).
+  the user journeys pass on its rpms with the newest apps (`journeys/`, the reusable `.github/workflows/journeys.yml`,
+  which `package.yml` calls at its own commit and each app's release workflow at a pin; moved from paperboat-examples in
+  P9, they open the examples from a paperboat-examples checkout at a pin until each group is in its app's repository).
+  A fork's `v*` tag runs everything up to the release job, which runs only in paperboatlab/paperboat: the gate tried.
 - Updating Paperboat itself (pb#94): `paperboat update --install [--yes]` (`src/cli/main.cpp` runs, `src/cli/update.cpp`
   decides, with no network or process of its own: `tests/update_test.cpp`). Only the installed CLI updates (`/usr/bin`,
   `/usr/local/bin` on macOS; a build from source updates its checkout). It reads how Paperboat is installed (`rpm -q`,

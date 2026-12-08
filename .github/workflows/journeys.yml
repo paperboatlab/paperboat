@@ -1,0 +1,149 @@
+# User journeys against release builds (journeys/README.md): Paperboat and the apps installed as a user installs
+# them, driven through the Launcher with Playwright, one job per app. No beta is published until they pass:
+#   - paperboat's package.yml calls this (workflow_call) with the release's own files, as an artifact of its run,
+#     before it uploads the release, and each app's release.yml does the same; a failure stops the release;
+#   - nightly against the newest betas; on demand with versions (workflow_dispatch); on a pull request that changes it.
+# They moved here from paperboat-examples (P9, pb#261); the examples they open are still read from a paperboat-examples
+# checkout at a pin (EXAMPLES below) until each group is in its app's repository.
+name: journeys
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: "the release's app: simplicial, julix, malachite, articula, or paperboat (every journey)"
+        type: string
+        required: true
+      artifacts:
+        description: "the artifacts of the calling run that hold the release's files (download-artifact's pattern)"
+        type: string
+        required: true
+      ref:
+        description: "the journeys' version: the same tag or SHA the caller pins this workflow to, so specs and workflow match (package.yml: its own commit)"
+        type: string
+        required: true
+      repository:
+        description: "where that ref is: paperboat's (package.yml passes its own, a fork's on a fork's test tag)"
+        type: string
+        default: paperboatlab/paperboat
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: "versions to install, as <repo>=<version> (paperboat=0.2.0-beta.12 julix=0.1.0-beta.13); the newest otherwise"
+        type: string
+        default: ""
+      app:
+        description: "whose journeys (paperboat: all of them)"
+        type: choice
+        options: [paperboat, simplicial, julix, malachite, articula]
+        default: paperboat
+  schedule:
+    - cron: "17 3 * * *"
+  pull_request:
+    paths: ["journeys/**", ".github/workflows/journeys.yml"]
+
+# its own group, not the caller's: a release that calls this would otherwise wait on itself. Only a pull request's
+# run is cancelled by a newer push; a release's, the nightly's and a dispatched one never are.
+concurrency:
+  group: journeys-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}  # off a pull request a run is its own group: nothing queued is ever cancelled
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  EXAMPLES: b6dde1bcbc33e7d5c5ded21733eea9a2570700d3  # paperboat-examples: the hub, the JulixPlot example and the decay model they open
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      projects: ${{ steps.p.outputs.projects }}
+    steps:
+      # each app's own journeys, Julix's and Simplicial's together, the Launcher's with paperboat
+      - id: p
+        env: { APP: "${{ inputs.app || 'paperboat' }}" }
+        run: |
+          case "$APP" in
+            simplicial|julix) p="[\"$APP\",\"together\"]" ;;
+            malachite|articula) p="[\"$APP\"]" ;;
+            *) p='["simplicial","julix","malachite","articula","together","launcher"]' ;;
+          esac
+          echo "projects=$p" >> "$GITHUB_OUTPUT"
+
+  journeys:
+    needs: plan
+    name: ${{ matrix.project }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.plan.outputs.projects) }}
+    env:
+      JOURNEYS_DIST: ${{ github.workspace }}/dist
+      JOURNEYS_PREFIX: /                                         # the rpms' files where rpm puts them, /opt/paperboat-launcher too
+      # what each project's journeys use (Articula's Export station packs with Simplicial's `paperboat pack`)
+      JOURNEYS_APPS: ${{ matrix.project == 'together' && 'simplicial julix' || matrix.project == 'articula' && 'articula simplicial' || matrix.project == 'launcher' && 'none' || matrix.project }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # a caller's run checks out its pin (inputs.ref), not its own repository; a run of this repository's, its commit
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || github.sha }}
+          sparse-checkout: journeys
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: paperboatlab/paperboat-examples
+          ref: ${{ env.EXAMPLES }}
+          path: examples
+      - run: echo "JOURNEYS_EXAMPLES=$GITHUB_WORKSPACE/examples" >> "$GITHUB_ENV"
+      # off the checkout (an example's folder is read-only to the apps)
+      # no package cache: files a container wrote come back from actions/cache owned by the runner, which the next
+      # run's containers can't use (a Julia session then exits at once); a release's run is cold anyway
+      - run: echo "JOURNEYS_ROOT=$RUNNER_TEMP/journeys-run" >> "$GITHUB_ENV" && echo "JOURNEYS_DEPS=$RUNNER_TEMP/journeys-deps" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with: { node-version: 22 }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm2cpio cpio xvfb podman
+      # a runtime installs packages (Julia's, the Modelica library) from a container with the network: it must reach it
+      - run: |
+          podman info --format '{{.Host.NetworkBackend}} {{.Host.Pasta.Executable}} {{.Host.Slirp4NetNS.Executable}}'
+          podman run --rm docker.io/library/python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b \
+            python3 -c "import socket; print('containers resolve github.com:', socket.gethostbyname('github.com'))"
+      # the newest releases (or the versions asked for), then the calling run's own files over them
+      - env: { VERSIONS: "${{ inputs.versions }}" }
+        run: |
+          # shellcheck disable=SC2086 # the versions are words
+          journeys/fetch.sh "$JOURNEYS_DIST" $VERSIONS | tee fetched.txt
+          { echo '### Installed'; echo; echo '| release | |'; echo '| --- | --- |'; sed 's/^\(.*\) \(.*\)$/| \1 | \2 (fetched) |/' fetched.txt; } >> "$GITHUB_STEP_SUMMARY"
+      - if: inputs.artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with: { pattern: "${{ inputs.artifacts }}", path: own, merge-multiple: true }
+      - if: inputs.artifacts
+        run: |
+          for f in own/*.rpm own/*.tar.gz; do  # each replaces the fetched one of its package (paperboat-cli, julix, …)
+            [ -e "$f" ] || continue
+            n=$(basename "$f") && rm -f "$JOURNEYS_DIST/${n%%-[0-9]*}"-[0-9]*
+            cp "$f" "$JOURNEYS_DIST"/
+            echo "| $n | this run's own build |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          ls -l "$JOURNEYS_DIST"
+      - run: npm ci
+        working-directory: journeys
+      # the guard first: a run only ever wipes folders it made (owned.ts), never the user's own
+      - run: node --test --experimental-strip-types owned.test.ts
+        working-directory: journeys
+      - run: xvfb-run -a npx playwright test --project ${{ matrix.project }}
+        working-directory: journeys
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: journeys-${{ matrix.project }}
+          path: |
+            journeys/shots
+            journeys/report
+            journeys/test-results
+            ${{ runner.temp }}/journeys-run/run/*.log
+            ${{ runner.temp }}/journeys-run/run/sessions/*.log
+          retention-days: 14

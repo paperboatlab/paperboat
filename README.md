@@ -28,6 +28,7 @@ runtimes/            the shipped runtimes: runtime.toml and lib/ (the runtime li
 images/              the runtime images' recipe and versions (published by CI to ghcr.io)
 cmake/               the installed CMake package's config
 tests/               unit tests, and container tests against real podman
+journeys/            the user journeys against the release builds (journeys/README.md): a tag's release waits on them
 ```
 
 ## Build
@@ -61,6 +62,8 @@ What CI runs, as scripts you can run the same way: [scripts/README.md](scripts/R
 `cd build && cpack -G RPM` or `cpack -G DEB` (Linux), or `cpack -G productbuild` (macOS) makes `paperboat-cli` (the CLI,
 the daemon, runtimes, registries) and `paperboat-devel` (headers, library, `find_package(paperboat)`);
 the CLI requires devel. CI builds rpm and deb x86_64 and macOS arm64, and the Launcher's rpm, deb and dmg ([package.yml](.github/workflows/package.yml)).
+A `v*` tag's release is published only after the user journeys ([journeys/](journeys/README.md), [journeys.yml](.github/workflows/journeys.yml))
+pass on its rpms with the newest apps. A fork's tag runs the whole gate and publishes nothing: that is how a change to it is tried.
 
 On macOS the pkg and the dmg aren't notarized yet, so Gatekeeper quarantines them when downloaded: clear that before
 opening them (the Launcher's app, once copied out of the dmg, too), or macOS says they can't be opened or are damaged.

@@ -339,16 +339,17 @@ jobs:
         with: { name: macos-launcher-arm64, path: apps/launcher/release/*.dmg }
 
   # the packages as a user installs them, with the newest apps: no release is published until the user journeys pass
-  # (paperboat-examples journeys/: every app's, the Launcher's), so a failure stops the release here
+  # (journeys/: every app's, the Launcher's), so a failure stops the release here
   journeys:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [rpm-x64, rpm-launcher-x64]
     permissions: { contents: read }
-    uses: paperboatlab/paperboat-examples/.github/workflows/journeys.yml@45c6fb92b07c12c88bafd79f5e8beb62be27e7fd
-    with: { app: paperboat, artifacts: "rpm-*", ref: 45c6fb92b07c12c88bafd79f5e8beb62be27e7fd }  # the same pin: the specs that go with the workflow
+    uses: ./.github/workflows/journeys.yml
+    with: { app: paperboat, artifacts: "rpm-*", ref: "${{ github.sha }}", repository: "${{ github.repository }}" }  # this commit's specs, with the workflow they go with
 
+  # a fork's tag runs everything up to here (the release gate tried on a test tag) and publishes nothing
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'paperboatlab/paperboat'
     needs: [rpm-x64, rpm-launcher-x64, deb-x64, deb-launcher-x64, macos-arm, macos-launcher-arm, journeys]
     runs-on: ubuntu-24.04
     permissions: { contents: write, id-token: write, attestations: write }  # the release upload; its files' provenance
