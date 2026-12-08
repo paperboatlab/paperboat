@@ -2712,6 +2712,108 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
   REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
 }
 
+// pb#444 (QA of P8): a waiting toolkit whose plugin couldn't build (no CMake) when Simplicial came was left half
+// written and waited for good: doctor said to install the package again, install said it was installed, and --fix did
+// nothing. Now the failed install takes out what it wrote, its record keeps why, doctor says it, and --fix tries again.
+TEST_CASE("a waiting add-on whose install fails when its kind comes: taken out, said by doctor, installed by --fix", "[cli][package-install]") {
+  const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data", kits = kHome / "demo-kits";
+  const fs::path broken = kHome / "demo-broken";  // while it is there, an install writes half the kit, then fails
+  fs::create_directories(src / "bin");
+  fs::create_directories(data);
+  fs::remove_all(kits);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n"
+                                     << "list = [\"kit\", \"list\", \"--json\"]\n";
+  std::ofstream(src / "bin" / "demo")
+      << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nK='" << kits.string() << "'\n"
+      << "case \"$2\" in\n"
+      << "install) mkdir -p \"$K/$3\"; if [ -e '" << broken.string() << "' ]; then echo 'kit \"'$3'\" installed but its plugin did not build: cmake configure failed:' >&2;"
+      << " echo 'sh: line 1: cmake: command not found' >&2; exit 1; fi; touch \"$K/$3/plugin\";;\n"
+      << "uninstall) rm -rf \"$K/$3\";;\n"
+      << "list) printf '['; s=; for d in \"$K\"/*/; do [ -d \"$d\" ] || continue; n=${d%/}; printf '%s{\"name\":\"%s\",\"installed\":true}' \"$s\" \"${n##*/}\"; s=,; done; echo ']';;\n"
+      << "esac\nexit 0\n";
+  fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
+                                       "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
+  fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
+  fs::remove(log);
+
+  const fs::path dir = package_folder("waiter", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, data).ok());
+  REQUIRE(record("kit-a")["state"] == "pending");
+
+  // its kind comes, and the install fails: the app is still installed, the kit taken out again, and why is kept
+  std::ofstream(broken) << "";
+  auto r = cli({"app", "install", "demo", "--from", src.string()}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("still waits"));
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a"));
+  CHECK_FALSE(fs::exists(kits / "kit-a"));  // the app doesn't list it as installed
+  CHECK(record("kit-a")["state"] == "pending");
+  CHECK_THAT(record("kit-a")["failed"].get<std::string>(), ContainsSubstring("cmake: command not found"));
+
+  // doctor says it waits, and why; never "install the package again", which says it is installed
+  r = cli({"package", "doctor", "--json"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  json said = json::parse(r.stdout_text);
+  REQUIRE(said["problems"].size() == 1);
+  CHECK_THAT(said["problems"][0]["what"].get<std::string>(), ContainsSubstring("demo-kit kit-a of package waiter still waits"));
+  CHECK_THAT(said["problems"][0]["what"].get<std::string>(), ContainsSubstring("cmake: command not found"));
+  CHECK_THAT(said["problems"][0]["fix"].get<std::string>(), ContainsSubstring("paperboat package doctor --fix installs it"));
+  r = cli({"package", "install", "--from", dir.string()}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("still waits"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat package doctor --fix"));
+
+  // --fix while it still can't build: it tries, it still waits, nothing is left half written
+  r = cli({"package", "doctor", "--fix"}, data);
+  CHECK(r.exit_code == 1);
+  CHECK_FALSE(fs::exists(kits / "kit-a"));
+  CHECK(record("kit-a")["state"] == "pending");
+
+  // what it lacked is there now: --fix installs it, and the package is whole
+  fs::remove(broken);
+  r = cli({"package", "doctor", "--fix", "--json"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 0);
+  said = json::parse(r.stdout_text);
+  CHECK_THAT(said["fixed"].dump(), ContainsSubstring("installed the waiting add-on demo-kit kit-a of package waiter"));
+  CHECK(fs::exists(kits / "kit-a" / "plugin"));
+  CHECK(record("kit-a")["state"] == "installed");
+  CHECK(record("kit-a")["owner"] == "waiter");
+  CHECK_FALSE(record("kit-a").contains("failed"));
+  CHECK(packages_installed()[0]["pending"] == 0);
+  CHECK(cli({"package", "doctor"}, data).exit_code == 0);
+
+  REQUIRE(cli({"package", "remove", "waiter"}, data).ok());
+  CHECK_FALSE(fs::exists(kits / "kit-a"));
+  REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}
+
+// A loose add-on whose install fails is taken out again by the app's own remove; one that was there before stays.
+TEST_CASE("addon add: an app's install that fails takes out what it wrote, never what was there (pb#444)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("unused", kKit);
+  auto r = cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string(), "--name", "breaks"});
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("could not install demo-kit breaks"));
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall breaks"));
+  CHECK(record("breaks").is_null());
+
+  // the app says it has `breaks` already: a failed install again leaves it as it was
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"breaks","installed":true}])";
+  fs::remove(log);
+  r = cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string(), "--name", "breaks"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));
+  fs::remove(kHome / "demo-list.json");
+  remove_app("demo");
+}
+
 // ── making packages (pb#255): `package new` and `package pack` ──
 
 TEST_CASE("package new: a manifest to start from, that reads", "[cli][package-install]") {
