@@ -28,6 +28,8 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
+#include <csignal>
 #endif
 
 using namespace paperboat;
@@ -538,6 +540,185 @@ TEST_CASE("daemon stop: paperboatd is gone in moments", "[cli]") {
   CHECK(cli({"daemon", "stop"}).ok());
   CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(15));
   CHECK(cli({"daemon", "status"}).exit_code == 1);
+  fs::remove_all(kHome);
+}
+
+namespace {
+
+// A paperboatd of another version on the CLI's socket, as an upgrade leaves the one before running (QA of 0.5.0, B1):
+// hello says 0.0.1, ps lists one running lease when `busy`, and shutdown (written down in `said`) ends it. It lets go of
+// its socket before it answers a shutdown, as a real one has stopped listening by then.
+struct OldDaemon {
+  fs::path socket = kHome / "run" / "control.sock", said = kHome / "old-daemon-said";
+  int pid = -1;
+  explicit OldDaemon(bool busy) {
+    fs::create_directories(socket.parent_path());
+    std::ofstream(kHome / "old-daemon.py")
+        << "import json, os, socket, sys\npath, said, busy = sys.argv[1], sys.argv[2], sys.argv[3] == 'busy'\n"
+           "s = socket.socket(socket.AF_UNIX)\ns.bind(path)\ns.listen()\n"
+           "lease = {'id': 'l1', 'runtime': 'python@3.12', 'state': 'running', 'owner': 'simplicial', 'project': '/p', 'mode': 'session'}\n"
+           "while True:\n"
+           "  c, _ = s.accept()\n  f = c.makefile('rw')\n"
+           "  for line in f:\n"
+           "    r = json.loads(line)\n    op = r['op']\n    open(said, 'a').write(json.dumps(r) + '\\n')\n"
+           "    if op == 'hello': res = {'protocol': 'paperboat-control/0', 'version': '0.0.1', 'pid': os.getpid()}\n"
+           "    elif op == 'ps': res = [lease] if busy else []\n"
+           "    elif op == 'shutdown': os.unlink(path); res = {}\n"
+           "    else: f.write(json.dumps({'id': r['id'], 'ok': False, 'error': 'old: no ' + op}) + '\\n'); f.flush(); continue\n"
+           "    f.write(json.dumps({'id': r['id'], 'ok': True, 'result': res}) + '\\n'); f.flush()\n"
+           "    if op == 'shutdown': sys.exit(0)\n";
+    pid = ProcessRunner::run_detached({"python3", (kHome / "old-daemon.py").string(), socket.string(), said.string(), busy ? "busy" : "idle"});
+    for (int i = 0; i < 50 && !fs::exists(socket); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    REQUIRE(fs::exists(socket));
+  }
+  // whether it ended (by a shutdown) within a few seconds; reaped
+  bool ended() {
+    for (int i = 0; i < 50; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(100)))
+      if (::waitpid(pid, nullptr, WNOHANG) == pid) return pid = -1, true;
+    return false;
+  }
+  std::string ops() const {
+    std::ifstream in(said);
+    std::string out;
+    for (std::string line; std::getline(in, line);) out += json::parse(line)["op"].get<std::string>() + " ";
+    return out;
+  }
+  ~OldDaemon() {
+    if (pid > 0) ::kill(pid, SIGKILL), ::waitpid(pid, nullptr, 0);
+  }
+};
+
+}  // namespace
+
+// An upgrade leaves the paperboatd before running: it served on with its own runtime registry, so modules were built
+// with the old build image and Simplicial said "this Paperboat is too old" (QA of 0.5.0, B1). On connect the CLI asks
+// its version: one of another version is restarted when nothing runs in it, else it serves and one line says so.
+TEST_CASE("a paperboatd of another version is restarted when nothing runs in it, else the CLI says so", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  const std::string version = cli({"--version"}).stdout_text.substr(std::string("paperboat ").size());
+  SECTION("nothing runs in it: stopped, and this version's starts") {
+    OldDaemon old(false);
+    const auto r = cli({"runtime", "ps", "--json"}, {}, env);
+    REQUIRE(r.ok());
+    CHECK(json::parse(r.stdout_text) == json::array());  // the new one's
+    CHECK(old.ended());
+    CHECK_THAT(old.ops(), ContainsSubstring("shutdown"));
+    CHECK(r.stderr_text.empty());
+    const auto s = cli({"daemon", "status", "--json"});
+    REQUIRE(s.ok());
+    CHECK(json::parse(s.stdout_text)["version"].get<std::string>() + "\n" == version);
+    CHECK(cli({"daemon", "stop"}).ok());
+  }
+  SECTION("a runtime runs in it: kept, serving, and one line says what to do") {
+    OldDaemon old(true);
+    const auto r = cli({"runtime", "ps", "--json"}, {}, env);
+    REQUIRE(r.ok());
+    CHECK(json::parse(r.stdout_text)[0]["id"] == "l1");  // the old one's
+    CHECK_FALSE(old.ended());
+    CHECK_THAT(old.ops(), !ContainsSubstring("shutdown"));
+    CHECK(r.stderr_text == "paperboatd 0.0.1 still runs, not " + version.substr(0, version.size() - 1) +
+                               " as this paperboat: 1 runtime runs in it; paperboat daemon stop restarts it and ends that runtime\n");
+  }
+  fs::remove_all(kHome);
+}
+
+// The package's %posttrans (and the deb's postinst) stops a user's paperboatd only when nothing runs in it:
+// `daemon stop --if-idle`, which leaves a busy one running and says so.
+TEST_CASE("daemon stop --if-idle stops paperboatd only when nothing runs in it", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  {
+    OldDaemon old(true);
+    const auto r = cli({"daemon", "stop", "--if-idle"});
+    CHECK(r.exit_code == 1);
+    CHECK(r.stdout_text == "paperboatd 0.0.1 keeps running: 1 runtime runs in it\n");
+    CHECK_FALSE(old.ended());
+    CHECK_THAT(old.ops(), !ContainsSubstring("shutdown"));
+  }
+  fs::remove(kHome / "run" / "control.sock");
+  {
+    OldDaemon old(false);
+    CHECK(cli({"daemon", "stop", "--if-idle"}).ok());
+    CHECK(old.ended());
+  }
+  // a paperboatd of this version refuses the stop itself when a runtime runs (no race with an acquire): here it runs none
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, env).ok());
+  CHECK(cli({"daemon", "stop", "--if-idle"}).ok());
+  CHECK(cli({"daemon", "status"}).exit_code == 1);
+  fs::remove_all(kHome);
+}
+
+// A paperboatd whose binary was replaced (an upgrade: rpm, deb or the macOS pkg) exits once nothing runs in it and no
+// request is under way, whoever is connected: the next client, an app's own connection too, starts the new one.
+TEST_CASE("paperboatd exits when its binary is replaced and nothing runs in it", "[cli]") {
+  const fs::path bin = kHome / "bin", sock = kHome / "run2" / "control.sock";
+  fs::create_directories(bin);
+  fs::create_directories(sock.parent_path());
+  fs::copy_file(std::string(PAPERBOAT_BIN_DIR) + "/paperboatd", bin / "paperboatd");
+  const int pid = ProcessRunner::run_detached({(bin / "paperboatd").string(), "--socket", sock.string(), "--state", (kHome / "state").string(),
+                                               "--idle-exit", "0"},
+                                              {}, {{"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_HOME", kHome.string()}}, kHome / "daemon.log");
+  REQUIRE(pid > 0);
+  for (int i = 0; i < 100 && !fs::exists(sock); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  REQUIRE(fs::exists(sock));
+  ControlClient events(sock, false);  // a subscriber, as the Launcher's: it doesn't hold the old one up
+  events.call("subscribe");
+  const auto gone = [&](int tenths) {
+    for (int i = 0; i < tenths; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(100)))
+      if (::waitpid(pid, nullptr, WNOHANG) == pid) return true;
+    return false;
+  };
+  CHECK_FALSE(gone(40));  // its own binary: it stays
+  fs::copy_file(bin / "paperboatd", bin / "paperboatd.new");
+  fs::rename(bin / "paperboatd.new", bin / "paperboatd");  // as rpm and dpkg replace a file
+  const bool ended = gone(150);
+  if (!ended) ::kill(pid, SIGKILL), ::waitpid(pid, nullptr, 0);
+  CHECK(ended);
+  std::ifstream in(kHome / "daemon.log");
+  CHECK_THAT(std::string((std::istreambuf_iterator<char>(in)), {}), ContainsSubstring("was replaced"));
+  fs::remove_all(kHome);
+}
+
+// The package's %posttrans (rpm) and postinst (deb) after an upgrade: each user's paperboatd that runs the replaced
+// /usr/bin/paperboatd is asked, as that user and on its own socket, to stop if nothing runs in it; nothing else is
+// touched. A stand-in /proc (PAPERBOAT_PROC), getent and runuser, runuser saying its words.
+TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", "[cli]") {
+  const fs::path bin = kHome / "stubs", proc = kHome / "proc", said = kHome / "said", home = kHome / "user";
+  fs::create_directories(bin);
+  std::ofstream(bin / "getent") << "#!/bin/sh\n[ \"$2\" = 1234 ] && echo 'someone:x:1234:1234::" << home.string() << ":/bin/sh'\n"
+                                << "[ \"$2\" = 1235 ] && echo 'other:x:1235:1235::/home/other:/bin/sh'\nexit 0\n";
+  std::ofstream(bin / "runuser") << "#!/bin/sh\necho \"$*\" >> '" << said.string() << "'\n";
+  for (const char* f : {"getent", "runuser"}) fs::permissions(bin / f, fs::perms::owner_all);
+  const auto process = [&](const std::string& pid, const std::string& exe, int uid, const std::vector<std::string>& argv) {
+    fs::create_directories(proc / pid);
+    fs::create_symlink(exe, proc / pid / "exe");
+    std::ofstream(proc / pid / "status") << "Name:\tx\nUid:\t" << uid << "\t" << uid << "\t" << uid << "\t" << uid << "\n";
+    std::ofstream cmdline(proc / pid / "cmdline");
+    for (const auto& a : argv) cmdline << a << '\0';
+  };
+  process("100", "/usr/bin/paperboatd (deleted)", 1234, {"/usr/bin/paperboatd", "--socket", "/run/user/1234/paperboat/control.sock"});
+  process("101", "/usr/bin/paperboatd (deleted)", 1235, {"/usr/bin/paperboatd", "--socket", "/tmp/a b/control.sock"});
+  process("200", "/home/dev/paperboat/build/paperboatd (deleted)", 1234, {"paperboatd", "--socket", "/x/control.sock"});  // a checkout's
+  process("300", "/usr/bin/paperboatd", 1234, {"/usr/bin/paperboatd", "--socket", "/y/control.sock"});  // the new one already
+  process("400", "/usr/bin/python3", 1234, {"python3", "--socket", "/z/control.sock"});
+  process("500", "/usr/bin/paperboatd (deleted)", 1234, {"/usr/bin/paperboatd"});  // no socket named: not one the CLI started
+  for (const char* arg : {"", "configure", "1"}) {
+    fs::remove(said);
+    std::vector<std::string> argv = {"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh"};
+    if (*arg) argv.emplace_back(arg);
+    const auto r = ProcessRunner::run_sync(argv, {}, {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_PROC", proc.string()}});
+    CHECK(r.ok());
+    std::ifstream in(said);
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(in, line);) lines.push_back(line);
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0] == "-u someone -- env HOME=" + home.string() + " /usr/bin/paperboat daemon stop --if-idle --socket /run/user/1234/paperboat/control.sock");
+    CHECK(lines[1] == "-u other -- env HOME=/home/other /usr/bin/paperboat daemon stop --if-idle --socket /tmp/a b/control.sock");
+  }
+  // dpkg's postinst on an aborted upgrade or remove: nothing
+  fs::remove(said);
+  CHECK(ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh", "abort-upgrade"}, {},
+                                {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_PROC", proc.string()}}).ok());
+  CHECK_FALSE(fs::exists(said));
   fs::remove_all(kHome);
 }
 
