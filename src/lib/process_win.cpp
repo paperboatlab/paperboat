@@ -511,7 +511,8 @@ bool ProcessRunner::kill_pgid(int pgid, int sig, int timeout_ms) {
 
 std::string ProcessRunner::read_cmdline(int) { return {}; }  // not available without WMI; callers treat empty as unknown
 
-// No other process's environment without reading its memory: a session's tree is its job (kill_pgid) on Windows.
+// No other process's environment without reading its memory. A session's stop ends its server's tree instead
+// (kill_pgid: taskkill /T, by parent pid), which holds what the server started, detached too, while the server runs.
 std::vector<int> ProcessRunner::started_with(std::string_view) { return {}; }
 bool ProcessRunner::kill_started_with(std::string_view, int, int) { return true; }
 

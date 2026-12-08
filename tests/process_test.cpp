@@ -7,6 +7,7 @@
 #include <fstream>
 #include <sstream>
 #include <thread>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -225,6 +226,32 @@ TEST_CASE("process: kill_pgid returns once the group's leader is gone") {
   ProcessRunner::kill_pid(parent);
   waitpid(parent, nullptr, 0);
   fs::remove(file);
+}
+#endif
+
+#ifndef _WIN32
+// session stop (QA of 0.5.0, S1): only this user's processes started with the exact entry, each by a handle on that
+// process (a pidfd on Linux), so none that merely shares a prefix of the tag, or wasn't started with it, is touched.
+TEST_CASE("process: kill_started_with ends only the processes started with that entry") {
+  const std::string tag = "PB_TEST_SESSION=t-" + std::to_string(::getpid());
+  const int tagged = ProcessRunner::run_detached({"sleep", "60"}, {}, {{"PB_TEST_SESSION", "t-" + std::to_string(::getpid())}});
+  const int longer = ProcessRunner::run_detached({"sleep", "60"}, {}, {{"PB_TEST_SESSION", "t-" + std::to_string(::getpid()) + "0"}});
+  const int plain = ProcessRunner::run_detached({"sleep", "60"});
+  REQUIRE(tagged > 0);
+  REQUIRE(longer > 0);
+  REQUIRE(plain > 0);
+  REQUIRE(wait_for([&] { return ProcessRunner::started_with(tag).size() == 1; }));
+  CHECK(ProcessRunner::started_with(tag) == std::vector<int>{tagged});
+  CHECK(ProcessRunner::kill_started_with(tag, 15, 3000));
+  CHECK(waitpid(tagged, nullptr, 0) == tagged);
+  CHECK(ProcessRunner::is_alive(longer));
+  CHECK(ProcessRunner::is_alive(plain));
+  CHECK(ProcessRunner::started_with(tag).empty());
+  CHECK(ProcessRunner::kill_started_with(tag, 15, 3000));  // nothing left: nothing to do
+  for (const int pid : {longer, plain}) {
+    ProcessRunner::kill_pid(pid);
+    waitpid(pid, nullptr, 0);
+  }
 }
 #endif
 

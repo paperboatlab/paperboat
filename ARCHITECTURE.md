@@ -98,9 +98,13 @@ flowchart LR
   `<runtime dir>/sessions/<app>-<port>.json` (with its `tag`) and its log beside it; a session whose process is gone is
   dropped when listed. `session stop` (and `app stop`, `session restart`) ends the server's process group and every
   process of the user's that was started with its tag, so also what the server started in a session of its own
-  (`setsid`: Simplicial's scratchpad and stations). What must outlive it never carries the tag: the CLI starts the
-  Launcher and the browser without it, a session started from a session gets its own, and paperboatd runs itself
-  again without it however it was started. App servers are native processes; only runtimes go through paperboatd.
+  (`setsid`: Simplicial's scratchpad and stations). Those are found by the environment each was started with
+  (`/proc/<pid>/environ`; `KERN_PROCARGS2` on macOS), only among the user's own processes, and each is held by a pidfd on
+  Linux (elsewhere looked at again before each signal), so a process that took a pid since is never signalled; Windows
+  ends the server's tree instead (`taskkill /T`). What must outlive it never carries the tag: the CLI starts the
+  Launcher and the browser without it, a session started from a session gets its own, paperboatd runs itself
+  again without it however it was started, and an app server drops it for what it opens for the user (a folder in the
+  file manager: `xdg-open`, `open`, `explorer`). App servers are native processes; only runtimes go through paperboatd.
   Opened (no `--no-open`), the app's page goes to a **Paperboat window**: a running Launcher is asked on its socket
   (`<userData>/launcher.sock`: `$PAPERBOAT_LAUNCHER_SOCKET` in what it started, else that known path, `<home>/launcher`
   with `PAPERBOAT_HOME`; JSON lines `{"op": "open", "args": {"url", "title"}}` as paperboatd's, 5 s), so no second

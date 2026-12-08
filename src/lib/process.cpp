@@ -15,9 +15,13 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #ifdef __APPLE__
 #include <libproc.h>     // proc_listallpids
 #include <sys/sysctl.h>  // KERN_PROCARGS2
+#endif
+#ifdef __linux__
+#include <sys/syscall.h>  // pidfd_open, pidfd_send_signal
 #endif
 
 extern char** environ;
@@ -482,33 +486,92 @@ bool started_with_entry(int pid, std::string_view entry) {
 #endif
 }
 
-// Alive and not a zombie: a process that ended stays one until its parent reaps it, and answers kill(pid, 0) until then.
-bool running(int pid) {
-  if (kill(pid, 0) != 0) return false;
-#ifdef __linux__
-  std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
-  std::string line;
-  if (std::getline(stat, line))
-    if (const auto close = line.rfind(')'); close != std::string::npos && close + 2 < line.size()) return line[close + 2] != 'Z';
+// This user's: another user's process is never one of a session's, even for a root CLI that could read its environment.
+bool ours(int pid) {
+#ifdef __APPLE__
+  proc_bsdinfo info{};
+  return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == static_cast<int>(sizeof(info)) && info.pbi_uid == geteuid();
+#else
+  struct stat st{};
+  return ::stat(("/proc/" + std::to_string(pid)).c_str(), &st) == 0 && st.st_uid == geteuid();
 #endif
-  return true;
+}
+
+// A process found with a session's tag. On Linux it is held by a pidfd, so a signal never reaches another process that
+// took its pid once it ended; elsewhere (macOS, a kernel before 5.3) its pid is looked at again before each signal.
+class Tagged {
+ public:
+  Tagged(int pid, std::string_view entry) : pid_(pid), entry_(entry) {
+#if defined(__linux__) && defined(SYS_pidfd_open)
+    fd_ = static_cast<int>(::syscall(SYS_pidfd_open, pid, 0));
+#endif
+  }
+  Tagged(Tagged&& o) noexcept : pid_(o.pid_), fd_(std::exchange(o.fd_, -1)), entry_(o.entry_) {}
+  Tagged(const Tagged&) = delete;
+  Tagged& operator=(const Tagged&) = delete;
+  Tagged& operator=(Tagged&&) = delete;
+  ~Tagged() { if (fd_ >= 0) ::close(fd_); }
+
+  int pid() const { return pid_; }
+  // Still running, and still that process: with a pidfd, whatever then took its pid doesn't count.
+  bool alive() const {
+    if (fd_ >= 0) {
+      pollfd p{fd_, POLLIN, 0};
+      return ::poll(&p, 1, 0) == 0;  // readable once it has ended (a zombie too)
+    }
+    return running(pid_) && ours(pid_) && started_with_entry(pid_, entry_);
+  }
+  // The pid's process is one with the tag: read after the pidfd was opened, and true only if the pidfd's process still
+  // runs after, so what was read was its own.
+  bool tagged() const { return ours(pid_) && started_with_entry(pid_, entry_) && alive(); }
+  void signal(int sig) const {
+#if defined(__linux__) && defined(SYS_pidfd_send_signal)
+    if (fd_ >= 0) { ::syscall(SYS_pidfd_send_signal, fd_, sig, nullptr, 0); return; }
+#endif
+    if (alive()) ::kill(pid_, sig);
+  }
+
+ private:
+  // Alive and not a zombie: a process that ended stays one until its parent reaps it, and answers kill(pid, 0) until then.
+  static bool running(int pid) {
+    if (::kill(pid, 0) != 0) return false;
+#ifdef __linux__
+    std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+    std::string line;
+    if (std::getline(stat, line))
+      if (const auto close = line.rfind(')'); close != std::string::npos && close + 2 < line.size()) return line[close + 2] != 'Z';
+#endif
+    return true;
+  }
+
+  int pid_;
+  int fd_ = -1;
+  std::string_view entry_;
+};
+
+// This user's processes but this one and init, started with `entry`.
+std::vector<Tagged> find_tagged(std::string_view entry) {
+  std::vector<Tagged> out;
+  const int self = static_cast<int>(getpid());
+  for (const int pid : all_pids())
+    if (pid > 1 && pid != self && ours(pid))
+      if (Tagged t(pid, entry); t.tagged()) out.push_back(std::move(t));
+  return out;
 }
 
 }  // namespace
 
 std::vector<int> ProcessRunner::started_with(std::string_view entry) {
   std::vector<int> out;
-  const int self = static_cast<int>(getpid());
-  for (const int pid : all_pids())
-    if (pid > 1 && pid != self && started_with_entry(pid, entry)) out.push_back(pid);
+  for (const Tagged& t : find_tagged(entry)) out.push_back(t.pid());
   return out;
 }
 
 bool ProcessRunner::kill_started_with(std::string_view entry, int sig, int timeout_ms) {
-  const std::vector<int> pids = started_with(entry);
-  for (const int pid : pids) kill(pid, sig);
-  return wait_or_kill([&pids] { return std::ranges::any_of(pids, running); },
-                      [&pids](int s) { for (const int pid : pids) kill(pid, s); }, timeout_ms);
+  const std::vector<Tagged> found = find_tagged(entry);
+  for (const Tagged& t : found) t.signal(sig);
+  return wait_or_kill([&found] { return std::ranges::any_of(found, [](const Tagged& t) { return t.alive(); }); },
+                      [&found](int s) { for (const Tagged& t : found) t.signal(s); }, timeout_ms);
 }
 
 std::string ProcessRunner::read_cmdline(int pid) {
