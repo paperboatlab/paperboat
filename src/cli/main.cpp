@@ -783,6 +783,15 @@ json releases_of(const std::string& repo, std::chrono::seconds max_age, json* st
   const fs::path kept = paths::home() / "cache" / "releases" / (key + ".json"), ask_file = kept.parent_path() / (key + ".ask");
   const auto read = [](const fs::path& f) -> json { try { return json::parse(std::ifstream(f)); } catch (...) { return nullptr; } };
   std::error_code ec;
+  // written beside it and renamed over it: another paperboat reading it at that moment (the Launcher polls app list from
+  // two places) reads the old one or the new one, never an empty one it would take for no back-off
+  const auto put = [&](const fs::path& f, const json& j) {
+    fs::create_directories(f.parent_path(), ec);
+    const fs::path tmp = f.parent_path() / ("." + f.filename().string() + "." + std::to_string(::getpid()));
+    std::ofstream(tmp) << j.dump();
+    fs::rename(tmp, f, ec);
+    if (ec) fs::remove(tmp, ec);
+  };
   const auto at = fs::last_write_time(kept, ec);
   const bool have = !ec;
   if (have && max_age.count() > 0 && fs::file_time_type::clock::now() - at < max_age) return read(kept);
@@ -791,16 +800,13 @@ json releases_of(const std::string& repo, std::chrono::seconds max_age, json* st
       (ask.contains("limit") && !ask["limit"].is_boolean()))
     ask = json::object();
   const std::time_t now = std::time(nullptr);
-  const auto failed = [&](bool limit, std::time_t retry) {
-    ask["retry"] = retry;
-    ask["limit"] = limit;
-    fs::create_directories(kept.parent_path(), ec);
-    std::ofstream(ask_file) << ask.dump();
+  const auto failed = [&](bool limit, std::time_t retry, bool asked = true) {
+    if (asked) ask["retry"] = retry, ask["limit"] = limit, put(ask_file, ask);  // backing off, nothing new to keep
     if (stale) *stale = {{"reason", limit ? "limit" : "offline"}, {"retry", retry}};
     return have ? read(kept) : json(nullptr);
   };
   if (max_age.count() > 0 && ask.value("retry", std::time_t{0}) > now)  // backing off: a poll doesn't ask again
-    return failed(ask.value("limit", false), ask["retry"].get<std::time_t>());
+    return failed(ask.value("limit", false), ask["retry"].get<std::time_t>(), false);
 
   auto curl = github_curl(github_slug(repo) + "/releases?per_page=30", "application/vnd.github+json");
   if (have && ask.contains("etag")) curl.insert(curl.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
@@ -832,17 +838,16 @@ json releases_of(const std::string& repo, std::chrono::seconds max_age, json* st
   if (status == 304 && have) {
     fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);
     ask.erase("retry");
-    std::ofstream(ask_file) << ask.dump();
+    put(ask_file, ask);
     return read(kept);
   }
   if ((status == 403 || status == 429) && remaining == 0) return failed(true, reset > now ? std::min<std::time_t>(reset, now + 3600) : now + 300);
   json out = nullptr;
   if (status == 200) try { out = json::parse(body); } catch (...) {}
   if (!out.is_array() && status != 404) return failed(false, now + 300);
-  fs::create_directories(kept.parent_path(), ec);
-  std::ofstream(kept) << out.dump();  // a 404 is kept too ("null"): the repo has no releases
+  put(kept, out);  // a 404 is kept too ("null"): the repo has no releases
   ask = etag.empty() ? json::object() : json{{"etag", etag}};
-  std::ofstream(ask_file) << ask.dump();
+  put(ask_file, ask);
   return out;
 }
 
