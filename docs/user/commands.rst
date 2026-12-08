@@ -180,7 +180,7 @@ Packages
      - Remove a Paperboat package and its add-ons (or a runtime package: ``addon remove``)
    * - ``package info --from <folder> | julia <package> [--refresh]``
      - A Paperboat package's add-ons, or a package in Julia's General registry
-   * - ``package install <name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite]``
+   * - ``package install <name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite] [--replace]``
      - Install a Paperboat package: each add-on where its kind goes (:doc:`../technical/packages`)
    * - ``package update [<package>…] [--pre] [--dry-run]``
      - Update packages to the newer version where each came from

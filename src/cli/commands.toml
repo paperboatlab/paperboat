@@ -241,7 +241,7 @@ group = "Packages"
 [[command]]
 id = "package.install"
 name = "package install"
-args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite]"
+args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite] [--replace]"
 desc = "Install a Paperboat package: each add-on where its kind goes"
 group = "Packages"
 

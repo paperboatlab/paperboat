@@ -483,6 +483,15 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    packages, it names each to remove, one after the other. The package's own record is never in the
    way: ``package update`` of a version that moves its own pin (humanize 4.11.0 to 4.12.3) replaces
    it, unless you or another package hold it too.
+
+   ``--replace`` takes the way out in one install when the add-on in the way is yours alone, at a
+   version Paperboat recorded (state ``replace``): the package's version takes its place, and the
+   record becomes the package's. Removing the package later removes it. If the install fails
+   anyway, yours is put back at the version you had, loose as it was. The refusal names it: "…; or
+   paperboat package install modelica-standard-library --replace, which puts 4.0.0+maint.om in its
+   place". This is how an MSL that Articula 0.3.0 added itself (Modelica 4.1.0, loose) makes way
+   for the index's ``modelica-standard-library`` (QA of P8, B4). Held by another package, it stays
+   a conflict.
 ``pending``
    No installed app or runtime takes its kind. It is recorded as waiting, with its own source, and
    installs when an app or runtime that takes the kind is installed (``app install``, or ``addon add

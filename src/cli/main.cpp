@@ -2873,7 +2873,7 @@ std::string shell_word(const std::string& w);
 
 // `project`: a folder an add-on was recorded in from before (package update); "": the user scope where the runtime has
 // one (pb#257), else skipped. `again`: the command that tries this package again, said after a conflict's way out.
-json package_plan(const PackageManifest& p, const std::string& project = "", const std::string& again = "") {
+json package_plan(const PackageManifest& p, const std::string& project = "", const std::string& again = "", bool replace = false) {
   const auto kinds = declared_kinds();
   const auto rows = load_state();
   json addons = json::array(), problems = json::array(), deps = json::array();
@@ -2914,7 +2914,12 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
             if (o != p.name) others.push_back(o);
           const bool yours = owner == "loose" || r["yours"].value_or(false);
           const bool in_way = yours || !others.empty();
-          if (a.source.type == "registry" && !a.source.version.empty() && in_way && have != a.source.version) {
+          if (a.source.type == "registry" && !a.source.version.empty() && in_way && have != a.source.version && replace && others.empty() &&
+              !have.empty()) {
+            // --replace (QA of P8, B4: Articula 0.3.0 added Modelica 4.1.0 loose, and the index's MSL 4.0.0 was refused):
+            // yours goes and the package's version takes its place, in one install; a failed install puts yours back
+            state = "replace", why = "replaces your " + a.name + " " + have + " with " + a.source.version + " → " + by[0]->label;
+          } else if (a.source.type == "registry" && !a.source.version.empty() && in_way && have != a.source.version) {
             std::string from, remove;
             for (std::size_t k = 0; k < others.size(); ++k) {
               from += (k ? ", " : "") + others[k];
@@ -2924,7 +2929,12 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
                                       (have.empty() ? a.name + " at a version Paperboat didn't record" : have) +
                                       (others.empty() ? " (added by you)" : " (from " + from + ")") + ": " +
                                       (others.empty() ? "paperboat addon remove " + shell_word(a.kind) + " " + shell_word(a.name) : remove) +
-                                      ", then " + (again.empty() ? "paperboat package install " + p.name : again);
+                                      ", then " + (again.empty() ? "paperboat package install " + p.name : again) +
+                                      // yours, at a version Paperboat recorded: one install can put the package's in its place
+                                      (others.empty() && !have.empty() && !again.starts_with("paperboat package update")
+                                           ? "; or " + (again.empty() ? "paperboat package install " + p.name : again) + " --replace, which puts " +
+                                                 a.source.version + " in its place"
+                                           : "");
           } else if (owner == "loose") state = "adopt", why = "already added: it becomes the package's too";
           else state = "share", why = "came with package " + owner + ": shared, removed with the last package that needs it";
         }
@@ -4651,7 +4661,8 @@ int package_install(Args& a) {
   }
   // from the indexes (install_from_index) it says its own words; else this folder, file or repository
   const json plan = package_plan(p, project, a.has("again") ? a.get("again")
-                                                            : "paperboat package install --from " + shell_word(from) + (hub ? " --hub " + shell_word(a.get("--hub")) : ""));
+                                                            : "paperboat package install --from " + shell_word(from) + (hub ? " --hub " + shell_word(a.get("--hub")) : ""),
+                                 a.has("--replace"));
   const int plan_code = plan["ok"].get<bool>() ? 0 : 1;
   if (a.has("--dry-run")) {
     if (a.json_out) return print_json(plan), plan_code;
@@ -4686,7 +4697,8 @@ int package_install(Args& a) {
     const auto kinds = declared_kinds();
     for (std::size_t i = 0; i < p.addons.size(); ++i) {
       const Addon& x = p.addons[i];
-      if (plan["addons"][i]["state"] != "install" || (x.source.type != "registry" && x.source.type != "git")) continue;  // a path isn't one a runtime adds
+      const std::string st = plan["addons"][i]["state"];
+      if ((st != "install" && st != "replace") || (x.source.type != "registry" && x.source.type != "git")) continue;  // a path isn't one a runtime adds
       for (const auto& k : kinds)
         if (k.kind == x.kind && !k.runtime.empty() && k.scope == "user")
           for_everyone[k.runtime].push_back(x.source.type == "git" ? PackageAdd{x.source.git, x.source.commit, true} : PackageAdd{x.name, x.source.version, false});
@@ -4699,6 +4711,7 @@ int package_install(Args& a) {
     std::string kind, name, where, source, commit;
   };
   std::vector<Done> installed, adopted, shared;
+  std::vector<Done> replaced;  // yours, at the version you had (`source`): put back if the install fails
   json pending = json::array(), skipped = json::array();
   {
     StdoutToStderr quiet;
@@ -4714,7 +4727,7 @@ int package_install(Args& a) {
           (state == "adopt" ? adopted : shared).push_back({x.kind, x.name, where, "", ""});
           continue;
         }
-        if (state != "install") {
+        if (state != "install" && state != "replace") {
           json item = {{"kind", x.kind}, {"name", x.name}, {"state", state}, {"why", step["why"]}};
           if (state == "pending") {  // what installing it later needs: the add-on's own source, and where the package was
             const auto& src = x.source;
@@ -4763,6 +4776,9 @@ int package_install(Args& a) {
         if (in_project) sub.opt["--project"] = project;
         else sub.opt.erase("--project");
         if (!for_everyone.empty()) sub.opt["checked"] = "1";  // checked above, with the package's others
+        if (state == "replace")  // the version you had, kept to put back: the add removes it as it replaces its record
+          for (const auto& r : load_state())
+            if (same_addon(r, x.kind, x.name, where)) replaced.push_back({x.kind, x.name, where, r["version"].value_or(std::string()), ""});
         if (const int code = addon_add(sub); code != 0) throw Failure(x.kind + " " + x.name + " failed (exit " + std::to_string(code) + ")", code);
         {  // the package's until the end, never yours, even if this is cut short here
           State m = load_all();
@@ -4786,6 +4802,19 @@ int package_install(Args& a) {
           undone += " " + it->kind + " " + it->name + ";";
         } catch (const std::exception& r) {
           undone += " " + it->kind + " " + it->name + " (could not be removed: " + r.what() + ");";
+        }
+      }
+      for (const auto& r : replaced) {  // yours again, at the version you had, loose as it was
+        Args sub = a;
+        sub.pos = {r.kind, r.name + "@" + r.source};
+        sub.opt = {{"--name", r.name}};
+        if (!r.where.empty()) sub.opt["--project"] = r.where;
+        sub.json_out = false;
+        try {
+          addon_add(sub);
+          undone += " your " + r.kind + " " + r.name + " " + r.source + " put back;";
+        } catch (const std::exception& x) {
+          undone += " your " + r.kind + " " + r.name + " " + r.source + " (could not be put back: " + x.what() + ");";
         }
       }
       const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
