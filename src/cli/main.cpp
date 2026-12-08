@@ -1366,7 +1366,9 @@ struct WaitedFor {
 std::vector<WaitedFor> try_waiting(Args& a, bool loud = true);
 std::string addon_version(const Addon& x, const PackageManifest& m);
 std::vector<std::string> sync_pins(Args& a, const std::string& app);
-void drop_pins(Args& a, const std::string& app);
+// the packages that came with an app go; those it pins still (`keep`, its pins as now) stay
+void drop_pins(Args& a, const std::string& app, const json& keep = json::object());
+json pins_of(const std::string& app);
 std::vector<std::string> pins_missing(const std::string& app);
 std::string app_label(const std::string& app);
 
@@ -1429,12 +1431,14 @@ void install_app_copy(Args& a, const std::string& app, const fs::path& from, con
 
 void remove_app(const std::string& app);
 
-// A package that failed: each app it put in place goes, and what was there comes back. Says what it put back.
-std::string put_back_apps(std::size_t mark) {
+// A package that failed: each app it put in place goes, and what was there comes back. Says what it put back. The
+// packages the app it put in place pinned go with it, and an app put back has its own pins again (review of #463).
+std::string put_back_apps(Args& a, std::size_t mark) {
   std::string said;
   while (g_app_swaps.size() > mark) {
     const AppSwap s = g_app_swaps.back();
     g_app_swaps.pop_back();
+    if (!s.had) drop_pins(a, s.app);
     remove_app(s.app);
     if (!s.had) continue;
     std::error_code ec;
@@ -1443,6 +1447,10 @@ std::string put_back_apps(std::size_t mark) {
     try {
       write_desktop_entry(s.app, registry_entry(s.app), !installed(s.app)["from"].get<std::string>().empty());
     } catch (const std::exception&) {
+    }
+    if (!ec) {  // its own pins: the ones the rolled-back app added go, the versions it moved come back
+      drop_pins(a, s.app, pins_of(s.app));
+      sync_pins(a, s.app);
     }
     said += ec ? " app " + s.app + " (could not be put back: " + ec.message() + ");" : " app " + s.app + " as it was;";
   }
@@ -5363,7 +5371,7 @@ int package_install(Args& a) {
           undone += " your " + r.kind + " " + r.name + " " + r.source + " (could not be put back: " + x.what() + ");";
         }
       }
-      undone += put_back_apps(swaps);
+      undone += put_back_apps(a, swaps);
       const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
       throw say("paperboat.msg.install-rolled-back", {{"package", p.name}, {"version", p.version}, {"error", e.what()}, {"undone", undone.empty() ? "" : "\nrolled back:" + undone}}, code == 0 ? 1 : code);
     }
@@ -6000,7 +6008,7 @@ std::vector<std::string> sync_pins(Args& a, const std::string& app) {
 }
 
 // The app goes, and the packages it brought with it: one you installed too, or one another package needs, stays.
-void drop_pins(Args& a, const std::string& app) {
+void drop_pins(Args& a, const std::string& app, const json& keep) {
   Args sub = a;
   sub.pos.clear();
   sub.opt.clear();
@@ -6008,6 +6016,7 @@ void drop_pins(Args& a, const std::string& app) {
   for (const auto& r : load_all().packages) {
     if (pinned_by(r) != app) continue;
     const std::string name = r["name"].value_or(std::string());
+    if (keep.contains(name)) continue;
     if (r["yours"].value_or(false)) {
       set_pin(name, "", false);
       continue;
