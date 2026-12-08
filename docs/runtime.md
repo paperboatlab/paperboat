@@ -24,7 +24,9 @@ folder's own package volume (where libraries added per folder before 2026-12-06 
 (`/work/user`, read-only). Natively omc keeps its own path (`[native] host_env`), where
 `~/.openmodelica/libraries` already serves every folder. An add
 records the version that is new in the list, and `addon remove` takes out only that one, so other versions there
-(OMEdit's) stay; an add that put nothing new in removes nothing.
+(OMEdit's) stay; an add that put nothing new in removes nothing. A package's library from a repository's subfolder or an
+archive (P9, pb#261) is a folder with its own `package.mo`: `add_path` copies it whole into the user volume as
+`<Name> <version>`, and `loadModel(<Name>)` takes it in every folder's session.
 
 **The build image** (`wasm-build`, pb#300) speaks no protocol: it has exec mode only, and one job, building a C++
 station's module, `station.wasm`, the same bytes on every machine. Its image
@@ -170,6 +172,9 @@ to `@paperboat`, a stacked environment in the shared depot (`environments/paperb
 `JULIA_LOAD_PATH` is `@:@paperboat:@v#.#:@stdlib`, so a session in any folder loads it with `using`, after the
 project's own environment, which wins in its folder. Each add is first resolved (not precompiled) on a scratch copy of `@paperboat`; a conflict is refused
 with Pkg's words and `@paperboat` is left as it was. An example reads it from the shared volume like the rest.
+A package's Julia package from a repository's subfolder or an archive (P9, pb#261) is a folder with its own
+`Project.toml` and `src/`: `add_path` copies it whole into the depot (`paperboat-made/<Name>`, its uuid kept) and
+`Pkg.develop`s it into `@paperboat`, as it does a made package.
 
 **The user volume** (pb#257) holds what is installed once for every folder. A lease acquired with
 `scope = "user"` (exec, no project) has it as its deps volume, writable, for the package scripts.

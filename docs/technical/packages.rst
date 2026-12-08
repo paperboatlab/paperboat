@@ -514,10 +514,10 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    A runtime's kind with no user scope can't be installed, so it is left out. A runtime's kind from
    ``git`` is the repository at its pinned commit, which the runtime fetches itself (its ``add_url_rev``;
    Julia's ``Pkg.add(url=…, rev=<commit>)``, pb#260): never a checkout, and never the tag, which can
-   move. It is left out where the runtime has no ``add_url_rev``, and when the source names a
-   ``subdir`` (a runtime's package is a whole repository). One from a ``path`` (a made package's,
-   ``package make``) installs through the runtime's ``add_path`` when the runtime takes files
-   (``make``, #379); for a runtime that takes none it is left out.
+   move. It is left out where the runtime has no ``add_url_rev``. A folder installs through the runtime's
+   ``add_path`` when the runtime takes files (``make``): one from a ``path`` (a made package's, ``package make``,
+   #379), and a ``git`` source's ``subdir`` or an archive's folder, which Paperboat fetches (P9, pb#261; below,
+   "A package's own folder"). For a runtime that takes none they are left out.
 ``incompatible``
    The declaring app's or runtime's version is outside the add-on's ``host`` range.
 ``conflict``
@@ -562,8 +562,8 @@ a copy in ``<PAPERBOAT_HOME>/apps/<app>``, never a link into the cache. The app 
 waits beside it until the package is installed, and comes back if the package fails, with its own
 pinned packages: those the new app brought go with it. An add-on from
 an archive that waits for its kind keeps the ``url`` and ``sha256``, and takes the archive from the
-cache (or downloads it again) when its kind arrives. A runtime's kind from an archive is ``skipped``
-for now.
+cache (or downloads it again) when its kind arrives. A runtime's kind from an archive is a folder its
+runtime's ``add_path`` installs (below, "A package's own folder").
 - When all are in, each becomes the package's, and so do the adopted and shared ones.
   ``installed.toml`` keeps ``owners`` (every package that needs it), ``owner`` (the first of them, or
   ``loose``) and ``yours`` (you added it before a package did). Pending add-ons are recorded with why they wait. The package itself is recorded as
@@ -895,6 +895,19 @@ runtime's ``add_path`` in a user-scope lease that has the add-on's folder read-o
 
 Either way the new version is written beside the old one and takes its place only once it is whole, so
 an install that fails part way (a full disk) leaves the version you had.
+
+**A package's own folder** goes through ``add_path`` too (P9, pb#261): a runtime's add-on from ``git`` with a
+``subdir``, or from an archive (``url``), is that folder, which Paperboat fetches and checks as for any kind
+(the pinned commit; the archive's SHA-256) and hands to the runtime. A whole repository at its commit still
+goes by ``add_url_rev``. The folder is taken as it is:
+
+- **Julia:** a folder with its own ``Project.toml`` is copied whole into ``paperboat-made/<Name>``, with its
+  uuid and files, and ``Pkg.develop`` adds it. Its ``Project.toml`` must name the add-on
+  (``its Project.toml names Other, not PatioROS`` otherwise). Its dependencies resolve as for any ``Pkg.develop``.
+- **omc:** a folder with its own ``package.mo`` (which must be ``package <Name>``) is copied whole as
+  ``<Name> <version>``: its files, its folders and its ``package.order``.
+
+A folder without one is a made package's, as above.
 
 A name the language can't take (one that starts with a digit, ``3d-tools``) is refused in the runtime's
 words, and nothing is installed.
