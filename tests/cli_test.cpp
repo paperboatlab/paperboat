@@ -56,6 +56,8 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
   const fs::path no_indexes = kHome / "no-indexes";  // made each time: tests remove kHome
   fs::create_directories(no_indexes);
   if (!fs::exists(no_indexes / "indexes.toml")) std::ofstream(no_indexes / "indexes.toml") << "";
+  // a test's own data folder without an indexes.toml has none either (app list reads the indexes since P9)
+  if (!data.empty() && fs::is_directory(data) && !fs::exists(data / "indexes.toml")) std::ofstream(data / "indexes.toml") << "";
   env.emplace_back("PAPERBOAT_DATA_DIR", (data.empty() ? no_indexes : data).string());
   return ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(30));
 }
