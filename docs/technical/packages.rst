@@ -445,8 +445,8 @@ named as the runtime lists it (``JulixPlot.jl`` is the Julia package ``JulixPlot
 **By name, from a package.** A name the runtime's registry hasn't (JulixPlot isn't in Julia's General) can still be
 a package's add-on in the indexes. ``addon add julia-package JulixPlot`` then fails with the registry's words and
 the package to install: ``JulixPlot comes in the package julixplot: paperboat package install julixplot``. JulixPlot
-is the free package ``julixplot`` in paperboat-index (the RFC's §13, P8), which installs it at its pinned tag and
-commit for every folder, with its example.
+is the free package ``julixplot`` in paperboat-index (the RFC's §13, P8; published with Paperboat 0.5.0), which
+installs it at its pinned tag and commit for every folder, with its example.
 
 Installing a package
 --------------------

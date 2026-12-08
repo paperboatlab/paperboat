@@ -3194,8 +3194,8 @@ int addon_add(Args& a) {
     if (a.has("--dry-run")) return std::cout << shown.str(), 0;  // checked, nothing added: no record (pb#411)
     // named from its URL: as the runtime lists it, which may leave out the repository's suffix (Julia: TagLib.jl is
     // TagLib), so that remove finds it
-    const auto listed = [&](const std::string& n) { return std::ranges::any_of(last_packages, [&](const json& p) { return p["name"] == n; }); };
-    if (const auto dot = name.find('.'); git && !named && !listed(name) && dot != std::string::npos && dot > 0 && listed(name.substr(0, dot)))
+    const auto lists = [&](const std::string& n) { return std::ranges::any_of(last_packages, [&](const json& p) { return p["name"] == n; }); };
+    if (const auto dot = name.find('.'); git && !named && !lists(name) && dot != std::string::npos && dot > 0 && lists(name.substr(0, dot)))
       name = name.substr(0, dot);
     for (const auto& p : listed_before)
       if (p["name"] == name) had.insert(p["version"].get<std::string>());

@@ -105,6 +105,14 @@ TEST_CASE("tag_commit: a tag's commit, a light or an annotated one, and none for
     CHECK(e.code == 1);
     CHECK_THAT(std::string(e.what()), ContainsSubstring("has no tag v9"));
   }
+  try {  // a repository that isn't there: said in one line, git's reason at its end
+    tag_commit(r.url() + "-gone", "v1");
+    FAIL("a missing repository was resolved");
+  } catch (const FetchError& e) {
+    CHECK(e.code == 1);
+    CHECK_THAT(std::string(e.what()), ContainsSubstring("could not reach " + r.url() + "-gone to find its tag v1: "));
+    CHECK(std::string(e.what()).find('\n') == std::string::npos);
+  }
   CHECK_THROWS_AS(tag_commit(r.url(), "-bad"), FetchError);  // never an option as a tag
   CHECK_THROWS_AS(tag_commit("ext::sh -c touch% /tmp/x", "v1"), FetchError);
 }

@@ -55,7 +55,13 @@ std::string tag_commit(const std::string& url, const std::string& tag) {
   if (!std::regex_match(tag, kTag)) throw FetchError("which tag? '" + tag + "' isn't one", 2);
   const std::string ref = "refs/tags/" + tag;
   const auto r = git({"ls-remote", "--tags", "--", url, ref, ref + "^{}"}, url, std::chrono::minutes(2));
-  if (!r.ok()) throw FetchError("could not reach " + url + ": " + r.stderr_text, 1);
+  if (r.timed_out) throw FetchError("could not reach " + url + " to find its tag " + tag + ": no answer in 2 minutes (is the network up?)", 1);
+  if (!r.ok()) {  // git's own last line says why (no such host, not found, refused): one line, not its whole output
+    std::string why = r.stderr_text;
+    while (!why.empty() && (why.back() == '\n' || why.back() == '\r' || why.back() == ' ')) why.pop_back();
+    why = why.substr(why.find_last_of('\n') == std::string::npos ? 0 : why.find_last_of('\n') + 1);
+    throw FetchError("could not reach " + url + " to find its tag " + tag + (why.empty() ? "" : ": " + why), 1);
+  }
   std::string light, peeled;  // a light tag is its commit; an annotated one's commit is the ^{} line
   std::istringstream in(r.stdout_text);
   for (std::string line; std::getline(in, line);) {
