@@ -39,12 +39,13 @@ blocks = ["backlash", "biquad", "bode", "c2d", "controllability", "discrete_deri
 name = "optimization"
 kind = "optional"
 repo = "https://github.com/paperboatlab/simplicial-toolkit-optimization.git"
-description = "Linear, quadratic and nonlinear programming blocks (OSQP, Ipopt)."
+description = "Linear, quadratic and nonlinear programming: Simplicial's optimization toolkit (OSQP, Ipopt) and JulixOptim for Julia (QP and LP on the toolkit's own solver code), with their examples."
 blocks = ["lp", "nlp", "qp"]
 
 [toolkits.commits]
 "v0.1.0" = "cf4d7898c119298ec79896607edb66c9a39e1360"
 "v0.1.1" = "4fb48b07af4a0797471ce548675a433bfa3111fd"
+"v0.2.2" = "f4fdcf71a35543cdd4c6371791de8de6f2224667"
 
 [[toolkits]]
 name = "opencv"
