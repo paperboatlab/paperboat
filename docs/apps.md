@@ -17,15 +17,18 @@ out from where the folder is.
 
 | what | where |
 | --- | --- |
-| `PAPERBOAT_EXAMPLE=<id>` | the server's environment, when `example open <id>` started it (`hubs/lab`, `julix/02-plots`). Never set otherwise: a server started for a plain folder or a copy (`example copy --open`) has none, even when paperboat itself was run with one |
+| `PAPERBOAT_EXAMPLE=<id>` | the server's environment, when `example open <id>` started it (`hubs/lab`, `julix/02-plots`), or `app open` on that example's folder (another app's morph into this one on the example). Never set otherwise: a server started for a plain folder or a copy (`example copy --open`) has none, even when paperboat itself was run with one |
 | `"example": "<id>"` | the session's record (`session list --json`, `app open --json`); `""` for a plain folder |
 | `?example=<id>&name=<name>[&to=<folder>][&cache=1]` | the page's URL, as before (pb#75), for the kit's `ExampleBanner` |
 | `root` | every entry of `example list --json` (and `example open --json`): the folder the examples are in, so a server can tell whether a folder is an example's without knowing the rules for finding them. Every example is `<root>/<group>/<example>` with the id `<group>/<example>`; for a package's, `root` is `<home>/examples` and the group is the package |
 | `source`, `package`, `version` | every entry of `example list --json`: `package` (an installed package's: its name and version), `local` (one added with `addon add example`) or `examples` (paperboat-examples'; `package` and `version` null) |
 
-`example open` reuses a running session on the example's folder only when that session was opened as
-the same example; a server started on the same folder by `app open` is a different session (and `app
-open` on the folder finds that one, not the example's). `session restart` keeps `PAPERBOAT_EXAMPLE`.
+`app open` on an example's own folder (`<root>/<group>/<example>` with its `example.toml`, under one of
+the places above; nothing is fetched to tell) opens it as that example, as `example open` does but
+without the page's query: the server knows from `PAPERBOAT_EXAMPLE`. So an app's morph into another app
+on an example (`app open <app> <the example's folder> --no-open`) keeps it an example, read-only with
+its banner (QA of Morph mode, X3). A session is reused only when it was opened as the same example, or
+both as none; `session restart` keeps `PAPERBOAT_EXAMPLE`.
 
 A server that has `PAPERBOAT_EXAMPLE` asks paperboatd for its runtimes with `"readonly": true`
 (`acquire`, [control.md](control.md#read-only-projects-examples-pb85)): the runtime can read and run

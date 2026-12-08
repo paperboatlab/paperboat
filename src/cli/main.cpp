@@ -1253,7 +1253,11 @@ json open_app(Args& a, const std::string& app, const fs::path& project, bool& fr
   return s;
 }
 
-// Open an app on a folder (the current one by default): its running session, or a new one.
+std::string example_at(const fs::path& folder);
+
+// Open an app on a folder (the current one by default): its running session, or a new one. An example's folder opens
+// as that example (example_at): another app's server morphing into this app on its example (`app open <app> <the
+// example's folder> --no-open`) keeps it one, read-only with its banner, never a plain folder (QA of Morph mode, X3).
 int app_open(Args& a) {
   const std::string app = need_arg(a, "app");
   // --start (the desktop's entry): the window it has, else its Start page, on no folder
@@ -1261,7 +1265,7 @@ int app_open(Args& a) {
   const fs::path project = start ? fs::path() : fs::absolute(a.arg(1).empty() ? fs::current_path() : fs::path(a.arg(1))).lexically_normal();
   if (!start && !fs::is_directory(project)) throw Failure(project.string() + " is not a folder", 2);
   bool fresh = false;
-  const json s = open_app(a, app, project, fresh);
+  const json s = open_app(a, app, project, fresh, "", start ? "" : example_at(project));
   if (a.json_out) return print_json(s), 0;
   std::cout << (fresh ? "started " : "running ") << s["id"].get<std::string>() << " on " << (s["project"].get<std::string>().empty() ? "its Start page" : s["project"].get<std::string>()) << " · "
             << s["url"].get<std::string>() << "\n";
@@ -1465,6 +1469,24 @@ fs::path examples_root(bool refresh) {
     fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);  // stale beats waiting on GitHub every time
   }
   return kept;
+}
+
+// The example a folder is, by id, when it is one where examples open from (`<root>/<group>/<example>` with its
+// example.toml, under <home>/examples, the GitHub copy in <home>/cache/examples, $PAPERBOAT_EXAMPLES_DIR or a checkout
+// beside this one), else "". Asks nothing of GitHub: `app open` runs on every morph. A copy is the user's: none.
+std::string example_at(const fs::path& folder) {
+  std::error_code ec;
+  if (folder.empty() || !fs::is_regular_file(folder / "example.toml", ec)) return "";
+  const fs::path group = folder.parent_path(), in = fs::weakly_canonical(group.parent_path(), ec);
+  if (ec) return "";
+  std::vector<fs::path> roots{paths::home() / "examples", paths::home() / "cache" / "examples",
+                              paths::exe_dir().parent_path().parent_path() / "paperboat-examples"};
+  if (const char* d = std::getenv("PAPERBOAT_EXAMPLES_DIR"); d && *d) roots.emplace_back(d);
+  for (const auto& r : roots) {
+    std::error_code rc;
+    if (const fs::path c = fs::weakly_canonical(r, rc); !rc && c == in) return group.filename().string() + "/" + folder.filename().string();
+  }
+  return "";
 }
 
 // Every example, <group>/<example>/example.toml, by id (that path). A hub opens in Malachite. A pending one (not

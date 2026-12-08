@@ -1124,10 +1124,13 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   CHECK_THAT(run({"example", "open", "simplicial/09-synth-cpp"}).stderr_text, ContainsSubstring("paperboat app install simplicial"));
   REQUIRE(run({"app", "install", "malachite", "--from", checkout.string()}).ok());
   const fs::path lab = repo / "hubs" / "lab", mine = kHome / "my hubs";
-  // the folder opened as a folder first: not an example's session, so `example open` doesn't reuse it (pb#85)
+  // the folder opened by `app open` (another app's morph into Malachite on the example): still the example, told so,
+  // never a plain folder Malachite offers to make a hub of (QA of Morph mode, X3)
   const auto plain = json::parse(run({"app", "open", "malachite", lab.string(), "--no-open", "--json"}).stdout_text);
-  CHECK(plain["example"] == "");
-  CHECK(told(plain).empty());
+  CHECK(plain["example"] == "hubs/lab");
+  CHECK(told(plain) == "hubs/lab");
+  // a folder in the examples that is none (no example.toml) is a plain folder
+  CHECK(json::parse(run({"app", "open", "malachite", (repo / "legacy").string(), "--no-open", "--json"}).stdout_text)["example"] == "");
   {
     std::ifstream in(kHome / ("env-" + std::to_string(plain["port"].get<int>())));
     CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "malachite example,julia-package");  // its package changes are from it
@@ -1142,10 +1145,10 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   CHECK(j["session"]["project"] == lab.string());  // the session it has
   CHECK(j["session"]["app"] == "malachite");
   CHECK(j["session"]["example"] == "hubs/lab");  // opened as the example, and its server was told so
-  CHECK(j["session"]["port"] != plain["port"]);
+  CHECK(j["session"]["port"] == plain["port"]);  // the same session: `app open` opened it as the example
   CHECK(told(j["session"]) == "hubs/lab");
   CHECK(j["root"] == repo.string());
-  // and the folder's own session is still the one `app open` finds
+  // and `app open` on it finds that session again
   CHECK(json::parse(run({"app", "open", "malachite", lab.string(), "--no-open", "--json"}).stdout_text)["port"] == plain["port"]);
   // a restart keeps it an example
   const std::string ex_id = j["session"]["id"];
