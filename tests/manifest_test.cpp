@@ -249,7 +249,9 @@ TEST_CASE("isolation defaults are the strictest", "[policy]") {
     spec.project = "/home/u/project";
     spec.policy.writable_project = true;
     const auto f = isolation_flags(spec, "docker", false, true);
-    CHECK_FALSE(has(f, "--user"));
+    const auto user = std::ranges::find(f, std::string("--user"));
+    REQUIRE(user != f.end());
+    CHECK(*std::next(user) == "0:0");  // container root, named: an image's own USER would be a subordinate id
     CHECK_FALSE(has(f, "--userns=keep-id"));
     CHECK(has(f, "/home/u/project:/work/project:rw"));
     for (const char* x : {"--network=none", "--read-only", "--cap-drop=all", "no-new-privileges"}) CHECK(has(f, x));

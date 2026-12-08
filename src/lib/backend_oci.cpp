@@ -276,14 +276,17 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
     // keep-id has crun mount as a subuid, which a FUSE mount without allow_other refuses ("cannot stat
     // self/fd/N: Permission denied"); podman's own mapping runs as the user too, as container root.
     if (!spec.project_on_fuse) a.emplace_back("--userns=keep-id");
-  } else if (!rootless) {
+  } else if (rootless) {
+    // Rootless docker: its container root is the user on the host, and any other id one of the user's subordinate ids,
+    // so --user uid:gid would write the project, work and package folders as a number that isn't the user (and couldn't
+    // write them at all). Root in the container, with no capabilities and no new privileges, is the user's own files'
+    // owner. Named, not left to the image: an image with its own USER would run as a subordinate id too.
+    a.insert(a.end(), {"--user", "0:0"});
+  } else {
 #ifndef _WIN32
     a.insert(a.end(), {"--user", std::to_string(getuid()) + ":" + std::to_string(getgid())});
 #endif
   }
-  // Rootless docker: its container root is the user on the host, and any other id one of the user's subordinate ids, so
-  // --user uid:gid would write the project, work and package folders as a number that isn't the user (and couldn't
-  // write them at all). Root in the container, with no capabilities and no new privileges, is the user's own files' owner.
   // SELinux: the daemon's own folders are relabelled (:Z, private to this container); a user's project
   // never is, so a project mount turns labelling off for this container (as Squero MX#73 found).
   const bool user_files = !spec.project.empty() || !spec.source.empty();  // a source folder is the user's too

@@ -63,7 +63,7 @@ says so, a read-only root, and the package folders as [runtime.md](runtime.md) s
 
 A file the runtime writes in the project belongs to the user, never to root or to another id. Podman
 runs with `--userns=keep-id`, or under its own rootless mapping for a project on FUSE, where container
-root is the user. Rootful docker runs as `--user <uid>:<gid>`. Rootless docker runs as container root,
+root is the user. Rootful docker runs as `--user <uid>:<gid>`. Rootless docker runs as container root (`--user 0:0`, named so an image's own `USER` can't change it),
 which is the user on the host: there, `--user` would be one of the user's subordinate ids. On macOS,
 the podman machine keeps the user's id, and Docker Desktop's shared folders write as the user. The
 native backend runs as the user.
