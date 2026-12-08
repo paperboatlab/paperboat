@@ -664,7 +664,9 @@ fs::path fake_build_runtime(const fs::path& extra, const std::pair<std::string, 
 ProcessResult module_build(const Daemon& d, const std::vector<std::string>& args) {
   std::vector<std::string> argv = {std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "module", "build"};
   argv.insert(argv.end(), args.begin(), args.end());
-  return ProcessRunner::run_sync(argv, {}, {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()}},
+  return ProcessRunner::run_sync(argv, {}, {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()},
+                                  // the catalog the daemon reads, which the CLI reads too for what a station links
+                                  {"PAPERBOAT_RUNTIMES_PATH", d.extra.string()}},
                                  300s);
 }
 
