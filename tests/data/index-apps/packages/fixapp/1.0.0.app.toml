@@ -1,0 +1,8 @@
+name = "fixapp"
+label = "Fix"
+description = "An app from the index"
+launch = "bin/fixapp"
+port = 30498
+commands = ["fixapp-word"]
+opens = ["fixx"]
+icon = "icon.png"

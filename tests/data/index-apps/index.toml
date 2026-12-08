@@ -1,0 +1,3 @@
+paperboat-index = 1
+name = "fixture-apps"
+description = "An index with an app's package (P9): what an older paperboat reads of it (scripts/old_client_index.sh)"

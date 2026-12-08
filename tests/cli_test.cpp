@@ -6709,7 +6709,8 @@ void app_entry(const fs::path& index, const std::string& app, const std::string&
   fs::create_directories(index / "packages" / app);
   std::ofstream(index / "packages" / app / (version + ".toml"))
       << "paperboat-package = 1\n[package]\nname = \"" << app << "\"\nversion = \"" << version << "\"\ndescription = \"The " << app << " app\"\n"
-      << "repo = \"https://example.org/" << app << "\"\n" << url_addon("app", app, file, sha) << url_addon("example", "hello", file, sha, "examples/hello");
+      << "repo = \"https://example.org/" << app << "\"\n" << url_addon("app", app, file, sha) << "[[addon]]\nkind = \"example\"\nname = \"hello\"\ndescription = \"Hello\"\napp = \"" << app
+      << "\"\nsource = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\", subdir = \"examples/hello\" }\n";
   fs::copy_file(rel / "app.toml", index / "packages" / app / (version + ".app.toml"), fs::copy_options::overwrite_existing);
 }
 fs::path no_apps() {  // a data folder whose apps.toml lists none: every app here is the index's
@@ -7016,5 +7017,18 @@ TEST_CASE("scripts/apps_from_index.py: apps.toml's entries for the index's apps,
   const json list = json::parse(cli({"app", "list", "--json"}, data).stdout_text);
   CHECK(app_named(list, "demoapp")["label"] == "Demo 1.1.0");
   CHECK(app_named(list, "handapp")["label"] == "Hand");
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("the fixture index with an app's package reads here: its app listed before install (tests/data/index-apps)", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps();
+  REQUIRE(cli({"index", "add", "fixture", std::string(PAPERBOAT_SOURCE_DIR) + "/tests/data/index-apps"}, data).ok());
+  const auto r = cli({"app", "list", "--json"}, data);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(r.stderr_text.empty());  // nothing skipped: what 0.5.0 skips (scripts/old_client_index.sh), this one reads
+  CHECK(app_named(json::parse(r.stdout_text), "fixapp")["label"] == "Fix");
+  CHECK(json::parse(cli({"package", "search", "--json"}, data).stdout_text).size() == 2);
   fs::remove_all(kHome);
 }
