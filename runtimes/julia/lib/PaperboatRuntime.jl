@@ -308,7 +308,11 @@ function readonly_hint(e, message)
     (isempty(get(ENV, "PAPERBOAT_READONLY", "")) || isempty(project)) && return ""
     denied = (e isa SystemError && e.errnum in (Libc.EACCES, Libc.EPERM, Libc.EROFS)) ||
              (e isa Base.IOError && e.code in (Base.UV_EACCES, Base.UV_EPERM, Base.UV_EROFS))
-    (denied && occursin(rstrip(project, '/'), message)) || return ""
+    denied || return ""
+    # the path the message names, as Python's filename: a relative one (after a `cd` into the project) is under pwd()
+    root = rstrip(project, '/')
+    within(p) = (a = rstrip(abspath(p), '/'); a == root || startswith(a, root * "/"))
+    (occursin(root, message) || any(m -> within(m.captures[1]), eachmatch(r"\"([^\"]+)\"", message))) || return ""
     " (the project $project is read-only: it is an example; copy it to change it, or write under the working directory, $(pwd()))"
 end
 
