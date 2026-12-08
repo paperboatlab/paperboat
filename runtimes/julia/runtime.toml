@@ -75,7 +75,7 @@ add_path       = '''import UUIDs, TOML; let s = ENV["PAPERBOAT_SOURCE"], n = "{n
     own == n || (println("its Project.toml names ", isempty(own) ? "no package" : own, ", not $n"); exit(1))
     t = d * ".new"; rm(t; force=true, recursive=true)
     try
-      cp(s, t)
+      mkpath(dirname(t)); cp(s, t)
       for (r, _, fs) in walkdir(t); chmod(r, 0o755); for f in fs; islink(joinpath(r, f)) || chmod(joinpath(r, f), 0o644); end; end
     catch e
       rm(t; force=true, recursive=true); println("can't write $n: ", sprint(showerror, e)); exit(1)
