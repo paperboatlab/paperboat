@@ -2509,6 +2509,25 @@ bool safe_name(const std::string& s) {
 
 std::string tail_of(const std::string& out) { return paperboat::text::tail_of(out); }
 
+// A resolver's words that say it couldn't reach a server (offline, no DNS): the host where they name it, else "the
+// network"; nullopt when they say nothing of the kind (QA of P8, B7: offline, a git package read as a conflict).
+std::optional<std::string> unreachable(const std::string& out) {
+  const auto word_after = [&](const std::string& lead, const std::string& stops) -> std::optional<std::string> {
+    const auto at = out.find(lead);
+    if (at == std::string::npos) return std::nullopt;
+    const auto from = at + lead.size();
+    return out.substr(from, out.find_first_of(stops, from) - from);
+  };
+  for (const auto& lead : {std::string("failed to resolve address for "), std::string("Could not resolve host: "), std::string("Could not resolve host ")})
+    if (auto host = word_after(lead, ": \n'\")"); host && !host->empty()) return host;
+  // pip: HTTPSConnectionPool(host='pypi.org', port=443): Max retries exceeded … NameResolutionError / Failed to establish
+  if (out.find("Failed to establish a new connection") != std::string::npos || out.find("NameResolutionError") != std::string::npos)
+    if (auto host = word_after("host='", "'"); host && !host->empty()) return host;
+  for (const char* s : {"Temporary failure in name resolution", "Name or service not known", "Network is unreachable", "nodename nor servname provided"})
+    if (out.find(s) != std::string::npos) return std::string("the network");
+  return std::nullopt;
+}
+
 // The RFC's check (§7; the owner, 2026-12-05): what goes in for every folder is added to a scratch copy first (the
 // runtime's user_check), all of a package's together, so a conflict refuses them all and changes nothing.
 void check_for_every_folder(Args& a, const Manifest& m, const std::vector<PackageAdd>& adds) {
@@ -2525,6 +2544,9 @@ void check_for_every_folder(Args& a, const Manifest& m, const std::vector<Packag
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
     if (line.starts_with("CONFLICT ")) why += line.substr(9) + "\n";
+  // offline: that first, whichever way the check ended (a resolver may exit 1 on it, or call it a conflict)
+  if (const auto host = unreachable(out))
+    throw Failure(names + " can't be installed: " + *host + " can't be reached (offline?); nothing was changed:\n" + (why.empty() ? tail_of(out) : why), 1);
   // a check that ended without its words and not with the conflict's exit (3, user_check_end's): it stopped (killed,
   // say), so nothing is known about a conflict (QA on 0.4.0, pb#410)
   if (why.empty() && code != 3)
