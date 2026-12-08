@@ -62,7 +62,8 @@ jobs:
           alive() { [ -e /proc/$pid ] && [ "$(sed 's/.*) \(.\).*/\1/' /proc/$pid/stat)" != Z ]; }
           dnf -y install build/paperboat-cli-*.rpm build/paperboat-devel-*.rpm  # a downgrade while main says the release's version
           for i in $(seq 100); do alive || break; sleep 0.1; done
-          ! alive || { echo "$old: still runs after the upgrade"; exit 1; }
+          ! alive || { echo "$old: still runs after the upgrade"; rpm -q --scripts paperboat-cli | sed -n '/^posttrans/,$p' > /tmp/pt.sh || :
+            cat /tmp/pt.sh; sh -x /tmp/pt.sh 2>&1 | tail -20 || :; alive && echo "still runs after it again"; exit 1; }
           as paperboat runtime list >/dev/null && as paperboat daemon status | grep "^paperboatd $(paperboat --version | sed 's/^paperboat //') "
           as paperboat daemon stop && userdel -r pbup
       - name: install and use
