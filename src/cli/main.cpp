@@ -1369,14 +1369,28 @@ int app_list(Args& a) {
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
+  // where each came from, in the words of the Launcher's From line (M1): its index, signed or not; your checkout; a
+  // file or folder, unverified; a GitHub release
+  const auto from = [](const json& x) -> std::string {
+    const json& i = x["installed"];
+    const std::string source = x["source"].is_string() ? x["source"].get<std::string>() : "", index = x["index"].is_string() ? x["index"].get<std::string>() : "";
+    if (source == "index") return i.is_null() ? "in the index " + index + " · paperboat app install " + x["name"].get<std::string>()
+                                              : index + (x["signed"] == true ? " · signed" : " · unsigned");
+    if (source == "checkout") return "your checkout " + i["from"].get<std::string>();
+    if (source == "file" || source == "folder") return "from a " + source + " · unverified";
+    if (source == "release") return "a GitHub release, from before 0.6.0";
+    return "GitHub releases";
+  };
   std::vector<std::vector<std::string>> rows;
   for (const auto& x : out) {
     const json& i = x["installed"];
     const std::string state = x["sessions"].get<int>() ? "running" : !i.is_null() ? "installed" : x["available"] == false ? "not on " + channel() : "available";
-    const std::string ver = i.is_null() ? "" : !i["from"].get<std::string>().empty() ? "checkout" : i["version"].get<std::string>();
-    rows.push_back({x["name"], state, ver, x["description"]});
+    std::string ver = i.is_null() ? (x["available"].is_string() ? x["available"].get<std::string>() : "") : !i["from"].get<std::string>().empty() ? "checkout" : i["version"].get<std::string>();
+    if (!i.is_null() && i["from"].get<std::string>().empty() && x["available"].is_string() && compare_versions(x["available"].get<std::string>(), ver) > 0)
+      ver += " → " + x["available"].get<std::string>();
+    rows.push_back({x["name"], state, ver, from(x)});
   }
-  print_table({"APP", "STATE", "VERSION", "DESCRIPTION"}, rows);
+  print_table({"APP", "STATE", "VERSION", "FROM"}, rows);
   return 0;
 }
 

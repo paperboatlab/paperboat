@@ -6736,6 +6736,10 @@ TEST_CASE("apps through the index: listed before install, installed, updated and
   CHECK(app["available"] == "1.0.0");
   CHECK(app["opens"] == json::array({"demoappx"}));
   CHECK(app["icon"].is_null());  // not installed: the Launcher shows its own mark
+  // the terminal's table says where it comes from, as the Launcher's From line does (M1)
+  auto table = cli({"app", "list"}, data).stdout_text;
+  CHECK_THAT(table, ContainsSubstring("FROM"));
+  CHECK_THAT(table, ContainsSubstring("in the index lab · paperboat app install demoapp"));
   // the hint: the word its app.toml adds, before it is installed
   auto r = cli({"demoapp-word"}, data);
   CHECK(r.exit_code == 2);
@@ -6757,6 +6761,9 @@ TEST_CASE("apps through the index: listed before install, installed, updated and
   CHECK(app["package"] == "demoapp");
   CHECK(app["source"] == "index");
   CHECK(app["icon"] == (kHome / "apps" / "demoapp" / "icon.png").string());
+  table = cli({"app", "list"}, data).stdout_text;
+  CHECK_THAT(table, ContainsSubstring("lab · unsigned"));
+  CHECK_THAT(table, !ContainsSubstring("in the index lab"));
   // installed again: said, nothing changed
   r = cli({"app", "install", "demoapp"}, data, web());
   CHECK(r.exit_code == 2);
@@ -6764,6 +6771,7 @@ TEST_CASE("apps through the index: listed before install, installed, updated and
 
   // app update: the package's newer version, the app's new copy with it
   app_entry(lab, "demoapp", "1.1.0", 47270);
+  CHECK_THAT(cli({"app", "list"}, data).stdout_text, ContainsSubstring("1.0.0 → 1.1.0"));  // the newer version beside it
   r = cli({"app", "update", "demoapp"}, data, web());
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
