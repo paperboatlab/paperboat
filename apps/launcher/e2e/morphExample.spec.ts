@@ -2,7 +2,8 @@
 // one app; that app's file of another app morphs the window into the other app on the example, as the apps do
 // (`paperboat app open <app> <the example's folder> --no-open`, then the page goes there with ?morph=), and the other
 // app is started as the example (PAPERBOAT_EXAMPLE, read-only with its banner), not on a plain folder. Then Back.
-// The real CLI (build/paperboat) and two stand-in apps of the test's own, installed with `app install --from`, whose
+// The real CLI (build/paperboat) and two stand-in apps of the test's own (named malachite and julix, as a hub opens in
+// Malachite), installed with `app install --from`, whose
 // servers say what they were told and do what an app's server does for a morph.
 
 import {_electron as electron, expect, test, type ElectronApplication} from '@playwright/test';
@@ -33,64 +34,64 @@ http.createServer((q, r) => {
     try {
       const s = JSON.parse(execFileSync(process.env.PAPERBOAT_BIN, ["app", "open", ${JSON.stringify(other)}, folder, "--no-open", "--json"], {encoding: "utf8"}));
       r.setHeader("content-type", "application/json");
-      return r.end(JSON.stringify({url: s.url.replace(/\\/?$/, "/") + "?open=README.md&morph=${other}"}));
+      return r.end(JSON.stringify({url: s.url.replace(/\\/?$/, "/") + "?open=fit.jl&morph=${other}"}));
     } catch (e) { r.statusCode = 502; return r.end(String(e)); }
   }
   r.setHeader("content-type", "text/html; charset=utf-8");
   r.end("<!doctype html><title>" + path.basename(folder) + " · " + label + "</title>" +
     "<p id=app>" + label + "</p><p id=folder>" + folder + "</p><p id=example>" + example + "</p>" +
-    "<button id=go onclick=\\"fetch('/open', {method: 'POST'}).then((r) => r.json()).then((j) => location.assign(j.url))\\">README.md</button>");
+    "<button id=go onclick=\\"fetch('/open', {method: 'POST'}).then((r) => r.json()).then((j) => location.assign(j.url))\\">fit.jl</button>");
 }).listen(Number(port), "127.0.0.1");
 `;
 
 test.beforeAll(async () => {
   mkdirSync(data, {recursive: true});
-  writeFileSync(join(data, 'apps.toml'), ['alpha', 'beta'].map((n, i) =>
+  writeFileSync(join(data, 'apps.toml'), ['malachite', 'julix'].map((n, i) =>
     `[[apps]]\nname = "${n}"\nlabel = "${n[0].toUpperCase() + n.slice(1)}"\nlaunch = "bin/serve"\nport = ${47460 + i}\n`).join(''));
-  for (const [name, other] of [['alpha', 'beta'], ['beta', 'alpha']]) {
+  for (const [name, other] of [['malachite', 'julix'], ['julix', 'malachite']]) {
     const from = join(home, `${name}-src`);
     mkdirSync(join(from, 'bin'), {recursive: true});
     writeFileSync(join(from, 'bin/serve'), server(name, other));
     chmodSync(join(from, 'bin/serve'), 0o755);
     cli('app', 'install', name, '--from', from);
   }
-  // an example hub where examples are found (a paperboat-examples checkout), opened in alpha
+  // an example hub where examples are found (a paperboat-examples checkout): a hub opens in Malachite
   mkdirSync(lab, {recursive: true});
   writeFileSync(join(examples, 'golden.py'), '');
-  writeFileSync(join(lab, 'example.toml'), 'kind = "hub"\napp = "alpha"\nname = "Lab"\ndescription = "A study across the apps"\n');
-  writeFileSync(join(lab, 'README.md'), '# Lab\n');
+  writeFileSync(join(lab, 'example.toml'), 'kind = "hub"\nname = "Lab"\ndescription = "A study across the apps"\n');
+  writeFileSync(join(lab, 'fit.jl'), 'k = 1\n');
 });
 
 test.afterAll(async () => {
   await closeLauncher(app);
-  for (const a of ['alpha', 'beta']) try { cli('app', 'stop', a); } catch {}
+  for (const a of ['malachite', 'julix']) try { cli('app', 'stop', a); } catch {}
   rmSync(home, {recursive: true, force: true});
 });
 
 test('a morph inside an example hub: the other app opens on the example as the example, one window; Back returns', async () => {
   const opened = JSON.parse(cli('example', 'open', 'hubs/lab', '--no-open', '--json'));
-  expect(opened.session.app).toBe('alpha');
+  expect(opened.session.app).toBe('malachite');
   expect(opened.session.example).toBe('hubs/lab');
-  app = await electron.launch({args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), '--open', opened.url, '--title', 'Alpha'], env});
+  app = await electron.launch({args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), '--open', opened.url, '--title', 'Malachite'], env});
   const w = await app.firstWindow();
-  await expect(w).toHaveTitle('lab · Alpha');
+  await expect(w).toHaveTitle('lab · Malachite');
   await expect(w.locator('#example')).toHaveText('hubs/lab');
 
-  // README.md is beta's file: the window morphs into beta on the example's own folder
+  // a file of Julix's: the window morphs into Julix on the example's own folder
   await w.locator('#go').click();
-  await expect(w).toHaveTitle('lab · Beta');
-  expect(w.url()).toMatch(/\?open=README\.md&morph=beta$/);
+  await expect(w).toHaveTitle('lab · Julix');
+  expect(w.url()).toMatch(/\?open=fit\.jl&morph=julix$/);
   await expect(w.locator('#folder')).toHaveText(lab);
   // started as the example: read-only with its banner, never a plain folder ("Make it a hub" in Malachite)
   await expect(w.locator('#example')).toHaveText('hubs/lab');
-  const beta = JSON.parse(cli('session', 'list', '--json')).find((s: {app: string}) => s.app === 'beta');
-  expect(beta.project).toBe(lab);
-  expect(beta.example).toBe('hubs/lab');
+  const julix = JSON.parse(cli('session', 'list', '--json')).find((s: {app: string}) => s.app === 'julix');
+  expect(julix.project).toBe(lab);
+  expect(julix.example).toBe('hubs/lab');
   expect(app.windows()).toHaveLength(1);
 
-  // and back again, through the morph: alpha on the example, as it was
+  // and back again, through the morph: Malachite on the example, as it was
   await w.goBack();
-  await expect(w).toHaveTitle('lab · Alpha');
+  await expect(w).toHaveTitle('lab · Malachite');
   await expect(w.locator('#example')).toHaveText('hubs/lab');
   expect(app.windows()).toHaveLength(1);
 });
