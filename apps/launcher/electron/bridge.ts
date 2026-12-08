@@ -42,6 +42,10 @@ export interface Bridge {
 export interface Goto {
   page: string;
   runtime?: string;
+  /** Packages: the package to show (an app's card's package, P9). */
+  package?: string;
+  /** Apps: the app whose card to show (a package's Open on the Apps page). */
+  app?: string;
 }
 
 /** An app's page in a Paperboat window: the system's dialogs and real paths, nothing else (no CLI). */

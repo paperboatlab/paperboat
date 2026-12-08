@@ -72,6 +72,14 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .acard p { margin: 2px 0 0; color: var(--text-muted); font-size: var(--size-xs); min-height: 38px; }
 .af { display: grid; grid-template-columns: 64px 1fr; gap: 6px var(--space-2); margin: 0; align-items: center; }
 .af dt { font-size: var(--size-2xs); color: var(--text-muted); } .af dd { margin: 0; display: flex; gap: var(--space-1); flex-wrap: wrap; align-items: center; font-size: var(--size-xs); }
+/* where an app came from and its package (P9, M1): the package opens on the Packages page */
+.af .from { display: block; font-family: var(--font-mono); font-size: var(--size-2xs); color: var(--text-muted); overflow-wrap: anywhere; }
+.af .from .pb-icon { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }
+.af .plink { font: var(--size-2xs) var(--font-mono); color: var(--text); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.af .plink:hover, .af .plink:focus-visible { color: var(--accent); }
+.af .newer { font-size: var(--size-2xs); color: var(--accent); }
+.acard.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.afoot .small { font-size: var(--size-2xs); font-family: var(--font-mono); }
 .afoot { display: flex; gap: 6px; align-items: center; margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--line); position: relative; }
 
 /* the console: a screen, the prompt under it */

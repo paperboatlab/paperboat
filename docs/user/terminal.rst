@@ -41,7 +41,7 @@ Packages
 
 ``/packages`` opens the Launcher's Packages page as a full-screen view: the same tabs (Installed,
 Available, Updates, Waiting, Developer), the list on the left and the chosen package on the right.
-Installed lists *installed by you*, then *comes with your apps*: a package an app brings is marked
+Installed lists *your apps* (the packages that bring an app), *installed by you*, then *comes with your apps*: a package an app brings is marked
 ``with`` the app and can't be updated or removed on its own. One key for each action:
 
 ==============  ===========================================================================

@@ -1,15 +1,19 @@
 // Apps: the registry's apps as cards in their own accent, and the sessions running now.
 // Open runs `app open <app> --start --no-open` and shows the app's page in a window of its own.
+// Apps as packages (P9, pb#261; mockup M1): the apps of the indexes and those installed (`app list`), each card saying
+// where its app came from (its index, signed or not; your checkout; a file) and its package, which opens on the
+// Packages page. An app the kit has no mark for shows its own icon, else the Paperboat mark (the kit's AppMark).
 
-import {useEffect, useState} from 'react';
-import {APPS, AppMark, Dialog, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
+import {useEffect, useRef, useState} from 'react';
+import {AppMark, Dialog, Icon, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
 import {quoteWord as q, type App, type Client, type Session} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
+import type {Goto} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
+import {iconUrl} from './Packages.tsx';
 
-const mark = (app: string) => ((APPS as readonly string[]).includes(app) ? (app as (typeof APPS)[number]) : 'paperboat');
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 const since = (t: number) => {
   const m = Math.floor((Date.now() / 1000 - t) / 60);
@@ -25,7 +29,7 @@ export async function reopen(client: Client, s: Pick<Session, 'app' | 'project' 
   return job;
 }
 
-export function Apps({client, act, show}: {client: Client; act: Act; show: Show}) {
+export function Apps({client, act, show, want, onPackage}: {client: Client; act: Act; show: Show; want?: Goto; onPackage: (name: string) => void}) {
   const {apps, sessions, jobs} = useStore(client, s => s);
   const [channel, setChannel] = useState('');
   useEffect(() => void client.run('channel').then(j => j.state === 'done' && setChannel((j.result as {channel: string}).channel)), [client]);
@@ -61,7 +65,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
       <div className="scroll"><div className="dbody">
         <div className="agrid">
           {apps.map(a => (
-            <AppCard key={a.name} a={a} channel={channel} session={sessions.find(s => s.app === a.name)} job={working(a.name)?.output.at(-1) ?? (working(a.name) ? 'working' : undefined)}
+            <AppCard key={a.name} a={a} channel={channel} picked={want?.app === a.name} onPackage={onPackage} session={sessions.find(s => s.app === a.name)} job={working(a.name)?.output.at(-1) ?? (working(a.name) ? 'working' : undefined)}
               onInstall={() => void act(`app install ${a.name}`, `Installing ${a.label}`)} onFrom={() => void from(a)} onOpen={() => void open(a)}
               onStop={() => void act(`app stop ${a.name}`, `Stopping ${a.label}`)} onUpdate={() => void act(`app update ${a.name}`, `Updating ${a.label}`)}
               onUninstall={() => void act(`app uninstall ${a.name}`, `Removing ${a.label}`)} />
@@ -75,7 +79,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
               <thead><tr><th>Session</th><th>Folder</th><th>Address</th><th>State</th><th></th></tr></thead>
               <tbody>{sessions.map(s => (
                 <tr key={s.id}>
-                  <td><div className="owner"><AppMark app={mark(s.app)} size={20} idle /><span><b>{s.id}</b><small>{since(s.started)}</small></span></div></td>
+                  <td><div className="owner"><AppMark app={s.app} icon={iconUrl(apps.find(a => a.name === s.app)?.icon)} size={20} idle /><span><b>{s.id}</b><small>{since(s.started)}</small></span></div></td>
                   <td className="mono">{home(s.project)}</td><td className="mono">{s.url}</td>
                   <td><span className={`app-${s.app}`}><Pill state="live" label="running" /></span></td>
                   <td><div className="acts">
@@ -100,23 +104,41 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
   );
 }
 
-function AppCard({a, channel, session, job, onInstall, onFrom, onOpen, onStop, onUpdate, onUninstall}: {
-  a: App; channel: string; session?: Session; job?: string;
+/** Where an app came from, in M1's words: its index (signed or not), your checkout, a file or folder, a release. */
+function From({a}: {a: App}) {
+  if (a.source === 'index') return <span className="from"><Icon name="shield" />{a.index} · {a.signed ? 'signed' : 'unsigned'}</span>;
+  if (a.source === 'checkout') return <span className="from"><Icon name="folder" />your checkout · {home(a.installed?.from ?? '')}</span>;
+  if (a.source === 'file' || a.source === 'folder') return <span className="from"><Icon name="warning" />from a {a.source} · unverified</span>;
+  if (a.source === 'release') return <span className="from">its GitHub release, from before 0.6.0</span>;
+  return <span className="from">its GitHub releases</span>;
+}
+
+function AppCard({a, channel, session, job, picked, onPackage, onInstall, onFrom, onOpen, onStop, onUpdate, onUninstall}: {
+  a: App; channel: string; session?: Session; job?: string; picked?: boolean; onPackage: (name: string) => void;
   onInstall: () => void; onFrom: () => void; onOpen: () => void; onStop: () => void; onUpdate: () => void; onUninstall: () => void;
 }) {
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => void (picked && card.current?.scrollIntoView({block: 'nearest'})), [picked]);
   const linked = Boolean(a.installed?.from);
+  const newer = a.installed && !linked && typeof a.available === 'string' && a.available !== a.installed.version ? a.available : '';
   const absent = !a.installed && a.available === false;  // no release on this channel yet: greyed, a checkout still installs
   const items: MenuEntry[] = [{id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom}];
   if (a.installed) items.push('-', {id: 'rm', label: `Uninstall ${a.label} (your projects stay)`, icon: 'trash', run: onUninstall});
   return (
-    <article className={`acard app-${a.name}${absent ? ' absent' : ''}`}>
+    <article ref={card} className={`acard app-${a.name}${absent ? ' absent' : ''}${picked ? ' picked' : ''}`}>
       <div className="ahead">
-        <AppMark app={mark(a.name)} size={56} idle={!session} label={a.label} />
-        {job ? <Pill state="working" label={job} /> : session ? <Pill state="live" label={`running · :${session.port}`} /> : <Pill state={a.installed ? 'idle' : 'plain'} label={a.installed ? 'installed' : absent ? `not on ${channel || 'this channel'}` : 'available'} />}
+        <AppMark app={a.name} icon={iconUrl(a.icon)} size={56} idle={!session} label={a.label} />
+        {job ? <Pill state="working" label={job} /> : session ? <Pill state="live" label={`running · :${session.port}`} /> : <Pill state={a.installed ? 'idle' : 'plain'} label={a.installed ? 'installed' : absent ? `not on ${channel || 'this channel'}` : a.source === 'index' ? 'in the index' : 'available'} />}
       </div>
       <div><b className="an">{a.label}</b><p>{a.description}</p></div>
       <dl className="af">
-        <dt>Version</dt><dd>{a.installed ? <span className="mono">{linked ? 'your checkout' : a.installed.version}</span> : absent ? <span className="muted">none on {channel || 'this channel'} yet</span> : <span className="muted">{a.available ? <span className="mono">{a.available}</span> : 'from the newest release'}</span>}</dd>
+        <dt>From</dt><dd><From a={a} /></dd>
+        {a.package ? <>
+          <dt>Package</dt><dd><button type="button" className="plink mono" title={`${a.package} on the Packages page`} onClick={() => onPackage(a.package!)}>{a.package} {a.installed?.version ?? a.available}</button>
+            {newer && <span className="newer mono">→ {newer}</span>}</dd>
+        </> : !linked && <>
+          <dt>Version</dt><dd>{a.installed ? <span className="mono">{linked ? 'your checkout' : a.installed.version}</span> : absent ? <span className="muted">none on {channel || 'this channel'} yet</span> : <span className="muted">{a.available ? <span className="mono">{a.available}</span> : 'from the newest release'}</span>}</dd>
+        </>}
         <dt>Runtimes</dt><dd>{a.runtimes.map(r => <Tag key={r}>{r.replace('@', ' ')}</Tag>)}</dd>
       </dl>
       <div className="afoot">
@@ -124,7 +146,8 @@ function AppCard({a, channel, session, job, onInstall, onFrom, onOpen, onStop, o
           <>
             <Key size="sm" kind={session ? undefined : 'primary'} onClick={onOpen}>Open</Key>
             {session && <Key size="sm" kind="quiet" onClick={onStop}>Stop</Key>}
-            {!linked && <Key size="sm" onClick={onUpdate}>Update</Key>}
+            {linked ? <span className="muted small">updates with git, not the index</span>
+              : <Key size="sm" kind={newer ? 'primary' : undefined} icon={newer ? 'cloud-download' : undefined} onClick={onUpdate}>{newer ? `Update to ${newer}` : 'Update'}</Key>}
           </>
         ) : (
           <Key size="sm" kind="primary" busy={Boolean(job)} disabled={absent} title={absent ? `${a.label} has no release on the ${channel} channel yet` : undefined} onClick={onInstall}>Install</Key>

@@ -190,9 +190,9 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         onFoot={id => (id === 'about' ? openAbout() : id === 'help' ? openDocs() : id === 'settings' ? setSettings('general') : setSearch(true))} />
 
       <main className="pages" data-help={HELP[page]}>
-        {page === 'apps' && <Apps client={client} act={act} show={show} />}
+        {page === 'apps' && <Apps client={client} act={act} show={show} want={want} onPackage={name => (setPage('packages'), setWant({page: 'packages', package: name}))} />}
         {page === 'stations' && <Stations client={client} act={act} />}
-        {page === 'packages' && <Packages client={client} show={show} act={act} />}
+        {page === 'packages' && <Packages client={client} show={show} act={act} want={want} onApp={name => (setPage('apps'), setWant({page: 'apps', app: name}))} />}
         {page === 'runtimes' && <Runtimes client={client} act={act} want={want} />}
         {page === 'hubs' && hubs && <Hubs client={client} act={act} show={show} />}
         {page === 'console' && <Console client={client} line={line} onLine={setLine} />}

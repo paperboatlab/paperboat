@@ -7,13 +7,14 @@
 import {useEffect, useMemo, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Dialog, Key, Spinner, Tabs, Tag} from '@paperboatlab/ui';
-import {AddonTable, compareVersions, DoctorList, ExampleRow, PackageFacts, PackageHead, PackageList, PackageRow, PinnedNote, UsedBy, kindLabel,
+import {AddonTable, appOf, compareVersions, DoctorList, ExampleRow, PackageFacts, PackageHead, PackageList, PackageRow, PinnedNote, UsedBy, kindLabel,
   packageTabs, searchPackages, updatable, type DoctorFinding, type PackageItem, type PackageTab} from '@paperboatlab/ui/packages';
-import {CliError, quoteWord as q, type Client, type Job, type IndexPackage, type PackageAddonStatus, type PackageStatus, type PackageStatusItem} from '@paperboat/client/browser';
+import {CliError, quoteWord as q, type App, type Client, type Job, type IndexPackage, type PackageAddonStatus, type PackageStatus, type PackageStatusItem} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {MakeDialog} from './Make.tsx';
+import type {Goto} from '../electron/bridge.ts';
 import {expectEvent, settle} from './notes.ts';
 import {HELP, toast} from './docs.ts';
 
@@ -21,15 +22,17 @@ type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
 
 const addon = (a: PackageAddonStatus) => ({kind: a.kind, name: a.name, version: a.version, state: a.state, goesTo: a.goes_to});
 // a file in the package's kept copy: an image, never run
-const iconUrl = (path?: string | null) => (path ? `file://${path.split('/').map(encodeURIComponent).join('/')}` : undefined);
+export const iconUrl = (path?: string | null) => (path ? `file://${path.split('/').map(encodeURIComponent).join('/')}` : undefined);
 const fromIndex = (p: PackageStatusItem) => (p.source.startsWith('index:') ? p.source.slice(6, p.source.indexOf(' ')) : '');
 
-/** The installed packages as the kit's items, each with the newer version its own index has (none for a pinned one's Update). */
-function installedItems(status: PackageStatus | null, index: IndexPackage[], busy: Record<string, string>): Item[] {
+/** The installed packages as the kit's items, each with the newer version its own index has (none for a pinned one's Update).
+ *  An app's package (P9) has its app's icon (`app list`'s), which the kit shows where it has no mark for the app. */
+function installedItems(status: PackageStatus | null, index: IndexPackage[], busy: Record<string, string>, apps: App[]): Item[] {
   return (status?.packages ?? []).map(p => {
     const newest = index.find(e => e.name === p.name && e.index === fromIndex(p) && !e.shadowed);
+    const app = p.addons.find(a => a.kind === 'app');
     return {
-      name: p.name, version: p.version, description: p.description, icon: iconUrl(p.icon), license: p.license, status: p,
+      name: p.name, version: p.version, description: p.description, icon: iconUrl(app ? apps.find(a => a.name === app.name)?.icon : p.icon), license: p.license, status: p,
       addons: p.addons.map(addon), examples: p.addons.filter(a => a.kind === 'example').length || undefined,
       update: newest && compareVersions(newest.version, p.version) > 0 ? newest.version : undefined,
       pinnedBy: p.pinned_by ?? null, fromHub: p.hub ? {id: p.hub.id, name: p.hub.name} : null, step: busy[p.name],
@@ -37,13 +40,15 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
   });
 }
 
-export function Packages({client, show, act}: {client: Client; show: Show; act: Act}) {
+export function Packages({client, show, act, want, onApp}: {client: Client; show: Show; act: Act; want?: Goto; onApp: (app: string) => void}) {
   const status = useStore(client, s => s.packages);
+  const apps = useStore(client, s => s.apps);
   const error = useStore(client, s => s.errors.packages);
   const [index, setIndex] = useState<IndexPackage[]>([]);
   const [indexes, setIndexes] = useState<{name: string; packages: number | null; error: string}[]>([]);
   const [tab, setTab] = useState<PackageTab>('installed');
-  const [pick, setPick] = useState('');
+  const [pick, setPick] = useState(want?.package ?? '');
+  useEffect(() => void (want?.package && (setTab('installed'), setPick(want.package))), [want]);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [from, setFrom] = useState(false);  // the Install from Git or disk… dialog
@@ -68,7 +73,7 @@ export function Packages({client, show, act}: {client: Client; show: Show; act: 
     return job;
   };
 
-  const items = useMemo(() => installedItems(status, index, busy), [status, index, busy]);
+  const items = useMemo(() => installedItems(status, index, busy, apps), [status, index, busy, apps]);
   const installed = new Set(items.map(p => p.name));
   const available: Item[] = useMemo(() => searchPackages(index.filter(e => !e.shadowed).map(e => ({
     name: e.name, version: e.version, description: e.description, license: e.license, entry: e, step: busy[e.name],
@@ -116,7 +121,7 @@ export function Packages({client, show, act}: {client: Client; show: Show; act: 
           <Key size="sm" icon="cloud-download" onClick={() => void run('index update', 'Updating the indexes').then(readIndex)}>Update index</Key></div>
       </section>
       <div className="bay">{(tab === 'installed' || tab === 'updates' || tab === 'available') && chosen && (
-        <Detail client={client} pkg={chosen} installed={installed.has(chosen.name)} items={items} status={status} run={run} />
+        <Detail client={client} pkg={chosen} installed={installed.has(chosen.name)} items={items} status={status} run={run} onApp={onApp} />
       )}</div>
       {from && <InstallFrom run={run} onClose={() => setFrom(false)} />}
       {making && <MakeDialog client={client} status={status} act={act} show={show} onClose={() => setMaking(false)}
@@ -125,7 +130,8 @@ export function Packages({client, show, act}: {client: Client; show: Show; act: 
   );
 }
 
-function Detail({client, pkg, installed, items, status, run}: {client: Client; pkg: Item; installed: boolean; items: Item[]; status: PackageStatus; run: (line: string, title: string, name?: string, step?: string) => Promise<Job>}) {
+function Detail({client, pkg, installed, items, status, run, onApp}: {client: Client; pkg: Item; installed: boolean; items: Item[]; status: PackageStatus; run: (line: string, title: string, name?: string, step?: string) => Promise<Job>; onApp: (app: string) => void}) {
+  const app = appOf(pkg);
   const p = pkg.status, e = pkg.entry;
   // each with the icon of the app it opens in: its own `app` where the entry says it (the example kind, P8), and the
   // app's label from the apps installed
@@ -137,6 +143,7 @@ function Detail({client, pkg, installed, items, status, run}: {client: Client; p
     return `${n} ${range}${have ? ` ✓ ${have.version}` : ' (not installed)'}`;
   }).join(', ');
   const keys = installed ? <>
+    {app && <Key icon="arrow-right" onClick={() => onApp(app)}>Open on the Apps page</Key>}
     {pkg.update && <Key kind="primary" icon="cloud-download" onClick={() => void run(`package update ${q(pkg.name)}`, `Updating ${pkg.name} to ${pkg.update}`, pkg.name)}>Update to {pkg.update}</Key>}
     <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${pkg.name}`, pkg.name, 'removing…')}>Remove</Key>
   </> : <Key kind="primary" icon="cloud-download" onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name)}>Install</Key>;
