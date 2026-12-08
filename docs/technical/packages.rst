@@ -609,6 +609,7 @@ An index is a folder, or a git repository, laid out like this:
 
    index.toml                         paperboat-index = 1, name, description
    packages/<name>/<version>.toml     that version's paperboat-package.toml
+   packages/<name>/<version>.app.toml an app's package: the app's app.toml (P9)
 
 Every entry is checked when the index is read:
 
@@ -619,7 +620,8 @@ Every entry is checked when the index is read:
 - it is no bigger than 1 MiB;
 - it is not a link, and neither is its package's folder (links are never followed).
 
-An entry that fails is skipped and said, and the rest of the index is kept. Past 64 MiB, the rest of an
+An entry that fails is skipped and said, and the rest of the index is kept. A ``<version>.app.toml`` is never
+an entry (an older ``paperboat`` skips it, saying it doesn't read): it is "Apps from the index", below. Past 64 MiB, the rest of an
 index isn't read. An ``index.toml`` or ``packages/`` that is a link refuses the whole index. So does an
 index that can't be read, which is skipped and said, never hiding the others. ``index list`` counts
 packages without reading every entry.
@@ -649,6 +651,37 @@ Two locks keep fetches and reads apart, so no read waits on a fetch:
   sees a copy half swapped (pb#367). A fetch never waits long for a read: when another command reads the copy for
   more than 10 seconds, or the same command still does, it keeps the copy there and says so ("in use by another
   command: using the copy from …"), and an ``index update`` exits 1.
+
+Apps from the index
+~~~~~~~~~~~~~~~~~~~
+
+An app is a package (P9, pb#261): every app in an index is paperboatlab's, and the index is the referee for
+their ports, ``opens`` and command words. Its package, named after the app, has the app as an ``app``
+add-on (the release's archive, a ``url`` source) and its examples (the same archive with a ``subdir``). Beside
+the entry, ``<version>.app.toml`` is the app's ``app.toml`` as its release has it, so the app is known before
+it is installed. In a signed index it is signed as the entry is; one that isn't, or doesn't match, is left out
+and said, and the app isn't read from the index. It is checked as ``app check`` checks one, its paths for their
+form only (there is no folder yet), and its ``name`` must be the package's app add-on's.
+
+- ``app list`` refreshes the indexes as ``package install`` does, then lists each index's apps (the newest
+  version of each app's package that isn't a pre-release), with ``apps.toml``'s and those installed. An app's
+  ``available`` is its package's newest version in its index. Offline, the cached copy serves; with no index
+  read at all, ``app list`` says so on stderr and lists the apps installed and ``apps.toml``'s.
+- ``app install <app>[@<range>]`` installs the package that holds it, by name, as ``package install`` does:
+  the app (a copy, never a link), its runtimes, its examples and the packages that come with it. An installed
+  app is refused: ``app update`` it.
+- ``app update <app>`` is ``package update`` of its package; ``app uninstall <app>`` is ``package remove``
+  of it, with everything the package brought.
+- The hint for a word no command has (``app install <app>`` adds it) and the file types each app opens read
+  the index's ``app.toml`` too, before the app is installed.
+- ``app list --json`` adds, for each app: ``package`` (its package's name, or null), ``source`` (where it came
+  from: ``index``, ``file`` for a ``.pbpkg``, ``folder``, ``checkout`` for ``app install --from``, ``release``
+  for an app installed before 0.6.0 from GitHub; an app not installed is ``index`` or ``apps.toml``), ``index``
+  (the index's name) and ``signed`` (its index has a key), and ``icon``, the installed app's icon file (its
+  ``app.toml``'s ``icon``, else its ``icon.png``), or null.
+
+An app no index has still installs from ``apps.toml`` and its GitHub release, as before. ``apps.toml`` is made
+from the index in 0.6.0, for older ``paperboat``, and goes in 0.7.0.
 
 ``package install <name>[@<range>]`` installs from the indexes:
 

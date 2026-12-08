@@ -57,15 +57,15 @@ Apps
    * - Command
      - What it does
    * - ``app list``
-     - The apps: installed, running and available
+     - The apps: installed, running and available, from the indexes and this Paperboat's own list
    * - ``app open <app> [<folder>] [--start] [--no-open]``
      - Start an app if needed and open its window
    * - ``app install <app>[@<version>] | <app> --from <folder>``
-     - Install an app and the runtimes it uses
+     - Install an app and the runtimes it uses; an app in an index is its package, with its examples
    * - ``app update <app>``
-     - Update an app on your channel
+     - Update an app on your channel (an app from an index: its package)
    * - ``app uninstall <app> | --all``
-     - Remove an app; your projects stay
+     - Remove an app (an app from an index: its package); your projects stay
    * - ``app check [<folder>]``
      - Check an app's folder: its app.toml and its commands
    * - ``app stop <app>``
