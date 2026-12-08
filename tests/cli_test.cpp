@@ -704,12 +704,14 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
   process("300", "/usr/bin/paperboatd", 1234, {"/usr/bin/paperboatd", "--socket", "/y/control.sock"});  // the new one already
   process("400", "/usr/bin/python3", 1234, {"python3", "--socket", "/z/control.sock"});
   process("500", "/usr/bin/paperboatd (deleted)", 1234, {"/usr/bin/paperboatd"});  // no socket named: not one the CLI started
+  fs::create_directories(proc / "600");  // a process that ended between the glob and its read: nothing said (QA of 0.5.0, P1)
   for (const char* arg : {"", "configure", "1"}) {
     fs::remove(said);
     std::vector<std::string> argv = {"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh"};
     if (*arg) argv.emplace_back(arg);
     const auto r = ProcessRunner::run_sync(argv, {}, {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_PROC", proc.string()}});
     CHECK(r.ok());
+    CHECK(r.stderr_text.empty());
     std::ifstream in(said);
     std::vector<std::string> lines;
     for (std::string line; std::getline(in, line);) lines.push_back(line);
@@ -935,6 +937,63 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK_FALSE(fs::exists(entry));
 #endif
   CHECK(fs::exists(checkout / "bin" / "serve"));  // a checkout is only unlinked
+  fs::remove_all(kHome);
+}
+
+// A session's stop ends all its server started, also what left its process group for a session of its own (setsid), as
+// Simplicial's scratchpad does: it ran on after Stop all (QA of 0.5.0, S1). Never what the session didn't start, and
+// never the paperboatd, Launcher or other app's session a session's server had started: those serve on.
+TEST_CASE("session stop ends what its server started, also in a session of its own", "[cli]") {
+  const fs::path data = kHome / "data", checkout = kHome / "spawn-src", p1 = kHome / "p1", escaped = kHome / "escaped.pid";
+  fs::create_directories(data);
+  fs::create_directories(checkout / "bin");
+  fs::create_directories(p1);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"spawn\"\nrepo = \"x/spawn\"\nlaunch = \"bin/serve\"\nport = 47230\n";
+  std::ofstream(checkout / "bin" / "serve")
+      << "#!/bin/sh\npython3 -c 'import os, sys, time\nos.setsid()\nopen(sys.argv[1] + \".new\", \"w\").write(str(os.getpid()))\n"
+         "os.rename(sys.argv[1] + \".new\", sys.argv[1])\ntime.sleep(300)' " << escaped.string() << " </dev/null >/dev/null 2>&1 &\n"
+         "exec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
+  REQUIRE(cli({"app", "install", "spawn", "--from", checkout.string()}, data).ok());
+  const int other = ProcessRunner::run_detached({"sleep", "300"});  // not the session's
+
+  // opened by another session's server (its tag in the CLI's environment): this session's own tag, never that one
+  const auto o = cli({"app", "open", "spawn", p1.string(), "--no-open", "--json"}, data, {{"PAPERBOAT_SESSION", "outer-1"}});
+  REQUIRE(o.ok());
+  const auto s = json::parse(o.stdout_text);
+  const std::string tag = s.value("tag", "");
+  CHECK_FALSE(tag.empty());
+  CHECK(tag != "outer-1");
+  for (int i = 0; i < 50 && !fs::exists(escaped); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  REQUIRE(fs::exists(escaped));
+  int pid = 0;
+  std::ifstream(escaped) >> pid;
+  REQUIRE(pid > 1);
+  CHECK(ProcessRunner::started_with("PAPERBOAT_SESSION=" + tag).size() >= 2);  // the server and it
+  CHECK(ProcessRunner::started_with("PAPERBOAT_SESSION=outer-1").empty());
+
+  REQUIRE(cli({"session", "stop", s["id"].get<std::string>()}, data).ok());
+  CHECK_FALSE(ProcessRunner::is_alive(s["pid"].get<int>()));
+  CHECK_FALSE(ProcessRunner::is_alive(pid));
+  CHECK(ProcessRunner::is_alive(other));
+  ProcessRunner::kill_pgid(other);
+  ::waitpid(other, nullptr, 0);
+
+  // a paperboatd a session's server started (here through the CLI; Simplicial starts it itself) drops the tag
+  const std::vector<std::pair<std::string, std::string>> tagged = {{"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_SESSION", "outer-2"}};
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, tagged).ok());
+  CHECK(ProcessRunner::started_with("PAPERBOAT_SESSION=outer-2").empty());
+  CHECK(cli({"daemon", "stop"}).ok());
+  // and the Launcher it has the CLI start
+  const fs::path stand_in = kHome / "launcher", seen = kHome / "launcher-session";
+  std::ofstream(stand_in) << "#!/bin/sh\necho \"session=$PAPERBOAT_SESSION\" > " << seen.string() << "\n";
+  fs::permissions(stand_in, fs::perms::owner_all);
+  REQUIRE(cli({"launcher", "--page", "apps"}, {}, {{"PAPERBOAT_LAUNCHER", stand_in.string()}, {"PAPERBOAT_SESSION", "outer-3"}}).ok());
+  for (int i = 0; i < 50 && !(fs::exists(seen) && fs::file_size(seen) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  std::string line;
+  std::getline(std::ifstream(seen), line);
+  CHECK(line == "session=");
+  CHECK(cli({"app", "uninstall", "spawn"}, data).ok());
   fs::remove_all(kHome);
 }
 

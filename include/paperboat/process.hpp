@@ -67,6 +67,14 @@ class ProcessRunner {
 
   // Read process command line from /proc/<pid>/cmdline.
   static std::string read_cmdline(int pid);
+
+  // This user's processes, but this one, whose environment as they were started holds `entry` (NAME=value): what a
+  // session's server started even in a session of its own (setsid), out of its process group (QA of 0.5.0, S1).
+  // A process that changed it since (unsetenv) is still found; one it started after is not. Empty on Windows.
+  static std::vector<int> started_with(std::string_view entry);
+
+  // Terminate each of them: `sig`, then SIGKILL to those still alive after timeout_ms. True when all are gone.
+  static bool kill_started_with(std::string_view entry, int sig = 15 /*SIGTERM*/, int timeout_ms = 1500);
 };
 
 #ifdef _WIN32

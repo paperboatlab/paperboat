@@ -16,6 +16,7 @@
 #include <thread>
 #include <unistd.h>
 #ifdef __APPLE__
+#include <libproc.h>     // proc_listallpids
 #include <sys/sysctl.h>  // KERN_PROCARGS2
 #endif
 
@@ -413,10 +414,12 @@ bool ProcessRunner::kill_pgid(int pgid, int sig, int timeout_ms) {
   return wait_or_kill(alive, [pgid](int s) { kill(-pgid, s); }, timeout_ms);
 }
 
-std::string ProcessRunner::read_cmdline(int pid) {
-  if (pid <= 0) return {};
+namespace {
+
 #ifdef __APPLE__
-  // no /proc on macOS: KERN_PROCARGS2 gives argc, the exec path, padding NULs, then argv
+// KERN_PROCARGS2 of `pid`: argc, the exec path, padding NULs, argv, then the environment it was started with; empty
+// when it isn't ours to read (another user's, or gone).
+std::string procargs(int pid) {
   int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
   int argmax_mib[2] = {CTL_KERN, KERN_ARGMAX};
   int argmax = 0;
@@ -425,6 +428,96 @@ std::string ProcessRunner::read_cmdline(int pid) {
   std::string buf(static_cast<std::size_t>(argmax), '\0');
   len = buf.size();
   if (sysctl(mib, 3, buf.data(), &len, nullptr, 0) != 0 || len < sizeof(int)) return {};
+  buf.resize(len);
+  return buf;
+}
+#endif
+
+// Every process's pid.
+std::vector<int> all_pids() {
+  std::vector<int> out;
+#ifdef __APPLE__
+  const int n = proc_listallpids(nullptr, 0);
+  if (n <= 0) return out;
+  out.resize(static_cast<std::size_t>(n) + 64);  // room for those started meanwhile
+  const int got = proc_listallpids(out.data(), static_cast<int>(out.size() * sizeof(int)));
+  out.resize(got > 0 ? static_cast<std::size_t>(got) : 0);
+#else
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator("/proc", ec)) {
+    const std::string name = e.path().filename().string();
+    if (!name.empty() && std::ranges::all_of(name, [](char c) { return c >= '0' && c <= '9'; })) out.push_back(std::stoi(name));
+  }
+#endif
+  return out;
+}
+
+// Whether `entry` is one of the variables `pid` was started with.
+bool started_with_entry(int pid, std::string_view entry) {
+#ifdef __APPLE__
+  const std::string buf = procargs(pid);
+  if (buf.size() < sizeof(int)) return false;
+  int argc = 0;
+  std::memcpy(&argc, buf.data(), sizeof(argc));
+  std::size_t i = sizeof(argc);
+  while (i < buf.size() && buf[i] != '\0') ++i;  // the exec path
+  while (i < buf.size() && buf[i] == '\0') ++i;  // its padding
+  for (int n = 0; n < argc && i < buf.size(); ++n) {  // argv
+    const std::size_t end = buf.find('\0', i);
+    if (end == std::string::npos) return false;
+    i = end + 1;
+  }
+  while (i < buf.size()) {  // the environment, to its first empty string
+    const std::size_t end = std::min(buf.find('\0', i), buf.size());
+    if (end == i) return false;
+    if (std::string_view(buf).substr(i, end - i) == entry) return true;
+    i = end + 1;
+  }
+  return false;
+#else
+  std::ifstream f("/proc/" + std::to_string(pid) + "/environ", std::ios::binary);
+  for (std::string var; std::getline(f, var, '\0');)
+    if (var == entry) return true;
+  return false;
+#endif
+}
+
+// Alive and not a zombie: a process that ended stays one until its parent reaps it, and answers kill(pid, 0) until then.
+bool running(int pid) {
+  if (kill(pid, 0) != 0) return false;
+#ifdef __linux__
+  std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+  std::string line;
+  if (std::getline(stat, line))
+    if (const auto close = line.rfind(')'); close != std::string::npos && close + 2 < line.size()) return line[close + 2] != 'Z';
+#endif
+  return true;
+}
+
+}  // namespace
+
+std::vector<int> ProcessRunner::started_with(std::string_view entry) {
+  std::vector<int> out;
+  const int self = static_cast<int>(getpid());
+  for (const int pid : all_pids())
+    if (pid > 1 && pid != self && started_with_entry(pid, entry)) out.push_back(pid);
+  return out;
+}
+
+bool ProcessRunner::kill_started_with(std::string_view entry, int sig, int timeout_ms) {
+  const std::vector<int> pids = started_with(entry);
+  for (const int pid : pids) kill(pid, sig);
+  return wait_or_kill([&pids] { return std::ranges::any_of(pids, running); },
+                      [&pids](int s) { for (const int pid : pids) kill(pid, s); }, timeout_ms);
+}
+
+std::string ProcessRunner::read_cmdline(int pid) {
+  if (pid <= 0) return {};
+#ifdef __APPLE__
+  // no /proc on macOS: KERN_PROCARGS2 gives argc, the exec path, padding NULs, then argv
+  const std::string buf = procargs(pid);
+  const std::size_t len = buf.size();
+  if (len < sizeof(int)) return {};
   int argc = 0;
   std::memcpy(&argc, buf.data(), sizeof(argc));
   std::size_t i = sizeof(argc);
