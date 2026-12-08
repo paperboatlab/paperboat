@@ -2550,6 +2550,80 @@ TEST_CASE("package install: a registry pin another version you have doesn't sati
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
 
+// QA of P8 (B4): Articula 0.3.0 put Modelica 4.1.0 in as a loose add-on, and the index's modelica-standard-library
+// 4.0.0 was then refused, the way out two commands that left its dependencies behind. --replace puts the package's
+// version in place of yours in one install; a failed install puts yours back. A runtime that keeps a folder per version,
+// as omc does ("<name> <version>").
+TEST_CASE("package install --replace: the package's pinned version takes the place of yours; a failed install puts yours back", "[cli][package-install]") {
+  const fs::path file = kHome / "src" / "mlibs.runtime.toml";
+  fs::create_directories(file.parent_path());
+  std::ofstream(file) << "name = \"mlrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n"
+                         "[packages]\nkind = \"demo-mlib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                         "start = 'L=\"$PAPERBOAT_DEPS/mlibs\"; mkdir -p \"$L\"; '\n"
+                         "user_start = 'L=\"$PAPERBOAT_DEPS/mlibs\"; mkdir -p \"$L\"; '\n"
+                         "user_check = 'S=$(mktemp -d); cp -R \"$L/.\" \"$S\"; L=$S; '\nuser_check_end = 'true'\n"
+                         "add = 'touch \"$L/{name} 1\"; '\n"
+                         "add_version = 'touch \"$L/{name} {version}\"; '\n"
+                         "remove = 'rm -f \"$L/{name} \"*; '\n"
+                         "remove_version = 'rm -f \"$L/{name} {version}\"; '\n"
+                         "list = 'for d in \"$L\"/*; do [ -e \"$d\" ] || continue; d=${d##*/}; echo \"PKG ${d%% *} ${d#* }\"; done; true'\n";
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
+  const auto listed = [&] {
+    std::vector<std::string> out;
+    const json j = json::parse(cli({"package", "list", "mlrt", "--json"}, {}, kNative).stdout_text);  // kept: a range over a temporary's member dangles
+    for (const auto& p : j["packages"])
+      out.push_back(p["name"].get<std::string>() + " " + p["version"].get<std::string>());
+    return out;
+  };
+  REQUIRE(cli({"addon", "add", "demo-mlib", "Mod@4.1"}, {}, kNative).ok());  // yours, as Articula added it
+  REQUIRE(record("Mod")["version"] == "4.1");
+  const fs::path dir = package_folder("msl", "[[addon]]\nkind = \"demo-mlib\"\nname = \"Mod\"\nsource = { registry = \"Demo\", version = \"4.0\" }\n");
+
+  // refused as before, and the way out says --replace
+  auto r = cli({"package", "install", "--from", dir.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("msl needs Mod 4.0, and you have 4.1 (added by you)"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat package install --from " + dir.string() + " --replace, which puts 4.0 in its place"));
+  json plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--replace", "--json"}, {}, kNative).stdout_text);
+  CHECK(plan["ok"] == true);
+  CHECK(plan["addons"][0]["state"] == "replace");
+  CHECK_THAT(plan["addons"][0]["why"].get<std::string>(), ContainsSubstring("replaces your Mod 4.1 with 4.0"));
+  CHECK(listed() == std::vector<std::string>{"Mod 4.1"});  // a dry run changes nothing
+
+  // --replace: the package's version in place of yours, and it is the package's
+  r = cli({"package", "install", "--from", dir.string(), "--replace"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(listed() == std::vector<std::string>{"Mod 4.0"});
+  CHECK(record("Mod")["owner"] == "msl");
+  CHECK(record("Mod")["version"] == "4.0");
+  CHECK(cli({"package", "doctor"}, {}, kNative).exit_code == 0);
+  REQUIRE(cli({"package", "remove", "msl"}, {}, kNative).ok());
+  CHECK(listed().empty());
+  CHECK(record("Mod").is_null());
+
+  // a failed install puts yours back, at the version you had, loose
+  REQUIRE(cli({"addon", "add", "demo-mlib", "Mod@4.1"}, {}, kNative).ok());
+  handler_app("demo-kit");  // its install of `breaks` fails
+  const fs::path breaking = package_folder("msl-breaks", "[[addon]]\nkind = \"demo-mlib\"\nname = \"Mod\"\nsource = { registry = \"Demo\", version = \"4.0\" }\n"
+                                                         "[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  r = cli({"package", "install", "--from", breaking.string(), "--replace"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("your demo-mlib Mod 4.1 put back"));
+  CHECK(listed() == std::vector<std::string>{"Mod 4.1"});
+  CHECK(record("Mod")["owner"] == "loose");
+  CHECK(record("Mod")["version"] == "4.1");
+  CHECK(packages_installed().empty());
+  remove_app("demo");
+
+  REQUIRE(cli({"addon", "remove", "demo-mlib", "Mod"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "mlrt"}).ok());
+}
+
 // Review of #336: a bare name is the registry's, even where a folder of that name happens to be; a folder is taken
 // only when given as a path (./Foo, or an absolute one).
 TEST_CASE("package add <runtime> <name> is the registry's beside a folder of that name; ./name is the folder", "[cli][package-install]") {
