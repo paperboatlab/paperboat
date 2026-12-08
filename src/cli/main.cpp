@@ -2314,16 +2314,20 @@ json install_web_parts(const fs::path& work, const std::vector<StationToolkit>& 
   const auto plain = [](const std::string& t) {
     return !t.empty() && t.front() != '.' && std::ranges::all_of(t, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.' || c == '+'; });
   };
+  // what the container wrote: a link (to a file of the host's, say) is never followed, nor a linked folder
+  const auto file = [](const fs::path& p) { std::error_code e; return fs::is_regular_file(fs::symlink_status(p, e)); };
+  const auto folder = [](const fs::path& p) { std::error_code e; return fs::is_directory(fs::symlink_status(p, e)); };
+  if (!folder(work / "web-parts")) return done;
   for (const auto& k : kits) {
     std::error_code ec;
     const fs::path from = work / "web-parts" / k.name;
-    if (!plain(k.name) || !plain(k.kit.version) || !fs::is_regular_file(from / "index.js", ec)) continue;
+    if (!plain(k.name) || !plain(k.kit.version) || !folder(from) || !file(from / "index.js")) continue;
     const fs::path dest = paths::home() / "web-parts" / (k.name + "@" + k.kit.version);
     const fs::path next = dest.parent_path() / ("." + dest.filename().string() + "-" + std::to_string(::getpid()));
     fs::remove_all(next, ec);
     fs::create_directories(next, ec);
     for (const char* f : {"index.js", "index.css"})
-      if (!ec && fs::is_regular_file(from / f)) fs::copy_file(from / f, next / f, fs::copy_options::overwrite_existing, ec);
+      if (!ec && file(from / f)) fs::copy_file(from / f, next / f, fs::copy_options::overwrite_existing, ec);
     if (!ec) fs::remove_all(dest, ec);
     if (!ec) fs::rename(next, dest, ec);
     if (ec) {

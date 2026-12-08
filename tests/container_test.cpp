@@ -622,6 +622,8 @@ const char* kStandInBuild =
     "if [ \"${STATION_TOOLKITS:-}\" = opencv ]; then\n"
     "  mkdir -p /work/out/web-parts/opencv && echo 'export function register() {}' > /work/out/web-parts/opencv/index.js\n"
     "  echo '.opencv {}' > /work/out/web-parts/opencv/index.css\n"
+    // a build that leaves a link to a file of the host's in its place: never followed
+    "  if grep -q LINK_OUT /work/project/main.cpp; then ln -sf /etc/passwd /work/out/web-parts/opencv/index.css; fi\n"
     "  printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\", \"toolkits\": [{\"name\": \"opencv\", \"version\": \"0.2.2\", \"sources\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}\\n' > /work/out/station.wasm.json\n"
     "else\n"
     "  printf '{\"abi\": 1, \"build_image\": \"stand-in\", \"sources\": \"s\"}\\n' > /work/out/station.wasm.json\n"
@@ -631,7 +633,7 @@ const char* kStandInBuild =
 // the digest it is pinned by.
 std::pair<std::string, std::string> stand_in_image() {
   static const std::pair<std::string, std::string> ref = [] {
-    const std::string tag = "localhost/pb-test-wasm-build:2";  // 2: the web parts (paperboat#452)
+    const std::string tag = "localhost/pb-test-wasm-build:3";  // 2: the web parts (paperboat#452); 3: a link in them
     const fs::path ctx = fs::temp_directory_path() / ("pb-ct-image-" + std::to_string(::getpid()));
     fs::create_directories(ctx);
     const Manifest py = load_manifest(fs::path(PAPERBOAT_RUNTIMES_DIR) / "python" / "runtime.toml");
@@ -771,6 +773,13 @@ TEST_CASE("module build: the linked toolkits' web parts in the paperboat home, b
   CHECK(fs::is_regular_file(part / "index.css"));
   CHECK_FALSE(fs::exists(part / "old.js"));
   CHECK_FALSE(fs::exists(station / "build-wasm" / "web-parts"));
+  // a link the build left (to the host's /etc/passwd) is not followed: that file isn't copied
+  std::ofstream(station / "main.cpp") << "// LINK_OUT\nint main() { return 0; }\n";
+  const auto linked = module_build(d, {station.string(), "--json"});
+  INFO(linked.stderr_text);
+  REQUIRE(linked.exit_code == 0);
+  CHECK(fs::is_regular_file(part / "index.js"));
+  CHECK_FALSE(fs::exists(part / "index.css"));
   // a module that links none puts none there
   fs::remove(station / "station.toml");
   fs::remove_all(d.root / "home" / "web-parts");
