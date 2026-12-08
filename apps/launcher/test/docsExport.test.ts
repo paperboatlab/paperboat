@@ -101,7 +101,7 @@ test('the CLI\'s catalogue: every id it says is in it and every one in it is sai
 test('a failed command\'s toast links Learn more to the CLI\'s message, in the platform\'s docs', () => {
   const docs = text('src/docs.ts');
   assert.match(docs, /export const PLATFORM = 'paperboat'/);
-  assert.match(docs, /helpUrl\(PLATFORM, DOCS_VERSION, msg\)/);
+  assert.match(docs, /helpUrl\(PLATFORM, docsAt\(\).version, msg\)/);
   // every toast that shows a command's error carries it
   for (const {file, text} of src)
     for (const m of text.matchAll(/toast\([^;]*error: (job|j)\.error[^;]*;/g))

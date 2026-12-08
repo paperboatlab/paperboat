@@ -4,7 +4,8 @@
 //   (src/keys.ts, every page the rail can show), the settings it shows (the kit's schema) and its messages
 //   (src/messages.ts, then the kit's). Ctrl K's commands are the CLI's (commands.toml), documented with the CLI.
 // - paperboat/: the platform (app "paperboat"): the CLI's message catalogue, src/cli/messages.toml, which the CLI
-//   embeds and says by id (src/cli/said.hpp). Its version is the platform's (CMakeLists.txt).
+//   embeds and says by id (src/cli/said.hpp); no keys, commands or settings (the CLI has no Settings; its commands
+//   are documented from commands.toml). Its version is the platform's (CMakeLists.txt).
 // They are committed. --check (CI): fails when a file differs from what the code makes now, is missing or is left
 // over, and writes nothing. The kit bundles the modules (esbuild), as the page gets them, and writes or checks the
 // files; this script lives with the Launcher because the kit does.
@@ -34,7 +35,7 @@ const messages = toml.message.map(({id, level, title, params, meaning, fix}) => 
 const version = fs.readFileSync(path.join(repo, 'CMakeLists.txt'), 'utf8').match(/project\(paperboat VERSION ([\d.]+)/)![1];
 const platform = `
 import {docsExport} from '@paperboatlab/ui/export';
-export const files = docsExport({app: 'paperboat', version: ${JSON.stringify(version)}, commands: [], menus: [], ids: [],
+export const files = docsExport({app: 'paperboat', version: ${JSON.stringify(version)}, commands: [], menus: [], ids: [], pages: {general: false, editor: false},
   messages: ${JSON.stringify(messages)}});
 `;
 const launcher = await runDocsExport({root, entry, dir: path.join(repo, 'docs/export/launcher')});
