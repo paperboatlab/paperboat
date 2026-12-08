@@ -191,14 +191,14 @@ group = "Runtimes"
 [[command]]
 id = "module.build"
 name = "module build"
-args = "<folder> [--to <folder>]"
+args = "<folder> [--to <folder>] [--json]"
 desc = "Build a C++ station's module, station.wasm, in Paperboat's build image"
 group = "Runtimes"
 
 [[command]]
 id = "module.toolkits"
 name = "module toolkits"
-args = "<folder>"
+args = "<folder> [--json]"
 desc = "The optional toolkits a C++ station's module links from the build image, and those it lacks"
 group = "Runtimes"
 

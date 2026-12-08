@@ -25,6 +25,7 @@
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
 #include "paperboat/version.hpp"
+#include "text.hpp"
 #include "update.hpp"
 
 #include <nlohmann/json.hpp>
@@ -2387,7 +2388,7 @@ bool safe_name(const std::string& s) {
   });
 }
 
-std::string tail_of(const std::string& out) { return out.size() > 1500 ? out.substr(out.size() - 1500) : out; }
+std::string tail_of(const std::string& out) { return paperboat::text::tail_of(out); }
 
 // The RFC's check (§7; the owner, 2026-12-05): what goes in for every folder is added to a scratch copy first (the
 // runtime's user_check), all of a package's together, so a conflict refuses them all and changes nothing.
