@@ -31,6 +31,7 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <deque>
 #include <csignal>
@@ -2074,11 +2075,12 @@ constexpr const char* kBuildRuntime = "wasm-build";
 std::string tail_of(const std::string& out);
 
 // The optional toolkits a C++ station's module links (pb#392), as the build image carries them ([toolkits] in its
-// runtime.toml): those its station.toml (`toolkits`), toolkit_requirements.toml (`toolkits`, as names or {name}, and
-// `required`) and descriptor (`import`, a block's or object's `use = "<toolkit>/…"`) name, as Simplicial reads them,
-// with the toolkits they need, sorted by name. A name the image doesn't carry is a built-in package (base, board, …),
-// unless the toolkit registry has it: then it is missing, and the station can't have a module until the image carries
-// it (Simplicial starts it natively meanwhile, saying why).
+// runtime.toml): those its station.toml (`toolkits` or `toolkit`, a name or a list), toolkit_requirements.toml
+// (`toolkits`, as names or {name}, and `required`) and descriptor (`import`, a block's or object's `use = "<toolkit>/…"`)
+// name, as Simplicial reads them, with the toolkits they need, sorted by name. A name the image doesn't carry is
+// missing if the toolkit registry has it, and the station can't have a module until the image carries it (Simplicial
+// starts it natively meanwhile, saying why). Else, in the descriptor, it is a built-in package (board, signal, …); in
+// station.toml or toolkit_requirements.toml, which name toolkits, it is no toolkit at all: refused, with those known.
 struct StationToolkit {
   std::string name;
   Manifest::Toolkit kit;
@@ -2093,9 +2095,13 @@ StationToolkits station_toolkits(const fs::path& station) {
   const Manifest* image = catalog.resolve(kBuildRuntime);
   const std::map<std::string, Manifest::Toolkit> none;
   const auto& carried = image ? image->toolkits : none;
-  std::vector<std::string> named;
+  std::vector<std::string> named, declared;  // declared: those station.toml and toolkit_requirements.toml name
+  bool declaring = false;
   const auto add = [&](const std::string& n) {
-    if (!n.empty() && std::ranges::find(named, n) == named.end()) named.push_back(n);
+    // __all__ (Simplicial's: every installed toolkit's blocks in the palette) and the base toolkit link nothing
+    if (n.empty() || n == "__all__" || n == "builtin" || n == "base") return;
+    if (std::ranges::find(named, n) == named.end()) named.push_back(n);
+    if (declaring && std::ranges::find(declared, n) == declared.end()) declared.push_back(n);
   };
   const auto read = [&](const fs::path& f) -> toml::table {
     std::error_code ec;
@@ -2107,17 +2113,23 @@ StationToolkits station_toolkits(const fs::path& station) {
     }
   };
   const auto names = [&](const toml::node* n) {
-    if (const auto* arr = n ? n->as_array() : nullptr)
+    if (const auto* arr = n ? n->as_array() : nullptr) {
       for (const auto& x : *arr) {
         if (const auto v = x.value<std::string>()) add(*v);
         else if (const auto* t = x.as_table()) add((*t)["name"].value_or(std::string()));
       }
+    } else if (const auto v = n ? n->value<std::string>() : std::nullopt) {
+      add(*v);
+    }
   };
+  declaring = true;
   const toml::table manifest = read(station / "station.toml");
   names(manifest["station"]["toolkits"].node());
+  names(manifest["station"]["toolkit"].node());
   const toml::table reqs = read(station / "toolkit_requirements.toml");
   names(reqs.get("toolkits"));
   names(reqs.get("required"));
+  declaring = false;
   const toml::table descriptor = read(station / manifest["station"]["descriptor"].value_or(std::string("descriptor.toml")));
   names(descriptor.get("import"));
   for (const char* section : {"blocks", "objects"})
@@ -2148,6 +2160,18 @@ StationToolkits station_toolkits(const fs::path& station) {
         optional = index.contains(n);
       }
       if (optional) result.missing.push_back(n);
+      else if (std::ranges::find(declared, n) != declared.end()) {
+        std::set<std::string> all = {"base"};
+        for (const auto& [k, v] : carried) all.insert(k);
+        for (const auto& [k, v] : known) all.insert(k);
+        if (index.is_object())
+          for (const auto& [k, v] : index.items()) all.insert(k);
+        std::string list;
+        for (const auto& k : all) list += (list.empty() ? "" : ", ") + k;
+        throw Failure(station.filename().string() + " names the toolkit " + n + ", which Paperboat doesn't know (it knows " + list +
+                          "): fix the name in its station.toml or toolkit_requirements.toml",
+                      2);
+      }
     }
   }
   std::ranges::sort(result.missing);
@@ -2236,12 +2260,20 @@ int module_build(Args& a) {
   if (!ec && fs::is_directory(station / "domain")) fs::copy(station / "domain", sources / "domain", fs::copy_options::recursive, ec);
   if (ec) throw Failure("can't copy the station's sources to " + sources.string() + ": " + ec.message());
   if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
-  // the toolkits it links, by name: the image's station_module finds them in its SDK (STATION_TOOLKITS)
+  // the toolkits it links, by name: the image's station_module finds them in its SDK (STATION_TOOLKITS). The station
+  // sees PAPERBOAT_HAS_<TOOLKIT> for each, as its native CMakeLists.txt gives it (example 08 takes its OpenCV path by
+  // it); CMake's first configure reads CXXFLAGS, so images whose station_module doesn't define them yet (0.4.0-dev-r2)
+  // define them too.
   json command = json::array({"sh", "/opt/pb/build-module.sh"});
   if (!kits.empty()) {
-    std::string names;
-    for (const auto& k : kits) names += (names.empty() ? "" : ";") + k.name;
-    command = json::array({"env", "STATION_TOOLKITS=" + names, "sh", "/opt/pb/build-module.sh"});
+    std::string names, defines;
+    for (const auto& k : kits) {
+      names += (names.empty() ? "" : ";") + k.name;
+      std::string upper = k.name;
+      std::ranges::transform(upper, upper.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+      defines += (defines.empty() ? "" : " ") + ("-DPAPERBOAT_HAS_" + upper + "=1");
+    }
+    command = json::array({"env", "STATION_TOOLKITS=" + names, "CXXFLAGS=" + defines, "sh", "/opt/pb/build-module.sh"});
   }
   json args = {{"runtime", kBuildRuntime}, {"command", command}, {"project", sources.string()},
                {"readonly", true}, {"work", work.string()}};
