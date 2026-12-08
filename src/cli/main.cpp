@@ -6723,9 +6723,19 @@ int package_status(Args& a) {
       if (k.kind == kind) return json{{"by", k.by}, {"label", k.label}};
     return json(nullptr);
   };
+  // an example's app is its example.toml's (a hub's: malachite), read from its folder <home>/examples/<id> (QA of P8, B5)
+  const auto example_kind = example_kinds();
   const auto addon = [&](const toml::table& r) {
     json j = addon_json(r);
     j["goes_to"] = goes_to(j["kind"]);
+    if (example_kind.contains(j["kind"].get<std::string>())) {
+      j["app"] = "";
+      try {
+        const toml::table t = toml::parse_file((paths::home() / "examples" / j["name"].get<std::string>() / "example.toml").string());
+        j["app"] = t["kind"].value_or(std::string()) == "hub" ? "malachite" : t["app"].value_or(std::string());
+      } catch (const std::exception&) {  // not there (pending, or gone: doctor says so): no app
+      }
+    }
     return j;
   };
   // the installed apps and the kinds each uses: its `uses`, and the kinds it declares itself

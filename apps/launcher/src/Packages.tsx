@@ -130,7 +130,7 @@ function Detail({client, pkg, installed, items, status, run}: {client: Client; p
   // app's label from the apps installed
   const apps = useStore(client, s => s.apps);
   const examples = ((p?.addons ?? e?.addons ?? []) as {kind: string; name: string; app?: string}[]).filter(a => a.kind === 'example')
-    .map(x => ({name: x.name, app: x.app ?? '', appLabel: apps.find(a => a.name === x.app)?.label ?? x.app ?? 'an app'}));
+    .map(x => ({name: x.name, app: x.app ?? '', appLabel: apps.find(a => a.name === x.app)?.label || x.app || 'an app'}));
   const needs = Object.entries(p?.dependencies ?? e?.dependencies ?? {}).map(([n, range]) => {
     const have = items.find(x => x.name === n);
     return `${n} ${range}${have ? ` ✓ ${have.version}` : ' (not installed)'}`;
