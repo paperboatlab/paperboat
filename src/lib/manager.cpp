@@ -592,6 +592,11 @@ bool Manager::empty() const {
   return leases_.empty();
 }
 
+std::size_t Manager::running() const {
+  std::lock_guard lock(mutex_);
+  return static_cast<std::size_t>(std::ranges::count_if(leases_, [](const auto& l) { return l.second->state == "running" || l.second->state == "starting"; }));
+}
+
 json Manager::backends() {
   json out = json::array();
   for (auto& b : backends_) {

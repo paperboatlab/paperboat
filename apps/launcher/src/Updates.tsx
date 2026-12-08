@@ -81,7 +81,7 @@ export function useUpdates({client, show, launcher, auto, onAbout}: {client: Cli
     if (!r.installed) return void show({id, ...checkWords(r), state: 'done'});
     onAbout();
     // macOS replaced this app's own bundle (pb#116): restart now, asking first only when that ends running work
-    const replaced = !!r.files?.some(f => f.endsWith('.dmg')), needs = restartNeeds(r.installed, launcher, r.daemon?.version);
+    const replaced = !!r.files?.some(f => f.endsWith('.dmg')), needs = restartNeeds(r.installed, launcher, r.daemon?.restarted ? null : r.daemon?.version);
     const a = {version: r.installed, needs: {...needs, launcher: needs.launcher || replaced}};
     offerRestart(a);
     if (replaced) restart(a);

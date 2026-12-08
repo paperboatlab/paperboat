@@ -230,7 +230,7 @@ Paperboat
      - Paperboat's newest release on your channel; --install downloads, checks and installs it
    * - ``channel [release|beta|dev]``
      - Show or set the update channel
-   * - ``daemon status|stop``
+   * - ``daemon status|stop [--if-idle]``
      - The runtime daemon (paperboatd)
    * - ``settings [set [<json>]]``
      - Every app's settings (``settings.json``); ``set`` merges the ones given

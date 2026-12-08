@@ -11,6 +11,12 @@ every runtime instance: it reads the runtime manifests, picks a backend, starts 
 **leases**, keeps station-mode instances warm between uses, notices instances that end on their own,
 and makes sure none outlives it. No client talks to podman or docker.
 
+One version serves: the CLI asks `hello` on connect, and a paperboatd of another version (an upgrade leaves the one
+before running, with its runtime registry) is stopped with `shutdown {if_idle}` and started again as the CLI's own;
+while a lease runs in it, it serves on and the CLI says so in one line. paperboatd also watches its own binary: once an
+upgrade replaces it, it exits as soon as no lease runs and no request is under way, so an app that connects without
+the CLI (Simplicial's station host, Articula's omc) starts the new one too.
+
 ```mermaid
 flowchart LR
   CLI[paperboat CLI] & L[Launcher] & App[apps] -- paperboat-control/0 --> D
@@ -83,7 +89,7 @@ flowchart LR
   records the version or the checkout. On Linux it also writes the app's desktop entry,
   `~/.local/share/applications/paperboat-<app>.desktop` (`Exec=paperboat app open <app> --start`, `Icon=` the app's
   own `icon.png`, `StartupWMClass=paperboat-<app>`; "(checkout)" for `--from`), and `app uninstall` removes it (`--all`: every app). Erasing the `paperboat-cli` rpm runs `app uninstall --all` and
-  `daemon stop` for each user (`cmake/rpm-cli-preun.sh`, not on an upgrade); projects, hubs and settings stay. `app open <app> [<folder>]` (`--start`: the window it has, else its Start page on no folder) starts the app server detached
+  `daemon stop` for each user (`cmake/rpm-cli-preun.sh`, not on an upgrade); projects, hubs and settings stay. After an install or upgrade, rpm's `%posttrans` and the deb's `postinst` (`cmake/cli-posttrans.sh`) run `daemon stop --if-idle --socket <its socket>` as each user whose paperboatd runs the replaced `/usr/bin/paperboatd`: a busy one is left, and nothing is started from there. `app open <app> [<folder>]` (`--start`: the window it has, else its Start page on no folder) starts the app server detached
   (`<launch> <folder> --port <port>`, its own process group) on the app's home port from `apps.toml`
   (30470 is reserved for Paperboat, then one per app from 30471: Simplicial, Articula 30472, Julix 30473,
   Malachite 30474), or, when that is taken, the first free port in the shared overflow 30500–30599

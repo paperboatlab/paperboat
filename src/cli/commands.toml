@@ -381,7 +381,7 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.daemon"
 name = "daemon"
-args = "status|stop"
+args = "status|stop [--if-idle]"
 desc = "The runtime daemon (paperboatd)"
 group = "Paperboat"
 

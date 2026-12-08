@@ -54,7 +54,7 @@ What CI runs, as scripts you can run the same way: [scripts/README.md](scripts/R
 ./build/paperboat example list --app simplicial           # paperboat-examples; example open <id> opens one where it is, example copy <id> --to <folder> copies it
 ```
 
-`paperboat` starts `paperboatd` on demand; `paperboat daemon stop` stops it.
+`paperboat` starts `paperboatd` on demand; `paperboat daemon stop` stops it. After an upgrade, a `paperboatd` of the version before is restarted when nothing runs in it.
 
 ## Packages
 

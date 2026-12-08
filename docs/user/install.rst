@@ -112,9 +112,13 @@ Updating
 downloads its packages, checks each against the release's SHA-256, and installs them with your system's
 installer, which asks for your password. In the Launcher, **Check for updates** (in About, and in
 **Settings › Launcher**) does the same, and **Automatic updates** there checks at start and every six
-hours, and asks before it installs. Once the packages are installed, the Launcher asks for a restart: the open Launcher and the
-running ``paperboatd`` are still the old version until then, and restarting the daemon ends the
-runtimes it runs.
+hours, and asks before it installs. Once the packages are installed, the Launcher asks for a restart: the open Launcher
+is still the old version until then.
+
+The running ``paperboatd`` of the version before is restarted for you when nothing runs in it: by the
+update, by the package's own install script (``dnf``, ``apt``), by ``paperboat`` the next time it connects, or by
+the daemon itself once its runtimes end. While a runtime runs in it, it keeps serving the version before, and
+``paperboat`` says so on each command; ``paperboat daemon stop`` restarts it and ends its runtimes.
 
 Known limitations
 -----------------

@@ -1,0 +1,20 @@
+#!/bin/sh
+# paperboat-cli, after an install or upgrade (rpm's %posttrans; deb's postinst configure): a user's paperboatd that
+# still runs the binary this upgrade replaced serves the version before, with its runtime registry (QA of 0.5.0, B1).
+# Each such one is asked, as its user and on its own socket, to stop if nothing runs in it (`paperboat daemon stop
+# --if-idle`); the next client starts the new one in the user's own session. One that runs something is left alone:
+# the CLI says so when it connects, and paperboatd itself exits once nothing runs in it (one from 0.5.0 on).
+# Nothing is signalled, killed or started from here, and a failure never fails the install.
+# Only daemons the CLI started from /usr/bin (a checkout's, a sandbox's or another prefix's are not this package's).
+case "${1:-}" in abort-* | triggered | remove | purge) exit 0 ;; esac
+proc=${PAPERBOAT_PROC:-/proc}  # the tests' stand-in for /proc
+for d in "$proc"/[0-9]*; do
+  [ "$(readlink "$d/exe" 2>/dev/null)" = "/usr/bin/paperboatd (deleted)" ] || continue
+  uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$d/status" 2>/dev/null)
+  sock=$(tr '\0' '\n' <"$d/cmdline" 2>/dev/null | sed -n '/^--socket$/{n;p;q;}')
+  [ -n "$uid" ] && [ -n "$sock" ] || continue
+  entry=$(getent passwd "$uid") || continue
+  user=${entry%%:*} home=$(echo "$entry" | cut -d: -f6)
+  runuser -u "$user" -- env HOME="$home" /usr/bin/paperboat daemon stop --if-idle --socket "$sock" >/dev/null 2>&1 </dev/null || :
+done
+exit 0

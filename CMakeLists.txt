@@ -186,6 +186,7 @@ endif()
 set(CPACK_RPM_CLI_PACKAGE_REQUIRES "paperboat-devel = ${PROJECT_VERSION}-${CPACK_RPM_PACKAGE_RELEASE}")
 set(CPACK_RPM_CLI_PACKAGE_SUGGESTS "podman")
 set(CPACK_RPM_CLI_PRE_UNINSTALL_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh)  # erasing it removes every user's apps
+set(CPACK_RPM_CLI_POST_TRANS_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cli-posttrans.sh)  # an upgrade stops each user's idle paperboatd
 set(CPACK_RPM_DEVEL_PACKAGE_REQUIRES "json-devel >= 3.11")
 # deb: the same two, the same release (a beta's 0.2.0-0.beta.1 sorts before the final's 0.2.0-1)
 set(CPACK_DEB_COMPONENT_INSTALL ON)
@@ -198,8 +199,10 @@ set(CPACK_DEBIAN_CLI_PACKAGE_SUGGESTS "podman | docker.io")
 set(CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS "nlohmann-json3-dev (>= 3.11)")
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/deb-cli)  # dpkg wants the script named prerm
 file(COPY_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)
-file(CHMOD ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
-set(CPACK_DEBIAN_CLI_PACKAGE_CONTROL_EXTRA ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)
+file(COPY_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cli-posttrans.sh ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/postinst)  # rpm's %posttrans
+file(CHMOD ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/postinst
+  PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+set(CPACK_DEBIAN_CLI_PACKAGE_CONTROL_EXTRA ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/postinst)
 set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION ON)
 # macOS: one .pkg with both components
 set(CPACK_PRODUCTBUILD_IDENTIFIER "org.paperboatlab.paperboat")

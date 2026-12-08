@@ -43,6 +43,27 @@ jobs:
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G RPM
+      # An upgrade never leaves the paperboatd before serving (QA of 0.5.0, B1): a user's paperboatd of the newest release
+      # runs (it never exits on its own when replaced), and the upgrade's %posttrans stops it as nothing runs in it
+      - name: an upgrade stops a user's idle paperboatd of the release before
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          dnf -y install shadow-utils util-linux
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=1" |
+            node -e 'for (const a of JSON.parse(require("fs").readFileSync(0))[0].assets) if (/^paperboat-(cli|devel)-.*\.x86_64\.rpm$/.test(a.name)) console.log(a.browser_download_url)' |
+            while read -r u; do curl -fsSL -o "/tmp/old-${u##*/}" "$u"; done
+          dnf -y install /tmp/old-paperboat-*.rpm
+          useradd -m pbup
+          as() { runuser -u pbup -- env HOME=/home/pbup PAPERBOAT_BACKENDS=native "$@"; }
+          as paperboat runtime list >/dev/null  # starts it
+          old=$(as paperboat daemon status) && pid=$(echo "$old" | sed -n 's/.*(pid \([0-9]*\)).*/\1/p') && [ -n "$pid" ]
+          # alive and not a zombie: the container's PID 1 doesn't reap what it inherits
+          alive() { [ -e /proc/$pid ] && [ "$(sed 's/.*) \(.\).*/\1/' /proc/$pid/stat)" != Z ]; }
+          dnf -y install build/paperboat-cli-*.rpm build/paperboat-devel-*.rpm  # a downgrade while main says the release's version
+          for i in $(seq 100); do alive || break; sleep 0.1; done
+          ! alive || { echo "$old: still runs after the upgrade"; exit 1; }
+          as paperboat runtime list >/dev/null && as paperboat daemon status | grep "^paperboatd $(paperboat --version | sed 's/^paperboat //') "
+          as paperboat daemon stop && userdel -r pbup
       - name: install and use
         run: |
           dnf -y install build/paperboat-cli-*.rpm build/paperboat-devel-*.rpm
@@ -138,6 +159,24 @@ jobs:
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G DEB
+      # the same as rpm-x64's, the postinst stopping it (QA of 0.5.0, B1)
+      - name: an upgrade stops a user's idle paperboatd of the release before
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=1" |
+            node -e 'for (const a of JSON.parse(require("fs").readFileSync(0))[0].assets) if (/^paperboat-(cli|devel)_.*_amd64\.deb$/.test(a.name)) console.log(a.browser_download_url)' |
+            while read -r u; do curl -fsSL -o "$RUNNER_TEMP/old-${u##*/}" "$u"; done
+          sudo apt-get install -y "$RUNNER_TEMP"/old-paperboat-*.deb
+          sudo useradd -m pbup
+          as() { sudo runuser -u pbup -- env HOME=/home/pbup PAPERBOAT_BACKENDS=native "$@"; }
+          as paperboat runtime list >/dev/null  # starts it
+          old=$(as paperboat daemon status) && pid=$(echo "$old" | sed -n 's/.*(pid \([0-9]*\)).*/\1/p') && [ -n "$pid" ]
+          alive() { [ -e /proc/$pid ] && [ "$(sed 's/.*) \(.\).*/\1/' /proc/$pid/stat)" != Z ]; }
+          sudo apt-get install -y --allow-downgrades ./build/paperboat-cli_*.deb ./build/paperboat-devel_*.deb
+          for i in $(seq 100); do alive || break; sleep 0.1; done
+          ! alive || { echo "$old: still runs after the upgrade"; exit 1; }
+          as paperboat runtime list >/dev/null && as paperboat daemon status | grep "^paperboatd $(paperboat --version | sed 's/^paperboat //') "
+          as paperboat daemon stop && sudo userdel -r pbup
       - name: install and use
         run: |
           ls build/paperboat-cli_*_amd64.deb build/paperboat-devel_*_amd64.deb  # the names update --install picks (src/cli/update.cpp)

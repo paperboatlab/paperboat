@@ -35,7 +35,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `packages.changed` | `kinds`, `added`, `removed`, `packages`, `from` | `{}`; the CLI's report of a transaction, sent on to every subscriber as the event of the same name |
 | `packages.failed` | `package`, `why`, `command`, `from` | `{}`; the same for a refused or rolled-back one |
 | `licence.token` | `entitlement` | `{token: null}`: stubbed until paid packages are switched on (pb#262) |
-| `shutdown` | – | `{}`; the daemon stops every instance and exits |
+| `shutdown` | `if_idle?` | `{}`; the daemon stops every instance and exits. With `if_idle`, refused (it keeps running) while a lease is `starting` or `running` |
 
 A **lease**: `id`, `runtime`, `mode`, `owner`, `backend`, `state` (`starting`, `running`, `idle`,
 `exited`, `failed`), `error`, `instance`, `project`, `readonly`, `work`, `deps`, `user` (the host folder of the

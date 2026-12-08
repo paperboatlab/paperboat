@@ -618,6 +618,9 @@ TEST_CASE("a paperboatd of another version is restarted when nothing runs in it,
     CHECK_THAT(old.ops(), !ContainsSubstring("shutdown"));
     CHECK(r.stderr_text == "paperboatd 0.0.1 still runs, not " + version.substr(0, version.size() - 1) +
                                " as this paperboat: 1 runtime runs in it; paperboat daemon stop restarts it and ends that runtime\n");
+    // daemon status says it too (about asks runtimes.list, which this one lacks)
+    CHECK_THAT(cli({"daemon", "status"}).stdout_text,
+               ContainsSubstring("· not this paperboat's " + version.substr(0, version.size() - 1) + ": paperboat daemon stop restarts it"));
   }
   fs::remove_all(kHome);
 }
@@ -1218,6 +1221,22 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   CHECK(j["daemon"].is_null());
   CHECK(!fs::exists(cache));
   CHECK_THAT(update({"--install", "--yes"}).stdout_text, ContainsSubstring("Paperboat 99.0.0 is installed. Restart the Launcher to use it."));
+  // the paperboatd before (QA of 0.5.0, B1): stopped once installed when nothing runs in it, so the next client starts
+  // the new one; one a runtime runs in is kept, and the words say how to restart it
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "native"}}).ok());
+  const auto idle = json::parse(update({"--install", "--yes", "--json"}).stdout_text);
+  CHECK(idle["daemon"]["restarted"] == true);
+  CHECK(cli({"daemon", "status"}).exit_code == 1);
+  {
+    OldDaemon old(true);
+    const auto busy = update({"--install", "--yes", "--json"});
+    CHECK(json::parse(busy.stdout_text)["daemon"]["restarted"] == false);
+    CHECK_FALSE(old.ended());
+    CHECK_THAT(update({"--install", "--yes"}).stdout_text,
+               ContainsSubstring("paperboatd 0.0.1 still runs: paperboat daemon stop restarts it and ends its 1 running runtime"));
+  }
+  fs::remove(kHome / "run" / "control.sock");
+  fs::remove(installed);
 #ifndef _WIN32
   {  // a runtime dir it refuses (another user's): installed all the same, and paperboatd's part says why
     const fs::path tmp = kHome / "squat", dir = tmp / ("paperboat-" + std::to_string(::getuid()));

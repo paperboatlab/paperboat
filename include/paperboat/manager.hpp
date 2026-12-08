@@ -121,6 +121,8 @@ class Manager {
   nlohmann::json volumes();             // [{runtime, project, path, exists}]: the package volumes and their projects
   nlohmann::json prune(bool dry_run);   // unused deps volumes, lease folders of dead leases
   bool empty() const;
+  // Leases that hold someone's work: running or starting (a warm one idling, or one that ended, holds nobody's).
+  std::size_t running() const;
 
   // Called with every instance the manager starts or stops: the cleaner keeps this list.
   std::function<void(const Instance&, const Backend&, bool started)> on_instance;

@@ -17,7 +17,8 @@ export interface Check {
 export interface Installed extends Check {
   installed?: string;
   files?: string[];
-  daemon?: {version: string; older: boolean; instances: Lease[]} | null;
+  /** the paperboatd that ran; `restarted`: stopped once installed, as nothing ran in it (the next ask starts the new one) */
+  daemon?: {version: string; older: boolean; instances: Lease[]; restarted?: boolean} | null;
 }
 
 /** Settings › Launcher › Automatic updates: never installs on its own. */
