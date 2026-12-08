@@ -3086,6 +3086,28 @@ TEST_CASE("example add-ons: by id, read-only in examples/<package>/<example>; up
   fs::remove_all(kHome / "examples");  // the other example tests start without it
 }
 
+// QA of P8, B5: the Launcher's Packages page named each example's app "an app": package status gave no `app`
+TEST_CASE("package status gives each example add-on the app it opens in", "[cli][package-install][examples]") {
+  fs::remove_all(kHome / "examples");
+  const fs::path dir = package_folder("optim-apps", example_addon("lqr-cart"));
+  example_in(dir, "lqr-cart", "LQR cart");
+  auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const json st = json::parse(cli({"package", "status", "--json"}).stdout_text);
+  json ex;
+  for (const auto& p : st["packages"])
+    if (p["name"] == "optim-apps")
+      for (const auto& x : p["addons"])
+        if (x["kind"] == "example") ex = x;
+  INFO(st.dump(2));
+  REQUIRE(ex.is_object());
+  CHECK(ex["name"] == "optim-apps/lqr-cart");
+  CHECK(ex["app"] == "simplicial");  // its example.toml's
+  REQUIRE(cli({"package", "remove", "optim-apps"}).ok());
+  fs::remove_all(kHome / "examples");
+}
+
 TEST_CASE("example add-ons: a failing install leaves no folder and no record (review of #398)", "[cli][package-install][examples]") {
   fs::remove_all(kHome / "examples");
   // a later add-on fails: the package's example, already in, goes again with the rest of the transaction
