@@ -569,7 +569,9 @@ std::string out_of_memory() {
 
 StationModule load(const fs::path& wasm, const fs::path& descriptor, const fs::path& cache_root) {
   StationModule m{.engine = module_cache::station_engine(), .module = nullptr, .descriptor = read_file(descriptor, "descriptor"),
-                  .dir = descriptor.parent_path()};
+                  // absolute: a bare "descriptor.toml" (run from the station's folder) has no parent, and the module
+                  // would get no folder (QA of P8, B6: "cannot open beam.qp.json")
+                  .dir = fs::absolute(descriptor).parent_path()};
   const std::string bytes = read_file(wasm, "module");
   try {
     m.module = module_cache::compile(m.engine.get(), bytes, cache_root).module;
