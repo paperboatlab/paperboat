@@ -1324,7 +1324,7 @@ json app_origin(const std::string& app, const json& inst) {
 json app_icon(const std::string& app, const toml::table& e, const json& inst) {
   if (inst.is_null()) return nullptr;
   std::error_code ec;
-  for (const fs::path f : {e["icon"].value_or(std::string()).empty() ? fs::path() : app_dir(app) / e["icon"].value_or(std::string()), app_dir(app) / "icon.png"})
+  for (const fs::path& f : {e["icon"].value_or(std::string()).empty() ? fs::path() : app_dir(app) / e["icon"].value_or(std::string()), app_dir(app) / "icon.png"})
     if (!f.empty() && fs::is_regular_file(f, ec)) return f.string();
   return nullptr;
 }
