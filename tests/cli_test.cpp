@@ -1899,6 +1899,20 @@ json record(const std::string& name) {
 
 }  // namespace
 
+// QA of P8, B10: the plan lost its columns on a long example id ("optimization/opt-01-beam-sizinginstall")
+TEST_CASE("package install --dry-run and package info keep their columns apart, whatever a name's length", "[cli][package]") {
+  const fs::path dir = package_folder("longnames", "[[addon]]\nkind = \"a-rather-long-kind-name\"\nname = \"optimization/opt-01-beam-sizing\"\nsource = { path = \"kits/kit-a\" }\n" + kKit);
+  const auto plan = cli({"package", "install", "--from", dir.string(), "--dry-run"});
+  INFO(plan.stdout_text);
+  CHECK_THAT(plan.stdout_text, ContainsSubstring("  a-rather-long-kind-name  optimization/opt-01-beam-sizing  pending "));
+  // a short row keeps its place in the same columns
+  CHECK_THAT(plan.stdout_text, ContainsSubstring("  demo-kit                 kit-a                            pending "));
+  const auto info = cli({"package", "info", "--from", dir.string()});
+  INFO(info.stdout_text);
+  CHECK_THAT(info.stdout_text, ContainsSubstring("  a-rather-long-kind-name  optimization/opt-01-beam-sizing  kits/kit-a\n"));
+  CHECK_THAT(info.stdout_text, ContainsSubstring("  demo-kit                 kit-a                            kits/kit-a\n"));
+}
+
 TEST_CASE("package install --from a folder: each add-on to its handler, recorded as the package's; one waits", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("tools", kKit + kRuntime + kWaits);
