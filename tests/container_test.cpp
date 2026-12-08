@@ -744,6 +744,15 @@ TEST_CASE("module build: a copy of the sources read-only, as the user; the modul
   CHECK_FALSE(fs::exists(station / "written"));
   const auto to = module_build(d, {station.string(), "--to", (d.root / "elsewhere").string()});
   CHECK(to.exit_code == 0);
+  // the station named by "." from its folder, or with a slash at the end, is said by its name (QA of P8, B8: "building
+  // 's module")
+  for (const std::string& given : {std::string("."), station.string() + "/"}) {
+    const auto here = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "module", "build", given, "--to", (d.root / "here").string()}, station,
+                                              {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()}}, 300s);
+    INFO(given << ": " << here.stderr_text);
+    CHECK(here.exit_code == 0);
+    CHECK_THAT(here.stderr_text, ContainsSubstring("building station's module in the build image"));
+  }
   CHECK(fs::is_regular_file(d.root / "elsewhere" / "station.wasm"));
   CHECK(fs::is_regular_file(d.root / "elsewhere" / "station.wasm.json"));
   // the copy and the work folder are gone
