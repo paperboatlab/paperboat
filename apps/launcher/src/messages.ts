@@ -3,7 +3,8 @@
 // Messages page reads docs/export/launcher/messages.json. A command's own words (the CLI's, paperboatd's) are
 // a value here: the platform's catalogue (app "paperboat") is the CLI's and paperboatd's. Make a package says the
 // kit's messages (kit.msg.package-*), as the apps do.
-import type { MessageSpec } from "@paperboatlab/ui";
+import type { MessageParams, MessageSpec } from "@paperboatlab/ui";
+import { catalogue, type Said as KitSaid } from "@paperboatlab/ui/messages-server";
 
 const msg = <const T extends readonly MessageSpec[]>(list: T) => list;
 
@@ -92,18 +93,9 @@ export const MESSAGES = msg([
 ]);
 
 export type MessageId = (typeof MESSAGES)[number]["id"];
-export type Said = { id: MessageId; title: string; detail?: string };
-export type Values = Record<string, string | number | null>;
+export type Said = KitSaid<MessageId>;
+export type Values = MessageParams;
 
-const BY_ID = new Map<string, MessageSpec>(MESSAGES.map((m) => [m.id, m]));
-const fill = (text: string, v: Values) => text.replace(/\{(\w+)\}/g, (all, k: string) => (k in v ? String(v[k] ?? "") : all));
-
-/** A message's words, its values filled in; a value given as null leaves out the detail it is in (the kit's way). */
-export function say(id: MessageId, params: Values = {}): Said {
-  const m = BY_ID.get(id)!;
-  const detail = m.detail !== undefined && ![...m.detail.matchAll(/\{(\w+)\}/g)].some(([, k]) => params[k] === null);
-  return { id, title: fill(m.title, params), ...(detail ? { detail: fill(m.detail!, params) } : {}) };
-}
-
-/** The catalogue's entry for an id. */
-export const messageSpec = (id: string): MessageSpec | undefined => BY_ID.get(id);
+/** The catalogue's lookups (the kit's): `say(id, values)`, its words filled in (a value given as null leaves out the
+ *  detail it is in); `messageSpec(id)`, its entry. */
+export const { say, spec: messageSpec } = catalogue(MESSAGES);

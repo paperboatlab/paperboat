@@ -93,6 +93,11 @@
         "system",
         "serif"
       ],
+      "labels": [
+        "IBM Plex Mono",
+        "System mono",
+        "Serif"
+      ],
       "app": "all",
       "page": "Editor",
       "section": "Look",
@@ -152,6 +157,27 @@
       "applies": "now"
     },
     {
+      "key": "editor.keymap",
+      "type": "string",
+      "default": "standard",
+      "values": [
+        "standard",
+        "vim",
+        "helix"
+      ],
+      "labels": [
+        "Standard",
+        "Vim",
+        "Helix"
+      ],
+      "app": "all",
+      "page": "Editor",
+      "section": "Typing",
+      "label": "Keys",
+      "hint": "Vim and Helix show their mode and the : line under the code; :w saves",
+      "applies": "now"
+    },
+    {
       "key": "editor.tabSize",
       "type": "number",
       "default": 4,
@@ -162,7 +188,7 @@
       ],
       "app": "all",
       "page": "Editor",
-      "section": "Code",
+      "section": "Typing",
       "label": "Tab size",
       "applies": "now"
     },
@@ -172,7 +198,7 @@
       "default": false,
       "app": "all",
       "page": "Editor",
-      "section": "Code",
+      "section": "Typing",
       "label": "Wrap lines",
       "applies": "now"
     },
@@ -182,7 +208,7 @@
       "default": true,
       "app": "all",
       "page": "Editor",
-      "section": "Code",
+      "section": "Typing",
       "label": "Autocomplete",
       "applies": "now"
     },
@@ -192,7 +218,7 @@
       "default": true,
       "app": "all",
       "page": "Editor",
-      "section": "Code",
+      "section": "Typing",
       "label": "Close brackets",
       "applies": "now"
     },
@@ -202,23 +228,8 @@
       "default": true,
       "app": "all",
       "page": "Editor",
-      "section": "Code",
+      "section": "Typing",
       "label": "Lint",
-      "applies": "now"
-    },
-    {
-      "key": "editor.keymap",
-      "type": "string",
-      "default": "standard",
-      "values": [
-        "standard",
-        "vim",
-        "helix"
-      ],
-      "app": "all",
-      "page": "Editor",
-      "section": "Keys",
-      "label": "Keys",
       "applies": "now"
     },
     {

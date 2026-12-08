@@ -3,9 +3,9 @@
 // and a toast's Learn more its message's entry in Messages, both at the docs of the version running (`next` for a
 // build that isn't a release: __DOCS__, scripts/build.ts). `npm run docs:export` writes INTERFACE and the catalogue
 // (messages.ts) to docs/export/launcher/help-ids.json.
-import {helpAtFocus, helpUrl, messageToast, type DocsAt, type ToastNews} from '@paperboatlab/ui';
+import {appDocs} from '@paperboatlab/ui';
 import type {HelpEntry} from '@paperboatlab/ui/export';
-import {messageSpec, type MessageId, type Said, type Values} from './messages.ts';
+import {MESSAGES} from './messages.ts';
 
 declare const __DOCS__: string;   // scripts/build.ts: a release's version, else "next"
 
@@ -37,28 +37,13 @@ export const INTERFACE = [
   {id: 'launcher.dialog.restore-version', kind: 'dialog', title: "Restore a hub's version"},
 ] as const satisfies readonly HelpEntry[];
 
-type Name<T extends string> = T extends `launcher.${string}.${infer N}` ? N : never;
-/** The ids by their last part: `HELP.apps` is "launcher.page.apps". */
-export const HELP = Object.fromEntries(INTERFACE.map(e => [e.id.split('.')[2], e.id])) as {[E in (typeof INTERFACE)[number] as Name<E['id']>]: E['id']};
+const docs = appDocs({app: APP, version: typeof __DOCS__ === 'string' ? __DOCS__ : undefined, ids: INTERFACE, messages: MESSAGES});
 
-/** The version of the docs this Launcher opens: a release's own, else "next". */
-export const DOCS_VERSION = typeof __DOCS__ === 'string' && __DOCS__ ? __DOCS__ : 'next';
-
-/** The Launcher's docs, at this version: what F1, Learn more and the kit's DocsScope open. */
-export const docsAt = (): DocsAt => ({app: APP, version: DOCS_VERSION});
-
-/** The docs' page for a help id, at this version's docs. */
-export const docsUrl = (id: string) => helpUrl(APP, DOCS_VERSION, id);
-
-/** F1 (a keydown listener's part): the docs' page of the page or dialog with the focus (the kit's helpAtFocus);
- *  with nothing that has one, `manual`: the manual on the site, as F1 always opened. */
-export const f1 = (manual: () => void) => helpAtFocus(docsAt(), manual);
+/** The ids by name (`HELP.apps`), the Launcher's docs at this version (a release's own, else "next": __DOCS__,
+ *  scripts/build.ts), a catalogue message as a toast with Learn more (`toast`; `news` for one said elsewhere) and F1
+ *  (`f1(manual)`: the docs' page of the page or dialog with the focus; with nothing that has one, `manual`, the manual
+ *  on the site, as F1 always opened): the kit's appDocs. */
+export const {HELP, docsAt, docsUrl, toast, news, f1} = docs;
 
 /** What F1 does, for its entry in Settings › Shortcuts and keys.json. */
 export const F1_DOES = 'On a page or dialog: its page in the Interface reference. Elsewhere: the manual, for this version';
-
-/** A catalogue message as a toast, its words filled in and Learn more on its page. */
-export const toast = (id: MessageId, params: Values = {}): ToastNews => messageToast(messageSpec(id)!, params, docsAt());
-
-/** A message said elsewhere (its words filled in), as a toast with Learn more. */
-export const news = (s: Said): ToastNews => ({...toast(s.id), title: s.title, ...(s.detail !== undefined ? {detail: s.detail} : {})});
