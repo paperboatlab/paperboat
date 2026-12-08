@@ -82,8 +82,8 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
    or nothing is installed. One repository can so serve a toolkit and its examples at one pinned
    commit: ``source = { git = "…", tag = "v0.2.0", commit = "…", subdir = "examples/opt-01-beam-sizing" }``.
    The add-on is recorded as ``<git>@<tag>#<subdir>``. On a ``url`` source, ``subdir`` is read and
-   checked the same way, but it applies only once archive sources install (pb#256): until then a
-   ``url`` add-on is ``unsupported`` in the plan, with or without one.
+   checked the same way, inside the archive's one top folder, and the add-on is recorded as
+   ``<url>#<subdir>`` (below, "Archive sources").
 
 **The icon.** ``icon`` names a ``.svg`` or ``.png`` file inside the package (relative, never ``..``, no
 URL). The Launcher's Packages page shows it from the installed package's kept copy, when it is a plain
@@ -526,17 +526,40 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
 ``unlicensed``
    A paid add-on. Paid packages aren't switched on yet (pb#262).
 ``unsupported``
-   An archive source (``url``), which installs with the index, or a registry source for an app's
-   kind.
+   A registry source for an app's kind.
 
 Installing is one transaction:
 
 - Every ``install`` add-on goes through ``paperboat addon add``, with the same handlers and checks.
   ``path`` sources come from inside the package. ``git`` sources are cloned at their tag and must
-  still be at the pinned commit, or the tag has moved and nothing is installed. ``registry`` sources
-  go to the runtime's ``[packages]`` scripts as ``name@version``.
+  still be at the pinned commit, or the tag has moved and nothing is installed. ``url`` sources come
+  from the archive's folder in the cache (below). ``registry`` sources go to the runtime's
+  ``[packages]`` scripts as ``name@version``.
 - When one add-on fails, the ones installed before it are removed again, last first, and the error
-  says what was rolled back. Nothing is recorded.
+  says what was rolled back. An app the package put in place goes too, and the app that was there
+  before (a release, or the link to your checkout) comes back as it was. Nothing is recorded.
+
+Archive sources
+~~~~~~~~~~~~~~~
+
+An add-on whose source is ``{ url, sha256, subdir? }`` (P9, pb#261) installs from an https archive, a
+``.tar.gz``:
+
+- it is downloaded once into ``<PAPERBOAT_HOME>/cache/sources/<sha256>``. Every add-on that names the
+  same archive (an app and its examples, say) takes it from there, and so does a later install, so
+  nothing is downloaded twice. Only ``https`` is followed, redirects too;
+- its SHA-256 must be the one the package gives, before anything is unpacked. One that differs says
+  ``doesn't match the SHA-256 its package gives``, and nothing is installed or kept;
+- it is unpacked with the same checks as a ``.pbpkg`` (below, "Making a package"): no member absolute or with
+  ``..``, no fifo, device or hard link, its size capped, and no link that points out of it;
+- it must hold one top folder. The add-on is that folder, or its ``subdir``.
+
+Then the kind's own install runs from that folder, as for a ``git`` source. An app from an archive is
+a copy in ``<PAPERBOAT_HOME>/apps/<app>``, never a link into the cache. The app that was there before
+waits beside it until the package is installed, and comes back if the package fails. An add-on from
+an archive that waits for its kind keeps the ``url`` and ``sha256``, and takes the archive from the
+cache (or downloads it again) when its kind arrives. A runtime's kind from an archive is ``skipped``
+for now.
 - When all are in, each becomes the package's, and so do the adopted and shared ones.
   ``installed.toml`` keeps ``owners`` (every package that needs it), ``owner`` (the first of them, or
   ``loose``) and ``yours`` (you added it before a package did). Pending add-ons are recorded with why they wait. The package itself is recorded as
