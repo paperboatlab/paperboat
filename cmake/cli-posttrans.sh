@@ -1,5 +1,5 @@
 #!/bin/sh
-# paperboat-cli, after an install or upgrade (rpm's %posttrans; deb's postinst configure): a user's paperboatd that
+# paperboat-cli, after an install or upgrade (rpm's posttrans; deb's postinst configure): a user's paperboatd that
 # still runs the binary this upgrade replaced serves the version before, with its runtime registry (QA of 0.5.0, B1).
 # Each such one is asked, as its user and on its own socket, to stop if nothing runs in it (`paperboat daemon stop
 # --if-idle`); the next client starts the new one in the user's own session. One that runs something is left alone:
@@ -13,7 +13,8 @@ for d in "$proc"/[0-9]*; do
   uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$d/status" 2>/dev/null)
   [ -n "$uid" ] && [ -n "$sock" ] || continue
   entry=$(getent passwd "$uid") || continue
-  user=${entry%%:*} home=$(echo "$entry" | cut -d: -f6)
+  # no percent sign anywhere: CPack puts this file in the rpm spec, whose macros would change it
+  user=$(echo "$entry" | cut -d: -f1) home=$(echo "$entry" | cut -d: -f6)
   # root without CAP_SYS_PTRACE (a container's) can't read another user's exe link: its owner can
   exe=$(readlink "$d/exe" 2>/dev/null) || exe=$(runuser -u "$user" -- readlink "$d/exe" 2>/dev/null) || continue
   [ "$exe" = "/usr/bin/paperboatd (deleted)" ] || continue

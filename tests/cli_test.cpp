@@ -717,6 +717,10 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
     CHECK(lines[0] == "-u someone -- env HOME=" + home.string() + " /usr/bin/paperboat daemon stop --if-idle --socket /run/user/1234/paperboat/control.sock");
     CHECK(lines[1] == "-u other -- env HOME=/home/other /usr/bin/paperboat daemon stop --if-idle --socket /tmp/a b/control.sock");
   }
+  {  // CPack copies it into the rpm spec, whose macros change a percent sign (${x%%:*} ran as ${x%:*})
+    std::ifstream in(std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh");
+    CHECK(std::string(std::istreambuf_iterator<char>(in), {}).find('%') == std::string::npos);
+  }
   // dpkg's postinst on an aborted upgrade or remove: nothing
   fs::remove(said);
   CHECK(ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh", "abort-upgrade"}, {},
