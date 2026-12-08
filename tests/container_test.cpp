@@ -460,6 +460,78 @@ TEST_CASE("omc: a made library installs from its folder and loadModel takes it",
   CHECK_THAT(out3, ContainsSubstring("isn't a Modelica name"));
 }
 
+// P9 PR 3 (pb#261): a package's Julia package from a repository's subfolder or an archive is a folder with its own
+// Project.toml and src/: add_path takes it whole (its uuid, its files), and `using` works in every folder's session
+TEST_CASE("julia: a package's folder (Project.toml, src/) installs through add_path; using works in two folders", "[podman]") {
+  NEED_PODMAN();
+  const Manifest* julia = shipped_runtimes().resolve("julia");
+  REQUIRE(julia);
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const fs::path pkg = d.root / "patio-0.1.0" / "julia" / "PatioROS";
+  fs::create_directories(pkg / "src" / "parts");
+  std::ofstream(pkg / "Project.toml") << "name = \"PatioROS\"\nuuid = \"5d0c4a1e-8a7b-4c3d-9e2f-1a0b9c8d7e6f\"\nversion = \"0.1.0\"\n";
+  std::ofstream(pkg / "src" / "PatioROS.jl") << "module PatioROS\ninclude(\"parts/topic.jl\")\nexport topic\nend\n";
+  std::ofstream(pkg / "src" / "parts" / "topic.jl") << "topic(x) = \"/patio/\" * string(x)\n";
+  const auto install = [&](const std::string& name) {
+    const auto [cmd, policy] = package_command(*julia->packages, "add", name, "0.1.0", false, true, true);
+    return exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"source", pkg.string()}, {"command", cmd}, {"policy", policy}});
+  };
+  const auto [code, out] = install("PatioROS");
+  INFO(out << d.log());
+  REQUIRE(code == 0);
+  CHECK_THAT(out, ContainsSubstring("PKG PatioROS 0.1.0"));
+  CHECK_THAT(exec(*c, {{"runtime", "julia"}, {"scope", "user"}, {"command", {"cat", "/work/deps/environments/paperboat/Manifest.toml"}}}).second,
+             ContainsSubstring("5d0c4a1e-8a7b-4c3d-9e2f-1a0b9c8d7e6f"));  // its own uuid, never a fresh one
+  for (const char* folder : {"a", "b"}) {
+    const fs::path project = d.root / folder;
+    fs::create_directories(project);
+    const auto [uc, uout] = exec(*c, {{"runtime", "julia"}, {"project", project.string()},
+                                      {"command", {"julia", "--startup-file=no", "-e", "using PatioROS; println(topic(:cmd))"}}});
+    INFO(uout);
+    CHECK(uc == 0);
+    CHECK_THAT(uout, ContainsSubstring("/patio/cmd"));
+  }
+  // a folder whose Project.toml names another package is refused in its words, nothing installed
+  const auto [code2, out2] = install("Other");
+  CHECK(code2 != 0);
+  CHECK_THAT(out2, ContainsSubstring("its Project.toml names PatioROS"));
+}
+
+// P9 PR 3: a Modelica library's folder (package.mo and its classes in files and folders) installs whole through add_path,
+// as "<Name> <version>", and loadModel takes it in two folders' omc sessions
+TEST_CASE("omc: a library's folder installs through add_path; loadModel takes it in two folders' sessions", "[podman]") {
+  NEED_PODMAN();
+  const Manifest* omc = shipped_runtimes().resolve("omc");
+  REQUIRE(omc);
+  Daemon d;
+  d.start();
+  auto c = d.client();
+  const fs::path lib = d.root / "patio-0.1.0" / "modelica" / "PatioROS";
+  fs::create_directories(lib / "Topics");
+  std::ofstream(lib / "package.mo") << "package PatioROS\nend PatioROS;\n";
+  std::ofstream(lib / "package.order") << "Node\nTopics\n";
+  std::ofstream(lib / "Node.mo") << "within PatioROS;\nmodel Node\n  Real x(start = 1);\nequation\n  der(x) = -x;\nend Node;\n";
+  std::ofstream(lib / "Topics" / "package.mo") << "within PatioROS;\npackage Topics\nend Topics;\n";
+  std::ofstream(lib / "Topics" / "Cmd.mo") << "within PatioROS.Topics;\nmodel Cmd\n  Real v = 1;\nend Cmd;\n";
+  const auto [cmd, policy] = package_command(*omc->packages, "add", "PatioROS", "0.1.0", false, true, true);
+  const auto [code, out] = exec(*c, {{"runtime", "omc"}, {"scope", "user"}, {"source", lib.string()}, {"command", cmd}, {"policy", policy}});
+  INFO(out << d.log());
+  REQUIRE(code == 0);
+  CHECK_THAT(out, ContainsSubstring("PKG PatioROS 0.1.0"));
+  for (const char* folder : {"a", "b"}) {
+    const fs::path project = d.root / folder;
+    fs::create_directories(project);
+    const json lease = c->call("acquire", {{"runtime", "omc"}, {"mode", "session"}, {"project", project.string()}, {"owner", "test"}});
+    RuntimeClient rt(lease["ipc"].get<std::string>(), 5min);
+    CHECK(rt.request("eval", {{"code", "loadModel(PatioROS)"}})["data"]["text/plain"] == "true");
+    CHECK(rt.request("eval", {{"code", "getClassNames(PatioROS)"}})["data"]["text/plain"] == "{Node, Topics}");
+    CHECK(rt.request("eval", {{"code", "getClassNames(PatioROS.Topics)"}})["data"]["text/plain"] == "{Cmd}");
+    c->call("release", {{"lease", lease["id"]}});
+  }
+}
+
 TEST_CASE("a client that goes away releases its runtime", "[podman]") {
   NEED_PODMAN();
   Daemon d;

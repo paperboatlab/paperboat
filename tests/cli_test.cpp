@@ -2301,8 +2301,9 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                       // a URL at a commit (a package's git source, pb#260): the file keeps both
                       << (git ? "add_url_rev = 'n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%.git}\"; '\n" : "")
                       << 
-                         // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in
-                         "make = ['.lib']\nadd_path = 'touch \"$L/folder-{name}\"; '\n"
+                         // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in, and
+                         // what the folder held
+                         "make = ['.lib']\nadd_path = 'ls \"$PAPERBOAT_SOURCE\" > \"$L/folder-{name}\"; '\n"
                          "remove = 'rm -f \"$L/{name}\"; '\n"
                          "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
                       // a remove that names the version it was given, so a test sees which one went
@@ -2379,11 +2380,11 @@ TEST_CASE("a runtime's add-on from git installs as the repository at its pinned 
   CHECK(record("GitLib").is_null());
   fs::remove(kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs" / "GitLib.jl");  // this runtime's remove takes a name, not the URL's file
 
-  // a subfolder of a repository is never a runtime's package: left out, and said
+  // a subfolder of a repository is that folder, through add_path (P9 PR 3): planned to install; the install itself is
+  // the test of git and archive sources below
   package_folder("git-lib", addon_at(", subdir = \"sub\""));
   plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}, {}, kNative).stdout_text);
-  CHECK(addon(plan, "GitLib")["state"] == "skipped");
-  CHECK_THAT(addon(plan, "GitLib")["why"].get<std::string>(), ContainsSubstring("never its subdir"));
+  CHECK(addon(plan, "GitLib")["state"] == "install");
 
   // a runtime without add_url_rev: left out, and the why names what it lacks
   libs_runtime(true, kNative, false, false);
@@ -3657,6 +3658,101 @@ TEST_CASE("archive sources: an add-on that waits installs from its archive when 
   fs::remove_all(kHome);
 }
 
+std::shared_ptr<void> serve_git(const fs::path& root, int port);
+
+// P9 PR 3 (pb#261): a runtime's add-on from git with a subdir, or from an archive, is a folder: paperboat fetches the pinned
+// source and hands the folder to the runtime's add_path, as a made package's. A whole repository still goes by add_url_rev.
+TEST_CASE("a runtime's add-on from git with a subdir, or from an archive, installs its folder through add_path", "[cli][package-install][archive]") {
+  libs_runtime(true, kNative);
+  const fs::path lib = kHome / "src" / "libsrc";
+  const fs::path repo = kHome / "repos" / "patio";
+  fs::remove_all(repo);
+  fs::create_directories(repo / "julia" / "PatioLib" / "src");
+  std::ofstream(repo / "julia" / "PatioLib" / "Project.toml") << "name = \"PatioLib\"\n";
+  std::ofstream(repo / "julia" / "PatioLib" / "src" / "PatioLib.jl") << "module PatioLib end\n";
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    const auto r = ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20));
+    REQUIRE(r.ok());
+    return r.stdout_text.substr(0, r.stdout_text.find_last_not_of('\n') + 1);
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  git({"tag", "-a", "v0.1.0", "-m", "v0.1.0"});
+  const std::string commit = git({"rev-parse", "HEAD"}), url = "https://example.invalid/patio.git";
+  const auto server = serve_git(repo.parent_path(), 47413);
+  auto env = kNative;
+  env.insert(env.end(), {{"GIT_CONFIG_COUNT", "1"}, {"GIT_CONFIG_KEY_0", "url.http://127.0.0.1:47413/patio/.git.insteadOf"}, {"GIT_CONFIG_VALUE_0", url}});
+  for (const auto& w : web()) env.push_back(w);
+  const fs::path libs = kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs";
+  const auto given = [&](const std::string& name) {
+    std::ifstream in(libs / ("folder-" + name));
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+
+  // from git, its subdir: the folder, never the repository's URL
+  const fs::path dir = package_folder("patio-libs", "[[addon]]\nkind = \"demo-lib\"\nname = \"PatioLib\"\nsource = { git = \"" + url +
+                                                        "\", tag = \"v0.1.0\", commit = \"" + commit + "\", subdir = \"julia/PatioLib\" }\n");
+  auto r = cli({"package", "install", "--from", dir.string(), "--json"}, {}, env);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(given("PatioLib") == "Project.toml\nsrc\n");
+  CHECK(record("PatioLib")["source"] == url + "@v0.1.0#julia/PatioLib");
+  CHECK(record("PatioLib")["commit"] == commit);
+  CHECK(record("PatioLib")["owner"] == "patio-libs");
+  REQUIRE(cli({"package", "remove", "patio-libs"}, {}, env).ok());
+  cli({"package", "remove", "libsrt", "folder-PatioLib"}, {}, kNative);
+
+  // from an archive, its subdir
+  fs::create_directories(lib / "patio-0.1.0" / "modelica" / "PatioROS");
+  std::ofstream(lib / "patio-0.1.0" / "modelica" / "PatioROS" / "package.mo") << "package PatioROS end PatioROS;\n";
+  const std::string sha = publish("patio-0.1.0.tar.gz", lib, {"patio-0.1.0"});
+  const fs::path arch = package_folder("patio-arch", url_addon("demo-lib", "PatioROS", "patio-0.1.0.tar.gz", sha, "modelica/PatioROS"));
+  CHECK(addon(json::parse(cli({"package", "install", "--from", arch.string(), "--dry-run", "--json"}, {}, env).stdout_text), "PatioROS")["state"] == "install");
+  r = cli({"package", "install", "--from", arch.string()}, {}, env);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(given("PatioROS") == "package.mo\n");
+  CHECK(record("PatioROS")["source"] == "https://example.org/patio-0.1.0.tar.gz#modelica/PatioROS");
+  REQUIRE(cli({"package", "remove", "patio-arch"}, {}, env).ok());
+  cli({"package", "remove", "libsrt", "folder-PatioROS"}, {}, kNative);
+
+  // waiting for its runtime: installed from the archive when the runtime comes
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+  r = cli({"package", "install", "--from", arch.string()}, {}, env);
+  REQUIRE(r.ok());
+  CHECK(record("PatioROS")["state"] == "pending");
+  libs_runtime(true, env);
+  CHECK(given("PatioROS") == "package.mo\n");
+  CHECK(record("PatioROS")["state"] != "pending");
+  REQUIRE(cli({"package", "remove", "patio-arch"}, {}, env).ok());
+  cli({"package", "remove", "libsrt", "folder-PatioROS"}, {}, kNative);
+
+  // a runtime that takes no folder (no add_path): left out, and said
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+  const fs::path file = kHome / "src" / "libs.runtime.toml";
+  libs_runtime(true, kNative);  // its file, then without make and add_path
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+  std::string text;
+  {
+    std::ifstream in(file);
+    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  text.erase(text.find("make = "), text.find("remove = ") - text.find("make = "));
+  std::ofstream(file) << text;
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}, {}, kNative).ok());
+  const json plan = json::parse(cli({"package", "install", "--from", arch.string(), "--dry-run", "--json"}, {}, env).stdout_text);
+  CHECK(addon(plan, "PatioROS")["state"] == "skipped");
+  CHECK_THAT(addon(plan, "PatioROS")["why"].get<std::string>(), ContainsSubstring("takes no folder"));
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+  fs::remove_all(kWeb);
+}
+
 // ── examples in packages (pb#296): the platform's `example` kind ──
 
 namespace {
@@ -4035,27 +4131,11 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
   fs::remove_all(kHome / "examples");
 }
 
-TEST_CASE("a git source's subdir: that folder of the repository is the add-on; inside it, never ..", "[cli][package-install][examples]") {
-  const fs::path repo = kHome / "repos" / "carts";
-  fs::remove_all(repo);
-  fs::create_directories(repo / "examples" / "pole");
-  fs::create_directories(repo / "engine");
-  std::ofstream(repo / "examples" / "pole" / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"Pole\"\ndescription = \"d\"\n";
-  std::ofstream(repo / "engine" / "solver.cpp") << "// the toolkit beside it\n";
-  const auto git = [&](std::vector<std::string> args) {
-    args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
-    const auto r = ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20));
-    REQUIRE(r.ok());
-    return r.stdout_text.substr(0, r.stdout_text.find_last_not_of('\n') + 1);
-  };
-  git({"init", "-q", "-b", "main"});
-  git({"add", "-A"});
-  git({"commit", "-q", "-m", "one"});
-  git({"tag", "-a", "v1.0.0", "-m", "v1.0.0"});
-  const std::string commit = git({"rev-parse", "HEAD"});
-  const std::string url = "https://example.invalid/carts.git";
-  // the repository over smart HTTP (git http-backend), since a package's git source is never file://
+// The repositories under `root` over smart HTTP (git http-backend) at 127.0.0.1:<port>, since a package's git source is
+// never file://; stopped when the last copy of what it returns goes
+std::shared_ptr<void> serve_git(const fs::path& root, int port) {
   const fs::path serve = kHome / "git-http.py";
+  fs::create_directories(kHome);
   std::ofstream(serve) << "import http.server, os, subprocess, sys\n"
                           "class H(http.server.BaseHTTPRequestHandler):\n"
                           "    def go(self):\n"
@@ -4080,13 +4160,35 @@ TEST_CASE("a git source's subdir: that folder of the repository is the add-on; i
                           "        self.wfile.write(rest)\n"
                           "    do_GET = do_POST = go\n"
                           "    def log_message(self, *a): pass\n"
-                          "http.server.HTTPServer(('127.0.0.1', 47412), H).serve_forever()\n";
-  const struct Server {  // stopped however the test ends
-    int pid;
-    ~Server() { ProcessRunner::kill_pid(pid); }
-  } server{ProcessRunner::run_detached({"python3", serve.string(), repo.parent_path().string()})};
-  for (int i = 0; i < 50 && ProcessRunner::run_sync({"curl", "-s", "http://127.0.0.1:47412/"}).exit_code == 7; ++i)
+                          "http.server.HTTPServer(('127.0.0.1', " << port << "), H).serve_forever()\n";
+  const int pid = ProcessRunner::run_detached({"python3", serve.string(), root.string()});
+  std::shared_ptr<void> server(nullptr, [pid](void*) { ProcessRunner::kill_pid(pid); });
+  for (int i = 0; i < 50 && ProcessRunner::run_sync({"curl", "-s", "http://127.0.0.1:" + std::to_string(port) + "/"}).exit_code == 7; ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  return server;
+}
+
+TEST_CASE("a git source's subdir: that folder of the repository is the add-on; inside it, never ..", "[cli][package-install][examples]") {
+  const fs::path repo = kHome / "repos" / "carts";
+  fs::remove_all(repo);
+  fs::create_directories(repo / "examples" / "pole");
+  fs::create_directories(repo / "engine");
+  std::ofstream(repo / "examples" / "pole" / "example.toml") << "kind = \"flow\"\napp = \"simplicial\"\nname = \"Pole\"\ndescription = \"d\"\n";
+  std::ofstream(repo / "engine" / "solver.cpp") << "// the toolkit beside it\n";
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", repo.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    const auto r = ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20));
+    REQUIRE(r.ok());
+    return r.stdout_text.substr(0, r.stdout_text.find_last_not_of('\n') + 1);
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  git({"tag", "-a", "v1.0.0", "-m", "v1.0.0"});
+  const std::string commit = git({"rev-parse", "HEAD"});
+  const std::string url = "https://example.invalid/carts.git";
+  // the repository over smart HTTP, since a package's git source is never file://
+  const auto server = serve_git(repo.parent_path(), 47412);
   const std::vector<std::pair<std::string, std::string>> local = {
       {"GIT_CONFIG_COUNT", "1"}, {"GIT_CONFIG_KEY_0", "url.http://127.0.0.1:47412/carts/.git.insteadOf"}, {"GIT_CONFIG_VALUE_0", url}};
   const auto addon = [&](const std::string& subdir) {
