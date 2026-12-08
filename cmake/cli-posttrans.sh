@@ -13,7 +13,9 @@ proc=${PAPERBOAT_PROC:-/proc}  # the tests' stand-in for /proc
 # at most $1 s (coreutils' timeout; the tests also run where there is none)
 limit() { if command -v timeout >/dev/null 2>&1; then timeout -k 5 "$@"; else shift; "$@"; fi; }
 for d in "$proc"/[0-9]*; do
-  sock=$(tr '\0' '\n' <"$d/cmdline" 2>/dev/null | sed -n '/^--socket$/{n;p;q;}')
+  # in braces: redirections apply left to right, so a < that fails (a process that ended since the glob) is said
+  # before a 2> after it applies (QA of 0.5.0, P1)
+  sock=$({ tr '\0' '\n' <"$d/cmdline"; } 2>/dev/null | sed -n '/^--socket$/{n;p;q;}')
   uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "$d/status" 2>/dev/null)
   [ -n "$uid" ] && [ -n "$sock" ] || continue
   entry=$(getent passwd "$uid") || continue
