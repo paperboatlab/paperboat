@@ -82,6 +82,22 @@ TEST_CASE("aliases are the same command", "[cli]") {
   CHECK(cli({"toolkits", "--json"}).stdout_text == cli({"toolkit", "list", "--json"}).stdout_text);
 }
 
+// QA of P8, B9: about said "toolkits: none installed" with optimization installed
+TEST_CASE("about lists the toolkits installed, with their versions", "[cli]") {
+  CHECK_THAT(cli({"about"}).stdout_text, ContainsSubstring("toolkits: none installed\n"));
+  const fs::path toolkits = kHome / "toolkits";
+  fs::create_directories(toolkits / "optimization");
+  fs::create_directories(toolkits / ".build" / "optimization");  // Simplicial's build folder: not a toolkit
+  fs::create_directories(toolkits / "control");                   // an install from a checkout: no version said
+  std::ofstream(toolkits / "optimization" / ".paperboat-toolkit.json") << R"({"commit": "local", "ref": "local", "version": "0.2.2"})";
+  const auto r = cli({"about"});
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("toolkits: control optimization 0.2.2\n"));
+  const json j = json::parse(cli({"about", "--json"}).stdout_text)["toolkits"];
+  CHECK(j == json::parse(R"([{"name": "control", "version": ""}, {"name": "optimization", "version": "0.2.2"}])"));
+  fs::remove_all(toolkits);
+}
+
 TEST_CASE("the platform names no app: an installed app brings its commands", "[cli]") {
   CHECK(cli({"run", "pendulum"}).exit_code == 2);  // nobody offers `run` yet
   const fs::path app = kHome / "apps" / "demo";
