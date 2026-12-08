@@ -6849,7 +6849,8 @@ TEST_CASE("apps through the index: a signed index's app.toml must match its sign
 
 namespace {
 ProcessResult check_index(const fs::path& idx, std::vector<std::pair<std::string, std::string>> env = {}) {
-  env.insert(env.end(), web().begin(), web().end());
+  const auto w = web();
+  env.insert(env.end(), w.begin(), w.end());
   return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string()}, {}, env, std::chrono::seconds(60));
 }
 std::string out_of(const ProcessResult& r) { return r.stdout_text + r.stderr_text; }

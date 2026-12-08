@@ -3977,10 +3977,13 @@ int addon_add(Args& a) {
   } else if (a.has("--dry-run")) {  // pb#411: only a runtime's package has a check to run
     throw say("paperboat.msg.dry-run-nothing", {{"kind", kind}}, 2);
   } else if (h.via == "runtime") {  // a runtime manifest, where the catalog finds it
-    if (!file) throw say("paperboat.msg.runtime-addon-file", {}, 2);
+    // a folder with its runtime.toml (an archive's or a repository's subdir, P9) is that file
+    std::string manifest = source;
+    if (folder && fs::is_regular_file(fs::path(source) / "runtime.toml", ec)) manifest = (fs::path(source) / "runtime.toml").string();
+    else if (!file) throw say("paperboat.msg.runtime-addon-file", {}, 2);
     Manifest m;
     try {
-      m = load_manifest(source);
+      m = load_manifest(manifest);
     } catch (const ManifestError& e) {
       throw say("paperboat.msg.not-a-runtime", {{"error", e.what()}}, 2);
     }
@@ -3988,7 +3991,7 @@ int addon_add(Args& a) {
     name = m.name;
     const fs::path dest = paths::home() / "runtimes" / name;
     fs::create_directories(dest);
-    fs::copy_file(source, dest / "runtime.toml", fs::copy_options::overwrite_existing);
+    fs::copy_file(manifest, dest / "runtime.toml", fs::copy_options::overwrite_existing);
     runtime_added = true;
   } else if (h.via == "example") {  // an example folder, copied to <home>/examples/<package>/<example> (pb#296)
     if (!folder && !git) throw say("paperboat.msg.example-addon-what", {}, 2);

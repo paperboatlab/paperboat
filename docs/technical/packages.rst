@@ -726,7 +726,29 @@ still be what its tag points at, and with ``--base`` (a pull request's base) an 
 existed there must be unchanged: a published version is never rewritten, a new version is added.
 With ``--platform <indexes.toml>`` (a paperboat release's), a declared ``[signing]`` key must be the
 one that release records. Every example add-on must say its ``description`` and ``app``, and its pinned
-commit must have an ``example.toml`` (in its ``subdir``, else at its top) whose ``app`` is that app (pb#296).
+commit (or archive) must have an ``example.toml`` (in its ``subdir``, else at its top) whose ``app`` is that app (pb#296).
+
+For apps (P9, pb#261) it checks, of every package with an ``app`` add-on:
+
+- the package is named after its app, and the app add-on is its release's archive (``url`` and ``sha256``);
+- the archive downloads, matches its ``sha256``, and holds one folder ``<app>-<version>``, the package's version;
+- the ``app.toml`` in that folder is byte for byte ``packages/<app>/<version>.app.toml``, which must be there;
+- of each app's newest version: its home ``port`` is in 30471–30499 and no other app's, and each file type it
+  ``opens`` and each command word it adds is no other app's. The index is the referee for its apps (the
+  owner, 2026-12-08).
+
+A ``runtime`` add-on's ``runtime.toml`` (from its archive or repository, in its ``subdir``) must pin its image
+by ``digest`` and name its ``signer``, and ``scripts/check_runtime_signers.py`` (cosign) must find the digest
+signed by it. A runtime add-on installs from a folder with its ``runtime.toml`` as from the file.
+
+``apps.toml`` is made from the index for 0.6.0 the same way, for older ``paperboat`` and as the fallback when no
+index is cached: ``scripts/apps_from_index.py <index>`` writes each index app's entry from its ``app.toml``
+(without ``icon``) and its package's ``repo``, and keeps the others as written. CI fails when they differ. It
+goes in 0.7.0.
+
+An older ``paperboat`` reads such an index: ``scripts/old_client_index.sh 0.5.0 [<index>]`` runs that release's
+own client over ``tests/data/index-apps`` (an app's package, its ``.app.toml``, ``paperboat = ">=0.6.0"``) and over
+paperboat-index in CI. It skips the ``.app.toml`` (it says it doesn't read) and lists every package.
 
 ``package search <text>`` lists the newest version of every package whose name, label, description,
 add-on names and descriptions, or ``provides`` has the text; with no text, every package. ``--json`` gives each its label, licence,

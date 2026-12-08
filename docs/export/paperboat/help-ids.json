@@ -656,7 +656,7 @@
     {
       "id": "paperboat.msg.runtime-addon-file",
       "kind": "message",
-      "title": "a runtime add-on is its runtime.toml file"
+      "title": "a runtime add-on is its runtime.toml file, or a folder with one"
     },
     {
       "id": "paperboat.msg.not-a-runtime",

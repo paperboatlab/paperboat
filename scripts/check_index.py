@@ -8,24 +8,42 @@ that already existed at that revision must be unchanged: a published version is 
 With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
 key recorded for it there: a Paperboat without it refuses the index, so the key ships in a release first.
 Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, pb#296) must say its `description` and
-`app`, which are shown before install, and its pinned git commit must have an example.toml (in its `subdir`, else at
-the top) whose `app` is that app.
+`app`, which are shown before install, and its pinned git commit (or archive, P9) must have an example.toml (in its
+`subdir`, else at the top) whose `app` is that app.
+An app's package (an `app` add-on, P9, pb#261) is named after its app, its app add-on is its release's archive (a url
+source with its sha256), which downloads and matches, holds one folder <app>-<version> (the package's version), and
+its app.toml is byte for byte packages/<name>/<version>.app.toml, which must be there: what paperboat reads before
+install. Of each app's newest version, the home port is in 30471-30499 and one app's only, and a file type it opens
+and a command word it adds are one app's only: the index is the referee for its apps (the owner, 2026-12-08).
+A runtime add-on (a kind installed `via = "runtime"`) has its runtime.toml's image pinned by digest, with a signer,
+and that digest signed by it: scripts/check_runtime_signers.py (cosign) checks it.
+PAPERBOAT_TEST_HTTPS=<file:// folder> stands in for the web in the tests (https://host/path is <folder>/host/path).
 That `paperboat index add` reads the index cleanly is checked by the CI itself. Exits 1 on any failure.
 """
 
+import hashlib
+import io
+import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
+import urllib.request
 from pathlib import Path
 
 from check_toolkits import tag_commits
 
 
+def entries(root: Path) -> list[Path]:
+    """Every packages/<name>/<version>.toml, never an app's <version>.app.toml beside it."""
+    return [f for f in sorted(root.glob("packages/*/*.toml")) if not f.name.endswith(".app.toml")]
+
+
 def pins(root: Path) -> list[str]:
     bad, tags = [], {}
-    for f in sorted(root.glob("packages/*/*.toml")):
+    for f in entries(root):
         for a in tomllib.loads(f.read_text()).get("addon", []):
             s = a.get("source", {})
             if not isinstance(s, dict) or not {"git", "tag", "commit"} <= s.keys():
@@ -39,9 +57,11 @@ def pins(root: Path) -> list[str]:
     return bad
 
 
-# The kinds the platform installs as examples: paperboat's own kinds.toml, beside this script's folder.
-EXAMPLE_KINDS = {h["kind"] for h in tomllib.loads((Path(__file__).resolve().parent.parent / "kinds.toml").read_text()).get("handles", [])
-                 if h.get("via") == "example"}
+# The kinds the platform installs as examples, apps and runtimes: paperboat's own kinds.toml, beside this script's folder.
+HANDLES = tomllib.loads((Path(__file__).resolve().parent.parent / "kinds.toml").read_text()).get("handles", [])
+EXAMPLE_KINDS = {h["kind"] for h in HANDLES if h.get("via") == "example"}
+APP_KINDS = {h["kind"] for h in HANDLES if h.get("via") == "app"}
+RUNTIME_KINDS = {h["kind"] for h in HANDLES if h.get("via") == "runtime"}
 
 
 def example_toml(git: str, commit: str, subdir: str = "") -> dict | None:
@@ -54,9 +74,18 @@ def example_toml(git: str, commit: str, subdir: str = "") -> dict | None:
         return tomllib.loads(shown.stdout) if shown.returncode == 0 else None
 
 
+def archived_example(s: dict) -> dict | None:
+    """The example.toml in an archive source's `subdir` (in its one folder), read; None when there is none."""
+    t, _ = archive(s["url"], s["sha256"])
+    folder = top(t) if t is not None else None
+    sub = s.get("subdir", "").strip("/")
+    got = member(t, f"{folder}/{sub}/example.toml" if sub else f"{folder}/example.toml") if folder else None
+    return tomllib.loads(got.decode()) if got is not None else None
+
+
 def examples(root: Path) -> list[str]:
     bad = []
-    for f in sorted(root.glob("packages/*/*.toml")):
+    for f in entries(root):
         for a in tomllib.loads(f.read_text()).get("addon", []):
             if a.get("kind") not in EXAMPLE_KINDS:
                 continue
@@ -65,13 +94,168 @@ def examples(root: Path) -> list[str]:
             if missing:
                 bad.append(f"{at}: say its {' and '.join(missing)} (shown before the package is installed)")
             s = a.get("source", {})
-            if isinstance(s, dict) and {"git", "commit"} <= s.keys():
-                t = example_toml(s["git"], s["commit"], s.get("subdir", ""))
+            if isinstance(s, dict) and ({"git", "commit"} <= s.keys() or {"url", "sha256"} <= s.keys()):
+                t = example_toml(s["git"], s["commit"], s.get("subdir", "")) if "git" in s else archived_example(s)
                 if t is None:
                     where = f"in {s['subdir']}" if s.get("subdir") else "at its top"
-                    bad.append(f"{at}: {s['git']} at {s['commit'][:12]} has no example.toml {where}")
+                    pinned = f"{s['git']} at {s['commit'][:12]}" if "git" in s else s["url"]
+                    bad.append(f"{at}: {pinned} has no example.toml {where}")
                 elif a.get("app") and t.get("app") != a["app"] and not (t.get("kind") == "hub" and a["app"] == "malachite"):
                     bad.append(f"{at}: its app is {a['app']}, but its example.toml says {t.get('app') or 'none'}")
+    return bad
+
+
+def fetch(url: str) -> bytes:
+    test = os.environ.get("PAPERBOAT_TEST_HTTPS")
+    if test and url.startswith("https://"):
+        url = test.rstrip("/") + "/" + url[len("https://"):]
+    with urllib.request.urlopen(url, timeout=300) as r:
+        return r.read()
+
+
+_archives: dict[tuple[str, str], tuple[tarfile.TarFile | None, str]] = {}
+
+
+def archive(url: str, sha256: str) -> tuple[tarfile.TarFile | None, str]:
+    """The archive at `url`, opened, once it matches `sha256`; else None and why. Each downloaded once."""
+    if (url, sha256) not in _archives:
+        try:
+            data = fetch(url)
+        except Exception as e:  # noqa: BLE001: any failure to download is said
+            _archives[url, sha256] = None, f"{url} can't be downloaded ({e})"
+        else:
+            got = hashlib.sha256(data).hexdigest()
+            _archives[url, sha256] = ((tarfile.open(fileobj=io.BytesIO(data), mode="r:gz"), "") if got == sha256 else
+                                      (None, f"{url} doesn't match its sha256 (it is {got[:12]}…, pinned {sha256[:12]}…)"))
+    return _archives[url, sha256]
+
+
+def norm(name: str) -> str:
+    while name.startswith("./"):
+        name = name[2:]
+    return name.strip("/")
+
+
+def top(t: tarfile.TarFile) -> str | None:
+    tops = {norm(m.name).split("/")[0] for m in t.getmembers() if norm(m.name) not in ("", ".")}
+    return tops.pop() if len(tops) == 1 else None
+
+
+def member(t: tarfile.TarFile, path: str) -> bytes | None:
+    for m in t.getmembers():
+        if norm(m.name) == path and m.isfile():
+            return t.extractfile(m).read()
+    return None
+
+
+def vkey(v: str) -> tuple:
+    core, _, pre = v.partition("-")
+    return tuple(int(p) if p.isdigit() else 0 for p in core.split(".")), pre == "", pre
+
+
+def apps(root: Path) -> list[str]:
+    bad, newest = [], {}  # package -> (version, its app.toml) of its newest version
+    for f in entries(root):
+        e = tomllib.loads(f.read_text())
+        pkg, ver = e.get("package", {}).get("name", ""), e.get("package", {}).get("version", "")
+        at = str(f.relative_to(root))
+        for a in e.get("addon", []):
+            if a.get("kind") not in APP_KINDS:
+                continue
+            name, s = a.get("name", ""), a.get("source", {})
+            if name != pkg:
+                bad.append(f"{at}: an app's package is named after it: app {name} in package {pkg}")
+            beside = f.with_name(f"{ver}.app.toml")
+            shown = str(beside.relative_to(root))
+            if not beside.is_file() or beside.is_symlink():
+                bad.append(f"{shown} is missing: an app's package has its app.toml beside it, read before install")
+            if not isinstance(s, dict) or not {"url", "sha256"} <= s.keys():
+                bad.append(f"{at}: app {name}: an app add-on is its release's archive (a url source with its sha256)")
+                continue
+            t, why = archive(s["url"], s["sha256"])
+            if t is None:
+                bad.append(f"{at}: app {name}: {why}")
+                continue
+            folder = top(t)
+            if folder != f"{name}-{ver}":
+                bad.append(f"{at}: app {name}: its archive's folder is {folder or 'not one folder'}, not {name}-{ver}")
+            own = member(t, f"{folder}/app.toml") if folder else None
+            if own is None:
+                bad.append(f"{at}: app {name}: its archive has no app.toml at its top")
+            elif beside.is_file() and beside.read_bytes() != own:
+                bad.append(f"{shown} isn't the app.toml in its archive: copy it from the release")
+            if beside.is_file() and (pkg not in newest or vkey(ver) > vkey(newest[pkg][0])):
+                try:
+                    newest[pkg] = ver, tomllib.loads(beside.read_text())
+                except tomllib.TOMLDecodeError as err:
+                    bad.append(f"{shown} doesn't read: {err}")
+    ports, opens, words = {}, {}, {}
+    for pkg in sorted(newest):
+        ver, t = newest[pkg]
+        app, at = t.get("name", pkg), f"packages/{pkg}/{ver}.app.toml"
+        port = t.get("port")
+        if not isinstance(port, int) or not 30471 <= port <= 30499:
+            bad.append(f"{at}: port {port} isn't a home port (30471-30499)")
+        elif port in ports:
+            bad.append(f"{at}: port {port} is both {ports[port]}'s and {app}'s")
+        else:
+            ports[port] = app
+        for ext in t.get("opens", []):
+            if ext in opens:
+                bad.append(f"{at}: .{ext} is opened by both {opens[ext]} and {app}: one app opens a type")
+            opens.setdefault(ext, app)
+        for w in t.get("commands", []):
+            if w in words:
+                bad.append(f"{at}: the command word {w} is both {words[w]}'s and {app}'s: one app adds a word")
+            words.setdefault(w, app)
+    return bad
+
+
+def runtime_toml(s: dict) -> tuple[bytes | None, str]:
+    """A runtime add-on's runtime.toml from its archive or repository (in its subdir), else None and why."""
+    sub = s.get("subdir", "").strip("/")
+    path = f"{sub}/runtime.toml" if sub else "runtime.toml"
+    if {"url", "sha256"} <= s.keys():
+        t, why = archive(s["url"], s["sha256"])
+        if t is None:
+            return None, why
+        folder = top(t)
+        got = member(t, f"{folder}/{path}") if folder else None
+        return (got, "") if got is not None else (None, f"its archive has no {path} in its one folder")
+    if {"git", "commit"} <= s.keys():
+        with tempfile.TemporaryDirectory() as d:
+            run = lambda *a: subprocess.run(["git", "-C", d, *a], capture_output=True)
+            if run("init", "-q").returncode or run("fetch", "-q", "--depth", "1", s["git"], s["commit"]).returncode:
+                return None, f"{s['git']} at {s['commit'][:12]} can't be fetched"
+            shown = run("show", f"FETCH_HEAD:{path}")
+            return (shown.stdout, "") if shown.returncode == 0 else (None, f"{s['git']} at {s['commit'][:12]} has no {path}")
+    return None, "a runtime add-on in an index is an archive or a repository at a commit"
+
+
+def runtimes(root: Path) -> list[str]:
+    bad = []
+    signers = Path(__file__).resolve().parent / "check_runtime_signers.py"
+    for f in entries(root):
+        for a in tomllib.loads(f.read_text()).get("addon", []):
+            if a.get("kind") not in RUNTIME_KINDS or not isinstance(a.get("source"), dict):
+                continue
+            at = f"{f.relative_to(root)}: runtime {a.get('name')}"
+            text, why = runtime_toml(a["source"])
+            if text is None:
+                bad.append(f"{at}: {why}")
+                continue
+            image = tomllib.loads(text.decode()).get("image", {})
+            if not image.get("digest"):
+                bad.append(f"{at}: its image isn't pinned by digest (image.digest): an index's runtime is the image it was checked as")
+            elif not image.get("signer"):
+                bad.append(f"{at}: its image names no signer (image.signer), so its digest can't be checked")
+            else:
+                with tempfile.TemporaryDirectory() as d:
+                    (Path(d) / "runtime.toml").write_bytes(text)
+                    r = subprocess.run([sys.executable, str(signers), str(Path(d) / "runtime.toml")], capture_output=True, text=True)
+                if r.returncode:
+                    errors = [line.split("::", 2)[-1] for line in r.stdout.splitlines() if line.startswith("::error")]
+                    bad.append(f"{at}: {errors[0] if errors else (r.stderr or r.stdout).strip()}")
     return bad
 
 
@@ -116,7 +300,7 @@ def main(argv: list[str]) -> int:
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 2
     root = Path(argv[0])
-    bad = pins(root) + examples(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
+    bad = pins(root) + examples(root) + apps(root) + runtimes(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
     bad += unreleased_key(root, Path(opts["--platform"])) if "--platform" in opts else []
     print(*bad, sep="\n", file=sys.stderr) if bad else print("index ok")
     return 1 if bad else 0

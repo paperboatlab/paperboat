@@ -21,6 +21,16 @@ jobs:
           git clone -q --depth 1 https://github.com/paperboatlab/paperboat-index "$RUNNER_TEMP/index"
           scripts/toolkits_from_index.py "$RUNNER_TEMP/index"
           git diff --exit-code toolkits.toml || { echo "::error::toolkits.toml differs from the index: run scripts/toolkits_from_index.py <paperboat-index>"; exit 1; }
+      - name: apps.toml's entries for the index's apps are what paperboat-index makes (P9; for 0.6.0, then apps.toml goes)
+        run: |
+          scripts/apps_from_index.py "$RUNNER_TEMP/index"
+          git diff --exit-code apps.toml || { echo "::error::apps.toml differs from the index: run scripts/apps_from_index.py <paperboat-index>"; exit 1; }
+      - name: paperboat 0.5.0's client reads an index with app packages, and paperboat-index itself (P9)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/old_client_index.sh 0.5.0
+          scripts/old_client_index.sh 0.5.0 "$RUNNER_TEMP/index"
   # main's version is above the latest release tag (QA of 0.5.0, B9): after a tag, main moves to the next x.y.z, or its
   # packages sort below the release's and an upgrade to them is a downgrade. Every file holding it agrees.
   version:

@@ -930,9 +930,9 @@ fix = "Run it again without --dry-run."
 
 [[message]]
 id = "paperboat.msg.runtime-addon-file"
-title = "a runtime add-on is its runtime.toml file"
-meaning = "A runtime is added from its runtime.toml."
-fix = "Give the runtime.toml."
+title = "a runtime add-on is its runtime.toml file, or a folder with one"
+meaning = "A runtime is added from its runtime.toml, or from a folder that holds one (an archive's, or a repository's subdir)."
+fix = "Give the runtime.toml, or its folder."
 
 [[message]]
 id = "paperboat.msg.not-a-runtime"
