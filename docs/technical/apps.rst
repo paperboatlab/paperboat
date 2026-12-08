@@ -1,20 +1,23 @@
 Writing an app for the platform
 ===============================
 
-What an app needs to install, start and open like the others: an entry in ``apps.toml``, a release
+What an app needs to install, start and open like the others: its ``app.toml``, a release
 archive, a server that takes ``--port``, optional commands, and docs the site builds. This page will
 walk through adding one.
 
 The steps
 ---------
 
-From ``apps.toml``'s comments and ``docs/apps.md``:
+From ``config``'s ``app.toml`` section and ``docs/apps.md``:
 
-1. A ``[[apps]]`` entry in ``apps.toml`` (:doc:`config`): the next free home port, the runtimes
-   it pulls, its ``launch``; ``uses``, the add-on kinds it acts on when they change, and
-   ``packages``, the packages that come with it (:doc:`packages`).
+1. An ``app.toml`` at the top of its repository, and so of its release (:doc:`config`): its name and
+   label, its ``launch``, the next free home port, the runtimes it pulls, an ``icon``; ``uses``, the
+   add-on kinds it acts on when they change, and ``packages``, the packages that come with it
+   (:doc:`packages`). Its CI runs ``paperboat app check``, which says every problem. Until the app is in
+   the index (P9), its entry in ``apps.toml`` is kept beside it, for older ``paperboat``.
 2. A release carrying ``<name>-<version>.tar.gz`` with one top folder; during development,
-   ``paperboat app install <name> --from <folder>`` links a checkout.
+   ``paperboat app install <name> --from <folder>`` links a checkout (no ``apps.toml`` entry needed
+   once it has an ``app.toml``).
 3. A server: ``<launch> [<folder>] --port <port>``, run in the folder, ready when it listens on
    ``127.0.0.1:<port>`` (`docs/apps.md <https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md>`_).
 4. Optionally, a refresh on ``packages.changed``: the server subscribes to ``paperboatd`` and acts on

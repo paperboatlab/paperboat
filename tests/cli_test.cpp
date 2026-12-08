@@ -525,7 +525,9 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
     CHECK(r.exit_code == 1);
     const json j = json::parse(r.stdout_text);
     CHECK(j["ok"] == false);
-    CHECK_THAT(j["problems"].dump(), ContainsSubstring(said));
+    std::string problems;
+    for (const auto& x : j["problems"]) problems += x.get<std::string>() + "\n";
+    CHECK_THAT(problems, ContainsSubstring(said));
     // and app install from it refuses, saying it
     const auto i = cli({"app", "install", j["name"].is_string() && !j["name"].get<std::string>().empty() ? j["name"].get<std::string>() : "good",
                         "--from", good.string()}, data);

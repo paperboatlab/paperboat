@@ -61,7 +61,7 @@ Any app: `example list --json`'s `root` replaces a copy of paperboat's rules for
 | what | where |
 | --- | --- |
 | `PAPERBOAT_FROM=<app>` | the server's environment; the CLI lines it runs inherit it, so a package change it makes reaches the bell as "from <its label>" (`packages.changed`'s `from`, `docs/control.md`). An app started some other way sets it itself |
-| `PAPERBOAT_USES=<kind>,<kind>` | the server's environment: the kinds it uses, its `apps.toml` `uses` and the kinds it declares itself (`addons.toml`), comma-separated |
+| `PAPERBOAT_USES=<kind>,<kind>` | the server's environment: the kinds it uses, its `app.toml` (or `apps.toml` entry) `uses` and the kinds it declares itself (`addons.toml`), comma-separated |
 
 To act on a change, an app subscribes on its paperboat-control/0 connection (`subscribe`) and, on a
 `packages.changed` whose `kinds` meet `PAPERBOAT_USES` (`eventForApp` in `@paperboat/client`), refreshes:

@@ -82,6 +82,11 @@ flowchart LR
   app adds its own (`<home>/apps/<app>/commands.toml` plus `cli`, the program that runs them with every
   word as typed); `apps.toml` lists the words each app adds, so `paperboat run` before Simplicial is
   installed says which app to install. The platform's code names no app.
+- An app's own manifest, `app.toml` at the top of its folder (P9, pb#261): what its `apps.toml` entry says, plus
+  `icon`, with no version or repo. `registry_entry` takes an installed app's own `app.toml` over its entry, and an app
+  with one needs no entry (`app_entries` lists both); `app_manifest_problems` is the format's checks, run by
+  `app install --from` and `paperboat app check`. `refuse_clashes`: an app that opens a type or adds a first word an
+  installed app already does isn't installed.
 - `src/cli/main.cpp`: dispatch over the registry (longest match on names and aliases) and one handler
   per command.
 - App lifecycle (in `src/cli/main.cpp`, no daemon): `app install` unpacks a GitHub release's
@@ -90,7 +95,7 @@ flowchart LR
   `~/.local/share/applications/paperboat-<app>.desktop` (`Exec=paperboat app open <app> --start`, `Icon=` the app's
   own `icon.png`, `StartupWMClass=paperboat-<app>`; "(checkout)" for `--from`), and `app uninstall` removes it (`--all`: every app). Erasing the `paperboat-cli` rpm runs `app uninstall --all` and
   `daemon stop` for each user (`cmake/rpm-cli-preun.sh`, not on an upgrade); projects, hubs and settings stay. After an install or upgrade, rpm's `%posttrans` and the deb's `postinst` (`cmake/cli-posttrans.sh`) run `daemon stop --if-idle --socket <its socket>` as each user whose paperboatd runs the replaced `/usr/bin/paperboatd`: a busy one is left, and nothing is started from there. `app open <app> [<folder>]` (`--start`: the window it has, else its Start page on no folder) starts the app server detached
-  (`<launch> <folder> --port <port>`, its own process group) on the app's home port from `apps.toml`
+  (`<launch> <folder> --port <port>`, its own process group) on the app's home port from its `app.toml` or `apps.toml`
   (30470 is reserved for Paperboat, then one per app from 30471: Simplicial, Articula 30472, Julix 30473,
   Malachite 30474), or, when that is taken, the first free port in the shared overflow 30500–30599
   (constants in `start_session`), with `PAPERBOAT_FROM=<app>`, `PAPERBOAT_USES` (the kinds it uses, pb#258) and
@@ -217,7 +222,7 @@ flowchart LR
   (the add-ons added and removed, their kinds, the packages) or, for a refused or rolled-back install, update or remove,
   `packages.failed` (`package`, `why`); paperboatd passes both on to every subscriber, and answers `packages.status` by
   running `paperboat package status --json` beside it (docs/control.md). The daemon never installs.
-  An app's `apps.toml` entry pins the packages that come with it (`packages = { julixplot = "0.4.1" }`, RFC §8):
+  An app's `app.toml` (or `apps.toml` entry) pins the packages that come with it (`packages = { julixplot = "0.4.1" }`, RFC §8):
   `app install|update` installs them (`sync_pins`, through `install_from_index`), `installed.toml` marks each
   `by = "app:<app>"`, `package remove|update` refuse them, `app uninstall` drops them (`drop_pins`) and `package doctor`
   reports and fixes one missing. `uses = [...]` lists the kinds an app acts on (`app list --json`).

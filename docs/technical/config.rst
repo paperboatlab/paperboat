@@ -31,12 +31,69 @@ An installed app: ``<PAPERBOAT_HOME>/apps/<app>.toml``
 Written by ``app install``; don't edit it. ``version``: the installed version; ``from``: the
 checkout an ``app install <app> --from <folder>`` links (then ``apps/<app>`` is a link to it).
 
+An app's own manifest: ``app.toml``
+-----------------------------------
+
+At the top of an app's folder: its release, or a checkout (P9, pb#261). It says what the app is, as
+its ``apps.toml`` entry did: an installed app's own ``app.toml`` wins over that entry, and an app that
+has one needs no entry. ``app install <app> --from <folder>`` reads it, and refuses the folder when a
+field is wrong or when the app it names isn't ``<app>``. ``paperboat app check [<folder>]`` checks it
+and says every problem (``--json``: ``{folder, name, ok, problems}``; exit 1 on a problem): what an
+app's CI runs.
+
+.. code-block:: toml
+
+   name        = "malachite"
+   label       = "Malachite"
+   description = "The hub of your work: notes, cells and every app's files"
+   launch      = "bin/malachite"
+   port        = 30474
+   icon        = "icon.png"
+   runtimes    = ["julia@1.11", "python@3.12"]
+   commands    = []
+   opens       = ["md"]
+   uses        = ["julia-package", "python-package"]
+
+   [packages]
+   julixplot = "0.4.1"
+
+.. list-table::
+   :header-rows: 1
+
+   * - Key
+     - Meaning, and what ``app check`` holds it to
+   * - ``name``
+     - what you type, as in ``apps.toml``: lower case letters, digits and ``-``, a letter first
+   * - ``label``, ``description``
+     - how the Launcher and the TUI show it, and one line; ``label`` is required
+   * - ``launch``
+     - the app server, a path inside the folder (never ``..``, an absolute path or a link out of it)
+       that is there
+   * - ``port``
+     - its home port: a number, 1024 to 65535 (paperboatlab's apps take 30471 to 30499, one each, the
+       index checks); a further folder, or the port taken, takes the first free one in 30500-30599
+   * - ``icon``
+     - optional: a ``.png`` or ``.svg`` inside the folder, the app's own icon (the desktop entry's)
+   * - ``runtimes``
+     - pulled at install, each ``<runtime>@<version>``
+   * - ``commands``
+     - the first words it adds; not a word of paperboat's own, and every first word its ``commands.toml``
+       adds is listed
+   * - ``opens``, ``uses``, ``packages``
+     - as in ``apps.toml``, below
+
+It has no ``version`` and no ``repo``: the version is its package's, and so is where it comes from. A
+key it doesn't know is a problem (a typo, or a newer format). An app is refused at install when it
+opens a type or adds a first word that an installed app already does, the clash named: one app opens a
+type, and one adds a word.
+
 The app registry: ``apps.toml``
 --------------------------------
 
 This repository's ``apps.toml``, installed beside the binary (``share/paperboat``;
 ``$PAPERBOAT_DATA_DIR`` first, for tests or a private registry). One ``[[apps]]`` per app; the
-docs site reads it too, so an app listed here gets a site at ``/apps/<name>/``.
+docs site reads it too, so an app listed here gets a site at ``/apps/<name>/``. An installed app's own
+``app.toml`` (above) wins over its entry here.
 
 .. list-table::
    :header-rows: 1

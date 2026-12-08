@@ -64,6 +64,8 @@ Apps
      - Update an app on your channel
    * - ``app uninstall <app> | --all``
      - Remove an app; your projects stay
+   * - ``app check [<folder>]``
+     - Check an app's folder: its app.toml and its commands
    * - ``app stop <app>``
      - Stop a running app
 

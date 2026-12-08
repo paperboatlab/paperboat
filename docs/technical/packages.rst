@@ -316,9 +316,9 @@ waiting for their kind, and the kinds. It changes nothing.
 Packages that come with an app
 ------------------------------
 
-An app can bring packages with it: they are the app's, not your choice (RFC §8). Its ``apps.toml``
-entry pins each at an exact version, ``packages = { julixplot = "0.4.1" }`` (from P9, its own
-``app.toml``):
+An app can bring packages with it: they are the app's, not your choice (RFC §8). Its ``app.toml``
+(or, for an app without one, its ``apps.toml`` entry) pins each at an exact version,
+``packages = { julixplot = "0.4.1" }``:
 
 - ``app install`` and ``app update`` install them from the indexes at that version, through the
   resolve check, and record each with ``by = "app:<app>"`` in ``installed.toml``. A release that
@@ -342,7 +342,7 @@ entry pins each at an exact version, ``packages = { julixplot = "0.4.1" }`` (fro
 and ``used_by``: the installed apps that use one of its kinds, by their ``uses`` (below) or the kinds
 they declare.
 
-**The kinds an app uses.** ``uses = ["julia-package"]`` in its ``apps.toml`` entry lists the kinds an
+**The kinds an app uses.** ``uses = ["julia-package"]`` in its ``app.toml`` (or ``apps.toml`` entry) lists the kinds an
 app acts on when they change, besides the ones it declares itself. A runtime's kind needs listing:
 Julix declares no kind, since the ``julia`` runtime takes ``julia-package``. A client passes an app the
 ``packages.changed`` events whose ``kinds`` meet its ``uses``. ``app list --json`` shows ``uses`` and
