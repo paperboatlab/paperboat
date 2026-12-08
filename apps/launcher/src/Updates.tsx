@@ -9,6 +9,7 @@ import {useStore} from '@paperboat/client/react';
 import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {CHECK_EVERY_MS, checkWords, endsWords, progressWords, restartNeeds, running, type AutoUpdate, type Check, type Installed, type Needs} from './update.ts';
+import {HELP, news, toast} from './docs.ts';
 
 const INSTALL = 'update --install --yes';
 const LATER = 'paperboat.launcher.updates.later';  // the version "Later" put off: "Check and ask" doesn't ask again
@@ -33,22 +34,22 @@ export function useUpdates({client, show, launcher, auto, onAbout}: {client: Cli
     setAsk(null);
     setWaiting(null);
     if (needs.daemon) {
-      note.current = show({id: note.current, title: `Restarting paperboatd ${version}`, state: 'working'});
+      note.current = show({id: note.current, ...toast('launcher.msg.daemon-restarting', {version}), state: 'working'});
       await client.run('daemon stop');
     }
     if (needs.launcher) return bridge().relaunch();
     await client.refresh({runtimes: true});  // starts the new paperboatd
     onAbout();
-    note.current = show({id: note.current, title: `paperboatd ${version} runs`, state: 'done'});
+    note.current = show({id: note.current, ...toast('launcher.msg.daemon-restarted', {version})});
   }, [client, show, onAbout]);
 
   const restart = useCallback((a: Ask) => (ends(a.needs).length ? setAsk(a) : void restartNow(a)), [restartNow]);
 
   const offerRestart = useCallback((a: Ask) => {
     offered.current = a.version;
-    if (!a.needs.launcher && !a.needs.daemon) return void (note.current = show({id: note.current, title: `Paperboat ${a.version} is installed`, state: 'done'}));
-    note.current = show({id: note.current, title: `Paperboat ${a.version} is installed`, detail: a.needs.launcher ? 'restart to use it' : 'restart paperboatd to use it',
-      state: 'done', actions: [{label: 'Restart', primary: true, run: () => restart(a)}]});
+    if (!a.needs.launcher && !a.needs.daemon) return void (note.current = show({id: note.current, ...toast('launcher.msg.update-installed', {version: a.version, restart: null})}));
+    note.current = show({id: note.current, ...toast('launcher.msg.update-installed', {version: a.version, restart: a.needs.launcher ? 'restart to use it' : 'restart paperboatd to use it'}),
+      actions: [{label: 'Restart', primary: true, run: () => restart(a)}]});
   }, [show, restart]);
 
   // installed but not running (the terminal's `paperboat update --install`, dnf upgrade): the CLI on disk is newer
@@ -61,24 +62,24 @@ export function useUpdates({client, show, launcher, auto, onAbout}: {client: Cli
   }, [client, launcher, offerRestart]);
 
   const install = useCallback(async (c: Check) => {
-    const version = c.newest!.version, title = `Updating Paperboat to ${version}`;
+    const version = c.newest!.version;
     // a new toast: the one whose Update now was pressed is on its way out
-    const id = (note.current = show({title, detail: 'Downloading', state: 'working'}));
+    const id = (note.current = show({...toast('launcher.msg.updating', {version, step: 'Downloading'}), state: 'working'}));
     let said = '';
     const stop = client.subscribe(() => {
       const job = client.getState().jobs.findLast(x => x.line === INSTALL && x.state === 'running');
       const words = job?.output.map(progressWords).filter(Boolean).at(-1);
-      if (words && words !== said) show({id, title, detail: (said = words), state: 'working'});
+      if (words && words !== said) show({id, ...toast('launcher.msg.updating', {version, step: (said = words)}), state: 'working'});
     });
     const job = await client.run(INSTALL);
     stop();
     if (job.state === 'failed') {
       // a refused or dismissed password prompt changed nothing: a warning, not a failure
-      if (job.extra?.cancelled) return void show({id, title: 'Paperboat was not updated', detail: `nothing changed: you still have ${c.current}`, state: 'warning'});
-      return void show({id, title: 'The update failed', detail: job.error, state: 'failed'});
+      if (job.extra?.cancelled) return void show({id, ...toast('launcher.msg.update-cancelled', {version: c.current})});
+      return void show({id, ...toast('launcher.msg.update-failed', {error: job.error ?? ''})});
     }
     const r = job.result as Installed;
-    if (!r.installed) return void show({id, ...checkWords(r), state: 'done'});
+    if (!r.installed) return void show({id, ...news(checkWords(r))});
     onAbout();
     // macOS replaced this app's own bundle (pb#116): restart now, asking first only when that ends running work
     const replaced = !!r.files?.some(f => f.endsWith('.dmg')), needs = restartNeeds(r.installed, launcher, r.daemon?.restarted ? null : r.daemon?.version);
@@ -89,18 +90,18 @@ export function useUpdates({client, show, launcher, auto, onAbout}: {client: Cli
 
   /** `manual`: Check for updates (always says); else "Check and ask" (says only of a version not put off). */
   const check = useCallback(async (manual: boolean) => {
-    const id = manual ? (note.current = show({title: 'Checking for updates', state: 'working'})) : undefined;
+    const id = manual ? (note.current = show({...toast('launcher.msg.update-checking'), state: 'working'})) : undefined;
     const job = await client.run('update --check');
-    if (job.state === 'failed') return void (manual && show({id, title: 'Could not check for updates', detail: job.error, state: 'failed'}));
+    if (job.state === 'failed') return void (manual && show({id, ...toast('launcher.msg.update-check-failed', {error: job.error ?? ''})}));
     const c = job.result as Check, words = checkWords(c);
     if (!c.update || !c.newest) {
-      if (manual) show({id, ...words, state: 'done'});
+      if (manual) show({id, ...news(words)});
       return void noticeInstalled();
     }
     const newest = c.newest;
     if (!manual && readStored(LATER, isString) === newest.version) return;
     const later = {label: 'Later', run: () => writeStored(LATER, newest.version)};
-    note.current = show({id, ...words, state: 'done', actions: c.installable
+    note.current = show({id, ...news(words), actions: c.installable
       ? [{label: 'Update now', primary: true, run: () => void install(c)}, later]
       // a build from source, or no package of ours: the release's page has the packages
       : [{label: 'Open release', primary: true, run: () => void window.open(newest.url)}, later]});
@@ -125,13 +126,13 @@ export function useUpdates({client, show, launcher, auto, onAbout}: {client: Cli
   }, [waiting, instances, sessions, restartNow]);
 
   const dialog = ask && (
-    <Dialog title={`Restart for Paperboat ${ask.version}`} onClose={() => setAsk(null)}
+    <Dialog help={HELP.restart} title={`Restart for Paperboat ${ask.version}`} onClose={() => setAsk(null)}
       actions={<>
         <Key kind="danger" onClick={() => void restartNow(ask)}>Restart now</Key>
         <Key onClick={() => {
           setWaiting(ask);
           setAsk(null);
-          note.current = show({id: note.current, title: `Paperboat ${ask.version} restarts when nothing runs`, detail: `${running(instances)} running now`, state: 'working'});
+          note.current = show({id: note.current, ...toast('launcher.msg.restart-waiting', {version: ask.version, running: running(instances)}), state: 'working'});
         }}>When none run</Key>
         <Key shortcut="Esc" onClick={() => setAsk(null)}>Cancel</Key>
       </>}>

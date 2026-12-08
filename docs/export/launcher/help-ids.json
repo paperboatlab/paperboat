@@ -1,0 +1,392 @@
+{
+  "schema": "paperboat-help-ids/1",
+  "app": "launcher",
+  "version": "0.6.0",
+  "ids": [
+    {
+      "id": "launcher.panel.rail",
+      "kind": "panel",
+      "title": "The rail"
+    },
+    {
+      "id": "launcher.page.apps",
+      "kind": "page",
+      "title": "Apps"
+    },
+    {
+      "id": "launcher.page.stations",
+      "kind": "page",
+      "title": "Stations"
+    },
+    {
+      "id": "launcher.page.packages",
+      "kind": "page",
+      "title": "Packages"
+    },
+    {
+      "id": "launcher.page.runtimes",
+      "kind": "page",
+      "title": "Runtimes"
+    },
+    {
+      "id": "launcher.page.hubs",
+      "kind": "page",
+      "title": "Hubs"
+    },
+    {
+      "id": "launcher.page.console",
+      "kind": "page",
+      "title": "Console"
+    },
+    {
+      "id": "launcher.dialog.search",
+      "kind": "dialog",
+      "title": "Commands (Ctrl K)"
+    },
+    {
+      "id": "launcher.dialog.settings",
+      "kind": "dialog",
+      "title": "Settings"
+    },
+    {
+      "id": "launcher.dialog.about",
+      "kind": "dialog",
+      "title": "About Paperboat"
+    },
+    {
+      "id": "launcher.dialog.details",
+      "kind": "dialog",
+      "title": "A refusal's details"
+    },
+    {
+      "id": "launcher.dialog.logs",
+      "kind": "dialog",
+      "title": "An app's logs"
+    },
+    {
+      "id": "launcher.dialog.restart",
+      "kind": "dialog",
+      "title": "Restart for an update"
+    },
+    {
+      "id": "launcher.dialog.install-from",
+      "kind": "dialog",
+      "title": "Install from Git or disk"
+    },
+    {
+      "id": "launcher.dialog.make-package",
+      "kind": "dialog",
+      "title": "Make a package"
+    },
+    {
+      "id": "launcher.dialog.new-station",
+      "kind": "dialog",
+      "title": "New station"
+    },
+    {
+      "id": "launcher.dialog.uninstall-station",
+      "kind": "dialog",
+      "title": "Uninstall a station"
+    },
+    {
+      "id": "launcher.dialog.new-hub",
+      "kind": "dialog",
+      "title": "New hub"
+    },
+    {
+      "id": "launcher.dialog.rename-hub",
+      "kind": "dialog",
+      "title": "Rename a hub"
+    },
+    {
+      "id": "launcher.dialog.remove-hub",
+      "kind": "dialog",
+      "title": "Take a hub off the list"
+    },
+    {
+      "id": "launcher.dialog.restore-version",
+      "kind": "dialog",
+      "title": "Restore a hub's version"
+    },
+    {
+      "id": "launcher.msg.command-running",
+      "kind": "message",
+      "title": "{title}"
+    },
+    {
+      "id": "launcher.msg.command-done",
+      "kind": "message",
+      "title": "{title}"
+    },
+    {
+      "id": "launcher.msg.command-failed",
+      "kind": "message",
+      "title": "{title}: failed"
+    },
+    {
+      "id": "launcher.msg.daemon-silent",
+      "kind": "message",
+      "title": "paperboatd does not answer"
+    },
+    {
+      "id": "launcher.msg.daemon-back",
+      "kind": "message",
+      "title": "paperboatd answers again"
+    },
+    {
+      "id": "launcher.msg.app-starting",
+      "kind": "message",
+      "title": "Starting {app}"
+    },
+    {
+      "id": "launcher.msg.app-started",
+      "kind": "message",
+      "title": "{app} started"
+    },
+    {
+      "id": "launcher.msg.app-not-started",
+      "kind": "message",
+      "title": "{app} did not start"
+    },
+    {
+      "id": "launcher.msg.session-not-opened",
+      "kind": "message",
+      "title": "{session} did not open"
+    },
+    {
+      "id": "launcher.msg.no-logs",
+      "kind": "message",
+      "title": "No logs"
+    },
+    {
+      "id": "launcher.msg.update-checking",
+      "kind": "message",
+      "title": "Checking for updates"
+    },
+    {
+      "id": "launcher.msg.update-check-failed",
+      "kind": "message",
+      "title": "Could not check for updates"
+    },
+    {
+      "id": "launcher.msg.update-dev",
+      "kind": "message",
+      "title": "The dev channel builds from main"
+    },
+    {
+      "id": "launcher.msg.update-none-yet",
+      "kind": "message",
+      "title": "No releases on the {channel} channel yet"
+    },
+    {
+      "id": "launcher.msg.up-to-date",
+      "kind": "message",
+      "title": "Paperboat is up to date"
+    },
+    {
+      "id": "launcher.msg.update-out",
+      "kind": "message",
+      "title": "Paperboat {newest} is out"
+    },
+    {
+      "id": "launcher.msg.updating",
+      "kind": "message",
+      "title": "Updating Paperboat to {version}"
+    },
+    {
+      "id": "launcher.msg.update-cancelled",
+      "kind": "message",
+      "title": "Paperboat was not updated"
+    },
+    {
+      "id": "launcher.msg.update-failed",
+      "kind": "message",
+      "title": "The update failed"
+    },
+    {
+      "id": "launcher.msg.update-installed",
+      "kind": "message",
+      "title": "Paperboat {version} is installed"
+    },
+    {
+      "id": "launcher.msg.restart-waiting",
+      "kind": "message",
+      "title": "Paperboat {version} restarts when nothing runs"
+    },
+    {
+      "id": "launcher.msg.daemon-restarting",
+      "kind": "message",
+      "title": "Restarting paperboatd {version}"
+    },
+    {
+      "id": "launcher.msg.daemon-restarted",
+      "kind": "message",
+      "title": "paperboatd {version} runs"
+    },
+    {
+      "id": "launcher.msg.hub-opening",
+      "kind": "message",
+      "title": "Opening {hub} in Malachite"
+    },
+    {
+      "id": "launcher.msg.hub-opened",
+      "kind": "message",
+      "title": "{hub} is open in Malachite"
+    },
+    {
+      "id": "launcher.msg.malachite-not-started",
+      "kind": "message",
+      "title": "Malachite did not start"
+    },
+    {
+      "id": "launcher.msg.folder-unreadable",
+      "kind": "message",
+      "title": "Couldn't read {folder}"
+    },
+    {
+      "id": "launcher.msg.packages-changed",
+      "kind": "message",
+      "title": "{title}"
+    },
+    {
+      "id": "launcher.msg.packages-refused",
+      "kind": "message",
+      "title": "{title}"
+    },
+    {
+      "id": "kit.msg.failed",
+      "kind": "message",
+      "title": "Couldn't do that"
+    },
+    {
+      "id": "kit.msg.copied",
+      "kind": "message",
+      "title": "{what} copied"
+    },
+    {
+      "id": "kit.msg.step-done",
+      "kind": "message",
+      "title": "Done: {step}"
+    },
+    {
+      "id": "kit.msg.step-undone",
+      "kind": "message",
+      "title": "Undone: {step}"
+    },
+    {
+      "id": "kit.msg.trashed",
+      "kind": "message",
+      "title": "Moved {what} to the trash"
+    },
+    {
+      "id": "kit.msg.trashed-changed",
+      "kind": "message",
+      "title": "Moved {what} to the trash"
+    },
+    {
+      "id": "kit.msg.trashed-undo",
+      "kind": "message",
+      "title": "Moved {what} to the trash"
+    },
+    {
+      "id": "kit.msg.renamed",
+      "kind": "message",
+      "title": "Renamed {from} to {to}"
+    },
+    {
+      "id": "kit.msg.moved",
+      "kind": "message",
+      "title": "Moved {what} to {where}"
+    },
+    {
+      "id": "kit.msg.duplicated",
+      "kind": "message",
+      "title": "Duplicated {what}"
+    },
+    {
+      "id": "kit.msg.created",
+      "kind": "message",
+      "title": "Created {what}"
+    },
+    {
+      "id": "kit.msg.restored",
+      "kind": "message",
+      "title": "Restored {what}"
+    },
+    {
+      "id": "kit.msg.renamed-back",
+      "kind": "message",
+      "title": "Renamed {to} back to {from}"
+    },
+    {
+      "id": "kit.msg.moved-back",
+      "kind": "message",
+      "title": "Moved {what} back to {where}"
+    },
+    {
+      "id": "kit.msg.step-failed",
+      "kind": "message",
+      "title": "Couldn't {undo} the {step}"
+    },
+    {
+      "id": "kit.msg.make-files-unreadable",
+      "kind": "message",
+      "title": "Can't read the files"
+    },
+    {
+      "id": "kit.msg.package-not-made",
+      "kind": "message",
+      "title": "{name} can't be made"
+    },
+    {
+      "id": "kit.msg.package-made",
+      "kind": "message",
+      "title": "{name} made"
+    },
+    {
+      "id": "kit.msg.package-making",
+      "kind": "message",
+      "title": "Making {name}"
+    },
+    {
+      "id": "kit.msg.package-installing",
+      "kind": "message",
+      "title": "Making {name}"
+    },
+    {
+      "id": "kit.msg.package-installed",
+      "kind": "message",
+      "title": "{name} made"
+    },
+    {
+      "id": "kit.msg.package-no-addon",
+      "kind": "message",
+      "title": "{name} made"
+    },
+    {
+      "id": "kit.msg.package-not-installed",
+      "kind": "message",
+      "title": "{name} made"
+    },
+    {
+      "id": "kit.msg.package-saving",
+      "kind": "message",
+      "title": "Saving {file}"
+    },
+    {
+      "id": "kit.msg.package-saved",
+      "kind": "message",
+      "title": "Saved {file}"
+    },
+    {
+      "id": "kit.msg.package-not-saved",
+      "kind": "message",
+      "title": "Can't save {file}"
+    },
+    {
+      "id": "kit.msg.launcher-not-opened",
+      "kind": "message",
+      "title": "Can't open the Launcher"
+    }
+  ]
+}

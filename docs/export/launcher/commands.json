@@ -1,0 +1,97 @@
+{
+  "schema": "paperboat-commands/1",
+  "app": "launcher",
+  "version": "0.6.0",
+  "commands": [
+    {
+      "id": "search",
+      "label": "Commands",
+      "menu": [
+        "Launcher"
+      ],
+      "keys": [
+        "Ctrl K"
+      ]
+    },
+    {
+      "id": "settings",
+      "label": "Settings",
+      "menu": [
+        "Launcher"
+      ],
+      "keys": [
+        "Ctrl ,"
+      ]
+    },
+    {
+      "id": "help",
+      "label": "Documentation",
+      "menu": [
+        "Launcher"
+      ],
+      "keys": [
+        "F1"
+      ]
+    },
+    {
+      "id": "go:Apps",
+      "label": "Apps",
+      "menu": [
+        "Pages"
+      ],
+      "keys": [
+        "Alt 1"
+      ]
+    },
+    {
+      "id": "go:Stations",
+      "label": "Stations",
+      "menu": [
+        "Pages"
+      ],
+      "keys": [
+        "Alt 2"
+      ]
+    },
+    {
+      "id": "go:Packages",
+      "label": "Packages",
+      "menu": [
+        "Pages"
+      ],
+      "keys": [
+        "Alt 3"
+      ]
+    },
+    {
+      "id": "go:Runtimes",
+      "label": "Runtimes",
+      "menu": [
+        "Pages"
+      ],
+      "keys": [
+        "Alt 4"
+      ]
+    },
+    {
+      "id": "go:Hubs",
+      "label": "Hubs",
+      "menu": [
+        "Pages"
+      ],
+      "keys": [
+        "Alt 5"
+      ]
+    },
+    {
+      "id": "go:Console",
+      "label": "Console",
+      "menu": [
+        "Pages"
+      ],
+      "keys": [
+        "Alt 6"
+      ]
+    }
+  ]
+}

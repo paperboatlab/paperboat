@@ -16,11 +16,13 @@
     "start": "electron .",
     "package": "electron-builder --config electron-builder.cjs",
     "typecheck": "tsc --noEmit",
+    "docs:export": "node scripts/docs-export.ts",
+    "test": "node --test test/*.test.ts",
     "e2e": "../../scripts/sandbox.sh -- xvfb-run -a nice -n 15 playwright test -c e2e/playwright.config.ts"
   },
   "devDependencies": {
     "@paperboat/client": "*",
-    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#4d1debd1ade8e2063cc4f951f96505b1fd7640fa",
+    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#df415231a754e39fdd905da3e30de215131e0a67",
     "@playwright/test": "^1.65.1",
     "@types/node": "^22.19.0",
     "@types/react": "^19.3.0",

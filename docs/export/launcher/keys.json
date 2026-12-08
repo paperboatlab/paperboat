@@ -1,0 +1,80 @@
+{
+  "schema": "paperboat-keys/1",
+  "app": "launcher",
+  "version": "0.6.0",
+  "keys": [
+    {
+      "keys": "Ctrl K",
+      "mac": "⌘ K",
+      "command": "search",
+      "label": "Commands",
+      "menu": "Launcher",
+      "where": "window"
+    },
+    {
+      "keys": "Ctrl ,",
+      "mac": "⌘ ,",
+      "command": "settings",
+      "label": "Settings",
+      "menu": "Launcher",
+      "where": "window"
+    },
+    {
+      "keys": "F1",
+      "mac": "F1",
+      "command": "help",
+      "label": "Documentation",
+      "does": "On a page or dialog: its page in the Interface reference. Elsewhere: the manual, for this version",
+      "menu": "Launcher",
+      "where": "window"
+    },
+    {
+      "keys": "Alt 1",
+      "mac": "Option 1",
+      "command": "go:Apps",
+      "label": "Apps",
+      "menu": "Pages",
+      "where": "window"
+    },
+    {
+      "keys": "Alt 2",
+      "mac": "Option 2",
+      "command": "go:Stations",
+      "label": "Stations",
+      "menu": "Pages",
+      "where": "window"
+    },
+    {
+      "keys": "Alt 3",
+      "mac": "Option 3",
+      "command": "go:Packages",
+      "label": "Packages",
+      "menu": "Pages",
+      "where": "window"
+    },
+    {
+      "keys": "Alt 4",
+      "mac": "Option 4",
+      "command": "go:Runtimes",
+      "label": "Runtimes",
+      "menu": "Pages",
+      "where": "window"
+    },
+    {
+      "keys": "Alt 5",
+      "mac": "Option 5",
+      "command": "go:Hubs",
+      "label": "Hubs",
+      "menu": "Pages",
+      "where": "window"
+    },
+    {
+      "keys": "Alt 6",
+      "mac": "Option 6",
+      "command": "go:Console",
+      "label": "Console",
+      "menu": "Pages",
+      "where": "window"
+    }
+  ]
+}

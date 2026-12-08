@@ -5,13 +5,14 @@
 // Packages and Save as .pbpkg… (`package pack`).
 
 import {useEffect, useMemo, useState} from 'react';
-import {Key, Select} from '@paperboatlab/ui';
+import {HelpScope, Key, Select, kitToast} from '@paperboatlab/ui';
 import {MakePackageDialog, defaultLicence, type MakeBecomes, type MakeFile} from '@paperboatlab/ui/packages';
 import {quoteWord as q, type Client, type PackageStatus} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {detailsAction, expectEvent, settle} from './notes.ts';
+import {HELP, toast} from './docs.ts';
 
 /** `hub list --json` (Malachite's): the hubs this computer knows. */
 type Hub = {id: string; name: string; path: string; missing?: boolean};
@@ -61,7 +62,7 @@ export function MakeDialog({client, status, act, show, onShow, onClose}: {
 
   const read = async (dir: string, from: Hub | null) => {
     const j = await client.run(`package make ${q(packageName(name))} ${q(dir)} --dry-run`);
-    if (j.state !== 'done') return void show({title: `Couldn't read ${dir}`, detail: j.error, state: 'failed'});
+    if (j.state !== 'done') return void show(toast('launcher.msg.folder-unreadable', {folder: dir, error: j.error ?? ''}));
     const d = j.result as Dry;
     setHub(from), setSource(dir), setWhere(from ? 'hub' : 'folder');
     // a hub's own packages/ aren't files to make from again (review of #339)
@@ -114,12 +115,12 @@ export function MakeDialog({client, status, act, show, onShow, onClose}: {
     const n = kinds.length, addons = `${n} add-on${n === 1 ? '' : 's'}`;
     const line = `package make ${q(name)} ${chosen.map(f => q(f.abs)).join(' ')} ${inHub ? `--hub ${q(hub.path)}` : `--to ${q(folder!)}`} --license ${q(lic)}`;
     setBusy(true);
-    const id = show({title: `Making ${name}`, detail: `paperboat ${line}`, state: 'working'});
+    const id = show({...toast('launcher.msg.command-running', {title: `Making ${name}`, line}), state: 'working'});
     const job = await client.run(line, {text: true});
     setBusy(false);
     if (job.state === 'failed') {
       const why = job.error ?? '';
-      return void show({id, title: `${name} can't be made`, detail: `${why.split('\n')[0]} · nothing was written`, state: 'failed',
+      return void show({id, ...kitToast('kit.msg.package-not-made', {name, error: why.split('\n')[0]}),
         actions: detailsAction({title: `${name} can't be made`, text: why})});
     }
     if (!inHub) remember(folder!);
@@ -129,18 +130,18 @@ export function MakeDialog({client, status, act, show, onShow, onClose}: {
       if (to) await act(`package pack ${q(dir)} --to ${q(to)}`, `Saving ${name}-0.1.0.pbpkg`);
     };
     const keys = [{label: 'Show in Packages', run: () => onShow(name)}, {label: 'Save as .pbpkg…', run: () => void save()}];
-    if (!installNow) return void show({id, title: `${name} 0.1.0 made`, detail: `in ${place} · ${addons}`, state: 'done', actions: keys});
+    if (!installNow) return void show({id, ...kitToast('kit.msg.package-made', {name: `${name} 0.1.0`, place, count: addons}), actions: keys});
     const install = `package install --from ${q(dir)}${inHub ? ` --hub ${q(hub.path)}` : ''}`;
-    show({id, title: `Making ${name}`, detail: `made in ${place} · installing it for you…`, state: 'working'});
+    show({id, ...kitToast('kit.msg.package-making', {name, place}), state: 'working'});
     expectEvent(id, end => end.failed
-      ? {title: `${name} 0.1.0 made`, detail: `in ${place} · not installed: ${end.detail}`, state: 'warning',
+      ? {...kitToast('kit.msg.package-not-installed', {name: `${name} 0.1.0`, place, error: end.detail}),
          actions: [...keys, ...(end.why ? detailsAction({title: end.title, text: end.why}) : [])]}
-      : {title: `${name} 0.1.0 made`, detail: `in ${place} · installed for you · ${addons}`, state: 'done', actions: keys});
+      : {...kitToast('kit.msg.package-installed', {name: `${name} 0.1.0`, place, count: addons}), actions: keys});
     settle(id, await client.run(install, {text: true}), show, `Installing ${name}`);
   };
 
   return (
-    <MakePackageDialog launcher files={files} onToggle={p => setFiles(fs => fs.map(f => (f.path === p ? {...f, chosen: !f.chosen} : f)))}
+    <HelpScope id={HELP['make-package']}><MakePackageDialog launcher files={files} onToggle={p => setFiles(fs => fs.map(f => (f.path === p ? {...f, chosen: !f.chosen} : f)))}
       from={<>
         {hubs.length > 0 && <Select label="Hub" size="sm" value={hub?.id ?? ''} options={[{value: '', label: hub ? 'A folder' : 'A hub…'}, ...hubs.map(h => ({value: h.id, label: h.name}))]}
           onChange={v => { const h = hubs.find(x => x.id === v); if (h) void read(h.path, h); else noHub(); }} />}
@@ -149,6 +150,6 @@ export function MakeDialog({client, status, act, show, onShow, onClose}: {
       </>}
       name={name} onName={setName} taken={taken} becomes={becomes} licence={lic} onLicence={setLicence}
       hub={hub?.name} where={where} onWhere={setWhere} folder={folder} onPickFolder={() => void pickOut()}
-      installNow={installNow} onInstallNow={setInstallNow} busy={busy} onMake={() => void make()} onClose={onClose} />
+      installNow={installNow} onInstallNow={setInstallNow} busy={busy} onMake={() => void make()} onClose={onClose} /></HelpScope>
   );
 }

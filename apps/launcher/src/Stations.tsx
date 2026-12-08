@@ -8,6 +8,7 @@ import {useStore} from '@paperboat/client/react';
 import type {Act} from './act.ts';
 import {reopen} from './Apps.tsx';
 import {bridge} from './bridge.ts';
+import {HELP} from './docs.ts';
 
 /** `station list --json` */
 interface Station {name: string; description: string; dir: string; language: string; port: number; source: 'builtin' | 'installed'}
@@ -98,7 +99,7 @@ export function Stations({client, act}: {client: Client; act: Act}) {
       )}</div>
       {ask === 'new' && <NewStation onClose={() => setAsk(null)} onCreate={(n, l) => void create(n, l)} />}
       {ask === 'uninstall' && st && (
-        <AskDialog onClose={() => setAsk(null)} ask={{title: `Uninstall ${st.name}?`, note: `Its folder ${home(st.dir)} is removed from your stations.`, ok: 'Uninstall', danger: true,
+        <AskDialog onClose={() => setAsk(null)} ask={{help: HELP['uninstall-station'], title: `Uninstall ${st.name}?`, note: `Its folder ${home(st.dir)} is removed from your stations.`, ok: 'Uninstall', danger: true,
           run: () => void run(`station uninstall ${st.name}`, `Removing ${st.name}`)}} />
       )}
     </div>
@@ -110,7 +111,7 @@ function NewStation({onClose, onCreate}: {onClose: () => void; onCreate: (name: 
   const [lang, setLang] = useState<Lang>('cpp');
   const ok = () => name.trim() && (onClose(), onCreate(name.trim(), lang));
   return (
-    <Dialog title="New station" onClose={onClose}
+    <Dialog help={HELP['new-station']} title="New station" onClose={onClose}
       actions={<><Key kind="primary" disabled={!name.trim()} onClick={ok}>Create…</Key><Key shortcut="Esc" onClick={onClose}>Cancel</Key></>}>
       <p>A station that passes check, in a folder you pick next.</p>
       <label className="well"><input autoFocus aria-label="Name" placeholder="my-station" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && ok()} /></label>

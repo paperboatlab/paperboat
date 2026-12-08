@@ -7,6 +7,7 @@ import {quoteWord as q, type App, type Client, type Session} from '@paperboat/cl
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
+import {HELP, toast} from './docs.ts';
 
 const mark = (app: string) => ((APPS as readonly string[]).includes(app) ? (app as (typeof APPS)[number]) : 'paperboat');
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
@@ -35,14 +36,14 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
 
   async function open(a: App) {
     // as a double click on its icon does: the app on its Start page, which asks for the folder or file
-    const id = show({title: `Starting ${a.label}`, state: 'working'});
+    const id = show({...toast('launcher.msg.app-starting', {app: a.label}), state: 'working'});
     const job = await reopen(client, {app: a.name, project: ''}, a.label);
-    if (job.state === 'failed') return show({id, title: `${a.label} did not start`, detail: job.error, state: 'failed'});
-    show({id, title: `${a.label} started`, detail: (job.result as Session).url, state: 'done'});
+    if (job.state === 'failed') return show({id, ...toast('launcher.msg.app-not-started', {app: a.label, error: job.error ?? ''})});
+    show({id, ...toast('launcher.msg.app-started', {app: a.label, url: (job.result as Session).url})});
   }
   async function again(s: Session) {
     const job = await reopen(client, s, s.app);
-    if (job.state === 'failed') show({title: `${s.id} did not open`, detail: job.error, state: 'failed'});
+    if (job.state === 'failed') show(toast('launcher.msg.session-not-opened', {session: s.id, error: job.error ?? ''}));
   }
   async function from(a: App) {
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
@@ -51,7 +52,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
   async function showLogs(id: string) {
     const job = await client.run(`session logs ${id}`);
     if (job.state === 'done') setLogs(job.result as {id: string; text: string});
-    else show({title: 'No logs', detail: job.error, state: 'failed'});
+    else show(toast('launcher.msg.no-logs', {error: job.error ?? ''}));
   }
 
   return (
@@ -90,7 +91,7 @@ export function Apps({client, act, show}: {client: Client; act: Act; show: Show}
         </div>
       </div></div>
       {logs && (
-        <Dialog title={`Logs · ${logs.id}`} tags={['the last 200 lines']} wide onClose={() => setLogs(null)}
+        <Dialog help={HELP.logs} title={`Logs · ${logs.id}`} tags={['the last 200 lines']} wide onClose={() => setLogs(null)}
           actions={<><Key kind="quiet" onClick={() => void showLogs(logs.id)}>Refresh</Key><Key onClick={() => setLogs(null)}>Close</Key></>}>
           <pre className="screen tall">{logs.text || 'No output yet.'}</pre>
         </Dialog>

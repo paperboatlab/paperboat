@@ -15,6 +15,7 @@ import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {MakeDialog} from './Make.tsx';
 import {expectEvent, settle} from './notes.ts';
+import {HELP, toast} from './docs.ts';
 
 type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
 
@@ -59,7 +60,7 @@ export function Packages({client, show, act}: {client: Client; show: Show; act: 
   // a line run for a package: its row shows the step, a toast works until paperboatd's event says how it ended
   const run = async (line: string, title: string, name = '', step = 'checking it fits with what you have…') => {
     if (name) setBusy(b => ({...b, [name]: step}));
-    const id = show({title, detail: `paperboat ${line}`, state: 'working'});
+    const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
     expectEvent(id);
     const job = await client.run(line, {text: true});
     if (name) setBusy(({[name]: _, ...b}) => b);
@@ -225,7 +226,7 @@ function InstallFrom({run, onClose}: {run: (line: string, title: string) => Prom
   const [from, setFrom] = useState('');
   const go = () => (onClose(), void run(`package install --from ${q(from.trim())}`, `Installing from ${from.trim()}`));
   return (
-    <Dialog title="Install from Git or disk" onClose={onClose} actions={<>
+    <Dialog help={HELP['install-from']} title="Install from Git or disk" onClose={onClose} actions={<>
       <Key kind="primary" disabled={!from.trim()} onClick={go}>Install</Key><Key onClick={onClose}>Cancel</Key></>}>
       <p className="pp-desc">A package's folder, a <code>.pbpkg</code> file or a Git URL (<code>https://…/x.git@v1.0.0</code>).</p>
       <div className="pp-from">

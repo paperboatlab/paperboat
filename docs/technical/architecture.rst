@@ -16,6 +16,9 @@ The parts
   at build time; each installed app adds its own (:doc:`config`).
 - The Launcher (``apps/launcher``, Electron) and the terminal UI (``apps/cli``, Ink) run the CLI's
   own words through ``@paperboat/client`` (``packages/client``); neither has logic of its own.
+  The Launcher's own words (its toasts) are its catalogue, ``apps/launcher/src/messages.ts``; its
+  help ids (``src/docs.ts``), keys and messages are exported to ``docs/export/launcher/`` by
+  ``npm run docs:export -w @paperboat/launcher``, and CI checks that they are current.
 - ``paperboatd`` (``src/daemon``, ``src/lib``): leases runtimes on a backend (Podman, Docker, or
   natively) and speaks ``paperboat-control/0``.
 - The runtimes (``runtimes/<name>/runtime.toml`` and ``lib/``): Julia, Python and OpenModelica,

@@ -62,7 +62,8 @@ In every app
    * - ``Esc``
      - Cancel the run (Simplicial); everywhere else: close the topmost dialog, menu or search
    * - ``F1``
-     - Docs (on the word or block under the cursor where the app can)
+     - Docs: on a panel, page or dialog, its page in the Interface reference; on the word or block
+       under the cursor where the app can, its docs; elsewhere, the manual
    * - ``Ctrl /``
      - Keyboard shortcuts (opens Settings › Shortcuts); in an editor or on selected blocks: Comment or uncomment
 

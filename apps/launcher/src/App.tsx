@@ -3,7 +3,7 @@
 // @paperboat/client: every key runs a command line, the CLI's own words.
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {About, AppMark, AppSettings, Dialog, GeneralSettings, Key, Notifications, Pill, Rail, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, Toasts, WindowKeys, chordMatches, readStored, useScale, useTheme, useToasts, writeStored, type Command, type RailItem, type Credit, type SearchItem} from '@paperboatlab/ui';
+import {About, AppMark, AppSettings, Dialog, DocsScope, HelpScope, GeneralSettings, Key, Notifications, Pill, Rail, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, Toasts, WindowKeys, chordMatches, readStored, useScale, useTheme, useToasts, writeStored, type RailItem, type Credit, type SearchItem} from '@paperboatlab/ui';
 import type {Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
@@ -20,6 +20,8 @@ import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
 import {Packages} from './Packages.tsx';
 import {noteEvent, onDetails, type Details} from './notes.ts';
+import {HELP, docsAt, f1, toast} from './docs.ts';
+import {KEYS, MENUS} from './keys.ts';
 
 // what the Launcher ships beyond the kit (About lists the kit's after these)
 const OWN: Credit[] = [
@@ -28,13 +30,6 @@ const OWN: Credit[] = [
   ['Node.js', 'running the CLI, inside Electron', 'MIT', 'https://nodejs.org'],
 ];
 
-// the Launcher's keys, for Settings › Shortcuts (it has no menu bar, so no command registry)
-const KEYS = (pages: {label: string; keys?: string}[]): Command[] => [
-  {id: 'search', label: 'Commands', menu: 'launcher', group: 'k', shortcut: 'Ctrl K', run: () => {}},
-  {id: 'settings', label: 'Settings', menu: 'launcher', group: 'k', shortcut: 'Ctrl ,', run: () => {}},
-  {id: 'help', label: 'Documentation', menu: 'launcher', group: 'k', shortcut: 'F1', run: () => {}},
-  ...pages.map(p => ({id: `go:${p.label}`, label: p.label, menu: 'pages', group: 'p', shortcut: p.keys?.replace('+', ' '), run: () => {}})),
-];
 
 type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'hubs' | 'console';
 const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'hubs', 'console'].includes(v as string);
@@ -77,9 +72,9 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const daemon = state.errors.runtimes ?? state.errors.instances;
   const daemonNote = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (daemon) daemonNote.current = show({id: daemonNote.current, title: 'paperboatd does not answer', detail: daemon, state: 'failed'});
+    if (daemon) daemonNote.current = show({id: daemonNote.current, ...toast('launcher.msg.daemon-silent', {error: daemon})});
     else if (daemonNote.current !== undefined) {
-      show({id: daemonNote.current, title: 'paperboatd answers again', state: 'done'});
+      show({id: daemonNote.current, ...toast('launcher.msg.daemon-back')});
       daemonNote.current = undefined;
     }
   }, [daemon, show]);
@@ -151,8 +146,9 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         e.preventDefault();
         setSettings('general');
       } else if (e.key === 'F1') {
+        // the docs' page of the page or dialog with the focus, else the manual
         e.preventDefault();
-        openDocs();
+        f1(openDocs);
       } else if (e.altKey && /^[1-6]$/.test(e.key) && pages[+e.key - 1]) {
         e.preventDefault();
         setPage(pages[+e.key - 1].id as Page);
@@ -164,6 +160,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
 
   const running = state.instances.filter(l => l.state === 'running' || l.state === 'starting').length;
   return (
+    <DocsScope docs={docsAt()}>
     <div className="win frame">
       <header className="bar">
         <span className="lk"><AppMark app="paperboat" size={26} idle label="Paperboat" /><span className="wm">Paperboat</span></span>
@@ -182,11 +179,11 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         </span>
       </header>
 
-      <Rail label="Launcher pages" pages={pages} page={page} onPage={p => setPage(p as Page)} wide={wide} onWide={setWide}
+      <Rail help={HELP.rail} label="Launcher pages" pages={pages} page={page} onPage={p => setPage(p as Page)} wide={wide} onWide={setWide}
         foot={[{id: 'search', label: 'Commands', icon: 'search', keys: 'Ctrl+K'}, {id: 'settings', label: 'Settings', icon: 'a-settings', keys: 'Ctrl+,'}, {id: 'help', label: 'Help', icon: 'question', keys: 'F1'}, {id: 'about', label: 'About', icon: 'info'}]}
         onFoot={id => (id === 'about' ? openAbout() : id === 'help' ? openDocs() : id === 'settings' ? setSettings('general') : setSearch(true))} />
 
-      <main className="pages">
+      <main className="pages" data-help={HELP[page]}>
         {page === 'apps' && <Apps client={client} act={act} show={show} />}
         {page === 'stations' && <Stations client={client} act={act} />}
         {page === 'packages' && <Packages client={client} show={show} act={act} />}
@@ -195,14 +192,14 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         {page === 'console' && <Console client={client} line={line} onLine={setLine} />}
       </main>
 
-      {search && <Search items={items} scopes={['All', 'Pages', ...new Set(state.commands.filter(c => !c.tui).map(c => c.group))]} placeholder="Run a command or go to a page" onClose={() => setSearch(false)} />}
+      {search && <HelpScope id={HELP.search}><Search items={items} scopes={['All', 'Pages', ...new Set(state.commands.filter(c => !c.tui).map(c => c.group))]} placeholder="Run a command or go to a page" onClose={() => setSearch(false)} /></HelpScope>}
       {aboutOpen && (
-        <About app="paperboat" role="Apps, runtimes and every command, on your computer" version={about?.paperboat ?? '…'}
+        <HelpScope id={HELP.about}><About app="paperboat" role="Apps, runtimes and every command, on your computer" version={about?.paperboat ?? '…'}
           info={about ? `Launcher ${PAPERBOAT_VERSION} · CLI ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : `Launcher ${PAPERBOAT_VERSION}`}
-          repo="paperboatlab/paperboat" credits={OWN} onCheckUpdates={checkUpdates} onClose={() => setAboutOpen(false)} />
+          repo="paperboatlab/paperboat" credits={OWN} onCheckUpdates={checkUpdates} onClose={() => setAboutOpen(false)} /></HelpScope>
       )}
       {settings && (
-        <Settings app="Launcher" page={settings} onClose={() => setSettings(null)} pages={[
+        <HelpScope id={HELP.settings}><Settings app="Launcher" page={settings} onClose={() => setSettings(null)} pages={[
           {id: 'general', label: 'General', icon: 'settings-gear', body: <GeneralSettings settings={shared} set={set} />},
           {id: 'launcher', label: 'Launcher', icon: 'mark-paperboat', body: (
             <>
@@ -219,17 +216,18 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
             </SettingsSection>
             </>
           )},
-          {id: 'shortcuts', label: 'Shortcuts', icon: 'keys', body: <ShortcutList commands={KEYS(pages)} menus={[{id: 'launcher', label: 'Launcher'}, {id: 'pages', label: 'Pages'}]} />},
-        ]} />
+          {id: 'shortcuts', label: 'Shortcuts', icon: 'keys', body: <ShortcutList commands={KEYS(pages)} menus={MENUS} />},
+        ]} /></HelpScope>
       )}
       {updates.dialog}
       {details && (
-        <Dialog title={details.title} tags={['nothing was changed']} wide onClose={() => setDetails(null)}
+        <Dialog help={HELP.details} title={details.title} tags={['nothing was changed']} wide onClose={() => setDetails(null)}
           actions={<Key onClick={() => setDetails(null)}>Close</Key>}>
           <pre className="screen">{details.text}</pre>
         </Dialog>
       )}
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
+    </DocsScope>
   );
 }

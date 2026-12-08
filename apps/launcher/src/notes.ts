@@ -5,6 +5,7 @@
 
 import {packageNote, refusalReason, type Job, type RuntimeEvent} from '@paperboat/client/browser';
 import type {Show} from './act.ts';
+import {toast} from './docs.ts';
 
 /** How a job words its own end, in place of the event's words (Make: "mytools 0.1.0 made"): the event's note, or
  *  the job's own words when no event came; `failed` when it was refused. */
@@ -36,8 +37,8 @@ export function settle(id: number, job: Job, show: Show, title: string) {
     }
     if (job.state === 'failed') {
       const why = job.error ?? '';
-      show({id, title: `${title}: failed`, detail: refusalReason(why) || 'failed', state: 'failed', actions: why ? detailsAction({title, text: why}) : undefined});
-    } else show({id, title, detail: String(job.result ?? '').trim() || 'done', state: 'done'});
+      show({id, ...toast('launcher.msg.command-failed', {title, error: refusalReason(why) || 'failed'}), actions: why ? detailsAction({title, text: why}) : undefined});
+    } else show({id, ...toast('launcher.msg.command-done', {title, said: String(job.result ?? '').trim() || 'done'})});
   }, 3000);
 }
 
@@ -47,6 +48,6 @@ export function noteEvent(e: RuntimeEvent, show: Show, label?: (app: string) => 
   if (!note) return;
   const wait = e.from === 'launcher' ? pending.shift() : undefined, id = wait?.id;
   if (wait?.word) return void show({...wait.word({title: note.title, detail: note.detail ?? '', failed: !!note.failed, why: note.why ?? ''}), id});
-  show({id, title: note.title, detail: note.detail, state: note.failed ? 'failed' : 'done',
+  show({id, ...toast(note.failed ? 'launcher.msg.packages-refused' : 'launcher.msg.packages-changed', {title: note.title, detail: note.detail}),
     actions: note.why ? detailsAction({title: note.title, text: note.why}) : undefined});
 }

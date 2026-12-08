@@ -1,0 +1,703 @@
+{
+  "schema": "paperboat-messages/1",
+  "app": "launcher",
+  "version": "0.6.0",
+  "messages": [
+    {
+      "id": "launcher.msg.command-running",
+      "level": "info",
+      "from": "page",
+      "title": "{title}",
+      "detail": "paperboat {line}",
+      "params": {
+        "title": "what the key does, in its words",
+        "line": "the command line it runs"
+      },
+      "meaning": "The Launcher runs the command line, as the terminal would.",
+      "fix": "Nothing to do; the toast says how it ended."
+    },
+    {
+      "id": "launcher.msg.command-done",
+      "level": "done",
+      "from": "page",
+      "title": "{title}",
+      "detail": "{said}",
+      "params": {
+        "title": "what the key did",
+        "said": "what the command said, or \"done\""
+      },
+      "meaning": "The command ran to its end.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.command-failed",
+      "level": "error",
+      "from": "page",
+      "title": "{title}: failed",
+      "detail": "{error}",
+      "params": {
+        "title": "what the key did",
+        "error": "why, in the CLI's words"
+      },
+      "meaning": "The command line failed; nothing it would have changed is half done (paperboat refuses before it changes anything).",
+      "fix": "Read the reason; Details (when the toast has it) shows all the CLI said. The Console runs the same line, to try again or change it."
+    },
+    {
+      "id": "launcher.msg.daemon-silent",
+      "level": "error",
+      "from": "page",
+      "title": "paperboatd does not answer",
+      "detail": "{error}",
+      "params": {
+        "error": "what the CLI said when it asked"
+      },
+      "meaning": "The Launcher can't reach paperboatd, the service that runs the runtimes; the lists stop updating.",
+      "fix": "Wait a moment (it restarts on its own after an update); else run paperboat daemon status in a terminal. The toast turns done when it answers again."
+    },
+    {
+      "id": "launcher.msg.daemon-back",
+      "level": "done",
+      "from": "page",
+      "title": "paperboatd answers again",
+      "meaning": "paperboatd is back, and the lists follow it again.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.app-starting",
+      "level": "info",
+      "from": "page",
+      "title": "Starting {app}",
+      "params": {
+        "app": "the app"
+      },
+      "meaning": "The app is starting on its Start page.",
+      "fix": "Nothing to do; its window opens when it is up."
+    },
+    {
+      "id": "launcher.msg.app-started",
+      "level": "done",
+      "from": "page",
+      "title": "{app} started",
+      "detail": "{url}",
+      "params": {
+        "app": "the app",
+        "url": "where it is served"
+      },
+      "meaning": "The app runs and its window is open.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.app-not-started",
+      "level": "error",
+      "from": "page",
+      "title": "{app} did not start",
+      "detail": "{error}",
+      "params": {
+        "app": "the app",
+        "error": "why, in the CLI's words"
+      },
+      "meaning": "The app's server didn't start.",
+      "fix": "Read the reason; Logs on its card show the app's last lines."
+    },
+    {
+      "id": "launcher.msg.session-not-opened",
+      "level": "error",
+      "from": "page",
+      "title": "{session} did not open",
+      "detail": "{error}",
+      "params": {
+        "session": "the session",
+        "error": "why"
+      },
+      "meaning": "The app's window on that folder or hub didn't open again.",
+      "fix": "Read the reason; the folder may be gone. Start the app and open it from there."
+    },
+    {
+      "id": "launcher.msg.no-logs",
+      "level": "error",
+      "from": "page",
+      "title": "No logs",
+      "detail": "{error}",
+      "params": {
+        "error": "why"
+      },
+      "meaning": "The session's log couldn't be read: it has ended, or wrote none.",
+      "fix": "Start the app again to make a new log."
+    },
+    {
+      "id": "launcher.msg.update-checking",
+      "level": "info",
+      "from": "page",
+      "title": "Checking for updates",
+      "meaning": "The Launcher asks GitHub for the newest release on your channel.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.update-check-failed",
+      "level": "error",
+      "from": "page",
+      "title": "Could not check for updates",
+      "detail": "{error}",
+      "params": {
+        "error": "why"
+      },
+      "meaning": "The releases couldn't be read: no network, or GitHub's limit for this address.",
+      "fix": "Try again later."
+    },
+    {
+      "id": "launcher.msg.update-dev",
+      "level": "done",
+      "from": "page",
+      "title": "The dev channel builds from main",
+      "detail": "update your checkout",
+      "meaning": "On the dev channel Paperboat is built from a checkout, not installed from a release.",
+      "fix": "Pull and build the checkout; or pick Release or Beta in Settings › Launcher."
+    },
+    {
+      "id": "launcher.msg.update-none-yet",
+      "level": "done",
+      "from": "page",
+      "title": "No releases on the {channel} channel yet",
+      "detail": "you have {version}",
+      "params": {
+        "channel": "the update channel",
+        "version": "the version you have"
+      },
+      "meaning": "The channel has no release yet.",
+      "fix": "Nothing to do, or pick another channel in Settings › Launcher."
+    },
+    {
+      "id": "launcher.msg.up-to-date",
+      "level": "done",
+      "from": "page",
+      "title": "Paperboat is up to date",
+      "detail": "{version} · {channel} channel",
+      "params": {
+        "version": "the version you have",
+        "channel": "the update channel"
+      },
+      "meaning": "You have the newest release of your channel.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.update-out",
+      "level": "done",
+      "from": "page",
+      "title": "Paperboat {newest} is out",
+      "detail": "you have {version} · {channel} channel",
+      "params": {
+        "newest": "the new version",
+        "version": "the version you have",
+        "channel": "the update channel"
+      },
+      "meaning": "A newer release is out on your channel.",
+      "fix": "Update now installs it (it may ask for your password); Later asks again for the next one."
+    },
+    {
+      "id": "launcher.msg.updating",
+      "level": "info",
+      "from": "page",
+      "title": "Updating Paperboat to {version}",
+      "detail": "{step}",
+      "params": {
+        "version": "the new version",
+        "step": "what it is doing"
+      },
+      "meaning": "The new release is downloading and installing.",
+      "fix": "Nothing to do; the toast says when it is done."
+    },
+    {
+      "id": "launcher.msg.update-cancelled",
+      "level": "warning",
+      "from": "page",
+      "title": "Paperboat was not updated",
+      "detail": "nothing changed: you still have {version}",
+      "params": {
+        "version": "the version you have"
+      },
+      "meaning": "The password prompt was refused or closed, so nothing was installed.",
+      "fix": "Check for updates again when you want it."
+    },
+    {
+      "id": "launcher.msg.update-failed",
+      "level": "error",
+      "from": "page",
+      "title": "The update failed",
+      "detail": "{error}",
+      "params": {
+        "error": "why, in the CLI's words"
+      },
+      "meaning": "The release couldn't be downloaded or installed; what you had stays.",
+      "fix": "Read the reason and try again; paperboat update --install in a terminal says more."
+    },
+    {
+      "id": "launcher.msg.update-installed",
+      "level": "done",
+      "from": "page",
+      "title": "Paperboat {version} is installed",
+      "detail": "{restart}",
+      "params": {
+        "version": "the new version",
+        "restart": "what to restart to use it, if anything"
+      },
+      "meaning": "The new version is on disk. The Launcher or paperboatd may still run the one before.",
+      "fix": "Restart on the toast when it offers, now or when nothing runs."
+    },
+    {
+      "id": "launcher.msg.restart-waiting",
+      "level": "info",
+      "from": "page",
+      "title": "Paperboat {version} restarts when nothing runs",
+      "detail": "{running} running now",
+      "params": {
+        "version": "the new version",
+        "running": "what still runs"
+      },
+      "meaning": "The restart waits for the runtimes and windows it would end.",
+      "fix": "Nothing to do; close them to restart sooner."
+    },
+    {
+      "id": "launcher.msg.daemon-restarting",
+      "level": "info",
+      "from": "page",
+      "title": "Restarting paperboatd {version}",
+      "params": {
+        "version": "the new version"
+      },
+      "meaning": "paperboatd stops and starts again at the new version; its runtimes end.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.daemon-restarted",
+      "level": "done",
+      "from": "page",
+      "title": "paperboatd {version} runs",
+      "params": {
+        "version": "its version"
+      },
+      "meaning": "paperboatd runs the new version.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.hub-opening",
+      "level": "info",
+      "from": "page",
+      "title": "Opening {hub} in Malachite",
+      "detail": "{path}",
+      "params": {
+        "hub": "the hub",
+        "path": "its folder"
+      },
+      "meaning": "Malachite starts on the hub; a big hub indexes first.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.hub-opened",
+      "level": "done",
+      "from": "page",
+      "title": "{hub} is open in Malachite",
+      "params": {
+        "hub": "the hub"
+      },
+      "meaning": "Malachite has the hub open in its window.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.malachite-not-started",
+      "level": "error",
+      "from": "page",
+      "title": "Malachite did not start",
+      "detail": "{error}",
+      "params": {
+        "error": "why"
+      },
+      "meaning": "Malachite couldn't open the hub.",
+      "fix": "Read the reason; Apps installs Malachite if it is missing."
+    },
+    {
+      "id": "launcher.msg.folder-unreadable",
+      "level": "error",
+      "from": "page",
+      "title": "Couldn't read {folder}",
+      "detail": "{error}",
+      "params": {
+        "folder": "the folder",
+        "error": "why"
+      },
+      "meaning": "Make a package couldn't list what the folder holds.",
+      "fix": "Check the folder is there and readable, then choose it again."
+    },
+    {
+      "id": "launcher.msg.packages-changed",
+      "level": "done",
+      "from": "page",
+      "title": "{title}",
+      "detail": "{detail}",
+      "params": {
+        "title": "what changed (the package, its version)",
+        "detail": "how many add-ons, and from where"
+      },
+      "meaning": "Packages were installed, updated or removed, from the Launcher, the terminal or an app; the apps that use them follow.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.packages-refused",
+      "level": "error",
+      "from": "page",
+      "title": "{title}",
+      "detail": "{detail}",
+      "params": {
+        "title": "the package, and what couldn't be done",
+        "detail": "why, and from where"
+      },
+      "meaning": "paperboat refused to install, update or remove a package (a version that doesn't fit, a name taken); nothing was changed.",
+      "fix": "Details shows all the resolver said; change what it names and try again."
+    },
+    {
+      "id": "kit.msg.failed",
+      "level": "error",
+      "from": "kit",
+      "title": "Couldn't do that",
+      "detail": "{error}",
+      "params": {
+        "error": "why, in the words of what failed"
+      },
+      "meaning": "Something you asked for didn't happen; the words under the title say why.",
+      "fix": "Read the reason: it usually names what to change (a name that is taken, a folder that is gone). Then try again."
+    },
+    {
+      "id": "kit.msg.copied",
+      "level": "done",
+      "from": "kit",
+      "title": "{what} copied",
+      "detail": "{text}",
+      "params": {
+        "what": "what was copied (Path)",
+        "text": "the text, cut at 80 characters"
+      },
+      "meaning": "The text is on the clipboard.",
+      "fix": "Nothing to do: paste it where you need it."
+    },
+    {
+      "id": "kit.msg.step-done",
+      "level": "done",
+      "from": "kit",
+      "title": "Done: {step}",
+      "params": {
+        "step": "the step, in the app's words"
+      },
+      "meaning": "A step the app keeps in Files' history was redone.",
+      "fix": "Nothing to do; Undo on the toast or Ctrl Z in Files takes it back."
+    },
+    {
+      "id": "kit.msg.step-undone",
+      "level": "done",
+      "from": "kit",
+      "title": "Undone: {step}",
+      "params": {
+        "step": "the step, in the app's words"
+      },
+      "meaning": "A step the app keeps in Files' history was undone.",
+      "fix": "Nothing to do; Redo on the toast or Ctrl Shift Z in Files does it again."
+    },
+    {
+      "id": "kit.msg.trashed",
+      "level": "done",
+      "from": "kit",
+      "title": "Moved {what} to the trash",
+      "detail": "from {where}",
+      "params": {
+        "what": "the file or folder, or how many",
+        "where": "the folder it was in (none for several)"
+      },
+      "meaning": "The file or folder is in the trash, not deleted: it can come back.",
+      "fix": "Undo on the toast, Ctrl Z in Files, or the trash in Files puts it back."
+    },
+    {
+      "id": "kit.msg.trashed-changed",
+      "level": "warning",
+      "from": "kit",
+      "title": "Moved {what} to the trash",
+      "detail": "changed since {since} · in the trash",
+      "params": {
+        "what": "the file or folder, or how many",
+        "since": "the undo, the copy, or it was made"
+      },
+      "meaning": "Undoing a new file or a duplicate, or redoing a move to the trash, met a file changed since: it went to the trash with the change, so nothing is lost.",
+      "fix": "Restore it from the trash in Files if you want the change back."
+    },
+    {
+      "id": "kit.msg.trashed-undo",
+      "level": "done",
+      "from": "kit",
+      "title": "Moved {what} to the trash",
+      "detail": "in the trash",
+      "params": {
+        "what": "the new file or duplicate, or how many"
+      },
+      "meaning": "Undoing a new file or a duplicate moved it to the trash, not away for good.",
+      "fix": "Redo on the toast or Ctrl Shift Z in Files brings it back."
+    },
+    {
+      "id": "kit.msg.renamed",
+      "level": "done",
+      "from": "kit",
+      "title": "Renamed {from} to {to}",
+      "params": {
+        "from": "the old name",
+        "to": "the new name"
+      },
+      "meaning": "The file or folder has its new name.",
+      "fix": "Undo on the toast or Ctrl Z in Files names it back."
+    },
+    {
+      "id": "kit.msg.moved",
+      "level": "done",
+      "from": "kit",
+      "title": "Moved {what} to {where}",
+      "detail": "was {from}",
+      "params": {
+        "what": "the file or folder, or how many",
+        "where": "the folder it is in now",
+        "from": "where it was (none for several)"
+      },
+      "meaning": "The file or folder is in its new folder.",
+      "fix": "Undo on the toast or Ctrl Z in Files moves it back."
+    },
+    {
+      "id": "kit.msg.duplicated",
+      "level": "done",
+      "from": "kit",
+      "title": "Duplicated {what}",
+      "detail": "as {name}",
+      "params": {
+        "what": "what was copied",
+        "name": "the copy's name (none for several)"
+      },
+      "meaning": "A copy is beside the original.",
+      "fix": "Undo on the toast or Ctrl Z in Files moves the copy to the trash."
+    },
+    {
+      "id": "kit.msg.created",
+      "level": "done",
+      "from": "kit",
+      "title": "Created {what}",
+      "detail": "in {where}",
+      "params": {
+        "what": "the new file or folder",
+        "where": "the folder it is in (none for several)"
+      },
+      "meaning": "The new file or folder is there.",
+      "fix": "Undo on the toast or Ctrl Z in Files moves it to the trash."
+    },
+    {
+      "id": "kit.msg.restored",
+      "level": "done",
+      "from": "kit",
+      "title": "Restored {what}",
+      "detail": "to {where}",
+      "params": {
+        "what": "the file or folder, or how many",
+        "where": "its folder (none for several)"
+      },
+      "meaning": "Undoing a move to the trash put it back where it was.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "kit.msg.renamed-back",
+      "level": "done",
+      "from": "kit",
+      "title": "Renamed {to} back to {from}",
+      "params": {
+        "to": "the name it had",
+        "from": "its first name"
+      },
+      "meaning": "Undoing a rename gave it its first name back.",
+      "fix": "Nothing to do; Redo renames it again."
+    },
+    {
+      "id": "kit.msg.moved-back",
+      "level": "done",
+      "from": "kit",
+      "title": "Moved {what} back to {where}",
+      "params": {
+        "what": "the file or folder, or how many",
+        "where": "the folder it came from"
+      },
+      "meaning": "Undoing a move put it back in its folder.",
+      "fix": "Nothing to do; Redo moves it again."
+    },
+    {
+      "id": "kit.msg.step-failed",
+      "level": "error",
+      "from": "kit",
+      "title": "Couldn't {undo} the {step}",
+      "detail": "{error}{after}",
+      "params": {
+        "undo": "undo or redo",
+        "step": "the step (rename, move, duplicate…)",
+        "error": "why, as the app's server said",
+        "after": "\" · nothing changed\", \" · part of it was done\", or nothing"
+      },
+      "meaning": "The files changed since the step (one is gone, a name is taken), so it can't be undone or redone as it was.",
+      "fix": "Read the reason. If part of it was done, look at the files in Files; the step leaves the history."
+    },
+    {
+      "id": "kit.msg.make-files-unreadable",
+      "level": "error",
+      "from": "kit",
+      "title": "Can't read the files",
+      "detail": "{error}",
+      "params": {
+        "error": "why"
+      },
+      "meaning": "Make a package from these… couldn't read the chosen files.",
+      "fix": "Check they are still there, then try again."
+    },
+    {
+      "id": "kit.msg.package-not-made",
+      "level": "error",
+      "from": "kit",
+      "title": "{name} can't be made",
+      "detail": "{error} · nothing was written",
+      "params": {
+        "name": "the package's name",
+        "error": "why, as paperboat package make said"
+      },
+      "meaning": "paperboat package make refused; nothing was written.",
+      "fix": "Read the reason (a name taken, a file nothing takes), change it, and make it again."
+    },
+    {
+      "id": "kit.msg.package-made",
+      "level": "done",
+      "from": "kit",
+      "title": "{name} made",
+      "detail": "in {place} · {count}",
+      "params": {
+        "name": "the package and its version",
+        "place": "its folder",
+        "count": "how many add-ons"
+      },
+      "meaning": "The package is made, not installed (Install it now was off).",
+      "fix": "Show in Packages installs it; Save as .pbpkg… makes a file to share."
+    },
+    {
+      "id": "kit.msg.package-making",
+      "level": "info",
+      "from": "kit",
+      "title": "Making {name}",
+      "detail": "made in {place} · installing it for you…",
+      "params": {
+        "name": "the package's name",
+        "place": "its folder"
+      },
+      "meaning": "The package is made and is being installed.",
+      "fix": "Nothing to do; wait for it."
+    },
+    {
+      "id": "kit.msg.package-installing",
+      "level": "info",
+      "from": "kit",
+      "title": "Making {name}",
+      "detail": "made in {place} · installing: {line}",
+      "params": {
+        "name": "the package's name",
+        "place": "its folder",
+        "line": "the install's latest line"
+      },
+      "meaning": "The package is being installed: the line follows the install.",
+      "fix": "Nothing to do; wait for it."
+    },
+    {
+      "id": "kit.msg.package-installed",
+      "level": "done",
+      "from": "kit",
+      "title": "{name} made",
+      "detail": "in {place} · installed for you · {count}",
+      "params": {
+        "name": "the package and its version",
+        "place": "its folder",
+        "count": "how many add-ons went in"
+      },
+      "meaning": "The package is made and installed: its add-ons are in every app that takes them.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "kit.msg.package-no-addon",
+      "level": "warning",
+      "from": "kit",
+      "title": "{name} made",
+      "detail": "in {place} · installed, but no add-on went in · paperboat package status {package}",
+      "params": {
+        "name": "the package and its version",
+        "place": "its folder",
+        "package": "the package's name"
+      },
+      "meaning": "The package installed, but none of its add-ons went in: they were skipped or wait for something.",
+      "fix": "Run paperboat package status with its name to see why."
+    },
+    {
+      "id": "kit.msg.package-not-installed",
+      "level": "warning",
+      "from": "kit",
+      "title": "{name} made",
+      "detail": "in {place} · not installed: {error}",
+      "params": {
+        "name": "the package and its version",
+        "place": "its folder",
+        "error": "why, as paperboat package install said"
+      },
+      "meaning": "The package is made, but installing it failed.",
+      "fix": "Read the reason, then Show in Packages to install it from the Launcher."
+    },
+    {
+      "id": "kit.msg.package-saving",
+      "level": "info",
+      "from": "kit",
+      "title": "Saving {file}",
+      "params": {
+        "file": "the .pbpkg file"
+      },
+      "meaning": "The package is being packed into one .pbpkg file.",
+      "fix": "Nothing to do; wait for it."
+    },
+    {
+      "id": "kit.msg.package-saved",
+      "level": "done",
+      "from": "kit",
+      "title": "Saved {file}",
+      "detail": "{line}",
+      "params": {
+        "file": "the .pbpkg file",
+        "line": "where it was written"
+      },
+      "meaning": "The package is one .pbpkg file you can share: anyone with Paperboat installs it from the Launcher.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "kit.msg.package-not-saved",
+      "level": "error",
+      "from": "kit",
+      "title": "Can't save {file}",
+      "detail": "{error}",
+      "params": {
+        "file": "the .pbpkg file",
+        "error": "why"
+      },
+      "meaning": "Packing the package into a .pbpkg file failed.",
+      "fix": "Read the reason (a folder that isn't writable), then Save as .pbpkg… again."
+    },
+    {
+      "id": "kit.msg.launcher-not-opened",
+      "level": "error",
+      "from": "kit",
+      "title": "Can't open the Launcher",
+      "detail": "{error}",
+      "params": {
+        "error": "why"
+      },
+      "meaning": "Show in Packages couldn't open Paperboat Launcher.",
+      "fix": "Check Paperboat is installed, then open the Launcher yourself."
+    }
+  ]
+}

@@ -28,7 +28,9 @@ fs.writeFileSync(path.join(page, 'index.html'), `<!doctype html>
 // build sets it: beta.21 for v0.2.0-beta.21, empty for v0.2.0); --version and About say it
 const pre = process.env.PAPERBOAT_PRERELEASE ?? 'dev';
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version + (pre ? `-${pre}` : '');
-const define = {PAPERBOAT_VERSION: JSON.stringify(version)};
+// the docs F1 and Learn more open (src/docs.ts): a release's own (no prerelease), else next, main's docs
+const docs = pre ? 'next' : JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+const define = {PAPERBOAT_VERSION: JSON.stringify(version), __DOCS__: JSON.stringify(docs)};
 const node: esbuild.BuildOptions = {bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], logLevel: 'warning', define};
 await esbuild.build({...node, entryPoints: [path.join(root, 'electron/main.ts')], outfile: path.join(dist, 'main.cjs')});
 await esbuild.build({...node, entryPoints: [path.join(root, 'electron/preload.ts')], outfile: path.join(dist, 'preload.cjs')});

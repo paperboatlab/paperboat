@@ -9,6 +9,7 @@ import {isOpening, useOpening} from '@paperboatlab/ui/workspace';
 import {quoteWord as q, type Client, type Session} from '@paperboat/client/browser';
 import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
+import {HELP, toast} from './docs.ts';
 
 /** `hub list --json` */
 interface HubInfo {id: string; path: string; shown: string; place: HubPlace; name: string; missing?: boolean}
@@ -58,7 +59,7 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
     return j;
   };
   async function newHub() {
-    setAsk({title: 'New hub', label: 'Name', ok: 'Create', note: 'It goes in ~/Documents/paperboat. Each app picks its own hub from its bar.',
+    setAsk({help: HELP['new-hub'], title: 'New hub', label: 'Name', ok: 'Create', note: 'It goes in ~/Documents/paperboat. Each app picks its own hub from its bar.',
       run: n => void run(`hub new ${q(n)}`, `Making ${n}`)});
   }
   async function addHub() {
@@ -74,12 +75,12 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
   async function openInMalachite(x: HubInfo) {
     let id: number | undefined;
     await opener.open({name: x.name, hub: x.id}, async () => {
-      id = show({title: `Opening ${x.name} in Malachite`, detail: x.shown, state: 'working'});
+      id = show({...toast('launcher.msg.hub-opening', {hub: x.name, path: x.shown}), state: 'working'});
       const j = await client.run(`app open malachite ${q(x.path)} --no-open`);
       if (j.state === 'failed') throw new Error(j.error);
-      show({id, title: `${x.name} is open in Malachite`, state: 'done'});
+      show({id, ...toast('launcher.msg.hub-opened', {hub: x.name})});
       bridge().openWindow((j.result as Session).url, 'Malachite');
-    }).catch((e: Error) => show({id, title: `Malachite did not start`, detail: e.message, state: 'failed'}));
+    }).catch((e: Error) => show({id, ...toast('launcher.msg.malachite-not-started', {error: e.message})}));
   }
   const opening = (x: HubInfo) => isOpening(opener.opening, {id: x.id}) && !opener.opening?.error;
 
@@ -117,7 +118,7 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
             {h.missing && (
               <div className="detail-card"><div className="detail-card-head"><b className="bad">Can't find the folder</b></div>
                 <p className="pad">{h.shown} was moved or deleted. Point the hub at where it is now, or take it off the list.</p>
-                <div className="detail-card-foot"><Key size="sm" onClick={() => void move(h)}>Find it…</Key><Key size="sm" onClick={() => setAsk({title: `Take ${h.name} off the list?`, ok: 'Remove from the list', danger: true, run: () => void run(`hub remove ${h.id}`, `Removing ${h.name}`)})}>Remove from the list</Key>{cli && <code>paperboat hub move {h.id} &lt;folder&gt;</code>}</div></div>
+                <div className="detail-card-foot"><Key size="sm" onClick={() => void move(h)}>Find it…</Key><Key size="sm" onClick={() => setAsk({help: HELP["remove-hub"], title: `Take ${h.name} off the list?`, ok: 'Remove from the list', danger: true, run: () => void run(`hub remove ${h.id}`, `Removing ${h.name}`)})}>Remove from the list</Key>{cli && <code>paperboat hub move {h.id} &lt;folder&gt;</code>}</div></div>
             )}
             {tab === 'overview' && shown && (<>
               <div className="detail-card hub-stats">
@@ -134,7 +135,7 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
                 {versions?.length === 0 && <p className="empty-note">No versions{only ? ` of ${only}` : ''} yet: saved changes become versions.</p>}
                 {versions?.map((v, i) => (
                   <div key={v.id} className="hub-ver"><time>{when(v.time)}</time><span>{v.what}<small>{v.author}</small></span>
-                    {i > 0 && <Key size="sm" onClick={() => setAsk({title: `Restore ${only || `all of ${h.name}`} as it was ${when(v.time)}?`, note: 'The current version stays in the history; you can come back to it.', ok: 'Restore',
+                    {i > 0 && <Key size="sm" onClick={() => setAsk({help: HELP["restore-version"], title: `Restore ${only || `all of ${h.name}`} as it was ${when(v.time)}?`, note: 'The current version stays in the history; you can come back to it.', ok: 'Restore',
                       run: () => void run(`hub restore ${h.id} ${v.id}${only ? ` ${q(only)}` : ''}`, `Restoring ${only || h.name}`)})}>Restore…</Key>}</div>
                 ))}
                 {cli && <div className="detail-card-foot"><code>paperboat hub history {h.name}{only ? ` ${only}` : ''}</code></div>}
@@ -143,9 +144,9 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
             {tab === 'settings' && shown && (
               <HubSettings hub={kit(h)} values={{author: shown.author, keep: shown.keep, ignore: shown.ignore}} commands={cli}
                 onSet={(k, v) => void run(`hub config ${h.id} ${k} ${q(String(v))}`, `${h.name}: ${k}`)}
-                onRename={() => setAsk({title: 'Rename the hub', label: 'Name', value: h.name, ok: 'Rename', note: 'The folder keeps its name; apps show this one.', run: n => void run(`hub rename ${h.id} ${q(n)}`, `Renaming ${h.name}`)})}
+                onRename={() => setAsk({help: HELP['rename-hub'], title: 'Rename the hub', label: 'Name', value: h.name, ok: 'Rename', note: 'The folder keeps its name; apps show this one.', run: n => void run(`hub rename ${h.id} ${q(n)}`, `Renaming ${h.name}`)})}
                 onMove={() => void move(h)}
-                onRemove={() => setAsk({title: `Take ${h.name} off the list?`, note: 'Paperboat forgets it; the folder and its files stay. Opening it again adds it back.', ok: 'Remove from the list', danger: true, run: () => void run(`hub remove ${h.id}`, `Removing ${h.name}`)})} />
+                onRemove={() => setAsk({help: HELP["remove-hub"], title: `Take ${h.name} off the list?`, note: 'Paperboat forgets it; the folder and its files stay. Opening it again adds it back.', ok: 'Remove from the list', danger: true, run: () => void run(`hub remove ${h.id}`, `Removing ${h.name}`)})} />
             )}
           </div></div>
         </section>

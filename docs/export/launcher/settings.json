@@ -1,0 +1,264 @@
+{
+  "schema": "paperboat-settings/1",
+  "app": "launcher",
+  "version": "0.6.0",
+  "settings": [
+    {
+      "key": "theme",
+      "type": "string",
+      "default": "system",
+      "values": [
+        "light",
+        "dark",
+        "system"
+      ],
+      "app": "all",
+      "page": "General",
+      "section": "Theme",
+      "label": "Theme",
+      "hint": "Applies to every Paperboat app",
+      "applies": "now"
+    },
+    {
+      "key": "scale",
+      "type": "number",
+      "default": 1,
+      "values": [
+        0.75,
+        1,
+        1.25
+      ],
+      "labels": [
+        "Compact 75 %",
+        "Default 100 %",
+        "Large 125 %"
+      ],
+      "app": "all",
+      "page": "General",
+      "section": "Size",
+      "label": "Interface scale",
+      "hint": "Applies to every Paperboat app",
+      "applies": "now"
+    },
+    {
+      "key": "open",
+      "type": "string",
+      "default": "morph",
+      "values": [
+        "morph",
+        "window"
+      ],
+      "labels": [
+        "Morph in this window",
+        "New window"
+      ],
+      "app": "all",
+      "page": "General",
+      "section": "Other apps",
+      "label": "Open other apps' files",
+      "hint": "Morph: this window turns into the other app. The dock or taskbar keeps the icon of the app the window was opened as; the title and the window's icon follow. Applies to every Paperboat app",
+      "applies": "now"
+    },
+    {
+      "key": "keepMinutes",
+      "type": "number",
+      "default": 10,
+      "range": [
+        0,
+        1440
+      ],
+      "app": "all",
+      "page": "General",
+      "section": "Other apps",
+      "label": "Keep the previous app running",
+      "hint": "Minutes the app a window morphed away from keeps running, so switching back is quick. 0 stops it at once; a day at most",
+      "applies": "now"
+    },
+    {
+      "key": "editor.theme",
+      "type": "string",
+      "default": "fleet",
+      "app": "all",
+      "page": "Editor",
+      "section": "Look",
+      "label": "Theme",
+      "applies": "now"
+    },
+    {
+      "key": "editor.font",
+      "type": "string",
+      "default": "mono",
+      "values": [
+        "mono",
+        "system",
+        "serif"
+      ],
+      "app": "all",
+      "page": "Editor",
+      "section": "Look",
+      "label": "Font",
+      "applies": "now"
+    },
+    {
+      "key": "editor.fontSize",
+      "type": "number",
+      "default": 12.5,
+      "values": [
+        11,
+        12,
+        12.5,
+        13,
+        14,
+        15,
+        16
+      ],
+      "labels": [
+        "11 px",
+        "12 px",
+        "12.5 px",
+        "13 px",
+        "14 px",
+        "15 px",
+        "16 px"
+      ],
+      "app": "all",
+      "page": "Editor",
+      "section": "Look",
+      "label": "Size",
+      "applies": "now"
+    },
+    {
+      "key": "editor.lineHeight",
+      "type": "number",
+      "default": 20,
+      "values": [
+        20,
+        22,
+        24,
+        26,
+        28
+      ],
+      "labels": [
+        "20 px",
+        "22 px",
+        "24 px",
+        "26 px",
+        "28 px"
+      ],
+      "app": "all",
+      "page": "Editor",
+      "section": "Look",
+      "label": "Line height",
+      "applies": "now"
+    },
+    {
+      "key": "editor.tabSize",
+      "type": "number",
+      "default": 4,
+      "values": [
+        2,
+        4,
+        8
+      ],
+      "app": "all",
+      "page": "Editor",
+      "section": "Code",
+      "label": "Tab size",
+      "applies": "now"
+    },
+    {
+      "key": "editor.wrap",
+      "type": "boolean",
+      "default": false,
+      "app": "all",
+      "page": "Editor",
+      "section": "Code",
+      "label": "Wrap lines",
+      "applies": "now"
+    },
+    {
+      "key": "editor.autocomplete",
+      "type": "boolean",
+      "default": true,
+      "app": "all",
+      "page": "Editor",
+      "section": "Code",
+      "label": "Autocomplete",
+      "applies": "now"
+    },
+    {
+      "key": "editor.brackets",
+      "type": "boolean",
+      "default": true,
+      "app": "all",
+      "page": "Editor",
+      "section": "Code",
+      "label": "Close brackets",
+      "applies": "now"
+    },
+    {
+      "key": "editor.lint",
+      "type": "boolean",
+      "default": true,
+      "app": "all",
+      "page": "Editor",
+      "section": "Code",
+      "label": "Lint",
+      "applies": "now"
+    },
+    {
+      "key": "editor.keymap",
+      "type": "string",
+      "default": "standard",
+      "values": [
+        "standard",
+        "vim",
+        "helix"
+      ],
+      "app": "all",
+      "page": "Editor",
+      "section": "Keys",
+      "label": "Keys",
+      "applies": "now"
+    },
+    {
+      "key": "editor.previewTabs",
+      "type": "boolean",
+      "default": true,
+      "app": "all",
+      "page": "Editor",
+      "section": "Tabs",
+      "label": "Preview tabs",
+      "hint": "A file you open to look at shows in one italic tab, and the next one takes its place; an edit or a double click keeps it",
+      "applies": "now"
+    },
+    {
+      "key": "editor.themes",
+      "type": "object",
+      "default": {},
+      "app": "all",
+      "page": "Editor",
+      "section": "Look",
+      "label": "Your themes",
+      "applies": "now"
+    },
+    {
+      "key": "launcher.updates",
+      "type": "string",
+      "default": "off",
+      "values": [
+        "off",
+        "ask"
+      ],
+      "labels": [
+        "Off",
+        "Check and ask"
+      ],
+      "app": "launcher",
+      "page": "Launcher",
+      "section": "Updates",
+      "label": "Automatic updates",
+      "hint": "Check and ask: looks for a newer release at start and every six hours, and asks before it installs. Nothing installs on its own"
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 // --json` in words for toasts, and what a restart has to restart. The CLI does the work; nothing here installs.
 import {compareVersions} from '@paperboatlab/ui';
 import type {Lease, Session} from '@paperboat/client/browser';
+import {say, type Said} from './messages.ts';
 
 /** `update --check --json` */
 export interface Check {
@@ -26,12 +27,12 @@ export type AutoUpdate = 'off' | 'ask';
 /** "Check and ask" looks this often (and once at start). */
 export const CHECK_EVERY_MS = 6 * 3600_000;
 
-/** The check as a toast's words, never the CLI's text (pb#63). */
-export function checkWords(c: Check): {title: string; detail: string} {
-  if (c.channel === 'dev') return {title: 'The dev channel builds from main', detail: 'update your checkout'};
-  if (!c.newest) return {title: `No releases on the ${c.channel} channel yet`, detail: `you have ${c.current}`};
-  if (!c.update) return {title: 'Paperboat is up to date', detail: `${c.current} · ${c.channel} channel`};
-  return {title: `Paperboat ${c.newest.version} is out`, detail: `you have ${c.current} · ${c.channel} channel`};
+/** The check as a toast's words (the catalogue's, messages.ts), never the CLI's text (pb#63). */
+export function checkWords(c: Check): Said {
+  if (c.channel === 'dev') return say('launcher.msg.update-dev');
+  if (!c.newest) return say('launcher.msg.update-none-yet', {channel: c.channel, version: c.current});
+  if (!c.update) return say('launcher.msg.up-to-date', {version: c.current, channel: c.channel});
+  return say('launcher.msg.update-out', {newest: c.newest.version, version: c.current, channel: c.channel});
 }
 
 // paperboat-launcher-0.2.0-beta.10.x86_64.rpm → paperboat-launcher: short enough for a toast

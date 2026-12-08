@@ -392,15 +392,17 @@ test('about: the versions, from the rail foot', async () => {
   await expect(about).toHaveCount(0);
 });
 
-test('help: the rail foot and F1 open the manual on the site (pb#62)', async () => {
+test('help: the rail foot and F1 with nothing focused open the manual on the site (pb#62)', async () => {
   await app.evaluate(({shell}) => {
     const g = globalThis as {opened?: string[]};
     g.opened = [];
     shell.openExternal = (async (url: string) => void g.opened!.push(url)) as typeof shell.openExternal;
   });
   const opened = () => app.evaluate(() => (globalThis as {opened?: string[]}).opened);
+  const blur = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.getByRole('button', {name: 'Help', exact: true}).click();
   await expect.poll(opened).toHaveLength(1);
+  await blur();  // the Help button is in the rail, whose own page F1 would open (the next test)
   await page.keyboard.press('F1');
   await expect.poll(opened).toHaveLength(2);
   // this version's manual, or the site's default one (offline, or a version the site didn't build)
@@ -417,6 +419,7 @@ test('help: the rail foot and F1 open the manual on the site (pb#62)', async () 
   }, entry);
   const help = async () => {
     const n = (await opened())!.length;
+    await blur();
     await page.keyboard.press('F1');
     await expect.poll(async () => (await opened())!.length).toBe(n + 1);
     return (await opened())!.at(-1);
@@ -427,6 +430,34 @@ test('help: the rail foot and F1 open the manual on the site (pb#62)', async () 
   expect(await help()).toBe('https://paperboatlab.org/paperboat/');
   await site(null);
   expect(await help()).toBe('https://paperboatlab.org/paperboat/');
+});
+
+test('help: F1 in the rail, a page or a dialog opens its page in the Interface reference, at the docs of this version', async () => {
+  await app.evaluate(({shell}) => {
+    const g = globalThis as {opened?: string[]};
+    g.opened = [];
+    shell.openExternal = (async (url: string) => void g.opened!.push(url)) as typeof shell.openExternal;
+  });
+  const opened = () => app.evaluate(() => (globalThis as {opened?: string[]}).opened!);
+  // a checkout's build opens the next docs; a release's, its own version's (scripts/build.ts)
+  const at = (id: string) => new RegExp(`^https://paperboatlab\\.org/docs/launcher/(next|\\d[\\w.-]*)/help/${id.replace(/\./g, '\\.')}\\.html$`);
+  const f1 = async (id: string) => {
+    const n = (await opened()).length;
+    await page.keyboard.press('F1');
+    await expect.poll(async () => (await opened()).length).toBe(n + 1);
+    expect((await opened()).at(-1)).toMatch(at(id));
+  };
+  await page.getByRole('button', {name: 'Apps', exact: true}).click();  // to the Apps page, the focus on its button in the rail
+  await f1('launcher.panel.rail');
+  await page.locator('main.pages').locator('button, input, [tabindex]').first().focus();
+  await f1('launcher.page.apps');
+  await page.keyboard.press('Control+,');
+  const settings = page.getByRole('dialog', {name: 'Settings'});
+  await expect(settings).toBeVisible();
+  await settings.getByRole('radio').first().focus();
+  await f1('launcher.dialog.settings');
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
 });
 
 test('settings: the theme, the channel and the keys, from the rail foot or Ctrl+,', async () => {
