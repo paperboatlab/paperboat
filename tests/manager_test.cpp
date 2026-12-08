@@ -616,14 +616,16 @@ TEST_CASE("readonly_paths: inside the project, no symbolic link, kept in a conta
   CHECK(p["readonly_paths"] == json::array());
   CHECK(rig.podman->readonly_paths.at(p["instance"].get<std::string>()).empty());
 
-  for (const std::string bad : {"../other", "/etc", "", ".", "notes/../../other"}) {
+  // only a name directly in the project: a deeper one's parent could be renamed from inside, mount and all
+  for (const std::string bad : {"../other", "/etc", "", ".", "..", "notes/../../other", "notes/out", ".malachite/out", "a:b", "a,b"}) {
     INFO(bad);
     auto b = r;
     b.readonly_paths = {bad};
-    CHECK_THROWS_WITH(rig.manager->acquire(b, 1), ContainsSubstring("not a path inside the project"));
+    CHECK_THROWS_WITH(rig.manager->acquire(b, 1), ContainsSubstring("not a name directly in the project"));
   }
   fs::create_directory_symlink(hub / ".malachite", hub / "link");
-  for (const std::string bad : {"link", "link/out"}) {  // a mount follows a link wherever it leads
+  fs::create_directory_symlink(rig.state, hub / "out-link");
+  for (const std::string bad : {"link", "out-link", "link/"}) {  // a mount follows a link wherever it leads
     INFO(bad);
     auto b = r;
     b.readonly_paths = {bad};
@@ -648,7 +650,7 @@ TEST_CASE("readonly_paths in a container: each read-only over the read-write pro
   s.mode = "session";
   s.name = "pb-x";
   s.project = "/home/u/hub";
-  s.readonly_paths = {".malachite", "a b/c"};
+  s.readonly_paths = {".malachite", "a b"};
   s.policy.writable_project = true;
   const auto has = [](const std::vector<std::string>& f, const std::string& x) { return std::ranges::find(f, x) != f.end(); };
   for (const std::string engine : {"podman", "docker"}) {
@@ -656,7 +658,7 @@ TEST_CASE("readonly_paths in a container: each read-only over the read-write pro
     const auto f = isolation_flags(s, engine, false);
     CHECK(has(f, "/home/u/hub:/work/project:rw"));
     CHECK(has(f, "/home/u/hub/.malachite:/work/project/.malachite:ro"));
-    CHECK(has(f, "/home/u/hub/a b/c:/work/project/a b/c:ro"));
+    CHECK(has(f, "/home/u/hub/a b:/work/project/a b:ro"));
   }
   s.policy.writable_project = false;  // the project is read-only already: no mount of its own
   const auto ro = isolation_flags(s, "podman", false);

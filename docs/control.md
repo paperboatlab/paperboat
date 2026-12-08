@@ -16,13 +16,13 @@ A lease belongs to the connection that acquired it: closing the connection relea
 
 | op | args | result |
 | --- | --- | --- |
-| `hello` | – | `protocol`, `version`, `daemon` (`<boot id>:<pid>`), `pid`, `backends` |
+| `hello` | – | `protocol`, `version`, `daemon` (`<boot id>:<pid>`), `pid`, `backends`, `features` (what this paperboatd keeps that an older one ignores: `readonly_paths`) |
 | `backends` | – | `[{name, available, detail, rootless, selinux, listed}]` (`listed`: false while its `ps` fails) |
 | `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready}], errors, backends}` |
 | `pull` | `runtime`, `backend?` | `{runtime, backend, image}`; `pull.progress` events meanwhile |
 | `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `readonly_paths?`, `scope?`, `source?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?` | a lease |
 | | `scope: "user"` (exec only, no project): the runtime's **user volume** as its deps, writable: what installs a package once for every folder (pb#257). Every lease of the runtime reads that volume at `mounts.user`. For a `[deps] shared` runtime the shared volume is the user volume: every non-read-only project lease has it read-write already, so any folder can write it | |
-| | `readonly_paths` (with a project): paths relative to it that the runtime can't write even in a writable project, such as an app's own folder there (Malachite's `.malachite`). See [Who writes the project](#who-writes-the-project) | |
+| | `readonly_paths` (with a project): names directly in it that the runtime can't write even in a writable project, such as an app's own folder there (Malachite's `.malachite`). See [Who writes the project](#who-writes-the-project) | |
 | | `source` (a user-scope lease only): a host folder, mounted read-only at `mounts.source` with `PAPERBOAT_SOURCE`: what the runtime's `add_path` installs a made package from (paperboat#259). It must exist; any other lease with one is refused | |
 | `release` | `lease`, `stop?` | `{}`; with `stop`, a station runtime ends now instead of staying warm (when no one else holds it) |
 | `ps` | – | `[lease]` |
@@ -69,17 +69,21 @@ which is the user on the host: there, `--user` would be one of the user's subord
 the podman machine keeps the user's id, and Docker Desktop's shared folders write as the user. The
 native backend runs as the user.
 
-`readonly_paths` keeps paths in a writable project read-only: an app's own folder there, which the
-runtime must not change. Each is relative to the project; one that leaves it, or is or lies under a
-symbolic link (a mount would follow it), is refused, and one that isn't there yet is passed over.
+`readonly_paths` keeps names in a writable project read-only: an app's own folder there, which the
+runtime must not change. Each is a name directly in the project (`.malachite`, not `notes/out`): the
+runtime could rename a deeper one's parent, mount and all, and make a new one where it was. One that
+leaves the project or goes deeper (`../x`, `/etc`, `notes/out`), has a `:` or `,`, or is a symbolic
+link (a mount would follow it) is refused; one that isn't
+there yet is passed over (the lease leaves it out). paperboatd checks each; it doesn't trust the app.
 
 | backend | how |
 | --- | --- |
 | podman, docker | each mounted `:ro` over the `:rw` project: a write, a new file, a removal or a rename in it fails, and the folder itself can't be removed or renamed (it is a mount point). A read-only project holds them already |
 | native | not kept: the runtime is the user's own process, with no sandbox. The lease's `readonly_paths` is empty and its `isolation` says `native: environment cleaned, no sandbox (readonly_paths not kept)` |
 
-The lease's `readonly_paths` lists those kept. A paperboatd before it ignores the field, so an app that
-must know reads the lease.
+The lease's `readonly_paths` lists those kept. `readonly_paths` is new in paperboat 0.6.0; an older
+paperboatd ignores the field and keeps nothing. An app that must know asks first: `hello`'s `features`
+has `readonly_paths` from 0.6.0 on. It reads the lease too, which leaves out what the backend didn't keep.
 
 Which apps ask for what. A Julix session and Articula's omc ask for `writable_project` on a folder the
 user opened, so a script's `save("figure.svg", fig)` or CSV lands beside it (the owner, 2026-12-08).

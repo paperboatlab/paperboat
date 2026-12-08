@@ -278,8 +278,8 @@ flowchart LR
    an app (a Julix session, Articula's omc) asks for `writable_project`: what the runtime writes there is
    the user's own file, never root's or another id's, on every backend (podman keep-id; docker `--user`,
    or `--user 0:0`, container root, when docker is rootless; native as the user; docs/control.md). `readonly_paths` keeps an app's own folder in a writable project
-   read-only (Malachite's `.malachite`), mounted `:ro` over it in a container; natively nothing keeps it,
-   and the lease says so. A `readonly` request (an
+   read-only (Malachite's `.malachite`; a name directly in the project), mounted `:ro` over it in a
+   container; natively nothing keeps it, and the lease says so (paperboat 0.6.0; `hello`'s `features`). A `readonly` request (an
    example) holds the project read-only on every backend, natively too (Landlock, `sandbox-exec`), or
    is refused (docs/control.md). The runtime's user volume (pb#257) is mounted read-only (`/work/user`)
    in every lease of a runtime with a volume per project; only a `scope = "user"` exec lease, with no

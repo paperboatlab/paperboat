@@ -241,7 +241,7 @@ json package_event(const std::string& op, const json& args) {
 json handle(Manager& m, Client& c, const std::string& op, const json& args, const std::string& daemon_id) {
   if (op == "hello" || op == "ping")
     return {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()},
-            {"backends", m.backends()}};
+            {"backends", m.backends()}, {"features", json::array({"readonly_paths"})}};
   if (op == "runtimes.list") {
     json r = m.runtimes();
     r["backends"] = m.backends();

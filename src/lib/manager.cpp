@@ -195,21 +195,23 @@ json Manager::acquire(const AcquireRequest& req, int client) {
       throw std::runtime_error("the work folder " + req.work.string() + " is inside the read-only project; give it a folder of its own");
   }
 
-  // Paths kept read-only in a writable project (an app's own folder in it): each inside the project, with no symbolic
-  // link on the way (a mount follows it, wherever it leads); one not there yet is passed over. A container keeps them
-  // (isolation_flags); natively nothing does, and the lease says so.
+  // Paths kept read-only in a writable project (an app's own folder in it): each a name directly in the project, as
+  // `.malachite`. A deeper one could be undone from inside: the runtime renames its parent, mount and all, and makes a
+  // new one where it was. One that is a symbolic link is refused (a mount follows it, wherever it leads); one not there
+  // yet is passed over. A container keeps them (isolation_flags); natively nothing does, and the lease says so.
   if (!req.readonly_paths.empty() && project.empty()) throw std::runtime_error("readonly_paths needs a project");
   std::vector<std::string> readonly_paths;
   for (const auto& r : req.readonly_paths) {
     fs::path rel = fs::path(r).lexically_normal();
     if (!rel.empty() && !rel.has_filename()) rel = rel.parent_path();  // ".malachite/"
-    if (rel.empty() || rel.has_root_path() || rel == "." || *rel.begin() == "..")
-      throw std::runtime_error("readonly_paths: \"" + r + "\" is not a path inside the project");
+    if (rel.empty() || rel.has_root_path() || rel == "." || rel == ".." || rel.has_parent_path() ||
+        r.find_first_of(":,") != std::string::npos)
+      throw std::runtime_error("readonly_paths: \"" + r + "\" is not a name directly in the project");
     const fs::path at = project / rel;
     std::error_code ec;
-    if (fs::weakly_canonical(at, ec) != at || ec)
-      throw std::runtime_error("readonly_paths: \"" + r + "\" is or lies under a symbolic link; name the folder itself");
-    if (!fs::exists(at, ec)) continue;
+    const auto st = fs::symlink_status(at, ec);
+    if (fs::is_symlink(st)) throw std::runtime_error("readonly_paths: \"" + r + "\" is a symbolic link; name the folder itself");
+    if (!fs::exists(st)) continue;
     if (std::ranges::find(readonly_paths, rel.generic_string()) == readonly_paths.end()) readonly_paths.push_back(rel.generic_string());
   }
 
