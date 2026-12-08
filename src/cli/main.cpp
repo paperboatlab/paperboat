@@ -5491,7 +5491,7 @@ std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
   const auto h = std::ranges::find_if(kinds, [](const KindHandler& k) { return k.via == "app"; });
   if (h == kinds.end()) return out;
   const auto is_app = [&](const std::string& app) {
-    return [&](const toml::table& r) {
+    return [&, app](const toml::table& r) {
       return r["kind"].value_or(std::string()) == h->kind && r["name"].value_or(std::string()) == app && r["project"].value_or(std::string()).empty();
     };
   };
