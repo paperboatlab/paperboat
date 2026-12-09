@@ -201,10 +201,16 @@ test('with counts on the tabs, Developer is whole inside the list column (pb#327
   await page.getByRole('tab', {name: /Installed/}).click();
 });
 
-test('remove from the page', async () => {
+test('remove from the page, once: a reload leaves no stream of the page before it (QA of 0.6.0, N9)', async () => {
+  await page.reload();
+  await page.getByRole('button', {name: 'Packages'}).click();
+  await page.getByRole('tab', {name: /Installed/}).click();
   await page.locator('.pp-row', {hasText: 'optim'}).click();
   await page.locator('.bay').getByRole('button', {name: 'Remove'}).click();
-  await expect(page.locator('.toast', {hasText: 'optim removed'})).toBeVisible();
+  const removed = page.locator('.toast', {hasText: 'optim removed'});
+  await expect(removed).toBeVisible();
+  await page.waitForTimeout(1500); // the events of a stream left from before the reload come later
+  await expect(removed).toHaveCount(1);
   await expect(page.getByRole('group', {name: 'Installed by you'})).not.toContainText('optim');
 });
 

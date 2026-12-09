@@ -119,8 +119,9 @@ test('each card says where its app came from; an app the kit has no mark for sho
   await expect(patio.locator('.af')).toContainText('lab · unsigned');
   await expect(patio.locator('.af')).toContainText('patio 0.1.0');
   await expect(patio.locator('.af .more')).toHaveText('· 1 example'); // its package's second part (M1)
-  await expect(patio.locator('img.app-mark')).toHaveAttribute('src', /\/apps\/patio\/icon\.png$/);
+  await expect(patio.locator('img.app-mark')).toHaveAttribute('src', /\/apps\/patio\/icon\.png\?v=0\.1\.0$/);
   await expect(patio.locator('img.app-mark')).toHaveClass(/\bown\b/);
+  await expect(patio.getByRole('button', {name: /^Update/})).toHaveCount(0); // 0.1.0 is the index's newest (QA of 0.6.0, N6)
   // in the index, not installed: Install, the index's version, and the Paperboat mark (no icon before install)
   await expect(tidal).toContainText('in the index');
   await expect(tidal.locator('.af')).toContainText('lab · unsigned');
@@ -145,8 +146,13 @@ test("a card's package opens on the Packages page, its app packages first (Your 
   const row = page.locator('.pp-row[data-package="patio"]');
   await expect(row).toHaveAttribute('aria-selected', 'true');
   await expect(row).toContainText('0.1.0 · the app');
-  await expect(row.locator('img.app-mark')).toHaveAttribute('src', /\/apps\/patio\/icon\.png$/);
+  await expect(row.locator('img.app-mark')).toHaveAttribute('src', /\/apps\/patio\/icon\.png\?v=0\.1\.0$/);
   await expect(page.locator('.pp-group').first()).toHaveText('Your apps');
+  // M1's tags: its app, its license, where it came from (QA of 0.6.0, N9)
+  const head = page.locator('section.panel[aria-label="patio"] .tag');
+  await expect(head.filter({hasText: 'App · Patio'})).toHaveCount(1);
+  await expect(head.filter({hasText: 'Free · MIT'})).toHaveCount(1);
+  await expect(head.filter({hasText: 'lab · unsigned'})).toHaveCount(1);
   await shot('packages');
   await page.getByRole('button', {name: 'Open on the Apps page'}).click();
   await expect(page.locator('.acard.app-patio')).toBeVisible();

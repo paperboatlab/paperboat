@@ -3576,6 +3576,7 @@ TEST_CASE("archive sources: an app and an example from one archive, downloaded o
   CHECK(app["installed"]["version"] == "1.0.0");
   CHECK(app["installed"]["from"] == "");
   CHECK(record("demoapp")["source"] == "https://example.org/demoapp-1.0.0.tar.gz");
+  CHECK(record("demoapp")["version"] == "1.0.0");  // the package's Version column has it (QA of 0.6.0, N9)
   CHECK(record("demoapp/hello")["source"] == "https://example.org/demoapp-1.0.0.tar.gz#examples/hello");
   // the cache serves it again: the web's copy is gone
   fs::remove(kWeb / "example.org" / "demoapp-1.0.0.tar.gz");
