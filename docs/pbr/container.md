@@ -240,7 +240,8 @@ one key a line, basic strings, canonical numbers, RFC 3339 dates, `[[part]]` in 
   (`[results.run]`, `[[results.signal]]`, `[extensions.simplicial]`), is written with its header;
   everything deeper is written inline, on its key's line (`tolerance = { atol = 1e-9 }` in a
   signal, `display_units = { "motor.w" = "rpm" }` in a view). A table whose values are all written
-  with their own headers gets no header line of its own (no bare `[extensions]`).
+  with their own headers gets no header line of its own (no bare `[extensions]`); an empty table
+  keeps its header, so it reads back as a table (*settled in paperboat-ui#305*).
 - **Lines.** One key a line, `key = value` with one space on each side of `=`; a blank line before
   every header and nowhere else; the file ends with one `\n`; no comments.
 - **Keys** are bare when they are only `A-Za-z0-9_-`, else a basic string (`"motor.w"`).
@@ -253,7 +254,9 @@ one key a line, basic strings, canonical numbers, RFC 3339 dates, `[[part]]` in 
   `100000000000000000000.0`, but `1e-7`, `1e+21`); `nan`, `inf` and `-inf` for NaN and the infinities.
   A key the spec gives as a double (`start`, `dt`, a range) is always written as a double.
 - **Booleans** `true` and `false`; **dates and times** as RFC 3339 with `Z`, as given
-  (`2026-12-09T14:42:09Z`).
+  (`2026-12-09T14:42:09Z`). *Settled in paperboat-ui#305:* in UTC, whole seconds without a fraction,
+  else milliseconds as three digits (`2026-12-09T14:42:08.250Z`); a finer fraction is not kept. A
+  local date or time (no offset) as it was read. The same for a `time` cell (3.3).
 - **Arrays** inline on one line, `[a, b]` with `, ` between items, `[]` when empty; **inline tables**
   `{ k = v, k2 = v2 }` with a space inside each brace, `{}` when empty.
 
@@ -332,7 +335,8 @@ Each kind fills what applies to it; the places are the same for all.
 - A writer copies every **plain-text** source into `sources/`, at the source's own path, up to
   **8 MiB in all** before zipping, by default: the limit is a setting a writer may raise (or lower).
   Past that, or for a binary source (a station's `station.wasm`, an FMU, a picture), the source is
-  listed with its hash and size and `copied` left out.
+  listed with its hash and size and `copied` left out. A source is plain text when it is valid UTF-8
+  with no NUL byte (*settled in paperboat-ui#305*).
 - A library (the Modelica Standard Library, a Julia package, a toolkit) is never copied: it is a
   `[[component]]`.
 - A station's sources are its plain-text files from its `.pst` (`station.toml`, `descriptor.toml`,
@@ -366,7 +370,8 @@ Paperboat versions in `[origin]`.
 `log.csv` with the columns `wall` (`time`), `t` (the run's time, a double, missing when none), `level`
 (`info`, `warning`, `error`), `source` (a block, a model, a cell) and `text`. At most the first 10 000
 lines and the last 1 000; a line between them (`level` `info`, `source` `log`) says how many were left
-out.
+out. *Settled in paperboat-ui#305:* that line's `wall` is the first left-out line's, its `t` missing,
+its `text` `<n> lines left out`.
 
 ### 4.6 Views
 
@@ -466,3 +471,11 @@ Settled in simplicial#464, by the C++ library:
 - A reader without Unicode's tables (the engine's C++) checks that a path is UTF-8 but not that it is in NFC, and
   finds a case clash in ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic only (1.2). Every other rule of 1.2 it
   keeps.
+
+Settled in paperboat-ui#305, by the TypeScript library (it takes the media type rule above too):
+
+- A date and time's fraction of a second: none when zero, else milliseconds as three digits (2.7).
+- An empty table keeps its header (2.7).
+- A source is plain text when it is valid UTF-8 with no NUL byte (4.1).
+- The log's line between its first and last lines: the first left-out line's `wall`, no `t`,
+  `<n> lines left out` (4.5).
