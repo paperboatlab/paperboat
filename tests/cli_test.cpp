@@ -4354,8 +4354,9 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
   fs::remove_all(kHome / "engine");
   // the recheck: a release's engine/ is there but holds only toolkit/, and cmake was given it ("does not contain a
   // CMakeLists.txt"): a folder of the app's that a cmake command takes is a CMake project or package, else a skip
-  manifest(ex / "engine", "[[check]]\nbuild = [[\"cmake\", \"-S\", \".\", \"-B\", \"build\", \"-DPAPERBOAT_ENGINE_DIR={nosuchapp}/engine\"]]\n"
-                          "run = [\"true\"]\noutput = \"exit\"\n");
+  manifest(ex / "engine",
+           "[[check]]\nbuild = [[\"cmake\", \"-S\", \".\", \"-B\", \"build\", \"-DPAPERBOAT_ENGINE_DIR={nosuchapp}/engine\"]]\n"
+           "run = [\"true\"]\noutput = \"exit\"\n");
   fs::create_directories(kHome / "engine" / "toolkit");
   r = cli({"example", "check", (ex / "engine").string()}, {}, {{"NOSUCHAPP_DIR", kHome.string()}});
   INFO(r.stdout_text);
