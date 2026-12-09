@@ -1180,7 +1180,7 @@
       "id": "paperboat.msg.update-takes-no-version",
       "level": "error",
       "from": "server",
-      "title": "paperboat {command} takes a name, not a version: paperboat {command} {name} updates it to the newest; paperboat package list shows the version you have",
+      "title": "paperboat {command} takes a name, not a version ({name}@{version}): paperboat {command} {name} updates it to the newest; paperboat package list shows the version you have",
       "params": {
         "command": "the command (app update, package update)",
         "name": "the app or package",

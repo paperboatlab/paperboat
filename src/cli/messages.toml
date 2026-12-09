@@ -746,7 +746,7 @@ fix = "Remove them one at a time: paperboat package remove <package>."
 
 [[message]]
 id = "paperboat.msg.update-takes-no-version"
-title = "paperboat {command} takes a name, not a version: paperboat {command} {name} updates it to the newest; paperboat package list shows the version you have"
+title = "paperboat {command} takes a name, not a version ({name}@{version}): paperboat {command} {name} updates it to the newest; paperboat package list shows the version you have"
 params = { command = "the command (app update, package update)", name = "the app or package", version = "the version typed" }
 meaning = "An update goes to the newest version its index or release has; it can't be told which."
 fix = "Run it with the name alone."

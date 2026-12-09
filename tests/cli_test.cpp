@@ -3771,10 +3771,10 @@ TEST_CASE("an update with a version, and package remove with several packages, s
   fs::remove_all(kHome);
   auto r = cli({"app", "update", "qapp@1.1.0"});
   CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app update takes a name, not a version: paperboat app update qapp updates it to the newest"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app update takes a name, not a version (qapp@1.1.0): paperboat app update qapp updates it to the newest"));
   r = cli({"package", "update", "qapp@1.1.0"});
   CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat package update takes a name, not a version: paperboat package update qapp"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat package update takes a name, not a version (qapp@1.1.0): paperboat package update qapp"));
   r = cli({"package", "remove", "a", "b", "bad-sha"});
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("package remove takes one package (or a runtime and its package), not a, b and bad-sha"));
