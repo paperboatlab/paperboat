@@ -479,3 +479,8 @@ Settled in paperboat-ui#305, by the TypeScript library (it takes the media type 
 - A source is plain text when it is valid UTF-8 with no NUL byte (4.1).
 - The log's line between its first and last lines: the first left-out line's `wall`, no `t`,
   `<n> lines left out` (4.5).
+
+Settled in JulixBase.jl#22, by the Julia library:
+
+- `[environment]` names the OS as paperboat's Python library does: `os` is `linux`, `darwin` or `windows` (Python's
+  `platform.system()` in lower case), `os_version` the kernel's release (on Windows, its version) (2.2).
