@@ -496,6 +496,34 @@
       "fix": "Install the app again (paperboat app update <app>)."
     },
     {
+      "id": "paperboat.msg.app-needs-tool",
+      "level": "error",
+      "from": "server",
+      "title": "{app} needs {tool}, and {why}: {install}, then open it again",
+      "params": {
+        "app": "the app",
+        "tool": "the program and the version it needs (Node.js 22.18 or newer)",
+        "why": "what is here instead",
+        "install": "the command that installs it on this system, or its download page"
+      },
+      "meaning": "The app's server runs a program of this computer's own (its app.toml or apps.toml says so in `needs`), and that program isn't on PATH, or is older than the app needs. Paperboat doesn't install it: it isn't a runtime.",
+      "fix": "Install it with the command given (on Fedora sudo dnf install nodejs, on macOS brew install node), then open the app again."
+    },
+    {
+      "id": "paperboat.msg.app-installed-needs-tool",
+      "level": "warning",
+      "from": "server",
+      "title": "{app} is installed, but to open it needs {tool}, and {why}: {install}",
+      "params": {
+        "app": "the app",
+        "tool": "the program and the version it needs (Node.js 22.18 or newer)",
+        "why": "what is here instead",
+        "install": "the command that installs it on this system, or its download page"
+      },
+      "meaning": "The app installed, but its server runs a program of this computer's own (its `needs`) that isn't on PATH, or is older than it needs. It won't open until that program is there.",
+      "fix": "Install it with the command given (on Fedora sudo dnf install nodejs, on macOS brew install node); then paperboat app open opens the app."
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "level": "error",
       "from": "server",

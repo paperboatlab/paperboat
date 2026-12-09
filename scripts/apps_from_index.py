@@ -14,7 +14,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-KEYS = ["name", "label", "repo", "description", "runtimes", "launch", "port", "commands", "hosts", "opens", "uses", "packages"]
+KEYS = ["name", "label", "repo", "description", "runtimes", "launch", "needs", "port", "commands", "hosts", "opens", "uses", "packages"]
 
 
 def vkey(v: str) -> tuple:

@@ -508,7 +508,19 @@ std::vector<std::string> app_words(const toml::table& e) {
 // with one needs none. It has no version and no repo: the version is its package's, and so is where it comes from.
 
 const std::vector<std::string_view> kAppKeys = {"name", "label", "description", "launch", "port", "icon",
-                                                "runtimes", "commands", "opens", "uses", "packages", "hosts"};
+                                                "runtimes", "commands", "opens", "uses", "packages", "hosts", "needs"};
+
+// The programs an app's server runs from this computer rather than from a runtime (its `needs`, QA of 0.6.0, N15): each
+// on PATH at its version or newer. app install says when one is missing, app open refuses to start without it, and both
+// name the command that installs it here.
+struct HostTool {
+  std::string_view name, label, min, dnf, apt, brew, url;
+};
+constexpr HostTool kHostTools[] = {{"node", "Node.js", "22.18", "nodejs", "nodejs", "node", "https://nodejs.org/en/download"}};
+const HostTool* host_tool(std::string_view name) {
+  const auto it = std::ranges::find(kHostTools, name, &HostTool::name);
+  return it == std::end(kHostTools) ? nullptr : &*it;
+}
 
 // The add-on kinds an app hosts (its `hosts`): the ones its addons.toml declares, as listed; a value that isn't a string
 // is skipped.
@@ -575,6 +587,12 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
           return v && std::regex_match(*v, std::regex("[a-z][a-z0-9-]*@[0-9][0-9.]*"));
         }))
       bad("runtimes", "is a list of runtimes, each <runtime>@<version>: [\"julia@1.11\"]");
+  }
+  if (const auto* n = t.get("needs")) {
+    if (!n->as_array()) bad("needs", "is a list of programs it runs: needs = [\"node\"]");
+    else
+      for (const auto& x : *n->as_array())
+        if (const auto w = x.value<std::string>(); !w || !host_tool(*w)) bad("needs", "has '" + (w ? *w : std::string("?")) + "', which paperboat doesn't know: it knows node");
   }
   // the add-on kinds it hosts (QA of 0.6.0, N3): never one of the platform's own (kinds.toml)
   std::set<std::string> own_kinds;
@@ -1006,6 +1024,43 @@ std::string session_tag(const std::string& id) {
 // (A paperboatd drops it itself: an app may start it without the CLI.)
 void not_the_sessions() { ::unsetenv(kSessionVar); }
 
+// The first program of an app's `needs` that isn't here, or is older than it needs: its words after "{app} needs …"
+// ({why}, {install}), for app-needs-tool and app-installed-needs-tool; none when everything it needs is here.
+struct ToolMissing {
+  std::string tool, why, install;
+};
+std::optional<ToolMissing> tool_missing(const toml::table& e) {
+  const auto* n = e["needs"].as_array();
+  if (!n) return std::nullopt;
+  for (const auto& x : *n) {
+    const HostTool* t = host_tool(x.value_or(std::string()));
+    if (!t) continue;  // app check refuses it; an entry of a newer Paperboat's asks for nothing here
+    const std::string name(t->name), min(t->min);
+    std::string why;
+    if (const std::string exe = which(name); exe.empty()) {
+      why = name + " isn't on PATH";
+    } else {
+      const auto r = ProcessRunner::run_sync({exe, "--version"}, {}, {}, std::chrono::seconds(10));
+      std::string have = r.stdout_text;
+      have.erase(0, have.find_first_of("0123456789"));
+      have = have.substr(0, have.find_first_not_of("0123456789."));
+      if (r.ok() && !have.empty() && compare_versions(have, min) >= 0) continue;
+      why = name + " here is " + (have.empty() ? "a version it can't tell" : have);
+    }
+    // how to install it on this system: its package manager's command, else the download page
+    std::string install;
+#ifdef __APPLE__
+    if (!which("brew").empty()) install = "brew install " + std::string(t->brew);
+#else
+    if (!which("dnf").empty()) install = "sudo dnf install " + std::string(t->dnf);
+    else if (!which("apt-get").empty()) install = "sudo apt install " + std::string(t->apt) + " (if apt's is older than " + min + ": " + std::string(t->url) + ")";
+#endif
+    if (install.empty()) install = "install it from " + std::string(t->url);
+    return ToolMissing{std::string(t->label) + " " + min + " or newer", why, install};
+  }
+  return std::nullopt;
+}
+
 // Start <app>'s server on a folder: `<launch> <folder> --port <port>`, detached, its output in a log.
 // Its home port (or the one asked for, waited on for up to 5 s), else the first free one in the overflow range;
 // ready once it listens. `example`: the folder is that example (its id), told to the server as
@@ -1016,6 +1071,7 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   const toml::table e = registry_entry(app);
   const int home = port ? port : e["port"].value_or(0);
   if (home <= 0) throw say("paperboat.msg.app-no-port", {{"app", app}});
+  if (const auto m = tool_missing(e)) throw say("paperboat.msg.app-needs-tool", {{"app", app}, {"tool", m->tool}, {"why", m->why}, {"install", m->install}});
   std::vector<int> taken;
   for (const auto& s : sessions()) taken.push_back(s["port"].get<int>());
   auto free = [&](int p) { return std::ranges::find(taken, p) == taken.end() && port_free(p); };
@@ -1533,6 +1589,8 @@ void finish_app_install(Args& a, const std::string& app, const toml::table& e, c
   pull_runtimes(a, e);
   install_waiting(a);  // the kinds it declares may be what packages' add-ons wait for
   sync_pins(a, app);   // the packages that come with it
+  if (const auto m = tool_missing(e))  // installed all the same: it opens once that is here
+    std::cerr << "paperboat: " << said::words("paperboat.msg.app-installed-needs-tool", {{"app", app}, {"tool", m->tool}, {"why", m->why}, {"install", m->install}}) << "\n";
 }
 
 // An app a package's install put in place (P9): what was there before waits in <home>/apps/.<app>.was until the package

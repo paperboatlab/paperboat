@@ -214,6 +214,16 @@
       "title": "could not start {program}"
     },
     {
+      "id": "paperboat.msg.app-needs-tool",
+      "kind": "message",
+      "title": "{app} needs {tool}, and {why}: {install}, then open it again"
+    },
+    {
+      "id": "paperboat.msg.app-installed-needs-tool",
+      "kind": "message",
+      "title": "{app} is installed, but to open it needs {tool}, and {why}: {install}"
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "kind": "message",
       "title": "{app} ended while starting:\n{log}"

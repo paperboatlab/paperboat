@@ -77,6 +77,12 @@ app's CI runs.
      - optional: a ``.png`` or ``.svg`` inside the folder, the app's own icon (the desktop entry's)
    * - ``runtimes``
      - pulled at install, each ``<runtime>@<version>``
+   * - ``needs``
+     - optional: the programs its server runs from this computer rather than from a runtime. Paperboat
+       knows ``node`` (Node.js 22.18 or newer). While one is missing or older, ``app install`` installs the
+       app but says so, and ``app open`` refuses; both name the command that installs it here
+       (``sudo dnf install nodejs``, ``sudo apt install nodejs``, ``brew install node``, else its download
+       page)
    * - ``commands``
      - the first words it adds; every first word its ``commands.toml`` adds is listed. A word of
        paperboat's own only when it is a kind the app hosts: Simplicial adds ``toolkit install`` to
@@ -120,6 +126,9 @@ docs site reads it too, so an app listed here gets a site at ``/apps/<name>/``. 
    * - ``launch``
      - the app server, run as ``<launch> <folder> --port <port>``; ready when it listens on
        ``127.0.0.1:<port>``
+   * - ``needs``
+     - the programs its launch runs from this computer, as in ``app.toml``: Julix and Malachite
+       ``["node"]``
    * - ``port``
      - its home port, one per app (30470-30499); further folders take 30500-30599
    * - ``commands``

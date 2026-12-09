@@ -191,6 +191,8 @@ if(PAPERBOAT_PRERELEASE)
 endif()
 set(CPACK_RPM_CLI_PACKAGE_REQUIRES "paperboat-devel = ${PROJECT_VERSION}-${CPACK_RPM_PACKAGE_RELEASE}")
 set(CPACK_RPM_CLI_PACKAGE_SUGGESTS "podman")
+# the terminal UI, Julix and Malachite run on Node.js 22.18 or newer: wanted, not required (app open names it when missing)
+set(CPACK_RPM_CLI_PACKAGE_RECOMMENDS "nodejs")
 set(CPACK_RPM_CLI_PRE_UNINSTALL_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh)  # erasing it removes every user's apps
 set(CPACK_RPM_CLI_POST_TRANS_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cli-posttrans.sh)  # an upgrade stops each user's idle paperboatd
 set(CPACK_RPM_DEVEL_PACKAGE_REQUIRES "json-devel >= 3.11")
@@ -202,6 +204,7 @@ set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Paperboat Lab")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "paperboat-devel (= ${PROJECT_VERSION}-${CPACK_DEBIAN_PACKAGE_RELEASE})")
 set(CPACK_DEBIAN_CLI_PACKAGE_SUGGESTS "podman | docker.io")
+set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs")
 set(CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS "nlohmann-json3-dev (>= 3.11)")
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/deb-cli)  # dpkg wants the script named prerm
 file(COPY_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)

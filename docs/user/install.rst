@@ -16,6 +16,8 @@ What you need
 - **Node.js 22.18** or newer: Malachite, Julix and the terminal UI run on it. Fedora 42 and newer have it;
   for Fedora 40 and 41, Ubuntu and Debian the lines below add `NodeSource's <https://nodesource.com/>`_ (their
   own is older). On macOS: ``brew install node`` or the installer from `nodejs.org <https://nodejs.org/>`_.
+  The rpm and the deb recommend ``nodejs`` (dnf and apt install it with them, unless told not to); without
+  it, ``paperboat app install julix`` says so and ``app open`` refuses, naming the command that installs it.
 - **Podman** (or Docker) runs the Julia, Python and OpenModelica runtimes in containers. The packages
   suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or
   OpenModelica on your ``PATH``. A C++ station's module is built only in a container: to build or pack one

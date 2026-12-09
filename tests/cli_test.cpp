@@ -1,5 +1,6 @@
 // The CLI against its registry: the real binary, a home of its own, no daemon needed.
 
+#include "paperboat/backend.hpp"
 #include "paperboat/control.hpp"
 #include "paperboat/process.hpp"
 #include "said.hpp"
@@ -1296,6 +1297,70 @@ TEST_CASE("session stop ends what its server started, also in a session of its o
 }
 
 // A release's tarball is untarred only when its SHA-256 is the release's: GitHub's digest, else its SHA256SUMS (pb#181).
+// An app whose server runs node (Julix, Malachite: apps.toml's `needs`) on a computer without it, or with one too old: app
+// install says so and app open refuses, each naming how to install it here (QA of 0.6.0, N15: "exec: node: not found").
+TEST_CASE("an app that needs node: install warns and open refuses without it, naming its install command", "[cli]") {
+  const fs::path data = kHome / "data", checkout = kHome / "needy-src", bin = kHome / "path", p1 = kHome / "p1";
+  fs::create_directories(data);
+  fs::create_directories(checkout / "bin");
+  fs::create_directories(bin);
+  fs::create_directories(p1);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"needy\"\nlaunch = \"bin/serve\"\nport = 47230\nneeds = [\"node\"]\n";
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
+  // PATH is this folder only: python3 for the server, the package manager's name, and node when the test puts it there
+  fs::create_symlink(paperboat::which("python3"), bin / "python3");
+  const auto stub = [&](const std::string& name, const std::string& body) {
+    std::ofstream(bin / name) << "#!/bin/sh\n"
+                              << body << "\n";
+    fs::permissions(bin / name, fs::perms::owner_all);
+  };
+#ifdef __APPLE__
+  const std::string manager = "brew", install = "brew install node";
+#else
+  const std::string manager = "dnf", install = "sudo dnf install nodejs";
+#endif
+  stub(manager, "exit 0");
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, {{"PATH", bin.string()}}); };
+
+  const auto in = run({"app", "install", "needy", "--from", checkout.string()});
+  INFO(in.stdout_text << in.stderr_text);
+  REQUIRE(in.ok());  // installed all the same
+  CHECK_THAT(in.stderr_text, ContainsSubstring("needy is installed, but to open it needs Node.js 22.18 or newer, and node isn't on PATH: " + install));
+
+  auto open = run({"app", "open", "needy", p1.string(), "--no-open"});
+  CHECK(open.exit_code == 1);
+  CHECK_THAT(open.stderr_text, ContainsSubstring("needy needs Node.js 22.18 or newer, and node isn't on PATH: " + install + ", then open it again"));
+  CHECK_FALSE(open.stderr_text.find("ended while starting") != std::string::npos);  // never started
+
+  stub("node", "echo v20.11.1");  // too old: said with its version
+  open = run({"app", "open", "needy", p1.string(), "--no-open"});
+  CHECK(open.exit_code == 1);
+  CHECK_THAT(open.stderr_text, ContainsSubstring("needy needs Node.js 22.18 or newer, and node here is 20.11.1: " + install));
+  fs::remove(bin / manager);
+  open = run({"app", "open", "needy", p1.string(), "--no-open"});  // no package manager known: the download page
+  CHECK_THAT(open.stderr_text, ContainsSubstring("node here is 20.11.1: install it from https://nodejs.org/en/download"));
+
+  stub("node", "echo v22.18.0");
+  open = run({"app", "open", "needy", p1.string(), "--no-open", "--json"});
+  INFO(open.stdout_text << open.stderr_text);
+  REQUIRE(open.ok());
+  CHECK(json::parse(open.stdout_text)["id"] == "needy-47230");
+  CHECK(run({"session", "stop", "needy-47230"}).ok());
+
+  // app check knows the programs it can name
+  const fs::path own = kHome / "own-app";
+  fs::create_directories(own / "bin");
+  std::ofstream(own / "bin" / "serve") << "#!/bin/sh\n";
+  std::ofstream(own / "app.toml") << "name = \"own\"\nlabel = \"Own\"\nlaunch = \"bin/serve\"\nport = 47231\nneeds = [\"nodejs\"]\n";
+  const auto check = cli({"app", "check", own.string()});
+  CHECK(check.exit_code == 1);
+  CHECK_THAT(check.stdout_text + check.stderr_text, ContainsSubstring("needs has 'nodejs', which paperboat doesn't know: it knows node"));
+  std::ofstream(own / "app.toml") << "name = \"own\"\nlabel = \"Own\"\nlaunch = \"bin/serve\"\nport = 47231\nneeds = [\"node\"]\n";
+  CHECK(cli({"app", "check", own.string()}).ok());
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli]") {
   const fs::path data = kHome / "data", gh = kHome / "github", rel = kHome / "release", tgz = rel / "demo-1.0.0.tar.gz";
   fs::create_directories(data);
