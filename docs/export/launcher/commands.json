@@ -34,6 +34,35 @@
       ]
     },
     {
+      "id": "screenshot.annotate",
+      "label": "Screenshot and annotate…",
+      "menu": [
+        "Launcher"
+      ],
+      "keys": [
+        "Alt S"
+      ],
+      "from": "kit"
+    },
+    {
+      "id": "screenshot.copy",
+      "label": "Screenshot the window to the clipboard",
+      "menu": [
+        "Launcher"
+      ],
+      "keys": [],
+      "from": "kit"
+    },
+    {
+      "id": "screenshot.retake",
+      "label": "Retake the last screenshot",
+      "menu": [
+        "Launcher"
+      ],
+      "keys": [],
+      "from": "kit"
+    },
+    {
       "id": "go:Apps",
       "label": "Apps",
       "menu": [

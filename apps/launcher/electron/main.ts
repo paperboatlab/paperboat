@@ -5,7 +5,7 @@
 // [--runtime <name>]` (`paperboat launcher`: an app's Manage runtimes…) opens or focuses the Launcher's window on
 // that page. No logic of its own.
 
-import {app, BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
+import {app, BrowserWindow, dialog, ipcMain, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
 import {spawn} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch} from 'node:fs';
 import {createServer} from 'node:net';
@@ -436,6 +436,10 @@ else {
     w.focus();
   });
   app.whenReady().then(() => {
+    // Screenshot and annotate (the kit's, Alt S): a page's getDisplayMedia shares its own window, without a picker;
+    // never another window or the screen
+    session.defaultSession.setDisplayMediaRequestHandler((request, grant) =>
+      grant(request.frame ? {video: request.frame} : {}));
     listenForOpen();
     const o = opened(process.argv);
     if (o) window(o.url, {title: o.title, app: true});

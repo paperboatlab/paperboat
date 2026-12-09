@@ -3,7 +3,7 @@
 // @paperboat/client: every key runs a command line, the CLI's own words.
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {About, AppMark, AppSettings, Dialog, DocsScope, HelpScope, GeneralSettings, Key, Notifications, Pill, Rail, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, Toasts, WindowKeys, chordMatches, readStored, useScale, useTheme, useToasts, writeStored, type RailItem, type Credit, type SearchItem} from '@paperboatlab/ui';
+import {About, AppMark, AppSettings, Dialog, DocsScope, HelpScope, GeneralSettings, Key, Notifications, Pill, Rail, Search, Segmented, SettingRow, Settings, SettingsSection, ShortcutList, Toasts, WindowKeys, chordMatches, useShortcuts, readStored, useScale, useTheme, useToasts, writeStored, type RailItem, type Credit, type SearchItem} from '@paperboatlab/ui';
 import type {Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
@@ -13,6 +13,7 @@ import {Apps} from './Apps.tsx';
 import {useUpdates} from './Updates.tsx';
 import type {AutoUpdate} from './update.ts';
 import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
+import {useScreenshot} from '@paperboatlab/ui/annotate';
 import {settingsIO} from './bridge.ts';
 import {Console} from './Console.tsx';
 import {Hubs} from './Hubs.tsx';
@@ -111,6 +112,10 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const openAbout = () => (loadAbout(), setAboutOpen(true));
   const openDocs = () => bridge().openDocs(about?.paperboat ?? PAPERBOAT_VERSION);
 
+  // Screenshot and annotate (Alt S, the kit's): the window to the clipboard or annotated; no folder to save into
+  const shot = useScreenshot({app: 'paperboat', menu: 'launcher', group: 's', notify: notes.show});
+  useShortcuts(shot.commands);
+
   // Ctrl+K: every command of the registry. One with nothing to fill in runs; else the Console gets it.
   const items: SearchItem[] = useMemo(
     () => [
@@ -133,8 +138,9 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         ),
       {id: 'docs', label: 'Documentation', detail: 'The manual on the site, for this version', group: 'Paperboat', shortcut: 'F1', icon: 'question', run: openDocs},
       {id: 'about', label: 'About Paperboat', group: 'Paperboat', icon: 'info', run: openAbout},
+      ...shot.commands.map((c): SearchItem => ({id: c.id, label: c.label, group: 'Paperboat', shortcut: c.shortcut, icon: c.icon, disabled: c.enabled === false, run: () => c.run()})),
     ],
-    [state.commands, pages.length, act, about],
+    [state.commands, pages.length, act, about, shot.commands],
   );
 
   useEffect(() => {
@@ -226,6 +232,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
           <pre className="screen">{details.text}</pre>
         </Dialog>
       )}
+      {shot.element}
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
     </DocsScope>
