@@ -3591,6 +3591,52 @@ TEST_CASE("archive sources: an app and an example from one archive, downloaded o
   fs::remove_all(kHome);
 }
 
+// QA of 0.6.0, N1: an app from a .pbpkg was linked to the folder the file was unpacked into, which then went: a copy,
+// "from a file · unverified" (M1). A package's folder stays linked, "your checkout"; doctor says when its folder is gone.
+TEST_CASE("an app from a .pbpkg is a copy of its own; from a package's folder, a link; doctor says when it is gone", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data", out = kHome / "out";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path dir = package_folder("qfile", "[[addon]]\nkind = \"app\"\nname = \"qfile\"\nsource = { path = \"app\" }\n");
+  fs::copy(app_folder("qfile", 47266), dir / "app", fs::copy_options::recursive);
+  REQUIRE(cli({"package", "pack", dir.string(), "--to", out.string()}).ok());
+  auto r = cli({"package", "install", "--from", (out / "qfile-1.0.0.pbpkg").string()}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_FALSE(fs::is_symlink(kHome / "apps" / "qfile"));  // never a link into the unpacked folder, which goes
+  CHECK(fs::is_regular_file(kHome / "apps" / "qfile" / "bin" / "serve"));
+  json app = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "qfile");
+  REQUIRE(app.is_object());
+  CHECK(app["source"] == "file");
+  CHECK(app["package"] == "qfile");
+  CHECK(app["installed"]["from"] == "");
+  CHECK_THAT(cli({"app", "list"}, data).stdout_text, ContainsSubstring("from a file · unverified"));
+  CHECK(cli({"package", "doctor"}, data).ok());
+  REQUIRE(cli({"package", "remove", "qfile"}, data).ok());
+  CHECK_FALSE(fs::exists(kHome / "apps" / "qfile"));
+
+  // from the package's folder: linked, as app install --from does
+  r = cli({"package", "install", "--from", dir.string()}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::is_symlink(kHome / "apps" / "qfile"));
+  app = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "qfile");
+  CHECK(app["source"] == "checkout");
+  CHECK_THAT(cli({"app", "list"}, data).stdout_text, ContainsSubstring("your checkout"));
+  const std::string linked = fs::canonical(dir / "app").string();
+  // its folder gone: doctor says so, and how to mend it
+  fs::rename(dir / "app", kHome / "moved-away");
+  r = cli({"package", "doctor"}, data);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app qfile's folder isn't there"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring(linked));
+  fs::rename(kHome / "moved-away", dir / "app");
+  CHECK(cli({"package", "doctor"}, data).ok());
+  REQUIRE(cli({"package", "remove", "qfile"}, data).ok());
+  fs::remove_all(kHome);
+}
+
 // review of #468: the cache holds only what passed its SHA-256 check here; a folder under that name that no checked
 // download kept (a killed command's, anyone's) is never taken for the archive
 TEST_CASE("archive sources: a folder in the cache that no checked download kept is fetched again", "[cli][package-install][archive]") {
