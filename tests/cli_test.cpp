@@ -539,6 +539,9 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
       {"commands", "commands = [\"good-go\", \"app\"]", "has 'app', a word of paperboat's own"},
       {"commands", "commands = [\"Go Go\", \"good-go\"]", "has a word that isn't one"},
       {"commands", "commands = []", "lacks 'good-go', a word its commands.toml adds"},
+      {"hosts", "hosts = [\"app\"]", "has 'app', a kind paperboat installs itself"},
+      {"hosts", "hosts = \"toolkit\"", "hosts is a list of add-on kinds"},
+      {"hosts", "hosts = [\"template\"]", "the folder has no addons.toml declaring them"},
       {"opens", "opens = [\".md\"]", "opens has \".md\""},
       {"opens", "opens = \"md\"", "opens is a list"},
       {"uses", "uses = [3]", "uses has a kind that isn't one"},
@@ -584,6 +587,54 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
   }
   std::ofstream(good / "app.toml") << "name = \"good\"\nlabel = ";
   CHECK(cli({"app", "check", good.string()}).exit_code == 1);  // not TOML: said, never a crash
+  fs::remove_all(kHome);
+}
+
+// QA of 0.6.0, N3: Simplicial adds `toolkit install` to paperboat's own `toolkit` word, and its app.toml could never pass.
+// An app names the add-on kinds it hosts (its addons.toml's); a word of paperboat's own that is one of them is its to add to.
+TEST_CASE("app check: an app adds to a word of paperboat's own only for a kind it hosts, and hosts what its addons.toml declares", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path dir = app_folder("hoster", 47267, "", "station");
+  std::ofstream(dir / "commands.toml", std::ios::app) << "[[command]]\nid = \"toolkit.install\"\nname = \"toolkit install\"\nargs = \"<t>\"\n"
+                                                      << "desc = \"Install\"\ngroup = \"Toolkits\"\n";
+  std::ofstream(dir / "addons.toml") << "[[handles]]\nkind = \"toolkit\"\nlabel = \"Toolkits\"\ninstall = [\"toolkit\", \"install\"]\n"
+                                     << "[[handles]]\nkind = \"subsystem-library\"\nlabel = \"Subsystems\"\ninstall = [\"library\", \"add\"]\n";
+  std::stringstream base;
+  base << std::ifstream(dir / "app.toml").rdbuf();
+  const auto check = [&](const std::string& extra) {
+    std::string text = base.str();
+    text.replace(text.find("commands = [\"station\"]"), std::string("commands = [\"station\"]").size(), "commands = [\"station\", \"toolkit\"]");
+    std::ofstream(dir / "app.toml") << text << extra;
+    const auto r = cli({"app", "check", dir.string(), "--json"});
+    INFO(extra << r.stdout_text << r.stderr_text);
+    const json out = json::parse(r.stdout_text);  // kept: a range-for over a temporary's member dangles
+    std::string problems;
+    for (const auto& x : out["problems"]) problems += x.get<std::string>() + "\n";
+    return std::make_pair(r.exit_code, problems);
+  };
+  int code = 0;
+  std::string problems;
+  std::tie(code, problems) = check("hosts = [\"toolkit\", \"subsystem-library\"]\n");
+  CHECK(code == 0);
+  CHECK(problems.empty());
+  std::tie(code, problems) = check("");  // no hosts: toolkit is paperboat's word; its kinds it hosts as before 0.6.0
+  CHECK(code == 1);
+  CHECK_THAT(problems, ContainsSubstring("has 'toolkit', a word of paperboat's own"));
+  CHECK_THAT(problems, !ContainsSubstring("hosts lacks"));
+  std::tie(code, problems) = check("hosts = [\"toolkit\"]\n");
+  CHECK(code == 1);
+  CHECK_THAT(problems, ContainsSubstring("hosts lacks 'subsystem-library'"));
+  std::tie(code, problems) = check("hosts = [\"toolkit\", \"subsystem-library\", \"template\"]\n");
+  CHECK(code == 1);
+  CHECK_THAT(problems, ContainsSubstring("has 'template', which its addons.toml doesn't declare"));
+  // it installs and lists as any app does
+  check("hosts = [\"toolkit\", \"subsystem-library\"]\n");
+  const auto i = cli({"app", "install", "hoster", "--from", dir.string()}, data);
+  INFO(i.stdout_text << i.stderr_text);
+  CHECK(i.ok());
+  CHECK(cli({"app", "uninstall", "hoster"}, data).ok());
   fs::remove_all(kHome);
 }
 
@@ -7017,6 +7068,12 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring(".demoappx is opened by both demoapp and otherapp"));
   CHECK_THAT(out_of(r), ContainsSubstring("the command word demoapp-word is both demoapp's and otherapp's"));
+  // an add-on kind is one app's to host (QA of 0.6.0, N3); toolkit, a word of paperboat's own, is the app's that hosts it
+  app_entry(idx, "demoapp", "1.0.0", 30475, "commands = [\"demoapp-word\", \"toolkit\"]\nhosts = [\"toolkit\"]\n");
+  app_entry(idx, "otherapp", "1.0.0", 30476, "commands = [\"otherapp-word\"]\nhosts = [\"toolkit\"]\n");
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("the add-on kind toolkit is hosted by both demoapp and otherapp"));
   app_entry(idx, "otherapp", "1.0.0", 30476);
   r = check_index(idx);
   INFO(out_of(r));
