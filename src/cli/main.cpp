@@ -1363,7 +1363,7 @@ void install_waiting(Args& a);
 struct WaitedFor {
   std::string kind, name, owner, label, error;
 };
-std::vector<WaitedFor> try_waiting(Args& a, bool say = true);
+std::vector<WaitedFor> try_waiting(Args& a, bool loud = true);
 std::string addon_version(const Addon& x, const PackageManifest& m);
 std::vector<std::string> sync_pins(Args& a, const std::string& app);
 void drop_pins(Args& a, const std::string& app);
@@ -6189,7 +6189,7 @@ const KindHandler* taker_now(const std::vector<KindHandler>& kinds, const std::s
 // goes in through `addon add`, as its package would have put it, and becomes that package's. One that fails keeps waiting
 // and says why, and its record keeps why (`failed`), so doctor says it and its --fix tries it again (pb#444: a toolkit
 // whose plugin couldn't build waited for good); it never fails what installed the app.
-std::vector<WaitedFor> try_waiting(Args& a, bool say) {
+std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
   std::vector<WaitedFor> out;
   const State s = load_all();
   const auto kinds = declared_kinds();
@@ -6251,10 +6251,10 @@ std::vector<WaitedFor> try_waiting(Args& a, bool say) {
           if (!pin.empty()) x.insert_or_assign("commit", pin);
         }
       save_all(now);
-      if (say) std::cerr << "installed the waiting add-on " << kind << " " << name << " of package " << owner << " → " << h.label << "\n";
+      if (loud) std::cerr << "installed the waiting add-on " << kind << " " << name << " of package " << owner << " → " << h.label << "\n";
       out.push_back({kind, name, owner, h.label, ""});
     } catch (const std::exception& e) {
-      if (say) std::cerr << "paperboat: the waiting add-on " << kind << " " << name << " of package " << owner << " still waits: " << e.what() << "\n";
+      if (loud) std::cerr << "paperboat: the waiting add-on " << kind << " " << name << " of package " << owner << " still waits: " << e.what() << "\n";
       out.push_back({kind, name, owner, h.label, e.what()});
       State now = load_all();  // why, kept on its record: doctor says it
       for (auto& x : now.addons)
