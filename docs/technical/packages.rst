@@ -702,11 +702,13 @@ record), is adopted by its package, as toolkits were in P2 (P9 PR 6):
 - ``package doctor`` without ``--fix`` says which apps it would adopt;
 - an app at a version its index hasn't is recorded and said ("app demoapp 0.9.0 is in no index at that version
   (package demoapp has 1.0.0): paperboat app update demoapp"). ``app update`` installs its package in its place
-  (the app as it was comes back if that fails);
+  (the app as it was comes back if that fails). An update to have is news, not a problem: ``package doctor``
+  says it with a ``·`` (``--json``: ``notes``) and still ends 0;
 - an app from a checkout (``app install --from``) stays yours, as it was, and so does one no index has;
 - ``package doctor`` says when an index package's app has an ``app.toml`` that isn't the one its index has for
-  that version ("app demoapp's app.toml isn't the one index lab has for demoapp 1.0.0"): ``app update`` it,
-  or remove the package and install it again.
+  that version ("app demoapp's app.toml isn't the one index lab has for demoapp 1.0.0"): remove the package and
+  install it again. An app from a release before ``app.toml`` has none, which is not said: no install of that
+  version could give it one.
 
 An app no index has still installs from ``apps.toml`` and its GitHub release, as before. ``apps.toml`` is made
 from the index in 0.6.0, for older ``paperboat``, and goes in 0.7.0.

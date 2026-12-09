@@ -1574,6 +1574,7 @@ struct AppAdoption {
   std::string what;
   bool done = false;  // adopted or recorded; else a problem, and `fix` what to do
   std::string fix;
+  bool note = false;  // news, not a problem (an update to have): doctor says it and still ends 0
 };
 std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix);
 inline bool g_adopting = false;  // adopt_old_apps under way, or held off (app update installing an app's package in its place)
@@ -4333,8 +4334,10 @@ int package_doctor(Args& a) {
     }
   for (const auto& u : cut_short)
     if (!u.value("fixed", false)) problems.push_back(u);
+  json notes = json::array();  // news, not problems: an update to have
   for (const auto& d : adopt_old_apps(a, fix))  // apps from before 0.6.0 (P9): recorded, adopted by their index package
     if (d.done) fixed.push_back(d.what);
+    else if (d.note) notes.push_back({{"what", d.what}, {"fix", d.fix}});
     else problem(d.what, d.fix);
   for (const auto& d : apps_off_their_index()) problem(d.what, d.fix);
   {  // a package recorded twice (pb#342: an update rolled back while it ran)
@@ -4578,8 +4581,9 @@ int package_doctor(Args& a) {
     save_state(rows);
   }
   const int code = problems.empty() ? 0 : 1;
-  if (a.json_out) return print_json({{"problems", problems}, {"fixed", fixed}, {"from_hubs", from_hubs}}), code;
+  if (a.json_out) return print_json({{"problems", problems}, {"fixed", fixed}, {"notes", notes}, {"from_hubs", from_hubs}}), code;
   for (const auto& f : fixed) std::cout << f.get<std::string>() << "\n";
+  for (const auto& n : notes) std::cout << "· " << n["what"].get<std::string>() << "\n    " << n["fix"].get<std::string>() << "\n";
   for (const auto& p : problems) std::cout << "✗ " << p["what"].get<std::string>() << "\n    " << p["fix"].get<std::string>() << "\n";
   if (problems.empty() && fixed.empty()) std::cout << "Nothing to fix: every add-on is where its record says.\n";
   return code;
@@ -5590,7 +5594,7 @@ std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
           if (e.name() == x->package && e.version() == version) entry = e;
     if (!entry) {
       out.push_back({"app " + app + " " + version + " is in no index at that version (package " + x->package + " has " + x->version + "): paperboat app update " + app,
-                     false, "paperboat app update " + app + " installs its package in its place"});
+                     false, "paperboat app update " + app + " installs its package in its place", true});
       continue;
     }
     if (!fix) {
@@ -5658,10 +5662,12 @@ std::vector<AppAdoption> apps_off_their_index() {
         for (const auto& e : li.index.entries)
           if (e.name() == package && e.version() == version && !e.app_toml.empty())
             for (const Addon& x : e.manifest.addons)
-              if (x.kind == "app" && !installed(x.name).is_null() && installed(x.name)["from"].get<std::string>().empty() &&
-                  read_file(app_dir(x.name) / "app.toml") != read_file(e.app_toml))
+              // a release from before app.toml has none (QA of 0.6.0, N4): nothing differs, and nothing could mend it
+              if (std::error_code aec; x.kind == "app" && !installed(x.name).is_null() && installed(x.name)["from"].get<std::string>().empty() &&
+                                       fs::is_regular_file(app_dir(x.name) / "app.toml", aec) &&
+                                       read_file(app_dir(x.name) / "app.toml") != read_file(e.app_toml))
                 out.push_back({"app " + x.name + "'s app.toml isn't the one index " + index + " has for " + package + " " + version, false,
-                               "paperboat app update " + x.name + ", or package remove " + package + " and install it again"});
+                               "paperboat package remove " + package + ", then install it again"});
   }
   return out;
 }
