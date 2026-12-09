@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <span>
 #include <sstream>
@@ -22,6 +23,7 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <variant>
 #include <vector>
 
 #include "module_page.hpp"
@@ -254,9 +256,11 @@ TEST_CASE("every NaN a module records reaches the Records sink canonical, a numb
   namespace station = paperboat::station;
   const station::StationModule module = station::load(kNan, kNanDescriptor, home() / "modules");
   const auto page = station::module_page(module, {});
-  std::vector<paperboat::core::Sample> got;
+  std::vector<std::variant<double, std::vector<double>, std::string>> got;  // the values only: a sample's names are the run's
   std::vector<json> said;
-  const paperboat::core::Records records = [&](std::span<const paperboat::core::Sample> samples) { got.insert(got.end(), samples.begin(), samples.end()); };
+  const paperboat::core::Records records = [&](std::span<const paperboat::core::Sample> samples) {
+    for (const auto& s : samples) got.push_back(s.v);
+  };
   std::stop_source stop;
   const std::string status = page->run("r1", page->hello().graph, page->info().station, page->info().variables, json::object(),
                                        [&](const json& m) { said.push_back(m); }, records, {.paced = false}, stop.get_token());
@@ -266,10 +270,10 @@ TEST_CASE("every NaN a module records reaches the Records sink canonical, a numb
   constexpr std::uint64_t kCanonical = 0x7ff8000000000000;
   std::size_t numbers = 0, vectors = 0;
   for (const auto& s : got) {
-    if (const double* v = std::get_if<double>(&s.v)) {
+    if (const double* v = std::get_if<double>(&s)) {
       ++numbers;
       CHECK(bits(*v) == kCanonical);
-    } else if (const auto* vec = std::get_if<std::vector<double>>(&s.v)) {
+    } else if (const auto* vec = std::get_if<std::vector<double>>(&s)) {
       ++vectors;
       REQUIRE(vec->size() == 2);
       for (double x : *vec) CHECK(bits(x) == kCanonical);
@@ -280,6 +284,53 @@ TEST_CASE("every NaN a module records reaches the Records sink canonical, a numb
   // the payload the module wrote is not a canonical NaN: the host changed it
   CHECK(bits(station::canonical(std::bit_cast<double>(std::uint64_t{0x7ff4000000000001}))) == kCanonical);
   CHECK(bits(station::canonical(1.5)) == bits(1.5));
+}
+
+TEST_CASE("a sample's node and port stay good while the run lasts, and its series is its (node, port) (pb#473)") {
+  // core::Sample's node and port are views (simplicial#410): good until the run ends, not only in the call that gave
+  // them. This sink keeps each call's first sample and reads every one it kept at each later call: a host that let a
+  // name go when a call returned fails here under ASan (CI's station-host job); without ASan it may read a wrong name.
+  // What it keeps past the run it copies.
+  namespace station = paperboat::station;
+  const station::StationModule module = station::load(kModule, kDescriptor, home() / "modules");
+  const auto page = station::module_page(module, {});
+  struct Named {
+    std::string node, port;
+    std::uint32_t series;
+  };
+  std::vector<paperboat::core::Sample> kept;
+  std::vector<Named> named, all;
+  std::size_t calls = 0;
+  bool good = true;
+  const paperboat::core::Records records = [&](std::span<const paperboat::core::Sample> samples) {
+    ++calls;
+    for (std::size_t i = 0; i < kept.size(); ++i)
+      good = good && std::string(kept[i].node) == named[i].node && std::string(kept[i].port) == named[i].port;
+    if (samples.empty()) return;
+    kept.push_back(samples.front());
+    named.push_back({std::string(samples.front().node), std::string(samples.front().port), samples.front().series});
+    for (const auto& s : samples) all.push_back({std::string(s.node), std::string(s.port), s.series});
+  };
+  std::vector<json> said;
+  std::stop_source stop;
+  const std::string status = page->run("r1", page->hello().graph, page->info().station, page->info().variables, json::object(),
+                                       [&](const json& m) { said.push_back(m); }, records, {.paced = false}, stop.get_token());
+  INFO(json(said).dump());
+  REQUIRE(status == "done");
+  REQUIRE(calls > 1);
+  CHECK(good);
+  // one series per (node, port), the same for the whole run, numbered from 0
+  std::map<std::uint32_t, std::pair<std::string, std::string>> series;
+  std::map<std::pair<std::string, std::string>, std::uint32_t> of_name;
+  for (const auto& s : all) {
+    const auto at = series.try_emplace(s.series, s.node, s.port).first;
+    CHECK(at->second == std::pair(s.node, s.port));
+    CHECK(of_name.try_emplace({s.node, s.port}, s.series).first->second == s.series);
+  }
+  REQUIRE(!series.empty());
+  CHECK(series.begin()->first == 0);
+  CHECK(series.rbegin()->first == series.size() - 1);
+  CHECK(series.at(all.front().series).first == "scope");
 }
 
 TEST_CASE("a module reads its station's folder and writes its output/, nothing else (pb#392)") {

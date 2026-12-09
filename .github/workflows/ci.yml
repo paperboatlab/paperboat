@@ -152,7 +152,7 @@ jobs:
           echo "$IMAGE: simplicial main's station.wasm $(sha256sum out-main/station.wasm | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
   # paperboat-station (pb#301): built against Simplicial's SDK at its pin (scripts/station_host_sdk.sh) and run as
   # Simplicial runs it, live and headless, on Simplicial's test station's module, one that outgrows its memory, one
-  # with NaNs and one that reads and writes the station's files
+  # with NaNs and one that reads and writes the station's files; on Linux under ASan too
   station-host:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -172,6 +172,13 @@ jobs:
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       - run: ctest --test-dir build -L station-host --output-on-failure
       - run: ./build/tests/paperboat_module_host_tests
+      # The same tests under ASan (pb#473): a core::Sample's node and port are views into the run (simplicial#410), and
+      # a sink may read them after the call that gave them. Wasmtime handles its own SIGSEGV (a trap), so ASan lets it.
+      - run: |
+          BUILD_DIR=build-asan TARGET=paperboat_station_host_tests scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host) \
+            -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address
+          ASAN_OPTIONS=allow_user_segv_handler=1:detect_leaks=0 ./build-asan/tests/paperboat_station_host_tests
       # the modules for macOS's run of the same tests: a module is the same bytes everywhere (wasi-sdk is Linux's here)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: station-host-modules, path: ~/.cache/station-host/modules }

@@ -375,6 +375,10 @@ paperboat-station --module <station.wasm> --descriptor <descriptor.toml> [--port
 - **NaNs leave canonical.** Every number a run records (a number, each component of a vector) reaches the session as
   the canonical quiet NaN (`0x7ff8000000000000`) when it is a NaN, whatever bits the module's arithmetic gave it, so
   two CPUs record the same bits. JSON writes a NaN as `null` anyway.
+- **A sample's names last the run.** A `core::Sample` holds no string of its own (simplicial#410): its node and port
+  are views of names the host keeps for the whole run, and its components a pointer to its run's, so a Records sink
+  may read a sample it kept until the run ends. A sink copies what it keeps past that. Its `series` numbers its
+  (node, port) from 0, the same for the whole run.
 - **No epoch interruption.** A run stops at its next `paperboat_host.poll` (every step, and while it waits to keep real
   time). A module that never returns to a poll (a block that loops forever) can't be stopped from the page: only ending
   `paperboat-station` stops it. The host sets no fuel or epoch deadline, so nothing slows a module down to check.
@@ -387,7 +391,8 @@ paperboat-station --module <station.wasm> --descriptor <descriptor.toml> [--port
   at `SIMPLICIAL_COMMIT`; `-DPAPERBOAT_SIMPLICIAL_SDK=<it>` with `-DPAPERBOAT_WASMTIME` builds the host
   (`paperboat-station`) and its tests (`paperboat_station_host_tests`: Simplicial's test station live and headless,
   `tests/station-host/hungry` past its memory, `tests/station-host/nan`'s payload NaNs canonical in the Records sink,
-  a refused module, an ABI 1 module). CI runs them on Linux and macOS.
+  a sample's names read after the call that gave them, a refused module, an ABI 1 module). CI runs them on Linux and
+  macOS, and on Linux under ASan too.
 - **Shipped beside `paperboat`.** The cli package (deb, rpm, the macOS pkg) installs `paperboat-station` in the same
   `bin` as `paperboat` and `paperboatd`, and what it links in with their licences under
   `share/licenses/paperboat-station`: Wasmtime (Apache-2.0 WITH LLVM-exception) and Simplicial's SDK (GPL-3.0-only) with

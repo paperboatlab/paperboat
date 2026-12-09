@@ -5,7 +5,7 @@ unless `JOBS` says otherwise (CI sets `JOBS=4`). A build goes through ccache whe
 
 | script | what | when |
 | --- | --- | --- |
-| `build.sh [<cmake args>]` | configure and build paperboat and its tests into `build` (`BUILD_DIR`, `BUILD_TYPE=Debug`) | first |
+| `build.sh [<cmake args>]` | configure and build paperboat and its tests into `build` (`BUILD_DIR`, `BUILD_TYPE=Debug`; `TARGET`: one target and what it needs) | first |
 | `wasmtime.sh [<dir>]` | download Wasmtime's C API (the pinned version station modules run in), check its sha256, unpack it, print its folder: `build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh)"` builds `paperboat::module_host` and its tests (the precompile cache, pb#300) | CI's linux job; before a change to the module cache |
 | `station_host_sdk.sh <dir> [--sdk-only]` | build Simplicial's native SDK, static, at the pinned commit (and, without `--sdk-only`, Simplicial's test station, `tests/station-host/hungry` and `tests/station-host/nan` as modules) and print the CMake arguments: `build.sh $(scripts/station_host_sdk.sh <dir>) -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh)"` builds `paperboat-station` and its tests (pb#301) | CI's station-host job; before a change to the station host |
 | `test.sh [<catch2 args>]` | the unit and CLI tests (and the module host's, when built), no podman, in a sandbox (`sandbox.sh --`) | after `build.sh` |
