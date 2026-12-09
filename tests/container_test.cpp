@@ -737,6 +737,9 @@ TEST_CASE("module build: a copy of the sources read-only, as the user; the modul
   CHECK(out["module"] == (station / "build-wasm" / "station.wasm").string());
   CHECK(out["abi"] == 1);
   CHECK(out["build_image"] == "stand-in");
+  // the digest of the image it was built in, in its record too: Simplicial builds a module from another image again (QA B2)
+  CHECK(out["build_digest"] == stand_in_image().second);
+  CHECK(json::parse(std::ifstream(station / "build-wasm" / "station.wasm.json"))["build_digest"] == stand_in_image().second);
   CHECK(std::regex_match(out["sha256"].get<std::string>(), std::regex("[0-9a-f]{64}")));
   std::ifstream m(station / "build-wasm" / "station.wasm");
   CHECK(std::string(std::istreambuf_iterator<char>(m), {}) == "int main() { return 0; }\n");

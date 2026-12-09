@@ -148,6 +148,27 @@ TEST_CASE("module build takes a C++ station's folder (pb#300)", "[cli]") {
   CHECK_THAT(cli({"module", "build"}).stderr_text, ContainsSubstring("which station folder?"));
 }
 
+// Simplicial's QA B2: a module built in the r2 build image counted as current after an upgrade to r3, as nothing said
+// which image built it. `module toolkits` names the digest of the image a build uses now, and `module build` writes the
+// one it built in to station.wasm.json, so Simplicial builds a module from another image again.
+TEST_CASE("module toolkits names the build image's digest (Simplicial QA B2)", "[cli]") {
+  const fs::path rt = kHome / "runtimes" / "wasm-build";
+  fs::create_directories(rt);
+  const std::string digest = "sha256:" + std::string(64, 'c');
+  std::ofstream(rt / "runtime.toml") << "name = \"wasm-build\"\nversion = \"999.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                                        "[image]\nref = \"example.org/wasm-build:999\"\ndigest = \"" << digest << "\"\n";
+  const fs::path d = kHome / "digest-station";
+  fs::create_directories(d);
+  std::ofstream(d / "main.cpp") << "int main() {}\n";
+  std::ofstream(d / "station.toml") << "[station]\nname = \"digest-station\"\nlanguage = \"cpp\"\n";
+  std::ofstream(d / "descriptor.toml") << "import = [\"base\"]\n";
+  const auto r = cli({"module", "toolkits", d.string(), "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["build_digest"] == digest);
+  fs::remove_all(rt);
+}
+
 TEST_CASE("module toolkits: the optional toolkits a station's module links, as the build image carries them (pb#392)", "[cli]") {
   // a build image (newer than the build's own) carrying optimization and control, which needs it
   const fs::path rt = kHome / "runtimes" / "wasm-build";
