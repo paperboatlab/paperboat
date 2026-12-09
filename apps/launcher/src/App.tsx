@@ -370,7 +370,12 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
                     </>
                   ),
                 },
-                {id: 'shortcuts', label: 'Shortcuts', icon: 'keys', body: <ShortcutList commands={KEYS(pages)} menus={MENUS} />},
+                {
+                  id: 'shortcuts',
+                  label: 'Shortcuts',
+                  icon: 'keys',
+                  body: <ShortcutList commands={[...KEYS(pages), ...shot.commands]} menus={MENUS} />,
+                },
               ]}
             />
           </HelpScope>

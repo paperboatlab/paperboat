@@ -189,7 +189,12 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
   );
   for (const m of MESSAGES) assert.ok(ids.includes(m.id), m.id);
   for (const k of ['kit.msg.package-made', 'kit.msg.copied']) assert.ok(ids.includes(k), k);
-  const keys = JSON.parse(fs.readFileSync(path.join(out, 'keys.json'), 'utf8')).keys as {keys: string; does?: string}[];
+  const keys = JSON.parse(fs.readFileSync(path.join(out, 'keys.json'), 'utf8')).keys as {keys: string; does?: string; menu: string}[];
+  // the kit's Screenshot and annotate, once, in the Launcher menu (docsExport adds it, paperboat-ui#281)
+  assert.deepEqual(
+    keys.filter(k => k.keys === 'Alt S').map(k => k.menu),
+    ['Launcher'],
+  );
   assert.match(keys.find(k => k.keys === 'F1')?.does ?? '', /On a page or dialog: its page in the Interface reference/);
   assert.ok(
     keys.some(k => k.keys === 'Alt 1'),
@@ -211,6 +216,8 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
     platform.map(m => m.id),
   );
   assert.ok(said.messages.every((m: {from: string; level: string}) => m.from === 'server' && m.level === 'error'));
+  // no window, so none of the kit's commands (kitCommands: false)
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(platformOut, 'keys.json'), 'utf8')).keys, []);
   // nothing left where the Launcher's export was before docs/export/launcher (the docs build reads the repository's)
   assert.ok(!fs.existsSync(path.join(root, 'docs/export')), 'apps/launcher/docs/export');
 });

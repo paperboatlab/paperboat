@@ -29,15 +29,6 @@
       "where": "window"
     },
     {
-      "keys": "Alt S",
-      "mac": "Option S",
-      "command": "screenshot.annotate",
-      "label": "Screenshot and annotate…",
-      "menu": "Launcher",
-      "where": "window",
-      "from": "kit"
-    },
-    {
       "keys": "Alt 1",
       "mac": "Option 1",
       "command": "go:Apps",
@@ -84,6 +75,15 @@
       "label": "Console",
       "menu": "Pages",
       "where": "window"
+    },
+    {
+      "keys": "Alt S",
+      "mac": "Option S",
+      "command": "screenshot.annotate",
+      "label": "Screenshot and annotate…",
+      "menu": "Launcher",
+      "where": "window",
+      "from": "kit"
     }
   ]
 }

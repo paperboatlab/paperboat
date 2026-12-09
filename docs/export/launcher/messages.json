@@ -698,6 +698,18 @@
       },
       "meaning": "Show in Packages couldn't open Paperboat Launcher.",
       "fix": "Check Paperboat is installed, then open the Launcher yourself."
+    },
+    {
+      "id": "kit.msg.capture-not-this-tab",
+      "level": "error",
+      "from": "kit",
+      "title": "The browser shared {surface}, not this tab",
+      "detail": "Nothing was captured. Try again, and choose this tab when the browser asks.",
+      "params": {
+        "surface": "what was shared instead: another tab, a window or the whole screen"
+      },
+      "meaning": "Screenshot and annotate captures only the tab it runs in, since its marks name this window's parts. In the browser's prompt another tab, a window or the whole screen was chosen, so the kit stopped sharing it at once and kept nothing.",
+      "fix": "Try again, and in the browser's prompt choose this tab (the one named after the app)."
     }
   ]
 }

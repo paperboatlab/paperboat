@@ -387,6 +387,11 @@
       "id": "kit.msg.launcher-not-opened",
       "kind": "message",
       "title": "Can't open the Launcher"
+    },
+    {
+      "id": "kit.msg.capture-not-this-tab",
+      "kind": "message",
+      "title": "The browser shared {surface}, not this tab"
     }
   ]
 }
