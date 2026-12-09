@@ -331,7 +331,7 @@ fix = "Run paperboat package doctor --fix: it installs the add-on again for the 
 
 [[message]]
 id = "paperboat.msg.hosted-reinstalled"
-level = "done"
+level = "warning"
 title = "installed {kind} {name} again for {app} {now} (it went in for {was})"
 params = { kind = "the add-on's kind (toolkit)", name = "the add-on", app = "the app whose kind it is", was = "the app's version it was installed for", now = "the app's version installed now" }
 meaning = "The app's version changed, and an add-on of its kinds had been installed for the old one: it was installed again, with its package, for the new one."

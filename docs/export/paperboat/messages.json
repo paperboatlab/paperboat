@@ -540,7 +540,7 @@
     },
     {
       "id": "paperboat.msg.hosted-reinstalled",
-      "level": "done",
+      "level": "warning",
       "from": "server",
       "title": "installed {kind} {name} again for {app} {now} (it went in for {was})",
       "params": {
