@@ -7,7 +7,7 @@ file. Approved by the owner on 2026-12-09 (paperboat#500, milestone 1.0.0); its 
 [results](results.md). The fixtures every library is held to are in [conformance/](conformance/README.md),
 the manifest's JSON Schema is [manifest.schema.json](manifest.schema.json).
 
-- **Kinds:** results first; station, visual, output, screenshot, report, hub and any later kind move
+- **Kinds:** results first; station, visual, output, screenshot, hub and any later kind move
   onto the container in their own plans. Each kind has its own section in the manifest and its own
   short spec of its parts; the container's rules hold for all.
 - **Plain text first:** a part is text unless its kind allows binary parts, and then each binary part
@@ -69,7 +69,7 @@ open a table in a spreadsheet.
 
 - A part MAY be binary only where its kind's spec says so. The kinds planned to: a station's module
   (`application/wasm`), a visual's meshes and textures, an output's pictures, a screenshot's images,
-  a report's screenshot, and a hub's own files (pictures, PDFs).
+  and a hub's own files (pictures, PDFs).
 - A binary part MUST be listed in the manifest with its media type, its size and its hash, like every
   part, and its kind's section says what it is for. A reader that doesn't know a binary part keeps it
   and shows it as a named file, never interprets it.
@@ -427,10 +427,12 @@ container by its manifest whatever its extension, so a renamed file still opens.
 | --- | --- | --- |
 | results | `.pbr` | [results.md](results.md), 1.0 |
 | station | `.pst` (kept: already released) | later: the inside moves onto the container, the old `PACKAGE.json` written beside the manifest for one release |
-| report | `.pbreport`; filed on GitHub as a copy named `<name>.pbreport.zip`, and every reader opens both names | later (paperboat#515): Malachite treats a report as a node, as it does a note |
 | screenshot, hub, and any later kind | `.pbr` | later |
 | visual | none for now (it lives inside its `.pst`) | later |
 | output | none: a run card's output is the folder form in `.malachite/out/` | later |
+
+There is no report kind (owner, 2026-12-09): a report is a Malachite note that embeds `.pbr` files, and the report
+someone reads is that note exported as HTML.
 
 `.pbpkg` is not a container: it stays the released `tar.zst` package format.
 
