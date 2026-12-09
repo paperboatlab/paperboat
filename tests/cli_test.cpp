@@ -5754,6 +5754,14 @@ TEST_CASE("an index offline: the cache is used and said, an explicit update fail
   r = cli({"index", "update", "faraway"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("offline: using the cache from"));
+  // QA N14: git's words on the line they explain, never a ")" on a line of its own
+  CHECK(r.stderr_text.find("\n)") == std::string::npos);
+  CHECK(r.stderr_text.find(")\n") != std::string::npos);
+  // and an index that can't be reached isn't added, said as unreachable, not as "not an index"
+  r = cli({"index", "add", "faraway2", "file://" + remote.string()});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, StartsWith("paperboat: index faraway2 can't be reached, and no copy of it is here: could not fetch file://"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("not an index"));
   // the cache is an hour old: the next command tries once, then backs off instead of trying on every command
   const fs::path cache = kHome / "cache" / "indexes" / "faraway";
   fs::last_write_time(cache / ".paperboat-fetched", fs::file_time_type::clock::now() - std::chrono::hours(2));

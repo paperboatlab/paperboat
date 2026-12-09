@@ -1668,6 +1668,13 @@ meaning = "The index names its signing key, and it isn't one Paperboat can use."
 fix = "Tell the index's keepers."
 
 [[message]]
+id = "paperboat.msg.index-unreachable"
+title = "index {index} can't be reached, and no copy of it is here: {error}"
+params = { index = "the index", error = "why it couldn't be fetched (git's words)" }
+meaning = "The index's repository couldn't be fetched (offline, or its URL is wrong), and it was never fetched before, so it isn't read. index add adds nothing."
+fix = "Check the URL and that you are online, then try again."
+
+[[message]]
 id = "paperboat.msg.not-an-index"
 title = "not an index: {error} (an index has index.toml and packages/<name>/<version>.toml)"
 params = { error = "what is wrong with it" }

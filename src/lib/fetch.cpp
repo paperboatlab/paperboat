@@ -19,6 +19,19 @@ ProcessResult git(std::vector<std::string> args, const std::string& url, std::ch
   return ProcessRunner::run_sync(args, {}, {{"GIT_TERMINAL_PROMPT", "0"}}, timeout);
 }
 
+// git's error output inside a message: its lines trimmed and joined with "; ", so a message never ends in a line
+// break (QA N14: index update's closing ")" fell on a line of its own)
+std::string said(const std::string& out) {
+  std::string joined;
+  std::istringstream in(out);
+  for (std::string line; std::getline(in, line);) {
+    line.erase(0, line.find_first_not_of(" \t\r") == std::string::npos ? line.size() : line.find_first_not_of(" \t\r"));
+    while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) line.pop_back();
+    if (!line.empty()) joined += (joined.empty() ? "" : "; ") + line;
+  }
+  return joined;
+}
+
 const std::regex kTag(R"([A-Za-z0-9][A-Za-z0-9._/-]*)"), kCommit(R"([0-9a-f]{40})");
 
 }  // namespace
@@ -36,12 +49,12 @@ std::string fetch_git(const std::string& url, const std::string& tag, const fs::
   if (!tag.empty()) clone.insert(clone.end(), {"--branch", tag});
   clone.insert(clone.end(), {"--", url, dir.string()});
   if (const auto r = git(clone, url, std::chrono::minutes(10)); !r.ok())
-    throw FetchError("could not fetch " + url + (tag.empty() ? "" : " at " + tag) + ": " + r.stderr_text, 1);
+    throw FetchError("could not fetch " + url + (tag.empty() ? "" : " at " + tag) + ": " + said(r.stderr_text), 1);
   if (!pin.empty() && tag.empty())
     if (const auto r = git({"-C", dir.string(), "checkout", "--quiet", pin, "--"}, url, std::chrono::minutes(2)); !r.ok())
-      throw FetchError(url + " has no commit " + pin + ": " + r.stderr_text, 1);
+      throw FetchError(url + " has no commit " + pin + ": " + said(r.stderr_text), 1);
   const auto head = git({"-C", dir.string(), "rev-parse", "HEAD"}, url, std::chrono::seconds(30));
-  if (!head.ok()) throw FetchError("could not read the commit of " + url + ": " + head.stderr_text, 1);
+  if (!head.ok()) throw FetchError("could not read the commit of " + url + ": " + said(head.stderr_text), 1);
   std::string commit = head.stdout_text;
   while (!commit.empty() && (commit.back() == '\n' || commit.back() == '\r' || commit.back() == ' ')) commit.pop_back();
   if (!pin.empty() && commit != pin)

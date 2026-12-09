@@ -2715,6 +2715,18 @@
       "fix": "Tell the index's keepers."
     },
     {
+      "id": "paperboat.msg.index-unreachable",
+      "level": "error",
+      "from": "server",
+      "title": "index {index} can't be reached, and no copy of it is here: {error}",
+      "params": {
+        "index": "the index",
+        "error": "why it couldn't be fetched (git's words)"
+      },
+      "meaning": "The index's repository couldn't be fetched (offline, or its URL is wrong), and it was never fetched before, so it isn't read. index add adds nothing.",
+      "fix": "Check the URL and that you are online, then try again."
+    },
+    {
       "id": "paperboat.msg.not-an-index",
       "level": "error",
       "from": "server",

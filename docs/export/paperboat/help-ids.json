@@ -1179,6 +1179,11 @@
       "title": "its [signing] key isn't an Ed25519 public key"
     },
     {
+      "id": "paperboat.msg.index-unreachable",
+      "kind": "message",
+      "title": "index {index} can't be reached, and no copy of it is here: {error}"
+    },
+    {
       "id": "paperboat.msg.not-an-index",
       "kind": "message",
       "title": "not an index: {error} (an index has index.toml and packages/<name>/<version>.toml)"

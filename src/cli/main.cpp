@@ -5301,8 +5301,8 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
     try {
       fetch_git(s.source, "", fresh);
     } catch (const std::exception& e) {
-      fs::remove_all(fresh, ec);
-      if (!fs::exists(dir, ec)) throw;
+      fs::remove_all(fresh, ec);  // no copy to fall back on: out of reach, said so (QA N14: index add said "not an index")
+      if (!fs::exists(dir, ec)) throw say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", e.what()}}, 1);
       std::ofstream(failed) << now_utc() << "\n";
       std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (" << e.what() << ")\n";
       return false;
@@ -7109,6 +7109,10 @@ int index_add(Args& a) {
       }
     }
     read_index(s);
+  } catch (const Failure& e) {  // out of reach (offline): said so, not said to be no index (QA N14)
+    if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
+    if (e.extra.value("msg", "") == "paperboat.msg.index-unreachable") throw;
+    throw say("paperboat.msg.not-an-index", {{"error", e.what()}}, 2);
   } catch (const std::exception& e) {
     if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
     throw say("paperboat.msg.not-an-index", {{"error", e.what()}}, 2);
