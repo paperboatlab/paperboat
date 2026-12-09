@@ -529,7 +529,7 @@ std::string inside_folder(const fs::path& folder, const std::string& rel) {
   if (folder.empty()) return "";  // an index's app.toml (P9): no folder yet, the path's form alone
   std::error_code ec;
   const fs::path base = fs::canonical(folder, ec), real = fs::canonical(folder / normal, ec);
-  if (ec) return "the folder has no " + rel;
+  if (ec) return "'" + rel + "' isn't in the folder";  // "launch 'bin/x' isn't in the folder" (QA N12)
   const auto [end, _] = std::ranges::mismatch(base, real);
   if (end != base.end() || real == base) return "'" + rel + "' leads out of the app's folder";
   return "";
@@ -1876,6 +1876,8 @@ int app_open(Args& a) {
 int app_check(Args& a) {
   const fs::path folder = fs::absolute(a.arg(0).empty() ? fs::current_path() : fs::path(a.arg(0))).lexically_normal();
   const fs::path file = folder / "app.toml";
+  if (std::error_code ec; !fs::is_directory(folder, ec))  // a path that isn't there is said so, not as a folder without an app.toml (QA N12)
+    throw say(fs::exists(folder, ec) ? "paperboat.msg.not-a-folder" : "paperboat.msg.no-folder", {{"path", folder.string()}}, 2);
   if (std::error_code ec; !fs::is_regular_file(file, ec)) throw say("paperboat.msg.no-app-toml", {{"folder", folder.string()}}, 2);
   std::vector<std::string> problems;
   toml::table t;

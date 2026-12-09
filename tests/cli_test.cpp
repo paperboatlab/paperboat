@@ -519,6 +519,12 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
   CHECK(json::parse(ok.stdout_text)["name"] == "good");
   CHECK_THAT(cli({"app", "check", good.string()}).stdout_text, ContainsSubstring("good is a good app.toml"));
   CHECK_THAT(cli({"app", "check", kHome.string()}).stderr_text, ContainsSubstring("has no app.toml"));
+  // QA N12: a path that isn't there, or isn't a folder, is said so
+  const auto none = cli({"app", "check", (kHome / "nonexistent").string()});
+  CHECK(none.exit_code == 2);
+  CHECK_THAT(none.stderr_text, ContainsSubstring("no folder " + (kHome / "nonexistent").string()));
+  CHECK_THAT(none.stderr_text, !ContainsSubstring("has no app.toml"));
+  CHECK_THAT(cli({"app", "check", (good / "app.toml").string()}).stderr_text, ContainsSubstring("app.toml is not a folder"));
   fs::create_directories(kHome / "outside");
   std::ofstream(kHome / "outside" / "run") << "#!/bin/sh\n";
   // each line: what replaces a field of the good one (a key's whole line), and what the check says of it
@@ -530,13 +536,13 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
       {"launch", "", "launch is missing"},
       {"launch", "launch = \"../outside/run\"", "isn't a path inside the app's folder"},
       {"launch", "launch = \"/bin/sh\"", "isn't a path inside the app's folder"},
-      {"launch", "launch = \"bin/nothing\"", "the folder has no bin/nothing"},
+      {"launch", "launch = \"bin/nothing\"", "launch 'bin/nothing' isn't in the folder"},
       {"launch", "launch = \"bin/out\"", "leads out of the app's folder"},
       {"port", "", "port is missing"},
       {"port", "port = 80", "must be a port number"},
       {"port", "port = \"30475\"", "must be a port number"},
       {"icon", "icon = \"../icon.png\"", "icon '../icon.png' isn't a path inside"},
-      {"icon", "icon = \"none.png\"", "the folder has no none.png"},
+      {"icon", "icon = \"none.png\"", "icon 'none.png' isn't in the folder"},
       {"icon", "icon = \"bin/serve\"", "must be a .png or an .svg"},
       {"runtimes", "runtimes = [\"julia\"]", "runtimes is a list of runtimes"},
       {"commands", "commands = [\"good-go\", \"app\"]", "has 'app', a word of paperboat's own"},
