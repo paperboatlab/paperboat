@@ -571,6 +571,8 @@ std::string out_of_memory() {
   return "the station ran out of memory: a station may use " + std::to_string(module_cache::kStationMemory >> 30) + " GiB";
 }
 
+std::map<std::string, std::vector<std::string>> schema_keys(const fs::path&) { return {}; }  // not yet
+
 StationModule load(const fs::path& wasm, const fs::path& descriptor, const fs::path& cache_root) {
   StationModule m{.engine = module_cache::station_engine(), .module = nullptr, .descriptor = read_file(descriptor, "descriptor"),
                   // absolute: a bare "descriptor.toml" (run from the station's folder) has no parent, and the module

@@ -9,6 +9,7 @@
 #include <ixwebsocket/IXWebSocket.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <condition_variable>
@@ -115,12 +116,14 @@ struct Client {
 struct Live {
   int pid = -1;
   int port = 0;
-  Live(const fs::path& module, const fs::path& descriptor) {
+  Live(const fs::path& module, const fs::path& descriptor, std::vector<std::pair<std::string, std::string>> more = {}) {
     static int next = 47600 + static_cast<int>(::getpid() % 200);
     port = next++;
+    auto e = env();
+    e.insert(e.end(), more.begin(), more.end());
     pid = ProcessRunner::run_detached({kHost.string(), "--module", module.string(), "--descriptor", descriptor.string(), "--port",
                                        std::to_string(port)},
-                                      {}, env(), home() / ("host-" + std::to_string(port) + ".log"));
+                                      {}, e, home() / ("host-" + std::to_string(port) + ".log"));
     REQUIRE(pid > 0);
   }
   ~Live() {
@@ -188,6 +191,80 @@ TEST_CASE("paperboat-station serves the Station page live: the handshake, and a 
     INFO("sample " << i);
     CHECK(got[i] == want[i]);
   }
+  client->ws.stop();
+}
+
+// QA of 0.6.0, N2: this host's SDK says the hello's `server`, a toolkit's `plugin` and a log's `msg`, which Simplicial
+// 0.3.0's schema refuses, so its `paperboat check` failed every C++ station's smoke test. The host sends only what the
+// app's schema accepts.
+namespace {
+using Defs = std::map<std::string, std::vector<std::string>>;
+// An app folder with a protocol schema: each definition takes its keys and nothing else (those in `open`: any key)
+fs::path app_with_schema(const std::string& name, const Defs& defs, bool release, const std::vector<std::string>& open = {}) {
+  const fs::path app = home() / name;
+  const fs::path dir = release ? app / "share" / "paperboat" / "protocol" / "schema" : app / "protocol" / "schema";
+  fs::create_directories(dir);
+  json all = json::object();
+  for (const auto& [def, keys] : defs) {
+    json props = json::object();
+    for (const auto& k : keys) props[k] = json::object();
+    all[def] = {{"type", "object"}, {"properties", props}};
+    if (std::ranges::find(open, def) == open.end()) all[def]["additionalProperties"] = false;
+  }
+  std::ofstream(dir / "paperboat-0.schema.json") << json{{"$defs", all}}.dump(2);
+  return app;
+}
+// Simplicial 0.3.0's (protocol/schema/paperboat-0.schema.json at v0.3.0): the definitions 0.4.0 adds a key to
+const Defs k030 = {
+    {"hello", {"type", "protocol", "engine", "version", "station", "run", "toolkits", "native", "flows", "binary"}},
+    {"ToolkitStatus", {"name", "repo", "description", "installed", "required", "version", "versions", "default", "builtin", "blocks", "packages", "busy"}},
+    {"log", {"type", "level", "text", "node"}},
+};
+}  // namespace
+
+TEST_CASE("what the engine accepts comes from the app's protocol schema: a release's or a checkout's; none, or an open definition, is every key") {
+  CHECK(paperboat::station::schema_keys(app_with_schema("rel030", k030, true)) == k030);
+  const auto checkout = paperboat::station::schema_keys(app_with_schema("co040", {{"hello", {"type", "server"}}, {"scene", {"type"}}}, false, {"scene"}));
+  CHECK(checkout == Defs{{"hello", {"server", "type"}}});  // an open definition is left out: sent whole
+  CHECK(paperboat::station::schema_keys(home() / "no-such-app").empty());
+  const fs::path bad = home() / "bad" / "protocol" / "schema";
+  fs::create_directories(bad);
+  std::ofstream(bad / "paperboat-0.schema.json") << "{ not json";
+  CHECK(paperboat::station::schema_keys(home() / "bad").empty());
+}
+
+TEST_CASE("a station served for Simplicial 0.3.0 sends what its schema accepts; with no app named, every key") {
+  const fs::path app = app_with_schema("simplicial-030", k030, true);
+  const auto only = [](const json& object, const std::vector<std::string>& keys) {
+    for (const auto& [k, _] : object.items()) {
+      INFO(k);
+      CHECK(std::ranges::find(keys, k) != keys.end());  // additionalProperties: false holds
+    }
+  };
+  {
+    Live host(kModule, kDescriptor, {{"PAPERBOAT_APP_DIR", app.string()}});
+    auto client = host.connect();
+    REQUIRE(client->wait_for("graph.load"));
+    const auto hello = of_type(client->all(), "hello");
+    REQUIRE(hello.size() == 1);
+    only(hello[0], k030.at("hello"));
+    CHECK_FALSE(hello[0].contains("server"));
+    CHECK(hello[0]["engine"] == "module-station");
+    for (const auto& t : hello[0].value("toolkits", json::array())) only(t, k030.at("ToolkitStatus"));
+    client->ws.send(json({{"type", "toolkit.install"}}).dump());  // no name: a log of Simplicial's own message
+    REQUIRE(client->wait_for("log"));
+    const auto log = of_type(client->all(), "log").back();
+    only(log, k030.at("log"));
+    CHECK(log.contains("text"));
+    client->ws.stop();
+  }
+  Live host(kModule, kDescriptor);
+  auto client = host.connect();
+  REQUIRE(client->wait_for("graph.load"));
+  CHECK(of_type(client->all(), "hello").at(0).contains("server"));
+  client->ws.send(json({{"type", "toolkit.install"}}).dump());
+  REQUIRE(client->wait_for("log"));
+  CHECK(of_type(client->all(), "log").back().contains("msg"));
   client->ws.stop();
 }
 

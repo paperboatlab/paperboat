@@ -11,8 +11,10 @@
 #include <bit>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "paperboat/module_cache_wasmtime.hpp"
 
@@ -49,5 +51,15 @@ inline double canonical(double v) { return v != v ? std::bit_cast<double>(std::u
 
 // What a run's failure says when the module ran out of memory: the station's limit (module_cache::kStationMemory).
 std::string out_of_memory();
+
+// What the engine in `app` accepts (QA of 0.6.0, N2): the properties of each definition of its protocol schema that
+// takes no others, by name (`hello`, `log`, `ToolkitStatus`…), from <app>/share/paperboat/protocol/schema/
+// paperboat-0.schema.json (a release) or <app>/protocol/schema/… (a checkout); Simplicial's core::set_schema_keys.
+// Simplicial 0.3.0's refuses the hello's `server`, a toolkit's `plugin` and a log's `msg`, which this host's SDK sends.
+// Empty when there is no schema to read: then every message is sent whole.
+std::map<std::string, std::vector<std::string>> schema_keys(const fs::path& app);
+// The app whose station this host serves: $PAPERBOAT_APP_DIR, which paperboat sets when it runs an app's command or
+// session (`paperboat check` runs Simplicial's), so the engine that checks the station reads a hello it accepts.
+inline constexpr const char* kAppDirEnv = "PAPERBOAT_APP_DIR";
 
 }  // namespace paperboat::station

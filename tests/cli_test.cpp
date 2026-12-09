@@ -445,6 +445,9 @@ TEST_CASE("app.toml: an app no apps.toml lists installs from its folder, opens, 
   const auto go = cli({"patio-go", "x"}, data);
   CHECK(go.ok());
   CHECK(go.stdout_text == "patio got: patio-go x\n");
+  // what it starts finds the app's folder (QA of 0.6.0, N2: paperboat-station reads its engine's schema there)
+  std::ofstream(src / "bin" / "cli") << "#!/bin/sh\necho \"$PAPERBOAT_APP_DIR\"\n";
+  CHECK(cli({"patio-go", "x"}, data).stdout_text == (kHome / "apps" / "patio").string() + "\n");
   const auto o = cli({"app", "open", "patio", p1.string(), "--no-open", "--json"}, data);
   INFO(o.stdout_text << o.stderr_text);
   REQUIRE(o.ok());
