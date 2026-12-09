@@ -6891,10 +6891,15 @@ void install_waiting(Args& a) { try_waiting(a); }
 int index_list(Args& a) {
   json out = json::array();
   for (const auto& s : index_sources()) {
-    json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}, {"signed", !s.key.empty()}};
+    json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}, {"signed", !s.key.empty()},
+                {"fetched", nullptr}};
     try {
       std::shared_ptr<IndexRead> reading;
       refresh_index(s, false, reading);
+      if (git_index(s.source)) {  // when its copy was fetched (UTC, ISO 8601): the Launcher's "read 2 h ago" (P9, M1)
+        std::ifstream in(index_dir(s) / ".paperboat-fetched");
+        if (std::string t; std::getline(in, t) && !t.empty()) row["fetched"] = t;
+      }
       read_index(s, "\x01");  // its index.toml (and signature) only: no package is named so
       std::size_t n = 0;
       std::error_code dec;

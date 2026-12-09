@@ -35,12 +35,18 @@ have installed and those of the built-in list (``paperboat app list``). Each car
 came from:
 
 - **its index**, *signed* when the index has a key: every app in an index is paperboatlab's. The card
-  shows its **Package**; click it to open the package on the Packages page. **Install** installs that
+  shows its **Package**; click it to open the package on the Packages page. Beside it, what the package
+  brings: the packages the app pins (*brings julixplot*), else its add-ons when it has more than the app
+  and its examples (*7 add-ons*), else its examples (*10 examples*). **Install** installs that
   package, and **Update to** a newer version when its index has one.
 - **your checkout** (Install from a folder…, ``paperboat app install <app> --from <folder>``): yours,
-  with no package; it updates with your git, not the index, so it has no Update.
-- **from a file** or **from a folder**, *unverified*: a ``.pbpkg`` or a folder you installed by hand.
-  An app from another publisher comes only this way.
+  with no package; its Version is *your checkout*. It updates with your git, not the index, so it has
+  no Update.
+- **from a file** or **from a folder**, *unverified*: a ``.pbpkg`` or a folder you installed by hand,
+  the file's name beside its package. An app from another publisher comes only this way.
+
+The page's head counts the apps, those installed and those in an index you haven't installed, and says
+when your indexes were last read (*paperboatlab read 2 h ago*).
 
 An app has its own mark. An app Paperboat has no mark for shows its own icon (``icon`` in its
 ``app.toml``), and an app with none the Paperboat mark.

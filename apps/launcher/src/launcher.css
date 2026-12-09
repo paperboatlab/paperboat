@@ -78,6 +78,7 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .af .plink { font: var(--size-2xs) var(--font-mono); color: var(--text); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .af .plink:hover, .af .plink:focus-visible { color: var(--accent); }
 .af .newer { font-size: var(--size-2xs); color: var(--accent); }
+.af .more { font-size: var(--size-2xs); color: var(--text-muted); }
 .acard.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .afoot .small { font-size: var(--size-2xs); font-family: var(--font-mono); }
 .afoot { display: flex; gap: 6px; align-items: center; margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--line); position: relative; }

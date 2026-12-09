@@ -5322,6 +5322,7 @@ TEST_CASE("index add, list, remove; search and provides read every index", "[cli
   REQUIRE(j.size() == 1);
   CHECK(j[0]["name"] == "lab");
   CHECK(j[0]["packages"] == 2);
+  CHECK(j[0]["fetched"].is_null());  // a folder: read where it is, never fetched
   CHECK(cli({"index", "add", "lab", lab.string()}).exit_code == 2);  // a name once
 
   j = json::parse(cli({"package", "search", "contr", "--json"}).stdout_text);
@@ -5371,6 +5372,10 @@ TEST_CASE("index add refuses what isn't an index; a git index is cloned and upda
   git({"commit", "-q", "-m", "two"});
   REQUIRE(cli({"index", "update", "remote"}).ok());
   CHECK(json::parse(cli({"package", "search", "control", "--json"}).stdout_text)[0]["version"] == "0.4.0");
+  // when its copy was fetched, for the Launcher's "read 2 h ago" (P9, M1)
+  const json fetched = json::parse(cli({"index", "list", "--json"}).stdout_text)[0]["fetched"];
+  REQUIRE(fetched.is_string());
+  CHECK_THAT(fetched.get<std::string>(), Catch::Matchers::Matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z"));
   REQUIRE(cli({"index", "remove", "remote"}).ok());
   CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "remote"));
 }

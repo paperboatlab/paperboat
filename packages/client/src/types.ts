@@ -32,6 +32,8 @@ export interface App {
   available?: string | false | null;
   /** GitHub didn't answer, so `available` is the kept copy: its hourly limit is used up, or it is out of reach; asked again at `retry` (Unix time). */
   stale?: {reason: 'limit' | 'offline'; retry: number} | null;
+  /** The packages that come with it, as its app.toml pins them (`{julixplot: "0.2.0"}`). */
+  packages?: Record<string, string>;
   /** The package that holds it (P9: an app is a package), installed or in an index; null for a checkout or an app no index has. */
   package?: string | null;
   /** Where it came from: an index, a .pbpkg file, a folder (`package install --from`), a checkout (`app install --from`),
