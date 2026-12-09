@@ -1498,6 +1498,24 @@ fs::path put_aside(const std::string& app) { return paths::home() / "apps" / (".
 
 // An app from an archive (P9): copied, never linked, from `from` (the archive's folder in the cache) to <home>/apps/<app>.
 // As `app install --from` it needs an app.toml naming it (or an apps.toml entry), and no clash with an installed app.
+void refuse_links_out(const fs::path& dir, const std::string& what);
+
+// The copy takes only the app's folder (review of #489): a link in it is kept as a link, so one that leaves that folder
+// would lead into <home>/apps, and one by its full path to the folder unpacked or fetched for the install, which goes.
+// The folder itself must not be a link either: its link, not the app, would be copied.
+void refuse_app_links_out(const std::string& app, const fs::path& from) {
+  const auto refuse = [&](const std::string& what) {
+    throw Failure("the app " + app + "'s folder " + what + ", so nothing was installed: the copy in your apps' folder would lead elsewhere", 2);
+  };
+  std::error_code ec;
+  if (fs::is_symlink(from, ec)) refuse("is a link (" + fs::read_symlink(from, ec).string() + ")");
+  refuse_links_out(from, "app's folder");
+  for (auto it = fs::recursive_directory_iterator(from, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+    if (it->is_symlink(ec))
+      if (const fs::path to = fs::read_symlink(it->path(), ec); to.is_absolute())
+        refuse("has a link by its full path (" + it->path().lexically_relative(from).string() + " → " + to.string() + ")");
+}
+
 void install_app_copy(Args& a, const std::string& app, const fs::path& from, const std::string& version) {
   const auto own = app_manifest(from);
   if (own && (*own)["name"].value_or(std::string()) != app)
@@ -1509,6 +1527,7 @@ void install_app_copy(Args& a, const std::string& app, const fs::path& from, con
     throw say("paperboat.msg.app-addon-no-launch", {{"app", app}, {"launch", e["launch"].value_or(std::string())}}, 2);
   if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
   refuse_clashes(app, e);
+  refuse_app_links_out(app, from);
   const fs::path apps = paths::home() / "apps", fresh = apps / ("." + app + ".new");
   std::error_code ec;
   fs::create_directories(apps);

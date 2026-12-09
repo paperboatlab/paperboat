@@ -3637,6 +3637,35 @@ TEST_CASE("an app from a .pbpkg is a copy of its own; from a package's folder, a
   fs::remove_all(kHome);
 }
 
+// review of #489: the copy takes only the app's folder and keeps its links as links, so a link that leaves that folder
+// (still inside the package) or names a place by its full path would lead into <home>/apps or to the unpacked folder,
+// which goes (that one the unpack refuses already). Refused, with nothing installed.
+TEST_CASE("an app from a .pbpkg whose folder links outside itself is refused, nothing installed", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data", out = kHome / "out";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path dir = package_folder("qfile", "[[addon]]\nkind = \"app\"\nname = \"qfile\"\nsource = { path = \"app\" }\n");
+  fs::copy(app_folder("qfile", 47267), dir / "app", fs::copy_options::recursive);
+  fs::create_directories(dir / "shared");
+  std::ofstream(dir / "shared" / "lib.txt") << "shared";
+  for (const auto& [link, to] : std::vector<std::pair<std::string, fs::path>>{{"lib.txt", "../shared/lib.txt"}, {"abs.txt", dir / "app" / "icon.png"}}) {
+    fs::remove_all(dir / "app" / "lib.txt"), fs::remove_all(dir / "app" / "abs.txt");
+    fs::create_symlink(to, dir / "app" / link);
+    fs::remove_all(out);
+    REQUIRE(cli({"package", "pack", dir.string(), "--to", out.string()}).ok());
+    const auto r = cli({"package", "install", "--from", (out / "qfile-1.0.0.pbpkg").string()}, data);
+    INFO(link << " → " << to << "\n"
+              << r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was installed"));
+    CHECK_FALSE(fs::exists(fs::symlink_status(kHome / "apps" / "qfile")));
+    CHECK_FALSE(fs::exists(fs::symlink_status(kHome / "apps" / ".qfile.new")));
+    CHECK(cli({"package", "doctor"}, data).ok());
+  }
+  fs::remove_all(kHome);
+}
+
 // review of #468: the cache holds only what passed its SHA-256 check here; a folder under that name that no checked
 // download kept (a killed command's, anyone's) is never taken for the archive
 TEST_CASE("archive sources: a folder in the cache that no checked download kept is fetched again", "[cli][package-install][archive]") {
