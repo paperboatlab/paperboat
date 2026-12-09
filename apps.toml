@@ -13,6 +13,8 @@
 #                so the next app takes 30475; up to 30499. Further folders of any app
 #                take the first free port in 30500-30599
 #   commands     words it adds: before it is installed, `paperboat <word>` says to install it
+#   hosts        the add-on kinds it hosts, as its addons.toml declares them; a word of paperboat's own that is
+#                one of them (`toolkit`) is its to add to (QA of 0.6.0, N3)
 #   opens        the file types it owns (extensions, no dot): another app opens such a file in it, by a morph
 #                of the window or in a new window (paperboat-ui#116)
 #   uses         the add-on kinds it uses (pb#258): packages.changed for one of them reaches it. The kinds it declares
@@ -29,7 +31,8 @@ description = "The hub of your work: notes, cells and every app's files"
 runtimes    = ["julia@1.11", "python@3.12"]
 launch      = "bin/malachite"
 port        = 30474
-commands    = []
+commands    = ["hub"]
+hosts       = ["template"]
 opens       = ["md"]
 uses        = ["julia-package", "python-package"]
 
@@ -67,5 +70,6 @@ description = "Visual flow, station and block-diagram simulation"
 runtimes    = []
 launch      = "bin/simplicial"
 port        = 30471
-commands    = ["station", "run", "build", "deps", "check", "pack", "new", "open"]
+commands    = ["station", "run", "build", "deps", "check", "pack", "new", "open", "toolkit", "library"]
+hosts       = ["toolkit", "subsystem-library"]
 opens       = ["psf", "pst"]

@@ -50,7 +50,8 @@ app's CI runs.
    port        = 30474
    icon        = "icon.png"
    runtimes    = ["julia@1.11", "python@3.12"]
-   commands    = []
+   commands    = ["hub"]
+   hosts       = ["template"]
    opens       = ["md"]
    uses        = ["julia-package", "python-package"]
 
@@ -77,8 +78,14 @@ app's CI runs.
    * - ``runtimes``
      - pulled at install, each ``<runtime>@<version>``
    * - ``commands``
-     - the first words it adds; not a word of paperboat's own, and every first word its ``commands.toml``
-       adds is listed
+     - the first words it adds; every first word its ``commands.toml`` adds is listed. A word of
+       paperboat's own only when it is a kind the app hosts: Simplicial adds ``toolkit install`` to
+       paperboat's ``toolkit list`` and ``toolkit info``
+   * - ``hosts``
+     - optional: the add-on kinds it hosts. Given, it is exactly the kinds its ``addons.toml`` declares
+       (``[[handles]]``), never one paperboat installs itself (``app``, ``runtime``, ``example``); in the
+       index, a kind is one app's. An app without it hosts its kinds as before 0.6.0, but adds to no word of
+       paperboat's own
    * - ``opens``, ``uses``, ``packages``
      - as in ``apps.toml``, below
 
@@ -117,6 +124,8 @@ docs site reads it too, so an app listed here gets a site at ``/apps/<name>/``. 
      - its home port, one per app (30470-30499); further folders take 30500-30599
    * - ``commands``
      - words it adds: before it is installed, ``paperboat <word>`` says to install it
+   * - ``hosts``
+     - the add-on kinds it hosts, as in ``app.toml``: ``["toolkit", "subsystem-library"]``
    * - ``opens``
      - the file types it owns, extensions without the dot: ``["md"]``
    * - ``uses``

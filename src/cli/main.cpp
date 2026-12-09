@@ -506,7 +506,17 @@ std::vector<std::string> app_words(const toml::table& e) {
 // with one needs none. It has no version and no repo: the version is its package's, and so is where it comes from.
 
 const std::vector<std::string_view> kAppKeys = {"name", "label", "description", "launch", "port", "icon",
-                                                "runtimes", "commands", "opens", "uses", "packages"};
+                                                "runtimes", "commands", "opens", "uses", "packages", "hosts"};
+
+// The add-on kinds an app hosts (its `hosts`): the ones its addons.toml declares, as listed; a value that isn't a string
+// is skipped.
+std::vector<std::string> app_hosts(const toml::table& e) {
+  std::vector<std::string> out;
+  if (const auto* h = e["hosts"].as_array())
+    for (const auto& x : *h)
+      if (const auto k = x.value<std::string>()) out.push_back(*k);
+  return out;
+}
 
 // A path an app.toml names in its folder (`launch`, `icon`): relative, and inside it once its links are followed.
 std::string inside_folder(const fs::path& folder, const std::string& rel) {
@@ -564,7 +574,24 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
         }))
       bad("runtimes", "is a list of runtimes, each <runtime>@<version>: [\"julia@1.11\"]");
   }
-  std::set<std::string> platform;  // the platform's own first words: an app can't take one
+  // the add-on kinds it hosts (QA of 0.6.0, N3): never one of the platform's own (kinds.toml)
+  std::set<std::string> own_kinds;
+  try {
+    for (const auto& h : entries(load_toml("kinds.toml"), "handles")) own_kinds.insert(h["kind"].value_or(std::string()));
+  } catch (const std::exception&) {  // no kinds.toml beside this build: app, runtime and example, as it ships
+    own_kinds = {"app", "runtime", "example"};
+  }
+  if (const auto* h = t.get("hosts")) {
+    if (!h->as_array()) bad("hosts", "is a list of add-on kinds: hosts = [\"toolkit\"]");
+    else
+      for (const auto& x : *h->as_array()) {
+        const auto k = x.value<std::string>();
+        if (!k || !std::regex_match(*k, std::regex("[a-z][a-z0-9-]*"))) bad("hosts", "has a kind that isn't one: lower case letters, digits and -");
+        else if (own_kinds.contains(*k)) bad("hosts", "has '" + *k + "', a kind paperboat installs itself");
+      }
+  }
+  const auto hosts = app_hosts(t);
+  std::set<std::string> platform;  // the platform's own first words: an app can't take one, but the name of a kind it hosts
   for (const auto& c : registry())
     if (c.app.empty()) platform.insert(words(c.name).front());
   if (const auto* c = t.get("commands")) {
@@ -573,8 +600,27 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
       for (const auto& x : *c->as_array()) {
         const auto w = x.value<std::string>();
         if (!w || !std::regex_match(*w, std::regex("[a-z][a-z0-9-]*"))) bad("commands", "has a word that isn't one: lower case letters, digits and -");
-        else if (platform.contains(*w)) bad("commands", "has '" + *w + "', a word of paperboat's own");
+        else if (platform.contains(*w) && std::ranges::find(hosts, *w) == hosts.end())
+          bad("commands", "has '" + *w + "', a word of paperboat's own (an app adds to it only for a kind it hosts: hosts = [\"" + *w + "\"])");
       }
+  }
+  // given, hosts lists the kinds its addons.toml declares, no more and no less; an app without it (every one before
+  // 0.6.0) hosts its kinds as before, but adds to none of paperboat's words
+  if (std::error_code ec; !t.contains("hosts")) {
+  } else if (!folder.empty() && fs::is_regular_file(folder / "addons.toml", ec)) {
+    try {
+      std::set<std::string> declared;
+      for (const auto& h : entries(toml::parse_file((folder / "addons.toml").string()), "handles"))
+        if (const auto k = h["kind"].value<std::string>()) declared.insert(*k);
+      for (const auto& k : declared)
+        if (std::ranges::find(hosts, k) == hosts.end()) bad("hosts", "lacks '" + k + "', a kind its addons.toml declares");
+      for (const auto& k : hosts)
+        if (!declared.contains(k)) bad("hosts", "has '" + k + "', which its addons.toml doesn't declare");
+    } catch (const std::exception& e) {
+      out.push_back((folder / "addons.toml").string() + ": " + e.what());
+    }
+  } else if (!folder.empty() && !hosts.empty()) {
+    bad("hosts", "names kinds, but the folder has no addons.toml declaring them");
   }
   // what its commands.toml adds must be listed, so that before it is installed `paperboat <word>` says to install it
   if (std::error_code ec; !folder.empty() && fs::is_regular_file(folder / "commands.toml", ec)) {
