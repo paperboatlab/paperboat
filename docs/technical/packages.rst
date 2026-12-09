@@ -174,8 +174,8 @@ Once its package is installed, ``example list`` and ``example search`` list an e
 ``--package <name>`` lists one package's, and every app's Ctrl+K has it as **Open example: …** (the apps
 read ``example list --app <app>``). ``--json`` gives each entry ``source`` (``package``, ``local`` or
 ``examples``), ``package``, ``version`` and ``root`` (``<PAPERBOAT_HOME>/examples``, so the folder is
-``<root>/<package>/<example>`` as for paperboat-examples' ``<root>/<group>/<example>``). Until
-paperboat-examples is retired (P9), its groups are listed too; a package example with the same id wins.
+``<root>/<package>/<example>`` as for paperboat-examples' ``<root>/<group>/<example>``). While
+paperboat-examples still has groups, they are listed too; a package example with the same id wins.
 
 ``example open <package>/<example>`` opens it in place, read-only, as every example. For a package you
 don't have, whose newest version in an index has that example, it offers to install the package: in a
@@ -280,7 +280,7 @@ reports, one line each, with the command that fixes it:
   paid, optional or skipped one isn't expected): "qa-crayons 0.2.0 asks for julia-package Crayons,
   which isn't recorded as its". When that add-on is loose at another version, it says so instead:
   "julia-package Crayons 4.1.1 is loose, but qa-crayons 0.2.0 asks for it at 4.1.0". Either way:
-  remove the package, then install it again (QA's NEW-3).
+  remove the package, then install it again.
 
 ``--fix`` adopts what is installed but not recorded (as ``loose``), drops loose records with
 nothing behind them, and installs the add-ons still waiting for a kind that is taken now. It never deletes an add-on. It never drops a record a package brought (it says
@@ -321,7 +321,7 @@ waiting for their kind, and the kinds. It changes nothing.
 Packages that come with an app
 ------------------------------
 
-An app can bring packages with it: they are the app's, not your choice (RFC §8). Its ``app.toml``
+An app can bring packages with it: they are the app's, not your choice. Its ``app.toml``
 (or, for an app without one, its ``apps.toml`` entry) pins each at an exact version,
 ``packages = { julixplot = "0.4.1" }``:
 
@@ -402,7 +402,7 @@ is Julia's, not Paperboat's, and still comes first in that folder.
   a package the user already has. ``package list python`` lists everything the venv has, dependencies
   too, so a package added again that was already there (as another's dependency) is recorded as there
   before, and its remove leaves it.
-- **Checked first** (the RFC's §7): before anything goes in, the adds run on a scratch copy of what
+- **Checked first:** before anything goes in, the adds run on a scratch copy of what
   every folder has (for Julia, ``Pkg`` resolves them on a copy of ``@paperboat``, without precompiling: the real add
   precompiles, and reuses what the check downloaded). For Python, pip resolves the adds with the user's
   top-level packages asked for again and everything the user has pinned, as a dry run (in a scratch venv
@@ -450,7 +450,7 @@ named as the runtime lists it (``JulixPlot.jl`` is the Julia package ``JulixPlot
 **By name, from a package.** A name the runtime's registry hasn't (JulixPlot isn't in Julia's General) can still be
 a package's add-on in the indexes. ``addon add julia-package JulixPlot`` then fails with the registry's words and
 the package to install: ``JulixPlot comes in the package julixplot: paperboat package install julixplot``. JulixPlot
-is to be the free package ``julixplot`` in paperboat-index (the RFC's §13, P8), which installs it at its pinned tag
+is to be the free package ``julixplot`` in paperboat-index, which installs it at its pinned tag
 and commit for every folder, with its example. It isn't in the index yet (paperboat-index#5): installing it by name
 comes with the next release; until then, add it from its repository at a tag, as above.
 
@@ -495,7 +495,7 @@ Each add-on gets one state in the plan (``--dry-run`` shows the plan and install
    anyway, yours is put back at the version you had, loose as it was. The refusal names it: "…; or
    paperboat package install modelica-standard-library --replace, which puts 4.0.0+maint.om in its
    place". This is how an MSL that Articula 0.3.0 added itself (Modelica 4.1.0, loose) makes way
-   for the index's ``modelica-standard-library`` (QA of P8, B4). Held by another package, it stays
+   for the index's ``modelica-standard-library``. Held by another package, it stays
    a conflict.
 ``pending``
    No installed app or runtime takes its kind. It is recorded as waiting, with its own source, and
@@ -768,7 +768,7 @@ otherwise it leaves it for the next command.
 
 While another process holds it, a changing command is refused before it reads or changes anything,
 with exit 2, in the holder's own words. The holder writes its command in the lock file while it holds it
-and clears it as it lets go. The Launcher's toast says the same words (pb#351, pb#352, QA's NEW-3):
+and clears it as it lets go. The Launcher's toast says the same words (pb#351, pb#352):
 
 .. code-block:: text
 
@@ -986,7 +986,7 @@ library), and ``range`` is read by the version rule below. ``have`` is optional:
 
 ``have`` is the version you have, and ``from`` is where it came from: the package, ``loose``, or ``""`` (the
 app's own). A package's add-on is compared at the version it was installed at; one recorded before versions were
-(an app's kind, before QA's N2) is taken at the version its package's kept manifest gives it, as an install records it
+(an app's kind, in an older ``installed.toml``) is taken at the version its package's kept manifest gives it, as an install records it
 now, else at its package's version. Only a loose add-on with no version (a checkout) fits any range. ``install`` is ``{package, version, update, index}``, the newest version of the package that has it in
 range. ``update`` is true when you already have that package; ``index`` is the name of the index it comes from,
 for an app to say ("optimization ^0.2 · from paperboat-index"). It is ``null`` whenever no version is known to
@@ -1016,7 +1016,7 @@ Each is a need of kind ``package``. One that lives in the hub is wanted at exact
 there says, and its row has ``path``, the folder (absolute), installed or not, and so does its ``install``; it has no ``index``. It is yours only when you
 installed it from that folder: a package of the same name from another source is said in ``have`` and
 ``from``, but the row is ``missing`` and offers the hub's (``update`` false: the source is part of a
-package's identity, RFC §6.5). The hub's own at a newer version than the hub says is ``newer``. A path that
+package's identity). The hub's own at a newer version than the hub says is ``newer``. A path that
 leaves the hub, or a folder with no ``.malachite/hub.toml``, is refused.
 
 The version rule

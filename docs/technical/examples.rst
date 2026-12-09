@@ -98,4 +98,4 @@ package's own source, then release it).
 
 How each kind runs headless (a station's own ``--run``, Julia scripts with ``julia``, Modelica models
 with ``omc`` through a shim, a hub's notes with Malachite's index) is in paperboat-examples'
-``docs/golden.md`` until its groups move into their apps' packages (P9).
+``docs/golden.md``, while its groups are not yet in their apps' packages.

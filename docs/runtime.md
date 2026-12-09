@@ -174,7 +174,7 @@ with Pkg's words and `@paperboat` is left as it was. An example reads it from th
   ones. Every lease of the runtime mounts it read-only at `/work/user` (natively, the same folder, read-only in a
   read-only lease's sandbox), so only the package scripts write it.
 - **A `[deps] shared` runtime (Julia):** the user volume is the shared volume itself, and every project lease that
-  isn't read-only mounts that read-write, as before P5. So any folder's code can change what every folder has
+  isn't read-only mounts that read-write. So any folder's code can change what every folder has
   (`@paperboat` too), as it could already change the shared depot's packages; only an example's (read-only) lease
   can't. Natively, a `/work/user` entry in such a runtime's `[env]` path list is dropped.
 - `runtime prune` never removes it.
@@ -246,7 +246,7 @@ The client writes the inputs, then `seq` (release); the runtime waits for `seq` 
 it was when `shm` came (0 in a new file; a call may follow `shm`'s reply at once) (a short
 spin, then `FUTEX_WAIT` on the shared word), calls the method with a `Vector{Float64}` / `list[float]`
 and answers in the reply slot the same way. `seq = 0xFFFFFFFF` closes the channel. Little-endian,
-x86-64 and arm64. Measured: ~7 µs a call across a container with futex wake, ~1 µs spinning (RFC §3).
+x86-64 and arm64. Measured: ~7 µs a call across a container with futex wake, ~1 µs spinning.
 
 ## The precompile cache: station modules
 

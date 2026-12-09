@@ -6,8 +6,8 @@ pass. paperboat's package workflow (at its own commit) and each app's release wo
 nightly against the newest betas, and on demand with versions. A fork's `v*` tag runs paperboat's whole release gate,
 journeys included, and publishes nothing: that is how a change to the gate is tried.
 
-They moved here from paperboat-examples (P9, pb#261). The examples they open (`hubs/my-hub`, `julix/03-julixplot`,
-`modelica/01-decay`) are still that repository's until each group is in its app's: CI checks it out at a pin
+The examples they open (`hubs/my-hub`, `julix/03-julixplot`,
+`modelica/01-decay`) come from paperboat-examples until each group is in its app's package: CI checks it out at a pin
 (`EXAMPLES` in the workflow), and a local run reads a checkout beside this one (`../../paperboat-examples` from here) or
 `JOURNEYS_EXAMPLES`.
 

@@ -14,7 +14,7 @@ From ``config``'s ``app.toml`` section and ``docs/apps.md``:
    label, its ``launch``, the next free home port, the runtimes it pulls, an ``icon``; ``uses``, the
    add-on kinds it acts on when they change, and ``packages``, the packages that come with it
    (:doc:`packages`). Its CI runs ``paperboat app check``, which says every problem. Until the app is in
-   the index (P9), its entry in ``apps.toml`` is kept beside it, for older ``paperboat``.
+   the package index, keep its entry in ``apps.toml`` beside it, for a ``paperboat`` that doesn't read ``app.toml``.
 2. A release carrying ``<name>-<version>.tar.gz`` with one top folder; during development,
    ``paperboat app install <name> --from <folder>`` links a checkout (no ``apps.toml`` entry needed
    once it has an ``app.toml``).

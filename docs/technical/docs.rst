@@ -16,6 +16,15 @@ How they are published
 - Warnings are errors (``-W``): every page must be in a toctree, every link must resolve.
 - ``docs/site/build.py`` copies only ``docs/``: never include a file from outside it.
 
+Fixing the docs after a release
+-------------------------------
+
+The site's default docs come from the ``release`` branch: the latest release tag, plus docs fixes
+for it. A fix for the released version is a pull request against ``release``, and lands on ``main``
+too. Docs for what is on ``main`` but not released stay on ``main``, and no code goes on
+``release``. At each release, ``release`` moves to the new tag. The routine is in paperboatlab.github.io's
+`Release branches <https://github.com/paperboatlab/paperboatlab.github.io#release-branches-docs-fixes-after-a-release>`_.
+
 ``help.json``
 -------------
 

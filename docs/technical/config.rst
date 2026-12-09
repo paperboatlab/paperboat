@@ -34,8 +34,8 @@ checkout an ``app install <app> --from <folder>`` links (then ``apps/<app>`` is 
 An app's own manifest: ``app.toml``
 -----------------------------------
 
-At the top of an app's folder: its release, or a checkout (P9, pb#261). It says what the app is, as
-its ``apps.toml`` entry did: an installed app's own ``app.toml`` wins over that entry, and an app that
+At the top of an app's folder: its release, or a checkout (pb#261). It says what the app is, as
+its ``apps.toml`` entry does: an installed app's own ``app.toml`` wins over that entry, and an app that
 has one needs no entry. ``app install <app> --from <folder>`` reads it, and refuses the folder when a
 field is wrong or when the app it names isn't ``<app>``. ``paperboat app check [<folder>]`` checks it
 and says every problem (``--json``: ``{folder, name, ok, problems}``; exit 1 on a problem): what an

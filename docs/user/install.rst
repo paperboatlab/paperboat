@@ -132,6 +132,15 @@ Known limitations
   does not cross it, so sessions and stations run natively (``PAPERBOAT_BACKENDS=native``)
   (`paperboat#1 <https://github.com/paperboatlab/paperboat/issues/1>`_).
 - **macOS: no Simplicial release yet**; Simplicial runs on Linux.
+- **macOS: the pkg and the dmg aren't notarized yet**, so Gatekeeper quarantines them when they are
+  downloaded, and macOS says they can't be opened or are damaged. Clear that before opening them, and
+  again for the Launcher's app once it is copied out of the dmg:
+
+  .. code-block:: sh
+
+     xattr -d com.apple.quarantine ~/Downloads/paperboat-*.pkg ~/Downloads/paperboat-launcher-*.dmg
+     xattr -dr com.apple.quarantine /Applications/paperboat-launcher.app
+
 - **Linux: x86_64 only**, on Fedora 40, Ubuntu 24.04, Debian 13 or newer (`What you need`_).
 - **Python packages are on this computer only:** ``paperboat package add python`` installs them for you,
   in every folder (:ref:`yours-in-every-folder`), on this computer only, so another computer needs them added again (it says so after each
