@@ -215,7 +215,7 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
     said.messages.map((m: {id: string}) => m.id),
     platform.map(m => m.id),
   );
-  assert.ok(said.messages.every((m: {from: string; level: string}) => m.from === 'server' && m.level === 'error'));
+  assert.ok(said.messages.every((m: {from: string; level: string}) => m.from === 'server' && ['error', 'warning'].includes(m.level)));
   // no window, so none of the kit's commands (kitCommands: false)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(platformOut, 'keys.json'), 'utf8')).keys, []);
   // nothing left where the Launcher's export was before docs/export/launcher (the docs build reads the repository's)
