@@ -4337,6 +4337,22 @@ int package_doctor(Args& a) {
     if (d.done) fixed.push_back(d.what);
     else problem(d.what, d.fix);
   for (const auto& d : apps_off_their_index()) problem(d.what, d.fix);
+  {  // an installed app whose folder isn't there (QA of 0.6.0, N1): a checkout moved or deleted, a link to nothing
+    std::error_code aec;
+    std::vector<std::string> apps;
+    for (const auto& f : fs::directory_iterator(paths::home() / "apps", aec))
+      if (f.path().extension() == ".toml") apps.push_back(f.path().stem().string());
+    std::ranges::sort(apps);
+    for (const auto& app : apps) {
+      if (std::error_code dec; fs::is_directory(app_dir(app), dec)) continue;
+      const json inst = installed(app);
+      const std::string from = inst.is_null() ? "" : inst["from"].get<std::string>(), package = app_package(app);
+      const std::string again = !from.empty()     ? "put it back there, or paperboat app install " + app + " --from <its folder>"
+                                : package.empty() ? "paperboat app install " + app + " again"
+                                                  : "paperboat package remove " + shell_word(package) + ", then install it again";
+      problem("app " + app + "'s folder isn't there" + (from.empty() ? "" : " (" + from + ")"), again + ", or paperboat app uninstall " + app);
+    }
+  }
   {  // a package recorded twice (pb#342: an update rolled back while it ran)
     std::map<std::string, std::vector<std::string>> versions;
     for (const auto& r : load_all().packages) versions[r["name"].value_or(std::string())].push_back(r["version"].value_or(std::string()));
@@ -5832,7 +5848,9 @@ int package_install(Args& a) {
         if (x.source.type == "git" && runtime_kind && x.source.subdir.empty()) sub.opt["rev"] = x.source.commit, sub.opt["checked"] = "1";  // checked above
         sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
         sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
-        if (x.source.type == "url") sub.opt["copy"] = "1";  // an app from an archive: a copy, never a link to the cache
+        // an app from an archive, or from a .pbpkg or a repository unpacked or fetched for this install (QA of 0.6.0, N1:
+        // that folder goes when the install ends): a copy, never a link; one from a package's folder is linked
+        if (x.source.type == "url" || (x.source.type == "path" && !package_stage.p.empty())) sub.opt["copy"] = "1";
         sub.opt["addon-version"] = addon_version(x, p);  // an app's kind: recorded at it, and told the app (QA's N2)
         if (!x.plugin.url.empty()) sub.opt["addon-plugin"] = fetch_plugin(x.plugin.url, x.plugin.sha256).string();  // simplicial#412
         sub.json_out = false;

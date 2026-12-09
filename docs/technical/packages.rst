@@ -689,6 +689,13 @@ form only (there is no folder yet), and its ``name`` must be the package's app a
   for an app installed before 0.6.0 from GitHub; an app not installed is ``index`` or ``apps.toml``), ``index``
   (the index's name) and ``signed`` (its index has a key), and ``icon``, the installed app's icon file (its
   ``app.toml``'s ``icon``, else its ``icon.png``), or null.
+- An app from a ``.pbpkg`` (``package install --from <file>``), or from a repository fetched for the install,
+  is copied into ``<PAPERBOAT_HOME>/apps/<app>``, as one from an archive is: the folder it was unpacked or
+  fetched into goes when the install ends. ``app list`` says "from a file · unverified". One from a package's
+  folder (``package install --from <folder>``) is linked, as ``app install --from`` links a checkout, and says
+  "your checkout".
+- ``package doctor`` says when an installed app's folder isn't there (a checkout moved or deleted): put it back,
+  install it again, or ``app uninstall`` it.
 
 An app installed before 0.6.0, from its GitHub release (its folder and ``<PAPERBOAT_HOME>/apps/<app>.toml``, no
 record), is adopted by its package, as toolkits were in P2 (P9 PR 6):
