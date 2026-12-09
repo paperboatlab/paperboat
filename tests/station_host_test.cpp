@@ -214,11 +214,12 @@ fs::path app_with_schema(const std::string& name, const Defs& defs, bool release
   std::ofstream(dir / "paperboat-0.schema.json") << json{{"$defs", all}}.dump(2);
   return app;
 }
-// Simplicial 0.3.0's (protocol/schema/paperboat-0.schema.json at v0.3.0): the definitions 0.4.0 adds a key to
+// Simplicial 0.3.0's (protocol/schema/paperboat-0.schema.json at v0.3.0): the definitions 0.4.0 adds a key to, each
+// in the order a JSON object's keys are read (sorted)
 const Defs k030 = {
-    {"hello", {"type", "protocol", "engine", "version", "station", "run", "toolkits", "native", "flows", "binary"}},
-    {"ToolkitStatus", {"name", "repo", "description", "installed", "required", "version", "versions", "default", "builtin", "blocks", "packages", "busy"}},
-    {"log", {"type", "level", "text", "node"}},
+    {"hello", {"binary", "engine", "flows", "native", "protocol", "run", "station", "toolkits", "type", "version"}},
+    {"ToolkitStatus", {"blocks", "builtin", "busy", "default", "description", "installed", "name", "packages", "repo", "required", "version", "versions"}},
+    {"log", {"level", "node", "text", "type"}},
 };
 }  // namespace
 
