@@ -8265,7 +8265,7 @@ bool from_before(const Args& a) {
 int main(int argc, char** argv) {
   // where paperboatd looks too: from a Launcher opened in the Finder, node (an app's needs, and its server) is in
   // /opt/homebrew/bin or /usr/local/bin, which launchd's PATH hasn't (QA of 0.6.0, NB5)
-  paperboat::paths::add_tool_dirs();
+  paperboat::paths::add_tool_dirs(true);
   Args a = parse(argc, argv);
   try {
     if (a.has("--version")) {

@@ -28,10 +28,10 @@ std::string env(const char* key) {
 }
 }  // namespace
 
-void add_tool_dirs() {
+void add_tool_dirs(bool overridable) {
 #ifndef _WIN32
   std::string dirs;
-  if (const char* v = std::getenv("PAPERBOAT_TOOL_DIRS")) dirs = v;
+  if (const char* v = overridable ? std::getenv("PAPERBOAT_TOOL_DIRS") : nullptr) dirs = v;
 #ifdef __APPLE__
   else dirs = "/opt/homebrew/bin:/usr/local/bin:/opt/podman/bin:/Applications/Docker.app/Contents/Resources/bin";
 #endif
