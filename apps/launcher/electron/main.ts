@@ -16,6 +16,12 @@ import {CliError, cliTransport} from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import type {CallResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
+import {withToolDirs} from './toolDirs.ts';
+
+// From the Finder or the Dock, launchd's PATH: where paperboatd and the CLI look too, so the CLI is found and every one
+// it starts finds node (QA of 0.6.0, NB5)
+const toolPath = withToolDirs(process.env.PATH, process.platform);
+if (toolPath !== undefined) process.env.PATH = toolPath;
 
 // The CLI: $PAPERBOAT_BIN, else on PATH, else where the macOS pkg puts it: an app opened from Finder or the Dock has
 // launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin.

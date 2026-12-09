@@ -18,6 +18,8 @@ What you need
   own is older). On macOS: ``brew install node`` or the installer from `nodejs.org <https://nodejs.org/>`_.
   The rpm and the deb recommend ``nodejs`` (dnf and apt install it with them, unless told not to); without
   it, ``paperboat app install julix`` says so and ``app open`` refuses, naming the command that installs it.
+  On macOS Paperboat finds ``node`` in ``/opt/homebrew/bin`` (Homebrew) and ``/usr/local/bin`` (the
+  installer) even when the Launcher is opened from the Finder or the Dock, whose ``PATH`` has neither.
 - **Podman** (or Docker) runs the Julia, Python and OpenModelica runtimes in containers. The packages
   suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or
   OpenModelica on your ``PATH``. A C++ station's module is built only in a container: to build or pack one

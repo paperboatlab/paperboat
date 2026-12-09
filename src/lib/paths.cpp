@@ -1,5 +1,6 @@
 #include "paperboat/paths.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -26,6 +27,24 @@ std::string env(const char* key) {
   return v ? v : "";
 }
 }  // namespace
+
+void add_tool_dirs() {
+#ifndef _WIN32
+  std::string dirs;
+  if (const char* v = std::getenv("PAPERBOAT_TOOL_DIRS")) dirs = v;
+#ifdef __APPLE__
+  else dirs = "/opt/homebrew/bin:/usr/local/bin:/opt/podman/bin:/Applications/Docker.app/Contents/Resources/bin";
+#endif
+  if (dirs.empty()) return;
+  std::string path = env("PATH").empty() ? "/usr/bin:/bin:/usr/sbin:/sbin" : env("PATH");
+  for (std::size_t at = 0; at <= dirs.size();) {
+    const std::size_t end = std::min(dirs.find(':', at), dirs.size());
+    if (const std::string d = dirs.substr(at, end - at); !d.empty() && (":" + path + ":").find(":" + d + ":") == std::string::npos) path += ":" + d;
+    at = end + 1;
+  }
+  ::setenv("PATH", path.c_str(), 1);
+#endif
+}
 
 fs::path home() {
   if (const auto v = env("PAPERBOAT_HOME"); !v.empty()) return v;

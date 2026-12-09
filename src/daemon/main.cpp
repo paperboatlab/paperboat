@@ -418,16 +418,9 @@ int main(int argc, char** argv) {
     }
   if (!idle_timeout_set)
     if (const char* v = std::getenv("PAPERBOAT_IDLE_TIMEOUT")) idle_timeout = std::atoll(v);
-#ifdef __APPLE__
-  // An app opened from the Finder has launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin): after it, where Homebrew,
-  // Podman Desktop and Docker Desktop put podman and docker (and their helpers, which they run off PATH), pb#118.
-  {
-    std::string path = std::getenv("PATH") ? std::getenv("PATH") : "/usr/bin:/bin:/usr/sbin:/sbin";
-    for (const std::string d : {"/opt/homebrew/bin", "/usr/local/bin", "/opt/podman/bin", "/Applications/Docker.app/Contents/Resources/bin"})
-      if ((":" + path + ":").find(":" + d + ":") == std::string::npos) path += ":" + d;
-    ::setenv("PATH", path.c_str(), 1);
-  }
-#endif
+  // started from the Finder, launchd's PATH: where Homebrew, Podman Desktop and Docker Desktop put podman and docker
+  // (and their helpers, which they run off PATH) after it, pb#118
+  paths::add_tool_dirs();
 
   // One daemon per socket.
   fs::create_directories(socket.parent_path());

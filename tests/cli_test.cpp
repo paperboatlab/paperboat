@@ -50,7 +50,8 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
   env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""},
                          // never GitHub: a test that reached it cached the real paperboat-examples for the next one (an
                          // example's id is looked up there too); a test that wants a GitHub names its own
-                         {"PAPERBOAT_GITHUB_API", "file:///nowhere"}});  // never a running Launcher's (a test's own, given first, wins)
+                         {"PAPERBOAT_GITHUB_API", "file:///nowhere"},  // never a running Launcher's (a test's own, given first, wins)
+                         {"PAPERBOAT_TOOL_DIRS", ""}});  // PATH as the test gives it, on macOS too: no /opt/homebrew/bin after it
   // by default no platform index: the shipped indexes.toml is paperboatlab's on GitHub, never read by a test (the
   // other data files aren't in this folder, so they're the build's)
   const fs::path no_indexes = kHome / "no-indexes";  // made each time: tests remove kHome
@@ -1352,6 +1353,21 @@ TEST_CASE("an app that needs node: install warns and open refuses without it, na
   INFO(open.stdout_text << open.stderr_text);
   REQUIRE(open.ok());
   CHECK(json::parse(open.stdout_text)["id"] == "needy-47230");
+  CHECK(run({"session", "stop", "needy-47230"}).ok());
+
+  // QA of 0.6.0, NB5: from a Launcher opened in the Finder, PATH is launchd's, and node is in /opt/homebrew/bin or
+  // /usr/local/bin: the CLI looks there as paperboatd does (PAPERBOAT_TOOL_DIRS stands in for them), for the check and
+  // for the app's server, which gets that PATH
+  const fs::path brew = kHome / "homebrew-bin";
+  fs::create_directories(brew);
+  fs::rename(bin / "node", brew / "node");
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\necho \"$PATH\" > \"$1/path.txt\"\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  open = cli({"app", "open", "needy", p1.string(), "--no-open"}, data, {{"PATH", bin.string()}, {"PAPERBOAT_TOOL_DIRS", brew.string()}});
+  INFO(open.stdout_text << open.stderr_text);
+  REQUIRE(open.ok());
+  std::string served;
+  for (int i = 0; i < 50 && served.empty(); ++i, std::this_thread::sleep_for(std::chrono::milliseconds(100))) std::getline(std::ifstream(p1 / "path.txt"), served);
+  CHECK(served == bin.string() + ":" + brew.string());
   CHECK(run({"session", "stop", "needy-47230"}).ok());
 
   // app check knows the programs it can name
