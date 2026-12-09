@@ -1,6 +1,7 @@
 #pragma once
 // Small text helpers of the CLI's, here so its tests reach them.
 #include <string>
+#include <string_view>
 
 namespace paperboat::text {
 
@@ -14,6 +15,24 @@ inline std::string tail_of(const std::string& out) {
   if (from > 0 && out[from - 1] == '\n') return out.substr(from);
   const std::size_t line = out.find('\n', from);
   return line == std::string::npos || line + 1 == out.size() ? out.substr(from) : out.substr(line + 1);
+}
+
+// A tool's error output (tar's, gzip's) inside a message of one line (QA N13): its lines trimmed and joined with "; ",
+// the blank ones dropped. "tar: \ngzip: stdin: unexpected end of file\ntar: Child returned status 1\n" is
+// "gzip: stdin: unexpected end of file; tar: Child returned status 1" (a line that is only "tar:" says nothing).
+inline std::string one_line(std::string_view out) {
+  std::string joined;
+  while (!out.empty()) {
+    const std::size_t end = out.find('\n');
+    std::string_view line = out.substr(0, end);
+    out = end == std::string_view::npos ? std::string_view() : out.substr(end + 1);
+    while (!line.empty() && (line.front() == ' ' || line.front() == '\t' || line.front() == '\r')) line.remove_prefix(1);
+    while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) line.remove_suffix(1);
+    if (line.empty() || (line.back() == ':' && line.find(' ') == std::string_view::npos)) continue;
+    if (!joined.empty()) joined += "; ";
+    joined += line;
+  }
+  return joined;
 }
 
 }  // namespace paperboat::text

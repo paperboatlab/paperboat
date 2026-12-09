@@ -1961,7 +1961,7 @@ TEST_CASE("addon add from git: a checkout that links outside itself is refused b
     INFO(name);
     const auto r = cli({"addon", "add", "demo-kit", make(name, target)});
     CHECK(r.exit_code == 2);
-    CHECK_THAT(r.stderr_text, ContainsSubstring("links outside the repository"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("the repository links outside itself"));
     CHECK_FALSE(fs::exists(kHome / ("demo-got-" + name)));  // the handler never ran
     CHECK(addons().empty());
     CHECK(fs::is_empty(kHome / "cache" / "addons"));
@@ -3587,6 +3587,21 @@ TEST_CASE("archive sources: a wrong SHA-256, two top folders, a path out and a l
       {"link.tar.gz", publish_odd("link.tar.gz", "top/out", "link", "/etc"), "links outside itself"},
       {"gone.tar.gz", good, "could not download https://example.org/gone.tar.gz"},
   };
+  // QA N13: tar's words on one line, and the link out said once
+  {
+    std::string bytes = slurp(kWeb / "example.org" / "two.tar.gz");
+    std::ofstream(kWeb / "example.org" / "cut.tar.gz", std::ios::binary) << bytes.substr(0, bytes.size() / 2);
+    const fs::path dir = package_folder("arch", url_addon("example", "x", "cut.tar.gz", paperboat::update::sha256_file(kWeb / "example.org" / "cut.tar.gz")));
+    const auto r = cli({"package", "install", "--from", dir.string()}, {}, web());
+    INFO(r.stderr_text);
+    CHECK(r.exit_code != 0);
+    const auto at = r.stderr_text.find("isn't an archive (");
+    REQUIRE(at != std::string::npos);
+    CHECK(r.stderr_text.find('\n', at) + 1 == r.stderr_text.size());  // the message ends the output: no line of tar's below it
+    const fs::path link = package_folder("arch", url_addon("example", "x", "link.tar.gz", publish_odd("link.tar.gz", "top/out", "link", "/etc")));
+    CHECK_THAT(cli({"package", "install", "--from", link.string()}, {}, web()).stderr_text, !ContainsSubstring("it links outside the"));
+    fs::remove_all(kHome / "cache");
+  }
   for (const auto& [file, sha, said] : cases) {
     const fs::path dir = package_folder("arch", url_addon("example", "x", file, sha));
     const auto r = cli({"package", "install", "--from", dir.string()}, {}, web());
@@ -3751,6 +3766,22 @@ TEST_CASE("archive sources: a folder in the cache that no checked download kept 
   fs::remove_all(kHome);
 }
 
+// QA N13: words that read as something else said as what they are
+TEST_CASE("an update with a version, and package remove with several packages, say what they take", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  auto r = cli({"app", "update", "qapp@1.1.0"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app update takes a name, not a version: paperboat app update qapp updates it to the newest"));
+  r = cli({"package", "update", "qapp@1.1.0"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat package update takes a name, not a version: paperboat package update qapp"));
+  r = cli({"package", "remove", "a", "b", "bad-sha"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("package remove takes one package (or a runtime and its package), not a, b and bad-sha"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("packages are for the"));
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("archive sources: a later add-on's failure rolls the app back, and what was there comes back", "[cli][package-install][archive]") {
   fs::remove_all(kHome);
   const fs::path data = kHome / "data";
@@ -3764,6 +3795,11 @@ TEST_CASE("archive sources: a later add-on's failure rolls the app back, and wha
   auto r = cli({"package", "install", "--from", dir.string()}, data, web());
   CHECK(r.exit_code != 0);
   CHECK_THAT(r.stderr_text, ContainsSubstring("rolled back"));
+  // QA N13: an archive's missing subdir is the archive's, and what was rolled back is said on the same line, once each
+  CHECK_THAT(r.stderr_text, ContainsSubstring("its subdir examples/nothing isn't a folder in the archive"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring(" · rolled back: app demoapp"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("\nrolled back"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring(";)"));
   CHECK_FALSE(fs::exists(fs::symlink_status(kHome / "apps" / "demoapp")));
   CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp.toml"));
   CHECK(packages_installed().empty());

@@ -1345,7 +1345,7 @@ void install_release(const std::string& app, const json& rel) {
   }
   const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
   fs::remove(tgz, ec);
-  if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", asset}, {"error", x.stderr_text}});
+  if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", asset}, {"error", paperboat::text::one_line(x.stderr_text)}});
   fs::remove_all(app_dir(app), ec);  // a link to a checkout: only the link goes
   fs::rename(fresh, app_dir(app));
 }
@@ -1725,7 +1725,16 @@ int app_install(Args& a) {
   return 0;
 }
 
+// `app update qapp@1.1.0`, `package update qapp@1.1.0`: an update goes to the newest version, so a version is said to
+// be no part of it (QA N13: "no app named qapp@1.1.0 in the registry")
+void refuse_update_version(const Args& a) {
+  for (const auto& w : a.pos)
+    if (const auto at = w.find('@'); at != std::string::npos)
+      throw say("paperboat.msg.update-takes-no-version", {{"command", a.cmd ? a.cmd->name : std::string("update")}, {"name", w.substr(0, at)}, {"version", w.substr(at + 1)}}, 2);
+}
+
 int app_update(Args& a) {
+  refuse_update_version(a);
   const std::string app = need_arg(a, "app");
   const toml::table e = registry_entry(app);
   const json i = installed(app);
@@ -2077,7 +2086,7 @@ fs::path examples_root(bool refresh) {
     std::ofstream(tgz, std::ios::binary) << body;
     const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
     fs::remove(tgz, ec);
-    if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", "the examples"}, {"error", x.stderr_text}});
+    if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", "the examples"}, {"error", paperboat::text::one_line(x.stderr_text)}});
     fs::remove_all(kept, ec);
     fs::rename(fresh, kept);
   } catch (const std::exception& e) {
@@ -4690,6 +4699,15 @@ int package_remove(Args& a);
 int package_old_form(Args& a, const std::string& op) {
   if (op == "remove" && a.pos.size() == 1) return package_remove(a);  // `package remove <package>`
   const std::string runtime = a.arg(0);
+  // `package remove a b c`: several packages, not a runtime's package (QA N13 said "packages are for the julia … runtimes, not a")
+  const Catalog catalog = default_catalog();
+  if (const Manifest* m = catalog.resolve(runtime); op == "remove" && a.pos.size() >= 2 && !(m && m->packages)) {
+    std::string names;
+    for (std::size_t i = 0; i < a.pos.size(); ++i) names += (i == 0 ? "" : i + 1 == a.pos.size() ? " and "
+                                                                                                 : ", ") +
+                                                            a.pos[i];
+    throw say("paperboat.msg.remove-one-package", {{"packages", names}, {"first", runtime}}, 2);
+  }
   if (runtime.empty() || runtime.find('@') != std::string::npos) return packages(a, op);  // a pinned runtime: only this form says it
   const Manifest m = with_packages(runtime);
   const std::string kind = m.packages->kind;
@@ -4804,7 +4822,7 @@ void unpack(const std::string& file, const fs::path& dir, const std::string& sho
   const auto refuse = [&](const std::string& why) { throw say("paperboat.msg.archive-refused", {{"file", named}, {"why", why}}, 2); };
   const auto lines = [&](std::vector<std::string> argv) {
     const auto r = ProcessRunner::run_sync(argv, {}, {}, std::chrono::minutes(2));
-    if (!r.ok()) throw say("paperboat.msg.not-an-archive", {{"file", named}, {"what", what == "archive" ? "an archive" : "a " + what + " archive"}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 2);
+    if (!r.ok()) throw say("paperboat.msg.not-an-archive", {{"file", named}, {"what", what == "archive" ? "an archive" : "a " + what + " archive"}, {"error", paperboat::text::one_line(r.stderr_text)}}, 2);
     std::vector<std::string> out;
     std::istringstream in(r.stdout_text);
     for (std::string l; std::getline(in, l);) out.push_back(l);
@@ -5558,7 +5576,7 @@ std::string g_subject;  // the package a command is about, once it knows (packag
 
 // A git source's `subdir` (pb#260): that folder of the fetched repository is the add-on. It must be a folder, and stay
 // inside the repository however its links point.
-std::string in_subdir(const std::string& repo, const std::string& subdir) {
+std::string in_subdir(const std::string& repo, const std::string& subdir, const std::string& where = "repository") {
   if (subdir.empty()) return repo;
   std::error_code rec, dec, iec;  // each call's own (review of #404)
   const fs::path root = fs::canonical(repo, rec);
@@ -5566,7 +5584,7 @@ std::string in_subdir(const std::string& repo, const std::string& subdir) {
   const fs::path dir = fs::weakly_canonical(fs::path(repo) / subdir, dec);
   const auto rel = dir.lexically_relative(root);
   if (dec || rel.empty() || *rel.begin() == ".." || !fs::is_directory(dir, iec) || iec)
-    throw say("paperboat.msg.subdir-not-folder", {{"subdir", subdir}}, 2);
+    throw say("paperboat.msg.subdir-not-folder", {{"subdir", subdir}, {"where", where}}, 2);
   return dir.string();
 }
 
@@ -5922,7 +5940,7 @@ int package_install(Args& a) {
           src = in_subdir(src, x.source.subdir);
           recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag) + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
         } else if (x.source.type == "url") {  // an archive, fetched once for all its add-ons (P9)
-          src = in_subdir(fetch_archive(x.source.url, x.source.sha256).string(), x.source.subdir);
+          src = in_subdir(fetch_archive(x.source.url, x.source.sha256).string(), x.source.subdir, "archive");
           recorded = x.source.url + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
         } else {  // registry: a runtime's kind, name@version
           src = x.name + "@" + x.source.version, recorded = x.source.registry + " " + x.name + "@" + x.source.version;
@@ -5985,7 +6003,10 @@ int package_install(Args& a) {
       }
       undone += put_back_apps(a, swaps);
       const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
-      throw say("paperboat.msg.install-rolled-back", {{"package", p.name}, {"version", p.version}, {"error", e.what()}, {"undone", undone.empty() ? "" : "\nrolled back:" + undone}}, code == 0 ? 1 : code);
+      // one line, each piece once: "… · rolled back: example qapp/hello; app qapp" (QA N13: a line break, then ";)")
+      undone.erase(0, undone.find_first_not_of(' ') == std::string::npos ? undone.size() : undone.find_first_not_of(' '));
+      while (!undone.empty() && (undone.back() == ';' || undone.back() == ' ')) undone.pop_back();
+      throw say("paperboat.msg.install-rolled-back", {{"package", p.name}, {"version", p.version}, {"error", e.what()}, {"undone", undone.empty() ? "" : " · rolled back: " + undone}}, code == 0 ? 1 : code);
     }
   }
 
@@ -6773,6 +6794,7 @@ json heal_updates(Args& a, bool fix) {
 // update is written down. Then the old one goes and the new one comes in; if that fails, the old one is put back from
 // its kept source. Add-ons a folder had from before user scope only stay in it until package doctor --fix.
 int package_update(Args& a) {
+  refuse_update_version(a);
   heal_updates(a, true);
   for (const auto& d : adopt_old_apps(a, true))  // apps from before 0.6.0, on the first package command (P9)
     if (d.done) std::cerr << "paperboat: " << d.what << "\n";
@@ -7008,7 +7030,7 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
         src = in_subdir(addon_stage.p.string(), get("subdir"));
         recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag")) + (get("subdir").empty() ? "" : "#" + get("subdir"));
       } else if (get("type") == "url" && (h.runtime.empty() || !h.make.empty())) {  // an archive (P9): from the cache, else fetched again
-        src = in_subdir(fetch_archive(get("url"), get("sha256")).string(), get("subdir"));
+        src = in_subdir(fetch_archive(get("url"), get("sha256")).string(), get("subdir"), "archive");
         recorded = get("url") + (get("subdir").empty() ? "" : "#" + get("subdir"));
       } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
         const std::string at = get("version").empty() ? "" : "@" + get("version");

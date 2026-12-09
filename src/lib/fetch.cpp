@@ -87,7 +87,7 @@ void refuse_links_out(const fs::path& dir, const std::string& what) {
     const fs::path rel = to.lexically_relative(root);
     if (ec || rel.empty() || *rel.begin() == "..")
       throw FetchError("the " + what + " links outside itself (" + it->path().lexically_relative(root).string() + " → " + link.string() +
-                           "), so nothing was installed: it links outside the " + what,
+                           "), so nothing was installed",
                        2);
   }
 }

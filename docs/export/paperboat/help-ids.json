@@ -519,6 +519,16 @@
       "title": "the check of {packages} against your packages stopped before it finished (exit {code}{signal}); nothing was changed: try again{log}"
     },
     {
+      "id": "paperboat.msg.remove-one-package",
+      "kind": "message",
+      "title": "package remove takes one package (or a runtime and its package), not {packages}: paperboat package remove {first}, then the next"
+    },
+    {
+      "id": "paperboat.msg.update-takes-no-version",
+      "kind": "message",
+      "title": "paperboat {command} takes a name, not a version: paperboat {command} {name} updates it to the newest; paperboat package list shows the version you have"
+    },
+    {
       "id": "paperboat.msg.conflicts",
       "kind": "message",
       "title": "{packages} can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n{why}"
@@ -761,7 +771,7 @@
     {
       "id": "paperboat.msg.not-an-archive",
       "kind": "message",
-      "title": "{file} isn't {what} (tar: {error})"
+      "title": "{file} isn't {what} ({error})"
     },
     {
       "id": "paperboat.msg.tar-failed",
@@ -961,7 +971,7 @@
     {
       "id": "paperboat.msg.subdir-not-folder",
       "kind": "message",
-      "title": "its subdir {subdir} isn't a folder in the repository"
+      "title": "its subdir {subdir} isn't a folder in the {where}"
     },
     {
       "id": "paperboat.msg.which-package-install",

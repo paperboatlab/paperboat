@@ -738,6 +738,20 @@ meaning = "Paperboat checks a package against yours before it installs it, and t
 fix = "Try again; if it keeps stopping, read its last lines."
 
 [[message]]
+id = "paperboat.msg.remove-one-package"
+title = "package remove takes one package (or a runtime and its package), not {packages}: paperboat package remove {first}, then the next"
+params = { packages = "the words given", first = "the first of them" }
+meaning = "package remove removes one Paperboat package at a time, or one package of a runtime (julia, python, omc) named first. The first word isn't such a runtime, so the words are several packages."
+fix = "Remove them one at a time: paperboat package remove <package>."
+
+[[message]]
+id = "paperboat.msg.update-takes-no-version"
+title = "paperboat {command} takes a name, not a version: paperboat {command} {name} updates it to the newest; paperboat package list shows the version you have"
+params = { command = "the command (app update, package update)", name = "the app or package", version = "the version typed" }
+meaning = "An update goes to the newest version its index or release has; it can't be told which."
+fix = "Run it with the name alone."
+
+[[message]]
 id = "paperboat.msg.conflicts"
 title = "{packages} can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n{why}"
 params = { packages = "the packages", why = "what the resolver said" }
@@ -1076,7 +1090,7 @@ fix = "Nothing to do with this archive: get the package from its source."
 
 [[message]]
 id = "paperboat.msg.not-an-archive"
-title = "{file} isn't {what} (tar: {error})"
+title = "{file} isn't {what} ({error})"
 params = { file = "the file", what = "what it should be: a package archive, or an archive an add-on is fetched from", error = "what tar said" }
 meaning = "A .pbpkg is a gzip tarball of a package's folder, and this isn't one."
 fix = "Check the file; paperboat package pack makes one."
@@ -1359,9 +1373,9 @@ fix = "Try again."
 
 [[message]]
 id = "paperboat.msg.subdir-not-folder"
-title = "its subdir {subdir} isn't a folder in the repository"
-params = { subdir = "the subdir given" }
-meaning = "The package's subdir (#…) isn't a folder of the repository."
+title = "its subdir {subdir} isn't a folder in the {where}"
+params = { subdir = "the subdir given", where = "repository, or archive: where the add-on is fetched from" }
+meaning = "The add-on's subdir isn't a folder of the repository or archive it is fetched from."
 fix = "Check the subdir."
 
 [[message]]
