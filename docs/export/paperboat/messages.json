@@ -1552,6 +1552,48 @@
       "fix": "Read what it said, and try again."
     },
     {
+      "id": "paperboat.msg.addon-install-failed-why",
+      "level": "error",
+      "from": "server",
+      "title": "{by} could not install {kind} {name} (exit {code}): {error}",
+      "params": {
+        "by": "the app or runtime",
+        "kind": "the add-on kind",
+        "name": "the add-on",
+        "code": "its exit code",
+        "error": "the last it said"
+      },
+      "meaning": "The app or runtime that takes the add-on failed to install it, and took out what it had written; the end of what it said is given.",
+      "fix": "Read what it said, and try again."
+    },
+    {
+      "id": "paperboat.msg.addon-still-waits",
+      "level": "error",
+      "from": "server",
+      "title": "{package} is installed, but its {kind} {name} still waits · paperboat package doctor --fix installs it",
+      "params": {
+        "package": "the package",
+        "kind": "the add-on kind",
+        "name": "the add-on"
+      },
+      "meaning": "The app that takes this add-on is here now, but the add-on isn't installed yet. Installing the package again isn't the way.",
+      "fix": "Run paperboat package doctor --fix."
+    },
+    {
+      "id": "paperboat.msg.addon-still-waits-failed",
+      "level": "error",
+      "from": "server",
+      "title": "{package} is installed, but its {kind} {name} still waits (its install failed: {error}) · fix that, then paperboat package doctor --fix installs it",
+      "params": {
+        "package": "the package",
+        "kind": "the add-on kind",
+        "name": "the add-on",
+        "error": "why its install failed"
+      },
+      "meaning": "The add-on's install failed when the app that takes it came, so the package isn't whole.",
+      "fix": "Fix what its install said, then run paperboat package doctor --fix."
+    },
+    {
       "id": "paperboat.msg.addon-remove-failed",
       "level": "error",
       "from": "server",
@@ -2569,6 +2611,19 @@
       },
       "meaning": "Installing a toolkit copies its web part (the UI an app loads for it) into Paperboat's web-parts folder; the copy failed.",
       "fix": "Check the folder is writable and the disk has room, then install the toolkit again."
+    },
+    {
+      "id": "paperboat.msg.check-offline",
+      "level": "error",
+      "from": "server",
+      "title": "{packages} can't be installed: {host} can't be reached (offline?); nothing was changed:\n{why}",
+      "params": {
+        "packages": "the packages",
+        "host": "the server",
+        "why": "what the runtime said"
+      },
+      "meaning": "Checking the packages against yours needs the runtime's package server, which couldn't be reached. Nothing was installed or changed.",
+      "fix": "Check the connection, and try again."
     }
   ]
 }

@@ -1610,3 +1610,10 @@ title = "can't put {toolkit}'s web part in {dest}: {error}"
 params = { toolkit = "the toolkit", dest = "the web-parts folder it goes to", error = "why, in the system's words" }
 meaning = "Installing a toolkit copies its web part (the UI an app loads for it) into Paperboat's web-parts folder; the copy failed."
 fix = "Check the folder is writable and the disk has room, then install the toolkit again."
+
+[[message]]
+id = "paperboat.msg.check-offline"
+title = "{packages} can't be installed: {host} can't be reached (offline?); nothing was changed:\n{why}"
+params = { packages = "the packages", host = "the server", why = "what the runtime said" }
+meaning = "Checking the packages against yours needs the runtime's package server, which couldn't be reached. Nothing was installed or changed."
+fix = "Check the connection, and try again."

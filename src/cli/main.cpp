@@ -2847,7 +2847,7 @@ void check_for_every_folder(Args& a, const Manifest& m, const std::vector<Packag
     if (line.starts_with("CONFLICT ")) why += line.substr(9) + "\n";
   // offline: that first, whichever way the check ended (a resolver may exit 1 on it, or call it a conflict)
   if (const auto host = unreachable(out))
-    throw Failure(names + " can't be installed: " + *host + " can't be reached (offline?); nothing was changed:\n" + (why.empty() ? tail_of(out) : why), 1);
+    throw say("paperboat.msg.check-offline", {{"packages", names}, {"host", *host}, {"why", why.empty() ? tail_of(out) : why}});
   // a check that ended without its words and not with the conflict's exit (3, user_check_end's): it stopped (killed,
   // say), so nothing is known about a conflict (QA on 0.4.0, pb#410)
   if (why.empty() && code != 3)

@@ -694,6 +694,21 @@
       "title": "{by} could not install {kind} {name} (exit {code})"
     },
     {
+      "id": "paperboat.msg.addon-install-failed-why",
+      "kind": "message",
+      "title": "{by} could not install {kind} {name} (exit {code}): {error}"
+    },
+    {
+      "id": "paperboat.msg.addon-still-waits",
+      "kind": "message",
+      "title": "{package} is installed, but its {kind} {name} still waits · paperboat package doctor --fix installs it"
+    },
+    {
+      "id": "paperboat.msg.addon-still-waits-failed",
+      "kind": "message",
+      "title": "{package} is installed, but its {kind} {name} still waits (its install failed: {error}) · fix that, then paperboat package doctor --fix installs it"
+    },
+    {
       "id": "paperboat.msg.addon-remove-failed",
       "kind": "message",
       "title": "{by} could not remove {kind} {name} (exit {code})"
@@ -1122,6 +1137,11 @@
       "id": "paperboat.msg.web-part-not-put",
       "kind": "message",
       "title": "can't put {toolkit}'s web part in {dest}: {error}"
+    },
+    {
+      "id": "paperboat.msg.check-offline",
+      "kind": "message",
+      "title": "{packages} can't be installed: {host} can't be reached (offline?); nothing was changed:\n{why}"
     }
   ]
 }
