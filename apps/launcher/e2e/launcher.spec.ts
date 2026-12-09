@@ -587,6 +587,19 @@ test('help: F1 in the rail, a page or a dialog opens its page in the Interface r
   await expect(settings).toHaveCount(0);
 });
 
+// QA of 0.6.0, N5 and N9: the Launcher grants its own window without a picker (displayMedia.ts), so its capture dialog
+// says so, never "Your browser asks first"; Capture has the focus, so Enter captures instead of closing it
+test('Screenshot (Alt S): only this window, no browser prompt; Enter is Capture', async () => {
+  await page.keyboard.press('Alt+s');
+  const dialog = page.getByRole('dialog', {name: 'Screenshot'});
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Only this window is captured');
+  await expect(dialog).not.toContainText('Your browser asks first');
+  await expect(dialog.getByRole('button', {name: /^Capture/})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
 test('settings: the theme, the channel and the keys, from the rail foot or Ctrl+,', async () => {
   await page.getByRole('button', {name: 'Settings', exact: true}).click();
   const settings = page.getByRole('dialog', {name: 'Settings'});
