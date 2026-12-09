@@ -2405,9 +2405,20 @@ struct CheckSkip : std::runtime_error {
 
 // A command's words: {dir} is the check's folder, {example} the example's, {repo} the folder its group is in (where
 // paperboat-examples' tools/ are); any other {<app>} is that app's folder: $<APP>_DIR, else the installed app's.
+// A folder cmake can take: a project (CMakeLists.txt) or a package's config (<Name>Config.cmake, <name>-config.cmake).
+bool cmake_reads(const fs::path& dir) {
+  std::error_code ec;
+  if (fs::is_regular_file(dir / "CMakeLists.txt", ec)) return true;
+  for (const auto& f : fs::directory_iterator(dir, ec))
+    if (const std::string n = f.path().filename().string(); n.ends_with("Config.cmake") || n.ends_with("-config.cmake")) return true;
+  return false;
+}
+
 std::vector<std::string> fill_words(const toml::array& words, const fs::path& cwd, const fs::path& example, const fs::path& repo) {
   std::vector<std::string> out;
   static const std::regex kPlace(R"(\{([a-z][a-z0-9-]*)\})");
+  // the program the words run: a folder of an app's given to cmake must be what cmake reads (QA of 0.6.0, N7)
+  const bool cmake = words.size() > 0 && fs::path(words[0].value_or(std::string())).filename() == "cmake";
   for (const auto& w : words) {
     std::string word = w.value_or(std::string()), done;
     std::smatch m;
@@ -2432,6 +2443,10 @@ std::vector<std::string> fill_words(const toml::array& words, const fs::path& cw
           const std::string sub = rest.substr(1, end == std::string::npos ? std::string::npos : end - 1);
           if (!sub.empty() && !fs::exists(fs::path(place) / sub, ec))
             throw CheckSkip(place + " has no " + sub + " (a checkout of " + name + " has: set $" + env + "_DIR to one)");
+          // there, but not what cmake reads: a release's engine/ holds only toolkit/, a checkout's is the engine's CMake
+          // project (QA of 0.6.0, N7, the recheck). A project has a CMakeLists.txt, a package a <Name>Config.cmake
+          if (const fs::path dir = fs::path(place) / sub; cmake && !sub.empty() && fs::is_directory(dir, ec) && !cmake_reads(dir))
+            throw CheckSkip(dir.string() + " isn't a CMake project (no CMakeLists.txt; a checkout of " + name + " has one: set $" + env + "_DIR to it)");
         }
       }
       done += m.prefix().str() + place;

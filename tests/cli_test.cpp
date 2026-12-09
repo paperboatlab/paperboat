@@ -4352,6 +4352,21 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
   fs::create_directories(kHome / "engine");  // there: the build runs (and fails here, as it says)
   CHECK(cli({"example", "check", (ex / "engine").string()}, {}, {{"NOSUCHAPP_DIR", kHome.string()}}).exit_code == 1);
   fs::remove_all(kHome / "engine");
+  // the recheck: a release's engine/ is there but holds only toolkit/, and cmake was given it ("does not contain a
+  // CMakeLists.txt"): a folder of the app's that a cmake command takes is a CMake project or package, else a skip
+  manifest(ex / "engine", "[[check]]\nbuild = [[\"cmake\", \"-S\", \".\", \"-B\", \"build\", \"-DPAPERBOAT_ENGINE_DIR={nosuchapp}/engine\"]]\n"
+                          "run = [\"true\"]\noutput = \"exit\"\n");
+  fs::create_directories(kHome / "engine" / "toolkit");
+  r = cli({"example", "check", (ex / "engine").string()}, {}, {{"NOSUCHAPP_DIR", kHome.string()}});
+  INFO(r.stdout_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("skip    " + (ex / "engine").string()));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("engine isn't a CMake project (no CMakeLists.txt; a checkout of nosuchapp has one: set $NOSUCHAPP_DIR to it)"));
+  std::ofstream(kHome / "engine" / "CMakeLists.txt") << "project(engine)\n";  // a checkout's: the build runs (and fails here)
+  r = cli({"example", "check", (ex / "engine").string()}, {}, {{"NOSUCHAPP_DIR", kHome.string()}});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("isn't a CMake project"));
+  fs::remove_all(kHome / "engine");
   fs::remove_all(ex / "engine");
 
   // a result off its golden value: FAIL, saying which and by how much

@@ -46,7 +46,10 @@ is in (a paperboat-examples checkout, for its ``tools/``). Any other ``{<app>}``
 ``$<APP>_DIR`` (``{simplicial}``: ``$SIMPLICIAL_DIR``), else the installed app's. When neither is there,
 the check is skipped. So is one whose word names a path in that folder that isn't there
 (``{simplicial}/engine``: a checkout has it, an installed release doesn't), saying so and to set
-``$<APP>_DIR`` to a checkout, rather than building against a folder that isn't there.
+``$<APP>_DIR`` to a checkout, rather than building against a folder that isn't there. A folder that is
+there but that a ``cmake`` command can't take, neither a CMake project (``CMakeLists.txt``) nor a
+package's config (``<Name>Config.cmake``), is skipped the same way: a Simplicial release's ``engine/``
+holds only ``toolkit/`` (QA of 0.6.0, N7).
 
 .. list-table::
    :header-rows: 1
