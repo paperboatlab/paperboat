@@ -55,6 +55,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { fetch-depth: 0 }  # the tags
       - run: scripts/check_version.py
+  # The pbr container's conformance fixtures (docs/pbr, paperboat#510): every zip made again from its folder is
+  # byte-identical, every manifest valid against the schema, numbers.csv agrees with Python's reference spelling; and the
+  # PIN check other repositories run on their copy, against this commit.
+  pbr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet jsonschema==4.23.0
+      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/pbr-fixtures.py check'
+      - name: every zip passes unzip -t
+        run: find docs/pbr/conformance -name '*.pbr' -print0 | xargs -0 -n1 unzip -tq
+      - name: a copy pinned to this commit passes the PIN check, and fails it once changed
+        run: |
+          scripts/pbr-fixtures.py pin "$RUNNER_TEMP/copy" HEAD --repo .
+          scripts/pbr-fixtures.py pin-check "$RUNNER_TEMP/copy" --repo .
+          echo changed >> "$RUNNER_TEMP/copy/numbers.csv"
+          if scripts/pbr-fixtures.py pin-check "$RUNNER_TEMP/copy" --repo .; then echo "::error::pin-check passed a changed copy"; exit 1; fi
   # A pinned runtime image's signature, checked here once when its digest is pinned (owner, pb#357): a user's machine
   # pulls by digest and never runs cosign. Every runtime.toml that names image.signer must verify against it.
   runtime-signers:

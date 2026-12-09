@@ -7,6 +7,7 @@
       "**/*.{ts,tsx,js,cjs,mjs,json,jsonc,css}",
       "!docs/export", // written by `npm run docs:export`, which CI compares byte for byte
       "!tests/data", // fixtures
+      "!docs/pbr/conformance", // exact bytes, checked by scripts/pbr-fixtures.py
       "!package-lock.json" // npm's
     ]
   },

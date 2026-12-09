@@ -1,0 +1,3 @@
+# The pbr fixtures are exact bytes (docs/pbr/conformance/README.md): no line-end conversion
+docs/pbr/conformance/** -text
+*.pbr binary

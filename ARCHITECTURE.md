@@ -4,7 +4,7 @@ A map of this repository for a new contributor: what each folder holds, how a co
 a front end to a runtime, and where to make the common changes. How each part behaves in detail is
 in the [technical manual](https://paperboatlab.org/paperboat/technical/) ([docs/technical/](docs/technical/index.rst));
 the protocols are specified in [docs/control.md](docs/control.md), [docs/runtime.md](docs/runtime.md)
-and [docs/apps.md](docs/apps.md).
+and [docs/apps.md](docs/apps.md); the `.pbr` container and its kinds in [docs/pbr/](docs/pbr/container.md).
 
 ## The parts
 
@@ -74,7 +74,7 @@ flowchart LR
 | `journeys/` | Playwright journeys against the release packages and the newest apps | [journeys/README.md](journeys/README.md) |
 | `scripts/` | build, test and CI scripts; CI calls the same ones | [scripts/README.md](scripts/README.md) |
 | `cmake/` | the installed CMake config and the package scripts (rpm and deb) | |
-| `docs/` | the user and technical manuals (Sphinx) and the protocol specs | |
+| `docs/` | the user and technical manuals (Sphinx) and the protocol specs; `docs/pbr/` the `.pbr` container's and its kinds' specs, the manifest's schema and the conformance fixtures every library is held to | `scripts/pbr-fixtures.py check` (CI's `pbr`) |
 | `apps.toml`, `toolkits.toml`, `kinds.toml`, `indexes.toml` | the registries shipped with the platform ([docs/technical/config.rst](docs/technical/config.rst)) | `tests/cli_test.cpp` |
 
 ## The main modules
