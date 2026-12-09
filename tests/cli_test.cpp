@@ -3558,8 +3558,8 @@ std::string publish_odd(const std::string& file, const std::string& name, const 
   const fs::path to = kWeb / "example.org" / file;
   fs::create_directories(to.parent_path());
   const std::string py =
-      "import io, sys, tarfile\n"
-      "with tarfile.open(sys.argv[1], 'w:gz') as t:\n"
+      "import gzip, io, sys, tarfile\n"  // gzip's mtime 0: the same bytes each time, so its SHA-256 holds when it is made again
+      "with gzip.GzipFile(sys.argv[1], 'wb', mtime=0) as z, tarfile.open(fileobj=z, mode='w') as t:\n"
       "  d = tarfile.TarInfo('top'); d.type = tarfile.DIRTYPE; d.mode = 0o755; t.addfile(d)\n"
       "  i = tarfile.TarInfo(sys.argv[2])\n"
       "  if sys.argv[3] == 'link':\n    i.type = tarfile.SYMTYPE; i.linkname = sys.argv[4]; t.addfile(i)\n"
