@@ -287,6 +287,8 @@ int run_app_command(const Command& c, const std::vector<std::string>& raw) {
   std::vector<char*> p;
   for (auto& s : argv) p.push_back(s.data());
   p.push_back(nullptr);
+  // the app's folder, for what it starts: paperboat-station reads the hello its engine takes there (QA of 0.6.0, N2)
+  if (!c.app.empty()) ::setenv("PAPERBOAT_APP_DIR", app_dir(c.app).c_str(), 1);
   ::execv(p[0], p.data());
   throw say("paperboat.msg.app-command-not-started", {{"app", app_of(c)}, {"program", c.exec.string()}, {"error", std::strerror(errno)}});
 }
@@ -1039,6 +1041,7 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   if (!example.empty()) env.emplace_back("PAPERBOAT_EXAMPLE", example);
   // the package changes it starts are "from" it in the bell, and it acts on the changes to the kinds it uses (pb#258)
   env.emplace_back("PAPERBOAT_FROM", app);
+  env.emplace_back("PAPERBOAT_APP_DIR", app_dir(app).string());  // its folder: paperboat-station reads its engine's schema there
   std::string uses;
   for (const auto& k : kinds_used(e, app)) uses += (uses.empty() ? "" : ",") + k;
   env.emplace_back("PAPERBOAT_USES", uses);

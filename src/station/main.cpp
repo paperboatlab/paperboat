@@ -6,6 +6,7 @@
 // --psf <flow file>, --var name=value, --catalog; PAPERBOAT_RUN is station.toml's [run]. Every number comes from the
 // module (station ABI 2); this host serves the protocol. A module that can't run here (a feature the station engine
 // leaves off, a module for an older ABI) still gets a page, which says why when a run is asked for.
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -54,6 +55,10 @@ int main(int argc, char** argv) {
       return station::failed_page(name, e.what());
     }
   };
+  // only what the engine that runs this station accepts (QA of 0.6.0, N2: Simplicial 0.3.0 refuses the hello's
+  // `server`, a toolkit's `plugin` and a log's `msg`)
+  if (const char* app = std::getenv(station::kAppDirEnv); app && *app)
+    if (auto keys = station::schema_keys(app); !keys.empty()) core::set_schema_keys(std::move(keys));
   rest.push_back(nullptr);
   return core::main(pages, static_cast<int>(rest.size() - 1), rest.data(), 8790);
 }

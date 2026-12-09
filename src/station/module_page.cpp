@@ -571,7 +571,28 @@ std::string out_of_memory() {
   return "the station ran out of memory: a station may use " + std::to_string(module_cache::kStationMemory >> 30) + " GiB";
 }
 
-std::map<std::string, std::vector<std::string>> schema_keys(const fs::path&) { return {}; }  // not yet
+std::map<std::string, std::vector<std::string>> schema_keys(const fs::path& app) {
+  std::error_code ec;
+  for (const fs::path& f : {app / "share" / "paperboat" / "protocol" / "schema" / "paperboat-0.schema.json", app / "protocol" / "schema" / "paperboat-0.schema.json"}) {
+    if (!fs::is_regular_file(f, ec)) continue;
+    std::ifstream in(f);
+    const json schema = json::parse(in, nullptr, false);
+    if (schema.is_discarded() || !schema.is_object()) return {};
+    std::map<std::string, std::vector<std::string>> out;
+    for (const char* defs : {"$defs", "definitions"}) {
+      if (!schema.contains(defs) || !schema[defs].is_object()) continue;
+      // each definition that takes no key but its own; one that takes any is sent whole
+      for (const auto& [name, def] : schema[defs].items()) {
+        if (!def.is_object() || !def.contains("properties") || !def["properties"].is_object() || def.value("additionalProperties", true) != false)
+          continue;
+        auto& keys = out[name];
+        for (const auto& [k, _] : def["properties"].items()) keys.push_back(k);
+      }
+    }
+    return out;
+  }
+  return {};
+}
 
 StationModule load(const fs::path& wasm, const fs::path& descriptor, const fs::path& cache_root) {
   StationModule m{.engine = module_cache::station_engine(), .module = nullptr, .descriptor = read_file(descriptor, "descriptor"),

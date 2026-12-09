@@ -53,6 +53,15 @@ Start builds the station natively. From Paperboat 0.5.0 the station host (W4, pb
 its module (``--run`` runs it headless), and Simplicial 0.3.0's ``run`` and ``open`` start a C++ station there. The
 module sees its own station folder read-only and its ``output/`` read-write, and nothing else (pb#407).
 
+The host is built on Simplicial's SDK (``scripts/station_host_sdk.sh`` pins it, at v0.4.1 from Paperboat 0.6.0), so
+its messages are that Simplicial's. An older Simplicial's schema may refuse a newer key: 0.3.0's refuses the hello's
+``server``, a toolkit's ``plugin`` and a log's ``msg``, and its ``paperboat check`` would fail every C++ station's
+smoke test. So the host sends only what the app's own schema accepts. ``paperboat`` sets ``$PAPERBOAT_APP_DIR`` to
+the app's folder when it runs an app's command (``paperboat check`` is Simplicial's) or session, and the host reads,
+from that folder's ``share/paperboat/protocol/schema/paperboat-0.schema.json`` (a release) or ``protocol/schema/…``
+(a checkout), the properties of each definition that takes no others, and gives them to Simplicial's
+``core::set_schema_keys``. With no app named, or no schema there, every message is sent whole.
+
 ``station.toml`` and ``descriptor.toml``
 ----------------------------------------
 

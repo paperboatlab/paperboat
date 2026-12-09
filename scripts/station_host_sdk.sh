@@ -7,7 +7,7 @@
 #                     tests/station-host/hungry, nan and files built as station.wasm, with Simplicial's pinned wasi-sdk
 # and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
 set -euo pipefail
-SIMPLICIAL_COMMIT=ee6e54d3c22a865314f6aa1e30838d56f2d8cb23  # main with W4 (station ABI 2) and E1 (a Sample's names are views, simplicial#410, #416); the 0.4.0 tag once released
+SIMPLICIAL_COMMIT=ae058b73e7b4eb7a368fdab40527a9860aeb7f7d  # v0.4.1 (v0.4.0 has no release): core::set_schema_keys, simplicial#442 (QA of 0.6.0, N2)
 here=$(cd "$(dirname "$0")/.." && pwd)
 dir=${1:?usage: scripts/station_host_sdk.sh <dir> [--sdk-only]}
 sdk_only=${2:-}
