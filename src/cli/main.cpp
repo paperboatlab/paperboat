@@ -5477,7 +5477,7 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
       i.warnings.push_back("couldn't record serial " + std::to_string(i.serial) + ": " + e.what());
     }
   std::erase_if(i.entries, [&](const IndexEntry& e) {
-    const std::string rel = (fs::path("packages") / e.name() / e.file.filename()).generic_string();
+    const std::string rel = e.file.lexically_relative(dir).generic_string();  // packages/<name>/<version>.toml, or …/<version>/paperboat-package.toml
     const auto it = sums.find(rel);
     if (it == sums.end()) i.warnings.push_back(rel + " isn't signed: skipped");
     else if (it->second != update::sha256_file(e.file)) i.warnings.push_back(rel + " doesn't match its signature: skipped");
@@ -6354,8 +6354,9 @@ std::string rewritten(const std::string& source, const std::string& name, const 
   if (was.empty()) return "";
   for (const auto& s : index_sources())
     if (s.name == idx) {
-      const fs::path entry = index_dir(s) / "packages" / name / (version + ".toml");
+      fs::path entry = index_dir(s) / "packages" / name / (version + ".toml");
       std::error_code ec;
+      if (!fs::exists(fs::symlink_status(entry, ec))) entry = index_dir(s) / "packages" / name / version / "paperboat-package.toml";  // NB3
       if (!fs::is_regular_file(entry, ec) || fs::is_symlink(entry, ec)) return "";
       if (update::sha256_file(entry) != was)
         return "index " + idx + " rewrote " + name + " " + version + " since it was installed here: the installed one keeps its pins";

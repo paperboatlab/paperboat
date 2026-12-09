@@ -26,7 +26,7 @@ def vkey(v: str) -> tuple:
 def from_index(root: Path) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for d in sorted((root / "packages").iterdir()):
-        versions = sorted((tomllib.loads(f.read_text()) for f in d.glob("*.toml")), key=lambda e: vkey(e["package"]["version"]))
+        versions = sorted((tomllib.loads(f.read_text()) for f in [*d.glob("*.toml"), *d.glob("*/paperboat-package.toml")]), key=lambda e: vkey(e["package"]["version"]))
         kits = [(e, a) for e in versions for a in e.get("addon", []) if a.get("kind") == "toolkit"]
         if not kits:
             continue

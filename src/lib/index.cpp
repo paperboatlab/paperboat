@@ -59,8 +59,24 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
       continue;
     }
     if (!dir.is_directory(ec) || (!only.empty() && dir.path().filename() != only)) continue;
+    // Each version's entry: packages/<name>/<version>.toml, or packages/<name>/<version>/paperboat-package.toml, which a
+    // Paperboat before 0.6.0 never reads (it reads only the .toml files in a package's folder), so an entry it can't
+    // read sits there and it says nothing about it (QA of 0.6.0, NB3). One version is one entry: both is said, the folder's skipped.
+    std::vector<std::pair<fs::path, std::string>> files;  // the entry's file, and the version its name says
     for (const auto& f : fs::directory_iterator(dir.path(), ec)) {
-      if (f.path().extension() != ".toml") continue;
+      if (f.path().extension() == ".toml") files.emplace_back(f.path(), f.path().stem().string());
+      else if (const fs::path in = f.path() / "paperboat-package.toml"; fs::exists(fs::symlink_status(in, ec))) {
+        if (f.is_symlink(ec)) skip(f.path(), "is a link: skipped (links are never followed)");
+        else files.emplace_back(in, f.path().filename().string());
+      }
+    }
+    std::ranges::sort(files);
+    for (const auto& [file, named] : files) {
+      if (file.filename() == "paperboat-package.toml" && fs::exists(fs::symlink_status(dir.path() / (named + ".toml"), ec))) {
+        skip(file, "is also packages/" + dir.path().filename().string() + "/" + named + ".toml: skipped, a version has one entry");
+        continue;
+      }
+      const fs::directory_entry f(file, ec);
       if (f.is_symlink(ec)) {
         skip(f.path(), "is a link: skipped (links are never followed)");
         continue;
@@ -84,8 +100,8 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
         skip(f.path(), std::string("doesn't read (") + e.what() + "): skipped");
         continue;
       }
-      if (m.name != dir.path().filename().string() || m.version != f.path().stem().string()) {
-        skip(f.path(), "says " + m.name + " " + m.version + ": skipped, the file is packages/<name>/<version>.toml");
+      if (m.name != dir.path().filename().string() || m.version != named) {
+        skip(f.path(), "says " + m.name + " " + m.version + ": skipped, the file is packages/<name>/<version>.toml (or <version>/paperboat-package.toml)");
         continue;
       }
       if (std::ranges::any_of(m.addons, [](const Addon& a) { return a.source.type == "path"; })) {
@@ -93,7 +109,7 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
         continue;
       }
       IndexEntry e{std::move(m), f.path(), {}};
-      const fs::path app = f.path().parent_path() / e.version() / "app.toml";
+      const fs::path app = dir.path() / e.version() / "app.toml";
       if (fs::exists(fs::symlink_status(app, ec))) {
         if (fs::is_symlink(fs::symlink_status(app, ec))) skip(app, "is a link: its app.toml isn't read (links are never followed)");
         else if (!fs::is_regular_file(app, ec)) skip(app, "isn't a file: its app.toml isn't read");

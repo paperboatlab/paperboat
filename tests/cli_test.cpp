@@ -6472,6 +6472,25 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   r = check({"--base", "HEAD~1"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("packages/tk/1.0.0.toml is published"));
+  // moved byte for byte to 1.0.0/paperboat-package.toml, where 0.5.0 never reads it (QA of 0.6.0, NB3): the same entry
+  git(idx, {"reset", "-q", "--hard", "HEAD~1"});
+  fs::create_directories(idx / "packages" / "tk" / "1.0.0");
+  git(idx, {"mv", "packages/tk/1.0.0.toml", "packages/tk/1.0.0/paperboat-package.toml"});
+  git(idx, {"commit", "-q", "-m", "move"});
+  r = check({"--base", "HEAD~1"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  std::ofstream(idx / "packages" / "tk" / "1.0.0" / "paperboat-package.toml", std::ios::app) << "# changed\n";
+  git(idx, {"commit", "-q", "-am", "move and change"});
+  r = check({"--base", "HEAD~2"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages/tk/1.0.0.toml is published"));
+  git(idx, {"reset", "-q", "--hard", "HEAD~1"});
+  entry(commit);  // and both: one version, one entry
+  r = check();
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages/tk/1.0.0/paperboat-package.toml and 1.0.0.toml beside its folder are both version 1.0.0"));
+  fs::remove(idx / "packages" / "tk" / "1.0.0.toml");  // as moved: the next step goes back from it to the published one
 
   // [signing] declared before a paperboat release records that key: refused; once it does, fine
   git(idx, {"reset", "-q", "--hard", "HEAD~1"});
@@ -7422,7 +7441,11 @@ TEST_CASE("the fixture index with an app's package reads here: its app listed be
   REQUIRE(r.ok());
   CHECK(r.stderr_text.empty());  // nothing skipped: what 0.5.0 skips (scripts/old_client_index.sh), this one reads
   CHECK(app_named(json::parse(r.stdout_text), "fixapp")["label"] == "Fix");
-  CHECK(json::parse(cli({"package", "search", "--json"}, data).stdout_text).size() == 2);
+  const json found = json::parse(cli({"package", "search", "--json"}, data).stdout_text);
+  CHECK(found.size() == 2);
+  // fixkit 0.2.0 sits in packages/fixkit/0.2.0/paperboat-package.toml, where 0.5.0 never reads it (QA of 0.6.0, NB3)
+  for (const auto& p : found)
+    if (p["name"] == "fixkit") CHECK(p["version"] == "0.2.0");
   fs::remove_all(kHome);
 }
 

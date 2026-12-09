@@ -4,7 +4,9 @@ index's CI runs (pb#256)
 
 Each add-on's pinned git source must still be what its tag points at (a tag gone or moved fails: the install
 would be refused). With --base (the index is a git repository, e.g. a PR's base), a packages/<name>/<version>.toml
-that already existed at that revision must be unchanged: a published version is never rewritten, add a new one.
+that already existed at that revision must be unchanged: a published version is never rewritten, add a new one. It may
+move, byte for byte, to packages/<name>/<version>/paperboat-package.toml, where a Paperboat before 0.6.0 never reads it
+(QA of 0.6.0, NB3); one version has one entry.
 With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
 key recorded for it there: a Paperboat without it refuses the index, so the key ships in a release first.
 Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, pb#296) must say its `description` and
@@ -41,8 +43,22 @@ from check_toolkits import tag_commits
 
 
 def entries(root: Path) -> list[Path]:
-    """Every packages/<name>/<version>.toml (an app's app.toml is in the folder <version>/ beside it)."""
-    return [f for f in sorted(root.glob("packages/*/*.toml")) if not f.name.endswith(".app.toml")]
+    """Every packages/<name>/<version>.toml and packages/<name>/<version>/paperboat-package.toml (an app's app.toml is in
+    the folder <version>/ beside it)."""
+    return sorted([f for f in root.glob("packages/*/*.toml") if not f.name.endswith(".app.toml")] +
+                  list(root.glob("packages/*/*/paperboat-package.toml")))
+
+
+def version_dir(f: Path) -> Path:
+    """packages/<name>/<version>/ of an entry, wherever the entry sits: its app.toml's folder."""
+    return f.parent if f.name == "paperboat-package.toml" else f.parent / f.stem
+
+
+def layout(root: Path) -> list[str]:
+    """One entry per version: <version>.toml, or <version>/paperboat-package.toml, which a Paperboat before 0.6.0 never
+    reads (QA of 0.6.0, NB3): an entry it can't read goes there, and paperboat skips the folder's when both are."""
+    return [f"{f.relative_to(root)} and {f.parent.name}.toml beside its folder are both version {f.parent.name}: keep one"
+            for f in sorted(root.glob("packages/*/*/paperboat-package.toml")) if (f.parent.parent / f"{f.parent.name}.toml").exists()]
 
 
 def pins(root: Path) -> list[str]:
@@ -205,7 +221,7 @@ def apps(root: Path) -> list[str]:
             name, s = a.get("name", ""), a.get("source", {})
             if name != pkg:
                 bad.append(f"{at}: an app's package is named after it: app {name} in package {pkg}")
-            beside = f.parent / ver / "app.toml"
+            beside = version_dir(f).parent / ver / "app.toml"
             shown = str(beside.relative_to(root))
             if not beside.is_file() or beside.is_symlink():
                 bad.append(f"{shown} is missing: an app's package has its app.toml beside it, read before install")
@@ -311,8 +327,19 @@ def runtimes(root: Path) -> list[str]:
 def rewritten(root: Path, base: str) -> list[str]:
     out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--no-renames", base, "HEAD", "--", "packages"],
                          check=True, capture_output=True, text=True).stdout
+    changes = [line.split("\t", 1) for line in out.splitlines()]
+    added = {path for status, path in changes if status == "A"}
+
+    def moved(path: str) -> bool:
+        """<version>.toml moved, byte for byte, to <version>/paperboat-package.toml, where 0.5.0 doesn't read it (NB3)"""
+        to = path.removesuffix(".toml") + "/paperboat-package.toml"
+        if not path.endswith(".toml") or to not in added:
+            return False
+        was = subprocess.run(["git", "-C", str(root), "show", f"{base}:{path}"], check=True, capture_output=True).stdout
+        return was == subprocess.run(["git", "-C", str(root), "show", f"HEAD:{to}"], check=True, capture_output=True).stdout
+
     return [f"{path} is published: add a new version instead of changing it"
-            for status, path in (line.split("\t", 1) for line in out.splitlines()) if status != "A"]
+            for status, path in changes if status != "A" and not (status == "D" and moved(path))]
 
 
 # One Ed25519 key, its .pub comment allowed (printable, one line) and dropped: as paperboat reads it (kSshEd25519).
@@ -349,7 +376,7 @@ def main(argv: list[str]) -> int:
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 2
     root = Path(argv[0])
-    bad = pins(root) + plugins(root) + examples(root) + apps(root) + runtimes(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
+    bad = layout(root) + pins(root) + plugins(root) + examples(root) + apps(root) + runtimes(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
     bad += unreleased_key(root, Path(opts["--platform"])) if "--platform" in opts else []
     print(*bad, sep="\n", file=sys.stderr) if bad else print("index ok")
     return 1 if bad else 0

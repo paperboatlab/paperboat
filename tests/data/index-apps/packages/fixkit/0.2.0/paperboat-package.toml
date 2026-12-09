@@ -1,0 +1,13 @@
+paperboat-package = 1
+
+[package]
+name = "fixkit"
+version = "0.2.0"
+description = "A toolkit with a prebuilt plugin: a Paperboat before 0.6.0 can't read its entry, so it sits in 0.2.0/"
+
+[[addon]]
+kind = "toolkit"
+name = "fixkit"
+provides = ["gain"]
+source = { git = "https://github.com/paperboatlab/fixkit.git", tag = "v0.2.0", commit = "0123456789abcdef0123456789abcdef01234567" }
+plugin = { url = "https://github.com/paperboatlab/fixkit/releases/download/v0.2.0/fixkit.plugin.wasm", sha256 = "0000000000000000000000000000000000000000000000000000000000000000" }

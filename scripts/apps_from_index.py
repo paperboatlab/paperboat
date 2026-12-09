@@ -24,10 +24,11 @@ def vkey(v: str) -> tuple:
 
 def from_index(root: Path) -> dict[str, dict]:
     out: dict[str, tuple[str, dict]] = {}
-    for f in sorted(root.glob("packages/*/*.toml")):
+    # an entry is <version>.toml or <version>/paperboat-package.toml (QA of 0.6.0, NB3)
+    for f in sorted([*root.glob("packages/*/*.toml"), *root.glob("packages/*/*/paperboat-package.toml")]):
         e = tomllib.loads(f.read_text())
         version = e["package"]["version"]
-        beside = f.parent / version / "app.toml"
+        beside = root / "packages" / e["package"]["name"] / version / "app.toml"
         if "-" in version or not beside.is_file() or not any(a.get("kind") == "app" for a in e.get("addon", [])):
             continue
         app = tomllib.loads(beside.read_text())

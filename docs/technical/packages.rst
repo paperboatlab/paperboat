@@ -69,10 +69,11 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
      *The toolkit plugin ABI*. An index's ``scripts/check_index.py`` fetches each one and refuses one that its
      URL no longer serves.
 
-     A Paperboat older than 0.6.0 doesn't know the key, so it skips the whole entry with a warning (it
-     doesn't read: ``addon[<n>].plugin: unknown``) and sees only the package's other versions. The
-     optimization package 0.2.3 is such an entry: Paperboat 0.5.0 installs 0.2.0 (the toolkit at v0.2.2),
-     which Simplicial builds from source (CMake and a C++ compiler).
+     A Paperboat older than 0.6.0 doesn't know the key and can't read an entry that has it. In an index such an
+     entry is ``packages/<name>/<version>/paperboat-package.toml``, a folder that Paperboat never reads (see
+     "Indexes", below), so it sees only the package's other versions and says nothing. The optimization package
+     0.2.3 is such an entry: Paperboat 0.5.0 installs 0.2.0 (the toolkit at v0.2.2), which Simplicial builds from
+     source (CMake and a C++ compiler).
    - An add-on is unique by kind and name within a package.
 
 ``source``
@@ -626,13 +627,20 @@ An index is a folder, or a git repository, laid out like this:
 
 .. code-block:: text
 
-   index.toml                         paperboat-index = 1, name, description
-   packages/<name>/<version>.toml     that version's paperboat-package.toml
-   packages/<name>/<version>/app.toml an app's package: the app's app.toml (P9)
+   index.toml                                         paperboat-index = 1, name, description
+   packages/<name>/<version>.toml                     that version's paperboat-package.toml
+   packages/<name>/<version>/paperboat-package.toml   or there: an entry an older paperboat can't read
+   packages/<name>/<version>/app.toml                 an app's package: the app's app.toml (P9)
+
+A version's entry is ``<version>.toml``, unless a Paperboat older than 0.6.0 can't read it (it uses a key that
+came later, such as ``plugin``): then it is ``<version>/paperboat-package.toml``. An older ``paperboat`` reads
+every ``packages/<name>/*.toml`` and warns on every command about one it can't read; it never reads a version's
+folder, so it doesn't see that entry and says nothing (QA of 0.6.0, NB3). This one reads both. A version has one
+entry: when both are there, the folder's is skipped and said.
 
 Every entry is checked when the index is read:
 
-- its file is named after its name and version;
+- its file is named after its name and version (its folder, for ``paperboat-package.toml``);
 - it reads as a manifest;
 - no source is a ``path``, because an entry has no folder of its own: sources are ``git``, ``url``,
   ``registry`` or ``store``;
@@ -771,7 +779,8 @@ toolkit release published there fails paperboat's CI until ``toolkits.toml`` is 
 
 An index's CI runs ``scripts/check_index.py <index> [--base <rev>]``: every pinned git source must
 still be what its tag points at, and with ``--base`` (a pull request's base) an entry that already
-existed there must be unchanged: a published version is never rewritten, a new version is added.
+existed there must be unchanged: a published version is never rewritten, a new version is added. An entry may
+move, byte for byte, from ``<version>.toml`` to ``<version>/paperboat-package.toml``; a version with both is refused.
 With ``--platform <indexes.toml>`` (a paperboat release's), a declared ``[signing]`` key must be the
 one that release records. Every example add-on must say its ``description`` and ``app``, and its pinned
 commit (or archive) must have an ``example.toml`` (in its ``subdir``, else at its top) whose ``app`` is that app (pb#296).
@@ -796,8 +805,10 @@ index is cached: ``scripts/apps_from_index.py <index>`` writes each index app's 
 goes in 0.7.0.
 
 An older ``paperboat`` reads such an index: ``scripts/old_client_index.sh 0.5.0 [<index>]`` runs that release's
-own client over ``tests/data/index-apps`` (an app's package, its ``<version>/app.toml``, ``paperboat = ">=0.6.0"``) and over
-paperboat-index in CI. It lists every package and says nothing about an ``app.toml``.
+own client over ``tests/data/index-apps`` (an app's package, its ``<version>/app.toml``, ``paperboat = ">=0.6.0"``, and an
+entry with a ``plugin`` in ``<version>/paperboat-package.toml``) and over paperboat-index, in paperboat's CI and in
+the index's own. It must list every package and say nothing about the index: its own reader reads every entry it
+sees, and any warning fails the check, since every user of that release would see it on every command.
 
 ``package search <text>`` lists the newest version of every package whose name, label, description,
 add-on names and descriptions, or ``provides`` has the text; with no text, every package. ``--json`` gives each its label, licence,

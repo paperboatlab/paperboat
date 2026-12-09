@@ -136,3 +136,31 @@ TEST_CASE("an index's size is capped, and one package's folder can be read alone
   REQUIRE(i.entries.size() == 1);
   CHECK(i.entries[0].name() == "optimization");
 }
+
+TEST_CASE("an entry in packages/<name>/<version>/paperboat-package.toml reads, where 0.5.0 never looks (QA of 0.6.0, NB3)", "[index]") {
+  TempIndex t;
+  t.package("optimization", "0.2.0");
+  t.package("optimization", "0.2.3");
+  fs::rename(t.root / "packages/optimization/0.2.3.toml", t.root / "packages/optimization/0.2.3.tmp");
+  fs::create_directories(t.root / "packages/optimization/0.2.3");
+  fs::rename(t.root / "packages/optimization/0.2.3.tmp", t.root / "packages/optimization/0.2.3/paperboat-package.toml");
+  Index i = load_index(t.root);
+  CHECK(i.warnings.empty());
+  REQUIRE(i.entries.size() == 2);
+  CHECK(i.newest("optimization", "")->version == "0.2.3");
+  CHECK(i.entries[1].file == t.root / "packages/optimization/0.2.3/paperboat-package.toml");
+
+  t.package("optimization", "0.2.3");  // both for one version: one entry, the folder's said and skipped
+  i = load_index(t.root);
+  CHECK(i.entries.size() == 2);
+  CHECK(i.entries[1].file == t.root / "packages/optimization/0.2.3.toml");
+  REQUIRE(i.warnings.size() == 1);
+  CHECK_THAT(i.warnings[0], ContainsSubstring("0.2.3/paperboat-package.toml is also packages/optimization/0.2.3.toml"));
+
+  fs::remove(t.root / "packages/optimization/0.2.3.toml");  // named after another version
+  fs::rename(t.root / "packages/optimization/0.2.3", t.root / "packages/optimization/0.2.4");
+  i = load_index(t.root);
+  CHECK(i.entries.size() == 1);
+  REQUIRE(i.warnings.size() == 1);
+  CHECK_THAT(i.warnings[0], ContainsSubstring("says optimization 0.2.3"));
+}

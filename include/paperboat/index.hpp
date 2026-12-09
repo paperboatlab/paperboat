@@ -25,7 +25,7 @@ struct IndexError : std::runtime_error {
 
 struct IndexEntry {
   PackageManifest manifest;
-  std::filesystem::path file;  // packages/<name>/<version>.toml
+  std::filesystem::path file;  // packages/<name>/<version>.toml, or packages/<name>/<version>/paperboat-package.toml
   std::filesystem::path app_toml;  // packages/<name>/<version>/app.toml when there (a file, never a link); else empty
   const std::string& name() const { return manifest.name; }
   const std::string& version() const { return manifest.version; }
@@ -51,7 +51,9 @@ struct IndexLimits {
 
 // Reads the index's entries, or only packages/<only>/ when `only` is given. index.toml must read, be format 1, not be
 // signed unless `signature_checked`, and be no link, nor may packages/ be one: else an
-// IndexError. An entry that can't be used is skipped and said in `warnings`: one that doesn't read, whose file isn't
+// IndexError. An entry is packages/<name>/<version>.toml or packages/<name>/<version>/paperboat-package.toml (which a
+// Paperboat before 0.6.0 never reads; both for one version: the folder's is skipped and said). An entry that can't be
+// used is skipped and said in `warnings`: one that doesn't read, whose file isn't
 // named after its name and version, with a path source (an entry has no folder of its own), too big, or a link (links
 // are never followed). An entry's <version>/app.toml is the app.toml of that entry, kept in
 // `app_toml` when it is a file no bigger than an entry may be (else said and left out).
