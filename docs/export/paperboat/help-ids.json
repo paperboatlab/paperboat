@@ -224,6 +224,21 @@
       "title": "{app} is installed, but to open it needs {tool}, and {why}: {install}"
     },
     {
+      "id": "paperboat.msg.hosted-stale",
+      "kind": "message",
+      "title": "{kind} {name} went in for {app} {was}, and {app} is {now} now: it may not load it"
+    },
+    {
+      "id": "paperboat.msg.hosted-reinstalled",
+      "kind": "message",
+      "title": "installed {kind} {name} again for {app} {now} (it went in for {was})"
+    },
+    {
+      "id": "paperboat.msg.hosted-not-reinstalled",
+      "kind": "message",
+      "title": "{kind} {name} went in for {app} {was}, and couldn't be installed again for {now}: {error}"
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "kind": "message",
       "title": "{app} ended while starting:\n{log}"

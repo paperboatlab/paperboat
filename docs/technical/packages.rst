@@ -290,6 +290,11 @@ reports, one line each, with the command that fixes it:
   the kind came (a toolkit whose plugin couldn't build on a computer without CMake), with why, kept
   on its record as ``failed`` (pb#444). Installing the package again is not the way (it is
   installed): ``--fix`` tries it again, once what it lacked is there;
+- an add-on of an app's kind installed for another version of that app than the one installed now
+  ("toolkit optimization went in for Simplicial 0.3.0, and Simplicial is 0.4.1 now: it may not load it").
+  Each such add-on's record keeps ``host_version``, the app's version it went in for (from Paperboat 0.6.0).
+  ``app update`` installs them again for the new version itself, with their package, from its kept source (as an
+  update puts a package back) and says so; doctor says one it couldn't, and ``--fix`` tries again (QA of 0.6.0, NB4);
 - a kind two apps declare;
 - an ``addons.toml`` it had to skip;
 - a package recorded twice ("qa-crayons has 2 records (0.2.0, 0.1.0)"): remove it, then install it
@@ -303,7 +308,8 @@ reports, one line each, with the command that fixes it:
   index package's app whose ``app.toml`` isn't its index's (see "Apps from the index", below).
 
 ``--fix`` adopts what is installed but not recorded (as ``loose``), drops loose records with
-nothing behind them, and installs the add-ons still waiting for a kind that is taken now. It never deletes an add-on. It never drops a record a package brought (it says
+nothing behind them, installs the add-ons still waiting for a kind that is taken now, and installs again the
+add-ons installed for another version of their app. It never deletes an add-on. It never drops a record a package brought (it says
 to install the package again), nor one whose app's ``addons.toml`` it had to skip: those kinds are
 unknown for now, not gone. It exits 1 while something is left to fix, so a
 script can check it. A runtime's kind isn't checked: each project's own files (Julia's

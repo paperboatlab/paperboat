@@ -524,6 +524,52 @@
       "fix": "Install it with the command given (on Fedora sudo dnf install nodejs, on macOS brew install node); then paperboat app open opens the app."
     },
     {
+      "id": "paperboat.msg.hosted-stale",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} went in for {app} {was}, and {app} is {now} now: it may not load it",
+      "params": {
+        "kind": "the add-on's kind (toolkit)",
+        "name": "the add-on",
+        "app": "the app whose kind it is",
+        "was": "the app's version it was installed for",
+        "now": "the app's version installed now"
+      },
+      "meaning": "An app installs the add-ons of its kinds (Simplicial its toolkits), and one built for another version of the app may not be loaded by this one: Simplicial 0.4.1 skips a toolkit built for 0.3.0. app update installs them again for the new version; this one wasn't, or was updated another way.",
+      "fix": "Run paperboat package doctor --fix: it installs the add-on again for the version installed now, with its package, from the package's kept source."
+    },
+    {
+      "id": "paperboat.msg.hosted-reinstalled",
+      "level": "done",
+      "from": "server",
+      "title": "installed {kind} {name} again for {app} {now} (it went in for {was})",
+      "params": {
+        "kind": "the add-on's kind (toolkit)",
+        "name": "the add-on",
+        "app": "the app whose kind it is",
+        "was": "the app's version it was installed for",
+        "now": "the app's version installed now"
+      },
+      "meaning": "The app's version changed, and an add-on of its kinds had been installed for the old one: it was installed again, with its package, for the new one.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hosted-not-reinstalled",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} went in for {app} {was}, and couldn't be installed again for {now}: {error}",
+      "params": {
+        "kind": "the add-on's kind (toolkit)",
+        "name": "the add-on",
+        "app": "the app whose kind it is",
+        "was": "the app's version it was installed for",
+        "now": "the app's version installed now",
+        "error": "why"
+      },
+      "meaning": "The app's version changed, and installing an add-on of its kinds again for the new one failed: the app may not load it.",
+      "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "level": "error",
       "from": "server",

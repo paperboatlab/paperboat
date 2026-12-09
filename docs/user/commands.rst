@@ -63,7 +63,7 @@ Apps
    * - ``app install <app>[@<version>] | <app> --from <folder>``
      - Install an app and the runtimes it uses; an app in an index is its package, with its examples
    * - ``app update <app>``
-     - Update an app on your channel (an app from an index: its package)
+     - Update an app on your channel (an app from an index: its package), and install again for the new version the add-ons of its kinds (Simplicial's toolkits)
    * - ``app uninstall <app> | --all``
      - Remove an app (an app from an index: its package); your projects stay
    * - ``app check [<folder>]``

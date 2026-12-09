@@ -2275,6 +2275,36 @@ json record(const std::string& name) {
 
 }  // namespace
 
+// QA of 0.6.0, NB4: after app update simplicial, the toolkits it hosts were built for the old version and not loaded,
+// and doctor said nothing. An add-on of an app's kind records the app's version it went in for; doctor says one for
+// another version, and --fix (as app update does) installs it again, with its package, for the version here now.
+TEST_CASE("an add-on of an app's kind, installed for another version of the app: doctor says it, --fix installs it again", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path log = handler_app("demo-kit");
+  const fs::path dir = package_folder("tools", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  auto j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  INFO(j.dump());
+  for (const auto& pr : j["problems"]) CHECK(pr["what"].get<std::string>().find("kit-a") == std::string::npos);
+
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.2.0\"\nfrom = \"\"\n";  // the app updated
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  const auto said = j.dump();
+  CHECK_THAT(said, ContainsSubstring("demo-kit kit-a went in for demo 0.1.6, and demo is 0.2.0 now: it may not load it"));
+  CHECK_THAT(said, ContainsSubstring("paperboat package doctor --fix installs it again"));
+
+  fs::remove(log);
+  const auto r = cli({"package", "doctor", "--fix", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed demo-kit kit-a again for demo 0.2.0 (it went in for 0.1.6)"));
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a\nkit install kit-a --path "));  // its package, from its kept source
+  CHECK(record("kit-a")["owner"] == "tools");
+  CHECK(packages_installed().size() == 1);
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  CHECK(j.dump().find("kit-a went in for") == std::string::npos);  // installed for 0.2.0 now
+  fs::remove_all(kHome);
+}
+
 // QA of P8, B10: the plan lost its columns on a long example id ("optimization/opt-01-beam-sizinginstall"); a name has
 // no "/" in a manifest, so a dotted one as long
 TEST_CASE("package install --dry-run and package info keep their columns apart, whatever a name's length", "[cli][package]") {

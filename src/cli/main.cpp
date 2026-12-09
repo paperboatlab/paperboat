@@ -1580,6 +1580,7 @@ void drop_pins(Args& a, const std::string& app, const json& keep = json::object(
 json pins_of(const std::string& app);
 std::vector<std::string> pins_missing(const std::string& app);
 std::string app_label(const std::string& app);
+void reinstall_hosted_by(Args& a, const std::string& app);  // the add-ons of its kinds, for its new version (QA NB4)
 
 // What every install of an app ends with, once its folder is in place: its record, its desktop entry, its runtimes,
 // the add-ons that waited for its kinds, and the packages that come with it.
@@ -1825,6 +1826,7 @@ int app_update(Args& a) {
           }
           throw;
         }
+        reinstall_hosted_by(a, app);
         if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", true}, {"package", x->package}}), 0;
         std::cout << app << " " << installed(app)["version"].get<std::string>() << " installed (package " << x->package << ", index " << x->index << ")\n";
         return 0;
@@ -1839,6 +1841,7 @@ int app_update(Args& a) {
       if (const int code = package_update(sub); code != 0) return code;
     }
     const std::string now = installed(app)["version"].get<std::string>();
+    if (now != was) reinstall_hosted_by(a, app);
     if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", now != was}, {"package", package}}), 0;
     std::cout << app << " " << now << (now != was ? " installed (package " + package + ")\n" : " is the newest (package " + package + ")\n");
     return 0;
@@ -1854,6 +1857,7 @@ int app_update(Args& a) {
     install_release(app, rel);
     write_marker(app, rel["version"].get<std::string>(), "");
     write_desktop_entry(app, e, false);
+    reinstall_hosted_by(a, app);
   }
   sync_pins(a, app);  // a release that changes a pin updates the package
   if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", newer}}), 0;
@@ -4326,6 +4330,9 @@ int addon_add(Args& a) {
         std::cerr << "paperboat: " << source << ": " << tag << " has moved: it was " << was.substr(0, 12) << ", it is " << commit.substr(0, 12) << " now\n";
   std::erase_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name, project); });
   toml::table row{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", folder ? fs::absolute(source).string() : source}};
+  // an app's own kind: the version of the app it went in for (QA of 0.6.0, NB4). Another version may not load it (a
+  // toolkit built for Simplicial 0.3.0), so app update installs it again for the new one, and doctor says one it didn't
+  if (h.via.empty() && h.runtime.empty() && !h.cli.empty() && !h.version.empty()) row.insert("host_version", h.version);
   if (!commit.empty()) row.insert("commit", commit);
   if (!version.empty()) row.insert("version", version);
   if (!there_before.empty()) row.insert("there_before", there_before);
@@ -4455,6 +4462,89 @@ void refuse_if_waits(const State& s, const std::string& name) {
     const std::string failed = r["failed"].value_or(std::string());
     const said::Values v = {{"package", name}, {"kind", r["kind"].value_or(std::string())}, {"name", r["name"].value_or(std::string())}, {"error", failed}};
     throw failed.empty() ? say("paperboat.msg.addon-still-waits", v, 2) : say("paperboat.msg.addon-still-waits-failed", v, 2);
+  }
+}
+
+// An add-on of an app's kind, installed for another version of that app than the one here now (QA of 0.6.0, NB4: after
+// app update simplicial, the toolkits it hosts were built for the old one and aren't loaded). Its record's
+// host_version is the version it went in for; one from before that was recorded is never said.
+struct StaleHosted {
+  std::string kind, name, owner, app, was, now;
+};
+std::vector<StaleHosted> stale_hosted(const std::string& only_app = "") {
+  std::vector<StaleHosted> out;
+  const auto kinds = declared_kinds();
+  for (const auto& r : load_state()) {
+    const std::string was = r["host_version"].value_or(std::string()), kind = r["kind"].value_or(std::string()), by = r["by"].value_or(std::string());
+    if (was.empty() || r["state"].value_or(std::string()) == "pending" || !r["project"].value_or(std::string()).empty()) continue;
+    const auto h = std::ranges::find_if(kinds, [&](const KindHandler& k) { return k.kind == kind && k.by == by; });
+    if (h == kinds.end() || h->version.empty() || h->version == was) continue;
+    const std::string app = by.starts_with("app ") ? by.substr(4) : by;
+    if (only_app.empty() || app == only_app) out.push_back({kind, r["name"].value_or(std::string()), r["owner"].value_or(std::string("loose")), app, was, h->version});
+  }
+  return out;
+}
+
+int remove_package(Args& a, const std::string& name, bool check_dependents);
+fs::path kept_source(const std::string& name, const std::string& version);
+void restore_package(Args& a, const std::string& name, const std::string& version, const std::string& source, const std::string& commit,
+                     const std::string& project);
+int addon_add(Args& a);
+
+// Installs it again, for the app as it is now: a package's add-on with its package, from the package's kept source as
+// an update puts one back (its record kept as it was: its pins, its hub), a loose one from where it came. "" once
+// done, else why not.
+std::string reinstall_hosted(Args& a, const StaleHosted& s) {
+  try {
+    if (s.owner == "loose") {
+      const auto rows = load_state();
+      const auto r = std::ranges::find_if(rows, [&](const toml::table& x) { return same_addon(x, s.kind, s.name, ""); });
+      const std::string source = r == rows.end() ? "" : (*r)["source"].value_or(std::string());
+      if (source.empty()) return "where it came from isn't recorded";
+      Args sub = a;
+      sub.pos = {s.kind, source};
+      sub.opt = {{"--name", s.name}};
+      sub.json_out = false;
+      StdoutToStderr quiet;
+      if (const int code = addon_add(sub); code != 0) return "it failed (exit " + std::to_string(code) + ")";
+      return "";
+    }
+    const PackageLock live(s.owner);
+    const auto pkgs = load_all().packages;
+    const auto rec = std::ranges::find_if(pkgs, [&](const toml::table& r) { return r["name"].value_or(std::string()) == s.owner; });
+    if (rec == pkgs.end()) return "its package " + s.owner + " isn't installed";
+    const toml::table was = *rec;
+    const std::string version = was["version"].value_or(std::string());
+    {
+      StdoutToStderr quiet;
+      remove_package(a, s.owner, false);
+    }
+    try {
+      restore_package(a, s.owner, version, was["source"].value_or(std::string()), was["commit"].value_or(std::string()), "");
+    } catch (const std::exception& e) {
+      return std::string(e.what()) + "; " + s.owner + " " + version + " is removed: paperboat package install --from " + kept_source(s.owner, version).string();
+    }
+    State now = load_all();
+    for (auto& r : now.packages)
+      if (r["name"].value_or(std::string()) == s.owner) r = was;
+    save_all(now);
+  } catch (const std::exception& e) {
+    return e.what();
+  }
+  return "";
+}
+
+// After an app's update: each add-on of its kinds that went in for its old version, installed again for this one, and
+// said (each package once).
+void reinstall_hosted_by(Args& a, const std::string& app) {
+  std::set<std::string> done;
+  for (const auto& s : stale_hosted(app)) {
+    if (s.owner != "loose" && !done.insert(s.owner).second) continue;
+    const std::string why = reinstall_hosted(a, s);
+    std::cerr << "paperboat: "
+              << (why.empty() ? said::words("paperboat.msg.hosted-reinstalled", {{"kind", s.kind}, {"name", s.name}, {"app", app_label(app)}, {"was", s.was}, {"now", s.now}})
+                              : said::words("paperboat.msg.hosted-not-reinstalled", {{"kind", s.kind}, {"name", s.name}, {"app", app_label(app)}, {"was", s.was}, {"now", s.now}, {"error", why}}))
+              << "\n";
   }
 }
 
@@ -4637,6 +4727,20 @@ int package_doctor(Args& a) {
     now.erase(std::ranges::find_if(now, [&](const toml::table& x) { return same(x, true); }));
     save_state(now);
     fixed.push_back("installed " + kind + " " + name + " for you (it was in " + project + " only)");
+  }
+
+  // An add-on installed for another version of its app than the one here (QA of 0.6.0, NB4): --fix installs it again
+  {
+    std::set<std::string> done;
+    for (const auto& st : stale_hosted()) {
+      if (st.owner != "loose" && !done.insert(st.owner).second) continue;
+      const auto v = [&](const char* id) { return said::words(id, {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}}); };
+      std::string why;
+      if (fix && (why = reinstall_hosted(a, st)).empty()) fixed.push_back(v("paperboat.msg.hosted-reinstalled"));
+      else if (fix) problem(said::words("paperboat.msg.hosted-not-reinstalled", {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}, {"error", why}}),
+                            "fix what it says, then paperboat package doctor --fix installs it again");
+      else problem(v("paperboat.msg.hosted-stale"), "paperboat package doctor --fix installs it again");
+    }
   }
 
   // An add-on still waiting, though its kind is taken now (pb#444): its install failed when its kind came (a toolkit
