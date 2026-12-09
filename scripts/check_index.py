@@ -18,6 +18,8 @@ and a command word it adds are one app's only: the index is the referee for its 
 A runtime add-on (a kind installed `via = "runtime"`) has its runtime.toml's image pinned by digest, with a signer,
 and that digest signed by it: scripts/check_runtime_signers.py (cosign) checks it.
 PAPERBOAT_TEST_HTTPS=<file:// folder> stands in for the web in the tests (https://host/path is <folder>/host/path).
+Each add-on's prebuilt plugin (`plugin = { url, sha256 }`, simplicial#412) must still be those bytes at that URL: one
+gone or changed fails, as the install would refuse it.
 That `paperboat index add` reads the index cleanly is checked by the CI itself. Exits 1 on any failure.
 """
 
@@ -151,6 +153,26 @@ def member(t: tarfile.TarFile, path: str) -> bytes | None:
 def vkey(v: str) -> tuple:
     core, _, pre = v.partition("-")
     return tuple(int(p) if p.isdigit() else 0 for p in core.split(".")), pre == "", pre
+
+
+def plugins(root: Path) -> list[str]:
+    """Each add-on's prebuilt plugin (plugin = { url, sha256 }, simplicial#412): still those bytes at that URL."""
+    bad, seen = [], {}
+    for f in entries(root):
+        for a in tomllib.loads(f.read_text()).get("addon", []):
+            p = a.get("plugin")
+            if not isinstance(p, dict) or not {"url", "sha256"} <= p.keys():
+                continue
+            if p["url"] not in seen:
+                try:
+                    seen[p["url"]] = hashlib.sha256(fetch(p["url"])).hexdigest() if p["url"].startswith("https://") else None
+                except OSError:
+                    seen[p["url"]] = None
+            have = seen[p["url"]]
+            if have != p["sha256"]:
+                bad.append(f"{f.relative_to(root)}: {a.get('name')}'s plugin {p['url']} "
+                           f"{'can not be fetched' if have is None else 'is ' + have[:12]}, pinned {p['sha256'][:12]}")
+    return bad
 
 
 def apps(root: Path) -> list[str]:
@@ -300,7 +322,7 @@ def main(argv: list[str]) -> int:
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 2
     root = Path(argv[0])
-    bad = pins(root) + examples(root) + apps(root) + runtimes(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
+    bad = pins(root) + plugins(root) + examples(root) + apps(root) + runtimes(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
     bad += unreleased_key(root, Path(opts["--platform"])) if "--platform" in opts else []
     print(*bad, sep="\n", file=sys.stderr) if bad else print("index ok")
     return 1 if bad else 0

@@ -136,6 +136,27 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
         "addon[1]: toolkit x is listed twice");
 }
 
+// simplicial#412: an add-on's prebuilt plugin (a toolkit's <name>.plugin.wasm), the same bytes on every platform,
+// pinned by its sha256: paperboat fetches and checks it, and gives it to the app that installs the add-on.
+TEST_CASE("package: an add-on's plugin, an https URL and its sha256 (simplicial#412)", "[package]") {
+  const std::string sha(64, 'a');
+  const PackageManifest p = parse_package(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit +
+                                                     "\nplugin = { url = \"https://example.org/x.plugin.wasm\", sha256 = \"" + sha + "\" }"));
+  REQUIRE(p.addons.size() == 1);
+  CHECK(p.addons[0].plugin.url == "https://example.org/x.plugin.wasm");
+  CHECK(p.addons[0].plugin.sha256 == sha);
+  CHECK(to_json(p)["addons"][0]["plugin"]["sha256"] == sha);
+  CHECK(parse_package(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit)).addons[0].plugin.url.empty());
+  CHECK_FALSE(to_json(parse_package(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit)))["addons"][0].contains("plugin"));
+  const auto with_plugin = [&](const std::string& plugin) { return with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit + "\nplugin = " + plugin); };
+  fails(with_plugin("\"https://example.org/x.plugin.wasm\""), "addon[0].plugin");
+  fails(with_plugin("{ url = \"https://example.org/x.plugin.wasm\" }"), "addon[0].plugin.sha256: missing");
+  fails(with_plugin("{ sha256 = \"" + sha + "\" }"), "addon[0].plugin.url: missing");
+  fails(with_plugin("{ url = \"http://example.org/x.plugin.wasm\", sha256 = \"" + sha + "\" }"), "addon[0].plugin.url");
+  fails(with_plugin("{ url = \"https://example.org/x.plugin.wasm\", sha256 = \"" + std::string(64, 'A') + "\" }"), "addon[0].plugin.sha256");
+  fails(with_plugin("{ url = \"https://example.org/x.plugin.wasm\", sha256 = \"" + sha + "\", size = 3 }"), "addon[0].plugin.size: unknown");
+}
+
 TEST_CASE("package: its own icon, a square SVG or PNG inside the package (RFC §4, pb#258)", "[package]") {
   const std::string kit = "kind = \"toolkit\"\nname = \"k\"\n" + kGit;
   CHECK(parse_package(with_addon(kit, "icon = \"icon.svg\"\n")).icon == "icon.svg");

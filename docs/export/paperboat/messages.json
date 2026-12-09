@@ -2877,6 +2877,57 @@
       "title": "malformed JSON line",
       "meaning": "A client sent paperboatd a line that isn't JSON.",
       "fix": "Update the app or the Launcher that sent it."
+    },
+    {
+      "id": "paperboat.msg.plugin-bad-sha256",
+      "level": "error",
+      "from": "server",
+      "title": "a plugin's sha256 must be 64 lowercase hex, not \"{sha256}\"",
+      "params": {
+        "sha256": "what its package, or a waiting add-on's record, says"
+      },
+      "meaning": "An add-on's prebuilt plugin is named by its SHA-256, and this one isn't a SHA-256: the package (or the record of an add-on waiting to install) is damaged.",
+      "fix": "Install the package again from its index; if it still says this, report it to the package's publisher."
+    },
+    {
+      "id": "paperboat.msg.plugin-not-fetched",
+      "level": "error",
+      "from": "server",
+      "title": "{file} ({url}) could not be fetched: {error}",
+      "params": {
+        "file": "the plugin's file name",
+        "url": "where its package says it is",
+        "error": "what the download said"
+      },
+      "meaning": "An add-on comes with a prebuilt plugin (a toolkit's WebAssembly plugin), and it could not be downloaded. Nothing of the add-on was installed.",
+      "fix": "Check the network connection and try again; if the URL is gone, the package's index entry needs updating."
+    },
+    {
+      "id": "paperboat.msg.plugin-sha256-differs",
+      "level": "error",
+      "from": "server",
+      "title": "{file} ({url}) isn't the file its package pins: its sha256 is {got}, not {sha256}",
+      "params": {
+        "file": "the plugin's file name",
+        "url": "where it was fetched from",
+        "got": "the SHA-256 of what was fetched",
+        "sha256": "the SHA-256 its package pins"
+      },
+      "meaning": "The prebuilt plugin downloaded for an add-on is not the file its package pins, so it was thrown away and never given to the app.",
+      "fix": "Try again later; if it stays, the file at that URL was changed after the package was published: report it to the package's publisher."
+    },
+    {
+      "id": "paperboat.msg.plugin-not-kept",
+      "level": "error",
+      "from": "server",
+      "title": "cannot keep {file} in {folder}: {error}",
+      "params": {
+        "file": "the plugin's file name",
+        "folder": "paperboat's plugin cache folder",
+        "error": "what the system said"
+      },
+      "meaning": "A prebuilt plugin was downloaded and checked, but could not be moved into paperboat's cache.",
+      "fix": "Check that the paperboat home is writable and has free space, then install again."
     }
   ]
 }

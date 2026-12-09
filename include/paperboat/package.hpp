@@ -32,6 +32,12 @@ struct AddonSource {
   std::vector<std::string> platforms;  // store: os-arch it is built for
 };
 
+// A prebuilt plugin the app installs with an add-on (a toolkit's <name>.plugin.wasm, simplicial#412): one file, the
+// same on every platform, fetched and checked by paperboat and given to the app's install in PAPERBOAT_ADDON_PLUGIN.
+struct AddonPlugin {
+  std::string url, sha256;  // https, and its SHA-256 (64 lowercase hex)
+};
+
 struct Addon {
   std::string kind;  // matched against what installed apps and runtimes declare (pb#254)
   std::string name;
@@ -42,6 +48,7 @@ struct Addon {
   std::string edition;                // installed only with an entitlement covering it (pb#262)
   std::string description;            // what it is, in a line (an example's, shown and searched before install, pb#296)
   std::string app;                    // the app it opens in, when it is opened in one (an example's, pb#296)
+  AddonPlugin plugin;                 // none: url empty
 };
 
 struct PackageManifest {

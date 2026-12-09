@@ -58,6 +58,12 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
      and an index shows it before the package is installed (an example's, pb#296).
    - ``app``: the app it opens in, for an add-on that is opened in one (an example). It is said before
      install; installed, an example's own ``example.toml`` decides.
+   - ``plugin = { url, sha256 }``: a prebuilt plugin the app installs with the add-on, an https file and its
+     SHA-256. It is one file, the same on every platform: a toolkit's ``<name>.plugin.wasm``, so Simplicial
+     builds nothing (`simplicial#412 <https://github.com/paperboatlab/simplicial/issues/412>`_). ``package
+     install`` fetches it into ``<PAPERBOAT_HOME>/cache/plugins/<sha256>/`` (or finds it there) and checks it.
+     Bytes that aren't the pinned ones are never kept, and the app isn't run. An index's
+     ``scripts/check_index.py`` fetches each one and refuses one that its URL no longer serves.
    - An add-on is unique by kind and name within a package.
 
 ``source``
@@ -132,7 +138,9 @@ names a kind or an app, so a new app brings new kinds by shipping its own declar
   When the add-on comes with a package, ``install`` runs with ``PAPERBOAT_ADDON_VERSION`` set to the version it has
   there (its source's ``version``, a version tag, else the package's), and that version is recorded with it, so
   ``package check`` compares it. An app keeps it as the version it installed (a toolkit from a folder was "local").
-  A loose ``paperboat addon add`` has none.
+  A loose ``paperboat addon add`` has none. An add-on with a ``plugin`` installs with ``PAPERBOAT_ADDON_PLUGIN`` set
+  to the checked file in the cache. ``addons.toml`` has no word for it, so an app that doesn't read it installs as
+  before.
 
   An ``addons.toml`` of the wrong shape (no ``kind``, a kind with other characters than letters,
   digits, ``.``, ``_`` and ``-``, or ``handles`` not a list of tables) is skipped whole, with a warning.

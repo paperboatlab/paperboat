@@ -201,7 +201,7 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
       const std::string a = "addon[" + std::to_string(i) + "].";
       const auto* at_i = arr->get(i)->as_table();
       if (!at_i) r.fail(a.substr(0, a.size() - 1), "must be a table");
-      r.only(*at_i, a, {"kind", "name", "source", "provides", "host", "optional", "edition", "description", "app"});
+      r.only(*at_i, a, {"kind", "name", "source", "provides", "host", "optional", "edition", "description", "app", "plugin"});
       Addon x;
       x.kind = r.str(*at_i, a, "kind", true), x.name = r.str(*at_i, a, "name", true);
       r.match(x.kind, kAddonName, a + "kind", "a kind (letters, digits, . _ -)");
@@ -221,6 +221,14 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
       x.edition = r.str(*at_i, a, "edition", false);
       x.description = r.str(*at_i, a, "description", false);
       if (x.description.size() > 500 || x.description.find_first_of("\n\r") != std::string::npos) r.fail(a + "description", "one line of at most 500 characters");
+      if (const auto* pl = at_i->get("plugin")) {
+        if (!pl->is_table()) r.fail(a + "plugin", "must be a table ({ url = …, sha256 = … })");
+        const std::string at = a + "plugin.";
+        r.only(*pl->as_table(), at, {"url", "sha256"});
+        x.plugin.url = r.str(*pl->as_table(), at, "url", true), x.plugin.sha256 = r.str(*pl->as_table(), at, "sha256", true);
+        r.match(x.plugin.url, kHttps, at + "url", "an https URL");
+        r.match(x.plugin.sha256, kSha256, at + "sha256", "a SHA-256 (64 hex)");
+      }
       x.app = r.str(*at_i, a, "app", false);
       if (!x.app.empty()) r.match(x.app, kAddonName, a + "app", "an app's name (letters, digits, . _ -)");
       if (!x.edition.empty() && std::ranges::find(p.editions, x.edition) == p.editions.end())
@@ -257,6 +265,7 @@ nlohmann::json to_json(const PackageManifest& p) {
     put("registry", s.registry), put("version", s.version), put("store", s.store), put("artifact", s.artifact);
     if (!s.platforms.empty()) src["platforms"] = s.platforms;
     addons.push_back({{"kind", a.kind}, {"name", a.name}, {"source", src}, {"provides", a.provides}, {"host", a.host}, {"optional", a.optional}, {"edition", a.edition}, {"description", a.description}, {"app", a.app}});
+    if (!a.plugin.url.empty()) addons.back()["plugin"] = {{"url", a.plugin.url}, {"sha256", a.plugin.sha256}};
   }
   return {{"format", p.format}, {"name", p.name}, {"version", p.version}, {"label", p.label}, {"description", p.description}, {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat}, {"icon", p.icon}, {"dependencies", p.dependencies}, {"paid", p.paid()}, {"entitlement", p.entitlement}, {"editions", p.editions}, {"addons", addons}};
 }

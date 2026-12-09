@@ -1257,6 +1257,26 @@
       "id": "paperboat.msg.malformed-line",
       "kind": "message",
       "title": "malformed JSON line"
+    },
+    {
+      "id": "paperboat.msg.plugin-bad-sha256",
+      "kind": "message",
+      "title": "a plugin's sha256 must be 64 lowercase hex, not \"{sha256}\""
+    },
+    {
+      "id": "paperboat.msg.plugin-not-fetched",
+      "kind": "message",
+      "title": "{file} ({url}) could not be fetched: {error}"
+    },
+    {
+      "id": "paperboat.msg.plugin-sha256-differs",
+      "kind": "message",
+      "title": "{file} ({url}) isn't the file its package pins: its sha256 is {got}, not {sha256}"
+    },
+    {
+      "id": "paperboat.msg.plugin-not-kept",
+      "kind": "message",
+      "title": "cannot keep {file} in {folder}: {error}"
     }
   ]
 }

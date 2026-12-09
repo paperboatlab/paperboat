@@ -3750,11 +3750,46 @@ void refuse_links_out(const fs::path& dir, const std::string& what) {
   }
 }
 
+// An add-on's prebuilt plugin (simplicial#412) in the cache, by its sha256: <home>/cache/plugins/<sha256>/<its file's name>,
+// fetched when it isn't there or isn't those bytes, and checked. Bytes that aren't the pinned ones are never kept and
+// never reach the app: Failure, naming the file.
+fs::path fetch_plugin(const std::string& url, const std::string& sha256) {
+  // its folder is named by it: only a SHA-256 names one (a waiting add-on's comes back from the state file)
+  if (sha256.size() != 64 || sha256.find_first_not_of("0123456789abcdef") != std::string::npos)
+    throw say("paperboat.msg.plugin-bad-sha256", {{"sha256", sha256}});
+  std::string file = url.substr(url.find_last_of('/') + 1);
+  file = file.substr(0, file.find_first_of("?#"));
+  if (file.empty() || !valid_addon_name(file)) file = "plugin";
+  const fs::path to = paths::home() / "cache" / "plugins" / sha256 / file;
+  std::error_code ec;
+  if (fs::is_regular_file(to, ec) && update::sha256_file(to) == sha256) return to;
+  fs::remove(to, ec);
+  fs::create_directories(to.parent_path(), ec);
+  fs::path part = to;
+  part += ".part";
+  std::cerr << "downloading " << file << "\n";
+  const auto r = ProcessRunner::run_sync(release_curl({"--retry", "2", "--max-time", "600", "-o", part.string(), url}), {}, {}, std::chrono::seconds(660));
+  if (!r.ok()) {
+    fs::remove(part, ec);
+    throw say("paperboat.msg.plugin-not-fetched", {{"file", file}, {"url", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find('\n'))}});
+  }
+  if (const std::string got = update::sha256_file(part); got != sha256) {
+    fs::remove(part, ec);
+    throw say("paperboat.msg.plugin-sha256-differs", {{"file", file}, {"url", url}, {"got", got}, {"sha256", sha256}});
+  }
+  fs::rename(part, to, ec);
+  if (ec) throw say("paperboat.msg.plugin-not-kept", {{"file", file}, {"folder", to.parent_path().string()}, {"error", ec.message()}});
+  return to;
+}
+
 // An app's install/remove/list words, {name} and {dir} filled in, run by its cli; its output goes to stderr as it runs.
 // `version`: the version the add-on has in its package, told the app in PAPERBOAT_ADDON_VERSION (QA's N2: Simplicial
 // recorded a toolkit installed from a folder as "local"); none for a loose add-on, which an app takes as it is.
 std::vector<std::string> handler_said;  // run_handler's last lines
-int run_handler(const KindHandler& h, const std::vector<std::string>& words, const std::string& name, const fs::path& dir, const std::string& version = "") {
+// `plugin`: the add-on's prebuilt plugin, fetched and checked (fetch_plugin), told the app in PAPERBOAT_ADDON_PLUGIN
+// (simplicial#412: a toolkit's <name>.plugin.wasm, so Simplicial builds nothing); an app that doesn't read it builds as before.
+int run_handler(const KindHandler& h, const std::vector<std::string>& words, const std::string& name, const fs::path& dir, const std::string& version = "",
+                const std::string& plugin = "") {
   std::vector<std::string> argv{h.cli.string()};
   for (std::string w : words) {
     for (const auto& [key, value] : {std::pair<std::string, std::string>{"{name}", name}, {"{dir}", dir.string()}})
@@ -3763,6 +3798,7 @@ int run_handler(const KindHandler& h, const std::vector<std::string>& words, con
   }
   std::vector<std::pair<std::string, std::string>> env;
   if (!version.empty()) env.emplace_back("PAPERBOAT_ADDON_VERSION", version);
+  if (!plugin.empty()) env.emplace_back("PAPERBOAT_ADDON_PLUGIN", plugin);
   handler_said.clear();
   return ProcessRunner::run_stream(argv, {}, env, [](std::string_view, std::string_view line) {
     std::cerr << line << "\n";
@@ -4120,7 +4156,7 @@ int addon_add(Args& a) {
     const bool had = std::ranges::any_of(load_state(), [&](const toml::table& r) {
       return same_addon(r, kind, name, "") && r["state"].value_or(std::string()) != "pending";
     });
-    if (const int code = run_handler(h, h.install, name, dir, version); code != 0) {
+    if (const int code = run_handler(h, h.install, name, dir, version, a.get("addon-plugin", "")); code != 0) {
       // A failed install takes out what it wrote (pb#444: a toolkit whose plugin didn't build was left as installed),
       // through the app's own remove; one recorded before stays
       const std::string why = handler_why();
@@ -5755,6 +5791,7 @@ int package_install(Args& a) {
             const auto& src = x.source;
             item["from"] = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit}, {"subdir", src.subdir}, {"registry", src.registry}, {"version", src.version}, {"url", src.url}, {"sha256", src.sha256}};
             item["addon_version"] = addon_version(x, p);  // the version it has in its package, for when it installs
+            if (!x.plugin.url.empty()) item["from"]["plugin_url"] = x.plugin.url, item["from"]["plugin_sha256"] = x.plugin.sha256;
           }
           (state == "pending" ? pending : skipped).push_back(std::move(item));
           continue;
@@ -5797,6 +5834,7 @@ int package_install(Args& a) {
         sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
         if (x.source.type == "url") sub.opt["copy"] = "1";  // an app from an archive: a copy, never a link to the cache
         sub.opt["addon-version"] = addon_version(x, p);  // an app's kind: recorded at it, and told the app (QA's N2)
+        if (!x.plugin.url.empty()) sub.opt["addon-plugin"] = fetch_plugin(x.plugin.url, x.plugin.sha256).string();  // simplicial#412
         sub.json_out = false;
         if (in_project) sub.opt["--project"] = project;
         else sub.opt.erase("--project");
@@ -6881,6 +6919,7 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
       if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) sub.opt["rev"] = get("commit");
       if (const std::string v = r["addon_version"].value_or(std::string()); !v.empty())
         sub.opt["addon-version"] = v, sub.opt["made-version"] = v;  // QA's N2; a runtime's folder installs at it (add_path)
+      if (!get("plugin_url").empty()) sub.opt["addon-plugin"] = fetch_plugin(get("plugin_url"), get("plugin_sha256")).string();
       sub.json_out = false;
       {
         StdoutToStderr quiet;

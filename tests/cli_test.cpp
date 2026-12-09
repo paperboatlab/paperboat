@@ -5017,6 +5017,52 @@ TEST_CASE("an update killed while the new version is half installed: its extra a
   remove_app("demo");
 }
 
+// simplicial#412: a package's add-on with a prebuilt plugin (a toolkit's <name>.plugin.wasm). Paperboat fetches it into
+// its cache by its sha256, checks it, and tells the app's install where it is (PAPERBOAT_ADDON_PLUGIN), so the app
+// builds nothing; addons.toml has no word for it, so an app that doesn't know it installs as before. One whose bytes
+// aren't the pinned ones is never given to the app.
+TEST_CASE("a package's add-on plugin is fetched, checked by its sha256 and passed to the app (simplicial#412)", "[cli][package-install]") {
+  (void)handler_app("demo-kit");
+  {  // the app's install says the plugin it was given, and what is in it
+    const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
+    const std::string script = slurp(bin);
+    std::ofstream(bin) << "#!/bin/sh\n[ \"$2\" = install ] && echo \"plugin=$PAPERBOAT_ADDON_PLUGIN $(cat \"$PAPERBOAT_ADDON_PLUGIN\" 2>/dev/null)\" >> '"
+                       << (kHome / "demo-plugins").string() << "'\n"
+                       << script.substr(script.find('\n') + 1);
+    fs::remove(kHome / "demo-plugins");
+  }
+  const std::string bytes = "the kit's module";
+  const std::string sha = paperboat::update::sha256_hex(bytes);
+  const std::string kit = kKit + "plugin = { url = \"https://example.invalid/kit-a.plugin.wasm\", sha256 = \"" + sha + "\" }\n";
+  // fetched before (or by another package): the cache has it under its sha256, so nothing is downloaded
+  const fs::path cached = kHome / "cache" / "plugins" / sha / "kit-a.plugin.wasm";
+  fs::create_directories(cached.parent_path());
+  std::ofstream(cached) << bytes;
+  const fs::path dir = package_folder("plugpkg", kit);
+  auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(kHome / "demo-plugins") == "plugin=" + cached.string() + " " + bytes + "\n");
+  REQUIRE(cli({"package", "remove", "plugpkg"}).ok());
+
+  // bytes that aren't the pinned ones: fetched again (example.invalid never answers), and the app is never run
+  fs::remove(kHome / "demo-plugins");
+  std::ofstream(cached) << "something else";
+  r = cli({"package", "install", "--from", dir.string()});
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("kit-a.plugin.wasm"));
+  CHECK_FALSE(fs::exists(kHome / "demo-plugins"));
+  CHECK_FALSE(fs::exists(cached));  // not kept: the next try fetches it
+  CHECK(record("kit-a").is_null());
+
+  // an add-on without one: nothing passed
+  const fs::path plain = package_folder("plainpkg", kKit);
+  REQUIRE(cli({"package", "install", "--from", plain.string()}).ok());
+  CHECK(slurp(kHome / "demo-plugins") == "plugin= \n");
+  REQUIRE(cli({"package", "remove", "plainpkg"}).ok());
+  remove_app("demo");
+}
+
 // ── indexes (pb#256): where packages are found by name ──
 
 namespace {
@@ -6114,6 +6160,13 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   r = check();
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("v1.0.0 is " + commit.substr(0, 12)));
+  // an add-on's plugin (simplicial#412) that its URL no longer serves: refused, as the install would refuse it
+  entry(commit);
+  std::ofstream(idx / "packages" / "tk" / "1.0.0.toml", std::ios::app)
+      << "plugin = { url = \"https://example.invalid/tk.plugin.wasm\", sha256 = \"" << std::string(64, 'a') << "\" }\n";
+  r = check();
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("tk's plugin https://example.invalid/tk.plugin.wasm can not be fetched"));
 
   // an example add-on (pb#296): says its description and app, and its commit has an example.toml with that app
   const fs::path exrepo = kHome / "repos" / "ex";
