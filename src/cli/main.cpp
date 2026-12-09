@@ -4128,6 +4128,9 @@ int addon_add(Args& a) {
         if (c.id == "app.install") install.cmd = &c;
       if (const int code = app_install(install); code != 0) return code;
     }
+    // recorded at its package's version, as an app's kind is: the package's Version column (QA of 0.6.0, N9)
+    version = a.get("addon-version", "");
+    if (!version.empty() && !valid_version(version)) version.clear();
   } else {  // an app's own kind: its install words, with a folder
     if (!folder && !git) throw say("paperboat.msg.not-a-source", {{"source", source}}, 2);
     if (h.install.empty() || h.cli.empty()) throw say("paperboat.msg.no-install-command", {{"by", h.by}, {"kind", kind}}, 2);

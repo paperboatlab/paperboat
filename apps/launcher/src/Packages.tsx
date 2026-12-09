@@ -6,7 +6,7 @@
 
 import {useEffect, useMemo, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Dialog, Key, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {Dialog, Icon, Key, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {
   AddonTable,
   appOf,
@@ -51,6 +51,12 @@ type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
 const addon = (a: PackageAddonStatus) => ({kind: a.kind, name: a.name, version: a.version, state: a.state, goesTo: a.goes_to});
 // a file in the package's kept copy: an image, never run
 export const iconUrl = (path?: string | null) => (path ? `file://${path.split('/').map(encodeURIComponent).join('/')}` : undefined);
+/** An installed app's own icon, named with its version: an update's new icon shows at once, never the one the page
+ *  kept from before (QA of 0.6.0, N8). */
+export const appIcon = (a?: Pick<App, 'icon' | 'installed'>) => {
+  const url = iconUrl(a?.icon);
+  return url && a?.installed ? `${url}?v=${encodeURIComponent(a.installed.version)}` : url;
+};
 const fromIndex = (p: PackageStatusItem) => (p.source.startsWith('index:') ? p.source.slice(6, p.source.indexOf(' ')) : '');
 
 /** The installed packages as the kit's items, each with the newer version its own index has (none for a pinned one's Update).
@@ -63,7 +69,7 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
       name: p.name,
       version: p.version,
       description: p.description,
-      icon: iconUrl(app ? apps.find(a => a.name === app.name)?.icon : p.icon),
+      icon: app ? appIcon(apps.find(a => a.name === app.name)) : iconUrl(p.icon),
       license: p.license,
       status: p,
       addons: p.addons.map(addon),
@@ -317,6 +323,7 @@ function Detail({
   // each with the icon of the app it opens in: its own `app` where the entry says it (the example kind, P8), and the
   // app's label from the apps installed
   const apps = useStore(client, s => s.apps);
+  const appEntry = app ? apps.find(a => a.name === app) : undefined;
   const examples = ((p?.addons ?? e?.addons ?? []) as {kind: string; name: string; app?: string}[])
     .filter(a => a.kind === 'example')
     .map(x => ({name: x.name, app: x.app ?? '', appLabel: apps.find(a => a.name === x.app)?.label || x.app || 'an app'}));
@@ -368,16 +375,31 @@ function Detail({
           )
         }
         tags={
-          p?.hub ? (
-            <Tag>unverified</Tag>
-          ) : (
-            (p?.publisher || e?.publisher) && (
+          <>
+            {/* M1: an app's package names its app and where it came from, as its card does (QA of 0.6.0, N9); the
+                kit's head has its license */}
+            {app && <Tag>App · {appEntry?.label || app}</Tag>}
+            {p?.hub ? (
+              <Tag>unverified</Tag>
+            ) : appEntry?.source === 'index' && appEntry.index ? (
               <Tag>
-                {p?.publisher || e?.publisher}
-                {e?.signed ? ' · signed' : ''}
+                <Icon name="shield" />
+                {appEntry.index} · {appEntry.signed ? 'signed' : 'unsigned'}
               </Tag>
-            )
-          )
+            ) : p && !p.source.startsWith('index:') ? (
+              <Tag>
+                <Icon name="warning" />
+                from {p.source.endsWith('.pbpkg') ? 'a file' : p.source.startsWith('/') ? 'a folder' : 'git'} · unverified
+              </Tag>
+            ) : (
+              (p?.publisher || e?.publisher) && (
+                <Tag>
+                  {p?.publisher || e?.publisher}
+                  {e?.signed ? ' · signed' : ''}
+                </Tag>
+              )
+            )}
+          </>
         }
       />
       <div className="scroll">

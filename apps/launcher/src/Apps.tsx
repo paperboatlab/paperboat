@@ -12,7 +12,7 @@ import type {Act, Show} from './act.ts';
 import type {Goto} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
-import {iconUrl} from './Packages.tsx';
+import {appIcon} from './Packages.tsx';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 /** "2 h ago", "5 min ago", "just now": when an index was read. */
@@ -195,7 +195,7 @@ export function Apps({
                       <tr key={s.id}>
                         <td>
                           <div className="owner">
-                            <AppMark app={s.app} icon={iconUrl(apps.find(a => a.name === s.app)?.icon)} size={20} idle />
+                            <AppMark app={s.app} icon={appIcon(apps.find(a => a.name === s.app))} size={20} idle />
                             <span>
                               <b>{s.id}</b>
                               <small>{since(s.started)}</small>
@@ -333,7 +333,7 @@ function AppCard({
   return (
     <article ref={card} className={`acard app-${a.name}${absent ? ' absent' : ''}${picked ? ' picked' : ''}`}>
       <div className="ahead">
-        <AppMark app={a.name} icon={iconUrl(a.icon)} size={56} idle={!session} label={a.label} />
+        <AppMark app={a.name} icon={appIcon(a)} size={56} idle={!session} label={a.label} />
         {job ? (
           <Pill state="working" label={job} />
         ) : session ? (
@@ -413,9 +413,12 @@ function AppCard({
             {linked ? (
               <span className="muted small">updates with git, not the index</span>
             ) : (
-              <Key size="sm" kind={newer ? 'primary' : undefined} icon={newer ? 'cloud-download' : undefined} onClick={onUpdate}>
-                {newer ? `Update to ${newer}` : 'Update'}
-              </Key>
+              // only when there is one (M1; QA of 0.6.0, N6: Update on the newest did nothing)
+              newer && (
+                <Key size="sm" kind="primary" icon="cloud-download" onClick={onUpdate}>
+                  Update to {newer}
+                </Key>
+              )
             )}
           </>
         ) : (

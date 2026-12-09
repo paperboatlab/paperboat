@@ -23,7 +23,18 @@ const onPath = (process.env.PATH ?? '').split(delimiter).some(d => d && existsSy
 const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/paperboat') ? '/usr/local/bin/paperboat' : 'paperboat');
 // what the CLI tells paperboatd a package change came from (pb#258): the bell says "from the Launcher"
 const t = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher'});
-const streams = new Map<number, () => void>();
+// each page's streams, by its webContents and the stream's id there: a reload starts the page's ids again at 1, so what
+// the page it replaced followed stops then, never to feed the new page twice (QA of 0.6.0, N9: three toasts a change)
+const streams = new Map<string, () => void>();
+const followed = new Set<number>(); // the webContents whose streams stop when they navigate or go
+const streamKey = (sender: WebContents, id: number) => `${sender.id}:${id}`;
+const stopStreams = (contents: number) => {
+  for (const [key, stop] of streams)
+    if (key.startsWith(`${contents}:`)) {
+      stop();
+      streams.delete(key);
+    }
+};
 const launcherPage = join(__dirname, 'renderer', 'index.html');
 const appPages = new Set<number>(); // webContents ids of the apps' windows
 const isLocal = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url);
@@ -377,13 +388,22 @@ ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): 
 ipcMain.on('pb:stream', (e, id: number, argv: string[]) => {
   launcherOnly(e);
   const sender: WebContents = e.sender;
+  const key = streamKey(sender, id);
+  streams.get(key)?.(); // the page before a reload's, under the same id
   const s = t.stream(argv, item => !sender.isDestroyed() && sender.send('pb:item', id, item));
-  streams.set(id, s.stop);
-  sender.once('destroyed', s.stop);
+  streams.set(key, s.stop);
+  const wid = sender.id;
+  if (!followed.has(wid)) {
+    followed.add(wid);
+    // a reload or another page: what the page before followed stops with it
+    sender.on('did-navigate', () => stopStreams(wid));
+    sender.once('destroyed', () => (stopStreams(wid), followed.delete(wid)));
+  }
 });
-ipcMain.on('pb:stop', (_e, id: number) => {
-  streams.get(id)?.();
-  streams.delete(id);
+ipcMain.on('pb:stop', (e, id: number) => {
+  const key = streamKey(e.sender, id);
+  streams.get(key)?.();
+  streams.delete(key);
 });
 ipcMain.on('pb:window', (e, url: string, title: string) => {
   launcherOnly(e);
