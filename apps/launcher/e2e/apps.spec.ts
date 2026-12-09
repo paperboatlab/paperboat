@@ -72,7 +72,8 @@ function appPackage(name: string, label: string, version: string, port: number, 
       `[[addon]]\nkind = "example"\nname = "hello"\ndescription = "Hello"\napp = "${name}"\n` +
       `source = { url = "https://example.org/${top}.tar.gz", sha256 = "${sha}", subdir = "examples/hello" }\n`,
   );
-  writeFileSync(join(lab, 'packages', name, `${version}.app.toml`), readFileSync(join(rel, top, 'app.toml')));
+  mkdirSync(join(lab, 'packages', name, version), {recursive: true});
+  writeFileSync(join(lab, 'packages', name, version, 'app.toml'), readFileSync(join(rel, top, 'app.toml')));
 }
 
 test.beforeAll(async () => {

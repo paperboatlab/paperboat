@@ -4,7 +4,8 @@
 Raises index.toml's `serial` (past the last one, at least the time), which the signature covers: paperboat refuses a
 serial lower than one it has seen, so an old signed snapshot can't be replayed.
 
-Writes SHA256SUMS (one "<sha256>  <path>" line for index.toml and each packages/<name>/<version>.toml, sorted) and
+Writes SHA256SUMS (one "<sha256>  <path>" line for index.toml, each packages/<name>/<version>.toml and each app's
+packages/<name>/<version>/app.toml, sorted) and
 SHA256SUMS.sig, made with `ssh-keygen -Y sign -n paperboat-index` and the Ed25519 key: what paperboat checks against
 the key it has recorded for the index. A link anywhere in the index is refused. The index's CI runs this with its
 INDEX_SIGNING_KEY secret; the tests with a throwaway key. Stdlib and OpenSSH only.
@@ -25,6 +26,11 @@ def files(root: Path) -> list[Path]:
             raise SystemExit(f"{d} is a link: refused")
         if d.is_dir():
             out += sorted(p for p in d.iterdir() if p.suffix == ".toml")
+            for v in sorted(p for p in d.iterdir() if p.is_dir() or p.is_symlink()):  # <version>/app.toml: an app's (P9)
+                if v.is_symlink():
+                    raise SystemExit(f"{v} is a link: refused")
+                if (v / "app.toml").exists() or (v / "app.toml").is_symlink():
+                    out.append(v / "app.toml")
     for p in out:
         if p.is_symlink():
             raise SystemExit(f"{p} is a link: refused")

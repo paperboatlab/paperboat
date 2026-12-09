@@ -5408,7 +5408,7 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
   });
   for (auto& e : i.entries)  // an app's app.toml beside its entry (P9): signed as the entry is, else not read
     if (!e.app_toml.empty()) {
-      const std::string rel = (fs::path("packages") / e.name() / e.app_toml.filename()).generic_string();
+      const std::string rel = (fs::path("packages") / e.name() / e.version() / "app.toml").generic_string();
       const auto it = sums.find(rel);
       if (it == sums.end()) i.warnings.push_back(rel + " isn't signed: its app isn't read from the index"), e.app_toml.clear();
       else if (it->second != update::sha256_file(e.app_toml)) i.warnings.push_back(rel + " doesn't match its signature: its app isn't read from the index"), e.app_toml.clear();
@@ -5492,7 +5492,7 @@ const std::vector<IndexApp>& index_apps(bool fetch) {
       if (const auto it = newest.find(e.name()); it == newest.end() || compare_versions(e.version(), it->second->version()) > 0) newest[e.name()] = &e;
     }
     for (const auto& [package, e] : newest) {
-      const std::string shown = "index " + li.source.name + ": " + (fs::path("packages") / package / e->app_toml.filename()).generic_string();
+      const std::string shown = "index " + li.source.name + ": " + (fs::path("packages") / package / e->version() / "app.toml").generic_string();
       toml::table t;
       try {
         t = toml::parse_file(e->app_toml.string());

@@ -3,7 +3,8 @@
 // A Paperboat index (pb#256): where packages are found by name. A folder (or a git repository cloned into one) with
 //   index.toml                              paperboat-index = 1, name, description; serial and [signing] key, when signed
 //   packages/<name>/<version>.toml          a package manifest (paperboat-package.toml) for that version
-//   packages/<name>/<version>.app.toml      beside an app's package (P9, pb#261): the app's app.toml, read before install
+//   packages/<name>/<version>/app.toml      beside an app's package (P9, pb#261): the app's app.toml, read before install.
+//                                           A folder, so 0.5.0 (which reads every packages/<name>/*.toml) never sees it (QA N11)
 // Several indexes are read together; the platform's default one is only an entry in a list. Nothing here knows where
 // an index lives. A signed index's SHA256SUMS.sig is checked by the CLI, against the key it recorded (load_index's
 // `signature_checked`).
@@ -25,7 +26,7 @@ struct IndexError : std::runtime_error {
 struct IndexEntry {
   PackageManifest manifest;
   std::filesystem::path file;  // packages/<name>/<version>.toml
-  std::filesystem::path app_toml;  // packages/<name>/<version>.app.toml when there (a file, never a link); else empty
+  std::filesystem::path app_toml;  // packages/<name>/<version>/app.toml when there (a file, never a link); else empty
   const std::string& name() const { return manifest.name; }
   const std::string& version() const { return manifest.version; }
 };
@@ -52,7 +53,7 @@ struct IndexLimits {
 // signed unless `signature_checked`, and be no link, nor may packages/ be one: else an
 // IndexError. An entry that can't be used is skipped and said in `warnings`: one that doesn't read, whose file isn't
 // named after its name and version, with a path source (an entry has no folder of its own), too big, or a link (links
-// are never followed). A <version>.app.toml is never an entry: it is the app.toml of the entry beside it, kept in
+// are never followed). An entry's <version>/app.toml is the app.toml of that entry, kept in
 // `app_toml` when it is a file no bigger than an entry may be (else said and left out).
 // `signature_checked`: the caller checked SHA256SUMS.sig against a key it trusts (and drops entries that don't match);
 // without it, an index whose index.toml declares [signing] is refused, so it is never read unchecked.

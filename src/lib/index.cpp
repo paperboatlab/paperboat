@@ -50,7 +50,7 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
   std::uintmax_t read = 0;
   bool full = false;
   const auto skip = [&](const fs::path& f, const std::string& why) {
-    i.warnings.push_back((fs::path("packages") / f.parent_path().filename() / f.filename()).generic_string() + " " + why);
+    i.warnings.push_back((fs::path("packages") / f.lexically_relative(root / "packages")).generic_string() + " " + why);
   };
   for (const auto& dir : fs::directory_iterator(root / "packages", ec)) {
     if (full) break;
@@ -61,7 +61,6 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
     if (!dir.is_directory(ec) || (!only.empty() && dir.path().filename() != only)) continue;
     for (const auto& f : fs::directory_iterator(dir.path(), ec)) {
       if (f.path().extension() != ".toml") continue;
-      if (f.path().filename().string().ends_with(".app.toml")) continue;  // an entry's app.toml (P9): read beside it, below
       if (f.is_symlink(ec)) {
         skip(f.path(), "is a link: skipped (links are never followed)");
         continue;
@@ -94,7 +93,7 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
         continue;
       }
       IndexEntry e{std::move(m), f.path(), {}};
-      const fs::path app = f.path().parent_path() / (e.version() + ".app.toml");
+      const fs::path app = f.path().parent_path() / e.version() / "app.toml";
       if (fs::exists(fs::symlink_status(app, ec))) {
         if (fs::is_symlink(fs::symlink_status(app, ec))) skip(app, "is a link: its app.toml isn't read (links are never followed)");
         else if (!fs::is_regular_file(app, ec)) skip(app, "isn't a file: its app.toml isn't read");

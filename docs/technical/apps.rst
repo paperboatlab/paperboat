@@ -16,7 +16,7 @@ From ``config``'s ``app.toml`` section and ``docs/apps.md``:
    (:doc:`packages`). Its CI runs ``paperboat app check``, which says every problem. Until the app is in
    the package index, keep its entry in ``apps.toml`` beside it, for a ``paperboat`` that doesn't read ``app.toml``.
    In the index (P9), the app is a package named after it: its release's archive as its ``app`` add-on,
-   its examples from the same archive, and its ``app.toml`` beside the entry (``packages/<app>/<version>.app.toml``),
+   its examples from the same archive, and its ``app.toml`` beside the entry (``packages/<app>/<version>/app.toml``),
    so ``app list`` and ``app install`` know it before it is installed (:doc:`packages`, "Apps from the index").
 2. A release carrying ``<name>-<version>.tar.gz`` with one top folder; during development,
    ``paperboat app install <name> --from <folder>`` links a checkout (no ``apps.toml`` entry needed

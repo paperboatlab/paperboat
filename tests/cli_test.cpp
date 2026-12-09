@@ -6929,7 +6929,7 @@ TEST_CASE("every message the CLI says is in its catalogue, and its {values} fill
 namespace {
 
 // An app package in an index folder: packages/<app>/<version>.toml (the app and its example, from one archive) and
-// <version>.app.toml, the app's app.toml as the index knows it before install
+// <version>/app.toml, the app's app.toml as the index knows it before install
 // `words`: its commands and opens lines, else its own (<app>-word, <app>x)
 void app_entry(const fs::path& index, const std::string& app, const std::string& version, int port, const std::string& words = "") {
   const fs::path rel = app_release(app, version, port);
@@ -6944,7 +6944,8 @@ void app_entry(const fs::path& index, const std::string& app, const std::string&
       << "repo = \"https://example.org/" << app << "\"\n"
       << url_addon("app", app, file, sha) << "[[addon]]\nkind = \"example\"\nname = \"hello\"\ndescription = \"Hello\"\napp = \"" << app
       << "\"\nsource = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\", subdir = \"examples/hello\" }\n";
-  fs::copy_file(rel / "app.toml", index / "packages" / app / (version + ".app.toml"), fs::copy_options::overwrite_existing);
+  fs::create_directories(index / "packages" / app / version);
+  fs::copy_file(rel / "app.toml", index / "packages" / app / version / "app.toml", fs::copy_options::overwrite_existing);
 }
 fs::path no_apps() {  // a data folder whose apps.toml lists none: every app here is the index's
   const fs::path data = kHome / "data";
@@ -7071,9 +7072,9 @@ TEST_CASE("apps through the index: a signed index's app.toml must match its sign
   REQUIRE(cli({"index", "add", "signed-apps", idx.string(), "--key", pub}, data).ok());
   CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["label"] == "Demo 1.0.0");
   // changed after signing: the index's app.toml is dropped, said, and the app isn't listed from it
-  std::ofstream(idx / "packages" / "demoapp" / "1.0.0.app.toml", std::ios::app) << "# changed\n";
+  std::ofstream(idx / "packages" / "demoapp" / "1.0.0" / "app.toml", std::ios::app) << "# changed\n";
   const auto r = cli({"app", "list", "--json"}, data);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("1.0.0.app.toml doesn't match its signature"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages/demoapp/1.0.0/app.toml doesn't match its signature"));
   CHECK(app_named(json::parse(r.stdout_text), "demoapp").is_null());
   fs::remove_all(kHome);
 }
@@ -7102,17 +7103,23 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
   auto r = check_index(idx);
   INFO(out_of(r));
   CHECK(r.ok());
-  const fs::path entry = idx / "packages" / "demoapp" / "1.0.0.toml", beside = idx / "packages" / "demoapp" / "1.0.0.app.toml";
+  const fs::path entry = idx / "packages" / "demoapp" / "1.0.0.toml", beside = idx / "packages" / "demoapp" / "1.0.0" / "app.toml";
 
   // the app.toml beside the entry is the archive's, byte for byte; and it is there
   std::ofstream(beside, std::ios::app) << "# not the release's\n";
   r = check_index(idx);
   CHECK(r.exit_code == 1);
-  CHECK_THAT(out_of(r), ContainsSubstring("packages/demoapp/1.0.0.app.toml isn't the app.toml in its archive"));
+  CHECK_THAT(out_of(r), ContainsSubstring("packages/demoapp/1.0.0/app.toml isn't the app.toml in its archive"));
   fs::remove(beside);
   r = check_index(idx);
   CHECK(r.exit_code == 1);
-  CHECK_THAT(out_of(r), ContainsSubstring("packages/demoapp/1.0.0.app.toml is missing"));
+  CHECK_THAT(out_of(r), ContainsSubstring("packages/demoapp/1.0.0/app.toml is missing"));
+  // beside the entry as <version>.app.toml, 0.5.0 would read it as an entry and warn on every command (QA N11)
+  fs::copy_file(idx / "packages" / "demoapp" / "1.0.0.toml", idx / "packages" / "demoapp" / "1.0.0.app.toml");
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("packages/demoapp/1.0.0.app.toml: an app's app.toml is packages/<name>/<version>/app.toml"));
+  fs::remove(idx / "packages" / "demoapp" / "1.0.0.app.toml");
 
   // the archive: its SHA-256, and its folder <app>-<version>
   app_entry(idx, "demoapp", "1.0.0", 30475);
@@ -7129,13 +7136,14 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
   CHECK_THAT(out_of(r), ContainsSubstring("doesn't match its sha256"));
   std::ofstream(entry) << text;
   fs::copy_file(entry, idx / "packages" / "demoapp" / "1.0.1.toml");
-  fs::copy_file(beside, idx / "packages" / "demoapp" / "1.0.1.app.toml");
+  fs::create_directories(idx / "packages" / "demoapp" / "1.0.1");
+  fs::copy_file(beside, idx / "packages" / "demoapp" / "1.0.1" / "app.toml");
   replace_in(idx / "packages" / "demoapp" / "1.0.1.toml", "version = \"1.0.0\"", "version = \"1.0.1\"");
   r = check_index(idx);
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("its archive's folder is demoapp-1.0.0, not demoapp-1.0.1"));
   fs::remove(idx / "packages" / "demoapp" / "1.0.1.toml");
-  fs::remove(idx / "packages" / "demoapp" / "1.0.1.app.toml");
+  fs::remove_all(idx / "packages" / "demoapp" / "1.0.1");
 
   // named after its package; from an archive, never git
   replace_in(entry, "name = \"demoapp\"\nsource", "name = \"otherapp\"\nsource");

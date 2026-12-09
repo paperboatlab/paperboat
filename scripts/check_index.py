@@ -12,7 +12,7 @@ Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, p
 `subdir`, else at the top) whose `app` is that app.
 An app's package (an `app` add-on, P9, pb#261) is named after its app, its app add-on is its release's archive (a url
 source with its sha256), which downloads and matches, holds one folder <app>-<version> (the package's version), and
-its app.toml is byte for byte packages/<name>/<version>.app.toml, which must be there: what paperboat reads before
+its app.toml is byte for byte packages/<name>/<version>/app.toml, which must be there: what paperboat reads before
 install. Of each app's newest version, the home port is in 30471-30499 and one app's only, and a file type it opens,
 a command word it adds and an add-on kind it hosts are each one app's only: the index is the referee for its apps (the
 owner, 2026-12-08). A word of paperboat's own is an app's to add to only for a kind it hosts, which is never one
@@ -41,7 +41,7 @@ from check_toolkits import tag_commits
 
 
 def entries(root: Path) -> list[Path]:
-    """Every packages/<name>/<version>.toml, never an app's <version>.app.toml beside it."""
+    """Every packages/<name>/<version>.toml (an app's app.toml is in the folder <version>/ beside it)."""
     return [f for f in sorted(root.glob("packages/*/*.toml")) if not f.name.endswith(".app.toml")]
 
 
@@ -182,6 +182,10 @@ def plugins(root: Path) -> list[str]:
 
 def apps(root: Path) -> list[str]:
     bad, newest = [], {}  # package -> (version, its app.toml) of its newest version
+    # 0.5.0 reads every packages/<name>/*.toml as an entry and warns about one that isn't, on every command (QA N11)
+    for f in sorted(root.glob("packages/*/*.app.toml")):
+        bad.append(f"{f.relative_to(root)}: an app's app.toml is packages/<name>/<version>/app.toml; here Paperboat 0.5.0 "
+                   "reads it as an entry and warns on every command")
     for f in entries(root):
         e = tomllib.loads(f.read_text())
         pkg, ver = e.get("package", {}).get("name", ""), e.get("package", {}).get("version", "")
@@ -192,7 +196,7 @@ def apps(root: Path) -> list[str]:
             name, s = a.get("name", ""), a.get("source", {})
             if name != pkg:
                 bad.append(f"{at}: an app's package is named after it: app {name} in package {pkg}")
-            beside = f.with_name(f"{ver}.app.toml")
+            beside = f.parent / ver / "app.toml"
             shown = str(beside.relative_to(root))
             if not beside.is_file() or beside.is_symlink():
                 bad.append(f"{shown} is missing: an app's package has its app.toml beside it, read before install")
@@ -219,7 +223,7 @@ def apps(root: Path) -> list[str]:
     ports, opens, words, hosts = {}, {}, {}, {}
     for pkg in sorted(newest):
         ver, t = newest[pkg]
-        app, at = t.get("name", pkg), f"packages/{pkg}/{ver}.app.toml"
+        app, at = t.get("name", pkg), f"packages/{pkg}/{ver}/app.toml"
         port = t.get("port")
         if not isinstance(port, int) or not 30471 <= port <= 30499:
             bad.append(f"{at}: port {port} isn't a home port (30471-30499)")
