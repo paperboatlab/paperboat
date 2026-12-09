@@ -777,7 +777,7 @@ Simplicial builds that read it, made from the index by ``scripts/toolkits_from_i
 (CI fails when they differ); then it goes. That CI step reads paperboat-index's live ``main``, so a
 toolkit release published there fails paperboat's CI until ``toolkits.toml`` is regenerated.
 
-An index's CI runs ``scripts/check_index.py <index> [--base <rev>]``: every pinned git source must
+An index's CI runs ``scripts/check_index.py <index> [--base <rev>] [--paperboat <CLI>]``: every pinned git source must
 still be what its tag points at, and with ``--base`` (a pull request's base) an entry that already
 existed there must be unchanged: a published version is never rewritten, a new version is added. An entry may
 move, byte for byte, from ``<version>.toml`` to ``<version>/paperboat-package.toml``; a version with both is refused.
@@ -791,6 +791,11 @@ For apps (P9, pb#261) it checks, of every package with an ``app`` add-on:
 - the archive downloads, matches its ``sha256``, and holds one folder ``<app>-<version>``, the package's version;
 - the ``app.toml`` in that folder is byte for byte ``packages/<app>/<version>/app.toml``, which must be there
   (a ``<version>.app.toml`` beside the entry is refused: 0.5.0 would warn about it on every command);
+- the app's folder in its archive passes ``paperboat app check``, run by the ``paperboat`` given with
+  ``--paperboat`` (the one the index's CI builds): the same rules, not a copy, so an ``app.toml`` that Paperboat
+  would refuse (a ``needs`` it doesn't know, an unknown key, ``hosts`` without an ``addons.toml``) is refused before
+  it is published, rather than hiding the app from every user with a warning on each command (QA of 0.6.0, NB2).
+  Without ``--paperboat`` an app's package fails, saying so;
 - of each app's newest version: its home ``port`` is in 30471–30499 and no other app's, and each file type it
   ``opens`` and each command word it adds is no other app's. The index is the referee for its apps (the
   owner, 2026-12-08).

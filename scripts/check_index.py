@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""usage: scripts/check_index.py <index folder> [--base <git rev>] [--platform <indexes.toml>] : the checks a Paperboat
-index's CI runs (pb#256)
+"""usage: scripts/check_index.py <index folder> [--base <git rev>] [--platform <indexes.toml>] [--paperboat <CLI>] : the
+checks a Paperboat index's CI runs (pb#256)
 
 Each add-on's pinned git source must still be what its tag points at (a tag gone or moved fails: the install
 would be refused). With --base (the index is a git repository, e.g. a PR's base), a packages/<name>/<version>.toml
@@ -17,8 +17,8 @@ source with its sha256), which downloads and matches, holds one folder <app>-<ve
 its app.toml is byte for byte packages/<name>/<version>/app.toml, which must be there: what paperboat reads before
 install. Of each app's newest version, the home port is in 30471-30499 and one app's only, and a file type it opens,
 a command word it adds and an add-on kind it hosts are each one app's only: the index is the referee for its apps (the
-owner, 2026-12-08). A word of paperboat's own is an app's to add to only for a kind it hosts, which is never one
-paperboat installs itself, as `app check` says.
+owner, 2026-12-08). The app's folder in its archive passes `paperboat app check`, run with --paperboat (the CLI the
+index's CI builds): the same rules, not a copy, so what paperboat refuses the index refuses (QA of 0.6.0, NB2).
 A runtime add-on (a kind installed `via = "runtime"`) has its runtime.toml's image pinned by digest, with a signer,
 and that digest signed by it: scripts/check_runtime_signers.py (cosign) checks it.
 PAPERBOAT_TEST_HTTPS=<file:// folder> stands in for the web in the tests (https://host/path is <folder>/host/path).
@@ -29,6 +29,7 @@ That `paperboat index add` reads the index cleanly is checked by the CI itself. 
 
 import hashlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -82,9 +83,6 @@ HANDLES = tomllib.loads((Path(__file__).resolve().parent.parent / "kinds.toml").
 EXAMPLE_KINDS = {h["kind"] for h in HANDLES if h.get("via") == "example"}
 APP_KINDS = {h["kind"] for h in HANDLES if h.get("via") == "app"}
 RUNTIME_KINDS = {h["kind"] for h in HANDLES if h.get("via") == "runtime"}
-# paperboat's own first words (src/cli/commands.toml): an app adds to one only for a kind it hosts, as app check says
-COMMANDS = tomllib.loads((Path(__file__).resolve().parent.parent / "src" / "cli" / "commands.toml").read_text())
-PLATFORM_WORDS = {c["name"].split()[0] for c in COMMANDS.get("command", [])}
 
 
 def example_toml(git: str, commit: str, subdir: str = "") -> tuple[dict | None, str]:
@@ -205,7 +203,30 @@ def plugins(root: Path) -> list[str]:
     return bad
 
 
-def apps(root: Path) -> list[str]:
+def app_check(paperboat: str | None, t: tarfile.TarFile, folder: str) -> list[str]:
+    """What `paperboat app check` says about the app's folder `folder` in its archive `t`: the same rules, run by the
+    paperboat the index's CI builds, not a copy of them (QA of 0.6.0, NB2). An app.toml it refuses would hide the app
+    from every Paperboat that reads the index, with a warning on each command."""
+    if not paperboat:
+        return [f"{folder}/app.toml can't be checked as paperboat checks it: give --paperboat <the paperboat CLI>"]
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            t.extractall(d, members=[m for m in t.getmembers() if norm(m.name) == folder or norm(m.name).startswith(folder + "/")],
+                         filter="data")
+        except (tarfile.TarError, OSError) as e:  # a link out, a path out: paperboat refuses such an archive too
+            return [f"{folder} can't be unpacked: {e}"]
+        env = {**os.environ, "HOME": d, "PAPERBOAT_HOME": f"{d}/home", "PAPERBOAT_RUNTIME_DIR": f"{d}/run"}
+        r = subprocess.run([paperboat, "app", "check", "--json", f"{d}/{folder}"], capture_output=True, text=True, env=env)
+        try:
+            problems = json.loads(r.stdout).get("problems") if r.returncode in (0, 1) else None
+        except json.JSONDecodeError:
+            problems = None
+        if problems is None:
+            return [f"{folder}: paperboat app check failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()}"]
+        return [p.replace(f"{d}/", "") for p in problems]
+
+
+def apps(root: Path, paperboat: str | None = None) -> list[str]:
     bad, newest = [], {}  # package -> (version, its app.toml) of its newest version
     # 0.5.0 reads every packages/<name>/*.toml as an entry and warns about one that isn't, on every command (QA N11)
     for f in sorted(root.glob("packages/*/*.app.toml")):
@@ -240,6 +261,8 @@ def apps(root: Path) -> list[str]:
                 bad.append(f"{at}: app {name}: its archive has no app.toml at its top")
             elif beside.is_file() and beside.read_bytes() != own:
                 bad.append(f"{shown} isn't the app.toml in its archive: copy it from the release")
+            if own is not None:
+                bad += [f"{at}: app {name}: {p}" for p in app_check(paperboat, t, folder)]
             if beside.is_file() and (pkg not in newest or vkey(ver) > vkey(newest[pkg][0])):
                 try:
                     newest[pkg] = ver, tomllib.loads(beside.read_text())
@@ -260,12 +283,7 @@ def apps(root: Path) -> list[str]:
             if ext in opens:
                 bad.append(f"{at}: .{ext} is opened by both {opens[ext]} and {app}: one app opens a type")
             opens.setdefault(ext, app)
-        for k in t.get("hosts", []):
-            if k in {h["kind"] for h in HANDLES}:
-                bad.append(f"{at}: hosts has {k}, a kind paperboat installs itself")
-        for w in t.get("commands", []):
-            if w in PLATFORM_WORDS and w not in t.get("hosts", []):
-                bad.append(f"{at}: the command word {w} is paperboat's own: an app adds to it only for a kind it hosts")
+        for w in t.get("commands", []):  # one app's own rules (a word of paperboat's, a kind it installs) are app check's
             if w in words:
                 bad.append(f"{at}: the command word {w} is both {words[w]}'s and {app}'s: one app adds a word")
             words.setdefault(w, app)
@@ -372,11 +390,11 @@ def unreleased_key(root: Path, platform: Path) -> list[str]:
 
 def main(argv: list[str]) -> int:
     opts = dict(zip(argv[1::2], argv[2::2]))
-    if len(argv) % 2 != 1 or not set(opts) <= {"--base", "--platform"}:
+    if len(argv) % 2 != 1 or not set(opts) <= {"--base", "--platform", "--paperboat"}:
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 2
     root = Path(argv[0])
-    bad = layout(root) + pins(root) + plugins(root) + examples(root) + apps(root) + runtimes(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
+    bad = layout(root) + pins(root) + plugins(root) + examples(root) + apps(root, opts.get("--paperboat")) + runtimes(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
     bad += unreleased_key(root, Path(opts["--platform"])) if "--platform" in opts else []
     print(*bad, sep="\n", file=sys.stderr) if bad else print("index ok")
     return 1 if bad else 0

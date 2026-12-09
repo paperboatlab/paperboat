@@ -7224,7 +7224,9 @@ namespace {
 ProcessResult check_index(const fs::path& idx, std::vector<std::pair<std::string, std::string>> env = {}) {
   const auto w = web();
   env.insert(env.end(), w.begin(), w.end());
-  return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string()}, {}, env, std::chrono::seconds(60));
+  return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string(), "--paperboat",
+                                  std::string(PAPERBOAT_BIN_DIR) + "/paperboat"},
+                                 {}, env, std::chrono::seconds(60));
 }
 std::string out_of(const ProcessResult& r) { return r.stdout_text + r.stderr_text; }
 void replace_in(const fs::path& f, const std::string& from, const std::string& to) {
@@ -7316,13 +7318,30 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
   app_entry(idx, "otherapp", "1.0.0", 30476, "commands = [\"otherapp-word\", \"package\"]\nhosts = [\"example\"]\n");
   r = check_index(idx);
   CHECK(r.exit_code == 1);
-  CHECK_THAT(out_of(r), ContainsSubstring("the command word package is paperboat's own: an app adds to it only for a kind it hosts"));
-  CHECK_THAT(out_of(r), ContainsSubstring("hosts has example, a kind paperboat installs itself"));
-  CHECK_THAT(out_of(r), !ContainsSubstring("the command word toolkit is paperboat's own"));
+  CHECK_THAT(out_of(r), ContainsSubstring("app otherapp: otherapp-1.0.0/app.toml: commands has 'package', a word of paperboat's own"));
+  CHECK_THAT(out_of(r), ContainsSubstring("app otherapp: otherapp-1.0.0/app.toml: hosts has 'example', a kind paperboat installs itself"));
+  CHECK_THAT(out_of(r), !ContainsSubstring("commands has 'toolkit'"));
   app_entry(idx, "otherapp", "1.0.0", 30476);
+  app_entry(idx, "demoapp", "1.0.0", 30475);
   r = check_index(idx);
   INFO(out_of(r));
   CHECK(r.ok());
+
+  // QA of 0.6.0, NB2: what paperboat's app check refuses, the index refuses: its own rules, run by paperboat
+  for (const auto& [words, said] : std::vector<std::pair<std::string, std::string>>{
+           {"needs = [\"ruby\"]\n", "needs has 'ruby', which paperboat doesn't know"},
+           {"lauch = \"bin/serve\"\n", "lauch is unknown"},
+           {"commands = [\"toolkit\"]\nhosts = [\"toolkit\"]\n", "hosts names kinds, but the folder has no addons.toml"}}) {
+    app_entry(idx, "otherapp", "1.0.0", 30476, words);
+    r = check_index(idx);
+    INFO(words << out_of(r));
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(out_of(r), ContainsSubstring("packages/otherapp/1.0.0.toml: app otherapp: otherapp-1.0.0/app.toml: " + said));
+  }
+  // and without a paperboat to run, it says so rather than pass
+  r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string()}, {}, web(), std::chrono::seconds(60));
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("can't be checked as paperboat checks it: give --paperboat"));
   fs::remove_all(kHome);
 }
 
