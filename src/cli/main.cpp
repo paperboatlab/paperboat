@@ -1397,13 +1397,13 @@ fs::path put_aside(const std::string& app) { return paths::home() / "apps" / (".
 void install_app_copy(Args& a, const std::string& app, const fs::path& from, const std::string& version) {
   const auto own = app_manifest(from);
   if (own && (*own)["name"].value_or(std::string()) != app)
-    throw Failure("the app add-on " + app + " is " + (*own)["name"].value_or(std::string()) + " (its app.toml)", 2);
+    throw say("paperboat.msg.app-addon-not-its", {{"app", app}, {"name", (*own)["name"].value_or(std::string())}}, 2);
   const auto listed = own ? own : listed_entry(app);
-  if (!listed) throw Failure("the app add-on " + app + " has no app.toml", 2);
+  if (!listed) throw say("paperboat.msg.app-addon-no-toml", {{"app", app}}, 2);
   const toml::table& e = *listed;
   if (std::error_code ec; !fs::is_regular_file(from / e["launch"].value_or(std::string()), ec))
-    throw Failure("the app add-on " + app + " has no " + e["launch"].value_or(std::string()), 2);
-  if (!sessions_of(app).empty()) throw Failure(app + " is running; paperboat app stop " + app + " first", 2);
+    throw say("paperboat.msg.app-addon-no-launch", {{"app", app}, {"launch", e["launch"].value_or(std::string())}}, 2);
+  if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
   refuse_clashes(app, e);
   const fs::path apps = paths::home() / "apps", fresh = apps / ("." + app + ".new");
   std::error_code ec;
@@ -1412,20 +1412,20 @@ void install_app_copy(Args& a, const std::string& app, const fs::path& from, con
   fs::copy(from, fresh, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
   if (ec) {
     fs::remove_all(fresh, ec);
-    throw Failure("could not copy the app " + app + " into " + apps.string(), 1);
+    throw say("paperboat.msg.app-copy-failed", {{"app", app}, {"folder", apps.string()}}, 1);
   }
   AppSwap swap{app, false, ""};
   fs::remove_all(put_aside(app), ec);
   if (fs::exists(fs::symlink_status(app_dir(app), ec))) {  // a release, or a link to a checkout: only the link moves
     fs::rename(app_dir(app), put_aside(app), ec);
-    if (ec) throw Failure("could not move " + app_dir(app).string() + " aside: " + ec.message(), 1);
+    if (ec) throw say("paperboat.msg.app-aside-failed", {{"folder", app_dir(app).string()}, {"error", ec.message()}}, 1);
     swap.had = true;
     std::ifstream in(app_marker(app));
     swap.marker.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
   }
   g_app_swaps.push_back(swap);
   fs::rename(fresh, app_dir(app), ec);
-  if (ec) throw Failure("could not put " + app + " in place: " + ec.message(), 1);
+  if (ec) throw say("paperboat.msg.app-in-place-failed", {{"app", app}, {"error", ec.message()}}, 1);
   finish_app_install(a, app, e, version, "");
 }
 
@@ -5120,7 +5120,7 @@ std::string in_subdir(const std::string& repo, const std::string& subdir) {
 // the web (https://host/path is <folder>/host/path), and the SHA-256 is checked all the same.
 fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   static const std::regex kSha("[0-9a-f]{64}");
-  if (!std::regex_match(sha256, kSha)) throw Failure(url + ": its sha256 isn't a SHA-256 (64 hex)", 2);
+  if (!std::regex_match(sha256, kSha)) throw say("paperboat.msg.archive-bad-sha", {{"url", url}}, 2);
   const fs::path sources = paths::home() / "cache" / "sources", kept = sources / sha256;
   const auto top = [](const fs::path& dir, std::vector<std::string>* names = nullptr) -> fs::path {
     std::vector<fs::path> in;
@@ -5152,13 +5152,14 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   else curl.insert(curl.end(), {"--proto", "=https", "--proto-redir", "=https"});
   curl.push_back(from);
   if (const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::minutes(10)); !r.ok())
-    throw Failure("could not download " + url + (r.stderr_text.empty() ? "" : ": " + r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)), 1);
-  if (update::sha256_file(file.p) != sha256) throw Failure(url + " doesn't match the SHA-256 its package gives, so nothing was installed", 2);
-  unpack(file.p.string(), stage.p, url, "archive");
+    throw r.stderr_text.empty() ? say("paperboat.msg.download-failed", {{"file", url}}, 1)
+                                : say("paperboat.msg.download-failed-why", {{"file", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 1);
+  if (update::sha256_file(file.p) != sha256) throw say("paperboat.msg.archive-sha-mismatch", {{"url", url}}, 2);
+  unpack(file.p.string(), stage.p, url, "source");
   if (std::vector<std::string> names; top(stage.p, &names).empty()) {
     std::string listed;
     for (std::size_t i = 0; i < names.size() && i < 4; ++i) listed += (i ? ", " : "") + names[i];
-    throw Failure(url + " has " + (names.empty() ? std::string("nothing") : listed) + " at its top: an archive holds one folder, so nothing was installed", 2);
+    throw say("paperboat.msg.archive-not-one-folder", {{"url", url}, {"top", names.empty() ? std::string("nothing") : listed}}, 2);
   }
   fs::rename(stage.p, kept, ec);  // another install may have got there first: kept if it is stamped (the same bytes)
   if (ec && !fs::is_regular_file(ok)) {
@@ -5167,7 +5168,7 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   }
   if (!ec) stage.p.clear();
   const fs::path t = top(kept);
-  if (t.empty()) throw Failure("could not keep " + url + " in " + kept.string(), 1);
+  if (t.empty()) throw say("paperboat.msg.archive-keep-failed", {{"url", url}, {"folder", kept.string()}}, 1);
   std::ofstream(ok) << url << "\n";
   return t;
 }

@@ -824,6 +824,56 @@
       "title": "could not write {path}: {error}"
     },
     {
+      "id": "paperboat.msg.archive-bad-sha",
+      "kind": "message",
+      "title": "{url}: its sha256 isn't a SHA-256 (64 hex)"
+    },
+    {
+      "id": "paperboat.msg.archive-sha-mismatch",
+      "kind": "message",
+      "title": "{url} doesn't match the SHA-256 its package gives, so nothing was installed"
+    },
+    {
+      "id": "paperboat.msg.archive-not-one-folder",
+      "kind": "message",
+      "title": "{url} has {top} at its top: an archive holds one folder, so nothing was installed"
+    },
+    {
+      "id": "paperboat.msg.archive-keep-failed",
+      "kind": "message",
+      "title": "could not keep {url} in {folder}"
+    },
+    {
+      "id": "paperboat.msg.app-addon-not-its",
+      "kind": "message",
+      "title": "the app add-on {app} is {name} (its app.toml)"
+    },
+    {
+      "id": "paperboat.msg.app-addon-no-toml",
+      "kind": "message",
+      "title": "the app add-on {app} has no app.toml"
+    },
+    {
+      "id": "paperboat.msg.app-addon-no-launch",
+      "kind": "message",
+      "title": "the app add-on {app} has no {launch}"
+    },
+    {
+      "id": "paperboat.msg.app-copy-failed",
+      "kind": "message",
+      "title": "could not copy the app {app} into {folder}"
+    },
+    {
+      "id": "paperboat.msg.app-aside-failed",
+      "kind": "message",
+      "title": "could not move {folder} aside: {error}"
+    },
+    {
+      "id": "paperboat.msg.app-in-place-failed",
+      "kind": "message",
+      "title": "could not put {app} in place: {error}"
+    },
+    {
       "id": "paperboat.msg.not-a-hub",
       "kind": "message",
       "title": "{folder} isn't a hub: no .malachite/hub.toml"

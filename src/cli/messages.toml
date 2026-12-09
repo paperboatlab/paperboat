@@ -1049,7 +1049,7 @@ fix = "Nothing to do with this archive: get the package from its source."
 [[message]]
 id = "paperboat.msg.not-an-archive"
 title = "{file} isn't a {what} archive (tar: {error})"
-params = { file = "the file", what = "what it should hold: a package, an app, an add-on", error = "what tar said" }
+params = { file = "the file", what = "what it should be: a package's, or a source an add-on is fetched from", error = "what tar said" }
 meaning = "A .pbpkg is a gzip tarball of a package's folder, and this isn't one."
 fix = "Check the file; paperboat package pack makes one."
 
@@ -1163,6 +1163,76 @@ title = "could not write {path}: {error}"
 params = { path = "the file", error = "why" }
 meaning = "A file couldn't be written."
 fix = "Check that the folder is writable and there is room on the disk."
+
+[[message]]
+id = "paperboat.msg.archive-bad-sha"
+title = "{url}: its sha256 isn't a SHA-256 (64 hex)"
+params = { url = "the archive's URL" }
+meaning = "An add-on from an archive names the SHA-256 its download must have; this one isn't 64 hex digits."
+fix = "The package's entry is wrong: tell its publisher, or fix it in your own index."
+
+[[message]]
+id = "paperboat.msg.archive-sha-mismatch"
+title = "{url} doesn't match the SHA-256 its package gives, so nothing was installed"
+params = { url = "the archive's URL" }
+meaning = "The archive downloaded isn't the one the package names: nothing of it was unpacked."
+fix = "Try again later; if it stays so, the archive changed since the package was published: tell its publisher."
+
+[[message]]
+id = "paperboat.msg.archive-not-one-folder"
+title = "{url} has {top} at its top: an archive holds one folder, so nothing was installed"
+params = { url = "the archive's URL", top = "what is at its top" }
+meaning = "An add-on's archive holds one top folder (a release's tarball); this one holds something else."
+fix = "The archive isn't a release's: tell the package's publisher."
+
+[[message]]
+id = "paperboat.msg.archive-keep-failed"
+title = "could not keep {url} in {folder}"
+params = { url = "the archive's URL", folder = "the archive cache's folder for it" }
+meaning = "The archive was downloaded and checked, but couldn't be kept in the archive cache."
+fix = "Check the space and permissions of the folder, then install again."
+
+[[message]]
+id = "paperboat.msg.app-addon-not-its"
+title = "the app add-on {app} is {name} (its app.toml)"
+params = { app = "the app the package names", name = "the app its app.toml names" }
+meaning = "A package's app add-on is the app it names; the app.toml in its folder names another."
+fix = "The package's entry is wrong: tell its publisher."
+
+[[message]]
+id = "paperboat.msg.app-addon-no-toml"
+title = "the app add-on {app} has no app.toml"
+params = { app = "the app" }
+meaning = "An app from an archive is known by its app.toml, and its folder has none (nor has apps.toml an entry for it)."
+fix = "The package's archive isn't the app's release: tell its publisher."
+
+[[message]]
+id = "paperboat.msg.app-addon-no-launch"
+title = "the app add-on {app} has no {launch}"
+params = { app = "the app", launch = "the file its app.toml launches" }
+meaning = "The app's folder lacks the file its app.toml says starts it."
+fix = "The package's archive isn't the app's release: tell its publisher."
+
+[[message]]
+id = "paperboat.msg.app-copy-failed"
+title = "could not copy the app {app} into {folder}"
+params = { app = "the app", folder = "the apps' folder" }
+meaning = "An app from an archive is copied into your apps' folder, and the copy failed."
+fix = "Check the space and permissions of the folder, then install again."
+
+[[message]]
+id = "paperboat.msg.app-aside-failed"
+title = "could not move {folder} aside: {error}"
+params = { folder = "the installed app's folder", error = "why" }
+meaning = "The app installed before is moved aside while its package installs, and couldn't be."
+fix = "Check the folder's permissions, then install again."
+
+[[message]]
+id = "paperboat.msg.app-in-place-failed"
+title = "could not put {app} in place: {error}"
+params = { app = "the app", error = "why" }
+meaning = "The app's copy couldn't be moved into place; the app as it was is put back."
+fix = "Check the apps' folder's permissions, then install again."
 
 # ── hubs ──
 
