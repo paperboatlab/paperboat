@@ -14,5 +14,6 @@ the terminal can do the same, the page says so.
    shortcuts
    settings
    tasks
+   screenshots
    apps/index
    terminal

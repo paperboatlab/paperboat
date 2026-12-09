@@ -19,6 +19,8 @@ Read from ``apps/launcher/src/App.tsx``:
   and **About**.
 - ``paperboat launcher --page <page>`` opens the Launcher on a page; when it is already open, the open
   window goes there. ``--page toolkits``, the page Packages took the place of, opens Packages.
+- **Screenshot and annotate…** (:kbd:`Alt S`, or Ctrl K) takes a screenshot of the window, with no browser prompt, to
+  mark up and copy; the Launcher has no folder, so it can't save one (:doc:`screenshots`; from Paperboat 0.6.0).
 - The **bell** in the bar keeps what happened: an app started, an install that failed, and every
   package change paperboatd hears of, wherever it was made (see Packages).
 

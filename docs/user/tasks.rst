@@ -29,6 +29,13 @@ In an app, Ctrl K › **Open example: <name>** opens it where it is; its banner'
 
 .. note:: Screenshot needed: ``paperboat-task-example-banner-light.webp``: an example's banner.
 
+Take a screenshot
+-----------------
+
+In any app or the Launcher, :kbd:`Alt S` (or Ctrl K › **Screenshot and annotate…**): choose what to capture, allow
+the browser to share the tab, mark it up, then **Copy** or **Save…** into the folder's ``screenshots/``. Step by step:
+:doc:`screenshots` (coming with the next releases).
+
 Update Paperboat and the apps
 -----------------------------
 

@@ -26,14 +26,16 @@ can find in a menu you can also find here. They all share the File menu (``paper
 ``fileMenu``): **New …** (Ctrl N), **Open file…** (Ctrl O), **Open folder…** (Ctrl Shift O),
 **Connect to a hub…**, **Save** (Ctrl S), **Save as…** (Ctrl Shift S), **Close file** (Ctrl W),
 **Close folder** (or **Close hub**) and **Settings…** (Ctrl ,). **Open example: <name>** opens one of
-the app's examples; only the search lists them. In Malachite it is **Search …**, over the hub's notes
+the app's examples; only the search lists them. The View menu has the screenshot commands, **Screenshot and
+annotate…** (:kbd:`Alt S`), **Screenshot the window to the clipboard** and **Retake the last screenshot**
+(:doc:`screenshots`; coming with the next releases). In Malachite it is **Search …**, over the hub's notes
 as well as the commands.
 
 In the Launcher
 ---------------
 
-The Launcher's search has **Go to <page>** for each page (:doc:`launcher`), **About Paperboat**, and
-every ``paperboat`` command. A command with nothing to fill in runs at once; one that takes an
+The Launcher's search has **Go to <page>** for each page (:doc:`launcher`), **About Paperboat**, the three
+screenshot commands (:doc:`screenshots`; from Paperboat 0.6.0), and every ``paperboat`` command. A command with nothing to fill in runs at once; one that takes an
 argument (``<app>``, ``<folder>``) is put on the Console's line for you to finish.
 
 .. note:: Copied from ``src/cli/commands.toml`` (at v0.4.0) and the apps' ``commands.toml``; check them
