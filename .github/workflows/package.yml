@@ -69,6 +69,10 @@ jobs:
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G RPM
+      - name: the cli rpm recommends nodejs, as the deb does (QA of 0.6.0, NB1); devel recommends nothing
+        run: |
+          rpm -qp --recommends build/paperboat-cli-*.rpm | tee /dev/stderr | grep -qx nodejs || { echo "::error::paperboat-cli doesn't recommend nodejs"; exit 1; }
+          [ -z "$(rpm -qp --recommends build/paperboat-devel-*.rpm)" ] || { echo "::error::paperboat-devel recommends something"; exit 1; }
       # An upgrade never leaves the paperboatd before serving (QA of 0.5.0, B1): a user's paperboatd of the newest release
       # runs (it never exits on its own when replaced), and the upgrade's %posttrans stops it as nothing runs in it
       - name: an upgrade stops a user's idle paperboatd of the release before
@@ -190,6 +194,8 @@ jobs:
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G DEB
+      - name: the cli deb recommends nodejs (as the rpm does, QA of 0.6.0, NB1)
+        run: dpkg-deb -f build/paperboat-cli_*.deb Recommends | tee /dev/stderr | grep -qx nodejs
       # the same as rpm-x64's, the postinst stopping it (QA of 0.5.0, B1)
       - name: an upgrade stops a user's idle paperboatd of the release before
         env: { GH_TOKEN: "${{ github.token }}" }

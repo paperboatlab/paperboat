@@ -191,8 +191,11 @@ if(PAPERBOAT_PRERELEASE)
 endif()
 set(CPACK_RPM_CLI_PACKAGE_REQUIRES "paperboat-devel = ${PROJECT_VERSION}-${CPACK_RPM_PACKAGE_RELEASE}")
 set(CPACK_RPM_CLI_PACKAGE_SUGGESTS "podman")
-# the terminal UI, Julix and Malachite run on Node.js 22.18 or newer: wanted, not required (app open names it when missing)
-set(CPACK_RPM_CLI_PACKAGE_RECOMMENDS "nodejs")
+# the terminal UI, Julix and Malachite run on Node.js 22.18 or newer: wanted, not required (app open names it when missing).
+# Recommends: through the spec itself, as CPackRPM before CMake 4 has no RECOMMENDS and drops CPACK_RPM_CLI_PACKAGE_RECOMMENDS
+# (Fedora 43's CMake 3.31, QA of 0.6.0, NB1). The text goes in every component's spec: the macro writes the tag in the
+# cli one only. Single quotes: CPack doesn't escape a double one in CPackConfig.cmake. package.yml checks the built rpm.
+set(CPACK_RPM_SPEC_MORE_DEFINE "%{lua: if rpm.expand('%{name}') == 'paperboat-cli' then print('Recommends: nodejs') end}")
 set(CPACK_RPM_CLI_PRE_UNINSTALL_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh)  # erasing it removes every user's apps
 set(CPACK_RPM_CLI_POST_TRANS_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cli-posttrans.sh)  # an upgrade stops each user's idle paperboatd
 set(CPACK_RPM_DEVEL_PACKAGE_REQUIRES "json-devel >= 3.11")
