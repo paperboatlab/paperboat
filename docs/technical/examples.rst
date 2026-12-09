@@ -44,7 +44,9 @@ Commands are argument lists, run without a shell. In any word, ``{dir}`` is the 
 ``{example}`` the example's (absolute: to mount one in a container). ``{repo}`` is the folder its group
 is in (a paperboat-examples checkout, for its ``tools/``). Any other ``{<app>}`` is that app's folder:
 ``$<APP>_DIR`` (``{simplicial}``: ``$SIMPLICIAL_DIR``), else the installed app's. When neither is there,
-the check is skipped.
+the check is skipped. So is one whose word names a path in that folder that isn't there
+(``{simplicial}/engine``: a checkout has it, an installed release doesn't), saying so and to set
+``$<APP>_DIR`` to a checkout, rather than building against a folder that isn't there.
 
 .. list-table::
    :header-rows: 1

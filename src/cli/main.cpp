@@ -2287,6 +2287,14 @@ std::vector<std::string> fill_words(const toml::array& words, const fs::path& cw
         place = d && *d ? d : fs::is_directory(app_dir(name), ec) ? fs::canonical(app_dir(name), ec).string()
                                                                   : "";
         if (place.empty() || !fs::is_directory(place, ec)) throw CheckSkip("no " + name + " here (install it, or set $" + env + "_DIR to a checkout)");
+        // a path in it that this one hasn't (QA of 0.6.0, N7: a checkout's engine/, which a release leaves out): said, never
+        // a build against a folder that isn't there
+        if (const std::string rest = m.suffix().str(); rest.starts_with('/')) {
+          const auto end = rest.find_first_of("{ ;:,", 1);
+          const std::string sub = rest.substr(1, end == std::string::npos ? std::string::npos : end - 1);
+          if (!sub.empty() && !fs::exists(fs::path(place) / sub, ec))
+            throw CheckSkip(place + " has no " + sub + " (a checkout of " + name + " has: set $" + env + "_DIR to one)");
+        }
       }
       done += m.prefix().str() + place;
       word = m.suffix().str();
