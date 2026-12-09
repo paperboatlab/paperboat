@@ -42,3 +42,16 @@ To have it listed (``toolkit install <name>``, the Launcher's Packages page, its
 Each pinned release is also a free Paperboat package, ``paperboat package install <name>``
 (:doc:`packages`). ``scripts/index_from_toolkits.py`` writes the index entries from
 ``toolkits.toml``, so a toolkit is registered in one place.
+
+A release can ship its plugin prebuilt, as WebAssembly, so nobody who installs it needs a compiler
+(`simplicial#412 <https://github.com/paperboatlab/simplicial/issues/412>`_). The build image,
+``paperboat-runtime-wasm-build`` from ``0.4.0-dev-r4`` (:doc:`stations`), has Simplicial's
+``paperboat_add_toolkit_plugin(<target> NAME <name> SOURCES … [INCLUDE_DIRS …] [LIBRARIES …])``, which builds
+``<name>.plugin.wasm`` from the toolkit's ``plugin.cpp``; the optimization toolkit's release builds it there on
+amd64 and arm64, requires the same bytes, and attaches it to the release. Its index entry then pins it on the
+toolkit's add-on, by hand (``scripts/index_from_toolkits.py`` doesn't write it):
+``plugin = { url = "https://…/releases/download/v0.2.3/optimization.plugin.wasm", sha256 = "…" }``
+(:doc:`packages`). From Paperboat 0.6.0, ``package install`` fetches and checks it and Simplicial installs the
+toolkit with it, building nothing; an older Paperboat skips that entry with a warning. The ABI, and how
+Simplicial loads and runs the plugin, are in its `technical manual
+<https://paperboatlab.org/apps/simplicial/technical_manual.html>`_, *The toolkit plugin ABI*.
