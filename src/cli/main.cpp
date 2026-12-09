@@ -395,7 +395,7 @@ ControlClient& daemon(Args& a) {
 }
 
 // Run a command in a short-lived exec runtime and wait for it: {exit code, output}.
-std::pair<int, std::string> run_in(Args& a, const json& args) {
+std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = nullptr) {
   ControlClient& c = daemon(a);
   c.call("subscribe");
   std::string lease;
@@ -413,7 +413,9 @@ std::pair<int, std::string> run_in(Args& a, const json& args) {
   json req = args;
   req["mode"] = "exec";
   req["owner"] = "cli";
-  lease = c.call("acquire", req)["id"].get<std::string>();
+  const json got = c.call("acquire", req);
+  lease = got["id"].get<std::string>();
+  if (acquired) *acquired = got;
   c.listen();
   if (!ended) throw say("paperboat.msg.daemon-gone");
   const std::string out = c.call("logs", {{"lease", lease}, {"tail", 2000}})["text"].get<std::string>();
@@ -2447,6 +2449,7 @@ struct StationToolkits {
   std::vector<StationToolkit> linked;
   std::vector<std::string> missing;  // optional toolkits it names that the image doesn't carry
   std::string carried;               // what the image carries, for the message
+  std::string digest;                // the image's digest (pinned), "" when not
 };
 StationToolkits station_toolkits(const fs::path& station) {
   const Catalog catalog = default_catalog();
@@ -2498,6 +2501,7 @@ StationToolkits station_toolkits(const fs::path& station) {
           if (const auto slash = use.find('/'); slash != std::string::npos) add(use.substr(0, slash));
         }
   StationToolkits result;
+  if (image) result.digest = image->image_digest;
   for (const auto& [k, v] : carried) result.carried += (result.carried.empty() ? "" : ", ") + k;
   std::vector<std::string> todo, other;
   for (const auto& n : named) (carried.contains(n) ? todo : other).push_back(n);
@@ -2564,7 +2568,12 @@ int module_toolkits(Args& a) {
   const fs::path station = station_folder(a);
   if (!fs::is_directory(station)) throw say("paperboat.msg.no-folder", {{"path", station.string()}}, 2);
   const auto all = station_toolkits(station);
-  if (a.json_out) return print_json({{"toolkits", toolkits_json(all.linked)}, {"missing", all.missing}}), 0;
+  if (a.json_out) {
+    // the digest of the image a build uses now: a module another image built is stale (Simplicial's QA B2)
+    json out = {{"toolkits", toolkits_json(all.linked)}, {"missing", all.missing}};
+    if (!all.digest.empty()) out["build_digest"] = all.digest;
+    return print_json(out), 0;
+  }
   if (!all.missing.empty()) std::cerr << missing_toolkits(station, all).what() << "\n";
   if (all.linked.empty()) return std::cout << "It links no optional toolkit.\n", 0;
   std::vector<std::vector<std::string>> rows;
@@ -2677,8 +2686,9 @@ int module_build(Args& a) {
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   int code = -1;
   std::string log;
+  json lease;
   try {
-    std::tie(code, log) = run_in(a, args);
+    std::tie(code, log) = run_in(a, args, &lease);
   } catch (const std::runtime_error& e) {  // the daemon's own order of backends (PAPERBOAT_BACKENDS) has none that can
     if (std::string_view(e.what()).find("no backend can run") != std::string_view::npos) throw say("paperboat.msg.no-container-why", {{"error", e.what()}});
     throw;
@@ -2698,6 +2708,15 @@ int module_build(Args& a) {
     if (t.is_object()) linked.push_back({{"name", t.value("name", "")}, {"version", t.value("version", "")}, {"sources", t.value("sources", "")}, {"from", "image"}});
   if (linked != toolkits_json(kits))
     throw say("paperboat.msg.build-toolkits-differ", {{"linked", linked.dump()}, {"listed", toolkits_json(kits).dump()}});
+  // the digest of the image it was built in (the lease's), in its record: Simplicial builds a module another image built
+  // again, so an upgrade's image reaches it (its QA B2)
+  const std::string digest = lease.is_object() && lease.value("digest", json()).is_string() ? lease["digest"].get<std::string>() : "";
+  if (!digest.empty()) {
+    about["build_digest"] = digest;
+    std::ofstream record(work / "station.wasm.json", std::ios::trunc);
+    record << about.dump() << "\n";
+    if (!record) throw say("paperboat.msg.cant-write", {{"path", (work / "station.wasm.json").string()}, {"error", "write failed"}});
+  }
   fs::create_directories(out, ec);
   if (ec) throw say("paperboat.msg.cant-make", {{"path", out.string()}, {"error", ec.message()}});
   for (const char* f : {"station.wasm", "station.wasm.json"}) {
@@ -2709,7 +2728,7 @@ int module_build(Args& a) {
   const std::string sha = update::sha256_file(module);
   if (a.json_out)
     return print_json({{"module", module.string()}, {"sha256", sha}, {"abi", about.value("abi", 0)},
-                       {"build_image", about.value("build_image", "")}, {"sources", about.value("sources", "")},
+                       {"build_image", about.value("build_image", "")}, {"build_digest", digest}, {"sources", about.value("sources", "")},
                        {"toolkits", toolkits_json(kits)}, {"web_parts", parts}}),
            0;
   std::cout << module.string() << "\n";
