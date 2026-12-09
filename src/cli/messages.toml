@@ -146,6 +146,27 @@ meaning = "An extension an app opens is written in a way Paperboat doesn't read.
 fix = "Write each extension in lower case, without the dot (\"md\", not \".MD\")."
 
 [[message]]
+id = "paperboat.msg.app-entry-views-list"
+title = "{entry} views is a list: views = [\"pbr\"]"
+params = { entry = "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:" }
+meaning = "The file types an app views (opens without owning them) are a list of extensions."
+fix = "Write them as the message shows."
+
+[[message]]
+id = "paperboat.msg.app-entry-views-value"
+title = "{entry} views has {value}: extensions in lower case, without the dot"
+params = { entry = "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:", value = "the value it has" }
+meaning = "An extension an app views is written in a way Paperboat doesn't read."
+fix = "Write each extension in lower case, without the dot (\"pbr\", not \".PBR\")."
+
+[[message]]
+id = "paperboat.msg.app-entry-views-opens"
+title = "{entry} views has .{ext}, which it also opens"
+params = { entry = "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:", ext = "the extension" }
+meaning = "A file type is either one the app owns (opens) or one it views without owning it (views), never both."
+fix = "Keep the extension in one of the two lists: opens when the app owns that type, views when it only shows it."
+
+[[message]]
 id = "paperboat.msg.apps-toml-opens-twice"
 title = "apps.toml: .{ext} is in both {first}'s and {second}'s opens: one app opens a type"
 params = { ext = "the extension", first = "one app", second = "the other" }

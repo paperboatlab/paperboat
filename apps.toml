@@ -20,6 +20,8 @@
 #                one of them (`toolkit`) is its to add to (QA of 0.6.0, N3)
 #   opens        the file types it owns (extensions, no dot): another app opens such a file in it, by a morph
 #                of the window or in a new window (paperboat-ui#116)
+#   views        the file types it opens but doesn't own: every app views "pbr", the Paperboat container (a run's
+#                results), which opens in the app that wrote it (its manifest's origin.app), else where the user is
 #   uses         the add-on kinds it uses (pb#258): packages.changed for one of them reaches it. The kinds it declares
 #                itself (its addons.toml) count already; a runtime's kind (julia-package) only when it is listed here
 #   packages     the packages that come with it, each at an exact version: packages = { julixplot = "0.4.1" } (RFC §8).
@@ -38,6 +40,7 @@ port        = 30474
 commands    = ["hub"]
 hosts       = ["template"]
 opens       = ["md"]
+views       = ["pbr"]
 uses        = ["julia-package", "python-package"]
 
 [[apps]]
@@ -51,6 +54,7 @@ needs       = ["node"]
 port        = 30473
 commands    = []
 opens       = ["jl", "mx"]
+views       = ["pbr"]
 uses        = ["julia-package"]
 
 [[apps]]
@@ -63,6 +67,7 @@ launch      = "bin/articula"
 port        = 30472
 commands    = []
 opens       = ["mo", "fmu"]
+views       = ["pbr"]
 uses        = ["modelica-library"]
 
 # Its release carries bin/simplicial and the engine (Linux x86_64); `station`, `run`, `pack` and the rest come with
@@ -78,3 +83,4 @@ port        = 30471
 commands    = ["station", "run", "build", "deps", "check", "pack", "new", "open", "toolkit", "library"]
 hosts       = ["toolkit", "subsystem-library"]
 opens       = ["psf", "pst"]
+views       = ["pbr"]

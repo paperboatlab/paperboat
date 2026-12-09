@@ -134,6 +134,16 @@
       "title": "paperboatd answers again"
     },
     {
+      "id": "launcher.msg.results-no-app",
+      "kind": "message",
+      "title": "No app to open {file} in"
+    },
+    {
+      "id": "launcher.msg.results-failed",
+      "kind": "message",
+      "title": "{app} couldn't open {file}"
+    },
+    {
       "id": "launcher.msg.app-starting",
       "kind": "message",
       "title": "Starting {app}"

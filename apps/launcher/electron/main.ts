@@ -3,19 +3,22 @@
 // an app's local page with only the system's dialogs (app-preload.ts). One instance: `--open <url>
 // [--title <t>]` (what `paperboat app open` runs) opens an app's window in the running Launcher; `--page <page>
 // [--runtime <name>]` (`paperboat launcher`: an app's Manage runtimes…) opens or focuses the Launcher's window on
-// that page. No logic of its own.
+// that page. A results file (`paperboat-launcher x.pbr`, the desktop's Open with) opens in the app that wrote it
+// (results.ts). No logic of its own.
 
 import {app, BrowserWindow, dialog, ipcMain, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
 import {spawn} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, openAsBlob, readFileSync, rmSync, watch} from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir} from 'node:os';
-import {delimiter, isAbsolute, join} from 'node:path';
+import {basename, delimiter, dirname, isAbsolute, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {CliError, cliTransport} from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
+import {pbrHead} from '@paperboatlab/ui/pbr';
 import type {CallResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
+import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
 import {withToolDirs} from './toolDirs.ts';
 
 // From the Finder or the Dock, launchd's PATH: where paperboatd and the CLI look too, so the CLI is found and every one
@@ -335,6 +338,34 @@ function listenForOpen() {
 // the Launcher's window, on that page: the query when it is made, launcher:goto when it is there
 const launcherWindow = (to: ReturnType<typeof goto>) => window(launcherPage, {title: 'Paperboat Launcher', query: to ?? undefined});
 
+// a toast of the Launcher's catalogue (src/messages.ts) on its window, made when there is none
+function say(id: string, values: Record<string, string>) {
+  const w = BrowserWindow.getAllWindows().find(x => !appPages.has(x.webContents.id)) ?? launcherWindow(null);
+  const send = () => w.webContents.send('launcher:say', id, values);
+  if (w.webContents.isLoading()) w.webContents.once('dom-ready', send);
+  else send();
+  w.isMinimized() && w.restore();
+  w.focus();
+}
+
+// A results file (.pbr) handed to the Launcher: its app's page on the file's folder, the file opened there (results.ts).
+// A manifest that can't be read opens as a file no app wrote.
+async function openResults(file: string) {
+  let origin: string | undefined;
+  try {
+    origin = (await pbrHead(await openAsBlob(file)))?.app;
+  } catch {}
+  const apps = (await t.call(['app', 'list']).catch(() => [])) as ListedApp[];
+  const to = resultsApp(origin, Array.isArray(apps) ? apps : []);
+  if (!to) return say('launcher.msg.results-no-app', {file: basename(file)});
+  try {
+    const s = (await t.call(['app', 'open', to.name, dirname(file), '--no-open'])) as {url: string};
+    window(withOpen(s.url, basename(file)), {title: to.label, app: true});
+  } catch (e) {
+    say('launcher.msg.results-failed', {file: basename(file), app: to.label, error: e instanceof Error ? e.message : String(e)});
+  }
+}
+
 // the Launcher page's channels: only its bundled page (the frame that sent it), never an app's window or a page elsewhere
 const launcherOnly = (e: IpcMainEvent | IpcMainInvokeEvent) => {
   if (fileOf(e.senderFrame?.url ?? '') !== launcherPage) throw new Error('not for this page');
@@ -516,10 +547,12 @@ if (process.argv.includes('--version')) console.log(PAPERBOAT_VERSION), app.exit
 else if (!app.requestSingleInstanceLock({argv: process.argv})) app.quit();
 else {
   // a second start hands its command line here: an app's window, or the Launcher's
-  app.on('second-instance', (_e, chromium, _cwd, data) => {
+  app.on('second-instance', (_e, chromium, cwd, data) => {
     const argv = (data as {argv?: string[]} | undefined)?.argv ?? chromium;
     const o = opened(argv);
     if (o) return void window(o.url, {title: o.title, app: true});
+    const results = pbrArg(argv, cwd);
+    if (results) return void openResults(results);
     const to = goto(argv);
     const w = BrowserWindow.getAllWindows().find(x => !appPages.has(x.webContents.id));
     if (!w) return void launcherWindow(to);
@@ -535,8 +568,10 @@ else {
       grant(frame ? {video: frame} : null);
     });
     listenForOpen();
-    const o = opened(process.argv);
+    const o = opened(process.argv),
+      results = pbrArg(process.argv);
     if (o) window(o.url, {title: o.title, app: true});
+    else if (results) void openResults(results);
     else launcherWindow(goto(process.argv));
     app.on('activate', () => BrowserWindow.getAllWindows().length || launcherWindow(null));
   });

@@ -82,3 +82,25 @@ To act on a change, an app subscribes on its paperboat-control/0 connection (`su
   reads its library tree again.
 - **Simplicial**: offers to restart a running station whose toolkit changed (*Restart station* or
   *Later*); the station runs the blocks it loaded until then.
+
+## Results files: `views` (paperboat#512)
+
+An app's `apps.toml` entry (or its `app.toml`) says which file types it handles in two lists of bare extensions, lower
+case, without the dot:
+
+| key | what |
+| --- | --- |
+| `opens` | the types it owns: another app opens such a file in it (by a morph of the window, or a new window). One app each |
+| `views` | the types it opens but doesn't own. Every app views `pbr`, the Paperboat container ([pbr/container.md](pbr/container.md)): a run's results, from any app or script |
+
+A type is in one of an app's two lists, never both: `app check` and `app list` refuse `views = ["md"]` beside
+`opens = ["md"]`, as they refuse a value that isn't an extension. `paperboat app list --json` carries each app's
+`views` beside its `opens` (an empty list when it has none).
+
+**Where a `.pbr` opens.** In the app that wrote it: its manifest's `origin.app`, read from the zip's first entry (the
+kit's `pbrHead` and `resultsOwner`), else in the app the user is in. Every app's Files does this on a double-click and
+in Open in. The Launcher, handed a `.pbr` (`paperboat-launcher runs/motor-step.pbr`, or a `file://` URL as the desktop's
+Open with gives it, also to a Launcher already running), runs `paperboat app open <app> <the file's folder> --no-open`
+and opens that app's window on `?open=<file name>`. The Launcher is no app, so when the app that wrote it isn't
+installed (or the manifest can't be read): a script's results (`origin.app = "script"`) open in Julix, else in the
+first installed app that views `pbr`, in `apps.toml`'s order; with none installed, its window says so.

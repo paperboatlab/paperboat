@@ -61,6 +61,27 @@ export const MESSAGES = msg([
     fix: 'Nothing to do.',
   },
 
+  // ── a results file (.pbr) handed to the Launcher ──
+  {
+    id: 'launcher.msg.results-no-app',
+    level: 'error',
+    from: 'page',
+    title: 'No app to open {file} in',
+    params: {file: 'the results file'},
+    meaning: 'A results file opens in the app that wrote it, else in an app that views results files; none of them is installed.',
+    fix: 'Install the app that wrote it (or any of Malachite, Julix, Articula, Simplicial) on the Apps page, then open the file again.',
+  },
+  {
+    id: 'launcher.msg.results-failed',
+    level: 'error',
+    from: 'page',
+    title: "{app} couldn't open {file}",
+    detail: '{error}',
+    params: {file: 'the results file', app: 'the app it opens in', error: 'what paperboat app open said'},
+    meaning: 'The app the results file opens in did not start on its folder.',
+    fix: 'Read the reason; open the app from the Apps page and the file from its Files, or run paperboat app open in a terminal to see more.',
+  },
+
   // ── apps ──
   {
     id: 'launcher.msg.app-starting',

@@ -480,18 +480,35 @@ json app_pins(const toml::table& e) {
   return out;
 }
 
-// The file types an app opens (paperboat-ui#116): bare extensions, lower case, without the dot.
-json app_opens(const toml::table& e) {
+// An entry's list of file types (`key`: opens or views): bare extensions, lower case, without the dot; `list` and `value`
+// the messages for one that isn't a list and a value that isn't one.
+json app_extensions(const toml::table& e, std::string_view key, std::string_view list, std::string_view value) {
   json out = json::array();
-  if (e["opens"] && !e["opens"].as_array()) throw say("paperboat.msg.app-entry-opens-list", {{"entry", entry_of(e)}});
-  if (const auto* o = e["opens"].as_array())
+  if (e[key] && !e[key].as_array()) throw say(list, {{"entry", entry_of(e)}});
+  if (const auto* o = e[key].as_array())
     for (const auto& x : *o) {
       const auto ext = x.value<std::string>();
       if (!ext || ext->empty() || !std::ranges::all_of(*ext, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }))
-        throw say("paperboat.msg.app-entry-opens-value", {{"entry", entry_of(e)}, {"value", ext ? "\"" + *ext + "\"" : std::string("a value that isn't a string")}});
+        throw say(value, {{"entry", entry_of(e)}, {"value", ext ? "\"" + *ext + "\"" : std::string("a value that isn't a string")}});
       out.push_back(*ext);
     }
   return out;
+}
+
+// The file types an app opens (paperboat-ui#116): it owns them, and another app opens such a file in it.
+json app_opens(const toml::table& e) {
+  return app_extensions(e, "opens", "paperboat.msg.app-entry-opens-list", "paperboat.msg.app-entry-opens-value");
+}
+
+// The file types an app opens but doesn't own (the results format, stage 9): every app views "pbr", and a .pbr opens in
+// the app that wrote it (its manifest's origin.app). A type can't be both an app's own and one it only views.
+json app_views(const toml::table& e) {
+  const json views = app_extensions(e, "views", "paperboat.msg.app-entry-views-list", "paperboat.msg.app-entry-views-value"),
+             opens = app_opens(e);
+  for (const auto& v : views)
+    if (std::ranges::find(opens, v) != opens.end())
+      throw say("paperboat.msg.app-entry-views-opens", {{"entry", entry_of(e)}, {"ext", v.get<std::string>()}});
+  return views;
 }
 
 // The first words an app's commands add (its entry's `commands`), as listed; a value that isn't a string is skipped.
@@ -508,7 +525,7 @@ std::vector<std::string> app_words(const toml::table& e) {
 // with one needs none. It has no version and no repo: the version is its package's, and so is where it comes from.
 
 const std::vector<std::string_view> kAppKeys = {"name", "label", "description", "launch", "port", "icon",
-                                                "runtimes", "commands", "opens", "uses", "packages", "hosts", "needs"};
+                                                "runtimes", "commands", "opens", "views", "uses", "packages", "hosts", "needs"};
 
 // The programs an app's server runs from this computer rather than from a runtime (its `needs`, QA of 0.6.0, N15): each
 // on PATH at its version or newer. app install says when one is missing, app open refuses to start without it, and both
@@ -656,7 +673,7 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
       out.push_back((folder / "commands.toml").string() + ": " + e.what());
     }
   }
-  for (const auto& check : {app_uses, app_pins, app_opens}) {
+  for (const auto& check : {app_uses, app_pins, app_opens, app_views}) {
     try {
       check(t);
     } catch (const Failure& f) {
@@ -1470,14 +1487,14 @@ int app_list(Args& a) {
     } catch (const Failure&) {
     }
     json rts = json::array();
-    const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e);
+    const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e), views = app_views(e);
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
     // the file types it owns (paperboat-ui#116): each in one app's only
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;

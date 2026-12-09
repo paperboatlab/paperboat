@@ -52,6 +52,7 @@ import {Stations} from './Stations.tsx';
 import {Packages} from './Packages.tsx';
 import {noteEvent, onDetails, type Details} from './notes.ts';
 import {HELP, docsAt, f1, toast} from './docs.ts';
+import type {MessageId} from './messages.ts';
 import {KEYS, MENUS} from './keys.ts';
 
 // what the Launcher ships beyond the kit (About lists the kit's after these)
@@ -122,6 +123,8 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
     for (const e of state.events)
       if (!seen.current.has(e)) seen.current.add(e), noteEvent(e, show, a => state.apps.find(x => x.name === a)?.label);
   }, [state.events, show]);
+  // what the main process says: a results file it couldn't open (electron/results.ts)
+  useEffect(() => bridge().onSay((id, values) => void show(toast(id as MessageId, values))), [show]);
   // a second `paperboat launcher --page …`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);
   useEffect(

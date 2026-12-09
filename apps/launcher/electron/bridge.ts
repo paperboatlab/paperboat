@@ -27,6 +27,9 @@ export interface Bridge {
   openDocs(version: string): void;
   /** `fn` on every `--page <page> [--runtime <name>]` a second start hands the running Launcher; returns stop. */
   onGoto(fn: (to: Goto) => void): () => void;
+  /** `fn` with a toast the main process says (an id of src/messages.ts and its values: a results file it couldn't
+   *  open); returns stop. */
+  onSay(fn: (id: string, values: Record<string, string>) => void): () => void;
   /** `fn` when a session this Launcher stopped (an app's last window closed) has ended; returns stop. */
   onSessions(fn: () => void): () => void;
   /** `fn` with settings.json as it is, each time it changes (any app, the Launcher, a hand edit); returns stop. */

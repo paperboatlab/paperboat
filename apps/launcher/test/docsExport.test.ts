@@ -74,7 +74,12 @@ test('every rail, page and dialog id is used by the window, and every one it use
 test('every message id the window says is in the catalogue, and every one in it is said', () => {
   const ids = new Set<string>(MESSAGES.map(m => m.id));
   const used = new Set<string>();
-  for (const {file, text} of src) {
+  // the main process says some too, on the window (main.ts's say: a results file it couldn't open)
+  const main = fs
+    .readdirSync(path.join(root, 'electron'))
+    .filter(f => f.endsWith('.ts'))
+    .map(f => ({file: `electron/${f}`, text: fs.readFileSync(path.join(root, 'electron', f), 'utf8')}));
+  for (const {file, text} of [...src, ...main]) {
     if (file === 'src/messages.ts') continue;
     for (const m of text.matchAll(/['"](launcher\.msg\.[a-z0-9-]+)['"]/g)) {
       assert.ok(ids.has(m[1]), `${file}: ${m[1]} isn't in src/messages.ts`);

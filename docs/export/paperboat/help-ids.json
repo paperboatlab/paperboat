@@ -99,6 +99,21 @@
       "title": "{entry} opens has {value}: extensions in lower case, without the dot"
     },
     {
+      "id": "paperboat.msg.app-entry-views-list",
+      "kind": "message",
+      "title": "{entry} views is a list: views = [\"pbr\"]"
+    },
+    {
+      "id": "paperboat.msg.app-entry-views-value",
+      "kind": "message",
+      "title": "{entry} views has {value}: extensions in lower case, without the dot"
+    },
+    {
+      "id": "paperboat.msg.app-entry-views-opens",
+      "kind": "message",
+      "title": "{entry} views has .{ext}, which it also opens"
+    },
+    {
       "id": "paperboat.msg.apps-toml-opens-twice",
       "kind": "message",
       "title": "apps.toml: .{ext} is in both {first}'s and {second}'s opens: one app opens a type"

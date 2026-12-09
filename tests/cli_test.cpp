@@ -426,6 +426,29 @@ json app_named(const json& list, const std::string& name) {
 }
 }  // namespace
 
+TEST_CASE("apps.toml views: the types an app opens without owning them, carried by app list; a bad one fails, saying which", "[cli]") {
+  const fs::path data = kHome / "views-data";
+  fs::create_directories(data);
+  const auto with = [&](const std::string& views) {
+    std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"a\"\nlabel = \"A\"\nopens = [\"md\"]\nviews = [\"pbr\"]\n[[apps]]\nname = \"b\"\nlabel = \"B\"\nopens = [\"jl\"]\nviews = " << views << "\n";
+    return cli({"app", "list", "--json"}, data);
+  };
+  const auto good = json::parse(with(R"(["pbr"])").stdout_text);
+  CHECK(good[0]["views"] == json::array({"pbr"}));
+  CHECK(good[1]["views"] == json::array({"pbr"}));  // every app views a type: none owns it, so no "in both"
+  CHECK(good[1]["opens"] == json::array({"jl"}));
+  const auto error = [&](const std::string& views) { return json::parse(with(views).stdout_text)["error"].get<std::string>(); };
+  CHECK_THAT(error(R"([".pbr"])"), ContainsSubstring("b's views has \".pbr\""));
+  CHECK_THAT(error(R"(["PBR"])"), ContainsSubstring("lower case"));
+  CHECK_THAT(error("[3]"), ContainsSubstring("a value that isn't a string"));
+  CHECK_THAT(error(R"("pbr")"), ContainsSubstring("b's views is a list"));
+  CHECK_THAT(error(R"(["jl"])"), ContainsSubstring("b's views has .jl, which it also opens"));
+  CHECK(with(R"(["jl"])").exit_code != 0);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"a\"\nlabel = \"A\"\n";  // none: an empty list
+  CHECK(json::parse(cli({"app", "list", "--json"}, data).stdout_text)[0]["views"] == json::array());
+  fs::remove_all(data);
+}
+
 TEST_CASE("app.toml: an app no apps.toml lists installs from its folder, opens, adds its commands and its opens", "[cli]") {
   const fs::path data = kHome / "data", p1 = kHome / "p1";
   fs::create_directories(data);
@@ -555,6 +578,9 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
       {"hosts", "hosts = [\"template\"]", "the folder has no addons.toml declaring them"},
       {"opens", "opens = [\".md\"]", "opens has \".md\""},
       {"opens", "opens = \"md\"", "opens is a list"},
+      {"views", "views = [\".pbr\"]", "views has \".pbr\""},
+      {"views", "views = \"pbr\"", "views is a list"},
+      {"views", "views = [\"md\"]", "views has .md, which it also opens"},
       {"uses", "uses = [3]", "uses has a kind that isn't one"},
       {"version", "version = \"1.0.0\"", "version isn't for app.toml: the app's version is its package's"},
       {"colour", "colour = \"red\"", "colour is unknown"},
@@ -667,6 +693,8 @@ TEST_CASE("the registries: the apps, the five toolkits", "[cli]") {
       CHECK(std::regex_match(x.get<std::string>(), std::regex("[a-z0-9]+")));
       CHECK(seen.insert(x.get<std::string>()).second);
     }
+  for (const auto& a : apps)  // no app owns a .pbr: every app views it, and it opens in the app that wrote it
+    CHECK(a["views"] == json::array({"pbr"}));
   const auto t = json::parse(cli({"toolkits", "--json"}).stdout_text);
   REQUIRE(t.size() == 5);
   for (const auto& k : t)  // the base toolkit is built into Simplicial; the optional ones are their own repositories

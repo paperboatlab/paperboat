@@ -8,6 +8,10 @@ const lines = new Map<number, (l: string) => void>();
 const items = new Map<number, (i: unknown) => void>();
 ipcRenderer.on('pb:line', (_e, id: number, l: string) => lines.get(id)?.(l));
 ipcRenderer.on('pb:item', (_e, id: number, i: unknown) => items.get(id)?.(i));
+// a toast the main process says, kept until the page listens: it may come before the page has drawn
+const unsaid: [string, Record<string, string>][] = [];
+let sayTo: ((id: string, values: Record<string, string>) => void) | null = null;
+ipcRenderer.on('launcher:say', (_e, id: string, values: Record<string, string>) => (sayTo ? sayTo(id, values) : unsaid.push([id, values])));
 
 const bridge: Bridge = {
   async call(argv, json, onLine) {
@@ -45,6 +49,11 @@ const bridge: Bridge = {
     const on = (_e: unknown, raw: unknown) => fn(raw);
     ipcRenderer.on('launcher:settings', on);
     return () => void ipcRenderer.off('launcher:settings', on);
+  },
+  onSay(fn) {
+    for (const [id, values] of unsaid.splice(0)) fn(id, values);
+    sayTo = fn;
+    return () => void (sayTo === fn && (sayTo = null));
   },
   onGoto(fn) {
     const on = (_e: unknown, to: Goto) => fn(to);

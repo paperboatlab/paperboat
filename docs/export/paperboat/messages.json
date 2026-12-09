@@ -221,6 +221,41 @@
       "fix": "Write each extension in lower case, without the dot (\"md\", not \".MD\")."
     },
     {
+      "id": "paperboat.msg.app-entry-views-list",
+      "level": "error",
+      "from": "server",
+      "title": "{entry} views is a list: views = [\"pbr\"]",
+      "params": {
+        "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:"
+      },
+      "meaning": "The file types an app views (opens without owning them) are a list of extensions.",
+      "fix": "Write them as the message shows."
+    },
+    {
+      "id": "paperboat.msg.app-entry-views-value",
+      "level": "error",
+      "from": "server",
+      "title": "{entry} views has {value}: extensions in lower case, without the dot",
+      "params": {
+        "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:",
+        "value": "the value it has"
+      },
+      "meaning": "An extension an app views is written in a way Paperboat doesn't read.",
+      "fix": "Write each extension in lower case, without the dot (\"pbr\", not \".PBR\")."
+    },
+    {
+      "id": "paperboat.msg.app-entry-views-opens",
+      "level": "error",
+      "from": "server",
+      "title": "{entry} views has .{ext}, which it also opens",
+      "params": {
+        "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:",
+        "ext": "the extension"
+      },
+      "meaning": "A file type is either one the app owns (opens) or one it views without owning it (views), never both.",
+      "fix": "Keep the extension in one of the two lists: opens when the app owns that type, views when it only shows it."
+    },
+    {
       "id": "paperboat.msg.apps-toml-opens-twice",
       "level": "error",
       "from": "server",
