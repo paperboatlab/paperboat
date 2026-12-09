@@ -12,6 +12,7 @@ protocols themselves are specified in this repository's ``docs/*.md`` and linked
    architecture
    config
    api
+   results
    stations
    toolkits
    modelica

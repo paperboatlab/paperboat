@@ -550,6 +550,23 @@ TEST_CASE("python: a figure says it isn't shown yet", "[runtime]") {
   CHECK_THAT(err("display(Figure())"), ContainsSubstring(note));
 }
 
+// pb#511: paperboat.pbr and paperboat.results are on the Python runtime's path (runtimes/python/lib): a session
+// imports them, writes a results file and reads it back, -0 and all.
+TEST_CASE("python: a session writes and reads a results file with paperboat.results", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  INFO("python on " << backend);
+  Rig rig("python", backend, "session");
+  CHECK(text(rig.rt->request("eval", {{"code",
+                                       "import os, tempfile\n"
+                                       "import paperboat.results as results\n"
+                                       "p = os.path.join(tempfile.mkdtemp(), 'run.pbr')\n"
+                                       "results.save(p, {'t': [0.0, 0.5], 'x': [1.0, -0.0]}, units={'x': 'm'})\n"
+                                       "r = results.load(p)\n"
+                                       "(r['x'].unit, r['x'].value, r.check(), r.origin['app'])"}})) ==
+        "('m', [1.0, -0.0], {'tables/main.csv': 'ok'}, 'script')");
+}
+
 // #74: what `paperboat package add python` installed ($PAPERBOAT_DEPS/venv) is importable from a
 // session and from a station. A first session plants a module in the venv's site-packages for its own
 // interpreter, as pip would; the runtimes started after it import it.

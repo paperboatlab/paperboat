@@ -339,6 +339,9 @@ Each kind fills what applies to it; the places are the same for all.
   `main.cpp`, `domain/`, its Modelica), copied under `sources/<station path, less .pst>/`
   (`sources/stations/motor-msd/main.cpp`); the module is listed by its hash.
 - A kind may set a lower default for its own files.
+- A copy's media type, in its `[[part]]`, is by its extension: `.csv` `text/csv`, `.toml`
+  `application/toml`, `.json` `application/json`, `.ndjson` `application/x-ndjson`, `.svg`
+  `image/svg+xml`, any other `text/plain` (*settled in paperboat#511*).
 
 ### 4.2 Parameters and initial states
 
@@ -451,3 +454,7 @@ What the approved design left open, settled with the simplest answer that keeps 
 - A seed past TOML's integer range is a string of digits (4.3).
 - A kind the reader doesn't know opens as a container only, as a newer kind major does (2.1).
 - The fixtures' layout (`read/`, `write/`) and their expected values' form ([conformance/README.md](conformance/README.md)).
+
+Settled in paperboat#511, by the Python library:
+
+- A copied source's media type by its extension (4.1).

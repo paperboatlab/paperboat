@@ -68,9 +68,9 @@ flowchart LR
 | `packages/client/` | `@paperboat/client`: the front ends' state and actions, over the CLI | `packages/client/test/` |
 | `apps/cli/` | `@paperboat/cli`, the terminal UI. Not an app: `apps/` holds the front ends | `apps/cli/test/` |
 | `apps/launcher/` | `@paperboat/launcher`: `electron/` (main process, preloads), `src/` (the pages) | `apps/launcher/test/`, `apps/launcher/e2e/` |
-| `runtimes/` | one folder per runtime: `runtime.toml` and `lib/`, the library mounted into its instances | `tests/runtime_test.cpp` |
+| `runtimes/` | one folder per runtime: `runtime.toml` and `lib/`, the library mounted into its instances; Python's also holds `paperboat`, the `.pbr` library (`paperboat.pbr`, `paperboat.results`) a session imports | `tests/runtime_test.cpp`, `tests/python/` |
 | `images/` | the runtime images' `Containerfile`s and `images.toml` (built by CI) | CI's image scan |
-| `tests/` | the C++ tests (Catch2), and `data/` with fixtures | |
+| `tests/` | the C++ tests (Catch2), and `data/` with fixtures; `python/`, the Python library's tests, over `pbr/`, its copy of the pbr fixtures at the commit in `pbr/PIN` | `python3 -m unittest discover -s tests/python` (CI's `pbr`) |
 | `journeys/` | Playwright journeys against the release packages and the newest apps | [journeys/README.md](journeys/README.md) |
 | `scripts/` | build, test and CI scripts; CI calls the same ones | [scripts/README.md](scripts/README.md) |
 | `cmake/` | the installed CMake config and the package scripts (rpm and deb) | |

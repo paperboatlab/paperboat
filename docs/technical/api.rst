@@ -28,6 +28,14 @@ The spec: `docs/runtime.md <https://github.com/paperboatlab/paperboat/blob/main/
 
 .. note:: TODO: a worked example of a client in Python.
 
+Results files: ``.pbr``
+-----------------------
+
+The Paperboat container and its ``results`` kind: a zip of plain text with one manifest. The specs:
+`docs/pbr/ <https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/container.md>`_, with the
+fixtures every library is held to. In Python, ``paperboat.results`` and ``paperboat.pbr``, in every
+session: :doc:`results`.
+
 App servers
 -----------
 

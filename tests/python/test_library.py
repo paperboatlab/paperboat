@@ -1,0 +1,186 @@
+"""What the fixtures can't hold: a symbolic link in a folder, the empty string written, a run written as it goes and
+cut short, save() and load() for a script, the canonical manifest's corners."""
+
+import datetime
+import math
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'runtimes', 'python', 'lib'))
+
+from paperboat import pbr, results  # noqa: E402
+
+MANIFEST = {'created': datetime.datetime(2026, 12, 9, 14, 42, 9, tzinfo=datetime.timezone.utc),
+            'origin': {'app': 'script', 'engine_version': 'python 3.12'}}
+
+
+class Library(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='pbr-lib-')
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def path(self, name):
+        return os.path.join(self.tmp, name)
+
+    def test_folder_with_a_link_is_refused(self):
+        results.save(self.path('a.pbr'), {'t': [0.0], 'x': [1.0]}, MANIFEST, form='folder')
+        os.symlink('tables/main.csv', self.path('a.pbr/link.csv'))
+        with self.assertRaises(pbr.Refused) as e:
+            pbr.open(self.path('a.pbr'))
+        self.assertEqual(e.exception.reason, 'link')
+
+    def test_cells(self):
+        self.assertEqual(pbr.format_row(['', None, 'a,b', ' x', 'y ', 'q"', 'plain']),
+                         '"",,"a,b"," x","y ","q""",plain\n')
+        rows = list(pbr.iter_csv(['"",,"a,b"," x","y ","q""",plain\n']))
+        self.assertEqual(rows, [['', None, 'a,b', ' x', 'y ', 'q"', 'plain']])
+        with self.assertRaises(pbr.PbrError):
+            list(pbr.iter_csv(['a"b,c\n']))
+        with self.assertRaises(pbr.PbrError):
+            list(pbr.iter_csv(['"open,c\n']))
+
+    def test_save_and_load(self):
+        path = self.path('run.pbr')
+        results.save(path, {'t': [0, 0.5, 1], 'x': [1.0, -0.0, math.nan], 'on': [True, False, True],
+                            'mode': ['', 'a', None]},
+                     units={'x': 'm'}, title='A run', description='Two\nlines',
+                     parameters=[{'kind': 'parameter', 'name': 'k', 'value': 2.5}],
+                     log=[{'wall': datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc), 't': None,
+                           'level': 'info', 'source': 'script', 'text': 'started'}])
+        r = results.load(path)
+        self.assertEqual(r.title, 'A run')
+        self.assertEqual(r.origin['app'], 'script')
+        self.assertIn('os', r.environment)
+        self.assertEqual(r['x'].unit, 'm')
+        self.assertEqual(r['x'].t, [0.0, 0.5, 1.0])
+        self.assertEqual(math.copysign(1, r['x'].value[1]), -1)
+        self.assertTrue(math.isnan(r['x'].value[2]))
+        self.assertEqual(r['on'].value, [True, False, True])
+        self.assertEqual(r['mode'].value, ['', 'a', None])
+        self.assertEqual(r.parameters, [{'kind': 'parameter', 'name': 'k', 'value': '2.5', 'type': 'f64', 'unit': None,
+                                         'path': None, 'description': None}])
+        self.assertEqual(r.log[0]['wall'], '2026-01-01T00:00:00Z')
+        self.assertEqual(set(r.check().values()), {'ok'})
+        self.assertEqual(r.unknown, [])
+
+    def test_a_run_as_it_goes_and_a_crash(self):
+        target = self.path('live.pbr')
+        m = dict(MANIFEST, results={'run': {'status': 'running', 'start': 0, 'stop': 2}})
+        w = results.ResultsWriter(target, m)
+        rows = w.open_table('main', ['t', 'x'])
+        rows.append([0, 1.0])
+        rows.append([1, 2.0])
+        rows.flush()
+        with open(os.path.join(w._w.folder, 'tables', 'main.csv'), 'a') as f:
+            f.write('1.5,2.')  # a row cut short, as a crash leaves it
+        r = results.load(os.path.join(self.tmp, '.live.pbr.writing'))  # what a crash leaves is a results file
+        self.assertTrue(r.stopped)
+        self.assertEqual(r.columns('main'), {'t': [0.0, 1.0], 'x': [1.0, 2.0]})
+        self.assertEqual(r.run['start'], 0.0)
+        self.assertFalse(os.path.exists(target))
+        w.abort()
+
+    def test_live_then_closed(self):
+        target = self.path('live.pbr')
+        w = results.ResultsWriter(target, dict(MANIFEST))
+        rows = w.open_table('main', ['t', 'x'])
+        for i in range(3):
+            rows.append([i, i * 0.1])
+        w.close()
+        self.assertEqual(os.listdir(self.tmp), ['live.pbr'])
+        r = results.load(target)
+        self.assertEqual(r.state, 'complete')
+        self.assertEqual(r.tables['main']['rows'], 3)
+        self.assertEqual(r['x'].value, [0.0, 0.1, 0.2])
+
+    def test_a_writing_folder_left_is_not_overwritten(self):
+        target = self.path('x.pbr')
+        w = results.ResultsWriter(target, dict(MANIFEST))
+        with self.assertRaises(pbr.PbrError):
+            results.ResultsWriter(target, dict(MANIFEST))
+        w.abort()
+
+    def test_rewrite_in_place(self):
+        path = self.path('run.pbr')
+        results.save(path, {'t': [0.0, 1.0], 'x': [1.0, 2.0]}, MANIFEST)
+        before = pbr.open(path)
+        table = before.read('tables/main.csv')
+        before.close()
+        results.rewrite(path, path, title='Renamed', add_view={'name': 'All', 'mode': 'time', 'signals': ['x'],
+                                                               'x': [0, 1]})
+        r = results.load(path)
+        self.assertEqual(r.title, 'Renamed')
+        self.assertEqual(r.views[0]['x'], [0.0, 1.0])
+        with pbr.open(path) as c:
+            self.assertEqual(c.read('tables/main.csv'), table)
+            self.assertIn('x = [0.0, 1.0]\n', c.text('manifest.toml'))
+
+    def test_rewrite_a_folder_in_place(self):
+        path = self.path('run.pbr')
+        results.save(path, {'t': [0.0], 'x': [1.0]}, MANIFEST, form='folder')
+        results.rewrite(path, path, title='Again', form='folder')
+        self.assertEqual(results.load(path).title, 'Again')
+        self.assertEqual(os.listdir(self.tmp), ['run.pbr'])
+
+    def test_sources(self):
+        path = self.path('run.pbr')
+        w = results.ResultsWriter(path, dict(MANIFEST), copy_limit=10)
+        w.source('model.py', 'print(1)\n', role='script')
+        w.source('big.py', 'x' * 20, role='data')
+        w.source('module.wasm', b'\x00asm\xff', role='data')
+        w.table('main', {'t': [0.0], 'x': [1.0]})
+        w.close()
+        r = results.load(path)
+        self.assertEqual([s.get('copied') for s in r.sources], ['sources/model.py', None, None])
+        self.assertEqual(r.primary_source['path'], 'model.py')
+        self.assertEqual(sorted(r.check()), ['sources/model.py', 'tables/main.csv'])
+
+    def test_manifest_corners(self):
+        m = {'format': 'paperboat', 'kind': 'x', 'version': '1.0', 'kind_version': '1.0', 'state': 'complete',
+             'created': datetime.datetime(2026, 12, 9, 14, 42, 8, 250000, tzinfo=datetime.timezone.utc),
+             'description': 'a "q"\\\t\x01\x7f',
+             'extensions': {'my.app': {'n': {'deep': [1, 2]}}},
+             'x': {'only': {'a': 1}, 'empty': {}},
+             'zz': 1e21, 'neg': -0.0, 'whole': 5.0, 'inf': math.inf}
+        self.assertEqual(pbr.dump_manifest(m), '''format = "paperboat"
+kind = "x"
+version = "1.0"
+kind_version = "1.0"
+state = "complete"
+created = 2026-12-09T14:42:08.25Z
+description = "a \\"q\\"\\\\\\t\\u0001\\u007F"
+zz = 1e+21
+neg = -0.0
+whole = 5.0
+inf = inf
+
+[x.only]
+a = 1
+
+[x.empty]
+
+[extensions."my.app"]
+n = { deep = [1, 2] }
+''')
+        with self.assertRaises(pbr.PbrError):
+            pbr.dump_manifest({'kind': 'x', 'n': 1 << 64})
+
+    def test_to_pandas(self):
+        try:
+            import pandas  # noqa: F401
+        except ImportError:
+            self.skipTest('no pandas')
+        path = self.path('run.pbr')
+        results.save(path, {'t': [0.0, 1.0], 'x': [1.0, 2.0]}, MANIFEST)
+        df = results.load(path).to_pandas()
+        self.assertEqual(list(df['x']), [1.0, 2.0])
+        self.assertEqual(list(df.index), [0.0, 1.0])
+
+
+if __name__ == '__main__':
+    unittest.main()

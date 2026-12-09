@@ -95,6 +95,7 @@ the commit that formatted everything: `git config blame.ignoreRevsFile .git-blam
 npm ci && npm run check                       # format, lint, type check: before every commit
 scripts/build.sh && scripts/test.sh           # scripts/README.md: what CI runs
 scripts/sandbox.sh ../pb-sandbox scripts/container-test.sh   # needs podman; its own store, never yours
+python3 -m unittest discover -s tests/python   # the .pbr library (paperboat.pbr, paperboat.results) over the fixtures
 npm ci
 npm run typecheck -w @paperboat/client && npm test -w @paperboat/client
 npm run typecheck -w @paperboat/cli && npm test -w @paperboat/cli && npm run build -w @paperboat/cli

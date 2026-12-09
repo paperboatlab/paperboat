@@ -8,6 +8,7 @@
       "!docs/export", // written by `npm run docs:export`, which CI compares byte for byte
       "!tests/data", // fixtures
       "!docs/pbr/conformance", // exact bytes, checked by scripts/pbr-fixtures.py
+      "!tests/pbr", // their copy at tests/pbr/PIN's commit, checked by scripts/pbr-fixtures.py pin-check
       "!package-lock.json" // npm's
     ]
   },
