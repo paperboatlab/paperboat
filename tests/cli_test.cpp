@@ -7236,6 +7236,21 @@ TEST_CASE("a runtime add-on from an archive's folder installs its runtime.toml (
   fs::remove_all(kHome);
 }
 
+// QA N10: an example whose archive can't be downloaded was said to have no example.toml; the download's failure is said
+TEST_CASE("scripts/check_index.py: an example's archive that can't be downloaded says so, not that it has no example.toml", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path idx = index_folder("example-gone");
+  app_entry(idx, "demoapp", "1.0.0", 30475);
+  REQUIRE(check_index(idx).ok());
+  fs::remove(kWeb / "example.org" / "demoapp-1.0.0.tar.gz");  // the archive gone from its URL
+  const auto r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("example hello: https://example.org/demoapp-1.0.0.tar.gz can't be downloaded"));
+  CHECK_THAT(out_of(r), !ContainsSubstring("has no example.toml"));
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("scripts/apps_from_index.py: apps.toml's entries for the index's apps, the others kept as they are (P9)", "[cli][index][index-apps]") {
   fs::remove_all(kHome);
   const fs::path idx = index_folder("apps-make"), apps = kHome / "apps.toml";

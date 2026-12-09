@@ -71,23 +71,30 @@ COMMANDS = tomllib.loads((Path(__file__).resolve().parent.parent / "src" / "cli"
 PLATFORM_WORDS = {c["name"].split()[0] for c in COMMANDS.get("command", [])}
 
 
-def example_toml(git: str, commit: str, subdir: str = "") -> dict | None:
-    """The example.toml in `subdir` (else the top) of `git` at `commit`, read; None when there is none (or it can't be fetched)."""
+def example_toml(git: str, commit: str, subdir: str = "") -> tuple[dict | None, str]:
+    """The example.toml in `subdir` (else the top) of `git` at `commit`, read; else None and why: the commit can't be
+    fetched (git's words), or it has none."""
     with tempfile.TemporaryDirectory() as d:
         run = lambda *a: subprocess.run(["git", "-C", d, *a], capture_output=True, text=True)
-        if run("init", "-q").returncode or run("fetch", "-q", "--depth", "1", git, commit).returncode:
-            return None
+        if run("init", "-q").returncode:
+            return None, "git init failed"
+        if (got := run("fetch", "-q", "--depth", "1", git, commit)).returncode:
+            why = (got.stderr.strip().splitlines() or ["git fetch failed"])[-1]
+            return None, f"{git} at {commit[:12]} can't be fetched ({why})"
         shown = run("show", f"FETCH_HEAD:{subdir.strip('/') + '/' if subdir else ''}example.toml")
-        return tomllib.loads(shown.stdout) if shown.returncode == 0 else None
+        return (tomllib.loads(shown.stdout), "") if shown.returncode == 0 else (None, "")
 
 
-def archived_example(s: dict) -> dict | None:
-    """The example.toml in an archive source's `subdir` (in its one folder), read; None when there is none."""
-    t, _ = archive(s["url"], s["sha256"])
-    folder = top(t) if t is not None else None
+def archived_example(s: dict) -> tuple[dict | None, str]:
+    """The example.toml in an archive source's `subdir` (in its one folder), read; else None and why: the archive's
+    own failure (it can't be downloaded, or doesn't match its sha256), or "" when it simply has none."""
+    t, why = archive(s["url"], s["sha256"])
+    if t is None:
+        return None, why
+    folder = top(t)
     sub = s.get("subdir", "").strip("/")
     got = member(t, f"{folder}/{sub}/example.toml" if sub else f"{folder}/example.toml") if folder else None
-    return tomllib.loads(got.decode()) if got is not None else None
+    return (tomllib.loads(got.decode()), "") if got is not None else (None, "")
 
 
 def examples(root: Path) -> list[str]:
@@ -102,8 +109,10 @@ def examples(root: Path) -> list[str]:
                 bad.append(f"{at}: say its {' and '.join(missing)} (shown before the package is installed)")
             s = a.get("source", {})
             if isinstance(s, dict) and ({"git", "commit"} <= s.keys() or {"url", "sha256"} <= s.keys()):
-                t = example_toml(s["git"], s["commit"], s.get("subdir", "")) if "git" in s else archived_example(s)
-                if t is None:
+                t, why = example_toml(s["git"], s["commit"], s.get("subdir", "")) if "git" in s else archived_example(s)
+                if why:  # the download failed: said as it is, not as a missing example.toml (QA N10)
+                    bad.append(f"{at}: {why}")
+                elif t is None:
                     where = f"in {s['subdir']}" if s.get("subdir") else "at its top"
                     pinned = f"{s['git']} at {s['commit'][:12]}" if "git" in s else s["url"]
                     bad.append(f"{at}: {pinned} has no example.toml {where}")
