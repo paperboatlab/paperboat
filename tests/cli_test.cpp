@@ -7197,6 +7197,20 @@ TEST_CASE("apps from before 0.6.0: package doctor --fix adopts each into its ind
   CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp's app.toml isn't the one index lab has for demoapp 1.0.0"));
   CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
   CHECK(cli({"app", "uninstall", "localapp"}, data).ok());
+
+  // QA of 0.6.0, N4: a release from before app.toml has none; adopted, it is no app.toml "that isn't the index's",
+  // which no update or reinstall of that version could mend
+  old_install("demoapp", "1.0.0", 30475);
+  fs::remove(kHome / "apps" / "demoapp" / "app.toml");
+  r = cli({"package", "doctor", "--fix"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("adopted app demoapp 1.0.0"));
+  r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("isn't the one index"));
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
   wipe_home();
 }
 
@@ -7221,7 +7235,12 @@ TEST_CASE("apps from before 0.6.0: the first package command adopts them; one at
   r = cli({"package", "doctor", "--fix"}, data, web());
   INFO(r.stdout_text << r.stderr_text);
   CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 0.9.0 is in no index at that version (package demoapp has 1.0.0): paperboat app update demoapp"));
+  CHECK(r.ok());  // an update to have is news, not a problem (QA of 0.6.0, N4)
   CHECK(record("demoapp")["owner"] == "loose");
+  r = cli({"package", "doctor", "--json"}, data);
+  CHECK(r.ok());
+  CHECK(json::parse(r.stdout_text)["problems"].empty());
+  CHECK_THAT(json::parse(r.stdout_text)["notes"][0]["what"].get<std::string>(), ContainsSubstring("is in no index at that version"));
   CHECK(packages_installed().empty());
   r = cli({"app", "update", "demoapp"}, data, web());
   INFO(r.stdout_text << r.stderr_text);
