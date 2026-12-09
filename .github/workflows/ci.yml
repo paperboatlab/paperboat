@@ -3,11 +3,14 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ["v*"]  # a release's commit runs everything, whatever main's newer pushes cancelled
   pull_request:
 
+# A newer push cancels the run before it on the same branch, main's included: only main's newest commit needs a full
+# run. A tag's run is its own group and is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}  # off a pull request a run is its own group: nothing queued is ever cancelled
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   # `npm run check`, as run before a commit: format (Biome, clang-format), lint (Biome) and the TypeScript type check.
@@ -180,18 +183,33 @@ jobs:
   # with NaNs and one that reads and writes the station's files; on Linux under ASan too
   station-host:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 60  # 5 to 25; 40 when Simplicial's SDK is built again (a new pin)
+    outputs:
+      macos: ${{ steps.changes.outputs.macos }}
     env:
       JOBS: 4
       CXX: g++-14
       CC: gcc-14
+      CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 nlohmann-json3-dev
+        with: { fetch-depth: 2 }
+      # macOS's run of these tests on a pull request only when the station host, its SDK or its tests changed, or labelled
+      # full-ci (macOS runners are few); always on main and a tag
+      - id: changes
+        continue-on-error: true  # if it fails, its output is empty and macOS runs: never skipped by an error
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: scripts/changed.sh "macos=src/station,:(glob)src/lib/module_cache*,tests/station-host,tests/station_host_test.cpp,tests/module_host_test.cpp,scripts/station_host_sdk.sh,scripts/wasmtime.sh,scripts/build.sh,scripts/changed.sh,CMakeLists.txt,tests/CMakeLists.txt,.github/workflows/ci.yml"
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 nlohmann-json3-dev ccache
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/station-host
           key: station-host-${{ hashFiles('scripts/station_host_sdk.sh', 'tests/station-host/**') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-station-host-${{ github.sha }}
+          restore-keys: ccache-station-host-
       - run: |
           BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host) \
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
@@ -210,8 +228,9 @@ jobs:
   # The host on macOS (arm64), against the SDK built there, on the Linux job's modules
   station-host-macos:
     needs: station-host
+    if: needs.station-host.outputs.macos != 'false'
     runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
-    timeout-minutes: 60
+    timeout-minutes: 30  # 4 to 10 with the SDK cached
     env:
       JOBS: 3
       CMAKE_OSX_DEPLOYMENT_TARGET: "14.0"

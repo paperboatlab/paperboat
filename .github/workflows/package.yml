@@ -11,16 +11,42 @@ on:
     tags: ["v*"]
   pull_request:
 
-concurrency:  # a newer push cancels a pull request's run; main's, a tag's and a release's never are
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}  # off a pull request a run is its own group: nothing queued is ever cancelled
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+concurrency:  # a newer push cancels the run before it on the same branch, main's included; a tag's (a release's) never is
+  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: read  # the release job alone writes (the upload)
 
 jobs:
-  rpm-x64:
+  # A pull request builds and installs the packages only when what makes them changed (CMake and its install rules, the
+  # packaging scripts, the Launcher's packaging and dependencies, this workflow), or when it is labelled full-ci; macOS's
+  # also when the library's code under an __APPLE__ branch changed. main and every tag build them all, and ci builds and tests
+  # the code itself on every pull request.
+  changes:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.c.outputs.linux }}
+      macos: ${{ steps.c.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { fetch-depth: 2 }
+      - id: c
+        continue-on-error: true  # if it fails, its outputs are empty and the packages are built: never skipped by an error
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGING: "cmake,:(glob)**/CMakeLists.txt,scripts/station_host_sdk.sh,scripts/wasmtime.sh,scripts/changed.sh,apps/launcher/electron-builder.cjs,apps/launcher/linux,apps/launcher/electron,apps/launcher/scripts,package.json,:(glob)apps/*/package.json,:(glob)packages/*/package.json,package-lock.json,.github/workflows/package.yml"
+          # the macOS package's own scripts, and the library's files with an __APPLE__ branch (grep -rl __APPLE__ src/lib;
+          # not the CLI's and the daemon's main.cpp, which nearly every change touches)
+          MACOS: ":(glob)scripts/macos-*,src/lib/paths.cpp,src/lib/posix.hpp,src/lib/backend_native.cpp,src/lib/process.cpp,src/lib/sandbox.cpp,src/lib/module_cache.cpp"
+        run: scripts/changed.sh "linux=$PACKAGING" "macos=$PACKAGING,$MACOS"
+
+  rpm-x64:
+    needs: changes
+    if: needs.changes.outputs.linux != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
     steps:
       - run: dnf -y install git cmake ninja-build gcc-c++ rpm-build nodejs npm json-devel xz  # the system json: no download (pb#218)
@@ -93,6 +119,7 @@ jobs:
   rpm-launcher-x64:
     needs: rpm-x64  # the install check installs the CLI rpm first (Requires: paperboat-cli)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
     steps:
       - run: dnf -y install git nodejs npm rpm-build libxcrypt-compat  # libcrypt.so.1 for electron-builder's fpm
@@ -136,7 +163,10 @@ jobs:
         with: { name: rpm-launcher-x64, path: apps/launcher/release/*.rpm }
 
   deb-x64:
+    needs: changes
+    if: needs.changes.outputs.linux != 'false'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 dpkg-dev nlohmann-json3-dev  # the system json (pb#218); dpkg-shlibdeps: the libraries it Depends on
@@ -212,6 +242,7 @@ jobs:
   deb-launcher-x64:
     needs: deb-x64  # the install check installs the CLI deb first (Depends: paperboat-cli)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
@@ -244,10 +275,25 @@ jobs:
         with: { name: deb-launcher-x64, path: apps/launcher/release/*.deb }
 
   macos-arm:
+    needs: changes
+    if: needs.changes.outputs.macos != 'false'
     runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
+    timeout-minutes: 45  # 14 to 20
+    env:  # its two builds through ccache, kept between runs; a tag's (a release's) builds from nothing
+      CMAKE_CXX_COMPILER_LAUNCHER: ${{ github.ref_type != 'tag' && 'ccache' || '' }}
+      CMAKE_C_COMPILER_LAUNCHER: ${{ github.ref_type != 'tag' && 'ccache' || '' }}
+      CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: brew install ninja nlohmann-json  # Homebrew's json: no download (pb#218); the pkg carries its header
+      - if: github.ref_type != 'tag'
+        run: brew install ccache && echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+      - if: github.ref_type != 'tag'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-macos-arm-${{ github.sha }}
+          restore-keys: ccache-macos-arm-
       - run: npm ci && npm run build -w @paperboat/cli
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -308,6 +354,7 @@ jobs:
   macos-launcher-arm:
     needs: macos-arm  # the CLI's pkg first, as a user installs them
     runs-on: macos-15
+    timeout-minutes: 15  # 2 to 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: npm ci
@@ -352,6 +399,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'paperboatlab/paperboat'
     needs: [rpm-x64, rpm-launcher-x64, deb-x64, deb-launcher-x64, macos-arm, macos-launcher-arm, journeys]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions: { contents: write, id-token: write, attestations: write }  # the release upload; its files' provenance
     steps:
       # the packages only: the run also holds the journeys' reports (journeys-*), which are no release files

@@ -17,6 +17,7 @@ concurrency:  # a newer push cancels a pull request's run; main's, a tag's and a
 jobs:
   list:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.read.outputs.matrix }}
     steps:
@@ -61,7 +62,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 120
+    timeout-minutes: 60  # 14 to 23
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - id: pin
