@@ -71,8 +71,8 @@ toolkit; ``patio`` is an app, a runtime, a Modelica library and a paid edition.
 
      A Paperboat older than 0.6.0 doesn't know the key, so it skips the whole entry with a warning (it
      doesn't read: ``addon[<n>].plugin: unknown``) and sees only the package's other versions. The
-     optimization package 0.2.3 is such an entry: Paperboat 0.5.0 installs 0.2.0, whose toolkit Simplicial
-     builds from source (CMake and a C++ compiler).
+     optimization package 0.2.3 is such an entry: Paperboat 0.5.0 installs 0.2.0 (the toolkit at v0.2.2),
+     which Simplicial builds from source (CMake and a C++ compiler).
    - An add-on is unique by kind and name within a package.
 
 ``source``
