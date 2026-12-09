@@ -77,6 +77,13 @@ struct RunHooks {
   const std::stop_token& stop;
   std::optional<tk::KeySet> keys_sent = std::nullopt;
   bool out_of_memory = false;
+  // What the run's samples point into, alive while the run lasts: a core::Sample's node and port are views
+  // (simplicial#410), and its components a pointer. The module's names by their index in the run, once read; a
+  // vector's component names and units by theirs; and the series of each (node, port), by their names' indices.
+  std::map<uint32_t, std::string> names = {};
+  std::deque<tk::PortDef> components = {};
+  std::map<uint32_t, const tk::PortDef*> component_of = {};
+  std::map<std::pair<uint32_t, uint32_t>, uint32_t> series = {};
 };
 
 // The station's files, as a module sees them (pb#392): its folder read-only as /, so a file param named relative to
@@ -311,20 +318,20 @@ class Instance {
       const int32_t records = self.i32("pb_run_record_data", {I(run)}), values = self.i32("pb_run_values", {I(run)});
       const std::string text = self.text(self.i32("pb_run_text", {I(run)}));
       self.bounds(records, static_cast<size_t>(count) * sizeof(pb_record));
-      std::map<uint32_t, std::string> names;
+      RunHooks& h = *self.hooks_;
       const auto name = [&](uint32_t i) -> const std::string& {
-        auto it = names.find(i);
-        if (it == names.end()) it = names.emplace(i, self.text(self.i32("pb_run_name", {I(run), I(static_cast<int32_t>(i))}))).first;
+        auto it = h.names.find(i);
+        if (it == h.names.end()) it = h.names.emplace(i, self.text(self.i32("pb_run_name", {I(run), I(static_cast<int32_t>(i))}))).first;
         return it->second;
       };
-      std::deque<tk::PortDef> components;  // a vector's component names and units, alive while the samples are read
-      std::map<uint32_t, const tk::PortDef*> component_of;
       std::vector<core::Sample> samples;
       samples.reserve(static_cast<size_t>(count));
       for (int32_t i = 0; i < count; ++i) {
         pb_record r;
         std::memcpy(&r, self.data() + records + static_cast<size_t>(i) * sizeof r, sizeof r);
-        core::Sample s{.node = name(r.node), .port = name(r.port), .t = r.t, .index = (r.kind & PB_RECORD_INDEX) != 0};
+        // one name index is one name in a run, so a (node, port) pair of indices is its series
+        const uint32_t series = h.series.try_emplace({r.node, r.port}, static_cast<uint32_t>(h.series.size())).first->second;
+        core::Sample s{.node = name(r.node), .port = name(r.port), .t = r.t, .index = (r.kind & PB_RECORD_INDEX) != 0, .series = series};
         const uint32_t kind = r.kind & ~PB_RECORD_INDEX;
         if (kind == PB_RECORD_NUMBER) {
           self.bounds(values + static_cast<int64_t>(r.first) * 8, 8);
@@ -342,19 +349,19 @@ class Instance {
           s.v = text.substr(r.first, r.count);
         }
         if (r.components != PB_NONE) {
-          auto it = component_of.find(r.components);
-          if (it == component_of.end()) {
-            tk::PortDef& port = components.emplace_back();
+          auto it = h.component_of.find(r.components);
+          if (it == h.component_of.end()) {
+            tk::PortDef& port = h.components.emplace_back();
             for (const auto& c : json::parse(name(r.components))) port.components.push_back({.id = c.value("id", ""), .unit = c.value("unit", "")});
-            it = component_of.emplace(r.components, &port).first;
+            it = h.component_of.emplace(r.components, &port).first;
           }
           s.components = it->second;
         }
         samples.push_back(std::move(s));
       }
-      if (self.hooks_->records) self.hooks_->records(samples);
+      if (h.records) h.records(samples);
       else
-        for (const auto& s : samples) self.hooks_->emit(core::signal_message(s));
+        for (const auto& s : samples) h.emit(core::signal_message(s));
     });
   }
 
