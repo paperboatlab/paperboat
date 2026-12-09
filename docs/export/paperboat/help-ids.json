@@ -234,6 +234,16 @@
       "title": "no page '{page}' · apps, stations, packages, runtimes, hubs or console"
     },
     {
+      "id": "paperboat.msg.app-installed-update",
+      "kind": "message",
+      "title": "{app} is installed · paperboat app update {app}"
+    },
+    {
+      "id": "paperboat.msg.app-package-installed-update",
+      "kind": "message",
+      "title": "{app} is installed (package {package}) · paperboat app update {app}"
+    },
+    {
       "id": "paperboat.msg.no-session",
       "kind": "message",
       "title": "no session named {session}; paperboat session list shows them"
