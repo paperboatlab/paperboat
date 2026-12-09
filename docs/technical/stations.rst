@@ -30,8 +30,10 @@ without a container backend it can use (none installed, or ``PAPERBOAT_BACKENDS`
 to install podman. Simplicial's ``pack`` builds a C++ station's missing or stale module through it, and refuses
 without podman or docker rather than pack one without a module (simplicial#348); Articula's export to a ``.pst``
 calls it too (articula#200). Both come with Simplicial 0.3.0, which needs
-Paperboat 0.5.0, and Articula 0.2.0, which needs Paperboat 0.4.0. The build image is pinned by digest, ``paperboat-runtime-wasm-build:0.4.0-dev-r3`` (built
-from Simplicial main at 4ee53d9, amd64 and arm64, the same module bytes on both). It carries the optional toolkits
+Paperboat 0.5.0, and Articula 0.2.0, which needs Paperboat 0.4.0. The build image is pinned by digest, ``paperboat-runtime-wasm-build:0.4.0-dev-r4`` (built
+from Simplicial v0.4.0 at 23dbb33, amd64 and arm64, the same module bytes on both). Its SDK has
+``paperboat_add_toolkit_plugin``, so a toolkit's release builds its WebAssembly host plugin, ``<name>.plugin.wasm``,
+in it (simplicial#412; the parity gate builds simplicial's test plugin on both and compares). It carries the optional toolkits
 control 0.3.0, optimization 0.1.1 and opencv 0.2.2 for a station's module (pb#392; the manifest's ``[toolkits]``),
 each with its web part, which ``module build`` puts in the paperboat home for Simplicial's page (pb#452),
 which ``module build`` links when a station names them, from Paperboat 0.5.0 (pb#431): it defines
