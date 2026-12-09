@@ -54,7 +54,9 @@ jobs:
   # qemu), each builds simplicial's test station (engine/tests/module-station, at the commit images.toml pins) as a
   # lease would (read-only project, no network, a tmpfs /tmp), and the two sha256 must be equal. So does the examples'
   # cart-pole, which links the control and optimization toolkits the image carries, and the opencv toolkit's parts
-# counter, which links opencv (pb#392), and leaves opencv's web part beside it (paperboat#452).
+# counter, which links opencv (pb#392), and leaves opencv's web part beside it (paperboat#452). So does a toolkit's
+# WebAssembly host plugin (simplicial#412): simplicial's test toolkit, abitest.plugin.wasm, built with the SDK's
+# paperboat_add_toolkit_plugin as a toolkit's release builds its <name>.plugin.wasm.
   wasm-build-parity:
     runs-on: ubuntu-24.04
     permissions:
@@ -75,7 +77,9 @@ jobs:
           repository: paperboatlab/simplicial
           ref: ${{ steps.pin.outputs.simplicial }}
           path: simplicial
-          sparse-checkout: engine/tests/module-station
+          sparse-checkout: |
+            engine/tests/module-station
+            engine/tests/plugins
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: paperboatlab/paperboat-examples
@@ -103,7 +107,8 @@ jobs:
             docker buildx build --platform "linux/$arch" --load -t "wasm-build:$arch" -f images/wasm-build.Containerfile \
               --build-arg BASE="$BASE" --build-arg SIMPLICIAL="$SIMPLICIAL" --build-arg TOOLKITS="$TOOLKITS" \
               --build-arg VERSION="$VERSION" --build-arg REVISION="$REVISION" .
-            mkdir -p "out-$arch" "cart-pole-$arch" "parts-counter-$arch" && chmod 777 "out-$arch" "cart-pole-$arch" "parts-counter-$arch"
+            mkdir -p "out-$arch" "cart-pole-$arch" "parts-counter-$arch" "plugin-$arch"
+            chmod 777 "out-$arch" "cart-pole-$arch" "parts-counter-$arch" "plugin-$arch"
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
               -v "$PWD/simplicial/engine/tests/module-station:/work/project:ro" -v "$PWD/out-$arch:/work/out" \
               "wasm-build:$arch" sh /opt/pb/build-module.sh
@@ -113,6 +118,18 @@ jobs:
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m -e STATION_TOOLKITS=opencv \
               -v "$PWD/opencv/examples/ocv-01-parts-counter:/work/project:ro" -v "$PWD/parts-counter-$arch:/work/out" \
               "wasm-build:$arch" sh /opt/pb/build-module.sh
+            # a toolkit's WebAssembly plugin, built against the image's SDK as a toolkit's release builds one (simplicial#412)
+            docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
+              -v "$PWD/simplicial/engine/tests/plugins:/work/plugins:ro" -v "$PWD/plugin-$arch:/work/out" \
+              "wasm-build:$arch" sh -euc '
+                mkdir /tmp/src && printf "%s\n" "cmake_minimum_required(VERSION 3.25)" "project(abitest_plugin CXX)" \
+                  "set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)" \
+                  "find_package(Paperboat CONFIG REQUIRED PATHS \"\${PAPERBOAT_SDK}\" NO_DEFAULT_PATH)" \
+                  "paperboat_add_toolkit_plugin(abitest_plugin NAME abitest SOURCES /work/plugins/abi.cpp)" > /tmp/src/CMakeLists.txt
+                cmake -S /tmp/src -B /tmp/build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$WASI_SDK_PREFIX/share/cmake/wasi-sdk-p1.cmake" \
+                  -DWASI_SDK_PREFIX="$WASI_SDK_PREFIX" -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_SDK="$PAPERBOAT_SDK" >&2
+                cmake --build /tmp/build >&2
+                cp /tmp/build/abitest.plugin.wasm /work/out/'
           done
       - name: The same station.wasm on both
         run: |
@@ -141,3 +158,12 @@ jobs:
           grep -q 'export{' parts-counter-amd64/web-parts/opencv/index.js && grep -q 'register' parts-counter-amd64/web-parts/opencv/index.js \
             || { echo "::error::opencv's web part exports no register(host)"; exit 1; }
           echo "opencv's web part: $(wc -c < parts-counter-amd64/web-parts/opencv/index.js) bytes of JS" | tee -a "$GITHUB_STEP_SUMMARY"
+          # a toolkit's WebAssembly host plugin (simplicial#412): the same bytes on both, exporting the plugin ABI
+          a=$(sha256sum plugin-amd64/abitest.plugin.wasm | cut -d' ' -f1) b=$(sha256sum plugin-arm64/abitest.plugin.wasm | cut -d' ' -f1)
+          echo "abitest.plugin.wasm: amd64 $a, arm64 $b" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$(head -c 4 plugin-amd64/abitest.plugin.wasm | od -An -tx1 | tr -d ' ')" = 0061736d ] \
+            || { echo "::error::abitest.plugin.wasm isn't WebAssembly"; exit 1; }
+          for f in pb_plugin_abi pb_plugin_catalog pb_plugin_call pb_plugin_result_slot; do
+            grep -q -a "$f" plugin-amd64/abitest.plugin.wasm || { echo "::error::abitest.plugin.wasm doesn't export $f"; exit 1; }
+          done
+          [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::the build image gives different abitest.plugin.wasm on amd64 and arm64"; exit 1; }
