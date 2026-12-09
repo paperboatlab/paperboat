@@ -749,6 +749,11 @@
       "title": "{kind} {name} isn't {package}'s again"
     },
     {
+      "id": "paperboat.msg.app-folder-links-out",
+      "kind": "message",
+      "title": "the app {app}'s folder {why}, so nothing was installed: its copy in your apps' folder would lead elsewhere"
+    },
+    {
       "id": "paperboat.msg.archive-refused",
       "kind": "message",
       "title": "{file} {why}: refused, nothing was installed"

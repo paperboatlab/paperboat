@@ -1061,6 +1061,13 @@ fix = "Run paperboat package doctor --fix."
 # ── package archives, new packages ──
 
 [[message]]
+id = "paperboat.msg.app-folder-links-out"
+title = "the app {app}'s folder {why}, so nothing was installed: its copy in your apps' folder would lead elsewhere"
+params = { app = "the app", why = "the link, and where it leads" }
+meaning = "An app from an archive, a package file or a repository is copied into your apps' folder, links and all. A link that leaves the app's own folder, or names a place by its full path, would lead into your apps' folder or to a folder that goes when the install ends."
+fix = "Nothing to do here: the app's publisher must make its links relative and inside its folder."
+
+[[message]]
 id = "paperboat.msg.archive-refused"
 title = "{file} {why}: refused, nothing was installed"
 params = { file = "the archive", why = "what it holds that a package never does" }

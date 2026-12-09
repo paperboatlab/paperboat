@@ -1505,7 +1505,7 @@ void refuse_links_out(const fs::path& dir, const std::string& what);
 // The folder itself must not be a link either: its link, not the app, would be copied.
 void refuse_app_links_out(const std::string& app, const fs::path& from) {
   const auto refuse = [&](const std::string& what) {
-    throw Failure("the app " + app + "'s folder " + what + ", so nothing was installed: the copy in your apps' folder would lead elsewhere", 2);
+    throw say("paperboat.msg.app-folder-links-out", {{"app", app}, {"why", what}}, 2);
   };
   std::error_code ec;
   if (fs::is_symlink(from, ec)) refuse("is a link (" + fs::read_symlink(from, ec).string() + ")");
