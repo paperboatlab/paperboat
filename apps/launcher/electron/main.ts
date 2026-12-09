@@ -15,6 +15,7 @@ import {fileURLToPath} from 'node:url';
 import {CliError, cliTransport} from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import type {CallResult} from './bridge.ts';
+import {displayMediaGrant} from './displayMedia.ts';
 
 // The CLI: $PAPERBOAT_BIN, else on PATH, else where the macOS pkg puts it: an app opened from Finder or the Dock has
 // launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin.
@@ -437,9 +438,11 @@ else {
   });
   app.whenReady().then(() => {
     // Screenshot and annotate (the kit's, Alt S): a page's getDisplayMedia shares its own window, without a picker;
-    // never another window or the screen
-    session.defaultSession.setDisplayMediaRequestHandler((request, grant) =>
-      grant(request.frame ? {video: request.frame} : {}));
+    // never another window, the screen, or an iframe's embedder (displayMedia.ts). null refuses
+    session.defaultSession.setDisplayMediaRequestHandler((request, grant) => {
+      const frame = displayMediaGrant(request.frame);
+      grant(frame ? {video: frame} : null);
+    });
     listenForOpen();
     const o = opened(process.argv);
     if (o) window(o.url, {title: o.title, app: true});
