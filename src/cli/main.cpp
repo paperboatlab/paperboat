@@ -1358,7 +1358,7 @@ void write_marker(const std::string& app, const std::string& version, const std:
 
 // Where an installed app came from (P9; the Launcher's line under its card): `source` is index (its package from an
 // index: `index` names it), file (a .pbpkg), folder (a package's folder), checkout (linked, app install --from) or
-// release (a GitHub release, as before 0.6.0); an app not installed is index or apps.toml. `package` is its package's.
+// release (a GitHub release: apps.toml's, or one installed before 0.6.0); an app not installed is index or apps.toml. `package` is its package's.
 json app_origin(const std::string& app, const json& inst) {
   json o = {{"package", nullptr}, {"source", nullptr}, {"index", nullptr}, {"signed", false}};
   if (inst.is_null()) {
@@ -1434,7 +1434,7 @@ int app_list(Args& a) {
                                               : index + (x["signed"] == true ? " · signed" : " · unsigned");
     if (source == "checkout") return "your checkout " + i["from"].get<std::string>();
     if (source == "file" || source == "folder") return "from a " + source + " · unverified";
-    if (source == "release") return "a GitHub release, from before 0.6.0";
+    if (source == "release") return "a GitHub release";
     return "GitHub releases";
   };
   std::vector<std::vector<std::string>> rows;
@@ -5693,7 +5693,7 @@ std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
       continue;
     }
     if (!fix) {
-      out.push_back({"app " + app + " " + version + " was installed before 0.6.0: package " + x->package + " (index " + x->index + ") has it", false,
+      out.push_back({"app " + app + " " + version + " was installed from its GitHub release: package " + x->package + " (index " + x->index + ") has it", false,
                      "paperboat package doctor --fix adopts it into its package, with nothing downloaded"});
       continue;
     }

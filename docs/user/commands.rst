@@ -57,7 +57,7 @@ Apps
    * - Command
      - What it does
    * - ``app list``
-     - The apps: installed, running and available, from the indexes and this Paperboat's own list, and where each came from (its index, signed or not; your checkout; a file or folder, unverified)
+     - The apps: installed, running and available, from the indexes and this Paperboat's own list, and where each came from (its index, signed or not; your checkout; a file or folder, unverified; a GitHub release)
    * - ``app open <app> [<folder>] [--start] [--no-open]``
      - Start an app if needed and open its window
    * - ``app install <app>[@<version>] | <app> --from <folder>``

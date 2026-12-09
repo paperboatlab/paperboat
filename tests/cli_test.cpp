@@ -1320,6 +1320,11 @@ TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli
   CHECK_FALSE(fs::exists(serve));
   REQUIRE(install(good).ok());
   CHECK(fs::exists(serve));
+  // labelled by where it came from: a GitHub release, whatever Paperboat installed it (QA N16)
+  const auto list = cli({"app", "list"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}});
+  INFO(list.stdout_text << list.stderr_text);
+  CHECK_THAT(list.stdout_text, ContainsSubstring("a GitHub release"));
+  CHECK_THAT(list.stdout_text, !ContainsSubstring("before 0.6.0"));
   fs::remove_all(kHome);
 }
 
@@ -7319,7 +7324,7 @@ TEST_CASE("apps from before 0.6.0: package doctor --fix adopts each into its ind
   auto r = cli({"package", "doctor"}, data);
   INFO(r.stdout_text << r.stderr_text);
   CHECK(r.exit_code == 1);
-  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 1.0.0 was installed before 0.6.0: package demoapp (index lab) has it"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 1.0.0 was installed from its GitHub release: package demoapp (index lab) has it"));
   CHECK(packages_installed().empty());
 
   r = cli({"package", "doctor", "--fix"}, data, web());

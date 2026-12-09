@@ -288,7 +288,7 @@ function From({a}: {a: App}) {
         from a {a.source} · unverified
       </span>
     );
-  if (a.source === 'release') return <span className="from">its GitHub release, from before 0.6.0</span>;
+  if (a.source === 'release') return <span className="from">its GitHub release</span>;
   return <span className="from">its GitHub releases</span>;
 }
 

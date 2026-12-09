@@ -44,6 +44,8 @@ came from:
   no Update.
 - **from a file** or **from a folder**, *unverified*: a ``.pbpkg`` or a folder you installed by hand,
   the file's name beside its package. An app from another publisher comes only this way.
+- **its GitHub release**: an app no index has yet, installed from Paperboat's own list (``apps.toml``),
+  or one installed before 0.6.0 that no index has adopted. Not installed, it says *its GitHub releases*.
 
 The page's head counts the apps, those installed and those in an index you haven't installed, and says
 when your indexes were last read (*paperboatlab read 2 h ago*).

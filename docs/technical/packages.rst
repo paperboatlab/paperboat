@@ -695,7 +695,7 @@ form only (there is no folder yet), and its ``name`` must be the package's app a
   the index's ``app.toml`` too, before the app is installed.
 - ``app list --json`` adds, for each app: ``package`` (its package's name, or null), ``source`` (where it came
   from: ``index``, ``file`` for a ``.pbpkg``, ``folder``, ``checkout`` for ``app install --from``, ``release``
-  for an app installed before 0.6.0 from GitHub; an app not installed is ``index`` or ``apps.toml``), ``index``
+  for an app from its GitHub release, installed from ``apps.toml`` or before 0.6.0; an app not installed is ``index`` or ``apps.toml``), ``index``
   (the index's name) and ``signed`` (its index has a key), and ``icon``, the installed app's icon file (its
   ``app.toml``'s ``icon``, else its ``icon.png``), or null.
 - An app from a ``.pbpkg`` (``package install --from <file>``), or from a repository fetched for the install,
