@@ -84,6 +84,7 @@ test.afterAll(async () => {
     try {
       cli(...args);
     } catch {}
+  execFileSync('chmod', ['-R', 'u+w', home]);  // a package's examples are installed read-only
   rmSync(home, {recursive: true, force: true});
 });
 
