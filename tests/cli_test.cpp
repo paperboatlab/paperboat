@@ -7074,6 +7074,13 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
   r = check_index(idx);
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("the add-on kind toolkit is hosted by both demoapp and otherapp"));
+  // review of #490: as app check, a word of paperboat's own only for a kind the app hosts, never one paperboat installs
+  app_entry(idx, "otherapp", "1.0.0", 30476, "commands = [\"otherapp-word\", \"package\"]\nhosts = [\"example\"]\n");
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("the command word package is paperboat's own: an app adds to it only for a kind it hosts"));
+  CHECK_THAT(out_of(r), ContainsSubstring("hosts has example, a kind paperboat installs itself"));
+  CHECK_THAT(out_of(r), !ContainsSubstring("the command word toolkit is paperboat's own"));
   app_entry(idx, "otherapp", "1.0.0", 30476);
   r = check_index(idx);
   INFO(out_of(r));
