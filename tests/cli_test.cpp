@@ -4099,6 +4099,18 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
   CHECK_THAT(r.stdout_text, ContainsSubstring("4 ok, 2 skip, 1 pending"));
   CHECK(cli({"example", "check", ex.string(), "--strict"}).exit_code == 1);  // CI, with its tools: a skip fails
   CHECK(cli({"example", "check", (ex / "app").string()}, {}, {{"NOSUCHAPP_DIR", kHome.string()}}).ok());  // {app}: $<APP>_DIR
+  // QA of 0.6.0, N7: a path in an app's folder that its release hasn't (a checkout's engine/): a skip that says so, never a
+  // build against a folder that isn't there
+  manifest(ex / "engine", "[[check]]\nbuild = [[\"sh\", \"-c\", \"exit 1\", \"-DENGINE_DIR={nosuchapp}/engine\"]]\nrun = [\"true\"]\noutput = \"exit\"\n");
+  r = cli({"example", "check", (ex / "engine").string()}, {}, {{"NOSUCHAPP_DIR", kHome.string()}});
+  INFO(r.stdout_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("skip    " + (ex / "engine").string()));
+  CHECK_THAT(r.stdout_text, ContainsSubstring(" has no engine (a checkout of nosuchapp has: set $NOSUCHAPP_DIR to one)"));
+  fs::create_directories(kHome / "engine");  // there: the build runs (and fails here, as it says)
+  CHECK(cli({"example", "check", (ex / "engine").string()}, {}, {{"NOSUCHAPP_DIR", kHome.string()}}).exit_code == 1);
+  fs::remove_all(kHome / "engine");
+  fs::remove_all(ex / "engine");
 
   // a result off its golden value: FAIL, saying which and by how much
   put(ex / "csv" / "golden.json", "{\n  \"time\": [0, 1],\n  \"x\": [1, 2.4]\n}\n");
