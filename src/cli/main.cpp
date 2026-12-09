@@ -6419,7 +6419,7 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
         src = get("git"), pin = get("commit");
         recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
       } else if (get("type") == "git") {
-        if (!h.runtime.empty() && h.make.empty()) throw Failure(h.runtime + " takes no folder (no [packages] add_path)", 2);  // a subdir
+        if (!h.runtime.empty() && h.make.empty()) throw say("paperboat.msg.runtime-takes-no-folder", {{"runtime", h.runtime}}, 2);  // a subdir
         addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + flat_name(name));
         pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
         src = in_subdir(addon_stage.p.string(), get("subdir"));

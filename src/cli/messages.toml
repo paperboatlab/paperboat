@@ -840,6 +840,13 @@ params = { package = "the name given" }
 meaning = "Julia's General registry has no package of that name."
 fix = "Check the name."
 
+[[message]]
+id = "paperboat.msg.runtime-takes-no-folder"
+title = "{runtime} takes no folder (no [packages] add_path)"
+params = { runtime = "the runtime" }
+meaning = "A runtime's package from a repository's subdir or an archive is added as a folder, and this runtime takes none."
+fix = "Add the package yourself in the runtime, or ask its runtime's makers for add_path."
+
 # ── packages: Paperboat's ──
 
 [[message]]

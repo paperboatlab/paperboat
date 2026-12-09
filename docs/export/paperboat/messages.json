@@ -1331,6 +1331,17 @@
       "fix": "Check the name."
     },
     {
+      "id": "paperboat.msg.runtime-takes-no-folder",
+      "level": "error",
+      "from": "server",
+      "title": "{runtime} takes no folder (no [packages] add_path)",
+      "params": {
+        "runtime": "the runtime"
+      },
+      "meaning": "A runtime's package from a repository's subdir or an archive is added as a folder, and this runtime takes none.",
+      "fix": "Add the package yourself in the runtime, or ask its runtime's makers for add_path."
+    },
+    {
       "id": "paperboat.msg.no-package-toml",
       "level": "error",
       "from": "server",

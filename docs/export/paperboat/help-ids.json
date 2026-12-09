@@ -594,6 +594,11 @@
       "title": "no package named {package} in the General registry"
     },
     {
+      "id": "paperboat.msg.runtime-takes-no-folder",
+      "kind": "message",
+      "title": "{runtime} takes no folder (no [packages] add_path)"
+    },
+    {
       "id": "paperboat.msg.no-package-toml",
       "kind": "message",
       "title": "no paperboat-package.toml in {folder}"
