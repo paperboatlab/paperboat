@@ -4444,7 +4444,7 @@ void unpack(const std::string& file, const fs::path& dir, const std::string& sho
   const auto refuse = [&](const std::string& why) { throw say("paperboat.msg.archive-refused", {{"file", named}, {"why", why}}, 2); };
   const auto lines = [&](std::vector<std::string> argv) {
     const auto r = ProcessRunner::run_sync(argv, {}, {}, std::chrono::minutes(2));
-    if (!r.ok()) throw say("paperboat.msg.not-an-archive", {{"file", named}, {"what", what}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 2);
+    if (!r.ok()) throw say("paperboat.msg.not-an-archive", {{"file", named}, {"what", what == "archive" ? "an archive" : "a " + what + " archive"}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 2);
     std::vector<std::string> out;
     std::istringstream in(r.stdout_text);
     for (std::string l; std::getline(in, l);) out.push_back(l);
@@ -5155,7 +5155,7 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
     throw r.stderr_text.empty() ? say("paperboat.msg.download-failed", {{"file", url}}, 1)
                                 : say("paperboat.msg.download-failed-why", {{"file", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 1);
   if (update::sha256_file(file.p) != sha256) throw say("paperboat.msg.archive-sha-mismatch", {{"url", url}}, 2);
-  unpack(file.p.string(), stage.p, url, "source");
+  unpack(file.p.string(), stage.p, url, "archive");
   if (std::vector<std::string> names; top(stage.p, &names).empty()) {
     std::string listed;
     for (std::size_t i = 0; i < names.size() && i < 4; ++i) listed += (i ? ", " : "") + names[i];

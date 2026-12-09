@@ -1675,10 +1675,10 @@
       "id": "paperboat.msg.not-an-archive",
       "level": "error",
       "from": "server",
-      "title": "{file} isn't a {what} archive (tar: {error})",
+      "title": "{file} isn't {what} (tar: {error})",
       "params": {
         "file": "the file",
-        "what": "what it should be: a package's, or a source an add-on is fetched from",
+        "what": "what it should be: a package archive, or an archive an add-on is fetched from",
         "error": "what tar said"
       },
       "meaning": "A .pbpkg is a gzip tarball of a package's folder, and this isn't one.",

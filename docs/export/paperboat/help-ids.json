@@ -741,7 +741,7 @@
     {
       "id": "paperboat.msg.not-an-archive",
       "kind": "message",
-      "title": "{file} isn't a {what} archive (tar: {error})"
+      "title": "{file} isn't {what} (tar: {error})"
     },
     {
       "id": "paperboat.msg.tar-failed",

@@ -1048,8 +1048,8 @@ fix = "Nothing to do with this archive: get the package from its source."
 
 [[message]]
 id = "paperboat.msg.not-an-archive"
-title = "{file} isn't a {what} archive (tar: {error})"
-params = { file = "the file", what = "what it should be: a package's, or a source an add-on is fetched from", error = "what tar said" }
+title = "{file} isn't {what} (tar: {error})"
+params = { file = "the file", what = "what it should be: a package archive, or an archive an add-on is fetched from", error = "what tar said" }
 meaning = "A .pbpkg is a gzip tarball of a package's folder, and this isn't one."
 fix = "Check the file; paperboat package pack makes one."
 
