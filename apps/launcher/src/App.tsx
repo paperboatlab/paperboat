@@ -148,8 +148,9 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const openAbout = () => (loadAbout(), setAboutOpen(true));
   const openDocs = () => bridge().openDocs(about?.paperboat ?? PAPERBOAT_VERSION);
 
-  // Screenshot and annotate (Alt S, the kit's): the window to the clipboard or annotated; no folder to save into
-  const shot = useScreenshot({app: 'paperboat', menu: 'launcher', group: 's', notify: notes.show});
+  // Screenshot and annotate (Alt S, the kit's): the window to the clipboard or annotated; no folder to save into. It
+  // never asks: main grants this window its own capture with no picker (displayMedia.ts), and the dialog says so
+  const shot = useScreenshot({app: 'paperboat', menu: 'launcher', group: 's', notify: notes.show, asks: false});
   useShortcuts(shot.commands);
 
   // Ctrl+K: every command of the registry. One with nothing to fill in runs; else the Console gets it.
