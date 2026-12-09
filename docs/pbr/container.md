@@ -458,3 +458,11 @@ What the approved design left open, settled with the simplest answer that keeps 
 Settled in paperboat#511, by the Python library:
 
 - A copied source's media type by its extension (4.1).
+
+Settled in simplicial#464, by the C++ library:
+
+- A C++ writer with no app of its own is a script whose `engine_version` names its compiler, `"c++ gcc 14.2.0"`
+  (2.2).
+- A reader without Unicode's tables (the engine's C++) checks that a path is UTF-8 but not that it is in NFC, and
+  finds a case clash in ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic only (1.2). Every other rule of 1.2 it
+  keeps.
