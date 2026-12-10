@@ -8,8 +8,8 @@ callouts, hidden parts) and copy it or save it into the open folder. The marks a
 pixels, so the same screenshot can be taken again later with its marks where they belong. This page is the same for
 every app; each app's manual says only what differs there (:doc:`apps/index`).
 
-.. note:: Comes with the next releases: Paperboat 0.6.0 (the Launcher), and the releases after Julix 0.3.0,
-   Malachite 0.3.0, Simplicial 0.3.0 and Articula 0.4.0. The released versions don't have it yet.
+.. note:: In the Launcher from Paperboat 0.6.0, in Malachite from 0.4.0 and in Simplicial from 0.4.0. Julix and
+   Articula have it in their releases after Julix 0.3.0 and Articula 0.4.0.
 
 The commands
 ------------

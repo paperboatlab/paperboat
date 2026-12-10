@@ -37,7 +37,7 @@ Run a script, a cell (Ctrl Enter) or a line (Shift Enter); debug with a breakpoi
 A script writes into the folder you opened: ``save("figure.svg", fig)`` lands beside it, also when the session
 runs in a container (from Paperboat 0.5.0 and Julix 0.3.0). An example stays read-only; copy it to change it.
 Julix 0.3.0's Figure panel has a **Save** key that saves the figure as SVG or PNG. JulixPlot is added from its
-repository: ``paperboat package add julia https://github.com/paperboatlab/JulixPlot.jl@v0.2.0`` (by name, with
-``paperboat package install julixplot``, from the next release).
+repository: ``paperboat package add julia https://github.com/paperboatlab/JulixPlot.jl@v0.2.0``, or by name, with its example:
+``paperboat package install julixplot``.
 
 .. note:: TODO: each task step by step.

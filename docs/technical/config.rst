@@ -34,7 +34,10 @@ checkout an ``app install <app> --from <folder>`` links (then ``apps/<app>`` is 
 An app's own manifest: ``app.toml``
 -----------------------------------
 
-At the top of an app's folder: its release, or a checkout (pb#261). It says what the app is, as
+At the top of an app's folder: its release, or a checkout (pb#261). In a package index, an app's
+package has it beside the version's entry, at ``packages/<app>/<version>/app.toml`` (with
+``paperboat-package.toml`` there too when the entry is in that folder), so the app is known before it is
+installed (:doc:`packages`, "Apps from the index"). It says what the app is, as
 its ``apps.toml`` entry does: an installed app's own ``app.toml`` wins over that entry, and an app that
 has one needs no entry. ``app install <app> --from <folder>`` reads it, and refuses the folder when a
 field is wrong or when the app it names isn't ``<app>``. ``paperboat app check [<folder>]`` checks it
