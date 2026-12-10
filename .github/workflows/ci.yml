@@ -51,9 +51,10 @@ jobs:
           scripts/old_client_index.sh 0.5.0 "$RUNNER_TEMP/index"
   # main's version is above the latest release tag (QA of 0.5.0, B9): after a tag, main moves to the next x.y.z, or its
   # packages sort below the release's and an upgrade to them is a downgrade. Every file holding it agrees. Not on a tag
-  # push: the tag is the release, and main's rule (above the latest tag) is for the commits after it.
+  # push (the tag is the release, and main's rule is for the commits after it), nor on the release branch: a push to it
+  # or a pull request into it holds the released version and its docs fixes (paperboat#556).
   version:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/release' && github.base_ref != 'release' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
