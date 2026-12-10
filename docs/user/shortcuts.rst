@@ -61,7 +61,7 @@ In every app
      - Collapse or expand the rail
    * - :kbd:`Alt S`
      - Screenshot and annotate… (Option S on a Mac; with Helix keys, in a code editor, Helix keeps it: use Ctrl K).
-       In the Launcher too. Comes with the next releases: :doc:`screenshots`
+       In the Launcher too, from Paperboat 0.6.0: :doc:`screenshots`
    * - ``Esc``
      - Cancel the run (Simplicial); everywhere else: close the topmost dialog, menu or search
    * - ``F1``

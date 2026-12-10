@@ -34,13 +34,26 @@ Take a screenshot
 
 In any app or the Launcher, :kbd:`Alt S` (or Ctrl K › **Screenshot and annotate…**): choose what to capture, allow
 the browser to share the tab, mark it up, then **Copy** or **Save…** into the folder's ``screenshots/``. Step by step:
-:doc:`screenshots` (coming with the next releases).
+:doc:`screenshots` (in the Launcher from Paperboat 0.6.0, in Malachite from 0.4.0 and Simplicial from 0.4.0; in Julix
+and Articula after 0.3.0 and 0.4.0).
 
 Update Paperboat and the apps
 -----------------------------
 
 ``paperboat update`` (``--check``, ``--install``) and ``paperboat app update <app>``; the Launcher asks
 when an update is out (:doc:`launcher`).
+
+From Paperboat 0.6.0, ``app update`` also installs again, for the app's new version, the add-ons of the kinds it hosts
+(Simplicial's toolkits), each with its package, and says so for each (*installed toolkit optimization again for
+Simplicial 0.4.1 (it went in for 0.4.0)*): a toolkit built for an older Simplicial may not load in the new one. One it
+couldn't install again is said with why. ``paperboat package doctor`` says each add-on installed for another version
+of its app than the one installed now, and ``paperboat package doctor --fix`` installs it again.
+
+A toolkit installed with Paperboat 0.5.0 or older isn't recorded with the version of Simplicial it went in for, so
+neither ``app update`` nor ``package doctor`` sees it as stale (`paperboat#537
+<https://github.com/paperboatlab/paperboat/issues/537>`_). After ``app update simplicial``, when ``paperboat check``
+says a toolkit isn't loaded, install it again: ``paperboat package remove <toolkit>``, then ``paperboat package
+install <toolkit>``.
 
 .. note:: TODO: the steps, and what a restart ends.
 
@@ -74,7 +87,8 @@ Paperboat's, and still comes first in that folder. Where each kind goes: :doc:`/
 
      paperboat package add julia https://github.com/paperboatlab/JulixPlot.jl@v0.2.0
 
-  Installing JulixPlot by name (``paperboat package install julixplot``) comes with the next release.
+  By name, it is the package ``julixplot`` in paperboatlab's index, with its example: ``paperboat package install
+  julixplot``.
 
 Before anything is installed, it is checked with what you already have: one that would change the
 version of a package you have is refused with the reason, and nothing changes. Python packages are

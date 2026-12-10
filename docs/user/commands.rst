@@ -28,11 +28,14 @@ can find in a menu you can also find here. They all share the File menu (``paper
 **Close folder** (or **Close hub**) and **Settings…** (Ctrl ,). **Open example: <name>** opens one of
 the app's examples; only the search lists them. The View menu has the screenshot commands, **Screenshot and
 annotate…** (:kbd:`Alt S`), **Screenshot the window to the clipboard** and **Retake the last screenshot**
-(:doc:`screenshots`; coming with the next releases). In Malachite it is **Search …**, over the hub's notes
+(:doc:`screenshots`; from Malachite 0.4.0 and Simplicial 0.4.0, and in Julix and Articula after 0.3.0 and 0.4.0).
+In Malachite it is **Search …**, over the hub's notes
 as well as the commands.
 
 In the Launcher
 ---------------
+
+.. help-id:: launcher.dialog.search
 
 The Launcher's search has **Go to <page>** for each page (:doc:`launcher`), **About Paperboat**, the three
 screenshot commands (:doc:`screenshots`; from Paperboat 0.6.0), and every ``paperboat`` command. A command with nothing to fill in runs at once; one that takes an
@@ -63,7 +66,7 @@ Apps
    * - ``app install <app>[@<version>] | <app> --from <folder>``
      - Install an app and the runtimes it uses; an app in an index is its package, with its examples
    * - ``app update <app>``
-     - Update an app on your channel (an app from an index: its package), and install again for the new version the add-ons of its kinds (Simplicial's toolkits)
+     - Update an app on your channel (an app from an index: its package), and install again for the new version the add-ons of its kinds (Simplicial's toolkits; from 0.6.0, not those installed with 0.5.0 or older: `paperboat#537 <https://github.com/paperboatlab/paperboat/issues/537>`_)
    * - ``app uninstall <app> | --all``
      - Remove an app (an app from an index: its package); your projects stay
    * - ``app check [<folder>]``
@@ -178,8 +181,8 @@ Packages
      - Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit or a commit); the new
        form is ``addon add``. ``--dry-run`` checks it against yours and adds nothing. From 0.5.0, ``<git url>@<tag>``
        pins the commit the tag names: ``paperboat package add julia https://github.com/paperboatlab/JulixPlot.jl@v0.2.0``.
-       A name the runtime's registry hasn't, that a package in the indexes brings, says that package; JulixPlot by
-       name (``paperboat package install julixplot``) comes with the next release
+       A name the runtime's registry hasn't, that a package in the indexes brings, says that package: JulixPlot by
+       name is ``paperboat package install julixplot``
    * - ``package remove <package> | <runtime> <package>``
      - Remove a Paperboat package and its add-ons (or a runtime package: ``addon remove``)
    * - ``package info --from <folder> | julia <package> [--refresh]``
@@ -209,7 +212,10 @@ Packages
    * - ``index update [<name>]``
      - Fetch the indexes again
    * - ``package doctor [--fix]``
-     - Check that every add-on is where its record says; ``--fix`` makes them agree, and installs for you what a folder had from before
+     - Check that every add-on is where its record says; ``--fix`` makes them agree, and installs for you what a folder had from before.
+       From 0.6.0 it also says an add-on installed for another version of its app (a toolkit for an older Simplicial),
+       which ``--fix`` installs again; a toolkit installed with 0.5.0 or older isn't seen
+       (`paperboat#537 <https://github.com/paperboatlab/paperboat/issues/537>`_)
    * - ``package status``
      - What is installed for you: each package with its add-ons and where each goes, the loose and the waiting add-ons, and the kinds
    * - ``addon kinds``

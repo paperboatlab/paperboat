@@ -16,10 +16,14 @@ What you need
 - **Node.js 22.18** or newer: Malachite, Julix and the terminal UI run on it. Fedora 42 and newer have it;
   for Fedora 40 and 41, Ubuntu and Debian the lines below add `NodeSource's <https://nodesource.com/>`_ (their
   own is older). On macOS: ``brew install node`` or the installer from `nodejs.org <https://nodejs.org/>`_.
-  The rpm and the deb recommend ``nodejs`` (dnf and apt install it with them, unless told not to); without
-  it, ``paperboat app install julix`` says so and ``app open`` refuses, naming the command that installs it.
-  On macOS Paperboat finds ``node`` in ``/opt/homebrew/bin`` (Homebrew) and ``/usr/local/bin`` (the
-  installer) even when the Launcher is opened from the Finder or the Dock, whose ``PATH`` has neither.
+  The deb, and the rpm from Paperboat 0.6.0, recommend ``nodejs`` (dnf and apt install it with them, unless told
+  not to). Only the apps whose ``app.toml`` says ``needs = ["node"]`` (Julix and Malachite) need it: without it,
+  ``paperboat app install julix`` installs the app but says so, and ``app open`` refuses, naming the command that
+  installs it here (``sudo dnf install nodejs``, ``sudo apt install nodejs``, ``brew install node``).
+  On macOS, from Paperboat 0.6.0, the CLI and the Launcher look for programs where ``paperboatd`` does: after
+  ``PATH``, in ``/opt/homebrew/bin`` (Homebrew), ``/usr/local/bin`` (the nodejs.org installer),
+  ``/opt/podman/bin`` and Docker's. So they find ``node`` and ``brew`` even when the Launcher is opened from the
+  Finder or the Dock, whose ``PATH`` has none of them.
 - **Podman** (or Docker) runs the Julia, Python and OpenModelica runtimes in containers. The packages
   suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or
   OpenModelica on your ``PATH``. A C++ station's module is built only in a container: to build or pack one
@@ -146,6 +150,15 @@ Known limitations
      xattr -dr com.apple.quarantine /Applications/paperboat-launcher.app
 
 - **Linux: x86_64 only**, on Fedora 40, Ubuntu 24.04, Debian 13 or newer (`What you need`_).
+- **Linux: the Launcher's package doesn't require all its libraries.** The rpm doesn't name ``libgbm`` and
+  ``libasound``, and the deb doesn't name ``libgbm``; a desktop usually has them already. On a system without them
+  (dnf with ``install_weak_deps=False``, a minimal install), the Launcher doesn't start: ``libgbm.so.1`` is
+  missing. Install them by hand: ``sudo dnf install mesa-libgbm alsa-lib``, or ``sudo apt install
+  libgbm1`` (`paperboat#538 <https://github.com/paperboatlab/paperboat/issues/538>`_).
+- **Toolkits installed with Paperboat 0.5.0 aren't updated with Simplicial.** ``paperboat app update simplicial``
+  installs the toolkits again for the new Simplicial, but not those installed under 0.5.0, and ``package doctor``
+  doesn't say them; when ``paperboat check`` says a toolkit isn't loaded, remove its package and install it again
+  (`paperboat#537 <https://github.com/paperboatlab/paperboat/issues/537>`_).
 - **Python packages are on this computer only:** ``paperboat package add python`` installs them for you,
   in every folder (:ref:`yours-in-every-folder`), on this computer only, so another computer needs them added again (it says so after each
   add) (`paperboat#158 <https://github.com/paperboatlab/paperboat/issues/158>`_).
