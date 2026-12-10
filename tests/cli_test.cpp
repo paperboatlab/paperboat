@@ -3920,7 +3920,7 @@ TEST_CASE("archive sources: a folder in the cache that no checked download kept 
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
   CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["label"] == "Demo 1.0.0");
-  CHECK_THAT(slurp(kHome / "apps" / "demoapp" / "bin" / "serve"), ContainsSubstring("http.server"));
+  CHECK_THAT(slurp(kHome / "apps" / "demoapp" / "bin" / "serve"), ContainsSubstring("stand_in_server.py"));
   // what the checked download kept serves the next install, the web gone
   fs::remove(kWeb / "example.org" / "demoapp-1.0.0.tar.gz");
   REQUIRE(cli({"package", "remove", "demoapp"}, data).ok());
