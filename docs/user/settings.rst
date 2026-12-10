@@ -1,6 +1,8 @@
 Settings
 ========
 
+.. help-id:: launcher.dialog.settings
+
 Every Paperboat window has one Settings window (File › Settings…, or Ctrl ,; in the Launcher, the
 rail's foot): its pages down the left, a change applied at once, with no Save. This page covers the
 pages every app shares and the Launcher's own; each app's pages are on its page

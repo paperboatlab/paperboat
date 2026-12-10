@@ -35,6 +35,8 @@ as well as the commands.
 In the Launcher
 ---------------
 
+.. help-id:: launcher.dialog.search
+
 The Launcher's search has **Go to <page>** for each page (:doc:`launcher`), **About Paperboat**, the three
 screenshot commands (:doc:`screenshots`; from Paperboat 0.6.0), and every ``paperboat`` command. A command with nothing to fill in runs at once; one that takes an
 argument (``<app>``, ``<folder>``) is put on the Console's line for you to finish.
