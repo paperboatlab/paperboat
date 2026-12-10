@@ -189,7 +189,7 @@ it is only files.
   recorded.
 
 Once its package is installed, ``example list`` and ``example search`` list an example with the rest,
-``--package <name>`` lists one package's, and every app's Ctrl+K has it as **Open example: …** (the apps
+``--package <name>`` lists one package's, and every app's :kbd:`Ctrl K` has it as **Open example: …** (the apps
 read ``example list --app <app>``). ``--json`` gives each entry ``source`` (``package``, ``local`` or
 ``examples``), ``package``, ``version`` and ``root`` (``<PAPERBOAT_HOME>/examples``, so the folder is
 ``<root>/<package>/<example>`` as for paperboat-examples' ``<root>/<group>/<example>``). While
@@ -207,7 +207,7 @@ installed. ``package search <text>`` also matches every add-on's name and ``desc
 both, with ``app``, in ``--json``). ``example search <text> --index`` adds the examples of the packages
 you don't have, from the newest version in the index that owns each name: ``source`` ``index``, with
 ``package``, ``version``, ``index`` and ``install`` (the command); in a table, ``(install <package>
-<version>)``. ``example list --index`` lists them after the rest, every one at once: an app's Ctrl+K reads
+<version>)``. ``example list --index`` lists them after the rest, every one at once: an app's :kbd:`Ctrl K` reads
 ``example list --app <app> --index --json`` and offers to install the package when one is opened.
 
 Adding one add-on: ``paperboat addon``

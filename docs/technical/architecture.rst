@@ -161,7 +161,7 @@ The terminal UI
 ``paperboat`` with no command on a terminal runs ``node share/paperboat/cli/main.js`` (a checkout's
 ``apps/cli/dist/main.js``; ``$PAPERBOAT_TUI`` overrides it, ``$PAPERBOAT_NO_TUI`` turns it off) with
 ``PAPERBOAT_BIN`` set; without Node it prints the help. Lists are drawn from ``--json``; every other
-command shows the CLI's own words. History is ``<home>/history``, searched with Ctrl+R.
+command shows the CLI's own words. History is ``<home>/history``, searched with :kbd:`Ctrl R`.
 ``/packages`` is the Launcher's Packages page as a full-screen view. ``npm run build -w
 @paperboat/cli`` bundles it into one file for the packages.
 
