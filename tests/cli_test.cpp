@@ -14,6 +14,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <random>
 #include <regex>
@@ -42,6 +43,12 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// An app's stand-in server, and the tests' own HTTP servers: neither looks up its address's name before it listens, as
+// python's http.server does (HTTPServer.server_bind: socket.getfqdn), which on a macOS runner outlasted the 30 s app open
+// waits for an app's port (the v0.6.0 tag's run): tests/stand_in_server.py
+#define STAND_IN_SERVER PAPERBOAT_SOURCE_DIR "/tests/stand_in_server.py"
+#define NO_LOOKUP_SERVER "class NoLookupServer(socketserver.TCPServer):\n  allow_reuse_address = True\n"
+
 const fs::path kHome = fs::temp_directory_path() / ("pb-cli-test-" + std::to_string(std::random_device{}()));
 
 ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {},
@@ -60,7 +67,16 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
   // a test's own data folder without an indexes.toml has none either (app list reads the indexes since P9)
   if (!data.empty() && fs::is_directory(data) && !fs::exists(data / "indexes.toml")) std::ofstream(data / "indexes.toml") << "";
   env.emplace_back("PAPERBOAT_DATA_DIR", (data.empty() ? no_indexes : data).string());
-  return ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(30));
+  // longer than the 30 s app open waits for an app's port: a server that never listens is said by the CLI, with its log
+  auto r = ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(45));
+  if (r.timed_out) {  // its test sees no output at all: which call it was goes to stderr
+    static std::mutex m;
+    const std::lock_guard lock(m);
+    std::cerr << "paperboat";
+    for (std::size_t i = 1; i < args.size(); ++i) std::cerr << " " << args[i];
+    std::cerr << ": killed after 45 s; its stderr: " << r.stderr_text << "\n";
+  }
+  return r;
 }
 
 }  // namespace
@@ -410,7 +426,7 @@ fs::path app_folder(const std::string& name, int port, const std::string& extra 
                                   << "launch = \"bin/serve\"\nport = " << port << "\nicon = \"icon.png\"\n"
                                   << (word.empty() ? "" : "commands = [\"" + word + "\"]\n") << extra;
   std::ofstream(dir / "icon.png") << "png";
-  std::ofstream(dir / "bin" / "serve") << "#!/bin/sh\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  std::ofstream(dir / "bin" / "serve") << "#!/bin/sh\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
   std::ofstream(dir / "bin" / "cli") << "#!/bin/sh\necho \"" << name << " got: $*\"\n";
   for (const char* f : {"serve", "cli"}) fs::permissions(dir / "bin" / f, fs::perms::owner_all);
   if (!word.empty())
@@ -742,7 +758,7 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   fs::remove_all(kHome / "cache");  // an earlier test's back-off would keep toolkit info from asking
   fs::create_directories(data);
   std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\n";
-  std::ofstream(stub) << "import http.server, json, sys\n"
+  std::ofstream(stub) << "import http.server, json, socketserver, sys\n" NO_LOOKUP_SERVER
                          "class H(http.server.BaseHTTPRequestHandler):\n"
                          "  def do_GET(self):\n"
                          "    open(sys.argv[2], 'a').write(json.dumps({k.lower(): v for k, v in self.headers.items()}) + '\\n')\n"
@@ -752,7 +768,7 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
                          "    body = json.dumps([{'tag_name': 'v1.2.0'}]).encode()\n"
                          "    self.send_response(200); self.send_header('ETag', '\"v1\"'); self.send_header('X-Empty', ''); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
                          "  def log_message(self, *a): pass\n"
-                         "http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n";
+                         "NoLookupServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n";
   std::ofstream(mode) << "";
   const struct Server {  // stopped however the test ends
     int pid;
@@ -1108,7 +1124,7 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\ndescription = \"A demo\"\n"
                                        "launch = \"bin/serve\"\nport = 47210\nruntimes = [\"nope@1\"]\n"
                                        "[[apps]]\nname = \"broken\"\nlaunch = \"bin/fail\"\nport = 47300\n";
-  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
   std::ofstream(checkout / "bin" / "fail") << "#!/bin/sh\necho cannot start: no hub here\nexit 3\n";
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   fs::permissions(checkout / "bin" / "fail", fs::perms::owner_all);
@@ -1286,7 +1302,7 @@ TEST_CASE("session stop ends what its server started, also in a session of its o
       << "#!/bin/sh\npython3 -c 'import os, sys, time\nos.setsid()\nopen(sys.argv[1] + \".new\", \"w\").write(str(os.getpid()))\n"
          "os.rename(sys.argv[1] + \".new\", sys.argv[1])\ntime.sleep(300)' "
       << escaped.string() << " </dev/null >/dev/null 2>&1 &\n"
-                             "exec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+                             "exec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   REQUIRE(cli({"app", "install", "spawn", "--from", checkout.string()}, data).ok());
   const int other = ProcessRunner::run_detached({"sleep", "300"});  // not the session's
@@ -1341,7 +1357,7 @@ TEST_CASE("an app that needs node: install warns and open refuses without it, na
   fs::create_directories(bin);
   fs::create_directories(p1);
   std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"needy\"\nlaunch = \"bin/serve\"\nport = 47230\nneeds = [\"node\"]\n";
-  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   // PATH is this folder only: python3 for the server, the package manager's name, and node when the test puts it there
   fs::create_symlink(paperboat::which("python3"), bin / "python3");
@@ -1389,7 +1405,7 @@ TEST_CASE("an app that needs node: install warns and open refuses without it, na
   const fs::path brew = kHome / "homebrew-bin";
   fs::create_directories(brew);
   fs::rename(bin / "node", brew / "node");
-  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\necho \"$PATH\" > \"$1/path.txt\"\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\necho \"$PATH\" > \"$1/path.txt\"\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
   open = cli({"app", "open", "needy", p1.string(), "--no-open"}, data, {{"PATH", bin.string()}, {"PAPERBOAT_TOOL_DIRS", brew.string()}});
   INFO(open.stdout_text << open.stderr_text);
   REQUIRE(open.ok());
@@ -1516,7 +1532,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   put(data / "apps.toml", "[[apps]]\nname = \"malachite\"\nlaunch = \"bin/serve\"\nport = 47220\nuses = [\"julia-package\", \"example\"]\n[[apps]]\nname = \"simplicial\"\nlaunch = \"bin/serve\"\nport = 47221\n");
   // the server notes what it was told: PAPERBOAT_EXAMPLE, by its port; and who it is and the kinds it uses (pb#258)
   put(checkout / "bin" / "serve", "#!/bin/sh\nprintf %s \"$PAPERBOAT_EXAMPLE\" > " + (kHome / "told-").string() + "$3\n" +
-                                      "printf %s \"$PAPERBOAT_FROM $PAPERBOAT_USES\" > " + (kHome / "env-").string() + "$3\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n");
+                                      "printf %s \"$PAPERBOAT_FROM $PAPERBOAT_USES\" > " + (kHome / "env-").string() + "$3\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n");
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   const auto told = [](const json& session) {
     std::ifstream in(kHome / ("told-" + std::to_string(session["port"].get<int>())));
@@ -3716,7 +3732,7 @@ fs::path app_release(const std::string& name, const std::string& version, int po
   fs::create_directories(dir / "bin");
   fs::create_directories(dir / "examples" / "hello");
   std::ofstream(dir / "app.toml") << "name = \"" << name << "\"\nlabel = \"Demo " << version << "\"\nlaunch = \"bin/serve\"\nport = " << port << "\n";
-  std::ofstream(dir / "bin" / "serve") << "#!/bin/sh\nexec python3 -m http.server \"$3\" --bind 127.0.0.1 --directory \"$1\"\n";
+  std::ofstream(dir / "bin" / "serve") << "#!/bin/sh\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
   fs::permissions(dir / "bin" / "serve", fs::perms::owner_all);
   std::ofstream(dir / "examples" / "hello" / "example.toml") << "kind = \"flow\"\napp = \"" << name << "\"\nname = \"Hello\"\n";
   return dir;
@@ -4505,7 +4521,7 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
 std::shared_ptr<void> serve_git(const fs::path& root, int port) {
   const fs::path serve = kHome / "git-http.py";
   fs::create_directories(kHome);
-  std::ofstream(serve) << "import http.server, os, subprocess, sys\n"
+  std::ofstream(serve) << "import http.server, os, socketserver, subprocess, sys\n" NO_LOOKUP_SERVER
                           "class H(http.server.BaseHTTPRequestHandler):\n"
                           "    def go(self):\n"
                           "        path, _, query = self.path.partition('?')\n"
@@ -4529,7 +4545,7 @@ std::shared_ptr<void> serve_git(const fs::path& root, int port) {
                           "        self.wfile.write(rest)\n"
                           "    do_GET = do_POST = go\n"
                           "    def log_message(self, *a): pass\n"
-                          "http.server.HTTPServer(('127.0.0.1', "
+                          "NoLookupServer(('127.0.0.1', "
                        << port << "), H).serve_forever()\n";
   const int pid = ProcessRunner::run_detached({"python3", serve.string(), root.string()});
   std::shared_ptr<void> server(nullptr, [pid](void*) { ProcessRunner::kill_pid(pid); });
