@@ -294,7 +294,10 @@ reports, one line each, with the command that fixes it:
   ("toolkit optimization went in for Simplicial 0.3.0, and Simplicial is 0.4.1 now: it may not load it").
   Each such add-on's record keeps ``host_version``, the app's version it went in for (from Paperboat 0.6.0).
   ``app update`` installs them again for the new version itself, with their package, from its kept source (as an
-  update puts a package back) and says so; doctor says one it couldn't, and ``--fix`` tries again (QA of 0.6.0, NB4);
+  update puts a package back) and says so; doctor says one it couldn't, and ``--fix`` tries again (QA of 0.6.0, NB4).
+  An add-on installed by Paperboat 0.5.0 or older has no ``host_version``, so neither sees it as stale: after an
+  ``app update``, a toolkit installed under 0.5.0 stays built for the old Simplicial, and doctor says nothing
+  (`paperboat#537 <https://github.com/paperboatlab/paperboat/issues/537>`_); remove its package and install it again;
 - a kind two apps declare;
 - an ``addons.toml`` it had to skip;
 - a package recorded twice ("qa-crayons has 2 records (0.2.0, 0.1.0)"): remove it, then install it
@@ -476,9 +479,8 @@ named as the runtime lists it (``JulixPlot.jl`` is the Julia package ``JulixPlot
 **By name, from a package.** A name the runtime's registry hasn't (JulixPlot isn't in Julia's General) can still be
 a package's add-on in the indexes. ``addon add julia-package JulixPlot`` then fails with the registry's words and
 the package to install: ``JulixPlot comes in the package julixplot: paperboat package install julixplot``. JulixPlot
-is to be the free package ``julixplot`` in paperboat-index, which installs it at its pinned tag
-and commit for every folder, with its example. It isn't in the index yet (paperboat-index#5): installing it by name
-comes with the next release; until then, add it from its repository at a tag, as above.
+is the free package ``julixplot`` in paperboat-index, which installs it at its pinned tag and commit for every
+folder, with its example.
 
 Installing a package
 --------------------
