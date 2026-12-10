@@ -30,12 +30,17 @@ const installed = (...names: string[]) =>
   writeFileSync(
     list,
     JSON.stringify(
+      // every field the CLI's app list always has: the Apps page reads them (an app's runtimes, its sessions)
       ['malachite', 'julix', 'articula', 'simplicial'].map(name => ({
         name,
         label: name[0].toUpperCase() + name.slice(1),
+        description: '',
+        installed: names.includes(name) ? {version: '1.0.0', from: ''} : null,
+        sessions: 0,
+        runtimes: [],
+        repo: '',
         opens: [],
         views: ['pbr'],
-        installed: names.includes(name) ? {version: '1.0.0'} : null,
       })),
     ),
   );
@@ -51,10 +56,21 @@ test.beforeAll(async () => {
   copyFileSync(join(fixtures, 'results/minimal/file.pbr'), join(lab, 'motor-step.pbr')); // origin.app = "simplicial"
   copyFileSync(join(fixtures, 'container/unknown-kind/file.pbr'), join(lab, 'fit.pbr')); // origin.app = "script"
   writeFileSync(join(lab, 'broken.pbr'), 'not a zip');
-  // app open answers with the stand-in page; every app open written down; anything else an empty answer
+  // app open answers with the stand-in page; every app open written down; what the Launcher's page reads, empty in
+  // the CLI's own shapes (an {} where it maps a list breaks the page, its toast with it); anything else an empty answer
+  const empty: Record<string, string> = {
+    'help --json': '[]',
+    'session list': '[]',
+    'package search': '[]',
+    'index list': '[]',
+    'runtime ps': '[]',
+    'package status': '{"packages": [], "loose": [], "waiting": [], "kinds": []}',
+    'runtime list': '{"runtimes": [], "errors": [], "backends": []}',
+  };
+  const answers = Object.entries(empty).map(([c, j]) => `  "${c}") echo '${j}' ;;\n`);
   writeFileSync(
     cli,
-    `#!/bin/sh\ncase "$1 $2" in\n  "app list") cat '${list}' ;;\n  "app open") echo "$*" >> '${calls}'; echo '{"url": "${page()}"}' ;;\n  *) echo '{}' ;;\nesac\n`,
+    `#!/bin/sh\ncase "$1 $2" in\n  "app list") cat '${list}' ;;\n  "app open") echo "$*" >> '${calls}'; echo '{"url": "${page()}"}' ;;\n${answers.join('')}  *) echo '{}' ;;\nesac\n`,
   );
   chmodSync(cli, 0o755);
   const dir = join(home, 'page');
