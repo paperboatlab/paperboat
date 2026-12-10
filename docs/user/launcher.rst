@@ -10,6 +10,8 @@ this computer. This page walks through it page by page: what each shows and what
 The window
 ----------
 
+.. help-id:: launcher.panel.rail
+
 Read from ``apps/launcher/src/App.tsx``:
 
 - The **rail** down the left holds the pages, in this order: **Apps**, **Stations** (once Simplicial
@@ -23,9 +25,23 @@ Read from ``apps/launcher/src/App.tsx``:
   mark up and copy; the Launcher has no folder, so it can't save one (:doc:`screenshots`; from Paperboat 0.6.0).
 - The **bell** in the bar keeps what happened: an app started, an install that failed, and every
   package change paperboatd hears of, wherever it was made (see Packages).
+- **F1** opens the docs of what has the focus: a page, a dialog or the rail, else this manual. A notification of a
+  message the Launcher or the CLI says by id has **Learn more**, which opens that message's entry in
+  :doc:`messages-launcher` or :doc:`messages-cli`. Both open the docs of the version that runs (from Paperboat 0.6.0).
+
+About Paperboat
+~~~~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.about
+
+**About** (the rail's foot, or Ctrl K › **About Paperboat**): the versions of the Launcher, the CLI and
+``paperboatd`` (*not running* when it isn't), the repository, the credits, and **Check for updates**
+(`Updating <install.html#updating>`__).
 
 Apps
 ----
+
+.. help-id:: launcher.page.apps
 
 The apps as cards, and the sessions running now. **Open** starts an app if needed and shows its page
 in a window of its own.
@@ -55,16 +71,44 @@ An app has its own mark. An app Paperboat has no mark for shows its own icon (``
 
 .. note:: TODO: installing, updating and removing an app from its card; what a session row shows.
 
+An app's logs
+~~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.logs
+
+**Logs** on a running session's row shows the last 200 lines its server wrote (*No output yet.* when there are
+none); **Refresh** reads them again. The same as ``paperboat session logs <session>``, which follows them.
+
 Stations
 --------
+
+.. help-id:: launcher.page.stations
 
 The station projects Simplicial can run (built-in and installed), each with its keys: run, check,
 build, pack.
 
 .. note:: Screenshot needed: ``paperboat-launcher-stations-light.webp``.
 
+New station
+~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.new-station
+
+A name and a language (C++, Python or Julia); **Create…** then asks for the folder to make it in. The new
+station passes check as it is.
+
+Uninstall a station
+~~~~~~~~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.uninstall-station
+
+**Uninstall…** on a station asks first: its folder is removed from your stations (``paperboat station
+uninstall <station>``).
+
 Packages
 --------
+
+.. help-id:: launcher.page.packages
 
 Every package you have and every package the indexes offer, of every kind: toolkits for Simplicial,
 Julia and Python packages, Modelica libraries, examples, runtimes (:doc:`/technical/packages`). The
@@ -100,16 +144,7 @@ with its count, fit the list column whole:
 A package's detail shows its icon (the package's own, else the generic one), its licence, where each
 add-on goes, its examples (each with the icon of the app it opens in, once its index entry names the
 app), its dependencies, which installed apps use it and where it came from.
-**Install from Git or disk…** in the bar takes a package's folder, a ``.pbpkg`` file or a Git URL.
 
-**Make a package…** in the bar makes one from your own files (``paperboat package make``). Choose a
-hub (when Malachite is installed) or a folder: its files show under their folders, each with what
-takes it, as the apps and runtimes you have declare (a file nothing takes is greyed: *nothing takes
-.csv*). Name it (a name an installed package already has is warned, not refused), check the licence
-and choose where: in the hub's ``packages/`` or in a folder of yours. **It becomes** shows the
-add-ons it will have. With **Install it for me now** on, it is installed as well; one notification
-says how it went, with **Show in Packages** and **Save as .pbpkg…** (``paperboat package pack``).
-Make copies the files, never moves them; a version you share later is a new version.
 
 While a change runs, a notification says so; when paperboatd hears how it ended it says what changed,
 for example *control 0.3.1 installed · 1 add-on · from the Launcher*. A change from a terminal or from
@@ -126,8 +161,39 @@ a change or for an index being fetched: it shows the copy of the index it has.
 
 .. note:: Screenshot needed: ``paperboat-launcher-packages-light.webp`` (and ``-dark``).
 
+Install from Git or disk
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.install-from
+
+**Install from Git or disk…** in the bar takes a package's folder (**Choose a folder…**), a ``.pbpkg`` file or a
+Git URL (``https://…/x.git@v1.0.0``), and installs it: ``paperboat package install --from <it>``.
+
+Make a package
+~~~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.make-package
+
+**Make a package…** in the bar makes one from your own files (``paperboat package make``). Choose a
+hub (when Malachite is installed) or a folder: its files show under their folders, each with what
+takes it, as the apps and runtimes you have declare (a file nothing takes is greyed: *nothing takes
+.csv*). Name it (a name an installed package already has is warned, not refused), check the licence
+and choose where: in the hub's ``packages/`` or in a folder of yours. **It becomes** shows the
+add-ons it will have. With **Install it for me now** on, it is installed as well; one notification
+says how it went, with **Show in Packages** and **Save as .pbpkg…** (``paperboat package pack``).
+Make copies the files, never moves them; a version you share later is a new version.
+
+A refusal's details
+~~~~~~~~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.details
+
+**Details** on a refused change shows all that the command said, under *nothing was changed*.
+
 Runtimes
 --------
+
+.. help-id:: launcher.page.runtimes
 
 What ``paperboatd`` serves: the runtimes and where they can run (the backends), the chosen runtime's
 instances (CPU and memory, logs, interrupt), its packages (yours, in every folder: add one from the
@@ -138,13 +204,47 @@ runtime's registry, or remove one), its image and the events.
 Hubs
 ----
 
+.. help-id:: launcher.page.hubs
+
 Malachite's hubs on this computer: make, add, rename, move, see the history of and restore a hub.
 The Launcher sets hubs up; each app picks its own.
 
 .. note:: Screenshot needed: ``paperboat-launcher-hubs-light.webp``.
 
+New hub
+~~~~~~~
+
+.. help-id:: launcher.dialog.new-hub
+
+**New hub** asks for a name and makes the hub in ``~/Documents/paperboat``. Each app picks its own hub from its
+bar.
+
+Rename a hub
+~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.rename-hub
+
+The new name is what the apps show; the hub's folder keeps its name.
+
+Take a hub off the list
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.remove-hub
+
+**Remove from the list**: Paperboat forgets the hub, and its folder and files stay. Opening it again adds it back.
+
+Restore a hub's version
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.restore-version
+
+A hub's history is saved automatically. **Restore** on a version puts the hub (or only the file or folder named
+above the list) back as it was then; the current version stays in the history, so you can come back to it.
+
 Console
 -------
+
+.. help-id:: launcher.page.console
 
 Every command as a command line, with the same words and completion as the terminal
 (:doc:`terminal`).
@@ -159,3 +259,12 @@ Paperboat checks for a newer release on your channel (at start and every six hou
 would end running work says what first.
 
 .. note:: TODO: the update toast step by step. Screenshot needed: ``paperboat-launcher-update-light.webp``.
+
+Restart for an update
+~~~~~~~~~~~~~~~~~~~~~
+
+.. help-id:: launcher.dialog.restart
+
+Once the new packages are installed, the Launcher asks to restart, and lists what a restart now would end: the
+running apps and runtimes, and ``paperboatd`` when it still runs the version before. **Restart now** ends them;
+**When none run** waits until the last of them has ended, then restarts; **Cancel** keeps the old Launcher open.

@@ -17,3 +17,5 @@ the terminal can do the same, the page says so.
    screenshots
    apps/index
    terminal
+   messages-cli
+   messages-launcher
