@@ -102,8 +102,10 @@ test('a note: a table cell edits in place, a diagram gets a box; both are kept a
   await surface.locator('.dg-canvas').scrollIntoViewIfNeeded();
   const canvas = (await surface.locator('.dg-canvas').boundingBox())!;
   await page.mouse.click(canvas.x + canvas.width / 2, canvas.y + 40); // empty canvas above the two boxes
-  await surface.locator('input.dg-in').fill('Drain');
-  await page.keyboard.press('Enter');
+  // the box's text: an input up to Malachite 0.5.0, a textarea from 0.5.1, where a plain Enter is a new line (malachite#395)
+  const dg = surface.locator('.dg-in');
+  await dg.fill('Drain');
+  await dg.press((await dg.evaluate(e => e.localName)) === 'textarea' ? 'Control+Enter' : 'Enter');
   await surface.getByText('3 shapes').waitFor();
   await surface.getByRole('button', {name: /^Done/}).click();
   await expect.poll(() => readFileSync(svg, 'utf8'), {message: 'the box saved in the diagram'}).toContain('"text":"Drain"');
