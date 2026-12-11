@@ -71,8 +71,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet jsonschema==4.23.0
       - run: '"$RUNNER_TEMP/venv/bin/python" scripts/pbr-fixtures.py check'
-      - name: every zip passes unzip -t
-        run: find docs/pbr/conformance -name '*.pbr' -print0 | xargs -0 -n1 unzip -tq
+      # read by another zip reader than the one that wrote them: Python's zipfile, not unzip -t, since Apple's unzip has
+      # no bzip2 (the method case uses it) and so failed on a Mac running these checks (#542)
+      - name: every zip reads, each part's CRC checked
+        run: |
+          python3 -c 'import pathlib, sys, zipfile
+          bad = [f"{p}: {zipfile.ZipFile(p).testzip()}" for p in sorted(pathlib.Path(sys.argv[1]).rglob("*.pbr")) if zipfile.ZipFile(p).testzip()]
+          print(*bad, sep="\n") if bad else print("every zip reads")
+          sys.exit(bool(bad))' docs/pbr/conformance
       - name: a copy pinned to this commit passes the PIN check, and fails it once changed
         run: |
           scripts/pbr-fixtures.py pin "$RUNNER_TEMP/copy" HEAD --repo .
