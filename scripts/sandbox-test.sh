@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."
 uid=$(id -u)
 # your home from the user database, as sandbox.sh takes it: run in a sandbox (npm test), HOME is the sandbox's
 me=$(getent passwd "$uid" 2>/dev/null | cut -d: -f6) || true
+# macOS has no getent: its directory service (#417)
+[ -n "$me" ] || me=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p') || true
 me=${me:-$HOME}
 t=$(mktemp -d)
 bare=(env -i "HOME=$me" "PATH=$PATH" "XDG_CACHE_HOME=$t/cache")  # no sandbox, as a fresh shell has it

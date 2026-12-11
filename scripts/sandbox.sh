@@ -8,6 +8,8 @@ set -euo pipefail
 vars=(PAPERBOAT_RUNTIME_DIR PAPERBOAT_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME TMPDIR HOME XDG_DOCUMENTS_DIR)
 # your home from the user database: in a sandbox HOME is the sandbox's
 me=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6) || true
+# macOS has no getent: its directory service (#417)
+[ -n "$me" ] || me=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p') || true
 me=${me:-$HOME}
 # your own places, whatever the environment says: a sandbox must be none of them and inside none of them
 owned=("$me" "$me/.local" "$me/.config" "$me/Documents" "/run/user/$(id -u)" /tmp /var/tmp /
