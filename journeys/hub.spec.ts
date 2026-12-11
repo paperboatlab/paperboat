@@ -157,8 +157,10 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
     await surface.locator('.dg-canvas').scrollIntoViewIfNeeded();
     const canvas = (await surface.locator('.dg-canvas').boundingBox())!;
     await mine.mouse.click(canvas.x + 60, canvas.y + canvas.height - 30); // empty canvas under Guitar in
-    await surface.locator('input.dg-in').fill('Battery');
-    await mine.keyboard.press('Enter');
+    // the box's text: an input up to Malachite 0.5.0, a textarea from 0.5.1, where a plain Enter is a new line (malachite#395)
+    const dg = surface.locator('.dg-in');
+    await dg.fill('Battery');
+    await dg.press((await dg.evaluate(e => e.localName)) === 'textarea' ? 'Control+Enter' : 'Enter');
     await surface.getByText('7 shapes').waitFor();
     await surface.getByRole('button', {name: /^Done/}).click();
     await expect
