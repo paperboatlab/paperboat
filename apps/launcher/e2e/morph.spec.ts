@@ -5,10 +5,10 @@
 
 import {_electron as electron, expect, test, type ElectronApplication} from '@playwright/test';
 import {spawn, type ChildProcess} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {join} from 'node:path';
-import {closeLauncher, tempHome} from './home.ts';
+import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const home = tempHome('pb-morph-');
@@ -68,7 +68,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await closeLauncher(app);
   for (const s of servers) s.kill();
-  rmSync(home, {recursive: true, force: true});
+  removeHome(home);
 });
 
 test('a morph: the window goes to the other app and follows it; the one it left stops after keepMinutes', async () => {

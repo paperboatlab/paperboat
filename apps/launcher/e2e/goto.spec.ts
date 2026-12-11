@@ -4,11 +4,11 @@
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync, spawn} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {createConnection} from 'node:net';
-import {closeLauncher, tempHome} from './home.ts';
+import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -47,7 +47,7 @@ test.afterAll(async () => {
     try {
       execFileSync(bin, argv, {env, timeout: 15_000});
     } catch {}
-  rmSync(home, {recursive: true, force: true});
+  removeHome(home);
 });
 
 test('a first start with --page runtimes --runtime omc lands there', async () => {

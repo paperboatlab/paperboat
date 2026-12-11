@@ -2,12 +2,12 @@
 // demo app whose launcher serves its folder over HTTP. Native folder dialogs are answered in the main process.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {connect} from 'node:net';
 import {createServer} from 'node:http';
-import {closeLauncher, tempHome} from './home.ts';
+import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -146,7 +146,7 @@ test.afterAll(async () => {
     try {
       execFileSync(bin, args, {env, timeout: 15_000});
     } catch {}
-  rmSync(home, {recursive: true, force: true});
+  removeHome(home);
 });
 
 test("the kit's faces: the interface in Schibsted Grotesk, code in IBM Plex Mono, both bundled (paperboat-ui#140)", async () => {

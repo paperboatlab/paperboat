@@ -8,9 +8,9 @@
 
 import {_electron as electron, expect, test, type ElectronApplication} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
-import {chmodSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {closeLauncher, tempHome} from './home.ts';
+import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -85,7 +85,7 @@ test.afterAll(async () => {
     try {
       cli('app', 'stop', a);
     } catch {}
-  rmSync(home, {recursive: true, force: true});
+  removeHome(home);
 });
 
 test('a morph inside an example hub: the other app opens on the example as the example, one window; Back returns', async () => {

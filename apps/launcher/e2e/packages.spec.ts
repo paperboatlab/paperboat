@@ -4,10 +4,10 @@
 // package… from a folder's files (paperboat#259), its toast's Save as .pbpkg…, and a hub's package in From your hubs.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {closeLauncher, tempHome} from './home.ts';
+import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -102,7 +102,7 @@ test.afterAll(async () => {
     try {
       cli(...args);
     } catch {}
-  rmSync(home, {recursive: true, force: true});
+  removeHome(home);
 });
 
 test("the Launcher follows paperboatd's events: a refusal from a terminal reaches the bell", async () => {

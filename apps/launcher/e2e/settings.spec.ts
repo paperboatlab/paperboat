@@ -4,9 +4,9 @@
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync, spawn} from 'node:child_process';
-import {existsSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {closeLauncher, tempHome} from './home.ts';
+import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -41,7 +41,7 @@ test.afterAll(async () => {
     try {
       execFileSync(bin, argv, {env, timeout: 15_000});
     } catch {}
-  rmSync(home, {recursive: true, force: true});
+  removeHome(home);
 });
 
 test('an old localStorage theme moves into settings.json once', async () => {

@@ -4,7 +4,7 @@
 // /private/…, which paperboatd shows resolved, so the tests expect paths as it shows them.
 import type {ElectronApplication} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -22,6 +22,10 @@ export const tempHome = (prefix: string) => {
   );
   return home;
 };
+
+// Removes a test's home. A process the Launcher started can still be writing in it as it ends (on macOS a goto.spec
+// teardown failed with ENOTEMPTY, #543), so the removal retries, as Node's rmSync does for ENOTEMPTY and EBUSY.
+export const removeHome = (home: string) => rmSync(home, {recursive: true, force: true, maxRetries: 10, retryDelay: 200});
 
 // Ends a Launcher a test started, and whatever it started that kept its pipes: Playwright counts the app closed, and
 // the worker's teardown waits, until its stdout, stderr and Playwright's own pipes close, so a program the Launcher

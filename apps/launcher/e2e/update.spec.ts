@@ -9,7 +9,7 @@ import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} f
 import {connect, type Socket} from 'node:net';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {closeLauncher, tempHome} from './home.ts';
+import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -95,7 +95,7 @@ test.afterAll(async () => {
   try {
     execFileSync(bin, ['daemon', 'stop'], {env, timeout: 15_000});
   } catch {}
-  rmSync(home, {recursive: true, force: true});
+  removeHome(home);
 });
 
 test('settings: automatic updates are off until asked, and never install on their own', async () => {

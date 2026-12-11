@@ -5,11 +5,11 @@
 // first (Your apps) and one opens on the Apps page again.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {closeLauncher, tempHome} from './home.ts';
+import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -108,7 +108,7 @@ test.afterAll(async () => {
       cli(...args);
     } catch {}
   execFileSync('chmod', ['-R', 'u+w', home]); // a package's examples are installed read-only
-  rmSync(home, {recursive: true, force: true});
+  removeHome(home);
 });
 
 test('each card says where its app came from; an app the kit has no mark for shows its own icon, else the Paperboat mark', async () => {
