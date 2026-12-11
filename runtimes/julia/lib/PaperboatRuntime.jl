@@ -302,7 +302,12 @@ function recv(c::Connection)
     end
 end
 
-# A write into a read-only project ($PAPERBOAT_READONLY, an example: pb#85) says so and what to do.
+# Where the runtime started (serve): the lease's work folder, writable in a read-only project (docs/control.md).
+const WORK = Ref("")
+
+# A write into a read-only project ($PAPERBOAT_READONLY, an example: pb#85) says so and what to do: where to write
+# instead, the working directory, else (a cell that runs in a folder of the project, as Malachite's do: QA N5) the
+# lease's work folder; never a folder of the project, read-only too.
 function readonly_hint(e, message)
     project = get(ENV, "PAPERBOAT_PROJECT", "")
     (isempty(get(ENV, "PAPERBOAT_READONLY", "")) || isempty(project)) && return ""
@@ -313,7 +318,11 @@ function readonly_hint(e, message)
     root = rstrip(project, '/')
     within(p) = (a = rstrip(abspath(p), '/'); a == root || startswith(a, root * "/"))
     (occursin(root, message) || any(m -> within(m.captures[1]), eachmatch(r"\"([^\"]+)\"", message))) || return ""
-    " (the project $project is read-only: it is an example; copy it to change it, or write under the working directory, $(pwd()))"
+    hint = " (the project $project is read-only: it is an example; copy it to change it"
+    cwd = try pwd() catch; "" end
+    !isempty(cwd) && !within(cwd) && return "$hint, or write under the working directory, $cwd)"
+    !isempty(WORK[]) && !within(WORK[]) && return "$hint, or write under the lease's work folder, $(WORK[]))"
+    "$hint)"
 end
 
 # a frame of this package's own code (its loop, run_eval, capturing, the debugger)
@@ -896,6 +905,7 @@ end
 namespace instead of a new one (the precompile workload's, which must be the package's own)."""
 function serve(path::String, mode::String; mod::Union{Module,Nothing} = nothing)
     Base.exit_on_sigint(false)
+    WORK[] = pwd()
     ispath(path) && rm(path)
     tmp = path * ".tmp"
     ispath(tmp) && rm(tmp)

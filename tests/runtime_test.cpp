@@ -729,6 +729,19 @@ TEST_CASE("a read-only project can be read but never written", "[runtime]") {
     }
     CHECK_FALSE(fs::exists(rig.project / "new.txt"));
     CHECK_FALSE(fs::exists(rig.project / "sub"));
+    // Malachite QA N5: in a folder of the project (Malachite runs a note's cells in its folder) the working directory is
+    // read-only too, so the error offers the lease's work folder instead, never a folder of the project
+    try {
+      rt.request("eval", {{"code", jl ? "cd(ENV[\"PAPERBOAT_PROJECT\"]); write(\"figure.svg\", \"<svg/>\")"
+                                      : "os.chdir(os.environ['PAPERBOAT_PROJECT']); open('figure.svg', 'w')"}});
+      FAIL("the write went through");
+    } catch (const RuntimeError& e) {
+      const std::string what = e.what();
+      INFO(what);
+      CHECK_THAT(what, ContainsSubstring("is read-only: it is an example; copy it to change it, or write under the lease's work folder, "));
+      CHECK_THAT(what, !ContainsSubstring("the working directory"));
+    }
+    CHECK_FALSE(fs::exists(rig.project / "figure.svg"));
     if (jl) {  // pb#167: the package volume every project shares is read, never written, by an example
       const fs::path shared = fs::path(rig.lease["deps"].get<std::string>()).parent_path() / "shared";
       CHECK(text(rt.request("eval", {{"code", "isdir(DEPOT_PATH[2])"}})) == "true");
