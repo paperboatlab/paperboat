@@ -1007,9 +1007,17 @@ TEST_CASE("paperboatd exits when its binary is replaced and nothing runs in it",
   fs::copy_file(std::string(PAPERBOAT_BIN_DIR) + "/paperboatd", bin / "paperboatd");
   const int pid = ProcessRunner::run_detached({(bin / "paperboatd").string(), "--socket", sock.string(), "--state", (kHome / "state").string(),
                                                "--idle-exit", "0"},
-                                              {}, {{"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_HOME", kHome.string()}}, kHome / "daemon.log");
+                                              // no container engine on its PATH: it serves the native backend only, and
+                                              // a daemon asks podman and docker what they are before it listens, which
+                                              // on a busy runner outlasted the 10 s wait below (main's 48489278056 linux job)
+                                              {}, {{"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_HOME", kHome.string()}, {"PATH", bin.string()}},
+                                              kHome / "daemon.log");
   REQUIRE(pid > 0);
-  for (int i = 0; i < 100 && !fs::exists(sock); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  for (int i = 0; i < 100 && !fs::exists(sock) && ::waitpid(pid, nullptr, WNOHANG) == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  if (!fs::exists(sock)) {  // what it said, when it didn't get to listen
+    std::ifstream log(kHome / "daemon.log");
+    INFO("paperboatd: " << std::string((std::istreambuf_iterator<char>(log)), {}));
+  }
   REQUIRE(fs::exists(sock));
   ControlClient events(sock, false);  // a subscriber, as the Launcher's: it doesn't hold the old one up
   events.call("subscribe");
