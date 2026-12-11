@@ -9,7 +9,7 @@ me=$(getent passwd "$uid" 2>/dev/null | cut -d: -f6) || true
 # macOS has no getent: its directory service (#417)
 [ -n "$me" ] || me=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p') || true
 me=${me:-$HOME}
-t=$(mktemp -d)
+t=$(cd "$(mktemp -d)" && pwd -P)  # resolved, as sandbox.sh shows the sandbox: macOS's /var is /private/var (#419)
 bare=(env -i "HOME=$me" "PATH=$PATH" "XDG_CACHE_HOME=$t/cache")  # no sandbox, as a fresh shell has it
 cleanup() {
   for p in "$t"/run.*; do [ -f "$p" ] && kill "$(cat "$p")" 2>/dev/null || true; done  # podman info's pause process
