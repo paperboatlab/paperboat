@@ -232,11 +232,12 @@ TEST_CASE("process: kill_pgid returns once the group's leader is gone") {
 #ifndef _WIN32
 // session stop (QA of 0.5.0, S1): only this user's processes started with the exact entry, each by a handle on that
 // process (a pidfd on Linux), so none that merely shares a prefix of the tag, or wasn't started with it, is touched.
+// The children are a program built here: macOS 27 hides a platform binary's environment (/bin/sleep's, #541).
 TEST_CASE("process: kill_started_with ends only the processes started with that entry") {
   const std::string tag = "PB_TEST_SESSION=t-" + std::to_string(::getpid());
-  const int tagged = ProcessRunner::run_detached({"sleep", "60"}, {}, {{"PB_TEST_SESSION", "t-" + std::to_string(::getpid())}});
-  const int longer = ProcessRunner::run_detached({"sleep", "60"}, {}, {{"PB_TEST_SESSION", "t-" + std::to_string(::getpid()) + "0"}});
-  const int plain = ProcessRunner::run_detached({"sleep", "60"});
+  const int tagged = ProcessRunner::run_detached({PAPERBOAT_TEST_SLEEPER, "60"}, {}, {{"PB_TEST_SESSION", "t-" + std::to_string(::getpid())}});
+  const int longer = ProcessRunner::run_detached({PAPERBOAT_TEST_SLEEPER, "60"}, {}, {{"PB_TEST_SESSION", "t-" + std::to_string(::getpid()) + "0"}});
+  const int plain = ProcessRunner::run_detached({PAPERBOAT_TEST_SLEEPER, "60"});
   REQUIRE(tagged > 0);
   REQUIRE(longer > 0);
   REQUIRE(plain > 0);

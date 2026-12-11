@@ -10,7 +10,12 @@ add_executable(paperboat_tests
   module_cache_test.cpp)
 target_link_libraries(paperboat_tests PRIVATE paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
 target_include_directories(paperboat_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${PROJECT_SOURCE_DIR}/runtimes" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+# a child the process tests start: a program built here, not /bin/sleep, whose environment macOS 27 hides (#541)
+add_executable(paperboat_test_sleeper sleeper.cpp)
+target_link_libraries(paperboat_test_sleeper PRIVATE paperboat_warnings)
+add_dependencies(paperboat_tests paperboat_test_sleeper)
+target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${PROJECT_SOURCE_DIR}/runtimes" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+  PAPERBOAT_TEST_SLEEPER="$<TARGET_FILE:paperboat_test_sleeper>")
 
 # Against a real engine: tagged [podman], skipped (and reported) when podman is missing.
 add_executable(paperboat_container_tests container_test.cpp runtime_test.cpp sandbox_guard.cpp)
