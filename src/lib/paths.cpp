@@ -11,6 +11,7 @@
 #include <windows.h>
 #else
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 #endif
 #ifdef __APPLE__
@@ -26,6 +27,20 @@ std::string env(const char* key) {
   const char* v = std::getenv(key);
   return v ? v : "";
 }
+
+#ifndef _WIN32
+// In the shared temporary folder another user could make `d` first and see or swap what goes in it (the socket, the
+// session records, a token): it is a folder (no link) of ours, closed to others (an older paperboat's 0755 is closed
+// now), or refused (pb#176). `instead`: the variable that puts it elsewhere.
+fs::path own_dir(const fs::path& d, const std::string& instead) {
+  ::mkdir(d.c_str(), 0700);  // fails when it is there: checked as any
+  struct stat st{};
+  if (::lstat(d.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid() ||
+      ((st.st_mode & 077) != 0 && ::chmod(d.c_str(), 0700) != 0))
+    throw std::runtime_error(d.string() + " is not a folder of this user's: remove it, or set " + instead);
+  return d;
+}
+#endif
 }  // namespace
 
 void add_tool_dirs(bool overridable) {
@@ -61,20 +76,27 @@ fs::path runtime_dir() {
   return home() / "run";
 #else
   if (const auto v = env("XDG_RUNTIME_DIR"); !v.empty()) return fs::path(v) / "paperboat";
-  // In the shared temporary folder another user could make it first and see or swap what goes in it (the socket, the
-  // session records, a token): it is a folder (no link) of ours, closed to others (an older paperboat's 0755 is
-  // closed now), or refused (pb#176).
-  const fs::path d = fs::temp_directory_path() / ("paperboat-" + std::to_string(getuid()));
-  ::mkdir(d.c_str(), 0700);  // fails when it is there: checked as any
-  struct stat st{};
-  if (::lstat(d.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid() ||
-      ((st.st_mode & 077) != 0 && ::chmod(d.c_str(), 0700) != 0))
-    throw std::runtime_error(d.string() + " is not a folder of this user's: remove it, or set XDG_RUNTIME_DIR");
-  return d;
+  return own_dir(fs::temp_directory_path() / ("paperboat-" + std::to_string(getuid())), "XDG_RUNTIME_DIR");
 #endif
 }
 
 fs::path control_socket() { return runtime_dir() / "control.sock"; }
+
+fs::path ipc_dir(const fs::path& socket) {
+  fs::path d = socket.string() + ".ipc";
+#ifndef _WIN32
+  // room for "/<lease>/runtime.sock.tmp" (a lease is <pid>-<n> in hex; a runtime binds the .tmp, then renames it)
+  constexpr std::size_t kLeaseRoom = 40;
+  if (d.string().size() + kLeaseRoom <= sizeof(sockaddr_un{}.sun_path) - 1) return d;
+  std::uint64_t h = 14695981039346656037ull;  // FNV-1a of the socket's path: two daemons never share a folder
+  for (const char c : socket.string()) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string name(8, '0');
+  for (std::size_t i = name.size(); i-- > 0; h >>= 4) name[i] = kHex[h & 0xF];
+  d = own_dir(fs::path("/tmp") / ("paperboat-" + std::to_string(getuid())), "PAPERBOAT_RUNTIME_DIR to a shorter folder") / (name + ".ipc");
+#endif
+  return d;
+}
 
 fs::path exe_dir() {
 #ifdef _WIN32

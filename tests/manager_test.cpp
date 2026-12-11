@@ -1,4 +1,5 @@
 #include "paperboat/manager.hpp"
+#include "paperboat/paths.hpp"
 #include "paperboat/sandbox.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -15,6 +16,8 @@
 #include <mutex>
 #include <thread>
 
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 using namespace paperboat;
@@ -967,4 +970,25 @@ TEST_CASE("events are emitted with the manager's lock let go", "[manager]") {
   CHECK(held.empty());
   for (auto& x : asks) x.wait();
   rig.on_event = nullptr;
+}
+
+// A lease's socket is <ipc>/<lease>/runtime.sock, bound as runtime.sock.tmp first. Under macOS's $TMPDIR (49
+// characters) the daemon's <socket>.ipc left no room for it in sun_path (103 characters there), so a native session
+// often never started (pb#561): a long socket's leases go in a short folder of this user's, one per socket.
+TEST_CASE("ipc_dir: a lease's socket always fits sun_path; a short socket keeps <socket>.ipc", "[manager]") {
+  const std::size_t room = sizeof(sockaddr_un{}.sun_path) - 1;
+  const std::string lease = "/ffffffff-ffffffff/runtime.sock.tmp";  // the longest a lease id gets, in hex
+  CHECK(paths::ipc_dir("/run/user/1000/paperboat/control.sock") == "/run/user/1000/paperboat/control.sock.ipc");
+  const fs::path mac = "/var/folders/wg/w2ns3ht54p39c7_yyg9gg4140000gn/T/paperboat-501/control.sock";
+  const fs::path a = paths::ipc_dir(mac), b = paths::ipc_dir(mac.parent_path() / "other.sock");
+  CHECK(a.string().size() + lease.size() <= room);
+  CHECK(a.parent_path() == fs::path("/tmp") / ("paperboat-" + std::to_string(getuid())));
+  CHECK(a.extension() == ".ipc");
+  CHECK(a == paths::ipc_dir(mac));  // the same daemon's, every time
+  CHECK(a != b);                    // never another's
+  struct stat st{};
+  REQUIRE(::lstat(a.parent_path().c_str(), &st) == 0);
+  CHECK(S_ISDIR(st.st_mode));
+  CHECK((st.st_mode & 077) == 0);
+  CHECK(st.st_uid == getuid());
 }

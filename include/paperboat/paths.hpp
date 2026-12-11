@@ -10,6 +10,10 @@ namespace fs = std::filesystem;
 fs::path home();            // $PAPERBOAT_HOME, else $XDG_DATA_HOME/paperboat, else ~/.local/share/paperboat
 fs::path runtime_dir();     // $PAPERBOAT_RUNTIME_DIR, else $XDG_RUNTIME_DIR/paperboat, else <tmp>/paperboat-<uid>
 fs::path control_socket();  // runtime_dir()/control.sock
+// Where the daemon on `socket` keeps its leases' sockets: <socket>.ipc, or where a lease's socket wouldn't fit sun_path
+// there (on macOS $TMPDIR alone is 49 characters, pb#561) a short folder of this user's, /tmp/paperboat-<uid>/<hash>.ipc,
+// one per socket. Clients read a lease's folder from the lease, never from this.
+fs::path ipc_dir(const fs::path& socket);
 fs::path exe_dir();         // the folder of the running binary
 std::string boot_id();      // this boot's id ("" where the OS has none)
 // Adds to PATH the folders where programs it runs are put, after what PATH has: on macOS Homebrew's, /usr/local/bin
