@@ -9,7 +9,9 @@ cd "$(dirname "$0")/.."
 fmt=node_modules/.bin/clang-format
 [ -x "$fmt" ] || { echo "check.sh: no $fmt: run npm ci" >&2; exit 2; }
 # tests/data, docs/pbr/conformance and tests/pbr hold fixtures, exact bytes; .cpp.in files are templates CMake fills in
-mapfile -t files < <(git ls-files -- '*.cpp' '*.hpp' '*.h' ':!tests/data' ':!docs/pbr/conformance' ':!tests/pbr')
+# a read loop, not mapfile: macOS's bash is 3.2 (#540)
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(git ls-files -- '*.cpp' '*.hpp' '*.h' ':!tests/data' ':!docs/pbr/conformance' ':!tests/pbr')
 case "${1:-}" in
   --write) "$fmt" -i "${files[@]}" ;;
   "") "$fmt" --dry-run -Werror "${files[@]}" 2>/dev/null || {
