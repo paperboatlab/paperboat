@@ -19,7 +19,7 @@ the network.
 | Ninja | any | the C++ builds (`-G Ninja`) |
 | A C++20 compiler | GCC ≥ 14 on Linux; Xcode ≥ 16.3 on macOS (its libc++ has `std::jthread`) | the C++ builds |
 | Podman (or Docker) | rootless | running the runtimes; `paperboat_container_tests` |
-| Python 3 | any | `simplicial`: `protocol/gen_ts.py --check` |
+| Python 3 | ≥ 3.11 (`tomllib`); macOS's `/usr/bin/python3` is 3.9, so `brew install python` there | `paperboat`'s checks in `scripts/` (`check_toolkits.py`, `pbr-fixtures.py`, the index scripts); `simplicial`: `protocol/gen_ts.py --check` |
 
 Optional, for one check each:
 

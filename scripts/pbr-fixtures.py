@@ -31,8 +31,11 @@ import struct
 import subprocess
 import sys
 import tempfile
-import tomllib
 import zlib
+
+if sys.version_info < (3, 11):  # tomllib; macOS's /usr/bin/python3 is 3.9 (#421)
+    sys.exit(f'pbr-fixtures.py: needs Python 3.11 or newer, this is {sys.version.split()[0]}')
+import tomllib  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFORMANCE = 'docs/pbr/conformance'
