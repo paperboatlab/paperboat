@@ -181,6 +181,38 @@ export async function windowAt(
   }
   throw new Error(`no window at ${match} in the Launcher, nor in the browser`);
 }
+/** Articula 0.5.0's first-run offer of the Modelica Standard Library (articula#294, articula#307): once omc's session
+ *  is up, a window asks the server for it, and the offer's scrim takes every pointer and key until it is answered, so
+ *  every click after it opens times out. The journeys run without the library, as they always have: "Not now" (or
+ *  "Keep mine", where a Modelica of the user's is in the package's way) is answered to the server, which never asks
+ *  again. Install and Replace are never clicked. */
+const mslOffer = (page: Page) =>
+  page
+    .getByRole('dialog', {name: /^(Install the|Use the index's) Modelica Standard Library\?$/})
+    .getByRole('button', {name: /^(Not now|Keep mine)/}); // the key's name is its label, then its Esc hint: "Not nowEsc"
+/** Whether the installed Articula is one that offers the library (0.5.0 and later). None where Articula isn't installed. */
+const offersMsl = () => {
+  const v = versionOf('articula');
+  return !!v && !atMost(v, '0.4.0');
+};
+/** The answer reached the server from this worker: the windows after it are only checked, not waited for. */
+let mslAnswered = false;
+/** Declines the offer for as long as the window is open: a window opened before the answer reached the server asks
+ *  for itself, and the offer comes a little after the bar (it waits for omc's session), whenever that is. */
+async function declineMsl(page: Page) {
+  const no = mslOffer(page);
+  for (;;) {
+    try {
+      await no.waitFor({state: 'visible', timeout: 10 * 60_000});
+    } catch {
+      return; // the window closed, or went to another page: nothing left to answer
+    }
+    await no.click({timeout: 5_000}).catch(() => {}); // a click lost to a closing window: looked for again
+    mslAnswered = true;
+    await no.waitFor({state: 'hidden', timeout: 5_000}).catch(() => {});
+  }
+}
+
 async function ready(page: Page) {
   await page.setViewportSize({width: 1280, height: 800});
   const bar = () =>
@@ -203,6 +235,18 @@ async function ready(page: Page) {
     await bar();
     await drawn();
   });
+  // An Articula that offers the library: answered from here on, for every window a journey opens
+  if (offersMsl()) {
+    void declineMsl(page);
+    // The first Articula window of a run meets the offer a little after its bar: waited for here, so that it is
+    // answered before the journey's first click. No offer in that time (an answer kept from before, a slow omc): the
+    // journey goes on, and the offer is declined whenever it comes.
+    if (!mslAnswered && /(^|\s·\s)Articula$/.test(await page.title())) {
+      const no = mslOffer(page);
+      await no.waitFor({state: 'visible', timeout: 30_000}).catch(() => {});
+      await no.waitFor({state: 'hidden', timeout: 5_000}).catch(() => {}); // answered (above), its scrim gone
+    }
+  }
   return page;
 }
 
