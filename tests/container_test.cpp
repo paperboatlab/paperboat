@@ -565,7 +565,8 @@ TEST_CASE("a new daemon reaps instances of a daemon that is gone", "[podman]") {
   d.start();
   INFO(d.log());
   CHECK(eventually([&] { return containers(tag).empty(); }));
-  CHECK_THAT(d.log(), ContainsSubstring("reaped"));
+  // the daemon listens first and reaps beside the serving (QA of 0.7.0, P5): its log says so when it is done
+  CHECK(eventually([&] { return d.log().find("reaped") != std::string::npos; }));
 }
 
 TEST_CASE("a runtime added by file alone runs, with no daemon change", "[podman]") {

@@ -1007,9 +1007,9 @@ TEST_CASE("paperboatd exits when its binary is replaced and nothing runs in it",
   fs::copy_file(std::string(PAPERBOAT_BIN_DIR) + "/paperboatd", bin / "paperboatd");
   const int pid = ProcessRunner::run_detached({(bin / "paperboatd").string(), "--socket", sock.string(), "--state", (kHome / "state").string(),
                                                "--idle-exit", "0"},
-                                              // no container engine on its PATH: it serves the native backend only, and
-                                              // a daemon asks podman and docker what they are before it listens, which
-                                              // on a busy runner outlasted the 10 s wait below (main's 48489278056 linux job)
+                                              // no container engine on its PATH: it serves the native backend only, and has none
+                                              // to ask what it is (a daemon that probed them before it listened outlasted the 10 s
+                                              // wait below on a busy runner, main's 48489278056 linux job; it listens first now)
                                               {}, {{"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_HOME", kHome.string()}, {"PATH", bin.string()}},
                                               kHome / "daemon.log");
   REQUIRE(pid > 0);
@@ -1034,6 +1034,39 @@ TEST_CASE("paperboatd exits when its binary is replaced and nothing runs in it",
   CHECK(ended);
   std::ifstream in(kHome / "daemon.log");
   CHECK_THAT(std::string((std::istreambuf_iterator<char>(in)), {}), ContainsSubstring("was replaced"));
+  fs::remove_all(kHome);
+}
+
+// The daemon listens before it asks podman and docker what they are (QA of 0.7.0, P5): each `info` can take 20 s, and a
+// first command's daemon wasn't there for that long. Stand-ins that answer in 2 s each; it hellos at once, says it is still
+// probing, and what needs the engines (runtimes.list) answers once they have.
+TEST_CASE("paperboatd listens before it probes the container engines", "[cli]") {
+  const fs::path bin = kHome / "slow-engines", sock = kHome / "run3" / "control.sock";
+  fs::create_directories(bin);
+  fs::create_directories(sock.parent_path());
+  for (const char* engine : {"podman", "docker"}) {
+    std::ofstream(bin / engine) << "#!/bin/sh\nsleep 2\nexit 1\n";
+    fs::permissions(bin / engine, fs::perms::owner_all);
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  const int pid = ProcessRunner::run_detached({std::string(PAPERBOAT_BIN_DIR) + "/paperboatd", "--socket", sock.string(), "--state", (kHome / "state").string(), "--idle-exit", "0"}, {},
+                                              {{"PAPERBOAT_HOME", kHome.string()}, {"PATH", bin.string() + ":/usr/bin:/bin"}}, kHome / "daemon.log");
+  REQUIRE(pid > 0);
+  for (int i = 0; i < 100 && !fs::exists(sock) && ::waitpid(pid, nullptr, WNOHANG) == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  REQUIRE(fs::exists(sock));
+  ControlClient c(sock, false);
+  const json hello = c.call("hello");
+  const auto answered = std::chrono::steady_clock::now() - t0;
+  CHECK(answered < std::chrono::milliseconds(1500));  // the probes take 4 s
+  bool probing = false;
+  for (const auto& b : hello["backends"]) probing = probing || b.value("probing", false);
+  CHECK(probing);
+  const json runtimes = c.call("runtimes.list");  // waits for the probes
+  CHECK(std::chrono::steady_clock::now() - t0 >= std::chrono::milliseconds(3500));
+  for (const auto& b : runtimes["backends"]) CHECK_FALSE(b.value("probing", false));
+  CHECK_FALSE(c.call("backends")[0].value("available", true));  // podman: the stand-in failed
+  ::kill(pid, SIGTERM);
+  for (int i = 0; i < 100 && ::waitpid(pid, nullptr, WNOHANG) == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   fs::remove_all(kHome);
 }
 
@@ -1157,6 +1190,8 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK(s1["id"] == "demo-47210");
   CHECK(json::parse(run({"app", "open", "demo", p1.string(), "--no-open", "--json"}).stdout_text)["id"] == "demo-47210");  // reused
   CHECK(json::parse(run({"app", "open", "demo", "--start", "--no-open", "--json"}).stdout_text)["id"] == "demo-47210");  // the desktop's: the one it has
+  // --start with a folder keeps the folder: its session, never the Start page (QA of 0.7.0, P9)
+  CHECK(json::parse(run({"app", "open", "demo", p1.string(), "--start", "--no-open", "--json"}).stdout_text)["project"] == p1.string());
   // opened: in a Paperboat window through the Launcher ($PAPERBOAT_LAUNCHER, here one that writes down its args)
   const fs::path seen = kHome / "launcher-args";
   std::ofstream(checkout / "bin" / "launcher") << "#!/bin/sh\necho \"$*\" > " << seen.string() << "\n";
@@ -1409,7 +1444,7 @@ TEST_CASE("an app that needs node: install warns and open refuses without it, na
 
   // QA of 0.6.0, NB5: from a Launcher opened in the Finder, PATH is launchd's, and node is in /opt/homebrew/bin or
   // /usr/local/bin: the CLI looks there as paperboatd does (PAPERBOAT_TOOL_DIRS stands in for them), for the check and
-  // for the app's server, which gets that PATH
+  // for the app's server, which gets that PATH, after the folder of the CLI that started it (P3: never another paperboat)
   const fs::path brew = kHome / "homebrew-bin";
   fs::create_directories(brew);
   fs::rename(bin / "node", brew / "node");
@@ -1419,7 +1454,7 @@ TEST_CASE("an app that needs node: install warns and open refuses without it, na
   REQUIRE(open.ok());
   std::string served;
   for (int i = 0; i < 50 && served.empty(); ++i, std::this_thread::sleep_for(std::chrono::milliseconds(100))) std::getline(std::ifstream(p1 / "path.txt"), served);
-  CHECK(served == bin.string() + ":" + brew.string());
+  CHECK(served == fs::canonical(PAPERBOAT_BIN_DIR).string() + ":" + bin.string() + ":" + brew.string());  // the CLI's own folder first (P3)
   CHECK(run({"session", "stop", "needy-47230"}).ok());
 
   // app check knows the programs it can name
@@ -1687,7 +1722,8 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   put(data / "apps.toml", "[[apps]]\nname = \"malachite\"\nlaunch = \"bin/serve\"\nport = 47220\nuses = [\"julia-package\", \"example\"]\n[[apps]]\nname = \"simplicial\"\nlaunch = \"bin/serve\"\nport = 47221\n");
   // the server notes what it was told: PAPERBOAT_EXAMPLE, by its port; and who it is and the kinds it uses (pb#258)
   put(checkout / "bin" / "serve", "#!/bin/sh\nprintf %s \"$PAPERBOAT_EXAMPLE\" > " + (kHome / "told-").string() + "$3\n" +
-                                      "printf %s \"$PAPERBOAT_FROM $PAPERBOAT_USES\" > " + (kHome / "env-").string() + "$3\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n");
+                                      "printf %s \"$PAPERBOAT_FROM $PAPERBOAT_USES\" > " + (kHome / "env-").string() + "$3\n" +
+                                      "printf %s \"$PAPERBOAT_BIN|${PATH%%:*}\" > " + (kHome / "bin-").string() + "$3\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n");
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   const auto told = [](const json& session) {
     std::ifstream in(kHome / ("told-" + std::to_string(session["port"].get<int>())));
@@ -1720,6 +1756,11 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   {
     std::ifstream in(kHome / ("env-" + std::to_string(plain["port"].get<int>())));
     CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "malachite example,julia-package");  // its package changes are from it
+  }
+  {  // the CLI that started it, never another one on PATH: a checkout's build beside an installed paperboat (QA of 0.7.0, P3)
+    std::ifstream in(kHome / ("bin-" + std::to_string(plain["port"].get<int>())));
+    const std::string here = fs::canonical(PAPERBOAT_BIN_DIR).string();
+    CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == here + "/paperboat|" + here);
   }
   const auto o = run({"example", "open", "hubs/lab", "--no-open"});
   REQUIRE(o.ok());
@@ -6105,6 +6146,47 @@ TEST_CASE("every toolkit in toolkits.toml becomes a free package in an index (pb
   CHECK(control["addon"][0]["source"]["commit"].value_or(std::string()) == "2683bf8346f6ea38716ce2775d3378432722e779");
   CHECK(control["addon"][0]["source"]["tag"].value_or(std::string()) == "v0.3.0");
   REQUIRE(cli({"index", "remove", "generated"}).ok());
+}
+
+// QA of 0.7.0, P2 and N14a: with no git, every command said its index "can't be reached" with nothing after the colon,
+// and index list put the whole error in its PACKAGES column.
+TEST_CASE("an index with no git on PATH: said as git missing, not offline; index list says it once, short", "[cli][index]") {
+  const fs::path remote = index_folder("nogit");
+  index_entry(remote, "control", "0.3.0", "\"lqr\"");
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", remote.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  const std::string url = "file://" + remote.string();
+  const fs::path none = kHome / "no-git-bin";  // a PATH with no git in it
+  fs::create_directories(none);
+  const std::vector<std::pair<std::string, std::string>> nogit = {{"PATH", none.string()}};
+  // never fetched, so no copy: refused, with git's absence as the reason
+  auto r = cli({"index", "add", "nogit", url}, {}, nogit);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("can't be reached, and no copy of it is here: could not fetch " + url + ": git is not installed"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("offline"));
+  // added while git works, its copy then gone: every command says why, and none says offline
+  REQUIRE(cli({"index", "add", "nogit", url}).ok());
+  fs::remove_all(kHome / "cache" / "indexes" / "nogit");
+  r = cli({"package", "search", "control"}, {}, nogit);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("skipping index nogit: index nogit can't be reached, and no copy of it is here: could not fetch " + url + ": git is not installed"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("offline"));
+  r = cli({"app", "list"}, {}, nogit);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no index could be read (git is not installed)"));
+  // index list: a short word in the column, the error once below it
+  r = cli({"index", "list"}, {}, nogit);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("✗ unreachable"));
+  std::size_t said = 0;
+  for (std::size_t at = 0; (at = r.stdout_text.find("git is not installed", at)) != std::string::npos; ++at) ++said;
+  CHECK(said == 1);
+  const auto table = r.stdout_text.substr(0, r.stdout_text.find("\n\n"));  // the table: no error in it
+  CHECK_THAT(table, !ContainsSubstring("git is not installed"));
+  REQUIRE(cli({"index", "remove", "nogit"}).ok());
 }
 
 TEST_CASE("an index offline: the cache is used and said, an explicit update fails, and the network isn't tried on every command (review of pb#282)", "[cli][index]") {

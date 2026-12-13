@@ -4,11 +4,20 @@
 // fetch, and a check that a checkout or a folder never links outside itself (a handler copying it would carry what the
 // link points at). Nothing here knows a kind or an app.
 
+#include "paperboat/process.hpp"
+
 #include <filesystem>
 #include <stdexcept>
 #include <string>
 
 namespace paperboat {
+
+// What every git failure says when git itself can't be run: said in place of git's own words (it has none), so a message
+// ends in a reason and never claims the network is gone (QA of 0.7.0, P2).
+inline constexpr const char* kGitMissing = "git is not installed, or is not on PATH (Paperboat uses it to fetch indexes and packages from repositories)";
+
+// True when `r`, the result of running git, says git was not found rather than failed.
+bool git_not_run(const ProcessResult& r);
 
 struct FetchError : std::runtime_error {
   FetchError(const std::string& what, int code_) : std::runtime_error(what), code(code_) {}
