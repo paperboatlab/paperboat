@@ -27,24 +27,39 @@ const std::vector<Release> kArticula = {
 
 }  // namespace
 
-TEST_CASE("the owner's example: dev offers commit I, beta nothing (K is newer than K beta), release J") {
+TEST_CASE("the owner's example: dev offers commit I, beta and release J (the newest of beta and release)") {
   CHECK(offered("dev", K, kArticula) == I);
-  CHECK(offered("beta", K, kArticula).empty());
+  CHECK(offered("beta", K, kArticula) == J);  // K beta is older than K; J, the newest release, is newer
   CHECK(offered("release", K, kArticula) == J);
+  // a fresh install takes the same pick
+  CHECK(newest("release", kArticula)->version == J);
+  CHECK(newest("beta", kArticula)->version == J);
+  CHECK(newest("dev", kArticula)->version == I);
 }
 
-TEST_CASE("beta offers its newest beta only when it is newer than what is installed, and never a release") {
-  CHECK(offered("beta", "0.5.0", kArticula) == K_beta);
-  CHECK(offered("beta", K_beta, kArticula).empty());
-  CHECK(offered("beta", "0.5.1-beta.1", kArticula) == K_beta);
-  // a beta user is not offered a newer stable release
-  CHECK(newest("beta", {{J, "v" + J, false}}) == std::nullopt);
+TEST_CASE("a year-old beta: beta takes the newest release, to install and to update to") {
+  // julix today: its last beta is 0.1.0-beta.18, its newest release 0.4.1
+  const std::vector<Release> julix = {
+      {"0.4.1", "v0.4.1", false}, {"0.4.0", "v0.4.0", false}, {"0.1.0-beta.18", "v0.1.0-beta.18", true}, {"0.1.0-beta.17", "v0.1.0-beta.17", true}};
+  CHECK(newest("beta", julix)->version == "0.4.1");
+  CHECK(newest("dev", julix)->version == "0.4.1");  // no nightly yet: the newest of beta and release
+  CHECK(offered("beta", "0.1.0-beta.18", julix) == "0.4.1");
+  CHECK(offered("dev", "0.1.0-beta.18", julix) == "0.4.1");
+  CHECK(offered("beta", "0.4.1", julix).empty());
+}
+
+TEST_CASE("beta offers its newest beta when it is newer than the newest release and what is installed") {
+  CHECK(offered("beta", "0.5.0", {{K_beta, "v" + K_beta, true}, {"0.5.0", "v0.5.0", false}}) == K_beta);
+  CHECK(offered("beta", K_beta, {{K_beta, "v" + K_beta, true}}).empty());
+  CHECK(offered("beta", "0.5.1-beta.1", {{K_beta, "v" + K_beta, true}}) == K_beta);
+  // a beta of the next version beats the release before it
+  CHECK(newest("beta", {{"0.7.0-beta.1", "v0.7.0-beta.1", true}, {J, "v" + J, false}})->version == "0.7.0-beta.1");
 }
 
 TEST_CASE("a nightly is never a beta, though both are GitHub pre-releases") {
   CHECK(is_nightly({I, "nightly", true}));
-  CHECK(is_nightly({I, "v" + I, true}));                        // told by its version as well as its tag
-  CHECK(is_nightly({"0.6.1-beta.1", "nightly", true}));         // and by its tag
+  CHECK(is_nightly({I, "v" + I, true}));                 // told by its version as well as its tag
+  CHECK(is_nightly({"0.6.1-beta.1", "nightly", true}));  // and by its tag
   CHECK_FALSE(is_nightly({K_beta, "v" + K_beta, true}));
   // a nightly newer than every beta is not what beta offers
   const std::vector<Release> only = {{I, "nightly", true}, {K_beta, "v" + K_beta, true}};
@@ -54,22 +69,38 @@ TEST_CASE("a nightly is never a beta, though both are GitHub pre-releases") {
   CHECK(offered("release", "0.5.0", {{I, "nightly", false}}).empty());
 }
 
-TEST_CASE("release and beta are told by the flag and the version alike, as the Launcher's channel.ts tells them") {
-  CHECK(offered("release", "0.5.0", {{K_beta, "v" + K_beta, false}}).empty());  // a - part is never a release
-  CHECK(offered("beta", "0.5.0", {{J, "v" + J, true}}).empty());              // a pre-release with none is no beta
+TEST_CASE("the version decides, not GitHub's pre-release flag, as the Launcher's channel.ts") {
+  CHECK(stream({K_beta, "v" + K_beta, false}) == "beta");  // a - part is a beta, flagged or not
+  CHECK(stream({J, "v" + J, true}) == "release");           // none is a release, flagged or not
+  CHECK(offered("release", "0.5.0", {{K_beta, "v" + K_beta, false}}).empty());
+  CHECK(offered("beta", "0.5.0", {{K_beta, "v" + K_beta, false}}) == K_beta);
+  CHECK(offered("release", "0.5.0", {{J, "v" + J, true}}) == J);
   CHECK(offered("release", "0.5.0", {{"0.6.0+build.1", "v0.6.0+build.1", false}}) == "0.6.0+build.1");
 }
 
-TEST_CASE("dev offers the newest nightly when it is newer, never a release or a beta") {
+TEST_CASE("dev offers the newest of nightly, beta and release when it is newer") {
   CHECK(offered("dev", I, kArticula).empty());
   CHECK(offered("dev", "0.6.1", kArticula).empty());  // a release past the nightly: nothing older is offered
-  CHECK(offered("dev", K, {{J, "v" + J, false}, {K_beta, "v" + K_beta, true}}).empty());
+  CHECK(offered("dev", K, {{J, "v" + J, false}, {K_beta, "v" + K_beta, true}}) == J);
+  CHECK(offered("dev", K, {{"0.7.0-beta.1", "v0.7.0-beta.1", true}, {I, "nightly", true}}) == "0.7.0-beta.1");
+}
+
+TEST_CASE("no channel moves anyone back") {
+  for (const char* ch : {"release", "beta", "dev"})
+    for (const auto& r : kArticula) {
+      const auto o = offer(ch, r.version, kArticula);
+      if (o) CHECK(o->version != r.version);
+      CHECK(offered(ch, "9.0.0", kArticula).empty());
+    }
+  // a nightly installed, then release: nothing until a release newer than it
+  CHECK(offered("release", I, kArticula).empty());
+  CHECK(offered("beta", I, kArticula).empty());
 }
 
 TEST_CASE("release offers the newest release when it is newer; nothing installed takes the newest") {
   CHECK(offered("release", J, kArticula).empty());
   CHECK(offered("release", "", kArticula) == J);
-  CHECK(offered("beta", "", kArticula) == K_beta);
+  CHECK(offered("beta", "", kArticula) == J);
   CHECK(offered("dev", "", kArticula) == I);
   CHECK(offered("nightly", K, kArticula).empty());  // no such channel
 }

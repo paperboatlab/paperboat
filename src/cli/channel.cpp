@@ -16,11 +16,14 @@ bool pre_version(std::string_view v) { return v.find('-') < v.find('+'); }
 
 }  // namespace
 
+std::string_view stream(const Release& r) { return is_nightly(r) ? "nightly" : pre_version(r.version) ? "beta"
+                                                                                                      : "release"; }
+
 bool on(std::string_view channel, const Release& r) {
-  if (channel == "release") return !r.prerelease && !pre_version(r.version) && !is_nightly(r);
-  if (channel == "beta") return r.prerelease && pre_version(r.version) && !is_nightly(r);
-  if (channel == "dev") return is_nightly(r);
-  return false;
+  const auto s = stream(r);
+  if (channel == "release") return s == "release";
+  if (channel == "beta") return s != "nightly";
+  return channel == "dev";
 }
 
 std::optional<Release> newest(std::string_view channel, const std::vector<Release>& releases) {

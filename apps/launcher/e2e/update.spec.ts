@@ -124,9 +124,10 @@ test('check: the newest release in words, inside the window, with one key; nothi
   expect(existsSync(join(home, 'cache/updates'))).toBe(false);
 });
 
-// the selected channel's rule (src/channel.ts, the owner, 2026-12-13): beta offers only a beta, never the release or
-// the nightly; dev names main's newest commit, as Paperboat has no nightly, and its key opens it on GitHub
-test("channels: beta offers no release and no nightly; dev names main's newest commit", async () => {
+// the selected channel's rule (src/channel.ts, the owner, 2026-12-13): beta offers the newest of beta and release, never
+// the nightly; dev names main's newest commit, as Paperboat has no nightly, and its key opens it on GitHub. The channel
+// is changed in Settings, and an offer on screen is checked again in place (P5 of the channels' QA)
+test("channels: beta offers the newest release, no nightly; dev names main's newest commit", async () => {
   const gh = join(home, 'github/repos/paperboatlab/paperboat');
   const releases = readFileSync(join(gh, 'releases'), 'utf8');
   writeFileSync(
@@ -152,17 +153,27 @@ test("channels: beta offers no release and no nightly; dev names main's newest c
       commit: {committer: {date: '2026-12-13T02:15:00Z'}},
     }),
   );
-  const channel = (c: string) => execFileSync(bin, ['channel', c], {env});
+  const channel = async (c: 'Release' | 'Beta' | 'Dev') => {
+    await page.getByRole('button', {name: 'Settings', exact: true}).click();
+    const settings = page.getByRole('dialog', {name: 'Settings'});
+    await settings.getByRole('button', {name: 'Launcher'}).click();
+    await settings.getByRole('radiogroup', {name: 'Update channel'}).getByRole('radio', {name: c}).click();
+    await expect(page.locator('.bend .tag')).toContainText(`· ${c.toLowerCase()}`);
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+  };
   try {
-    channel('beta');
+    await channel('Beta');
     await page.getByRole('button', {name: 'Check for updates'}).click();
-    await expect(toast()).toContainText('No releases on the beta channel yet');
-    await expect(toast().locator('.toast-acts .key')).toHaveCount(0);
+    await expect(toast()).toContainText('Paperboat 99.0.0 is out');
+    await expect(toast()).toContainText(`you have ${version} · beta channel`);
+    await expect(toast().locator('.toast-acts .key')).toHaveCount(1);
+    await expect(toast().getByRole('button', {name: 'Update to 99.0.0'})).toBeVisible();
     await shot('beta');
-    await toast().getByRole('button', {name: 'Dismiss'}).click();
 
-    channel('dev');
-    await page.getByRole('button', {name: 'Check for updates'}).click();
+    // the offer still on screen, the channel changes: the same toast checks again, on dev
+    await channel('Dev');
+    await expect(page.locator('.toast')).toHaveCount(1);
     await expect(toast()).toContainText('main 0123456 is on GitHub');
     await expect(toast()).toContainText(`you have ${version} · dev channel`);
     await expect(toast().locator('.toast-acts .key')).toHaveCount(1);
@@ -171,7 +182,7 @@ test("channels: beta offers no release and no nightly; dev names main's newest c
     await shot('dev');
     await toast().getByRole('button', {name: 'Dismiss'}).click();
   } finally {
-    channel('release');
+    await channel('Release');
     writeFileSync(join(gh, 'releases'), releases);
   }
 });

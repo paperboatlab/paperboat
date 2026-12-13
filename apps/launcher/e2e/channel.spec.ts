@@ -1,8 +1,9 @@
 // An app's card on each update channel (the owner, 2026-12-13; hub note "Launcher self-update"), on Electron against
 // the real CLI (build/paperboat) and GitHub's releases as a folder: the owner's example, Demo installed at release K
 // (0.5.1), its newest release J (0.6.0), its newest beta K beta (0.5.1-beta.2), and main at I, last night's nightly.
-// Release offers J, beta nothing (K is newer than K beta, and a nightly is never a beta), dev I, which Update installs.
-// The card's key is the one Check for updates shows too (src/channel.ts).
+// Release offers J; beta J too, the newest of beta and release (owner, 2026-12-13, after QA; K beta is older than K, and
+// a nightly is never on beta); dev I, which Update installs. The channel is changed in Settings, and the card follows at
+// once, with no reload. The card's key is the one Check for updates shows too (src/channel.ts).
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {createHash} from 'node:crypto';
@@ -93,28 +94,35 @@ test.afterAll(async () => {
 
 const card = () => page.locator('.acard.app-demo');
 const updateKey = () => card().getByRole('button', {name: /^Update to/});
-async function on(channel: string) {
-  cli('channel', channel);
-  await page.reload();
+// the channel as a user changes it: Settings › Launcher › Update channel, no reload (P4 of the channels' QA)
+async function on(channel: 'Release' | 'Beta' | 'Dev') {
+  await page.getByRole('button', {name: 'Settings', exact: true}).click();
+  const settings = page.getByRole('dialog', {name: 'Settings'});
+  await settings.getByRole('button', {name: 'Launcher'}).click();
+  await settings.getByRole('radiogroup', {name: 'Update channel'}).getByRole('radio', {name: channel}).click();
+  await expect(page.locator('.bend .tag')).toContainText(`· ${channel.toLowerCase()}`);
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
   await expect(card()).toContainText('Demo');
+  expect(cli('channel', '--json')).toContain(channel.toLowerCase());
 }
 
 test('release offers J, the newest release', async () => {
-  await on('release');
+  await expect(card()).toContainText('Demo');
   await expect(updateKey()).toHaveText(`Update to ${J}`);
   await expect(card().locator('.af')).toContainText(K);
   await shot('release');
 });
 
-test('beta offers nothing: K is newer than K beta, and the nightly is no beta', async () => {
-  await on('beta');
+test('beta offers J too: the newest of beta and release (K beta is older than K)', async () => {
+  await on('Beta');
   await expect(card().locator('.af')).toContainText(K);
-  await expect(updateKey()).toHaveCount(0);
+  await expect(updateKey()).toHaveText(`Update to ${J}`);
   await shot('beta');
 });
 
-test("dev offers I, last night's nightly of main, and Update installs it", async () => {
-  await on('dev');
+test("dev offers I, last night's nightly of main, at once after the switch, and Update installs it", async () => {
+  await on('Dev');
   await expect(updateKey()).toHaveText('Update to nightly 1a2b3c4');
   await shot('dev');
   await updateKey().click();
@@ -122,4 +130,13 @@ test("dev offers I, last night's nightly of main, and Update installs it", async
   await expect(updateKey()).toHaveCount(0);
   expect(JSON.parse(cli('app', 'list', '--json'))[0].installed.version).toBe(I);
   await shot('dev-updated');
+});
+
+test('back on release and beta, nothing older is offered in place of the nightly', async () => {
+  await on('Release');
+  await expect(card().locator('.af')).toContainText(I);
+  await expect(updateKey()).toHaveCount(0);
+  await on('Beta');
+  await expect(updateKey()).toHaveCount(0);
+  await shot('release-after-nightly');
 });

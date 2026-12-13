@@ -99,8 +99,8 @@ Install the apps from the Launcher's **Apps** page (**Install**), or from a term
 
    paperboat app install simplicial
 
-An app installs the newest version on your channel (on beta or dev, its newest release while it has no beta or
-nightly yet), with the runtimes it uses.
+An app installs the newest version on your channel (below: on beta, the newer of its newest beta and newest release),
+with the runtimes it uses.
 
 .. _update-channels:
 
@@ -108,15 +108,19 @@ Update channels
 ---------------
 
 Paperboat and every app follow the same rule: each channel offers its newest, and only when it is newer than what
-you have.
+you have, so switching channels never moves you back; a fresh install takes the same newest.
 
 - **release** (the default): the newest release, tested versions only.
-- **beta**: the newest beta, the next version early. A beta channel never offers a release or a nightly: an app at
-  release 0.5.1 is offered nothing while its newest beta is 0.5.1-beta.2.
-- **dev**: main. Each app's CI builds main every night into the GitHub pre-release tagged ``nightly``, its version
-  ``X.Y.Z-nightly.<date>.g<commit>`` (above the release before it), and Update installs it. Paperboat itself has no
-  nightly: the update check names main's newest commit, opens it on GitHub, and you build it from a checkout
-  (:doc:`../technical/building`).
+- **beta**: the newest of beta and release, the next version early. An app at release 0.5.1 whose newest beta is
+  0.5.1-beta.2 is offered its newest release 0.6.0; an app whose last beta is a year old installs and updates to its
+  newest release.
+- **dev**: the newest of nightly, beta and release. Each app's CI builds main every night into the GitHub pre-release
+  tagged ``nightly``, its version ``X.Y.Z-nightly.<date>.g<commit>`` (above the release before it), and Update installs
+  it. Paperboat itself has no nightly: the update check names main's newest commit when yours isn't built from it,
+  opens it on GitHub, and you build it from a checkout (:doc:`../technical/building`); main has no package.
+
+A version with a ``-`` part (``0.6.1-beta.1``, ``0.6.1-rc1``) is a beta, one without a release, whatever GitHub's
+pre-release flag says.
 
 ``paperboat channel`` shows the channel and ``paperboat channel beta`` sets it (kept in
 ``<PAPERBOAT_HOME>/config.toml`` as ``channel``); the Launcher has it in **Settings › Launcher**. The

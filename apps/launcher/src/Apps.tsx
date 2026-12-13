@@ -13,7 +13,7 @@ import type {Goto} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
 import {appIcon} from './Packages.tsx';
-import {offerOf, shortVersion} from './channel.ts';
+import {offerOf, pickOf, shortVersion} from './channel.ts';
 import {updateLabel} from './update.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
@@ -66,20 +66,18 @@ export function Apps({
   act,
   show,
   want,
+  channel,
   onPackage,
 }: {
   client: Client;
   act: Act;
   show: Show;
   want?: Goto;
+  /** the selected update channel, from the Launcher's `about`: the cards follow a change in Settings at once (P4) */
+  channel: string;
   onPackage: (name: string) => void;
 }) {
   const {apps, sessions, jobs, packages} = useStore(client, s => s);
-  const [channel, setChannel] = useState('');
-  useEffect(
-    () => void client.run('channel').then(j => j.state === 'done' && setChannel((j.result as {channel: string}).channel)),
-    [client],
-  );
   // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed; and when
   // each index was read, for the head
   const [index, setIndex] = useState<IndexPackage[]>([]);
@@ -139,7 +137,7 @@ export function Apps({
             {apps.length} apps · {installed} installed{inIndex ? ` · ${inIndex} in the index` : ''}
             {available ? ` · ${available} available` : ''}
             {oldest ? ` · ${oldest.name} read ${ago(oldest.fetched!)}` : ''}
-            {absent ? ` · ${absent} not on ${channel}` : ''}
+            {absent ? ` · ${absent} with no release yet` : ''}
             {limited
               ? ` · GitHub limit reached, retrying at ${new Date(limited.retry * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
               : ''}
@@ -326,13 +324,15 @@ function AppCard({
   const card = useRef<HTMLElement>(null);
   useEffect(() => void (picked && card.current?.scrollIntoView({block: 'nearest'})), [picked]);
   const linked = Boolean(a.installed?.from);
-  // what the selected channel offers, by the rule Check for updates follows too (channel.ts; the owner, 2026-12-13)
-  const offer =
-    a.installed && !linked
-      ? offerOf(channel, a.installed, a.newest ?? (typeof a.available === 'string' ? {[channel]: a.available} : null))
-      : null;
+  // what the selected channel offers, by the rule Check for updates follows too (channel.ts; the owner, 2026-12-13),
+  // from each channel's newest, so a channel changed in Settings shows here at once
+  const newest = a.newest ?? (typeof a.available === 'string' ? {[channel]: a.available} : null);
+  const offer = a.installed && !linked ? offerOf(channel, a.installed, newest) : null;
   const newer = offer?.version ?? '';
-  const absent = !a.installed && a.available === false; // no release yet: greyed, a checkout still installs
+  // what installing takes on this channel; an index's app on release: its package's version (`available`)
+  const available =
+    a.source === 'index' && channel === 'release' ? a.available : a.newest ? (pickOf(channel, a.newest)?.version ?? false) : a.available;
+  const absent = !a.installed && available === false; // no release of any kind yet: greyed, a checkout still installs
   const items: MenuEntry[] = [
     {id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom},
   ];
@@ -348,15 +348,7 @@ function AppCard({
         ) : (
           <Pill
             state={a.installed ? 'idle' : 'plain'}
-            label={
-              a.installed
-                ? 'installed'
-                : absent
-                  ? `not on ${channel || 'this channel'}`
-                  : a.source === 'index'
-                    ? 'in the index'
-                    : 'available'
-            }
+            label={a.installed ? 'installed' : absent ? 'no release yet' : a.source === 'index' ? 'in the index' : 'available'}
           />
         )}
       </div>
@@ -379,7 +371,7 @@ function AppCard({
                 title={`${a.package} on the Packages page`}
                 onClick={() => onPackage(a.package!)}
               >
-                {a.package} {a.installed?.version ?? a.available}
+                {a.package} {a.installed?.version ?? available}
               </button>
               {offer && <span className="newer mono">→ {shortVersion(offer)}</span>}
               {more && <span className="more">· {more}</span>}
@@ -392,9 +384,9 @@ function AppCard({
               {a.installed ? (
                 <span className="mono">{linked ? 'your checkout' : a.installed.version}</span>
               ) : absent ? (
-                <span className="muted">none on {channel || 'this channel'} yet</span>
+                <span className="muted">no release yet</span>
               ) : (
-                <span className="muted">{a.available ? <span className="mono">{a.available}</span> : 'from the newest release'}</span>
+                <span className="muted">{available ? <span className="mono">{available}</span> : 'from the newest release'}</span>
               )}
             </dd>
           </>
@@ -434,7 +426,7 @@ function AppCard({
             kind="primary"
             busy={Boolean(job)}
             disabled={absent}
-            title={absent ? `${a.label} has no release on the ${channel} channel yet` : undefined}
+            title={absent ? `${a.label} has no release yet` : undefined}
             onClick={onInstall}
           >
             Install

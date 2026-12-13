@@ -263,7 +263,8 @@ Updates
 **Check for updates** (top right) shows an update only when your channel has a newer version than yours
 (:ref:`the rule <update-channels>` every app's card follows too), with one key, as an app's card has: **Update to
 <version>**, the only consent. On dev, Paperboat has no nightly: the key names main's newest commit and opens it on
-GitHub. With **Check and ask** it checks at start and every six hours, and asks once for each version. A restart that
+GitHub. Changing the channel in Settings updates the app cards at once, and an update offer still on screen checks
+again on the new channel. With **Check and ask** it checks at start and every six hours, and asks once for each version. A restart that
 would end running work says what first.
 
 .. note:: TODO: the update toast step by step. Screenshot needed: ``paperboat-launcher-update-light.webp``.

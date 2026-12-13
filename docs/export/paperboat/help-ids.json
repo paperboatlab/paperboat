@@ -166,7 +166,7 @@
     {
       "id": "paperboat.msg.no-release-yet",
       "kind": "message",
-      "title": "{app} has no release on the {channel} channel yet; --from <folder> installs a checkout"
+      "title": "{app} has no release yet; --from <folder> installs a checkout"
     },
     {
       "id": "paperboat.msg.no-release",
@@ -546,7 +546,7 @@
     {
       "id": "paperboat.msg.dev-channel",
       "kind": "message",
-      "title": "the dev channel builds from main: update your checkout"
+      "title": "Paperboat has no package of main to install: on dev, build main from a checkout"
     },
     {
       "id": "paperboat.msg.packages-wrong-runtime",
