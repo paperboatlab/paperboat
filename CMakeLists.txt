@@ -130,7 +130,15 @@ target_link_libraries(paperboatd PRIVATE paperboat::runtime tomlplusplus::tomlpl
 file(READ src/cli/commands.toml PAPERBOAT_COMMANDS)
 configure_file(src/cli/commands.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/commands.toml)
-add_executable(paperboat src/cli/main.cpp src/cli/update.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp)
+add_executable(paperboat src/cli/main.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
+# the commit it is built from, read at every build: on the dev channel, `update --check` names main's newest commit when
+# it is another
+find_package(Git QUIET)
+add_custom_target(paperboat_commit
+  COMMAND ${CMAKE_COMMAND} -DGIT=${GIT_EXECUTABLE} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/commit.cpp
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/commit.cmake
+  BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp VERBATIM)
+add_dependencies(paperboat paperboat_commit)
 target_compile_definitions(paperboat PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
 target_link_libraries(paperboat PRIVATE paperboat::runtime tomlplusplus::tomlplusplus paperboat_warnings)
 

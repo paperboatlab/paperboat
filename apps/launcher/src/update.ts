@@ -2,17 +2,27 @@
 // --json` in words for toasts, and what a restart has to restart. The CLI does the work; nothing here installs.
 import {compareVersions} from '@paperboatlab/ui';
 import type {Lease, Session} from '@paperboat/client/browser';
+import {offerOf, shortVersion, type Candidate} from './channel.ts';
 import {say, type Said} from './messages.ts';
 
 /** `update --check --json` */
 export interface Check {
   channel: string;
   current: string;
-  newest: {version: string; url: string} | null;
+  /** the commit this Paperboat was built from; "" when unknown */
+  commit?: string;
+  /** the channel's newest: a release, or on dev main's newest commit ({version: "main 0123456", commit, url}) */
+  newest: {version: string; url: string; commit?: string} | null;
+  /** each channel's newest, for the one rule (channel.ts offerOf) */
+  channels?: Partial<Record<string, string | Candidate | null>>;
   update: boolean;
-  /** --install can install it here (Paperboat is from a package); absent when there is nothing newer */
+  /** --install can install it here (Paperboat is from a package); absent when there is nothing newer, and on dev */
   installable?: boolean;
 }
+
+/** What the check offers, by the rule the app cards follow too (channel.ts): null when the channel has nothing newer. */
+export const checkOffer = (c: Check): Candidate | null =>
+  offerOf(c.channel, {version: c.current, commit: c.commit}, c.channels ?? {[c.channel]: c.newest});
 
 /** `update --install --yes --json`, once it installed */
 export interface Installed extends Check {
@@ -28,12 +38,16 @@ export type AutoUpdate = 'off' | 'ask';
 export const CHECK_EVERY_MS = 6 * 3600_000;
 
 /** The check as a toast's words (the catalogue's, messages.ts), never the CLI's text (pb#63). */
-export function checkWords(c: Check): Said {
-  if (c.channel === 'dev') return say('launcher.msg.update-dev');
+export function checkWords(c: Check, offer = checkOffer(c)): Said {
+  if (offer?.commit) return say('launcher.msg.update-main', {commit: shortVersion(offer), version: c.current});
+  if (offer) return say('launcher.msg.update-out', {newest: offer.version, version: c.current, channel: c.channel});
+  if (c.channel === 'dev') return say('launcher.msg.update-dev', {version: c.current});
   if (!c.newest) return say('launcher.msg.update-none-yet', {channel: c.channel, version: c.current});
-  if (!c.update) return say('launcher.msg.up-to-date', {version: c.current, channel: c.channel});
-  return say('launcher.msg.update-out', {newest: c.newest.version, version: c.current, channel: c.channel});
+  return say('launcher.msg.up-to-date', {version: c.current, channel: c.channel});
 }
+
+/** The one key an update offers, as an app's card has it: "Update to 0.7.1", "Update to main 0123456". */
+export const updateLabel = (offer: Candidate) => `Update to ${shortVersion(offer)}`;
 
 // paperboat-launcher-0.2.0-beta.10.x86_64.rpm → paperboat-launcher: short enough for a toast
 const pkgName = (file: string) => /^(paperboat(?:-[a-z]+)?)[-_]\d/.exec(file)?.[1] ?? file;

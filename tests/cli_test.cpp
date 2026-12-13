@@ -1467,6 +1467,123 @@ TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli
   fs::remove_all(kHome);
 }
 
+// The update channels (the owner, 2026-12-13; hub note "Launcher self-update"), on an app's GitHub releases: the owner's
+// example, demo installed at release K (1.0.0), its newest release J (1.1.0), its newest beta K beta (1.0.0-beta.2)
+// and last night's nightly of main I. app list says each channel's newest and what the channel offers; app update
+// installs it, and beta never takes the nightly, though both are pre-releases.
+TEST_CASE("app list and app update follow the selected channel; a nightly is never a beta", "[cli]") {
+  const fs::path data = kHome / "data", gh = kHome / "github", rel = kHome / "release";
+  const std::string I = "1.1.1-nightly.202612130215.g1a2b3c4";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\n";
+  json releases = json::array();
+  for (const auto& [tag, version, pre] : std::vector<std::tuple<std::string, std::string, bool>>{
+           {"nightly", I, true}, {"v1.1.0", "1.1.0", false}, {"v1.0.0", "1.0.0", false}, {"v1.0.0-beta.2", "1.0.0-beta.2", true}}) {
+    const fs::path top = rel / ("demo-" + version), tgz = rel / ("demo-" + version + ".tar.gz");
+    fs::create_directories(top / "bin");
+    std::ofstream(top / "bin" / "serve") << "#!/bin/sh\n";
+    std::ofstream(top / "VERSION") << version << "\n";
+    REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", rel.string(), "demo-" + version}).ok());
+    releases.push_back({{"tag_name", tag}, {"name", version}, {"prerelease", pre}, {"html_url", "u/" + tag}, {"assets", {{{"name", tgz.filename().string()}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", 1}}}}});
+  }
+  fs::create_directories(gh / "repos" / "x" / "demo");
+  std::ofstream(gh / "repos" / "x" / "demo" / "releases") << releases.dump();
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}};
+  // installed at K
+  const auto at_k = [&] {
+    fs::remove_all(kHome / "apps");
+    fs::create_directories(kHome / "apps" / "demo" / "bin");
+    std::ofstream(kHome / "apps" / "demo.toml") << "version = \"1.0.0\"\n";
+  };
+  const auto listed = [&] {
+    const auto r = cli({"app", "list", "--json"}, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text)[0];
+  };
+  const auto update = [&] {
+    const auto r = cli({"app", "update", "demo", "--json"}, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+  at_k();
+  CHECK(listed()["newest"] == json{{"release", "1.1.0"}, {"beta", "1.0.0-beta.2"}, {"dev", I}});
+
+  // release: J
+  REQUIRE(cli({"channel", "release"}).ok());
+  CHECK(listed()["available"] == "1.1.0");
+  CHECK(update()["installed"]["version"] == "1.1.0");
+
+  // beta: nothing, as K is newer than K beta; and never the nightly
+  at_k();
+  REQUIRE(cli({"channel", "beta"}).ok());
+  CHECK(listed()["available"] == "1.0.0-beta.2");
+  const json beta = update();
+  CHECK(beta["updated"] == false);
+  CHECK(beta["installed"]["version"] == "1.0.0");
+
+  // dev: the nightly, I
+  REQUIRE(cli({"channel", "dev"}).ok());
+  CHECK(listed()["available"] == I);
+  const json dev = update();
+  CHECK(dev["updated"] == true);
+  CHECK(dev["installed"]["version"] == I);
+  std::string v;
+  std::getline(std::ifstream(kHome / "apps" / "demo" / "VERSION"), v);
+  CHECK(v == I);
+  CHECK(update()["updated"] == false);  // the newest already
+
+  // an app with no beta yet still installs on beta: its newest release
+  fs::remove_all(kHome / "apps");
+  std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{releases[1], releases[2]}.dump();
+  fs::remove_all(kHome / "cache");
+  REQUIRE(cli({"channel", "beta"}).ok());
+  CHECK(listed()["available"] == "1.1.0");  // what install takes, so its card isn't greyed; beta itself has none
+  CHECK(listed()["newest"]["beta"].is_null());
+  const auto inst = cli({"app", "install", "demo", "--json"}, data, env);
+  INFO(inst.stdout_text << inst.stderr_text);
+  REQUIRE(inst.ok());
+  CHECK(json::parse(inst.stdout_text)["installed"]["version"] == "1.1.0");
+  fs::remove_all(kHome);
+}
+
+// Paperboat itself on each channel: release and beta as the apps (a nightly isn't a beta); dev has no nightly, and
+// names main's newest commit, which the Launcher opens on GitHub: never installable, and refused by --install.
+TEST_CASE("update --check follows the selected channel; on dev it names main's newest commit", "[cli]") {
+  const fs::path gh = kHome / "github", repo = gh / "repos" / "paperboatlab" / "paperboat";
+  const auto put = [](const fs::path& f, const std::string& text) { fs::create_directories(f.parent_path()), std::ofstream(f) << text; };
+  put(repo / "releases", json{{{"tag_name", "nightly"}, {"name", "99.0.1-nightly.202612130215.gabcdef0"}, {"prerelease", true}, {"html_url", "n"}},
+                              {{"tag_name", "v99.0.0-beta.1"}, {"prerelease", true}, {"html_url", "b"}},
+                              {{"tag_name", "v98.0.0"}, {"html_url", "r"}}}
+                             .dump());
+  const std::string sha = "0123456789abcdef0123456789abcdef01234567";
+  put(repo / "commits" / "main", json{{"sha", sha}, {"html_url", "https://github.com/paperboatlab/paperboat/commit/" + sha}, {"commit", {{"committer", {{"date", "2026-12-13T02:15:00Z"}}}}}}.dump());
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}};
+  const auto check = [&](const std::string& ch) {
+    REQUIRE(cli({"channel", ch}).ok());
+    const auto r = cli({"update", "--check", "--json"}, {}, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+  const json release = check("release");
+  CHECK(release["newest"]["version"] == "98.0.0");
+  CHECK(release["update"] == true);
+  CHECK(release["channels"] == json{{"release", "98.0.0"}, {"beta", "99.0.0-beta.1"}, {"dev", "99.0.1-nightly.202612130215.gabcdef0"}});
+  const json beta = check("beta");
+  CHECK(beta["newest"]["version"] == "99.0.0-beta.1");
+  CHECK(beta["update"] == true);
+  const json dev = check("dev");
+  CHECK(dev["update"] == true);
+  CHECK(dev["newest"]["commit"] == sha);
+  CHECK(dev["newest"]["url"] == "https://github.com/paperboatlab/paperboat/commit/" + sha);
+  CHECK(dev["newest"]["version"] == "main 0123456");
+  CHECK_FALSE(dev.contains("installable"));
+  CHECK(cli({"update", "--install", "--yes"}, {}, env).exit_code == 2);
+  fs::remove_all(kHome);
+}
+
 // A name is never a path (pb#177): `app uninstall ../config` removed <home>/config.toml, as if it were an app's marker.
 TEST_CASE("app uninstall and session logs take names, never paths", "[cli]") {
   fs::create_directories(kHome / "apps");

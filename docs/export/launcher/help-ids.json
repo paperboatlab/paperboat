@@ -181,7 +181,12 @@
     {
       "id": "launcher.msg.update-dev",
       "kind": "message",
-      "title": "The dev channel builds from main"
+      "title": "Paperboat is built from main's newest commit"
+    },
+    {
+      "id": "launcher.msg.update-main",
+      "kind": "message",
+      "title": "{commit} is on GitHub"
     },
     {
       "id": "launcher.msg.update-none-yet",
