@@ -23,6 +23,12 @@ Read from ``apps/launcher/src/App.tsx``:
   window goes there. ``--page toolkits``, the page Packages took the place of, opens Packages.
 - **Screenshot and annotate…** (:kbd:`Alt S`, or Ctrl K) takes a screenshot of the window, with no browser prompt, to
   mark up and copy; the Launcher has no folder, so it can't save one (:doc:`screenshots`; from Paperboat 0.6.0).
+- Handed a results file (``paperboat-launcher runs/motor-step.pbr``, or **Open with** Paperboat in your file
+  manager, also while the Launcher runs), it opens the file in the app that wrote it, on the file's folder
+  (from Paperboat 0.7.0, :doc:`/technical/results`). A script's results open in Julix; when the app that
+  wrote it isn't installed, in the first installed app that shows results files. With none installed, a
+  notification says *No app to open <file> in*, and one that couldn't start says *<app> couldn't open
+  <file>* (each has **Learn more**, :doc:`messages-launcher`).
 - The **bell** in the bar keeps what happened: an app started, an install that failed, and every
   package change paperboatd hears of, wherever it was made (see Packages).
 - **F1** opens the docs of what has the focus: a page, a dialog or the rail, else this manual. A notification of a

@@ -715,7 +715,8 @@ form only (there is no folder yet), and its ``name`` must be the package's app a
   from: ``index``, ``file`` for a ``.pbpkg``, ``folder``, ``checkout`` for ``app install --from``, ``release``
   for an app from its GitHub release, installed from ``apps.toml`` or before 0.6.0; an app not installed is ``index`` or ``apps.toml``), ``index``
   (the index's name) and ``signed`` (its index has a key), and ``icon``, the installed app's icon file (its
-  ``app.toml``'s ``icon``, else its ``icon.png``), or null.
+  ``app.toml``'s ``icon``, else its ``icon.png``), or null. From 0.7.0 it also carries ``views``, the file types
+  the app opens without owning them (``["pbr"]``; an empty list when it has none), beside ``opens``.
 - An app from a ``.pbpkg`` (``package install --from <file>``), or from a repository fetched for the install,
   is copied into ``<PAPERBOAT_HOME>/apps/<app>``, as one from an archive is: the folder it was unpacked or
   fetched into goes when the install ends. ``app list`` says "from a file · unverified". One from a package's
@@ -745,7 +746,7 @@ record), is adopted by its package, as toolkits were in P2 (P9 PR 6):
   version could give it one.
 
 An app no index has still installs from ``apps.toml`` and its GitHub release, as before. ``apps.toml`` is made
-from the index in 0.6.0, for older ``paperboat``, and goes in 0.7.0.
+from the index in 0.6.0, for older ``paperboat``, and stays in 0.7.0.
 
 ``package install <name>[@<range>]`` installs from the indexes:
 
@@ -815,7 +816,7 @@ signed by it. A runtime add-on installs from a folder with its ``runtime.toml`` 
 ``apps.toml`` is made from the index for 0.6.0 the same way, for older ``paperboat`` and as the fallback when no
 index is cached: ``scripts/apps_from_index.py <index>`` writes each index app's entry from its ``app.toml``
 (without ``icon``) and its package's ``repo``, and keeps the others as written. CI fails when they differ. It
-goes in 0.7.0.
+stays in 0.7.0.
 
 An older ``paperboat`` reads such an index: ``scripts/old_client_index.sh 0.5.0 [<index>]`` runs that release's
 own client over ``tests/data/index-apps`` (an app's package, its ``<version>/app.toml``, ``paperboat = ">=0.6.0"``, and an
