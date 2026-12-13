@@ -2,8 +2,8 @@
 // `update --check`, `app list` and `app update` follow, for Paperboat and for every app. No network here: main.cpp
 // gives it a repository's releases as GitHub lists them, so the rule is tested on its own (tests/channel_test.cpp).
 //
-// - release: the newest release (not a GitHub pre-release);
-// - beta: the newest beta, a pre-release that is not a nightly;
+// - release: the newest release (not a GitHub pre-release, and no - part in its version);
+// - beta: the newest beta, a pre-release with a - part (0.5.1-beta.2) that is not a nightly;
 // - dev: the newest nightly, the build of main an app's CI publishes each night as the pre-release tagged `nightly`
 //   (its version `X.Y.Z-nightly.<yyyymmddhhmm>.g<commit>`, above the release before it). Paperboat has no nightly: on
 //   dev it names main's newest commit instead (`update --check`).

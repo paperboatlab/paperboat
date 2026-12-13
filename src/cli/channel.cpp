@@ -9,9 +9,16 @@ namespace paperboat::channels {
 
 bool is_nightly(const Release& r) { return r.tag == "nightly" || r.version.find("-nightly.") != std::string::npos; }
 
+namespace {
+
+// A version with a - part (0.5.1-beta.2), as channel.ts tells a pre-release: a + part (build metadata) doesn't count.
+bool pre_version(std::string_view v) { return v.find('-') < v.find('+'); }
+
+}  // namespace
+
 bool on(std::string_view channel, const Release& r) {
-  if (channel == "release") return !r.prerelease && !is_nightly(r);
-  if (channel == "beta") return r.prerelease && !is_nightly(r);
+  if (channel == "release") return !r.prerelease && !pre_version(r.version) && !is_nightly(r);
+  if (channel == "beta") return r.prerelease && pre_version(r.version) && !is_nightly(r);
   if (channel == "dev") return is_nightly(r);
   return false;
 }

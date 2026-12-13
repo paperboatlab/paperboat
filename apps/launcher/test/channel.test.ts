@@ -38,6 +38,7 @@ test('a nightly is never a beta, a release never a nightly', () => {
   assert.ok(!onChannel('release', {version: I}));
   assert.ok(!onChannel('dev', {version: J}));
   assert.ok(!onChannel('release', {version: K_beta}));
+  assert.ok(!onChannel('beta', {version: J})); // as the CLI's channel.cpp: a beta has a - part
 });
 
 test("Paperboat on dev: main's newest commit, when it isn't the one this was built from", () => {

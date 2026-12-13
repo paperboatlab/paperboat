@@ -1539,6 +1539,8 @@ TEST_CASE("app list and app update follow the selected channel; a nightly is nev
   std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{releases[1], releases[2]}.dump();
   fs::remove_all(kHome / "cache");
   REQUIRE(cli({"channel", "beta"}).ok());
+  CHECK(listed()["available"] == "1.1.0");  // what install takes, so its card isn't greyed; beta itself has none
+  CHECK(listed()["newest"]["beta"].is_null());
   const auto inst = cli({"app", "install", "demo", "--json"}, data, env);
   INFO(inst.stdout_text << inst.stderr_text);
   REQUIRE(inst.ok());

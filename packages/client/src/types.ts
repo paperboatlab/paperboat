@@ -28,7 +28,7 @@ export interface App {
   /** The runtimes it uses (`julia@1.11`). */
   runtimes: string[];
   repo: string;
-  /** The newest version on the channel; false: none there yet (greyed); null: GitHub out of reach. */
+  /** What installing takes: the channel's newest, else the newest release; false: no release yet (greyed); null: GitHub out of reach. */
   available?: string | false | null;
   /** Each channel's newest version (release, beta, dev's nightly), or null: what the Launcher's one rule picks from. */
   newest?: {release: string | null; beta: string | null; dev: string | null} | null;

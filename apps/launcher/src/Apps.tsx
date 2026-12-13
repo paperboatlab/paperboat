@@ -332,7 +332,7 @@ function AppCard({
       ? offerOf(channel, a.installed, a.newest ?? (typeof a.available === 'string' ? {[channel]: a.available} : null))
       : null;
   const newer = offer?.version ?? '';
-  const absent = !a.installed && a.available === false; // no release on this channel yet: greyed, a checkout still installs
+  const absent = !a.installed && a.available === false; // no release yet: greyed, a checkout still installs
   const items: MenuEntry[] = [
     {id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom},
   ];

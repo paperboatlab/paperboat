@@ -54,6 +54,12 @@ TEST_CASE("a nightly is never a beta, though both are GitHub pre-releases") {
   CHECK(offered("release", "0.5.0", {{I, "nightly", false}}).empty());
 }
 
+TEST_CASE("release and beta are told by the flag and the version alike, as the Launcher's channel.ts tells them") {
+  CHECK(offered("release", "0.5.0", {{K_beta, "v" + K_beta, false}}).empty());  // a - part is never a release
+  CHECK(offered("beta", "0.5.0", {{J, "v" + J, true}}).empty());              // a pre-release with none is no beta
+  CHECK(offered("release", "0.5.0", {{"0.6.0+build.1", "v0.6.0+build.1", false}}) == "0.6.0+build.1");
+}
+
 TEST_CASE("dev offers the newest nightly when it is newer, never a release or a beta") {
   CHECK(offered("dev", I, kArticula).empty());
   CHECK(offered("dev", "0.6.1", kArticula).empty());  // a release past the nightly: nothing older is offered

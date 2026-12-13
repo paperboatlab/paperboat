@@ -61,9 +61,8 @@
 #ifndef PAPERBOAT_VERSION
 #define PAPERBOAT_VERSION "0.0.0-dev"
 #endif
-#ifndef PAPERBOAT_COMMIT  // the commit this was built from; "" when not built from a Git checkout
-#define PAPERBOAT_COMMIT ""
-#endif
+// the commit this was built from; "" when not built from a Git checkout (cmake/commit.cmake writes it at each build)
+const char* paperboat_commit();
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -1530,16 +1529,18 @@ int app_list(Args& a) {
     const std::string name = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
     const json inst = installed(name), origin = app_origin(name, inst);
     const auto from_index = index_app(name);
-    // the newest version on the channel (channel.hpp); false: none there yet (planned, or no beta or nightly yet); null:
-    // GitHub out of reach, or an app with no repo (one of your own, from its folder). On release, an index's app: its
-    // package's newest version there. `newest`: each channel's newest, for the Launcher's one rule (update.ts offerOf).
+    // what `app install` takes (newest_to_install): the channel's newest, else the newest release, so an app with no
+    // beta or nightly yet still installs on beta or dev; false: none at all yet (planned); null: GitHub out of reach, or
+    // an app with no repo (one of your own, from its folder). On release, an index's app: its package's newest version
+    // there. `newest`: each channel's newest, for the Launcher's one rule (channel.ts offerOf).
     json available = nullptr, stale = nullptr, newest = nullptr;  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
     const std::string ch = channel();
     try {
       if (!repo.empty()) {
         const auto list = releases_list(repo, std::chrono::hours(1), &stale);
         newest = newest_by_channel(list);
-        available = newest[ch].is_null() ? json(false) : newest[ch];
+        available = !newest[ch].is_null() ? newest[ch] : newest["release"];
+        if (available.is_null()) available = false;
       }
     } catch (const Failure&) {
     }
@@ -8101,7 +8102,7 @@ int paperboat_update(Args& a) {
     const json c = json::parse(github_get("paperboatlab/paperboat/commits/main"));
     const std::string sha = c.value("sha", std::string());
     newest = {{"version", "main " + sha.substr(0, 7)}, {"commit", sha}, {"url", c.value("html_url", std::string())}, {"date", c.contains("commit") ? c["commit"]["committer"].value("date", std::string()) : std::string()}};
-    behind = !sha.empty() && sha != PAPERBOAT_COMMIT;
+    behind = !sha.empty() && sha != paperboat_commit();
     by_channel["dev"] = newest;
   } else {
     const auto list = releases_list("paperboatlab/paperboat");
@@ -8109,7 +8110,7 @@ int paperboat_update(Args& a) {
     behind = channels::offer(ch, PAPERBOAT_VERSION, as_releases(list)).has_value();
     by_channel = newest_by_channel(list);
   }
-  json out = {{"channel", ch}, {"current", PAPERBOAT_VERSION}, {"commit", PAPERBOAT_COMMIT}, {"newest", newest}, {"channels", by_channel}, {"update", behind}};
+  json out = {{"channel", ch}, {"current", PAPERBOAT_VERSION}, {"commit", paperboat_commit()}, {"newest", newest}, {"channels", by_channel}, {"update", behind}};
   if (behind && ch != "dev") {  // whether --install can install it here: a package of ours is (a build from source can't)
     const update::System sys = this_system();
     out["installable"] = !sys.kind.empty() && !sys.parts.empty();
