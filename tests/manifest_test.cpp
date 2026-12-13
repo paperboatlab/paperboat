@@ -133,6 +133,14 @@ TEST_CASE("versions compare numerically and match by prefix", "[manifest]") {
   CHECK(compare_versions("0.1.0-beta", "0.1.0-beta.1") < 0);
   CHECK(compare_versions("0.1.0-beta.2", "0.1.0-beta.2") == 0);
   CHECK(compare_versions("0.2.0-beta.1", "0.1.0") > 0);
+  // a nightly of main is above every beta and rc of its version, below the release; each night above the last
+  CHECK(compare_versions("0.7.0-nightly.202612130215.g1", "0.7.0-beta.9") > 0);
+  CHECK(compare_versions("0.7.0-nightly.202612130215.g1", "0.7.0-rc1") > 0);
+  CHECK(compare_versions("0.7.0-nightly.202612130215.g1", "0.7.0-rc.2") > 0);
+  CHECK(compare_versions("0.7.0-rc1", "0.7.0-nightly.202612130215.g1") < 0);
+  CHECK(compare_versions("0.7.0-nightly.202612130215.g1", "0.7.0") < 0);
+  CHECK(compare_versions("0.7.0-nightly.202612130215.g1", "0.8.0-rc1") < 0);
+  CHECK(compare_versions("0.7.0-nightly.202612140215.g0", "0.7.0-nightly.202612130215.gf") > 0);
   CHECK(version_matches("1.11", "1.11.6"));
   CHECK(version_matches("1.11", "1.11.6-r2"));
   CHECK_FALSE(version_matches("1.1", "1.11.6"));

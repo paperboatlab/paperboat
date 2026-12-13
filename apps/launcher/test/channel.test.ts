@@ -96,8 +96,31 @@ test("versions in SemVer's order, as the CLI's: each night above the last, all b
   assert.ok(compareVersions('0.6.1-nightly.202612130215.g0000000', '0.6.1-nightly.202612120215.gfffffff') > 0);
   assert.ok(compareVersions('0.6.1-nightly.202612130215.g1', '0.6.0') > 0);
   assert.ok(compareVersions('0.6.1-nightly.202612130215.g1', '0.6.1') < 0);
+  // a nightly of main is above every beta and rc of its version, as the CLI's
+  assert.ok(compareVersions('0.7.0-nightly.202612130215.g1', '0.7.0-beta.9') > 0);
+  assert.ok(compareVersions('0.7.0-nightly.202612130215.g1', '0.7.0-rc1') > 0);
+  assert.ok(compareVersions('0.7.0-rc1', '0.7.0-nightly.202612130215.g1') < 0);
+  assert.ok(compareVersions('0.7.0-nightly.202612130215.g1', '0.7.0') < 0);
+  assert.ok(compareVersions('0.7.0-nightly.202612130215.g1', '0.8.0-rc1') < 0);
   assert.ok(compareVersions('0.5.1', '0.5.1-beta.2') > 0);
   assert.ok(compareVersions('0.5.1-beta.10', '0.5.1-beta.2') > 0);
   assert.ok(compareVersions('v1.0.0', '1.0.0') === 0);
   assert.ok(Number.isNaN(compareVersions('main 0123456', '1.0.0')));
+});
+
+test('dev follows main: a nightly built after a beta or rc of the next version is offered over it', () => {
+  const beta = '0.7.0-beta.1',
+    rc = '0.7.0-rc1',
+    night = '0.7.0-nightly.202612140215.gabcdef0',
+    later = '0.7.0-nightly.202612150215.g1234567';
+  assert.deepEqual(offerOf('dev', at('0.6.0'), {release: '0.6.0', beta, nightly: night}), {version: night});
+  assert.deepEqual(offerOf('dev', at(beta), {release: '0.6.0', beta, nightly: night}), {version: night});
+  assert.equal(offerOf('dev', at(night), {release: '0.6.0', beta, nightly: night}), null);
+  assert.deepEqual(offerOf('beta', at('0.6.0'), {release: '0.6.0', beta, nightly: night}), {version: beta}); // beta never takes it
+  assert.deepEqual(offerOf('dev', at(night), {release: '0.6.0', beta, rc, nightly: later}), {version: later});
+  assert.deepEqual(offerOf('dev', at(rc), {release: '0.6.0', beta, rc, nightly: later}), {version: later});
+  assert.deepEqual(offerOf('dev', at(later), {release: '0.7.0', nightly: later}), {version: '0.7.0'}); // 0.7.0 is above its nightlies
+  assert.deepEqual(offerOf('dev', at(later), {release: '0.7.0', nightly: '0.7.1-nightly.202612160215.g7654321'}), {
+    version: '0.7.1-nightly.202612160215.g7654321',
+  });
 });

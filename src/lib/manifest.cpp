@@ -363,6 +363,9 @@ int compare_versions(std::string_view a, std::string_view b) {
   std::string_view p = pre(a), q = pre(b);
   if (p.empty() || q.empty()) return p.empty() == q.empty() ? 0 : p.empty() ? 1
                                                                             : -1;
+  // a nightly of main is above every other pre-release of its version (beta, rc), below the release itself: dev follows main
+  const auto nightly = [](std::string_view s) { return s.substr(0, s.find('.')) == "nightly"; };
+  if (nightly(p) != nightly(q)) return nightly(p) ? 1 : -1;
   // dot-separated: numbers numerically, before words; words as text; fewer parts first
   const auto num = [](std::string_view s) { return !s.empty() && std::ranges::all_of(s, [](char c) { return std::isdigit(static_cast<unsigned char>(c)); }); };
   while (!p.empty() || !q.empty()) {

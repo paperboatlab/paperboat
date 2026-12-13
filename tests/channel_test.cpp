@@ -107,7 +107,10 @@ TEST_CASE("release offers the newest release when it is newer; nothing installed
 
 TEST_CASE("a nightly's version sorts above the release before it, below the next, and each night above the last") {
   CHECK(nightly_version("v0.5.1", "202612130215", "1a2b3c4d5e6f") == "0.5.2-nightly.202612130215.g1a2b3c4");
-  CHECK(nightly_version("0.5.1-beta.2", "202612130215", "abc") == "0.5.2-nightly.202612130215.gabc");
+  // numbered from the newest tag: a beta or rc of X.Y.Z gets X.Y.Z itself, so dev follows main
+  CHECK(nightly_version("0.5.1-beta.2", "202612130215", "abc") == "0.5.1-nightly.202612130215.gabc");
+  CHECK(nightly_version("v0.7.0-rc1+build.5", "202612130215", "abc") == "0.7.0-nightly.202612130215.gabc");
+  CHECK(nightly_version("0.7.0+build.5", "202612130215", "abc") == "0.7.1-nightly.202612130215.gabc");
   CHECK(nightly_version("", "202612130215", "abcdef0") == "0.0.1-nightly.202612130215.gabcdef0");
   const std::vector<Release> nights = {
       {nightly_version("0.5.1", "202612120200", "fffffff"), "nightly", true},
@@ -116,4 +119,27 @@ TEST_CASE("a nightly's version sorts above the release before it, below the next
   CHECK(newest("dev", nights)->version == "0.5.2-nightly.202612130200.g0000000");
   CHECK(offered("dev", "0.5.1", nights) == "0.5.2-nightly.202612130200.g0000000");
   CHECK(offered("dev", "0.5.2", nights).empty());
+}
+
+TEST_CASE("dev follows main: a nightly built after a beta or rc of the next version is offered over it") {
+  const std::string beta = "0.7.0-beta.1", rc = "0.7.0-rc1";
+  // 0.6.0 is the newest release, 0.7.0-beta.1 the newest tag; the nightly built after it is numbered from the beta
+  const auto night = nightly_version(beta, "202612140215", "abcdef0");
+  CHECK(night == "0.7.0-nightly.202612140215.gabcdef0");
+  const std::vector<Release> rels = {{"0.6.0", "v0.6.0", false}, {beta, "v" + beta, true}, {night, "nightly", true}};
+  CHECK(newest("dev", rels)->version == night);
+  CHECK(offered("dev", "0.6.0", rels) == night);
+  CHECK(offered("dev", beta, rels) == night);  // a dev user on the beta moves to main
+  CHECK(offered("dev", night, rels).empty());
+  CHECK(offered("beta", "0.6.0", rels) == beta);  // beta never takes it
+  // a newer nightly replaces it, even with a beta and an rc around
+  const auto later = nightly_version(rc, "202612150215", "1234567");
+  const std::vector<Release> more = {{"0.6.0", "v0.6.0", false}, {beta, "v" + beta, true}, {rc, "v" + rc, true}, {later, "nightly", true}};
+  CHECK(offered("dev", night, more) == later);
+  CHECK(offered("dev", rc, more) == later);  // an rc of 0.7.0 is below a nightly built after it
+  // the release itself ends them: the nightly after it is the next patch
+  const auto next = nightly_version("0.7.0", "202612160215", "7654321");
+  CHECK(next == "0.7.1-nightly.202612160215.g7654321");
+  CHECK(offered("dev", "0.7.0", {{"0.7.0", "v0.7.0", false}, {next, "nightly", true}}) == next);
+  CHECK(offered("dev", later, {{"0.7.0", "v0.7.0", false}}) == "0.7.0");  // 0.7.0 is above its own nightlies
 }
