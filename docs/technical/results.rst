@@ -7,6 +7,12 @@ a folder. The specs are `docs/pbr/container.md
 <https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/container.md>`_ and `docs/pbr/results.md
 <https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/results.md>`_ (pb#500).
 
+Every app shows a results file, and it opens in the app that wrote it (its manifest's ``origin.app``), else
+in the app you are in (from Paperboat 0.7.0). The Launcher, handed a ``.pbr``, does the same: a script's
+results (``origin.app = "script"``) open in Julix, else the first installed app that has ``pbr`` in its
+``views`` (:doc:`config`); with none installed, it says so. The details are in `docs/apps.md
+<https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md>`_.
+
 Python reads and writes it with ``paperboat.results``, and any container with ``paperboat.pbr``. Both
 use only the standard library, and they are on the Python runtime's path
 (``runtimes/python/lib/paperboat``), so every session imports them with nothing to install. Every

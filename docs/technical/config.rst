@@ -56,6 +56,7 @@ app's CI runs.
    commands    = ["hub"]
    hosts       = ["template"]
    opens       = ["md"]
+   views       = ["pbr"]
    uses        = ["julia-package", "python-package"]
 
    [packages]
@@ -95,7 +96,7 @@ app's CI runs.
        (``[[handles]]``), never one paperboat installs itself (``app``, ``runtime``, ``example``); in the
        index, a kind is one app's. An app without it hosts its kinds as before 0.6.0, but adds to no word of
        paperboat's own
-   * - ``opens``, ``uses``, ``packages``
+   * - ``opens``, ``views``, ``uses``, ``packages``
      - as in ``apps.toml``, below
 
 It has no ``version`` and no ``repo``: the version is its package's, and so is where it comes from. A
@@ -140,6 +141,10 @@ docs site reads it too, so an app listed here gets a site at ``/apps/<name>/``. 
      - the add-on kinds it hosts, as in ``app.toml``: ``["toolkit", "subsystem-library"]``
    * - ``opens``
      - the file types it owns, extensions without the dot: ``["md"]``
+   * - ``views``
+     - the file types it opens but doesn't own, in the same form (from Paperboat 0.7.0): every app has
+       ``["pbr"]``, the results file, which opens in the app that wrote it (:doc:`results`). A type is in
+       ``opens`` or in ``views``, never both: ``app check`` and ``app list`` refuse it
    * - ``uses``
      - the add-on kinds it uses: ``["julia-package"]``. ``packages.changed`` for one of them reaches it
        (:doc:`packages`). The kinds its ``addons.toml`` declares count already
