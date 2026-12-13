@@ -30,6 +30,8 @@ export interface App {
   repo: string;
   /** The newest version on the channel; false: none there yet (greyed); null: GitHub out of reach. */
   available?: string | false | null;
+  /** Each channel's newest version (release, beta, dev's nightly), or null: what the Launcher's one rule picks from. */
+  newest?: {release: string | null; beta: string | null; dev: string | null} | null;
   /** GitHub didn't answer, so `available` is the kept copy: its hourly limit is used up, or it is out of reach; asked again at `retry` (Unix time). */
   stale?: {reason: 'limit' | 'offline'; retry: number} | null;
   /** The packages that come with it, as its app.toml pins them (`{julixplot: "0.2.0"}`). */

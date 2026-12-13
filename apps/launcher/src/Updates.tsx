@@ -10,6 +10,7 @@ import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {
   CHECK_EVERY_MS,
+  checkOffer,
   checkWords,
   endsWords,
   progressWords,
@@ -19,11 +20,12 @@ import {
   type Check,
   type Installed,
   type Needs,
+  updateLabel,
 } from './update.ts';
 import {HELP, cliHelp, news, toast} from './docs.ts';
 
 const INSTALL = 'update --install --yes';
-const LATER = 'paperboat.launcher.updates.later'; // the version "Later" put off: "Check and ask" doesn't ask again
+const ASKED = 'paperboat.launcher.updates.later'; // the version "Check and ask" offered: it doesn't ask again
 const isString = (v: unknown): v is string => typeof v === 'string';
 
 interface Ask {
@@ -134,7 +136,10 @@ export function useUpdates({
     [client, show, launcher, onAbout, offerRestart, restart],
   );
 
-  /** `manual`: Check for updates (always says); else "Check and ask" (says only of a version not put off). */
+  /** `manual`: Check for updates (always says); else "Check and ask" (says once of each version). Either offers an
+   *  update only when the selected channel has one (channel.ts, the rule the app cards follow), with one key, as an
+   *  app's card has: Update to <version>. It installs a release; on dev it opens main's newest commit on GitHub, as
+   *  Paperboat has no nightly; a build from source opens the release's page. */
   const check = useCallback(
     async (manual: boolean) => {
       const id = manual ? (note.current = show({...toast('launcher.msg.update-checking'), state: 'working'})) : undefined;
@@ -142,21 +147,27 @@ export function useUpdates({
       if (job.state === 'failed')
         return void (manual && show({id, ...toast('launcher.msg.update-check-failed', {error: job.error ?? ''}), ...cliHelp(job)}));
       const c = job.result as Check,
-        words = checkWords(c);
-      if (!c.update || !c.newest) {
+        offer = checkOffer(c),
+        words = checkWords(c, offer);
+      if (!offer) {
         if (manual) show({id, ...news(words)});
         return void noticeInstalled();
       }
-      const newest = c.newest;
-      if (!manual && readStored(LATER, isString) === newest.version) return;
-      const later = {label: 'Later', run: () => writeStored(LATER, newest.version)};
+      if (!manual) {
+        if (readStored(ASKED, isString) === offer.version) return;
+        writeStored(ASKED, offer.version);
+      }
+      const url = offer.url ?? c.newest?.url ?? '';
       note.current = show({
         id,
         ...news(words),
-        actions: c.installable
-          ? [{label: 'Update now', primary: true, run: () => void install(c)}, later]
-          : // a build from source, or no package of ours: the release's page has the packages
-            [{label: 'Open release', primary: true, run: () => void window.open(newest.url)}, later],
+        actions: [
+          {
+            label: updateLabel(offer),
+            primary: true,
+            run: () => (offer.commit || !c.installable ? void window.open(url) : void install(c)),
+          },
+        ],
       });
     },
     [client, show, install, noticeInstalled],

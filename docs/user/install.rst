@@ -99,26 +99,36 @@ Install the apps from the Launcher's **Apps** page (**Install**), or from a term
 
    paperboat app install simplicial
 
-An app installs the newest release on your channel, with the runtimes it uses.
+An app installs the newest version on your channel (on beta or dev, its newest release while it has no beta or
+nightly yet), with the runtimes it uses.
+
+.. _update-channels:
 
 Update channels
 ---------------
 
-- **release** (the default): tested versions only.
-- **beta**: pre-releases too, the next version early.
-- **dev**: every change on main; there is no package, you build it from a checkout
+Paperboat and every app follow the same rule: each channel offers its newest, and only when it is newer than what
+you have.
+
+- **release** (the default): the newest release, tested versions only.
+- **beta**: the newest beta, the next version early. A beta channel never offers a release or a nightly: an app at
+  release 0.5.1 is offered nothing while its newest beta is 0.5.1-beta.2.
+- **dev**: main. Each app's CI builds main every night into the GitHub pre-release tagged ``nightly``, its version
+  ``X.Y.Z-nightly.<date>.g<commit>`` (above the release before it), and Update installs it. Paperboat itself has no
+  nightly: the update check names main's newest commit, opens it on GitHub, and you build it from a checkout
   (:doc:`../technical/building`).
 
 ``paperboat channel`` shows the channel and ``paperboat channel beta`` sets it (kept in
 ``<PAPERBOAT_HOME>/config.toml`` as ``channel``); the Launcher has it in **Settings › Launcher**. The
-channel decides both which Paperboat release an update offers and which release ``app install`` picks.
+channel decides what ``paperboat update``, ``app update`` and the Launcher's **Update** keys offer, and which version
+``app install`` picks.
 
 .. _updating:
 
 Updating
 ~~~~~~~~
 
-``paperboat update`` says whether a newer release is on your channel. ``paperboat update --install``
+``paperboat update`` says whether a newer version is on your channel. ``paperboat update --install``
 downloads its packages, checks each against the release's SHA-256, and installs them with your system's
 installer, which asks for your password. In the Launcher, **Check for updates** (in About, and in
 **Settings › Launcher**) does the same, and **Automatic updates** there checks at start and every six

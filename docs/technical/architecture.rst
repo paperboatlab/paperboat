@@ -199,7 +199,8 @@ updates; a build from source updates its checkout.
 
 ``--json`` returns ``installed``, ``files`` and ``daemon``. ``$PAPERBOAT_UPDATE_SYSTEM`` and
 ``$PAPERBOAT_UPDATE_RUNNER`` are the tests' stand-ins. The Launcher's side is
-``apps/launcher/src/Updates.tsx``: it checks, offers **Update now**, then **Restart**, which stops an
+``apps/launcher/src/Updates.tsx``: it checks, offers **Update to <version>** by the channel's rule
+(``apps/launcher/src/channel.ts``, the same as the app cards' and as the CLI's ``src/cli/channel.hpp``), then **Restart**, which stops an
 older ``paperboatd`` and relaunches after naming what that ends (:doc:`../user/install`).
 
 Packaging and releases

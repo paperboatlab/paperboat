@@ -254,8 +254,10 @@ Every command as a command line, with the same words and completion as the termi
 Updates
 -------
 
-Paperboat checks for a newer release on your channel (at start and every six hours, with
-**Check and ask**) and asks before it installs; **Update now** is the only consent. A restart that
+**Check for updates** (top right) shows an update only when your channel has a newer version than yours
+(:ref:`the rule <update-channels>` every app's card follows too), with one key, as an app's card has: **Update to
+<version>**, the only consent. On dev, Paperboat has no nightly: the key names main's newest commit and opens it on
+GitHub. With **Check and ask** it checks at start and every six hours, and asks once for each version. A restart that
 would end running work says what first.
 
 .. note:: TODO: the update toast step by step. Screenshot needed: ``paperboat-launcher-update-light.webp``.

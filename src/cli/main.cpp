@@ -27,6 +27,7 @@
 #include "paperboat/version.hpp"
 #include "said.hpp"
 #include "text.hpp"
+#include "channel.hpp"
 #include "update.hpp"
 
 #include <nlohmann/json.hpp>
@@ -59,6 +60,9 @@
 
 #ifndef PAPERBOAT_VERSION
 #define PAPERBOAT_VERSION "0.0.0-dev"
+#endif
+#ifndef PAPERBOAT_COMMIT  // the commit this was built from; "" when not built from a Git checkout
+#define PAPERBOAT_COMMIT ""
 #endif
 
 namespace fs = std::filesystem;
@@ -945,27 +949,79 @@ json releases_of(const std::string& repo, std::chrono::seconds max_age, json* st
   return out;
 }
 
-// GitHub's newest release of `repo` on the channel, or the one tagged v<want>: {version, url, assets: {name: download
-// url}, files: [{name, url, digest, size}]}, or null; throws when GitHub can't be reached.
-json newest_release(const std::string& repo, const std::string& want = "", std::chrono::seconds max_age = {}, json* stale = nullptr) {
+// A GitHub release as the CLI uses it: {version, tag, prerelease, url, assets: {name: download url}, files: [{name,
+// url, digest, size}]}. A nightly's tag is always `nightly`: its version is its name's (channel.hpp).
+json release_json(const json& rel) {
+  std::string tag = rel.value("tag_name", std::string()), version = tag;
+  if (version.starts_with('v')) version.erase(0, 1);
+  if (tag == "nightly") {
+    version = rel.value("name", std::string());
+    if (version.starts_with('v')) version.erase(0, 1);
+  }
+  json assets = json::object(), files = json::array();
+  for (const auto& x : rel.value("assets", json::array())) {
+    assets[x.value("name", "")] = x.value("browser_download_url", "");
+    files.push_back({{"name", x.value("name", "")}, {"url", x.value("browser_download_url", "")}, {"digest", x.contains("digest") && x["digest"].is_string() ? x["digest"] : json("")}, {"size", x.contains("size") && x["size"].is_number() ? x["size"] : json(0)}});
+  }
+  return {{"version", version}, {"tag", tag}, {"prerelease", rel.value("prerelease", false)}, {"url", rel.value("html_url", std::string())}, {"assets", assets}, {"files", files}};
+}
+
+// GitHub's releases of `repo` that aren't drafts, as release_json makes them; throws when GitHub can't be reached.
+std::vector<json> releases_list(const std::string& repo, std::chrono::seconds max_age = {}, json* stale = nullptr) {
   const json all = releases_of(repo, max_age, stale);
   if (!all.is_array()) throw say("paperboat.msg.github-unreachable", {{"what", "the releases of " + github_slug(repo)}});
-  const std::string ch = channel();
-  json newest = nullptr;
-  for (const auto& rel : all) {
-    std::string tag = rel.value("tag_name", std::string());
-    if (tag.starts_with('v')) tag.erase(0, 1);
-    if (rel.value("draft", false)) continue;
-    if (want.empty() ? (ch == "release" && rel.value("prerelease", false)) : tag != want) continue;
-    if (!newest.is_null() && compare_versions(tag, newest["version"].get<std::string>()) <= 0) continue;
-    json assets = json::object(), files = json::array();
-    for (const auto& x : rel.value("assets", json::array())) {
-      assets[x.value("name", "")] = x.value("browser_download_url", "");
-      files.push_back({{"name", x.value("name", "")}, {"url", x.value("browser_download_url", "")}, {"digest", x.contains("digest") && x["digest"].is_string() ? x["digest"] : json("")}, {"size", x.contains("size") && x["size"].is_number() ? x["size"] : json(0)}});
-    }
-    newest = {{"version", tag}, {"url", rel.value("html_url", std::string())}, {"assets", assets}, {"files", files}};
+  std::vector<json> out;
+  for (const auto& rel : all)
+    if (!rel.value("draft", false)) out.push_back(release_json(rel));
+  return out;
+}
+
+std::vector<channels::Release> as_releases(const std::vector<json>& list) {
+  std::vector<channels::Release> out;
+  for (const auto& r : list) out.push_back({r["version"].get<std::string>(), r["tag"].get<std::string>(), r["prerelease"].get<bool>()});
+  return out;
+}
+
+// The release of `list` with this version, or null.
+json release_of(const std::vector<json>& list, const std::optional<channels::Release>& r) {
+  if (r)
+    for (const auto& x : list)
+      if (x["version"] == r->version) return x;
+  return nullptr;
+}
+
+// GitHub's newest release of `repo` on `ch` (channel.hpp: release, beta's betas, dev's nightly), or the one tagged
+// v<want>, as release_json makes it; or null. Throws when GitHub can't be reached.
+json newest_release(const std::string& repo, const std::string& want = "", std::chrono::seconds max_age = {}, json* stale = nullptr,
+                    const std::string& ch = channel()) {
+  const auto list = releases_list(repo, max_age, stale);
+  if (!want.empty()) {
+    for (const auto& r : list)
+      if (r["version"] == want) return r;
+    return nullptr;
   }
-  return newest;
+  return release_of(list, channels::newest(ch, as_releases(list)));
+}
+
+// Each channel's newest version of `repo` ({release, beta, dev}: a version, or null when it has none): what the
+// Launcher's one rule (apps/launcher/src/update.ts offerOf) picks from. Empty when GitHub can't be reached.
+json newest_by_channel(const std::vector<json>& list) {
+  json out = json::object();
+  const auto rs = as_releases(list);
+  for (const char* ch : {"release", "beta", "dev"}) {
+    const auto n = channels::newest(ch, rs);
+    out[ch] = n ? json(n->version) : json(nullptr);
+  }
+  return out;
+}
+
+// What installing takes (not updating): the channel's newest, else its newest release, so that an app or a toolkit with
+// no beta or nightly yet still installs on beta or dev.
+json newest_to_install(const std::string& repo, std::chrono::seconds max_age = {}, json* stale = nullptr) {
+  const auto list = releases_list(repo, max_age, stale);
+  const auto rs = as_releases(list);
+  const auto n = channels::newest(channel(), rs);
+  return release_of(list, n ? n : channels::newest("release", rs));
 }
 
 // A session: an app server paperboat started, one record in <runtime dir>/sessions.
@@ -1474,17 +1530,23 @@ int app_list(Args& a) {
     const std::string name = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
     const json inst = installed(name), origin = app_origin(name, inst);
     const auto from_index = index_app(name);
-    // the newest version on the channel; false: none there yet (planned, or only on beta); null: GitHub out of reach,
-    // or an app with no repo (one of your own, from its folder). An index's app: its package's newest version there.
-    json available = nullptr, stale = nullptr;  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
+    // the newest version on the channel (channel.hpp); false: none there yet (planned, or no beta or nightly yet); null:
+    // GitHub out of reach, or an app with no repo (one of your own, from its folder). On release, an index's app: its
+    // package's newest version there. `newest`: each channel's newest, for the Launcher's one rule (update.ts offerOf).
+    json available = nullptr, stale = nullptr, newest = nullptr;  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
+    const std::string ch = channel();
     try {
-      if (from_index) {
-        available = from_index->version;
-      } else if (!repo.empty()) {
-        const json rel = newest_release(repo, "", std::chrono::hours(1), &stale);
-        available = rel.is_null() ? json(false) : rel["version"];
+      if (!repo.empty()) {
+        const auto list = releases_list(repo, std::chrono::hours(1), &stale);
+        newest = newest_by_channel(list);
+        available = newest[ch].is_null() ? json(false) : newest[ch];
       }
     } catch (const Failure&) {
+    }
+    if (from_index && ch == "release") {
+      available = from_index->version;
+      if (!newest.is_object()) newest = {{"release", nullptr}, {"beta", nullptr}, {"dev", nullptr}};
+      newest["release"] = from_index->version;
     }
     json rts = json::array();
     const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e), views = app_views(e);
@@ -1494,7 +1556,7 @@ int app_list(Args& a) {
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -1788,7 +1850,7 @@ int app_install(Args& a) {
     fs::create_directory_symlink(dir, app_dir(app));
     from = dir.string();
   } else {
-    const json rel = newest_release(e["repo"].value_or(std::string()), want);
+    const json rel = want.empty() ? newest_to_install(e["repo"].value_or(std::string())) : newest_release(e["repo"].value_or(std::string()), want);
     if (rel.is_null())
       throw want.empty() ? say("paperboat.msg.no-release-yet", {{"app", app}, {"channel", channel()}}, 2)
                          : say("paperboat.msg.no-release", {{"version", want}, {"app", app}}, 2);
@@ -1815,6 +1877,23 @@ int app_update(Args& a) {
   const toml::table e = registry_entry(app);
   const json i = installed(app);
   if (i.is_null()) throw say("paperboat.msg.app-not-installed", {{"app", app}}, 2);
+  // beta and dev: the channel's offer (channel.hpp), the app's newest beta or nightly from its GitHub releases when it
+  // is newer than this one; its package from an index has only releases
+  if (const std::string ch = channel(), repo = e["repo"].value_or(std::string()); ch != "release" && i["from"].get<std::string>().empty() && !repo.empty()) {
+    const auto list = releases_list(repo);
+    const json rel = release_of(list, channels::offer(ch, i["version"].get<std::string>(), as_releases(list)));
+    if (!rel.is_null()) {
+      if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+      install_release(app, rel);
+      write_marker(app, rel["version"].get<std::string>(), "");
+      write_desktop_entry(app, e, false);
+      reinstall_hosted_by(a, app);
+      sync_pins(a, app);
+    }
+    if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", !rel.is_null()}}), 0;
+    std::cout << app << " " << installed(app)["version"].get<std::string>() << (rel.is_null() ? " is the newest on " + ch + "\n" : " installed\n");
+    return 0;
+  }
   // installed before 0.6.0 and in an index (P9): adopted at its version if its package has it, else its package
   // installed in its place (the app as it was comes back if that fails)
   if (app_package(app).empty() && i["from"].get<std::string>().empty())
@@ -1867,8 +1946,9 @@ int app_update(Args& a) {
     if (a.json_out) return print_json({{"name", app}, {"installed", i}, {"updated", false}}), 0;
     return std::cout << app << " runs your checkout " << i["from"].get<std::string>() << ": update it there\n", 0;
   }
-  const json rel = newest_release(e["repo"].value_or(std::string()));
-  const bool newer = !rel.is_null() && compare_versions(rel["version"].get<std::string>(), i["version"].get<std::string>()) > 0;
+  const auto list = releases_list(e["repo"].value_or(std::string()));
+  const json rel = release_of(list, channels::offer(channel(), i["version"].get<std::string>(), as_releases(list)));
+  const bool newer = !rel.is_null();
   if (newer) {
     if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
     install_release(app, rel);
@@ -2086,7 +2166,7 @@ json fetch_toolkit(const toml::table& e) {
   const std::string readme_path = kind == "base" ? "engine/toolkit/README.md" : "README.md";
   // the releases first, through their cache and back-off: GitHub not answering them, none of the rest is asked
   json stale = nullptr;
-  const json release = newest_release(repo, "", std::chrono::hours(1), &stale);
+  const json release = newest_to_install(repo, std::chrono::hours(1), &stale);
   if (!stale.is_null()) throw say(stale["reason"] == "limit" ? "paperboat.msg.github-limit" : "paperboat.msg.github-out-of-reach");
   std::vector<std::string> blocks;
   const json tree = json::parse(github_get(slug + "/git/trees/HEAD?recursive=1"));
@@ -8013,10 +8093,24 @@ int paperboat_update(Args& a) {
   const std::string ch = channel();
   const bool install = a.has("--install");
   if (install && ch == "dev") throw say("paperboat.msg.dev-channel", {}, 2);
-  const json newest = ch == "dev" ? json(nullptr) : newest_release("paperboatlab/paperboat");
-  const bool behind = !newest.is_null() && compare_versions(newest["version"].get<std::string>(), PAPERBOAT_VERSION) > 0;
-  json out = {{"channel", ch}, {"current", PAPERBOAT_VERSION}, {"newest", newest}, {"update", behind}};
-  if (behind) {  // whether --install can install it here: a package of ours is (a build from source can't)
+  // the channel's offer (channel.hpp); on dev, Paperboat has no nightly (its CI is too long): main's newest commit,
+  // which Update opens on GitHub, offered when this build isn't of it
+  json newest = nullptr, by_channel = json::object();
+  bool behind = false;
+  if (ch == "dev") {
+    const json c = json::parse(github_get("paperboatlab/paperboat/commits/main"));
+    const std::string sha = c.value("sha", std::string());
+    newest = {{"version", "main " + sha.substr(0, 7)}, {"commit", sha}, {"url", c.value("html_url", std::string())}, {"date", c.contains("commit") ? c["commit"]["committer"].value("date", std::string()) : std::string()}};
+    behind = !sha.empty() && sha != PAPERBOAT_COMMIT;
+    by_channel["dev"] = newest;
+  } else {
+    const auto list = releases_list("paperboatlab/paperboat");
+    newest = release_of(list, channels::newest(ch, as_releases(list)));
+    behind = channels::offer(ch, PAPERBOAT_VERSION, as_releases(list)).has_value();
+    by_channel = newest_by_channel(list);
+  }
+  json out = {{"channel", ch}, {"current", PAPERBOAT_VERSION}, {"commit", PAPERBOAT_COMMIT}, {"newest", newest}, {"channels", by_channel}, {"update", behind}};
+  if (behind && ch != "dev") {  // whether --install can install it here: a package of ours is (a build from source can't)
     const update::System sys = this_system();
     out["installable"] = !sys.kind.empty() && !sys.parts.empty();
   }
@@ -8033,7 +8127,12 @@ int paperboat_update(Args& a) {
     return 0;
   }
   if (a.json_out) return print_json(out), 0;
-  if (ch == "dev") return std::cout << "The dev channel builds from main: update your checkout.\n", 0;
+  if (ch == "dev") {
+    if (!behind) return std::cout << "Paperboat is built from main's newest commit.\n", 0;
+    return std::cout << "main is at " << newest["commit"].get<std::string>().substr(0, 7) << ": " << newest["url"].get<std::string>()
+                     << "\nThe dev channel builds from main: update your checkout.\n",
+           0;
+  }
   if (newest.is_null()) return std::cout << "No releases on the " << ch << " channel yet.\n", 0;
   if (!behind) return std::cout << "Paperboat " << PAPERBOAT_VERSION << " is the newest on " << ch << ".\n", 0;
   std::cout << "Paperboat " << newest["version"].get<std::string>() << " is out (you have " << PAPERBOAT_VERSION << "): "

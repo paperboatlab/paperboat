@@ -13,6 +13,8 @@ import type {Goto} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
 import {appIcon} from './Packages.tsx';
+import {offerOf, shortVersion} from './channel.ts';
+import {updateLabel} from './update.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 /** "2 h ago", "5 min ago", "just now": when an index was read. */
@@ -324,7 +326,12 @@ function AppCard({
   const card = useRef<HTMLElement>(null);
   useEffect(() => void (picked && card.current?.scrollIntoView({block: 'nearest'})), [picked]);
   const linked = Boolean(a.installed?.from);
-  const newer = a.installed && !linked && typeof a.available === 'string' && a.available !== a.installed.version ? a.available : '';
+  // what the selected channel offers, by the rule Check for updates follows too (channel.ts; the owner, 2026-12-13)
+  const offer =
+    a.installed && !linked
+      ? offerOf(channel, a.installed, a.newest ?? (typeof a.available === 'string' ? {[channel]: a.available} : null))
+      : null;
+  const newer = offer?.version ?? '';
   const absent = !a.installed && a.available === false; // no release on this channel yet: greyed, a checkout still installs
   const items: MenuEntry[] = [
     {id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom},
@@ -374,7 +381,7 @@ function AppCard({
               >
                 {a.package} {a.installed?.version ?? a.available}
               </button>
-              {newer && <span className="newer mono">→ {newer}</span>}
+              {offer && <span className="newer mono">→ {shortVersion(offer)}</span>}
               {more && <span className="more">· {more}</span>}
             </dd>
           </>
@@ -415,8 +422,8 @@ function AppCard({
             ) : (
               // only when there is one (M1; QA of 0.6.0, N6: Update on the newest did nothing)
               newer && (
-                <Key size="sm" kind="primary" icon="cloud-download" onClick={onUpdate}>
-                  Update to {newer}
+                <Key size="sm" kind="primary" icon="cloud-download" title={newer} onClick={onUpdate}>
+                  {updateLabel(offer!)}
                 </Key>
               )
             )}

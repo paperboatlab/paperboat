@@ -109,23 +109,67 @@ test('settings: automatic updates are off until asked, and never install on thei
   await page.keyboard.press('Escape');
 });
 
-test('check: the newest release in words, inside the window; nothing downloads before Update now', async () => {
+test('check: the newest release in words, inside the window, with one key; nothing downloads before it', async () => {
   await page.getByRole('button', {name: 'Check for updates'}).click();
   await expect(toast()).toContainText('Paperboat 99.0.0 is out');
   await expect(toast()).toContainText(`you have ${version} · release channel`);
-  await expect(toast().getByRole('button', {name: 'Update now'})).toBeVisible();
+  // one key, as an app's card has (the owner, 2026-12-13)
+  await expect(toast().locator('.toast-acts .key')).toHaveCount(1);
+  await expect(toast().getByRole('button', {name: 'Update to 99.0.0'})).toBeVisible();
   await inWindow();
   await shot('check');
-  await toast().getByRole('button', {name: 'Later'}).click();
+  await toast().getByRole('button', {name: 'Dismiss'}).click();
   await expect(page.locator('.toast')).toHaveCount(0);
   expect(existsSync(said)).toBe(false);
   expect(existsSync(join(home, 'cache/updates'))).toBe(false);
 });
 
+// the selected channel's rule (src/channel.ts, the owner, 2026-12-13): beta offers only a beta, never the release or
+// the nightly; dev names main's newest commit, as Paperboat has no nightly, and its key opens it on GitHub
+test('channels: beta offers no release and no nightly; dev names main\'s newest commit', async () => {
+  const gh = join(home, 'github/repos/paperboatlab/paperboat');
+  const releases = readFileSync(join(gh, 'releases'), 'utf8');
+  writeFileSync(
+    join(gh, 'releases'),
+    JSON.stringify([
+      ...JSON.parse(releases),
+      {tag_name: 'nightly', name: '99.0.1-nightly.202612130215.gabcdef0', prerelease: true, html_url: 'https://example.org/nightly', assets: []},
+    ]),
+  );
+  const sha = '0123456789abcdef0123456789abcdef01234567';
+  mkdirSync(join(gh, 'commits'), {recursive: true});
+  writeFileSync(
+    join(gh, 'commits/main'),
+    JSON.stringify({sha, html_url: `https://github.com/paperboatlab/paperboat/commit/${sha}`, commit: {committer: {date: '2026-12-13T02:15:00Z'}}}),
+  );
+  const channel = (c: string) => execFileSync(bin, ['channel', c], {env});
+  try {
+    channel('beta');
+    await page.getByRole('button', {name: 'Check for updates'}).click();
+    await expect(toast()).toContainText('No releases on the beta channel yet');
+    await expect(toast().locator('.toast-acts .key')).toHaveCount(0);
+    await shot('beta');
+    await toast().getByRole('button', {name: 'Dismiss'}).click();
+
+    channel('dev');
+    await page.getByRole('button', {name: 'Check for updates'}).click();
+    await expect(toast()).toContainText('main 0123456 is on GitHub');
+    await expect(toast()).toContainText(`you have ${version} · dev channel`);
+    await expect(toast().locator('.toast-acts .key')).toHaveCount(1);
+    await expect(toast().getByRole('button', {name: 'Update to main 0123456'})).toBeVisible();
+    await inWindow();
+    await shot('dev');
+    await toast().getByRole('button', {name: 'Dismiss'}).click();
+  } finally {
+    channel('release');
+    writeFileSync(join(gh, 'releases'), releases);
+  }
+});
+
 test('update now, the password refused: nothing changed, and it says so', async () => {
   writeFileSync(exitFile, '126');
   await page.getByRole('button', {name: 'Check for updates'}).click();
-  await toast().getByRole('button', {name: 'Update now'}).click();
+  await toast().getByRole('button', {name: 'Update to 99.0.0'}).click();
   await expect(toast()).toContainText('Paperboat was not updated');
   await expect(toast()).toContainText(`nothing changed: you still have ${version}`);
   await inWindow();
@@ -155,7 +199,7 @@ test('update now, installed: the restart says what it ends, then restarts paperb
   const pid = daemonPid();
   expect(pid).toBeGreaterThan(0);
   await page.getByRole('button', {name: 'Check for updates'}).click();
-  await toast().getByRole('button', {name: 'Update now'}).click();
+  await toast().getByRole('button', {name: 'Update to 99.0.0'}).click();
   await expect(toast()).toContainText('Paperboat 99.0.0 is installed');
   await expect(toast()).toContainText('restart to use it');
   await inWindow();

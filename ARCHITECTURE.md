@@ -63,7 +63,7 @@ flowchart LR
 | `include/paperboat/` | the library's public headers (installed by `paperboat-devel`) | `tests/*_test.cpp` |
 | `src/lib/` | the library: manifests, catalog, backends, the lease manager, packages, indexes | `tests/*_test.cpp` |
 | `src/daemon/` | `paperboatd`: the socket server, the cleaner child, signals, idle exit | `tests/manager_test.cpp`, `tests/container_test.cpp` |
-| `src/cli/` | `paperboat`: `commands.toml` (the command registry), `main.cpp` (every command), `update.cpp` (self-update decisions) | `tests/cli_test.cpp`, `tests/update_test.cpp` |
+| `src/cli/` | `paperboat`: `commands.toml` (the command registry), `main.cpp` (every command), `update.cpp` (self-update decisions), `channel.cpp` (what each update channel offers) | `tests/cli_test.cpp`, `tests/update_test.cpp`, `tests/channel_test.cpp` |
 | `src/station/` | `paperboat-station` | `tests/station_host_test.cpp` |
 | `packages/client/` | `@paperboat/client`: the front ends' state and actions, over the CLI | `packages/client/test/` |
 | `apps/cli/` | `@paperboat/cli`, the terminal UI. Not an app: `apps/` holds the front ends | `apps/cli/test/` |
@@ -168,6 +168,7 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 | change a Launcher page | `apps/launcher/src/<Page>.tsx`; new text in `messages.ts`, a new help id in `docs.ts`, then `npm run docs:export -w @paperboat/launcher` |
 | change what the front ends know | `packages/client/src/client.ts` (and `test/cli.test.ts`, which runs against the real CLI) |
 | change self-update | `src/cli/update.cpp` decides (`tests/update_test.cpp`); the `update --install` section of `main.cpp` runs it |
+| change what a channel offers | `src/cli/channel.cpp` (`tests/channel_test.cpp`) for `update --check`, `app list` and `app update`; the Launcher's same rule is `apps/launcher/src/channel.ts` (`apps/launcher/test/channel.test.ts`), for Check for updates and the app cards |
 | change packaging | `CMakeLists.txt` (`install`, CPack), `cmake/`, `apps/launcher/electron-builder.cjs`, `.github/workflows/package.yml` |
 | bump the version | `project(paperboat VERSION …)` in `CMakeLists.txt`, `apps/cli/package.json`, `apps/launcher/package.json` and `package-lock.json` together; `scripts/check_version.py` checks they agree |
 
