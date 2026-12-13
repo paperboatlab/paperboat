@@ -139,7 +139,7 @@ export const MESSAGES = msg([
     level: 'info',
     from: 'page',
     title: 'Checking for updates',
-    meaning: 'The Launcher asks GitHub for the newest release on your channel.',
+    meaning: "The Launcher asks GitHub for the newest version on your channel (on Dev, Paperboat's is main's newest commit).",
     fix: 'Nothing to do.',
   },
   {
@@ -199,7 +199,8 @@ export const MESSAGES = msg([
     title: 'Paperboat {newest} is out',
     detail: 'you have {version} · {channel} channel',
     params: {newest: 'the new version', version: 'the version you have', channel: 'the update channel'},
-    meaning: 'A newer version is out on your channel: on Release a release, on Beta a beta.',
+    meaning:
+      'A newer version is out on your channel: on Release a release, on Beta a beta or a release, on Dev a nightly, a beta or a release.',
     fix: 'Update installs it (it may ask for your password).',
   },
   {

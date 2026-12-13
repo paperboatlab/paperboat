@@ -115,8 +115,8 @@ you have, so switching channels never moves you back; a fresh install takes the 
   0.5.1-beta.2 is offered its newest release 0.6.0; an app whose last beta is a year old installs and updates to its
   newest release.
 - **dev**: the newest of nightly, beta and release. Each app's CI builds main every night into the GitHub pre-release
-  tagged ``nightly``, its version ``X.Y.Z-nightly.<date>.g<commit>`` (above the release before it), and Update installs
-  it. Paperboat itself has no nightly: the update check names main's newest commit when yours isn't built from it,
+  tagged ``nightly``, its version ``X.Y.Z-nightly.<date>.g<commit>`` (above the newest tag before it, a beta or rc included), and Update
+  installs it. Paperboat itself has no nightly: the update check names main's newest commit when yours isn't built from it,
   opens it on GitHub, and you build it from a checkout (:doc:`../technical/building`); main has no package.
 
 A version with a ``-`` part (``0.6.1-beta.1``, ``0.6.1-rc1``) is a beta, one without a release, whatever GitHub's

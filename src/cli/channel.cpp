@@ -41,7 +41,9 @@ std::optional<Release> offer(std::string_view channel, std::string_view installe
 
 std::string nightly_version(std::string_view last, std::string_view when, std::string_view commit) {
   if (last.starts_with('v')) last.remove_prefix(1);
-  last = last.substr(0, last.find_first_of("-+"));
+  last = last.substr(0, last.find('+'));
+  const bool pre = last.find('-') != std::string_view::npos;  // a beta or rc of X.Y.Z: the nightly is X.Y.Z's, not the next patch
+  last = last.substr(0, last.find('-'));
   int part[3] = {0, 0, 0};
   for (int i = 0; i < 3 && !last.empty(); ++i) {
     const auto dot = last.find('.');
@@ -49,7 +51,7 @@ std::string nightly_version(std::string_view last, std::string_view when, std::s
     std::from_chars(s.data(), s.data() + s.size(), part[i]);
     last = dot == std::string_view::npos ? std::string_view{} : last.substr(dot + 1);
   }
-  return std::to_string(part[0]) + "." + std::to_string(part[1]) + "." + std::to_string(part[2] + 1) + "-nightly." + std::string(when) + ".g" +
+  return std::to_string(part[0]) + "." + std::to_string(part[1]) + "." + std::to_string(part[2] + (pre ? 0 : 1)) + "-nightly." + std::string(when) + ".g" +
          std::string(commit.substr(0, 7));
 }
 
