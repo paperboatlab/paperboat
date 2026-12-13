@@ -202,11 +202,11 @@ jobs:
       - run: cd build && cpack -G DEB
       - name: the cli deb recommends nodejs (as the rpm does, QA of 0.6.0, NB1)
         run: dpkg-deb -f build/paperboat-cli_*.deb Recommends | tee /dev/stderr | grep -qx nodejs
+      - name: the cli deb depends on git (QA of 0.7.0, P2)
+        run: dpkg-deb -f build/paperboat-cli_*.deb Depends | tee /dev/stderr | grep -qE '(^|, )git(,|$)'
       # the same as rpm-x64's, the postinst stopping it (QA of 0.5.0, B1)
       - name: an upgrade stops a user's idle paperboatd of the release before
         env: { GH_TOKEN: "${{ github.token }}" }
-      - name: the cli deb depends on git (QA of 0.7.0, P2)
-        run: dpkg-deb -f build/paperboat-cli_*.deb Depends | tee /dev/stderr | grep -qE '(^|, )git(,|$)'
         run: |
           curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/paperboatlab/paperboat/releases?per_page=1" |
             node -e 'for (const a of JSON.parse(require("fs").readFileSync(0))[0].assets) if (/^paperboat-(cli|devel)_.*_amd64\.deb$/.test(a.name)) console.log(a.browser_download_url)' |
