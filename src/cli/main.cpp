@@ -723,6 +723,8 @@ struct IndexApp {
 const std::vector<IndexApp>& index_apps(bool fetch = false);
 // Whether indexes are configured but none could be read by index_apps (offline, never fetched): app list says so.
 bool no_index_read();
+// Whether an index's fetch found git not installed: said in place of "offline" (QA of 0.7.0, P2).
+bool& git_found_missing();
 std::string app_package(const std::string& app);
 std::optional<toml::table> package_record(const std::string& name);
 bool index_signed(const std::string& index);  // a key is recorded for it
@@ -1188,6 +1190,13 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   std::string uses;
   for (const auto& k : kinds_used(e, app)) uses += (uses.empty() ? "" : ",") + k;
   env.emplace_back("PAPERBOAT_USES", uses);
+  // the CLI that started it, never another one on PATH (a checkout's build, a test or a sandbox beside an installed
+  // paperboat: that one starts its own paperboatd, QA of 0.7.0, P3): the app's server runs `paperboat` as PAPERBOAT_BIN,
+  // else as found on its PATH, whose first folder is this one's
+  const fs::path here = paths::exe_dir();
+  env.emplace_back("PAPERBOAT_BIN", (here / "paperboat").string());
+  const std::string path_now = std::getenv("PATH") ? std::getenv("PATH") : "";
+  if (!(path_now == here.string() || path_now.starts_with(here.string() + ":"))) env.emplace_back("PATH", here.string() + (path_now.empty() ? "" : ":" + path_now));
   const int pid = ProcessRunner::run_detached(argv, project.empty() ? fs::path(h ? h : "/") : project, env, log);
   if (pid < 0) throw say("paperboat.msg.could-not-start", {{"program", exe.string()}});
   for (int i = 0; i < 300 && !listening(p); ++i) {
@@ -1539,7 +1548,8 @@ int app_list(Args& a) {
   std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
   index_apps(true);  // the indexes refreshed first, as package install does: each app's newest version is its index's
   if (no_index_read())
-    std::cerr << "paperboat: no index could be read (offline, or never fetched): only the apps installed and this Paperboat's own list are shown\n";
+    std::cerr << "paperboat: no index could be read (" << (git_found_missing() ? "git is not installed" : "offline, or never fetched")
+              << "): only the apps installed and this Paperboat's own list are shown\n";
   for (const auto& e : app_entries()) {
     const std::string name = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
     const json inst = installed(name), origin = app_origin(name, inst);
@@ -2044,7 +2054,8 @@ std::string example_at(const fs::path& folder);
 int app_open(Args& a) {
   const std::string app = need_arg(a, "app");
   // --start (the desktop's entry): the window it has, else its Start page, on no folder
-  const bool start = a.has("--start");
+  // a folder given with it is kept (QA of 0.7.0, P9): the folder's session, not the Start page
+  const bool start = a.has("--start") && a.arg(1).empty();
   const fs::path project = start ? fs::path() : fs::absolute(a.arg(1).empty() ? fs::current_path() : fs::path(a.arg(1))).lexically_normal();
   if (!start && !fs::is_directory(project)) throw say("paperboat.msg.not-a-folder", {{"path", project.string()}}, 2);
   bool fresh = false;
@@ -5611,9 +5622,11 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
       fetch_git(s.source, "", fresh);
     } catch (const std::exception& e) {
       fs::remove_all(fresh, ec);  // no copy to fall back on: out of reach, said so (QA N14: index add said "not an index")
+      const bool no_git = std::string(e.what()).ends_with(kGitMissing);  // not offline: git isn't here (QA of 0.7.0, P2)
+      if (no_git) git_found_missing() = true;
       if (!fs::exists(dir, ec)) throw say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", e.what()}}, 1);
       std::ofstream(failed) << now_utc() << "\n";
-      std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (" << e.what() << ")\n";
+      std::cerr << "paperboat: index " << s.name << ": " << (no_git ? "git is missing" : "offline") << ": using the cache from " << text(stamp) << " (" << e.what() << ")\n";
       return false;
     }
     try {
@@ -5769,6 +5782,10 @@ IndexAppsRead& index_apps_read() {
   return r;
 }
 bool no_index_read() { return index_apps_read().none_read; }
+bool& git_found_missing() {
+  static bool missing = false;
+  return missing;
+}
 bool index_signed(const std::string& index) {
   try {
     for (const auto& s : index_sources())
@@ -6977,7 +6994,7 @@ std::string newest_tag(const std::string& url, bool pre) {
   const auto r = ProcessRunner::run_sync({"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
                                           "ls-remote", "--tags", "--refs", "--", url},
                                          {}, {{"GIT_TERMINAL_PROMPT", "0"}}, std::chrono::minutes(2));
-  if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", r.stderr_text}});
+  if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", git_not_run(r) ? kGitMissing : r.stderr_text}});
   std::string best;
   std::istringstream in(r.stdout_text);
   for (std::string line; std::getline(in, line);) {
@@ -7389,11 +7406,18 @@ int index_list(Args& a) {
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No indexes · paperboat index add <name> <folder|git url>\n", 0;
+  // a short word in the column, the error once below (QA N14a: its 250 characters spread the whole table)
   std::vector<std::vector<std::string>> rows;
-  for (const auto& r : out)
-    rows.push_back({r["name"], r["source"], r["packages"].is_null() ? "✗ " + r["error"].get<std::string>() : std::to_string(r["packages"].get<std::size_t>()),
+  std::string errors;
+  for (const auto& r : out) {
+    const std::string err = r["error"].get<std::string>();
+    if (r["packages"].is_null()) errors += (errors.empty() ? "" : "\n") + r["name"].get<std::string>() + ": " + err;
+    rows.push_back({r["name"], r["source"], r["packages"].is_null() ? (err.find("can't be reached") != std::string::npos ? "✗ unreachable" : "✗ unreadable") : std::to_string(r["packages"].get<std::size_t>()),
                     r["platform"].get<bool>() ? "the platform's" : "yours"});
+  }
   print_table({"INDEX", "FROM", "PACKAGES", ""}, rows);
+  if (!errors.empty()) std::cout << "\n"
+                                 << errors << "\n";
   return 0;
 }
 
