@@ -126,21 +126,31 @@ test('check: the newest release in words, inside the window, with one key; nothi
 
 // the selected channel's rule (src/channel.ts, the owner, 2026-12-13): beta offers only a beta, never the release or
 // the nightly; dev names main's newest commit, as Paperboat has no nightly, and its key opens it on GitHub
-test('channels: beta offers no release and no nightly; dev names main\'s newest commit', async () => {
+test("channels: beta offers no release and no nightly; dev names main's newest commit", async () => {
   const gh = join(home, 'github/repos/paperboatlab/paperboat');
   const releases = readFileSync(join(gh, 'releases'), 'utf8');
   writeFileSync(
     join(gh, 'releases'),
     JSON.stringify([
       ...JSON.parse(releases),
-      {tag_name: 'nightly', name: '99.0.1-nightly.202612130215.gabcdef0', prerelease: true, html_url: 'https://example.org/nightly', assets: []},
+      {
+        tag_name: 'nightly',
+        name: '99.0.1-nightly.202612130215.gabcdef0',
+        prerelease: true,
+        html_url: 'https://example.org/nightly',
+        assets: [],
+      },
     ]),
   );
   const sha = '0123456789abcdef0123456789abcdef01234567';
   mkdirSync(join(gh, 'commits'), {recursive: true});
   writeFileSync(
     join(gh, 'commits/main'),
-    JSON.stringify({sha, html_url: `https://github.com/paperboatlab/paperboat/commit/${sha}`, commit: {committer: {date: '2026-12-13T02:15:00Z'}}}),
+    JSON.stringify({
+      sha,
+      html_url: `https://github.com/paperboatlab/paperboat/commit/${sha}`,
+      commit: {committer: {date: '2026-12-13T02:15:00Z'}},
+    }),
   );
   const channel = (c: string) => execFileSync(bin, ['channel', c], {env});
   try {
