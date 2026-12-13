@@ -151,3 +151,9 @@ In some apps
    * - ``Enter``
      - Julix, Malachite
      - Open (in the file tree)
+   * - ``Left``
+     - Simplicial, Julix, Malachite, Articula
+     - Close the folder, or go up a level (in the file tree)
+   * - ``Backspace``
+     - Simplicial, Julix, Malachite, Articula
+     - Go up a level; it never deletes: only ``Del`` moves a row to the trash (in the file tree)
