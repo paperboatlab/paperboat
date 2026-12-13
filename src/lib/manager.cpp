@@ -87,7 +87,42 @@ json to_json(const Lease& l) {
 
 Manager::Manager(Catalog catalog, std::vector<std::unique_ptr<Backend>> backends, ManagerOptions options, EventSink events)
     : catalog_(std::move(catalog)), backends_(std::move(backends)), options_(std::move(options)), events_(std::move(events)) {
+  for (auto& b : backends_) availability_[b->name()];
+  if (options_.probe_later) {
+    probed_ = ready_ = false;
+    return;
+  }
   for (auto& b : backends_) availability_[b->name()] = b->probe();
+}
+
+void Manager::wait_probed() const {
+  std::unique_lock lock(probe_mutex_);
+  probe_cv_.wait(lock, [&] { return probed_; });
+}
+
+void Manager::wait_ready() const {
+  std::unique_lock lock(probe_mutex_);
+  probe_cv_.wait(lock, [&] { return ready_; });
+}
+
+std::vector<std::string> Manager::settle(const std::function<bool(const std::string&)>& daemon_alive) {
+  struct Ready {  // whatever happens, nothing waits for ever
+    Manager& m;
+    ~Ready() {
+      std::lock_guard lock(m.probe_mutex_);
+      m.probed_ = m.ready_ = true;
+      m.probe_cv_.notify_all();
+    }
+  } ready{*this};
+  std::map<std::string, Availability> found;
+  for (auto& b : backends_) found[b->name()] = b->probe();
+  {
+    std::lock_guard lock(probe_mutex_);
+    for (auto& [name, a] : found) availability_[name] = std::move(a);
+    probed_ = true;
+    probe_cv_.notify_all();
+  }
+  return reap(daemon_alive);
 }
 
 Manager::~Manager() = default;
@@ -133,6 +168,7 @@ Backend* Manager::pick_backend(const Manifest& m, const std::string& want, std::
 }
 
 json Manager::acquire(const AcquireRequest& req, int client) {
+  wait_ready();  // the backends probed and the dead daemons' instances reaped (probe_later)
   Later later{*this, {}};  // declared first: emits after the lock is let go
   std::unique_lock lock(mutex_);
   const Manifest* m = catalog_.resolve(req.runtime);
@@ -492,6 +528,10 @@ void Manager::drop_client(int client) {
 }
 
 void Manager::tick() {
+  {
+    std::lock_guard lock(probe_mutex_);
+    if (!ready_) return;  // no lease yet, and nothing to list before the probe
+  }
   std::vector<std::unique_ptr<Lease>> expired;
   std::set<std::string> used;
   // The leases running or idle before the backends are listed: one that starts while they are (its container
@@ -580,6 +620,7 @@ void Manager::tick() {
 }
 
 std::vector<std::string> Manager::reap(const std::function<bool(const std::string&)>& daemon_alive) {
+  wait_probed();
   std::vector<std::string> removed;
   for (auto& b : backends_) {
     if (!availability_[b->name()].ok) continue;
@@ -623,6 +664,10 @@ std::size_t Manager::running() const {
 
 json Manager::backends() {
   json out = json::array();
+  if (!probed()) {  // hello and ping answer at once: what each can do isn't known yet
+    for (auto& b : backends_) out.push_back({{"name", b->name()}, {"available", false}, {"detail", "still being probed"}, {"probing", true}, {"rootless", false}, {"selinux", false}, {"listed", true}});
+    return out;
+  }
   for (auto& b : backends_) {
     const auto& a = availability_[b->name()];
     const std::string no = unavailable(b->name());
@@ -633,6 +678,7 @@ json Manager::backends() {
 }
 
 json Manager::runtimes() {
+  wait_probed();
   json out = json::array();
   for (const auto& m : catalog_.all()) {
     json j = to_json(m);
@@ -786,6 +832,7 @@ void Manager::reinterrupt() {
 }
 
 json Manager::pull(const std::string& runtime, const std::string& backend, ProcessOutputCallback progress) {
+  wait_probed();
   const Manifest* m = catalog_.resolve(runtime);
   if (!m) throw std::runtime_error("unknown runtime \"" + runtime + "\"");
   std::string why;
@@ -819,6 +866,7 @@ json Manager::volumes() {
 }
 
 json Manager::prune(bool dry_run) {
+  wait_ready();  // the reap's: it removes lease folders no live lease owns
   json removed = json::array();
   std::set<std::string> in_use;
   {

@@ -11,12 +11,19 @@ namespace paperboat {
 
 namespace fs = std::filesystem;
 
+bool git_not_run(const ProcessResult& r) {
+  // exec failed: the child's 127 (or no child at all), and nothing on stderr to say why (QA of 0.7.0, P2)
+  return !r.ok() && !r.timed_out && (r.exit_code == 127 || r.exit_code < 0) && r.stderr_text.empty();
+}
+
 namespace {
 
 ProcessResult git(std::vector<std::string> args, const std::string& url, std::chrono::milliseconds timeout) {
   args.insert(args.begin(), {"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
                              "-c", "advice.detachedHead=false"});
-  return ProcessRunner::run_sync(args, {}, {{"GIT_TERMINAL_PROMPT", "0"}}, timeout);
+  auto r = ProcessRunner::run_sync(args, {}, {{"GIT_TERMINAL_PROMPT", "0"}}, timeout);
+  if (git_not_run(r)) r.stderr_text = kGitMissing;
+  return r;
 }
 
 // git's error output inside a message: its lines trimmed and joined with "; ", so a message never ends in a line

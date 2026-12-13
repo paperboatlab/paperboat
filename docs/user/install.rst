@@ -24,6 +24,12 @@ What you need
   ``PATH``, in ``/opt/homebrew/bin`` (Homebrew), ``/usr/local/bin`` (the nodejs.org installer),
   ``/opt/podman/bin`` and Docker's. So they find ``node`` and ``brew`` even when the Launcher is opened from the
   Finder or the Dock, whose ``PATH`` has none of them.
+- **git** fetches the indexes (the apps and packages you can install) and packages that come from a repository. The
+  packages require it (``git-core`` for the rpm, ``git`` for the deb), so dnf and apt install it with them; in 0.7.0
+  and before, a system without it showed, on every command, that the default index "can't be reached", with no
+  reason. Without git, ``paperboat`` now says so (``git is not installed``), not that you are offline; on macOS git
+  comes with the Xcode command line tools (``xcode-select --install``) or ``brew install git``. Apps and
+  packages from a folder or a ``.pbpkg`` still install without it, and so do an app's own releases from GitHub.
 - **Podman** (or Docker) runs the Julia, Python and OpenModelica runtimes in containers. The packages
   suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or
   OpenModelica on your ``PATH``. A C++ station's module is built only in a container: to build or pack one

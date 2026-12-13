@@ -62,7 +62,7 @@ Apps
    * - ``app list``
      - The apps: installed, running and available, from the indexes and this Paperboat's own list, and where each came from (its index, signed or not; your checkout; a file or folder, unverified; a GitHub release)
    * - ``app open <app> [<folder>] [--start] [--no-open]``
-     - Start an app if needed and open its window
+     - Start an app if needed and open its window. ``--start`` (the desktop entry's) opens the window the app has, else its Start page; with a folder as well, the folder wins and is kept
    * - ``app install <app>[@<version>] | <app> --from <folder>``
      - Install an app and the runtimes it uses; an app in an index is its package, with its examples
    * - ``app update <app>``

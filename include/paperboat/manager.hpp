@@ -89,6 +89,9 @@ struct ManagerOptions {
   std::chrono::milliseconds reinterrupt_for{30000};   // how long one interrupt is sent again (a loaded host infers slowly)
   // The clock those two are timed by: tests drive it rather than sleep (pb#241)
   std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now;
+  // The daemon listens first: the backends are probed (podman info, docker info: up to 20 s each) by settle(), on a thread
+  // of its own, and what needs them waits for it. false: the constructor probes, as a test has it.
+  bool probe_later = false;
 };
 
 class Manager {
@@ -109,6 +112,9 @@ class Manager {
   static constexpr int kUnlistedLimit = 3;
   // Remove instances labelled with a daemon that is no longer running. Returns their names.
   std::vector<std::string> reap(const std::function<bool(const std::string& daemon_id)>& daemon_alive);
+  // With ManagerOptions::probe_later: probe every backend, then reap, then let the leases start (acquire waits for it,
+  // runtimes and pull for the probe). Returns what reap removed. Called once, off the thread that listens (QA of 0.7.0, P5).
+  std::vector<std::string> settle(const std::function<bool(const std::string& daemon_id)>& daemon_alive);
   void stop_all();
 
   nlohmann::json runtimes();            // catalog + image state per backend
@@ -164,7 +170,16 @@ class Manager {
 
   Catalog catalog_;
   std::vector<std::unique_ptr<Backend>> backends_;
-  std::map<std::string, Availability> availability_;
+  std::map<std::string, Availability> availability_;  // one entry per backend from the constructor on: never grows
+  mutable std::mutex probe_mutex_;                     // first of all the locks; guards availability_ while probing
+  mutable std::condition_variable probe_cv_;
+  bool probed_ = true, ready_ = true;  // availability_ is filled; and the reap after it is done
+  bool probed() const {
+    std::lock_guard lock(probe_mutex_);
+    return probed_;
+  }
+  void wait_probed() const;
+  void wait_ready() const;
   ManagerOptions options_;
   EventSink events_;
   mutable std::mutex mutex_;

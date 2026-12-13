@@ -470,6 +470,7 @@ int main(int argc, char** argv) {
   options.state = state;
   options.ipc = paths::ipc_dir(socket);  // this daemon's alone, as its lock is, and short enough for a lease's socket (pb#561)
   options.idle_timeout = std::chrono::seconds(idle_timeout);
+  options.probe_later = true;  // listen first: podman info and docker info can take 20 s each on a busy host (QA of 0.7.0, P5)
   if (const char* order = std::getenv("PAPERBOAT_BACKENDS")) {  // "native" or "docker,native"
     options.backend_order.clear();
     std::string s = order;
@@ -498,8 +499,6 @@ int main(int argc, char** argv) {
     if (::write(cleaner_fd, line.data(), line.size()) < 0) log("cleaner is gone");
   };
 
-  for (const auto& name : manager.reap(daemon_alive)) log("reaped " + name + " (its daemon is gone)");
-
   const int listen_fd = listen_on(socket);
   int wake[2];
   if (listen_fd < 0 || posix::pipe_cloexec(wake) != 0) {
@@ -511,6 +510,16 @@ int main(int argc, char** argv) {
   g_wake = wake[1];
   log("serving " + std::string(kControlProtocol) + " on " + socket.string() + " as " + daemon_id);
   g_last_activity = now_s();
+
+  // the engines probed and the dead daemons' instances reaped beside the serving: what needs them waits for it
+  std::thread settling([&] {
+    try {
+      for (const auto& name : manager.settle(daemon_alive)) log("reaped " + name + " (its daemon is gone)");
+    } catch (const std::exception& e) {
+      log(std::string("probing the engines failed: ") + e.what());
+    }
+  });
+  settling.detach();
 
   std::thread signals([&] {
     int sig = 0;
