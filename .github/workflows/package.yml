@@ -18,6 +18,10 @@ concurrency:  # a newer push cancels the run before it on the same branch, main'
 permissions:
   contents: read  # the release job alone writes (the upload)
 
+env:  # the commit a package is built from (cmake/commit.cmake): its container's checkout isn't one Git trusts, so the build
+  # can't ask; without it `update --check` on dev offered main on every check (P2 of the channels' QA)
+  PAPERBOAT_BUILD_COMMIT: ${{ github.sha }}
+
 jobs:
   # A pull request builds and installs the packages only when what makes them changed (CMake and its install rules, the
   # packaging scripts, the Launcher's packaging and dependencies, this workflow), or when it is labelled full-ci; macOS's

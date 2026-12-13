@@ -1,8 +1,13 @@
 # Writes OUT, the commit the checkout at SRC is at ("" when it isn't a Git checkout or GIT is empty), for paperboat's
 # `update --check` on the dev channel. Run at every build (CMakeLists.txt: paperboat_commit), it rewrites OUT only when
-# the commit changed, so a pull is seen without a reconfigure and rebuilds only this one file.
-set(commit "")
-if(GIT)
+# the commit changed, so a pull is seen without a reconfigure and rebuilds only this one file. $PAPERBOAT_BUILD_COMMIT
+# (package.yml sets it to github.sha) wins: a package's build may have no Git checkout to ask, and a package that knows no
+# commit would be offered main on every check (P2 of the channels' QA).
+set(commit "$ENV{PAPERBOAT_BUILD_COMMIT}")
+if(NOT commit MATCHES "^[0-9a-f]+$")
+  set(commit "")
+endif()
+if(GIT AND commit STREQUAL "")
   execute_process(COMMAND ${GIT} rev-parse HEAD WORKING_DIRECTORY ${SRC} OUTPUT_VARIABLE commit
     OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE failed)
   if(failed)

@@ -41,7 +41,7 @@ export const CHECK_EVERY_MS = 6 * 3600_000;
 export function checkWords(c: Check, offer = checkOffer(c)): Said {
   if (offer?.commit) return say('launcher.msg.update-main', {commit: shortVersion(offer), version: c.current});
   if (offer) return say('launcher.msg.update-out', {newest: offer.version, version: c.current, channel: c.channel});
-  if (c.channel === 'dev') return say('launcher.msg.update-dev', {version: c.current});
+  if (c.channel === 'dev' && c.commit) return say('launcher.msg.update-dev', {version: c.current});
   if (!c.newest) return say('launcher.msg.update-none-yet', {channel: c.channel, version: c.current});
   return say('launcher.msg.up-to-date', {version: c.current, channel: c.channel});
 }

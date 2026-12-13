@@ -238,10 +238,10 @@ fix = "Give the folder of the app's checkout (built, when it needs a build)."
 
 [[message]]
 id = "paperboat.msg.no-release-yet"
-title = "{app} has no release on the {channel} channel yet; --from <folder> installs a checkout"
-params = { app = "the app", channel = "your update channel" }
-meaning = "The app hasn't published a release on your channel."
-fix = "Wait for one, change channel (paperboat channel beta), or install a checkout with --from."
+title = "{app} has no release yet; --from <folder> installs a checkout"
+params = { app = "the app" }
+meaning = "The app hasn't published a release of any kind: every channel takes the newest release, beta and dev newer ones too."
+fix = "Wait for one, or install a checkout with --from."
 
 [[message]]
 id = "paperboat.msg.no-release"
@@ -777,9 +777,9 @@ fix = "Run the update again."
 
 [[message]]
 id = "paperboat.msg.dev-channel"
-title = "the dev channel builds from main: update your checkout"
-meaning = "The dev channel has no releases: it is a checkout of main."
-fix = "Pull and build the checkout."
+title = "Paperboat has no package of main to install: on dev, build main from a checkout"
+meaning = "On the dev channel Paperboat's offer is main's newest commit, which has no package (its CI is too long for a nightly)."
+fix = "Build main from a checkout, or switch to beta or release for packages (paperboat channel beta)."
 
 # ── packages: a runtime's ──
 

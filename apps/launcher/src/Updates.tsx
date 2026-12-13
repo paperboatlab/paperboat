@@ -38,17 +38,24 @@ export function useUpdates({
   show,
   launcher,
   auto,
+  channel,
+  shown,
   onAbout,
 }: {
   client: Client;
   show: Show;
   launcher: string;
   auto: AutoUpdate;
+  /** the selected update channel: a change re-checks an offer still on screen (P5) */
+  channel?: string;
+  /** whether the toast with this id is still on screen */
+  shown: (id: number) => boolean;
   onAbout: () => void;
 }) {
   const {instances, sessions} = useStore(client, s => s);
   const note = useRef<number | undefined>(undefined);
   const offered = useRef(''); // the version whose restart was offered, so focus doesn't offer it again
+  const offerNote = useRef<number | undefined>(undefined); // the toast offering an update, its key bound to one channel's offer
   const [ask, setAsk] = useState<Ask | null>(null);
   const [waiting, setWaiting] = useState<Ask | null>(null);
 
@@ -139,10 +146,12 @@ export function useUpdates({
   /** `manual`: Check for updates (always says); else "Check and ask" (says once of each version). Either offers an
    *  update only when the selected channel has one (channel.ts, the rule the app cards follow), with one key, as an
    *  app's card has: Update to <version>. It installs a release; on dev it opens main's newest commit on GitHub, as
-   *  Paperboat has no nightly; a build from source opens the release's page. */
+   *  Paperboat has no nightly; a build from source opens the release's page. `again`: the toast to check in (an
+   *  offer the channel changed under). */
   const check = useCallback(
-    async (manual: boolean) => {
-      const id = manual ? (note.current = show({...toast('launcher.msg.update-checking'), state: 'working'})) : undefined;
+    async (manual: boolean, again?: number) => {
+      const id = manual ? (note.current = show({id: again, ...toast('launcher.msg.update-checking'), state: 'working'})) : undefined;
+      if (again !== undefined) offerNote.current = undefined;
       const job = await client.run('update --check');
       if (job.state === 'failed')
         return void (manual && show({id, ...toast('launcher.msg.update-check-failed', {error: job.error ?? ''}), ...cliHelp(job)}));
@@ -158,7 +167,7 @@ export function useUpdates({
         writeStored(ASKED, offer.version);
       }
       const url = offer.url ?? c.newest?.url ?? '';
-      note.current = show({
+      note.current = offerNote.current = show({
         id,
         ...news(words),
         actions: [
@@ -172,6 +181,15 @@ export function useUpdates({
     },
     [client, show, install, noticeInstalled],
   );
+
+  // the channel changed in Settings: an offer still on screen is the old channel's, so it is checked again in place
+  const was = useRef(channel);
+  useEffect(() => {
+    if (was.current === channel) return;
+    const prev = was.current;
+    was.current = channel;
+    if (prev !== undefined && offerNote.current !== undefined && shown(offerNote.current)) void check(true, offerNote.current);
+  }, [channel, check, shown]);
 
   // "Check and ask": shortly after start, then every six hours
   useEffect(() => {

@@ -191,7 +191,7 @@
     {
       "id": "launcher.msg.update-none-yet",
       "kind": "message",
-      "title": "No releases on the {channel} channel yet"
+      "title": "Paperboat has no release yet"
     },
     {
       "id": "launcher.msg.up-to-date",

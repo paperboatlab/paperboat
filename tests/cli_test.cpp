@@ -1469,8 +1469,9 @@ TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli
 
 // The update channels (the owner, 2026-12-13; hub note "Launcher self-update"), on an app's GitHub releases: the owner's
 // example, demo installed at release K (1.0.0), its newest release J (1.1.0), its newest beta K beta (1.0.0-beta.2)
-// and last night's nightly of main I. app list says each channel's newest and what the channel offers; app update
-// installs it, and beta never takes the nightly, though both are pre-releases.
+// and last night's nightly of main I. app list says each channel's newest (beta: of beta and release; dev: of all
+// three, the owner after QA) and what the channel offers; app update installs it, and beta never takes the nightly,
+// though both are pre-releases.
 TEST_CASE("app list and app update follow the selected channel; a nightly is never a beta", "[cli]") {
   const fs::path data = kHome / "data", gh = kHome / "github", rel = kHome / "release";
   const std::string I = "1.1.1-nightly.202612130215.g1a2b3c4";
@@ -1508,20 +1509,24 @@ TEST_CASE("app list and app update follow the selected channel; a nightly is nev
     return json::parse(r.stdout_text);
   };
   at_k();
-  CHECK(listed()["newest"] == json{{"release", "1.1.0"}, {"beta", "1.0.0-beta.2"}, {"dev", I}});
+  CHECK(listed()["newest"] == json{{"release", "1.1.0"}, {"beta", "1.1.0"}, {"dev", I}});
 
   // release: J
   REQUIRE(cli({"channel", "release"}).ok());
   CHECK(listed()["available"] == "1.1.0");
   CHECK(update()["installed"]["version"] == "1.1.0");
 
-  // beta: nothing, as K is newer than K beta; and never the nightly
+  // beta: J too, the newest of beta and release (K beta is older than K); never the nightly
   at_k();
   REQUIRE(cli({"channel", "beta"}).ok());
-  CHECK(listed()["available"] == "1.0.0-beta.2");
+  CHECK(listed()["available"] == "1.1.0");
   const json beta = update();
-  CHECK(beta["updated"] == false);
-  CHECK(beta["installed"]["version"] == "1.0.0");
+  CHECK(beta["updated"] == true);
+  CHECK(beta["installed"]["version"] == "1.1.0");
+  {
+    const auto r = cli({"app", "update", "demo"}, data, env);
+    CHECK_THAT(r.stdout_text, ContainsSubstring("demo 1.1.0: nothing newer on beta"));
+  }
 
   // dev: the nightly, I
   REQUIRE(cli({"channel", "dev"}).ok());
@@ -1533,18 +1538,30 @@ TEST_CASE("app list and app update follow the selected channel; a nightly is nev
   std::getline(std::ifstream(kHome / "apps" / "demo" / "VERSION"), v);
   CHECK(v == I);
   CHECK(update()["updated"] == false);  // the newest already
+  // back on release and beta, nothing older is offered in place of the nightly
+  for (const char* ch : {"release", "beta"}) {
+    REQUIRE(cli({"channel", ch}).ok());
+    const auto r = cli({"app", "update", "demo"}, data, env);
+    CHECK_THAT(r.stdout_text, ContainsSubstring("demo " + I + ": nothing newer on " + ch));
+  }
 
-  // an app with no beta yet still installs on beta: its newest release
+  // a year-old beta: an app whose last beta is far older than its newest release installs that release on beta, and
+  // one installed at that old beta updates to it (P1 of the QA: julix at 0.1.0-beta.18, its newest release 0.4.1)
   fs::remove_all(kHome / "apps");
-  std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{releases[1], releases[2]}.dump();
+  json old = releases[3];
+  old["tag_name"] = "v0.1.0-beta.18";
+  old["name"] = "0.1.0-beta.18";
+  std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{releases[1], releases[2], old}.dump();
   fs::remove_all(kHome / "cache");
   REQUIRE(cli({"channel", "beta"}).ok());
-  CHECK(listed()["available"] == "1.1.0");  // what install takes, so its card isn't greyed; beta itself has none
-  CHECK(listed()["newest"]["beta"].is_null());
+  CHECK(listed()["available"] == "1.1.0");
+  CHECK(listed()["newest"] == json{{"release", "1.1.0"}, {"beta", "1.1.0"}, {"dev", "1.1.0"}});
   const auto inst = cli({"app", "install", "demo", "--json"}, data, env);
   INFO(inst.stdout_text << inst.stderr_text);
   REQUIRE(inst.ok());
   CHECK(json::parse(inst.stdout_text)["installed"]["version"] == "1.1.0");
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.1.0-beta.18\"\n";
+  CHECK(update()["installed"]["version"] == "1.1.0");
   fs::remove_all(kHome);
 }
 
@@ -1571,16 +1588,29 @@ TEST_CASE("update --check follows the selected channel; on dev it names main's n
   CHECK(release["newest"]["version"] == "98.0.0");
   CHECK(release["update"] == true);
   CHECK(release["channels"] == json{{"release", "98.0.0"}, {"beta", "99.0.0-beta.1"}, {"dev", "99.0.1-nightly.202612130215.gabcdef0"}});
+  CHECK(release["channels"]["beta"] == "99.0.0-beta.1");  // beta's pick: the newest of beta and release
   const json beta = check("beta");
   CHECK(beta["newest"]["version"] == "99.0.0-beta.1");
   CHECK(beta["update"] == true);
   const json dev = check("dev");
+  // this test's paperboat is built from a checkout, so it knows its commit: main's isn't it
+  REQUIRE_FALSE(dev["commit"].get<std::string>().empty());
   CHECK(dev["update"] == true);
   CHECK(dev["newest"]["commit"] == sha);
   CHECK(dev["newest"]["url"] == "https://github.com/paperboatlab/paperboat/commit/" + sha);
   CHECK(dev["newest"]["version"] == "main 0123456");
   CHECK_FALSE(dev.contains("installable"));
-  CHECK(cli({"update", "--install", "--yes"}, {}, env).exit_code == 2);
+  const auto refused = cli({"update", "--install", "--yes"}, {}, env);
+  CHECK(refused.exit_code == 2);
+  CHECK_THAT(refused.stderr_text, !ContainsSubstring("update your checkout"));
+  // main's commit is kept as the releases are: offline, the kept one; nothing kept, words, not curl's (P7 of the QA)
+  fs::remove(repo / "commits" / "main");
+  CHECK(check("dev")["newest"]["commit"] == sha);
+  fs::remove_all(kHome / "cache");
+  const auto offline = cli({"update", "--check"}, {}, env);
+  CHECK(offline.exit_code != 0);
+  CHECK_THAT(offline.stderr_text, ContainsSubstring("could not reach GitHub for main's newest commit of paperboatlab/paperboat"));
+  CHECK_THAT(offline.stderr_text, !ContainsSubstring("curl"));
   fs::remove_all(kHome);
 }
 

@@ -114,7 +114,10 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
     [client],
   );
   useEffect(loadAbout, [loadAbout]);
-  const updates = useUpdates({client, show, launcher: PAPERBOAT_VERSION, auto, onAbout: loadAbout});
+  const shownNow = useRef(toasts);
+  shownNow.current = toasts;
+  const shown = useCallback((id: number) => shownNow.current.some(t => t.id === id), []);
+  const updates = useUpdates({client, show, launcher: PAPERBOAT_VERSION, auto, channel: about?.channel, shown, onAbout: loadAbout});
   // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
   const seen = useRef(new WeakSet<object>());
   const [details, setDetails] = useState<Details | null>(null); // a refusal's whole words, from its toast's Details
@@ -285,6 +288,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
               act={act}
               show={show}
               want={want}
+              channel={about?.channel ?? ''}
               onPackage={name => (setPage('packages'), setWant({page: 'packages', package: name}))}
             />
           )}

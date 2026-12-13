@@ -2,9 +2,13 @@
 // top right's Check for updates (Updates.tsx) and every app's card (Apps.tsx) follow, as the CLI's channel.hpp does
 // for `update --check`, `app list` and `app update`:
 // - release: the newest release;
-// - beta: the newest beta, never a nightly, though both are GitHub pre-releases;
-// - dev: an app's newest nightly (main, built each night); Paperboat has none and names main's newest commit;
-// each only when it is newer than what is installed. Plain TypeScript, tested on its own (test/channel.test.ts).
+// - beta: the newest of beta and release;
+// - dev: the newest of nightly (main, built each night), beta and release; Paperboat has no nightly and names main's
+//   newest commit, newer than any release as main holds the next version;
+// each only when it is newer than what is installed, so switching channels never moves anyone back, and a fresh install
+// takes the same pick (owner, 2026-12-13, after QA). The version tells them apart, as the CLI does: a - part is a beta
+// (or a nightly), none a release; GitHub's pre-release flag doesn't count. Plain TypeScript, tested on its own
+// (test/channel.test.ts).
 
 export type Channel = 'release' | 'beta' | 'dev';
 
@@ -51,30 +55,48 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** Whether `c` belongs on `channel`: a nightly only on dev, a release (no - part) only on release. */
-export function onChannel(channel: string, c: Candidate): boolean {
-  if (c.commit) return channel === 'dev';
-  const pre = /^v?\d+\.\d+\.\d+-/.test(c.version);
-  if (channel === 'release') return !pre && !isNightly(c.version);
-  if (channel === 'beta') return pre && !isNightly(c.version);
-  if (channel === 'dev') return isNightly(c.version);
-  return false;
+export type Stream = 'release' | 'beta' | 'nightly' | 'commit';
+/** Which stream `c` is: main's commit, a nightly, a beta (a - part) or a release. */
+export function streamOf(c: Candidate): Stream {
+  if (c.commit) return 'commit';
+  if (isNightly(c.version)) return 'nightly';
+  return /^v?\d+\.\d+\.\d+-/.test(c.version) ? 'beta' : 'release';
+}
+const TAKES: Record<string, Stream[]> = {release: ['release'], beta: ['release', 'beta'], dev: ['release', 'beta', 'nightly', 'commit']};
+
+/** Whether `channel` takes `c`: release takes releases, beta betas and releases, dev those, nightlies and main. */
+export const onChannel = (channel: string, c: Candidate): boolean => (TAKES[channel] ?? []).includes(streamOf(c));
+
+type Newest = Partial<Record<string, string | Candidate | null>> | null | undefined;
+const candidates = (newest: Newest): Candidate[] =>
+  Object.values(newest ?? {}).flatMap(n => (!n ? [] : [typeof n === 'string' ? {version: n} : n]));
+
+/** The newest of `newest`'s versions (`app list`'s `newest`, `update --check`'s `channels`) that `channel` takes: what
+ *  a fresh install takes, and the offer before it is held against what is installed. main's commit beats every
+ *  version. Null: none. */
+export function pickOf(channel: string, newest: Newest): Candidate | null {
+  let best: Candidate | null = null;
+  for (const c of candidates(newest)) {
+    if (!onChannel(channel, c)) continue;
+    if (!best || (!best.commit && (c.commit || compareVersions(c.version, best.version) > 0))) best = c;
+  }
+  return best;
 }
 
-/** What `channel` offers in place of `installed`, from each channel's newest (`app list`'s `newest`, `update
- *  --check`'s `channels`): that channel's, when it is on it and newer; a commit when it isn't the one installed. Null:
- *  nothing to update to. */
-export function offerOf(
-  channel: string,
-  installed: Installed | null | undefined,
-  newest: Partial<Record<string, string | Candidate | null>> | null | undefined,
-): Candidate | null {
-  const n = newest?.[channel];
-  if (!n) return null;
-  const c = typeof n === 'string' ? {version: n} : n;
-  if (!onChannel(channel, c)) return null;
-  if (!installed) return c;
-  if (c.commit) return c.commit === installed.commit ? null : c;
+/** What `channel` offers in place of `installed`: its pick (pickOf), when it is newer. main's commit is newer when it
+ *  isn't the one installed; from a build whose commit isn't known, only when a version on the channel is newer than
+ *  the one installed (main is newer still), so it isn't offered on every check. Null: nothing to update to. */
+export function offerOf(channel: string, installed: Installed | null | undefined, newest: Newest): Candidate | null {
+  const c = pickOf(channel, newest);
+  if (!c || !installed) return c;
+  if (c.commit)
+    return installed.commit
+      ? c.commit === installed.commit
+        ? null
+        : c
+      : candidates(newest).some(x => !x.commit && onChannel(channel, x) && compareVersions(x.version, installed.version) > 0)
+        ? c
+        : null;
   return compareVersions(c.version, installed.version) > 0 ? c : null;
 }
 
