@@ -161,6 +161,9 @@ jobs:
           rpm -q --requires paperboat-launcher | grep -qx "paperboat-cli = $(rpm -q --qf '%{VERSION}-%{RELEASE}' paperboat-cli)"
           test -f /usr/share/applications/paperboat-launcher.desktop
           test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
+          # Electron's GBM and ALSA, for a system without weak dependencies (QA of 0.6.0, NC1)
+          rpm -q --requires paperboat-launcher | grep -qxF '(mesa-libgbm or libgbm1)'
+          rpm -q --requires paperboat-launcher | grep -qxF '(alsa-lib or libasound2)'
           # main.cjs loads from the asar. The container has neither user namespaces nor CAP_SYS_ADMIN, so no
           # sandbox can start there (a desktop has them); Chromium wants --no-sandbox, as root anyway.
           [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # the CLI's version (pb#145)
@@ -278,6 +281,7 @@ jobs:
           dpkg --compare-versions 0.2.0-0.beta.9 lt 0.2.0-0.beta.10 && dpkg --compare-versions 0.2.0-0.beta.10 lt 0.2.0-1
           test -f /usr/share/applications/paperboat-launcher.desktop
           test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
+          dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -qE '(^|, )libgbm1(,|$)'  # and its GBM (QA of 0.6.0, NC1)
           [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # --no-sandbox: as rpm-launcher-x64's
           sudo apt-get install -y --reinstall ./apps/launcher/release/paperboat-launcher_*.deb
           test -x /usr/bin/paperboat-launcher

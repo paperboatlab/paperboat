@@ -65,6 +65,8 @@ module.exports = {
       'xdg-utils',
       'at-spi2-core',
       '(libuuid or libuuid1)',
+      '(mesa-libgbm or libgbm1)', // Electron's GBM and ALSA: a minimal install (no weak deps) has neither (QA of 0.6.0, NC1)
+      '(alsa-lib or libasound2)',
       `paperboat-cli = ${cli}`,
     ],
     // the /usr/bin link again once an update's old %postun has removed it (linux/posttrans.sh)
@@ -82,6 +84,7 @@ module.exports = {
       'xdg-utils',
       'libatspi2.0-0',
       'libuuid1',
+      'libgbm1',
       'libsecret-1-0',
       'libasound2t64 | libasound2',
       `paperboat-cli (= ${cli})`,

@@ -54,7 +54,9 @@ test('a note: a Julia cell runs, and a JulixPlot figure renders', async ({open, 
   await expect(note.getByRole('button', {name: 'Stop'})).toHaveCount(0, {timeout: 180_000});
   const figures = () =>
     note.evaluate(n => [...n.querySelectorAll('svg, canvas, img')].filter(e => e.getBoundingClientRect().width > 200).length);
-  await expect.poll(figures, {message: 'a figure in the note'}).toBeGreaterThan(0);
+  // the figure comes when the cell is done, and a cold depot precompiles JulixPlot first (minutes, "running · Precompiling
+  // JulixPlot…"): the run's own budget, not the 30 s of an assertion (QA of 0.7.0, P6: Malachite 0.6.1, a figure 0 after 33 s)
+  await expect.poll(figures, {message: 'a figure in the note', timeout: 300_000}).toBeGreaterThan(0);
   await page.mouse.wheel(0, 400);
   await shot(page, info);
 });

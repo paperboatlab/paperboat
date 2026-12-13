@@ -87,6 +87,18 @@ Lint warnings are a baseline to work down and don't fail the check; errors do. `
 `.clang-format` hold the settings, and `scripts/check.sh` is the C++ half. To have `git blame` skip
 the commit that formatted everything: `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
 
+## `npm audit`
+
+`npm audit` reports what is left after the safe updates (QA of 0.7.0, P8): 11 moderate advisories, `glob`, `minimatch` and
+what depends on them (`@electron/asar`, `@electron/universal`, `app-builder-lib`, `dmg-builder`, `electron-builder`,
+`electron-builder-squirrel-windows`, `electron-winstaller`, `rimraf`, `temp`). All come through `electron-builder`, the
+Launcher's packager (a dev dependency, run in CI and by you to make the packages; none of it is in the app), and the
+advisories are a denial of service in a glob pattern a malicious input would have to feed it. Their fix is
+`electron-builder` 27, still an alpha, so they stay until it is released: `npm audit fix --force` would install an older
+`electron-builder` that has them too. `tar` is overridden to 8 in the root `package.json` (`electron-builder` and
+`node-gyp` ask for 7, whose last release has the high advisories), and `cross-spawn` is the lock file's newest.
+Re-check with `npm audit` when `electron-builder` moves, and drop the `tar` override once its own range takes 8.
+
 ## Build and check
 
 **`paperboat`**
