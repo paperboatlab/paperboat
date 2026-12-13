@@ -20,7 +20,7 @@
     "react": "^19.3.1"
   },
   "devDependencies": {
-    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#3ec09d35d9d9bc9322aa1c223119173725426a84",
+    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#5971328c0d21b335802e8e41be6495c03c0c513c",
     "@types/node": "^22.19.0",
     "@types/react": "^19.3.0",
     "esbuild": "^0.28.2",
