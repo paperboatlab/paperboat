@@ -20,6 +20,7 @@ import {
   root,
   sh,
   shot,
+  stopAll,
   test,
   versionOf,
   windowAt,
@@ -158,7 +159,6 @@ test('a .md clicked in Julix turns the window into Malachite; New window opens a
   writeFileSync(join(lab, '.malachite', 'hub.toml'), 'id = "h_morphjourney"\nname = "morph"\nschema = 3\n');
   writeFileSync(join(lab, 'step.md'), '# Step response\n\nThe tank settles in 40 s.\n');
   writeFileSync(join(lab, 'fit.jl'), 'k = 2.5\n');
-  knownBug('paperboat-ui#116', 'morph mode is in no release yet');
   const julix = await openFolder(launcher, await open('julix'), lab);
   const windows = launcher.windows().length;
   await julix.getByRole('treeitem', {name: /^step\.md/}).click();
@@ -168,6 +168,10 @@ test('a .md clicked in Julix turns the window into Malachite; New window opens a
   await expect(julix.getByRole('region', {name: 'Note'})).toContainText('The tank settles in 40 s', {timeout: 60_000});
   expect(launcher.windows()).toHaveLength(windows);
   await shot(julix, info, 'morphed');
+  // the window's session is still Julix's (it serves Malachite's page now), and Julix's card says so until it ends: close
+  // the window and stop it, as between journeys, or the second Open waits for a session that never ends (QA of 0.7.0, P4)
+  await julix.close();
+  await stopAll();
 
   // New window: today's way, a window of its own. settings.json as it was after, pass or fail
   const settings = join(env.PAPERBOAT_HOME, 'settings.json'),

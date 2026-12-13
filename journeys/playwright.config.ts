@@ -1,4 +1,4 @@
-// One project per app (`--project julix`); `together` needs Simplicial and Julix, `launcher` only paperboat.
+// One project per app (`--project julix`); `together` needs Simplicial, Julix and Malachite (a .md clicked in Julix morphs the window into it), `launcher` only paperboat.
 import {defineConfig} from '@playwright/test';
 
 const app = (name: string, ...more: string[]) => ({name, testMatch: [`all.spec.ts`, 'hub.spec.ts', ...more], metadata: {app: name}});

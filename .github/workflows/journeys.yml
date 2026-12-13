@@ -85,7 +85,7 @@ jobs:
       JOURNEYS_DIST: ${{ github.workspace }}/dist
       JOURNEYS_PREFIX: /                                         # the rpms' files where rpm puts them, /opt/paperboat-launcher too
       # what each project's journeys use (Articula's Export station packs with Simplicial's `paperboat pack`)
-      JOURNEYS_APPS: ${{ matrix.project == 'together' && 'simplicial julix' || matrix.project == 'articula' && 'articula simplicial' || matrix.project == 'launcher' && 'none' || matrix.project }}
+      JOURNEYS_APPS: ${{ matrix.project == 'together' && 'simplicial julix malachite' || matrix.project == 'articula' && 'articula simplicial' || matrix.project == 'launcher' && 'none' || matrix.project }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

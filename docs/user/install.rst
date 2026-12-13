@@ -170,11 +170,11 @@ Known limitations
      xattr -dr com.apple.quarantine /Applications/paperboat-launcher.app
 
 - **Linux: x86_64 only**, on Fedora 40, Ubuntu 24.04, Debian 13 or newer (`What you need`_).
-- **Linux: the Launcher's package doesn't require all its libraries.** The rpm doesn't name ``libgbm`` and
-  ``libasound``, and the deb doesn't name ``libgbm``; a desktop usually has them already. On a system without them
-  (dnf with ``install_weak_deps=False``, a minimal install), the Launcher doesn't start: ``libgbm.so.1`` is
-  missing. Install them by hand: ``sudo dnf install mesa-libgbm alsa-lib``, or ``sudo apt install
-  libgbm1`` (`paperboat#538 <https://github.com/paperboatlab/paperboat/issues/538>`_).
+- **Linux: the Launcher's package of 0.7.0 and before doesn't require all its libraries.** Its rpm doesn't name
+  ``libgbm`` and ``libasound``, and its deb doesn't name ``libgbm``; a desktop usually has them already. On a system
+  without them (dnf with ``install_weak_deps=False``, a minimal install), that Launcher doesn't start: ``libgbm.so.1``
+  is missing. Install them by hand: ``sudo dnf install mesa-libgbm alsa-lib``, or ``sudo apt install libgbm1``; the
+  next release's packages require them (`paperboat#538 <https://github.com/paperboatlab/paperboat/issues/538>`_).
 - **Toolkits installed with Paperboat 0.5.0 aren't updated with Simplicial.** ``paperboat app update simplicial``
   installs the toolkits again for the new Simplicial, but not those installed under 0.5.0, and ``package doctor``
   doesn't say them; when ``paperboat check`` says a toolkit isn't loaded, remove its package and install it again
