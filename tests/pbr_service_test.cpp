@@ -1163,7 +1163,11 @@ TEST_CASE("pbr service: a hostile part of one long line is refused at its limit,
     CHECK(a.body.find("events.csv") != std::string::npos);
   }
   SECTION("a row under the limit is read") {
-    file_of(root, "fine.pbr", {{"tables/main.csv", "t,x\n0,1\n1," + std::string(std::size_t{1} << 20, '2') + "\n"}});
+    // 1 MiB of text that doesn't deflate to nothing: a part that does would stop at the ratio, not the row
+    std::mt19937 rng(7);
+    std::string text(std::size_t{1} << 20, 'a');
+    for (auto& c : text) c = static_cast<char>('a' + rng() % 26);
+    file_of(root, "fine.pbr", {{"tables/main.csv", "t,x\n0,1\n1," + text + "\n"}});
     CHECK(over_http(helper.socket, {.route = "results/signals", .query = {{"root", hid}, {"path", "fine.pbr"}}}).status == 200);
   }
   SECTION("GET limits lists the row limit") {
