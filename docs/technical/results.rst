@@ -133,3 +133,13 @@ commit in ``tests/pbr/PIN``, which CI checks (``scripts/pbr-fixtures.py pin-chec
 
    python3 -m unittest discover -s tests/python
    scripts/pbr-fixtures.py pin tests/pbr <commit> --repo .     # take newer fixtures
+
+Results files in C++
+--------------------
+
+The C++ library is ``paperboat::pbr``: its headers are ``include/paperboat/pbr/pbr.hpp`` (any container)
+and ``results.hpp`` (the results kind), its source ``src/pbr``. It ships in ``paperboat-devel``, so
+``find_package(paperboat)`` gives the target ``paperboat::pbr``; Simplicial builds the same folder at a
+paperboat commit. It reads its kinds from the kinds registry, ``docs/pbr/kinds/<kind>.toml`` (installed to
+``share/paperboat/pbr/kinds/``), built into the library so it works alone. ``tests/pbr_test.cpp`` holds it
+to ``docs/pbr/conformance`` itself, byte for byte, in CI's ``linux`` job.

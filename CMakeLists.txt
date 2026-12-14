@@ -116,6 +116,11 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
           COMPONENT cli)
 endif()
 
+# The .pbr container and its results kind (src/pbr, include/paperboat/pbr; paperboat::pbr in paperboat-devel), its
+# kinds from the registry in docs/pbr/kinds. After the station host's find_package: Simplicial's SDK of before the move
+# carries a paperboat::pbr of its own, which paperboat-station keeps.
+add_subdirectory(src/pbr)
+
 # The platform's message catalogue (src/cli/messages.toml, said.hpp), embedded as the command registry is below: the
 # CLI's refusals and paperboatd's, said by id.
 file(READ src/cli/messages.toml PAPERBOAT_MESSAGES)
@@ -156,7 +161,8 @@ install(FILES apps/cli/dist/main.js DESTINATION ${CMAKE_INSTALL_DATADIR}/paperbo
 
 include(CMakePackageConfigHelpers)
 set(PAPERBOAT_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/paperboat)
-install(TARGETS paperboat_runtime EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
+install(TARGETS paperboat_runtime paperboat_pbr EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
+install(DIRECTORY docs/pbr/kinds/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/pbr/kinds COMPONENT devel FILES_MATCHING PATTERN "*.toml")
 install(DIRECTORY include/paperboat DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
 install(EXPORT paperboatTargets NAMESPACE paperboat:: DESTINATION ${PAPERBOAT_CMAKE_DIR} COMPONENT devel)
 configure_package_config_file(cmake/paperboatConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/paperboatConfig.cmake
@@ -187,7 +193,7 @@ set(CPACK_COMPONENT_CLI_DISPLAY_NAME "Paperboat CLI")
 set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and the registries, and paperboat-station (Simplicial's station host)")
 set(CPACK_COMPONENT_CLI_DEPENDS devel)
 set(CPACK_COMPONENT_DEVEL_DISPLAY_NAME "Paperboat development files")
-set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, library and CMake package for paperboat::runtime")
+set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime and paperboat::pbr")
 # rpm: paperboat-cli and paperboat-devel; installing the CLI brings devel
 set(CPACK_RPM_COMPONENT_INSTALL ON)
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)

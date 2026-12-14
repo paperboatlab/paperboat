@@ -1,0 +1,19 @@
+# The results kind (results.md) in the kinds registry: one file per kind, read by the service, the libraries and the
+# kit. This first copy holds what the C++ library (src/pbr) reads; stage 12 (paperboat#585) adds the rest of the
+# kind's rules (label, icon, the app it opens in, data roles, limits, retention, schema).
+kind = "results"
+kind_version = "1.0"
+primary_roles = ["flow", "model", "script", "cell"]  # a [[source]] that decides stale, the first of these
+roles = ["table", "events", "parameters"]            # the kind's part roles, beside the container's
+inline = ["tolerance"]                               # sections directly in the kind's table, written inline
+
+[layout]  # each section's keys in the canonical manifest's order (container.md 2.7), the kind's name first
+results = ["model", "guaranteed", "reference", "tolerance", "run", "solver", "table", "signal", "view"]
+"results.tolerance" = ["rtol", "atol"]
+"results.run" = ["id", "status", "started", "finished", "start", "stop"]
+"results.solver" = ["name", "rtol", "atol", "dt", "max_step"]
+"results.table" = ["id", "part", "kind", "unit", "dt", "rows"]
+"results.signal" = ["id", "table", "name", "unit", "display_unit", "path", "description", "type", "interpolation",
+                    "shape", "tolerance"]
+"results.signal.tolerance" = ["rtol", "atol"]
+"results.view" = ["name", "mode", "signals", "x", "y", "cursors", "display_units", "hidden"]

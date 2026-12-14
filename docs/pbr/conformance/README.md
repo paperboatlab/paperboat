@@ -1,8 +1,8 @@
 # The pbr conformance fixtures
 
 Every library that reads or writes a Paperboat container ([container.md](../container.md)) and its
-results kind ([results.md](../results.md)) MUST pass these, byte for byte: the kit's TypeScript, the
-engine's C++, JulixBase's Julia, paperboat's Python. A fixture changes only here.
+results kind ([results.md](../results.md)) MUST pass these, byte for byte: the kit's TypeScript, paperboat's
+C++ (`paperboat::pbr`) and Python, JulixBase's Julia. A fixture changes only here.
 
 ```
 numbers.csv            the one spelling of a double, and what a reader takes and refuses

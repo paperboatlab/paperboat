@@ -1,0 +1,12 @@
+// Generated from the kinds registry, docs/pbr/kinds/<kind>.toml (src/pbr/CMakeLists.txt): each kind's file, embedded.
+#include <iterator>
+
+#include "internal.hpp"
+
+namespace paperboat::pbr {
+
+const KindFile kKindFiles[] = {
+@PBR_KIND_FILES@};
+const std::size_t kKindFileCount = std::size(kKindFiles);
+
+}  // namespace paperboat::pbr

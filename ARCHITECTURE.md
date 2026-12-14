@@ -62,6 +62,7 @@ flowchart LR
 | --- | --- | --- |
 | `include/paperboat/` | the library's public headers (installed by `paperboat-devel`) | `tests/*_test.cpp` |
 | `src/lib/` | the library: manifests, catalog, backends, the lease manager, packages, indexes | `tests/*_test.cpp` |
+| `src/pbr/` | `paperboat::pbr` (headers in `include/paperboat/pbr/`): the `.pbr` container and its results kind in C++, its kinds from `docs/pbr/kinds/`; Simplicial builds it at a paperboat commit | `tests/pbr_test.cpp` |
 | `src/daemon/` | `paperboatd`: the socket server, the cleaner child, signals, idle exit | `tests/manager_test.cpp`, `tests/container_test.cpp` |
 | `src/cli/` | `paperboat`: `commands.toml` (the command registry), `main.cpp` (every command), `update.cpp` (self-update decisions), `channel.cpp` (what each update channel offers) | `tests/cli_test.cpp`, `tests/update_test.cpp`, `tests/channel_test.cpp` |
 | `src/station/` | `paperboat-station` | `tests/station_host_test.cpp` |
@@ -74,7 +75,7 @@ flowchart LR
 | `journeys/` | Playwright journeys against the release packages and the newest apps | [journeys/README.md](journeys/README.md) |
 | `scripts/` | build, test and CI scripts; CI calls the same ones | [scripts/README.md](scripts/README.md) |
 | `cmake/` | the installed CMake config and the package scripts (rpm and deb) | |
-| `docs/` | the user and technical manuals (Sphinx) and the protocol specs; `docs/pbr/` the `.pbr` container's and its kinds' specs, the manifest's schema and the conformance fixtures every library is held to | `scripts/pbr-fixtures.py check` (CI's `pbr`) |
+| `docs/` | the user and technical manuals (Sphinx) and the protocol specs; `docs/pbr/` the `.pbr` container's and its kinds' specs, the kinds registry (`kinds/`), the manifest's schema and the conformance fixtures every library is held to | `scripts/pbr-fixtures.py check` (CI's `pbr`) |
 | `apps.toml`, `toolkits.toml`, `kinds.toml`, `indexes.toml` | the registries shipped with the platform ([docs/technical/config.rst](docs/technical/config.rst)) | `tests/cli_test.cpp` |
 
 ## The main modules
