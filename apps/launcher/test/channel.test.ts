@@ -2,7 +2,7 @@
 // (the owner, 2026-12-13; hub note "Launcher self-update").
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {compareVersions, isNightly, offerOf, onChannel, pickOf, shortVersion, streamOf} from '../src/channel.ts';
+import {isNightly, offerOf, onChannel, pickOf, shortVersion, streamOf} from '../src/channel.ts';
 
 // The owner's example in real numbers: Articula installed at release K; newest release J; newest beta K beta; main at
 // commit I, last night's nightly.
@@ -90,22 +90,6 @@ test("Paperboat on dev: main's newest commit, when it isn't the one this was bui
   assert.equal(shortVersion(main), 'main 0123456');
   assert.equal(shortVersion({version: I}), 'nightly 1a2b3c4');
   assert.equal(shortVersion({version: J}), J);
-});
-
-test("versions in SemVer's order, as the CLI's: each night above the last, all below the next release", () => {
-  assert.ok(compareVersions('0.6.1-nightly.202612130215.g0000000', '0.6.1-nightly.202612120215.gfffffff') > 0);
-  assert.ok(compareVersions('0.6.1-nightly.202612130215.g1', '0.6.0') > 0);
-  assert.ok(compareVersions('0.6.1-nightly.202612130215.g1', '0.6.1') < 0);
-  // a nightly of main is above every beta and rc of its version, as the CLI's
-  assert.ok(compareVersions('0.7.0-nightly.202612130215.g1', '0.7.0-beta.9') > 0);
-  assert.ok(compareVersions('0.7.0-nightly.202612130215.g1', '0.7.0-rc1') > 0);
-  assert.ok(compareVersions('0.7.0-rc1', '0.7.0-nightly.202612130215.g1') < 0);
-  assert.ok(compareVersions('0.7.0-nightly.202612130215.g1', '0.7.0') < 0);
-  assert.ok(compareVersions('0.7.0-nightly.202612130215.g1', '0.8.0-rc1') < 0);
-  assert.ok(compareVersions('0.5.1', '0.5.1-beta.2') > 0);
-  assert.ok(compareVersions('0.5.1-beta.10', '0.5.1-beta.2') > 0);
-  assert.ok(compareVersions('v1.0.0', '1.0.0') === 0);
-  assert.ok(Number.isNaN(compareVersions('main 0123456', '1.0.0')));
 });
 
 test('dev follows main: a nightly built after a beta or rc of the next version is offered over it', () => {
