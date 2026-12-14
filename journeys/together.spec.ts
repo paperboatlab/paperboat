@@ -22,6 +22,7 @@ import {
   shot,
   stopAll,
   test,
+  treeFile,
   versionOf,
   windowAt,
   type App,
@@ -131,7 +132,7 @@ test('My Hub: knobs.jl run in Julix shows drive and tone_hz in Simplicial with n
   needsMachineToItself();
   const pedal = join(examples, 'hubs/my-hub/pedal');
   const julix = await openFolder(launcher, await open('julix'), join(examples, 'hubs/my-hub'));
-  await julix.getByRole('treeitem', {name: 'knobs.jl'}).click();
+  await (await treeFile(julix, 'pedal/knobs.jl')).click();
   await julix.locator('.cm-content').first().waitFor();
   await julix.keyboard.press('F5');
   await expect(julix.getByRole('region', {name: 'Workspace'})).toContainText('tone_hz', {timeout: 600_000});

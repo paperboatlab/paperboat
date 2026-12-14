@@ -18,6 +18,7 @@ import {
   sh,
   shot,
   test,
+  treeFile,
   type App,
   windowAt,
 } from './lib.ts';
@@ -69,7 +70,7 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
 
   if (app() === 'julix') {
     // tutorial step 6, Julix's half: knobs.jl runs (in the example's scratch copy), its variables in the Workspace
-    await page.getByRole('treeitem', {name: 'knobs.jl'}).click();
+    await (await treeFile(page, 'pedal/knobs.jl')).click();
     await page.locator('.cm-content').first().waitFor();
     await page.keyboard.press('F5');
     const ws = page.getByRole('region', {name: 'Workspace'});
@@ -101,7 +102,7 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
     await expect(page.getByRole('treeitem', {name: 'Project.toml'})).toBeVisible();
     await page.getByRole('button', {name: 'Important files only'}).click();
     // step 5: a run card (summary.py on survey.csv) runs in the example, and its output is cached
-    await page.getByRole('treeitem', {name: /hw2\.md/}).click();
+    await (await treeFile(page, 'uni/stats-hw2/hw2.md')).click();
     const card = page.getByRole('group', {name: /^Run card .*summary\.py$/});
     await card
       .getByRole('button', {name: /^(Run|Rerun)/})
@@ -149,7 +150,7 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
     await mine.locator('a.wl.miss, .pm-doc .miss', {hasText: 'reading-list'}).first().click(); // the link in the text: not written yet
     await expect.poll(() => existsSync(join(copy, 'reading-list.md')), {message: 'reading-list.md created', timeout: 30_000}).toBe(true);
 
-    await mine.getByRole('treeitem', {name: /pedal\.md/}).click();
+    await (await treeFile(mine, 'pedal/pedal.md')).click();
     await mine.locator('.dg-fig').getByRole('button', {name: 'Edit'}).click();
     const surface = mine.locator('.dg-surf');
     await surface.getByText('6 shapes').waitFor();
@@ -177,7 +178,7 @@ test('My Hub: the coffee cards run in Julia, and plot.jl draws its JulixPlot fig
   test.skip(!!process.env.CI, "malachite#93: on CI runners the hub's Julia install exits 0 with no log on some runs");
   test.setTimeout(900_000);
   const page = await openFolder(launcher, await open('malachite'), hub);
-  await page.getByRole('treeitem', {name: /hw4\.md/}).click();
+  await (await treeFile(page, 'uni/numerics-hw4/hw4.md')).click();
   const card = (file: string) => page.getByRole('group', {name: new RegExp(`^Run card .*${file.replace('.', '\\.')}$`)});
   await card('cooling.jl')
     .getByRole('button', {name: /^(Run|Rerun)/})
@@ -204,11 +205,11 @@ test('My Hub: a note embeds its flow and a part of it; a CSV, a model and a note
   });
   // tutorial step 2: balcony.md embeds watering.psf, then its frame "Each pot"
   // the whole note at once: Read (Live draws only the lines in view), or the note in one mode (malachite#141)
-  const read = async (note: RegExp) => {
-    await page.getByRole('treeitem', {name: note}).click();
+  const read = async (note: string) => {
+    await (await treeFile(page, note)).click();
     await readView(page);
   };
-  await read(/balcony\.md/);
+  await read('balcony/balcony.md');
   const flow = page.getByRole('group', {name: /^Flow .*watering\.psf$/});
   await expect(flow).toBeVisible({timeout: 30_000});
   await expect(flow.getByLabel('hello: say')).toBeVisible();
@@ -219,11 +220,11 @@ test('My Hub: a note embeds its flow and a part of it; a CSV, a model and a note
   await expect(part.getByLabel('hello: say')).toHaveCount(0); // outside the frame: a stub, not a block
   await shot(page, info, 'flow');
   // the model's card, the CSV's plot, a note's section
-  await read(/pedal\.md/);
+  await read('pedal/pedal.md');
   await expect(page.getByText('Open in Articula').or(page.getByText('Copy to Articula')).first()).toBeVisible({timeout: 30_000});
-  await read(/2026-11-28\.md/);
+  await read('journal/2026-11-28.md');
   await expect(page.getByText('Pearson', {exact: false}).first()).toBeVisible({timeout: 30_000});
-  await read(/hw2\.md/);
+  await read('uni/stats-hw2/hw2.md');
   const plot = page.locator('.file-slot svg, .file-slot canvas, .pm-embed .csvplot svg, .pm-embed .csvplot canvas').first();
   await expect(plot).toBeVisible({timeout: 30_000});
   await plot.scrollIntoViewIfNeeded();
