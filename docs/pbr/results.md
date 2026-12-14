@@ -215,7 +215,10 @@ after). An edit that adds or removes a signal changes every row of its table. A 
 **What an edit keeps.** The undo records (container.md 2.8) in `edits/<n>.ndjson`, written in the reverse order
 of the ops they put back; a table kept whole has its one `restore` after the others, and the `manifest` record
 comes last. The records of this kind, every `part` a table's or `parameters.csv`'s path, cells as the column's text
-(a double spelt as container.md 3.3), `null` for a missing cell, `""` for an empty text:
+(a double spelt as container.md 3.3), `null` for a missing cell, `""` for an empty text. A list of rows (`rows`
+of `cells`, `at`, `rows` of `delete`) writes a run of three or more consecutive rows as `[first,last]` and
+shorter runs as plain numbers, so `[0,[3,9],12]`; `was` and `rows` hold one entry for each row of the list
+expanded, in order:
 
 | Record | Puts back |
 | --- | --- |
@@ -228,11 +231,14 @@ comes last. The records of this kind, every `part` a table's or `parameters.csv`
 and the container's `restore`, `put`, `remove` and `manifest`. The fragment a data edit keeps is `results.table`
 when a table's `rows` changed and `results.signal` when an entry was added, removed or changed, each whole;
 a meta edit's is the keys it changed (`title`, `description`, `results.view`, `extensions.<app>`). **More than
-half:** an edit that replaces more than half of the cells of a table (rows before the edit times its columns
-other than `t`; each cell counted once, a deleted or put-back row's cells, an added or removed column's, all
-counted) keeps that table whole in `edits/<n>/<its path>`, one `restore` in place of that table's other records
-(`write/edit-whole`); an edit that replaces exactly half or fewer keeps the replaced values (`write/edit-data`).
-The same holds for what an undo replaces, which is its own `edits/<n>.ndjson`.
+half, once:** the first edit that replaces more than half of the cells of a table (rows before the edit times its
+columns other than `t`; each cell counted once) keeps that table whole in `edits/<n>/<its path>`, one `restore` in
+place of that table's other records (`write/edit-whole`), when the edit leaves the table's rows and columns as
+they were (no `delete_rows`, `add_signal` or `remove_signal` on it) and no earlier record already restores that
+part. Any other edit of the table, however much it replaces, keeps only the replaced values (`write/edit-data`,
+`write/edit-twice`: a second large edit of a table already kept whole). An undo keeps values only: undoing a
+`restore` puts the kept copy back and keeps, as `cells` records, the cells that differ from it, so the redo is
+small when the edits since changed little (`write/undo-whole`). At most one `restore` of a part in a file.
 
 **A subset** (a new file from a file: some signals, a time range, with the parameters or without) is made like this:
 every table with a kept signal is kept with `t` and the kept signals' columns in their order, and its rows with
@@ -265,5 +271,6 @@ another run. `paperboat pbr check` gives an edited file a note, not an error.
 - Results stays 1.0; what the edit mark means for tables, signals and parameters is the section "Edits".
 - The operations, their words in `summary`, which are data (a signal's `unit`) and which are `meta`
   (its `name`, `display_unit` and `description`).
-- The undo records `cells`, `rows`, `delete`, `column` and `drop`, and how the "more than half" rule counts.
+- The undo records `cells`, `rows`, `delete`, `column` and `drop`, how the "more than half" rule counts and that
+  it keeps a table whole once (paperboat#593), and the compact row lists.
 - A subset's rows (`from <= t <= to`), tables, parameters and views.

@@ -120,7 +120,7 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 - **A rewrite** (`rewrite`): `source/` and `source.pbr` are a results 1.1 file; `input.json` says
   what changes (`title`, and `add_view`, one view appended). Every unknown key, part and column comes
   out as it went in.
-- **An edit** (`edit-data`, `edit-whole`, `edit-meta`, `undo`, `subset`): `source/` and `source.pbr` are the file
+- **An edit** (`edit-data`, `edit-whole`, `edit-twice`, `edit-meta`, `undo`, `undo-whole`, `subset`): `source/` and `source.pbr` are the file
   before, `folder/` and `file.pbr` the file after, every part's bytes compared (the zip's own bytes are not).
   `input.json` has `writer`, who writes now (`at`, `via`, `by`: the mark's own words, so the bytes don't depend on a
   clock or a host) and one of:
@@ -173,7 +173,9 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 | `read/container/undone` | the edit and its undo: the first mark is not in force, the undo can be undone (a redo), not Edited, the table's hash is the original's |
 | `write/*` | as above; `rewrite` keeps every unknown key and part of a 1.1 file |
 | `write/edit-data` | `set`, `clear` and `delete_rows` on one table (5 of its 12 cells, so the replaced values are kept); the mark, its spans, `edits/1.ndjson` and the manifest fragment |
-| `write/edit-whole` | an edit that replaces 7 of 12 cells: more than half, so the table is kept whole once in `edits/1/tables/main.csv` |
+| `write/edit-whole` | an edit that replaces 7 of 12 cells: more than half, so the table is kept whole, the first time, in `edits/1/tables/main.csv` |
+| `write/edit-twice` | a second large edit of that table (11 of 12 cells): no second copy, `edits/2.ndjson` keeps the replaced values only, with compact row lists |
+| `write/undo-whole` | the undo of `write/edit-whole`: the table back to its original, its redo kept as `cells` records of the cells that differ, no whole copy |
 | `write/edit-meta` | a description and a view set; merged into the meta mark before it (same app, same person), its fragment gaining the new keys |
 | `write/undo` | the undo of `write/edit-data`: the table back to its original bytes, its own mark and `edits/2.ndjson`, the redo |
 | `write/subset` | a subset of an edited file: one signal, a time range, no parameters; a new `created`, the marks kept without their `undo`, no `edits/` |
@@ -202,7 +204,7 @@ against a fake service built from the same cases) runs the steps in order, on a 
 | `hello`, `head`, `manifest`, `check`, `state`, `state-stale` | open and inspect: heads, the manifest and its ETag, parts, the check (a wrong hash, an edited file's note), the stale rule |
 | `results` | signals, exact rows as CSV and as columns frames, `thin`, `at` |
 | `edits` | the marks of an edited and undone file, newest first, with what is in force and what can be undone |
-| `edit-data`, `edit-whole`, `undo`, `patch`, `subset`, `write-live` | the service writes what the write fixtures say, byte for byte: edit, edit keeping the table whole, undo and its conflict, a merged meta mark, a subset, a file written while it is made |
+| `edit-data`, `edit-whole`, `edit-twice`, `undo`, `patch`, `subset`, `write-live` | the service writes what the write fixtures say, byte for byte: edit, edit keeping the table whole, a second large edit keeping values only, undo and its conflict, a merged meta mark, a subset, a file written while it is made |
 | `errors`, `read-only` | every error code and status of api.md 1.4 that a case can reach |
 | `find`, `kinds` | find in a folder; the kinds registry |
 

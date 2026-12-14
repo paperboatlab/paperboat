@@ -428,6 +428,7 @@ def check_edits(where, files, manifest, errors):
     listed = {p['path']: p for p in manifest.get('part', [])}
     started = max([i for i, e in enumerate(marks) if e['what'] == 'subset'], default=-1)
     state = {}
+    restored = {}
     for i, e in enumerate(marks, 1):
         if e['what'] == 'undo' and not 1 <= e.get('undoes', 0) < i:
             errors.append(f'{where}: mark {i} undoes {e.get("undoes")}')
@@ -456,6 +457,11 @@ def check_edits(where, files, manifest, errors):
                 for key in ('from', 'part'):
                     if key == 'from' and 'from' in rec and rec['from'] not in files:
                         errors.append(f'{where}: {e["undo"]}:{n} takes {rec["from"]}, which is not there')
+                if rec.get('do') == 'restore':
+                    # a table is kept whole once: no second restore of one part (results.md, Edits)
+                    if rec.get('part') in restored:
+                        errors.append(f'{where}: {e["undo"]}:{n} keeps {rec.get("part")} whole again (first at {restored[rec["part"]]})')
+                    restored.setdefault(rec.get('part'), e['undo'])
     for p, h in state.items():
         have = 'sha256:' + hashlib.sha256(files[p]).hexdigest() if p in files else ''
         if have != h:

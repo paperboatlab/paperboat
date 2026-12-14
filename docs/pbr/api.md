@@ -283,8 +283,8 @@ give the same bytes (`file` in a response names the fixture file a body must equ
 What the approved design and the owner's answers left open:
 
 - The edit mark: container.md 2.8 (the keys; `by` as `user@host`, `account` for later; every change a mark, only
-  data shows as Edited; undo, with no size limit, the values kept or the table whole when more than half of it is
-  replaced).
+  data shows as Edited; undo, with no size limit: the values kept, or a table whole once, by the first edit that
+  replaces more than half of it, and values only after that).
 - The routes' answers and parameters (sections 2.1 to 2.8), columns frames' layout (1.3) and the error codes (1.4).
 - A lease's socket and roots (1.1, 1.2), the kind registry's keys (5) and `origin.saved` (container.md 2.2).
 - `POST undo` without `edit` undoes the newest edit in force that isn't an undo (2.4).

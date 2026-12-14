@@ -354,9 +354,18 @@ undo. Each object starts with `do`, the kind's spec lists the ones it has; the c
 | `{"do":"remove","part":P}` | removes a part the edit added |
 | `{"do":"manifest","from":F}` | puts back the manifest keys the edit changed, from the kept fragment `F` |
 
-When an edit replaces **more than half of a table**, the file keeps that table whole, once, instead of the
-replaced values (a `restore` of `edits/<n>/<the part's path>`); how the kind counts is in its spec. So an edit's
-cost is never more than one copy of what it changed, and the table's original is always there. A manifest
+**A table is kept whole once** (owner, 2026-12-14). The first edit that replaces **more than half of a table**
+keeps that table whole instead of the replaced values (a `restore` of `edits/<n>/<the part's path>`, the table
+as it was before the edit); how the kind counts is in its spec. After that no edit stores a second whole copy of
+that part, however much it replaces: a later edit keeps only the values it replaced, and so does every undo (an
+undo of a `restore` keeps the cells that differ). A file has at most one `restore` of any part. So a table's
+undo data is at most one copy of the table plus the values each later edit replaced, and the run's own data
+can always be rebuilt by undoing every edit, newest first.
+
+Undo never needs an edit's *new* values, so none are stored: to go back past an edit, a writer puts back the
+values that edit replaced, newest edit first; no replaying forward from the kept original. Storing the new
+values would cost as many cells as storing the replaced ones, and the replay would depend on the whole chain
+of edits before the copy was kept, where the replaced values make each undo local. A manifest
 fragment, `edits/<n>/manifest.toml`, is a TOML file in the manifest's canonical form (2.7): `absent = […]` first,
 the dotted paths of keys the edit added (`"title"`, `"results.view"`), then each key or section it changed or
 removed, with the value it had, a section a whole array at a time. Putting a fragment back removes every
@@ -590,7 +599,8 @@ Settled in paperboat#585 (the edit mark, owner's answers of 2026-12-14 in 2.8):
   Edited, and that meta marks in a row merge (2.8).
 - Undo: which marks can be undone (in force), that an undo is a mark, and that nothing is deleted (2.8).
 - What an edit keeps: `edits/<n>.ndjson`, the container's four objects, the manifest fragment, and the whole
-  table kept once when more than half of it is replaced (2.8).
+  table kept once per table, by the first edit that replaces more than half of it; later edits and undos keep
+  only replaced values (2.8; settled again in paperboat#593).
 - A subset keeps the source's marks, drops `edits/` and their `undo` keys (5.7).
 
 Settled in paperboat#511, by the Python library:
