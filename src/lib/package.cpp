@@ -162,7 +162,7 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   p.label = r.str(*pkg, at, "label", false), p.description = r.str(*pkg, at, "description", false);
   p.license = r.str(*pkg, at, "license", false), p.publisher = r.str(*pkg, at, "publisher", false);
   p.repo = r.str(*pkg, at, "repo", false), p.paperboat = r.str(*pkg, at, "paperboat", false);
-  if (!valid_range(p.paperboat)) r.fail(at + "paperboat", "'" + p.paperboat + "' isn't a version range (docs/technical/packages.rst)");
+  if (!valid_range(p.paperboat)) r.fail(at + "paperboat", "'" + p.paperboat + "' isn't a version range (docs/technical/packages.md)");
   p.icon = r.str(*pkg, at, "icon", false);  // RFC §4 (amended 2026-12-06): shown as an image, never run
   if (!p.icon.empty()) {
     const std::filesystem::path icon(p.icon);

@@ -1,6 +1,6 @@
 # The indexes Paperboat reads packages from out of the box (pb#256), before any `paperboat index add`. Each [[index]]
 # has a name and a source: a folder, or a git repository cloned into <PAPERBOAT_HOME>/cache/indexes/<name>. `key` is
-# the Ed25519 public key its SHA256SUMS.sig is checked against (docs/technical/packages.rst, "Signed indexes").
+# the Ed25519 public key its SHA256SUMS.sig is checked against (docs/technical/packages.md, "Signed indexes").
 
 [[index]]
 name   = "paperboatlab"

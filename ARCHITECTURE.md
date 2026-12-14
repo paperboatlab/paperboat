@@ -2,7 +2,7 @@
 
 A map of this repository for a new contributor: what each folder holds, how a command travels from
 a front end to a runtime, and where to make the common changes. How each part behaves in detail is
-in the [technical manual](https://paperboatlab.org/paperboat/technical/) ([docs/technical/](docs/technical/index.rst));
+in the [technical manual](https://paperboatlab.org/docs/paperboat/next/technical/) ([docs/technical/](docs/technical/index.md));
 the protocols are specified in [docs/control.md](docs/control.md), [docs/runtime.md](docs/runtime.md)
 and [docs/apps.md](docs/apps.md); the `.pbr` container and its kinds in [docs/pbr/](docs/pbr/container.md).
 
@@ -54,7 +54,7 @@ flowchart LR
 | toolkit | a library of Simplicial blocks, in its own repository (`toolkits.toml`) |
 | station | a Simplicial project that serves blocks; `paperboat module build` compiles it, `paperboat-station` runs it |
 | hub | a Malachite project; the `hub` commands come from Malachite |
-| home | `<PAPERBOAT_HOME>`, the user's data folder ([docs/technical/architecture.rst](docs/technical/architecture.rst)) |
+| home | `<PAPERBOAT_HOME>`, the user's data folder ([docs/technical/architecture.md](docs/technical/architecture.md)) |
 
 ## Folders
 
@@ -75,8 +75,8 @@ flowchart LR
 | `journeys/` | Playwright journeys against the release packages and the newest apps | [journeys/README.md](journeys/README.md) |
 | `scripts/` | build, test and CI scripts; CI calls the same ones | [scripts/README.md](scripts/README.md) |
 | `cmake/` | the installed CMake config and the package scripts (rpm and deb) | |
-| `docs/` | the user and technical manuals (Sphinx) and the protocol specs; `docs/pbr/` the `.pbr` container's and its kinds' specs, the pbr API's (`api.md`, `paperboat-pbr/0`), the kinds registry (`kinds/`), the manifest's schema and the conformance fixtures (files, edits and API cases) every library and the service are held to | `scripts/pbr-fixtures.py check` (CI's `pbr`) |
-| `apps.toml`, `toolkits.toml`, `kinds.toml`, `indexes.toml` | the registries shipped with the platform ([docs/technical/config.rst](docs/technical/config.rst)) | `tests/cli_test.cpp` |
+| `docs/` | the user and technical manuals, a Malachite hub read in Malachite reader (`.malachite/`; help ids in each page's front matter, messages from `export/*/messages.json`), and the protocol specs, which the hub leaves out (`ignore` in `.malachite/hub.toml`): they are read on GitHub; `docs/pbr/` the `.pbr` container's and its kinds' specs, the pbr API's (`api.md`, `paperboat-pbr/0`), the kinds registry (`kinds/`), the manifest's schema and the conformance fixtures (files, edits and API cases) every library and the service are held to | `malachite hub site docs <out> --check` and `scripts/docs-offline.ts` (CI's `docs`); `scripts/pbr-fixtures.py check` (CI's `pbr`) |
+| `apps.toml`, `toolkits.toml`, `kinds.toml`, `indexes.toml` | the registries shipped with the platform ([docs/technical/config.md](docs/technical/config.md)) | `tests/cli_test.cpp` |
 
 ## The main modules
 
@@ -158,14 +158,14 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 
 | To … | Change |
 | --- | --- |
-| add a command | an entry in `src/cli/commands.toml`; a handler function in `src/cli/main.cpp` and its line in `handlers()`; a new valued flag in `kValued`; a test in `tests/cli_test.cpp`; the page in `docs/user/commands.rst` |
+| add a command | an entry in `src/cli/commands.toml`; a handler function in `src/cli/main.cpp` and its line in `handlers()`; a new valued flag in `kValued`; a test in `tests/cli_test.cpp`; the page in `docs/user/commands.md` |
 | add a runtime | `runtimes/<name>/runtime.toml` and its `lib/`; its image in `images/images.toml` ([docs/runtime.md](docs/runtime.md)) |
 | change how instances start or are isolated | `src/lib/backend_oci.cpp` (`isolation_flags`), `backend_native.cpp`, `sandbox.cpp` |
 | change leases, the warm pool or reaping | `src/lib/manager.cpp` (`tests/manager_test.cpp`, `tests/container_test.cpp`) |
 | add a daemon op | `handle()` in `src/daemon/main.cpp`, `ControlClient` if the CLI calls it, and [docs/control.md](docs/control.md) |
-| change package installs | the `installing packages` and `loose add-ons` sections of `src/cli/main.cpp` ([docs/technical/packages.rst](docs/technical/packages.rst)) |
+| change package installs | the `installing packages` and `loose add-ons` sections of `src/cli/main.cpp` ([docs/technical/packages.md](docs/technical/packages.md)) |
 | add an add-on kind the platform handles | `kinds.toml` and its handler in `src/cli/main.cpp` |
-| add an app to the registry | `apps.toml` ([docs/technical/apps.rst](docs/technical/apps.rst)) |
+| add an app to the registry | `apps.toml` ([docs/technical/apps.md](docs/technical/apps.md)) |
 | change a Launcher page | `apps/launcher/src/<Page>.tsx`; new text in `messages.ts`, a new help id in `docs.ts`, then `npm run docs:export -w @paperboat/launcher` |
 | change what the front ends know | `packages/client/src/client.ts` (and `test/cli.test.ts`, which runs against the real CLI) |
 | change self-update | `src/cli/update.cpp` decides (`tests/update_test.cpp`); the `update --install` section of `main.cpp` runs it |
@@ -175,8 +175,8 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 
 ## Read next
 
-- [docs/technical/architecture.rst](docs/technical/architecture.rst): how the parts work, in more detail
+- [docs/technical/architecture.md](docs/technical/architecture.md): how the parts work, in more detail
   (sessions, windows, the daemon's lifetime, updates, packaging).
-- [docs/technical/config.rst](docs/technical/config.rst): every file Paperboat reads.
+- [docs/technical/config.md](docs/technical/config.md): every file Paperboat reads.
 - [docs/building.md](docs/building.md): what to install and every repository's checks.
 - [scripts/README.md](scripts/README.md): what CI runs.
