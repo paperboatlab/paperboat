@@ -8,7 +8,10 @@
 // each only when it is newer than what is installed, so switching channels never moves anyone back, and a fresh install
 // takes the same pick (owner, 2026-12-13, after QA). The version tells them apart, as the CLI does: a - part is a beta
 // (or a nightly), none a release; GitHub's pre-release flag doesn't count. Plain TypeScript, tested on its own
-// (test/channel.test.ts).
+// (test/channel.test.ts). The version order is the kit's (@paperboatlab/ui/versions: SemVer's, as the CLI's compare_versions;
+// NaN for what isn't a version, "dev" or "main 0123456").
+
+import {compareVersions} from '@paperboatlab/ui/versions';
 
 export type Channel = 'release' | 'beta' | 'dev';
 
@@ -27,35 +30,6 @@ export interface Installed {
 
 /** A nightly of main: its version has a `-nightly.` part (`1.1.1-nightly.202612130215.g1a2b3c4`). */
 export const isNightly = (version: string) => /-nightly\./.test(version);
-
-// SemVer's order, as the CLI's compare_versions: numbers, then what follows the - (none after any, a nightly just
-// below none and above every other), its dot parts numbers numerically and before words. NaN for what isn't a version ("dev", "main 0123456").
-function parse(v: string) {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(v.trim());
-  return m ? {n: [+m[1], +m[2], +m[3]], pre: m[4] ? m[4].split('.') : []} : null;
-}
-/** Above 0 when `a` is newer than `b`; NaN when either is no version. */
-export function compareVersions(a: string, b: string): number {
-  const x = parse(a),
-    y = parse(b);
-  if (!x || !y) return Number.NaN;
-  for (let i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return x.n[i] - y.n[i];
-  if (!x.pre.length || !y.pre.length) return (x.pre.length ? 0 : 1) - (y.pre.length ? 0 : 1);
-  const nightly = (p: string[]) => p[0] === 'nightly';
-  if (nightly(x.pre) !== nightly(y.pre)) return nightly(x.pre) ? 1 : -1; // a nightly of main is above every beta and rc of its version
-  const num = (s: string) => /^\d+$/.test(s);
-  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
-    const s = x.pre[i],
-      t = y.pre[i];
-    if (s === undefined || t === undefined) return s === undefined ? -1 : 1;
-    if (num(s) && num(t)) {
-      if (s.length !== t.length) return s.length - t.length; // no leading zeros: longer is larger, past 2^53 too
-      if (s !== t) return s < t ? -1 : 1;
-    } else if (num(s) !== num(t)) return num(s) ? -1 : 1;
-    else if (s !== t) return s < t ? -1 : 1;
-  }
-  return 0;
-}
 
 export type Stream = 'release' | 'beta' | 'nightly' | 'commit';
 /** Which stream `c` is: main's commit, a nightly, a beta (a - part) or a release. */
