@@ -291,6 +291,21 @@ export async function pick(launcher: ElectronApplication, path: string) {
 }
 
 /** Start page › Open folder…: the folder, in this window or the one the app opens for it. */
+/** A file's row in a Files tree, at its `path` in the folder, its folders opened first: the kit's tree starts with them
+ *  closed (paperboat-ui#360, in Julix from 0.4.2), so a row inside one isn't there until its folder opens. A tree that
+ *  shows them open (an older app) has none to open. A chain of single folders is one row, at its deepest folder's path. */
+export async function treeFile(page: Page, path: string) {
+  const parts = path.split('/');
+  for (let i = 1; i < parts.length; i++) {
+    const folder = page.locator(`[role=treeitem][data-path="${parts.slice(0, i).join('/')}"][aria-expanded="false"]`);
+    if (await folder.count()) await folder.first().click();
+  }
+  return page
+    .locator(`[role=treeitem][data-path="${path}"]`)
+    .or(page.getByRole('treeitem', {name: parts[parts.length - 1]}))
+    .first();
+}
+
 export async function openFolder(launcher: ElectronApplication, page: Page, dir: string) {
   await pick(launcher, dir);
   const before = new Set(launcher.windows());

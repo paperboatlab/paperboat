@@ -1,5 +1,5 @@
 // The Launcher: the toolkits are listed (on Packages, Available, from paperboatlab's index since paperboat 0.3.0's P6,
-// paperboat#305; on the Toolkits page before), and Check for updates shows its toast; Update now runs the installer
+// paperboat#305; on the Toolkits page before), and Check for updates shows its toast; Update to <version> runs the installer
 // (a stand-in for pkexec: setup.ts) on the release's packages.
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -25,7 +25,7 @@ test('Packages: Available lists the toolkits', async ({launcher}, info) => {
   await shot(page, info);
 });
 
-test('Check for updates: the toast says what is out, and Update now runs the installer', async ({launcher}, info) => {
+test('Check for updates: the toast says what is out, and Update to it runs the installer', async ({launcher}, info) => {
   const page = home(launcher);
   await page.setViewportSize({width: 1280, height: 800});
   await page.keyboard.press('Alt+1'); // Apps: the version and Check for updates in its head
@@ -33,7 +33,8 @@ test('Check for updates: the toast says what is out, and Update now runs the ins
   const toast = page.locator('.toast').last();
   await expect(toast).toContainText('Paperboat 99.0.0 is out');
   await shot(page, info, 'check');
-  await toast.getByRole('button', {name: 'Update now'}).click();
+  // Update to <version> (paperboat#568), Update now before
+  await toast.getByRole('button', {name: /^Update (to 99\.0\.0|now)$/}).click();
   await expect(toast).toContainText('Paperboat 99.0.0 is installed', {timeout: 60_000});
   const log = join(root, 'installer.log');
   const ran = existsSync(log) ? readFileSync(log, 'utf8') : '';
