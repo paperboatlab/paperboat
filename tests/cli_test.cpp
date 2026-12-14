@@ -832,6 +832,107 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   fs::remove_all(kHome);
 }
 
+// The Launcher asks again on open and on Check for update (`app list --refresh`, paperboat#599): a release published since
+// the last ask shows at once, a 304 to the kept ETag keeps the list, and GitHub out of reach or at its limit leaves the
+// kept list. A poll (no flag) keeps taking the list that is under an hour old. GitHub is a stub server whose releases are
+// the `releases` file, its ETag their digest.
+TEST_CASE("app list --refresh asks GitHub again: a new release shows, a 304 keeps the list, offline and the limit show the kept one", "[cli]") {
+  const fs::path data = kHome / "data", stub = kHome / "github-stub.py", asks = kHome / "asks", mode = kHome / "mode", releases = kHome / "releases";
+  const fs::path kept = kHome / "cache" / "releases" / "x_demo.json";
+  fs::remove_all(kHome / "cache");
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\n";
+  std::ofstream(stub) << "import hashlib, http.server, json, socketserver, sys\n" NO_LOOKUP_SERVER
+                         "class H(http.server.BaseHTTPRequestHandler):\n"
+                         "  def do_GET(self):\n"
+                         "    open(sys.argv[2], 'a').write(json.dumps({k.lower(): v for k, v in self.headers.items()}) + '\\n')\n"
+                         "    reset = open(sys.argv[3]).read().strip()\n"
+                         "    if reset: self.send_response(403); self.send_header('X-RateLimit-Remaining', '0'); self.send_header('X-RateLimit-Reset', reset); self.end_headers(); return\n"
+                         "    body = open(sys.argv[4], 'rb').read()\n"
+                         "    etag = '\"' + hashlib.md5(body).hexdigest() + '\"'\n"
+                         "    if self.headers.get('If-None-Match') == etag: self.send_response(304); self.end_headers(); return\n"
+                         "    self.send_response(200); self.send_header('ETag', etag); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
+                         "  def log_message(self, *a): pass\n"
+                         "NoLookupServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n";
+  std::ofstream(mode) << "";
+  const auto publish = [&](const std::vector<std::string>& tags) {
+    json all = json::array();
+    for (const auto& t : tags) all.push_back({{"tag_name", t}});
+    std::ofstream(releases) << all.dump();
+  };
+  publish({"v1.2.0"});
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", stub.string(), "47415", asks.string(), mode.string(), releases.string()})};
+  const std::vector<std::pair<std::string, std::string>> env{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47415"}},
+      gone{{"PAPERBOAT_GITHUB_API", "file:///nowhere"}};
+  const auto list = [&](bool refresh, const std::vector<std::pair<std::string, std::string>>& e) {
+    std::vector<std::string> argv{"app", "list", "--json"};
+    if (refresh) argv.push_back("--refresh");
+    return json::parse(cli(argv, data, e).stdout_text)[0];
+  };
+  const auto seen = [&] {
+    std::vector<json> out;
+    std::ifstream in(asks);
+    for (std::string l; std::getline(in, l);) out.push_back(json::parse(l));
+    return out;
+  };
+  for (int i = 0; i < 50 && ProcessRunner::run_sync({"curl", "-s", "http://127.0.0.1:47415/"}).exit_code == 7; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  fs::remove(asks);
+
+  CHECK(list(false, env)["available"] == "1.2.0");
+  REQUIRE(seen().size() == 1);
+  const std::string etag = json::parse(std::ifstream(kHome / "cache" / "releases" / "x_demo.ask"))["etag"];
+
+  // a release published after the last ask: a poll, with the list under an hour old, doesn't see it; opening the Launcher
+  // and Check for update (--refresh) ask again, with the ETag, and do
+  publish({"v1.3.0", "v1.2.0"});
+  CHECK(list(false, env)["available"] == "1.2.0");
+  CHECK(seen().size() == 1);
+  auto a = list(true, env);
+  CHECK(a["available"] == "1.3.0");
+  CHECK(a["stale"].is_null());
+  REQUIRE(seen().size() == 2);
+  CHECK(seen()[1]["if-none-match"] == etag);
+  CHECK(list(false, env)["available"] == "1.3.0");  // the poll after it reads what was kept
+  CHECK(seen().size() == 2);
+  const std::string etag2 = json::parse(std::ifstream(kHome / "cache" / "releases" / "x_demo.ask"))["etag"];
+  CHECK(etag2 != etag);  // the new list's
+
+  // nothing new: a 304 to the kept ETag, which keeps the list (and renews it)
+  fs::last_write_time(kept, fs::file_time_type::clock::now() - std::chrono::hours(2));
+  const auto old = fs::last_write_time(kept);
+  a = list(true, env);
+  CHECK(a["available"] == "1.3.0");
+  REQUIRE(seen().size() == 3);
+  CHECK(seen()[2]["if-none-match"] == etag2);
+  CHECK((fs::last_write_time(kept) > old));  // one bool: Catch can't print a file time on macOS
+  CHECK(list(false, env)["available"] == "1.3.0");
+  CHECK(seen().size() == 3);
+
+  // GitHub out of reach: the kept list, and why
+  a = list(true, gone);
+  CHECK(a["available"] == "1.3.0");
+  CHECK(a["stale"]["reason"] == "offline");
+  CHECK(seen().size() == 3);
+
+  // at its limit: the kept list again; and a new Check for update asks anyway, then is answered
+  const std::time_t reset = std::time(nullptr) + 1800;
+  std::ofstream(mode) << reset;
+  a = list(true, env);
+  CHECK(a["available"] == "1.3.0");
+  CHECK(a["stale"] == json{{"reason", "limit"}, {"retry", reset}});
+  CHECK(seen().size() == 4);
+  std::ofstream(mode) << "";
+  publish({"v1.4.0", "v1.3.0", "v1.2.0"});
+  a = list(true, env);
+  CHECK(a["available"] == "1.4.0");
+  CHECK(a["stale"].is_null());
+  fs::remove_all(kHome);
+}
+
 // General is a folder too: Registry.toml, a package's folder, its repository on GitHub.
 TEST_CASE("package search and info read Julia's General registry, cache it, and say when they can't", "[cli]") {
   const fs::path gh = kHome / "github", g = gh / "repos" / "JuliaRegistries" / "General" / "contents";

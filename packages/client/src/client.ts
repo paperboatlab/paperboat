@@ -62,8 +62,10 @@ export interface Client {
   getState(): State;
   subscribe(listener: () => void): () => void;
   /** Re-read the lists; `runtimes` too (it starts paperboatd if it is not running); `instances`: only the running instances;
-   * `packages`: what is installed (read again on its own once asked, after each packages event and job). */
-  refresh(opts?: {runtimes?: boolean; instances?: boolean; packages?: boolean}): Promise<void>;
+   * `packages`: what is installed (read again on its own once asked, after each packages event and job); `check`: the apps'
+   * releases are asked of GitHub again (`app list --refresh`: the Launcher on open, and Check for update), else the
+   * CLI's list under an hour old is taken, as a poll does. */
+  refresh(opts?: {runtimes?: boolean; instances?: boolean; packages?: boolean; check?: boolean}): Promise<void>;
   /** Run a command line; resolves with the finished job (failed jobs resolve too). `text`: the
    * result is the CLI's own words (a terminal shows them as they are). */
   run(line: string, opts?: {text?: boolean}): Promise<Job>;
@@ -110,7 +112,7 @@ export function createClient(t: Transport): Client {
     async refresh(opts = {}) {
       await Promise.all([
         load('commands', ['help'], j => j as Command[]),
-        load('apps', ['app', 'list'], j => j as App[]),
+        load('apps', ['app', 'list', ...(opts.check ? ['--refresh'] : [])], j => j as App[]),
         load('sessions', ['session', 'list'], j => j as Session[]),
         ...(opts.runtimes ? [load('runtimes', ['runtime', 'list'], j => j as RuntimeList)] : []),
         ...(opts.runtimes || opts.instances ? [refreshInstances()] : []),

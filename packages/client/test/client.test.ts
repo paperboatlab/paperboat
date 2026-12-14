@@ -25,6 +25,33 @@ test('refresh fills the lists; a failing one keeps its error', async () => {
   assert.ok(!t.calls.includes('runtime list'));
 });
 
+test('refresh: the apps are asked of GitHub again only with `check`, as the Launcher does on open and on Check for update (pb#599)', async () => {
+  let newest = '0.5.1';
+  const t = fakeTransport({
+    help,
+    'app list': (argv: string[]) => apps.map(a => ({...a, available: argv.includes('--refresh') ? newest : '0.5.0'})),
+    'session list': [],
+  });
+  const c = createClient(t);
+  await c.refresh();
+  assert.deepEqual(
+    t.calls.filter(x => x.startsWith('app list')),
+    ['app list'],
+  ); // a poll takes the list the CLI kept
+  assert.equal(c.getState().apps[0].available, '0.5.0');
+  await c.refresh({check: true});
+  assert.deepEqual(
+    t.calls.filter(x => x.startsWith('app list')),
+    ['app list', 'app list --refresh'],
+  );
+  assert.equal(c.getState().apps[0].available, '0.5.1');
+  newest = '0.5.2'; // published since: a poll still reads the kept list, the next check sees it
+  await c.refresh({instances: true});
+  assert.equal(c.getState().apps[0].available, '0.5.0');
+  await c.refresh({check: true});
+  assert.equal(c.getState().apps[0].available, '0.5.2');
+});
+
 test('run: the CLI words, progress lines, the result, then a refresh', async () => {
   let installed = false;
   const t = fakeTransport({

@@ -148,7 +148,7 @@ export function useUpdates({
    *  app's card has: Update to <version>. It installs a release; on dev it opens main's newest commit on GitHub, as
    *  Paperboat has no nightly; a build from source opens the release's page. `again`: the toast to check in (an
    *  offer the channel changed under). */
-  const check = useCallback(
+  const checkPaperboat = useCallback(
     async (manual: boolean, again?: number) => {
       const id = manual ? (note.current = show({id: again, ...toast('launcher.msg.update-checking'), state: 'working'})) : undefined;
       if (again !== undefined) offerNote.current = undefined;
@@ -180,6 +180,15 @@ export function useUpdates({
       });
     },
     [client, show, install, noticeInstalled],
+  );
+  // Check for updates asks GitHub for the apps' releases again too, so a card shows a release published since the last
+  // ask at once (pb#599); "Check and ask" and a channel change in Settings leave the cards to their polls
+  const check = useCallback(
+    async (manual: boolean, again?: number) => {
+      await checkPaperboat(manual, again);
+      if (manual && again === undefined) await client.refresh({check: true});
+    },
+    [client, checkPaperboat],
   );
 
   // the channel changed in Settings: an offer still on screen is the old channel's, so it is checked again in place

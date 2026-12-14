@@ -92,7 +92,8 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   useEffect(() => writeStored('paperboat.launcher.rail.wide', wide), [wide]);
 
   useEffect(() => {
-    void client.refresh({runtimes: true});
+    // the cards at once from what was kept, then the apps' releases asked of GitHub again: a release since the last ask shows (pb#599)
+    void client.refresh({runtimes: true}).then(() => client.refresh({check: true}));
     const stop = client.watch();
     // instances follow the events, every list a job's end; sessions end on their own (an app's last window closed), so
     // the lists are read again now and then besides (pb#172)
