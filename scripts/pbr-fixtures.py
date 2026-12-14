@@ -5,7 +5,11 @@
   scripts/pbr-fixtures.py check                   CI: each zip made again is byte-identical to the one kept; every
                                                   manifest is valid against docs/pbr/manifest.schema.json; numbers.csv
                                                   agrees with the reference spelling (float.hex, repr's digits); every
-                                                  part's hash and size agree with the manifest where the case says so
+                                                  part's hash and size agree with the manifest where the case says so;
+                                                  the edit marks chain (container.md 2.8) and agree with expected.json;
+                                                  every kinds/*.toml is valid against kinds/kind.schema.json; every
+                                                  conformance/api case is valid against api/case.schema.json and names
+                                                  routes of docs/pbr/api.md and files that exist
   scripts/pbr-fixtures.py pin <dir> <commit>      write the fixtures at that paperboat commit into <dir>, with <dir>/PIN
   scripts/pbr-fixtures.py pin-check <dir>         <dir> is byte for byte the fixtures at the commit in <dir>/PIN
 
@@ -40,6 +44,9 @@ import tomllib  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFORMANCE = 'docs/pbr/conformance'
 SCHEMA = 'docs/pbr/manifest.schema.json'
+KINDS = 'docs/pbr/kinds'
+API_CASES = CONFORMANCE + '/api'
+API_DOC = 'docs/pbr/api.md'
 REPO = 'https://github.com/paperboatlab/paperboat.git'
 FORMS = {'folder': 'file.pbr', 'source': 'source.pbr'}  # a case's folder form and the zip made from it
 
@@ -383,6 +390,222 @@ def check_parts(case, form, manifest, errors):
             errors.append(f'{os.path.relpath(case, ROOT)}: {path} is not in expected.json\'s parts')
 
 
+
+# ---- edit marks (container.md 2.8) ----
+
+UNDO_DO = {'restore', 'put', 'remove', 'manifest', 'cells', 'rows', 'delete', 'column', 'drop'}
+
+
+def in_force(marks):
+    """The numbers of the marks in force: not named by `undoes` of a later mark in force."""
+    dead = set()
+    for i in range(len(marks), 0, -1):
+        if i not in dead and marks[i - 1]['what'] == 'undo':
+            dead.add(marks[i - 1]['undoes'])
+    return [i for i in range(1, len(marks) + 1) if i not in dead]
+
+
+def undoable(marks, n):
+    live = in_force(marks)
+    if n not in live or 'undo' not in marks[n - 1]:
+        return False
+    if marks[n - 1]['what'] == 'undo':
+        return all(i <= n for i in live)
+    return all(marks[i - 1]['what'] == 'undo' for i in live if i > n)
+
+
+def check_edits(where, files, manifest, errors):
+    """The marks of a manifest agree with its parts: the hashes chain, the undo parts are there and read, the numbers
+    are right. A subset starts a new chain (container.md 5.7)."""
+    marks = manifest.get('edit', [])
+    undo_parts = {p for p in files if p.startswith('edits/')}
+    if not marks:
+        if undo_parts:
+            errors.append(f'{where}: edits/ parts without an [[edit]]')
+        return
+    if manifest.get('version') != '1.1':
+        errors.append(f'{where}: [[edit]] in a container that is version {manifest.get("version")}, not 1.1')
+    listed = {p['path']: p for p in manifest.get('part', [])}
+    started = max([i for i, e in enumerate(marks) if e['what'] == 'subset'], default=-1)
+    state = {}
+    restored = {}
+    for i, e in enumerate(marks, 1):
+        if e['what'] == 'undo' and not 1 <= e.get('undoes', 0) < i:
+            errors.append(f'{where}: mark {i} undoes {e.get("undoes")}')
+        parts = e.get('parts', [])
+        if not len(parts) == len(e.get('before', [])) == len(e.get('after', [])):
+            errors.append(f'{where}: mark {i}: parts, before and after differ in length')
+        if i - 1 > started:
+            for p, b, a in zip(parts, e.get('before', []), e.get('after', [])):
+                if p in state and state[p] != b:
+                    errors.append(f'{where}: mark {i}: {p} was {state[p]}, but before says {b}')
+                state[p] = a
+        if 'undo' in e:
+            if e['undo'] not in files:
+                errors.append(f'{where}: mark {i}: {e["undo"]} is not in the container')
+                continue
+            for n, line in enumerate(files[e['undo']].decode().split('\n')[:-1], 1):
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    errors.append(f'{where}: {e["undo"]}:{n} is not JSON')
+                    continue
+                if line != json.dumps(rec, separators=(',', ':'), ensure_ascii=False):
+                    errors.append(f'{where}: {e["undo"]}:{n} is not compact JSON')
+                if rec.get('do') not in UNDO_DO:
+                    errors.append(f'{where}: {e["undo"]}:{n} does: {rec.get("do")}')
+                for key in ('from', 'part'):
+                    if key == 'from' and 'from' in rec and rec['from'] not in files:
+                        errors.append(f'{where}: {e["undo"]}:{n} takes {rec["from"]}, which is not there')
+                if rec.get('do') == 'restore':
+                    # a table is kept whole once: no second restore of one part (results.md, Edits)
+                    if rec.get('part') in restored:
+                        errors.append(f'{where}: {e["undo"]}:{n} keeps {rec.get("part")} whole again (first at {restored[rec["part"]]})')
+                    restored.setdefault(rec.get('part'), e['undo'])
+    for p, h in state.items():
+        have = 'sha256:' + hashlib.sha256(files[p]).hexdigest() if p in files else ''
+        if have != h:
+            errors.append(f'{where}: {p} is {have}, the last mark that changed it says {h}')
+    for p in undo_parts:
+        if listed.get(p, {}).get('role') != 'undo':
+            errors.append(f'{where}: {p} is not listed with role undo')
+    for p, d in files.items():
+        if p.endswith('manifest.toml') and p.startswith('edits/'):
+            try:
+                tomllib.loads(d.decode())
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError) as x:
+                errors.append(f'{where}: {p} is not TOML: {x}')
+
+
+def check_listed(where, files, manifest, errors):
+    """A complete container's every part is listed once with its own size and hash."""
+    if manifest is None or manifest.get('state') != 'complete':
+        return
+    listed = {p['path']: p for p in manifest.get('part', [])}
+    for path, data in files.items():
+        if path == 'manifest.toml':
+            continue
+        p = listed.get(path)
+        if p is None:
+            errors.append(f'{where}: {path} is not listed')
+        elif p.get('sha256') != hashlib.sha256(data).hexdigest() or p.get('bytes') != len(data):
+            errors.append(f'{where}: {path} is not what the manifest says')
+    for path in listed:
+        if path not in files:
+            errors.append(f'{where}: {path} is listed but not there')
+
+
+def check_marks_expected(case, manifest, errors):
+    """expected.json's `edits` and `edited` are what the marks make of them (container.md 2.8)."""
+    path = os.path.join(case, 'expected.json')
+    if manifest is None or not os.path.exists(path):
+        return
+    expected = json.load(open(path))
+    if 'edits' not in expected:
+        return
+    marks = manifest.get('edit', [])
+    live = in_force(marks)
+    want = [{'n': i, 'what': e['what'], 'in_force': i in live, 'undoable': undoable(marks, i)} for i, e in enumerate(marks, 1)]
+    where = os.path.relpath(case, ROOT)
+    if expected['edits'] != want:
+        errors.append(f'{where}: expected.json edits are {expected["edits"]}, the marks make {want}')
+    edited = any(marks[i - 1]['what'] in ('data', 'subset') for i in live)
+    if expected.get('edited') != edited:
+        errors.append(f'{where}: expected.json edited is {expected.get("edited")}, the marks make {edited}')
+
+
+# ---- the kinds registry and the API's cases ----
+
+def pointer(doc, ref):
+    """The part of a JSON document a `#/a/b` pointer names; None when it isn't there."""
+    for key in [k for k in ref.lstrip('#').split('/') if k]:
+        if not isinstance(doc, dict) or key not in doc:
+            return None
+        doc = doc[key]
+    return doc
+
+
+def check_kinds(errors):
+    import jsonschema  # noqa: PLC0415
+
+    folder = os.path.join(ROOT, KINDS)
+    schema = json.load(open(os.path.join(folder, 'kind.schema.json')))
+    jsonschema.Draft202012Validator.check_schema(schema)
+    validator = jsonschema.Draft202012Validator(schema)
+    n = 0
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith('.toml'):
+            continue
+        n += 1
+        where = f'{KINDS}/{name}'
+        try:
+            kind = tomllib.loads(open(os.path.join(folder, name), encoding='utf-8').read())
+        except tomllib.TOMLDecodeError as e:
+            errors.append(f'{where}: not TOML: {e}')
+            continue
+        for e in sorted(validator.iter_errors(kind), key=lambda e: list(e.path)):
+            errors.append(f'{where}: {"/".join(map(str, e.path)) or "(top)"}: {e.message}')
+        if kind.get('kind') != name[:-5]:
+            errors.append(f'{where}: holds kind {kind.get("kind")}')
+        for section in kind.get('layout', {}):
+            if section.split('.')[0] != kind.get('kind'):
+                errors.append(f'{where}: layout names {section}, outside the kind\'s section')
+        ref = kind.get('schema', '')
+        path, _, frag = ref.partition('#')
+        target = os.path.normpath(os.path.join(folder, path))
+        if not os.path.exists(target):
+            errors.append(f'{where}: schema {ref} is not there')
+        elif frag and pointer(json.load(open(target)), frag) is None:
+            errors.append(f'{where}: schema {ref} points at nothing')
+        if not set(kind.get('data_roles', [])) <= set(kind.get('roles', [])):
+            errors.append(f'{where}: data_roles are not all in roles')
+    return n
+
+
+def api_routes():
+    """The routes api.md lists, as regular expressions of the path after /pbr/0/: `METHOD route?query` in backticks."""
+    text = open(os.path.join(ROOT, API_DOC), encoding='utf-8').read()
+    routes = {}
+    for method, route in re.findall(r'`(GET|POST|PUT|PATCH|DELETE) ([a-z{}/-]+)[^`]*`', text):
+        routes.setdefault(method, []).append(re.compile('^' + re.sub(r'\{[a-z]+\}', '[^/]+', route) + '$'))
+    return routes
+
+
+def check_api(errors):
+    import jsonschema  # noqa: PLC0415
+
+    folder = os.path.join(ROOT, API_CASES)
+    schema = json.load(open(os.path.join(folder, 'case.schema.json')))
+    jsonschema.Draft202012Validator.check_schema(schema)
+    validator = jsonschema.Draft202012Validator(schema)
+    routes = api_routes()
+    conformance = os.path.join(ROOT, CONFORMANCE)
+    n = 0
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name, 'case.json')
+        if not os.path.exists(path):
+            continue
+        n += 1
+        where = f'{API_CASES}/{name}'
+        case = json.load(open(path))
+        for e in sorted(validator.iter_errors(case), key=lambda e: list(e.path)):
+            errors.append(f'{where}: {"/".join(map(str, e.path)) or "(top)"}: {e.message}')
+        if not isinstance(case, dict) or not isinstance(case.get('steps'), list):
+            continue
+        refs = [v for v in case.get('root', {}).get('files', {}).values() if isinstance(v, str)]
+        for step in case['steps']:
+            req, resp = step.get('request', {}), step.get('response', {})
+            refs += [x['file'] for x in (req, resp) if 'file' in x]
+            if not any(r.match(req.get('path', '')) for r in routes.get(req.get('method'), [])):
+                errors.append(f'{where}: {req.get("method")} {req.get("path")} is not a route of {API_DOC}')
+            if resp.get('registry') == 'results' and not os.path.exists(os.path.join(ROOT, KINDS, 'results.toml')):
+                errors.append(f'{where}: no kinds/results.toml')
+        for ref in refs:
+            if not os.path.exists(os.path.join(conformance, ref)):
+                errors.append(f'{where}: {ref} is not a fixture')
+    return n
+
+
 def cmd_check(_):
     import jsonschema  # noqa: PLC0415: only check needs it
 
@@ -398,6 +621,12 @@ def cmd_check(_):
         if 'manifest.toml' in files:
             manifest = check_manifest(f'{os.path.relpath(case, ROOT)}/{form}/manifest.toml', files['manifest.toml'], validator, errors)
         check_parts(case, form, manifest, errors)
+        if manifest is not None:
+            check_edits(f'{os.path.relpath(case, ROOT)}/{form}', files, manifest, errors)
+            if '/write/' in case.replace(os.sep, '/'):
+                check_listed(f'{os.path.relpath(case, ROOT)}/{form}', files, manifest, errors)
+        if form == 'folder':
+            check_marks_expected(case, manifest, errors)
         if not wants_zip(case):
             if os.path.exists(os.path.join(case, name)):
                 errors.append(f'{rel}: zip.json says no zip, but there is one')
@@ -412,11 +641,13 @@ def cmd_check(_):
         for entry in read_zip(kept):  # every deflated entry inflates to its folder's bytes
             if entry['method'] == 8 and zlib.decompress(entry['packed'], -15) != entry['data']:
                 errors.append(f'{rel}: {entry["name"]} does not inflate to its bytes')
+    kinds, api = check_kinds(errors), check_api(errors)
     for e in errors:
         print(f'pbr-fixtures: {e}', file=sys.stderr)
     if errors:
         sys.exit(1)
-    print(f'pbr-fixtures: {zips} zips made again byte for byte, every manifest valid, numbers.csv agrees')
+    print(f'pbr-fixtures: {zips} zips made again byte for byte, every manifest valid, numbers.csv agrees, '
+          f'{kinds} kind file(s) and {api} API cases valid')
 
 
 def read_zip(data):
