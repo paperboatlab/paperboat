@@ -143,7 +143,7 @@ In some apps
      - Simplicial
      - Bypass the selected blocks (in the canvas)
    * - ``Del``
-     - Simplicial, Julix, Malachite
+     - Simplicial, Julix, Malachite, Articula
      - Delete the selection (blocks); Move to trash (a file tree row) (in the canvas; the file tree)
    * - ``F2``
      - Julix, Malachite
@@ -153,7 +153,9 @@ In some apps
      - Open (in the file tree)
    * - ``Left``
      - Simplicial, Julix, Malachite, Articula
-     - Close the folder, or go up a level (in the file tree)
+     - Close the folder, or go up a level (in the file tree; from Julix 0.4.2, Malachite 0.6.3, Simplicial 0.5.2,
+       Articula 0.5.3)
    * - ``Backspace``
      - Simplicial, Julix, Malachite, Articula
-     - Go up a level; it never deletes: only ``Del`` moves a row to the trash (in the file tree)
+     - Go up a level; it never deletes: only ``Del`` moves a row to the trash (in the file tree; from Julix 0.4.2,
+       Malachite 0.6.3, Simplicial 0.5.2, Articula 0.5.3)
