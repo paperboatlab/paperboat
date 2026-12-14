@@ -902,6 +902,9 @@ TEST_CASE("pbr service: paperboatd stopping takes its helper with it, however it
     // a stop between the watcher's check and the helper's pid being known used to leave paperboatd waiting for ever
     for (int delay_ms : {0, 1, 3, 8, 20, 50, 120}) {
       Daemon d;
+      // until it is paperboatd: a signal before the exec reaches a copy of this test, whose handler reports a failure
+      for (int i = 0; i < 200 && slurp("/proc/" + std::to_string(d.pid) + "/comm").find("paperboatd") == std::string::npos; ++i)
+        std::this_thread::sleep_for(5ms);
       std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
       ::kill(d.pid, SIGTERM);
       INFO("after " << delay_ms << " ms");
@@ -1094,6 +1097,7 @@ TEST_CASE("pbr service: a wide table's frames are held to their bytes, not to 65
 TEST_CASE("pbr service: a hostile part of one long line is refused at its limit, never held", "[pbr-service]") {
   TempDir tmp;
   const fs::path root = tmp.path / "root";
+  fs::create_directories(root);  // a root is registered before its files are made
   // 40 MiB in a single cell: it deflates to a few dozen KiB, inside the ratio, and its manifest tells the truth
   const std::string cell(std::size_t{40} << 20, 'x');
   struct Shape {
