@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/kinds/kind.schema.json",
+  "title": "A kind's file in the kinds registry, docs/pbr/kinds/<kind>.toml",
+  "description": "docs/pbr/api.md, 'The kinds registry'. Applies to the file read as TOML. A newer registry may add keys: every reader keeps and ignores the ones it doesn't know.",
+  "type": "object",
+  "required": [
+    "kind",
+    "kind_version",
+    "label",
+    "extension",
+    "icon",
+    "opens",
+    "primary_roles",
+    "roles",
+    "data_roles",
+    "binary",
+    "copy_limit",
+    "schema"
+  ],
+  "properties": {
+    "kind": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "kind_version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
+    "label": { "type": "string", "minLength": 1 },
+    "extension": { "type": "string", "pattern": "^[a-z][a-z0-9]*$" },
+    "icon": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "opens": { "type": "string", "minLength": 1 },
+    "viewer": { "type": "string", "minLength": 1 },
+    "primary_roles": { "$ref": "#/$defs/words" },
+    "roles": { "$ref": "#/$defs/words" },
+    "data_roles": { "$ref": "#/$defs/words" },
+    "extra_roles": { "$ref": "#/$defs/words" },
+    "inline": { "$ref": "#/$defs/words" },
+    "binary": { "type": "boolean" },
+    "copy_limit": { "type": "integer", "minimum": 0 },
+    "retention": { "type": "integer", "minimum": 1 },
+    "schema": { "type": "string", "minLength": 1 },
+    "layout": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/words" }
+    }
+  },
+  "$defs": {
+    "words": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" }, "uniqueItems": true }
+  }
+}

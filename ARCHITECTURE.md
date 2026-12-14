@@ -75,7 +75,7 @@ flowchart LR
 | `journeys/` | Playwright journeys against the release packages and the newest apps | [journeys/README.md](journeys/README.md) |
 | `scripts/` | build, test and CI scripts; CI calls the same ones | [scripts/README.md](scripts/README.md) |
 | `cmake/` | the installed CMake config and the package scripts (rpm and deb) | |
-| `docs/` | the user and technical manuals (Sphinx) and the protocol specs; `docs/pbr/` the `.pbr` container's and its kinds' specs, the kinds registry (`kinds/`), the manifest's schema and the conformance fixtures every library is held to | `scripts/pbr-fixtures.py check` (CI's `pbr`) |
+| `docs/` | the user and technical manuals (Sphinx) and the protocol specs; `docs/pbr/` the `.pbr` container's and its kinds' specs, the pbr API's (`api.md`, `paperboat-pbr/0`), the kinds registry (`kinds/`), the manifest's schema and the conformance fixtures (files, edits and API cases) every library and the service are held to | `scripts/pbr-fixtures.py check` (CI's `pbr`) |
 | `apps.toml`, `toolkits.toml`, `kinds.toml`, `indexes.toml` | the registries shipped with the platform ([docs/technical/config.rst](docs/technical/config.rst)) | `tests/cli_test.cpp` |
 
 ## The main modules

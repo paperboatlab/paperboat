@@ -21,7 +21,8 @@
         "app": { "type": "string", "minLength": 1 },
         "app_version": { "type": "string" },
         "engine_version": { "type": "string" },
-        "paperboat_version": { "type": "string" }
+        "paperboat_version": { "type": "string" },
+        "saved": { "enum": ["user", "auto"] }
       }
     },
     "environment": {
@@ -87,6 +88,7 @@
         }
       }
     },
+    "edit": { "type": "array", "items": { "$ref": "#/$defs/edit" } },
     "extensions": {
       "type": "object",
       "additionalProperties": { "type": "object" }
@@ -121,6 +123,45 @@
       "minLength": 1,
       "maxLength": 255,
       "not": { "pattern": "(^/|\\\\|:|[<>\"|?*]|[\\u0000-\\u001f\\u007f]|(^|/)\\.{1,2}(/|$)|//|/$|[ .](/|$))" }
+    },
+    "edit_hash": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" },
+    "edit": {
+      "type": "object",
+      "required": ["at", "app", "via", "by", "what", "summary"],
+      "properties": {
+        "at": { "$ref": "#/$defs/time" },
+        "app": { "type": "string", "minLength": 1 },
+        "app_version": { "type": "string" },
+        "via": { "type": "string", "minLength": 1 },
+        "by": { "type": "string", "minLength": 1 },
+        "account": { "type": "string", "minLength": 1 },
+        "what": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string" },
+        "note": { "type": "string" },
+        "undoes": { "type": "integer", "minimum": 1 },
+        "from": {
+          "type": "object",
+          "required": ["path", "manifest"],
+          "properties": { "path": { "type": "string", "minLength": 1 }, "manifest": { "$ref": "#/$defs/tagged_hash" } }
+        },
+        "parts": { "type": "array", "items": { "$ref": "#/$defs/path" } },
+        "before": { "type": "array", "items": { "$ref": "#/$defs/edit_hash" } },
+        "after": { "type": "array", "items": { "$ref": "#/$defs/edit_hash" } },
+        "spans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["table", "from", "to"],
+            "properties": { "table": { "type": "string", "minLength": 1 }, "from": { "type": "number" }, "to": { "type": "number" } }
+          }
+        },
+        "undo": { "$ref": "#/$defs/path" }
+      },
+      "allOf": [
+        { "if": { "required": ["what"], "properties": { "what": { "const": "undo" } } }, "then": { "required": ["undoes"] } },
+        { "if": { "required": ["what"], "properties": { "what": { "const": "subset" } } }, "then": { "required": ["from"] } },
+        { "if": { "required": ["parts"] }, "then": { "required": ["before", "after"] } }
+      ]
     },
     "column": {
       "type": "object",

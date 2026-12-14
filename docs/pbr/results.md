@@ -28,7 +28,9 @@ runs/motor-step.pbr          a Paperboat container, kind "results"
 ```
 
 The part roles: `table` (a table under `tables/`, or wherever its `[[results.table]]` says), `events`
-(`events.csv`), `parameters` (`parameters.csv`), and the container's `source`, `log` and `extension`.
+(`events.csv`), `parameters` (`parameters.csv`), and the container's `source`, `log`, `extension` and (1.1)
+`undo`. The kind's rules as data, for the service, every library and the kit, are in
+[kinds/results.toml](kinds/results.toml).
 Every part is text: **a results file never carries a binary part**; a binary file that made the run
 (the station's module, an FMU) is a `[[source]]` listed by its hash and size, not copied.
 
@@ -169,6 +171,83 @@ never copied (owner, 2026-12-09).
   base), skips a signal whose `type` it doesn't know, and keeps every column no signal names; it
   counts them all in its "not shown" line.
 
+## Edits (container 1.1)
+
+The container's edit mark (container.md 2.8, 5.7) is what keeps a results file honest when its data is edited.
+This kind adds what the mark means for tables, signals and parameters. Results stays `kind_version = "1.0"`: it
+adds no key to `[results]`; a results file with marks is `version = "1.1"` in the container.
+
+**Which edits are data.** Parts whose role is `table`, `events` or `parameters` are data (`data_roles` in
+[kinds/results.toml](kinds/results.toml)); so are a signal added or removed and a signal's `unit` changed. A
+`name`, `display_unit` or `description` of a signal, the title, the description, `[[results.view]]` and
+`[extensions.*]` are `meta`; an extra part (`note`, `attachment`) added or removed is `parts`. One call that
+changes both data and something quieter is one `data` mark. `guaranteed` stays a fact about the run, so a viewer
+says "computed by a guaranteed run, edited since"; `[[source]]`, `[origin]` and `[results.run]` are never changed
+by an edit.
+
+**The operations** an edit is made of (the API's `POST edit` takes them, [api.md](api.md); a library alone does
+the same). A table is named by its id, a column by its header (`motor.w`, `pos[2]`), a row by its 0-based index
+below the header, or a time range `from` to `to` (inclusive), which selects every row in it:
+
+| Op | Changes | Words in `summary` |
+| --- | --- | --- |
+| `set` (`table`, `column`, rows or `from`/`to`, `values` one for each row, or `value`) | cells | `Set 3 values of motor.w` |
+| `clear` (`table`, `column`, rows or `from`/`to`) | cells to missing | `Cleared 2 values of motor.w` |
+| `delete_rows` (`table`, rows or `from`/`to`) | rows removed; the table's `rows` | `Deleted 4 rows of main` |
+| `add_signal` (`table`, `signal`: its `[[results.signal]]` entry, `values` one for each row) | a column (a vector's or matrix's element columns, in order) at the end, and its entry | `Added signal motor.i2` |
+| `remove_signal` (`signal`) | its column or columns, and its entry | `Removed signal motor.i2` |
+| `set_signal` (`signal`, any of `name`, `unit`, `display_unit`, `description`) | the entry | `Changed name, unit of motor.w` (the keys in the order `name`, `unit`, `display_unit`, `description`) |
+| `set_parameter` (`name`, `value`) | the `value` cell of that row of `parameters.csv` | `Set parameter J` |
+| `put_part` (`path`, `type`, `role`, `text`), `remove_part` (`path`) | an extra part; `role` one of the kind's `extra_roles` | `Added part notes/spike.md`, `Replaced part …`, `Removed part …` |
+
+An op's values are the table's own: a number as the column's type says (container.md 3.3), `null` for missing; an
+edit never changes a `t` column and never makes a table's rows out of time order. A `summary` the caller doesn't
+give is the words above, `1 value` for one and `n values` for more, the ops' words joined with `; `. A `meta` mark's
+is `Changed ` and what it changed, joined with `, `: `title`, `description`, `views`, `<app> extension`, `name of
+motor.w` (a merged mark names each once, in the order first changed). A subset's is `Subset of <path>: <signal
+ids, joined with ", ">`, then `; t <from> to <to>` when it has a range, then `; no parameters` when it left the
+parameters out. An undo's is `Undid edit <n>`.
+
+**The marks' spans** (`spans`): for each table an edit changed, from the smallest to the largest `t` among the rows
+it changed, replaced, deleted or put back (read from the rows as they were for a deleted row, else as they are
+after). An edit that adds or removes a signal changes every row of its table. A table with no rows has none.
+
+**What an edit keeps.** The undo records (container.md 2.8) in `edits/<n>.ndjson`, written in the reverse order
+of the ops they put back; a table kept whole has its one `restore` after the others, and the `manifest` record
+comes last. The records of this kind, every `part` a table's or `parameters.csv`'s path, cells as the column's text
+(a double spelt as container.md 3.3), `null` for a missing cell, `""` for an empty text:
+
+| Record | Puts back |
+| --- | --- |
+| `{"do":"cells","part":P,"column":C,"rows":[i,…],"was":[cell,…]}` | those cells of column `C`, rows ascending |
+| `{"do":"rows","part":P,"at":[i,…],"rows":[[cell,…],…]}` | rows deleted: row `r` is inserted so it has index `at[r]`, `at` ascending; each row is every column's cell in the header's order |
+| `{"do":"delete","part":P,"rows":[i,…]}` | removes rows an undo put back (the redo of `rows`) |
+| `{"do":"column","part":P,"column":C,"at":k,"was":[cell,…]}` | a removed column, at header position `k` (`t` is 0), every row's cell |
+| `{"do":"drop","part":P,"column":C}` | removes an added column |
+
+and the container's `restore`, `put`, `remove` and `manifest`. The fragment a data edit keeps is `results.table`
+when a table's `rows` changed and `results.signal` when an entry was added, removed or changed, each whole;
+a meta edit's is the keys it changed (`title`, `description`, `results.view`, `extensions.<app>`). **More than
+half:** an edit that replaces more than half of the cells of a table (rows before the edit times its columns
+other than `t`; each cell counted once, a deleted or put-back row's cells, an added or removed column's, all
+counted) keeps that table whole in `edits/<n>/<its path>`, one `restore` in place of that table's other records
+(`write/edit-whole`); an edit that replaces exactly half or fewer keeps the replaced values (`write/edit-data`).
+The same holds for what an undo replaces, which is its own `edits/<n>.ndjson`.
+
+**A subset** (a new file from a file: some signals, a time range, with the parameters or without) is made like this:
+every table with a kept signal is kept with `t` and the kept signals' columns in their order, and its rows with
+`from <= t <= to` (all rows without a range); a table with none is left out with its part; `rows` is the new count.
+`events.csv` keeps its rows in the range, `parameters.csv` stays unless the subset says without, and `log.csv`,
+`sources/`, `[[source]]`, `[[component]]`, `[[seed]]` and the rest stay as they are. A view keeps the kept signals
+in `signals`, `hidden` and `display_units`, and goes if none is left. The mark is `what = "subset"`, `spans` the
+range for each table kept (none without a range), the source's marks are kept without their `undo` (container.md 5.7),
+and `created` is the subset's own time (`write/subset`).
+
+**Reading an edited file.** A viewer shows the **Edited** chip (container.md 2.8) and lists the marks, newest first,
+by `by`, `app`, `at`, `summary` and `note`; with Undo where the mark may be undone and the file written. It shades
+the data marks' `spans`. A table whose hash is not the one in its first mark's `before` is never *bit-identical* to
+another run. `paperboat pbr check` gives an edited file a note, not an error.
+
 ## Settled in paperboat#510
 
 - `parameters.csv` has a `type` column.
@@ -180,3 +259,11 @@ never copied (owner, 2026-12-09).
 - The primary source's roles; `[results]` with no key of its own has no line.
 - A reader of 1.0 reads a table of an unknown kind and skips a signal of an unknown type.
 - A view's `y` is a range per axis, keyed by the axis' unit (one axis per unit, the Scope's rule).
+
+## Settled in paperboat#585
+
+- Results stays 1.0; what the edit mark means for tables, signals and parameters is the section "Edits".
+- The operations, their words in `summary`, which are data (a signal's `unit`) and which are `meta`
+  (its `name`, `display_unit` and `description`).
+- The undo records `cells`, `rows`, `delete`, `column` and `drop`, and how the "more than half" rule counts.
+- A subset's rows (`from <= t <= to`), tables, parameters and views.

@@ -1,11 +1,22 @@
 # The results kind (results.md) in the kinds registry: one file per kind, read by the service, the libraries and the
-# kit. This first copy holds what the C++ library (src/pbr) reads; stage 12 (paperboat#585) adds the rest of the
-# kind's rules (label, icon, the app it opens in, data roles, limits, retention, schema).
+# kit (api.md, "The kinds registry"). An app or a package adds a kind with its own file, found from its manifest.
+# Every key is listed in kind.schema.json, which CI checks this file against.
 kind = "results"
 kind_version = "1.0"
+label = "Paperboat results"        # what Files, the Launcher and the Edited chip's popover call the kind
+extension = "pbr"                  # the file name's ending
+icon = "file-results"              # an icon of the hub's files/rebrand/icons.toml
+opens = "origin"                   # the app a double-click opens: origin.app, else the first app that views pbr (apps.toml)
+viewer = "results-plot"            # the kit's viewer for it
 primary_roles = ["flow", "model", "script", "cell"]  # a [[source]] that decides stale, the first of these
 roles = ["table", "events", "parameters"]            # the kind's part roles, beside the container's
+data_roles = ["table", "events", "parameters"]       # what an edit of these marks as data (container.md 2.8)
+extra_roles = ["note", "attachment"]                 # parts an edit may add and remove (put_part, remove_part)
 inline = ["tolerance"]                               # sections directly in the kind's table, written inline
+binary = false                     # results never carry a binary part
+copy_limit = 8388608               # a copied source's total, in bytes (container.md 4.1)
+retention = 20                     # automatic files (origin.saved = "auto") kept for each app and primary source in a folder
+schema = "../manifest.schema.json#/$defs/results"    # the kind's rules in the manifest's schema, relative to this file
 
 [layout]  # each section's keys in the canonical manifest's order (container.md 2.7), the kind's name first
 results = ["model", "guaranteed", "reference", "tolerance", "run", "solver", "table", "signal", "view"]

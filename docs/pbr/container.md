@@ -1,11 +1,16 @@
-# The Paperboat container (`.pbr`), version 1.0
+# The Paperboat container (`.pbr`), version 1.1
 
 The container every Paperboat file that holds more than one thing is written in: a zip of plain-text
 parts, with one manifest, `manifest.toml`, that says what kind of file it is, who made it and from
 what, and lists every part with its media type and hash. The same parts in a folder are the same
 file. Approved by the owner on 2026-12-09 (paperboat#500, milestone 1.0.0); its first kind is
 [results](results.md). The fixtures every library is held to are in [conformance/](conformance/README.md),
-the manifest's JSON Schema is [manifest.schema.json](manifest.schema.json).
+the manifest's JSON Schema is [manifest.schema.json](manifest.schema.json), each kind's rules in the
+[kinds registry](kinds/), and every app reaches a `.pbr` through [the pbr API](api.md).
+
+**1.1** (owner, 2026-12-14; paperboat#585) adds the **edit mark**: a saved file's data can be edited, and
+every change leaves a mark in the file (2.8, 5.7): the `[[edit]]` array, `[origin]`'s `saved` (2.2) and the
+`edits/` parts that keep what an edit replaced. Nothing 1.0 means is changed: a 1.0 file is a valid 1.1 file.
 
 - **Kinds:** results first; station, visual, output, screenshot, hub and any later kind move
   onto the container in their own plans. Each kind has its own section in the manifest and its own
@@ -55,7 +60,7 @@ open a table in a spreadsheet.
   the zip that the manifest doesn't list is kept by a rewrite but not trusted (the reader says so).
 - These top-level names are kept by the container for every kind: `manifest.toml`, `sources/` (copies
   of what made the file, 4.1), `log.csv` (4.5), `extensions/<app>/` (an app's own parts, 5.2),
-  `signatures/` (later, 5.5). A kind names its other parts.
+  `edits/` (what the edit marks replaced, 2.8), `signatures/` (later, 5.5). A kind names its other parts.
 
 ### 1.3 Encoding, line ends and text
 
@@ -110,7 +115,7 @@ TOML 1.0, UTF-8. The keys below in this order; a section a file doesn't need is 
 ```toml
 format = "paperboat"                    # always: this is a Paperboat container
 kind = "results"                        # what it is
-version = "1.0"                         # the container's spec, major.minor
+version = "1.1"                         # the container's spec, major.minor (the lowest that has what the file uses, 2.1)
 kind_version = "1.0"                    # the kind's own spec, major.minor
 state = "complete"                      # writing | complete
 created = 2026-12-09T14:42:09Z
@@ -122,6 +127,7 @@ app = "simplicial"                      # simplicial | articula | julix | malach
 app_version = "0.4.1"
 engine_version = "0.4.1"                # the engine or solver behind it, when it has one
 paperboat_version = "0.9.2"
+saved = "user"                          # user | auto: who decided to keep it (2.2, container 1.1)
 
 [environment]                           # the machine it was made on
 os = "linux"
@@ -154,6 +160,14 @@ bytes = 412800
 sha256 = "3f0b9e…"
 role = "table"
 
+[[edit]]                                # every change since the file was saved, oldest first (2.8, container 1.1)
+at = 2026-12-14T15:20:41Z
+app = "articula"
+by = "cyyth@selkie"
+what = "data"
+summary = "Set 3 values of motor.w"
+# …
+
 [results]                               # the kind's own section, named after the kind
 …
 
@@ -170,7 +184,10 @@ section says; [manifest.schema.json](manifest.schema.json) holds the same rules 
   container.
 - `kind` names the kind: a lower-case word (`[a-z][a-z0-9-]*`). A kind's spec is a page of this
   folder (`docs/pbr/<kind>.md`).
-- `version` is the container's, `kind_version` the kind's, each `"major.minor"`.
+- `version` is the container's, `kind_version` the kind's, each `"major.minor"`. A writer writes the
+  **lowest** container version that has everything the file uses: `"1.0"` for a file with no `[[edit]]`,
+  no `saved` and no `edits/` part, `"1.1"` for one with any of them, so a file that needs nothing new is
+  read by every 1.0 reader without a word (*settled in paperboat#585*).
 
 | Bump | Means | An older reader |
 | --- | --- | --- |
@@ -184,7 +201,10 @@ doesn't know the kind at all opens it as a container only, as for a newer kind m
 
 ### 2.2 origin and environment
 
-`[origin]`: the app (required) and its version, the engine or solver behind it, Paperboat's version.
+`[origin]`: the app (required) and its version, the engine or solver behind it, Paperboat's version, and
+(1.1) `saved`: `"user"` when a person chose to keep this file (Save results…, a file they exported or
+copied), `"auto"` when the app saved it by itself, a file for each run. A kind's retention rule deletes only
+`auto` files; a file with no `saved` is never deleted (*settled in paperboat#585*).
 `[environment]`: the OS and its version, the architecture, the CPU's name and its core count. A script
 that writes a container names itself as `app = "script"` and its language in `engine_version`
 (`"julia 1.11.2"`).
@@ -217,7 +237,7 @@ Every part but the manifest is listed once: `path`, `type` (its media type), `by
 bytes in the folder form, before zipping), `role` (the kind's word). A kind may add keys to a part (a
 table's `columns`, a picture's `theme`). In a `writing` container `bytes` and `sha256` may be left
 out. The container's own roles: `source` (a copy under `sources/`), `log` (`log.csv`), `extension`
-(a part under `extensions/<app>/`).
+(a part under `extensions/<app>/`), and (1.1) `undo` (a part under `edits/`, 2.8).
 
 ### 2.6 Hashes
 
@@ -235,7 +255,7 @@ one key a line, basic strings, canonical numbers, RFC 3339 dates, `[[part]]` in 
   Keys this spec or the kind's spec names come in the order they give them (the top level as in the
   example above; a kind's section as its spec lists it); keys neither names follow, in the order they
   were read or given. At the top level the unknown tables come after the kind's section and before
-  `[extensions.*]`. `[[part]]` is in path order (the paths' UTF-8 bytes).
+  `[extensions.*]`. `[[part]]` is in path order (the paths' UTF-8 bytes), and `[[edit]]` follows it, oldest first.
 - **Tables.** A table or an array of tables at the top level, or directly inside a top-level table
   (`[results.run]`, `[[results.signal]]`, `[extensions.simplicial]`), is written with its header;
   everything deeper is written inline, on its key's line (`tolerance = { atol = 1e-9 }` in a
@@ -261,6 +281,88 @@ one key a line, basic strings, canonical numbers, RFC 3339 dates, `[[part]]` in 
   `{ k = v, k2 = v2 }` with a space inside each brace, `{}` when empty.
 
 A reader takes any valid TOML: only a writer is held to this.
+
+### 2.8 edit: the edit mark (1.1)
+
+A saved file's data can be edited, and **every change leaves a mark** in the file (owner, 2026-12-14): what
+changed, when, by which app and which person. A mark is one `[[edit]]` entry, after `[[part]]` and before the
+kind's section, **oldest first, never removed**. A file with no change has none.
+
+```toml
+[[edit]]
+at = 2026-12-14T15:20:41Z
+app = "articula"
+app_version = "0.9.0"
+via = "paperboatd 0.9.0"              # who wrote the file: the service, or a library alone
+by = "cyyth@selkie"                   # the person: the computer's user and host name
+what = "data"                         # data | meta | parts | subset | undo
+summary = "Set 3 values of motor.w"
+note = "Sensor spike removed"         # the user's words, optional
+parts = ["tables/main.csv"]           # the parts it changed
+before = ["sha256:3f0b…"]             # each one's hash before, in the order of parts
+after = ["sha256:7a1c…"]              # and after
+spans = [{ table = "main", from = 2.1, to = 2.102 }]
+undo = "edits/1.ndjson"               # what the edit replaced, so it can be undone
+```
+
+The keys, in this order (a writer keeps unknown keys, 5.1):
+
+| Key | Holds |
+| --- | --- |
+| `at` | when, RFC 3339 in UTC (2.7). Required |
+| `app`, `app_version` | the app that asked for the change (`app` required), as `[origin]` names apps |
+| `via` | who wrote the file: the service (`"paperboatd 0.9.0"`) or a library alone (`"JulixBase 0.6.0"`). Required |
+| `by` | the person: **`user@host`**, the computer's user name and host name (*owner's answer, 2026-12-14*). Required; `"unknown"` when a writer can't tell. A file sent on carries the name on purpose |
+| `account` | the account's name, once 1.0.0's live multiplayer has accounts; a writer that has none leaves it out. Today nothing writes it; every reader keeps it and shows it before `by` |
+| `what` | `data`, `meta`, `parts`, `subset` or `undo` (below). Required |
+| `summary` | one line in the writer's words ("Set 3 values of motor.w"); the kind's spec gives the words a writer without any of its own uses. Required |
+| `note` | the user's own words, optional |
+| `undoes` | `what = "undo"` only: the number of the mark this one puts back |
+| `from` | `what = "subset"` only: `{ path = "runs/motor-step.pbr", manifest = "sha256:…" }`, the file it was made from and the hash of that file's `manifest.toml` |
+| `parts`, `before`, `after` | the parts the edit changed and their hashes (`sha256:` and 64 hex digits) before and after, three arrays of one length in one order. A part the edit added has `""` before, one it removed has `""` after. Absent when the edit changed no part (a `meta` mark, a `subset`, a unit changed) |
+| `spans` | the time ranges a data edit changed, one `{ table = <id>, from = <double>, to = <double> }` for each table (the kind's spec says how they are found); a viewer shades them |
+| `undo` | the path of the part that holds what the edit replaced (2.8's last paragraphs); absent when there is nothing to put back |
+
+**What `what` means, and what shows.** A mark's number is its position in the array, from 1.
+
+- `data`: a change to a part whose role the kind calls data, a signal added or removed, a unit changed. `subset`:
+  the file was made from part of another file. `undo`: the change of another mark was put back. These three are
+  full marks; `meta` (the title, the description, the saved views, an app's extension) and `parts` (an extra part
+  added or removed) are quieter marks. A reader shows **every** mark, quiet ones less loudly.
+- A file shows as **Edited** when a `data` or `subset` mark is *in force* (below). A reader that meets a `what` it
+  doesn't know treats it as `data`. Quiet marks never make a file Edited, so renaming a plot doesn't make a result
+  look tampered with, and a file whose every data edit was undone is not Edited either.
+- Meta marks in a row from the same `app` and the same `by` **merge** into one mark, so the manifest stays well
+  under its 1 MiB: the earlier mark's `at`, `app_version` and `via` take the later edit's, its `summary` names
+  every key changed, and its undo part keeps the oldest values (below).
+
+**Undo.** Every mark but a `subset` can be undone, and an undo is itself a mark (`what = "undo"`), so it keeps
+what it replaced too and can be undone (a redo). A mark is *in force* unless a later mark in force names it in
+`undoes`. A mark can be undone when it is in force and every mark after it that is in force is an undo; an undo
+can be undone when no mark after it is in force. A writer refuses (`conflict`) anything else, and anything whose
+parts no longer have the hash `after` says. Nothing is ever deleted: the marks and the `edits/` parts stay, so
+the run's own data can always be rebuilt by undoing every edit, newest first.
+
+**What an edit keeps: `edits/`** (owner, 2026-12-14: no size limit). An edit keeps the values it replaced, in
+`edits/<n>.ndjson` (`<n>` its number), `role = "undo"`, one JSON object a line, in the order they are applied to
+undo. Each object starts with `do`, the kind's spec lists the ones it has; the container's own:
+
+| Object | Does |
+| --- | --- |
+| `{"do":"restore","part":P,"from":F}` | replaces the part `P` with the kept copy `F` (an `edits/<n>/…` part: the part as it was before the edit) |
+| `{"do":"put","part":P,"from":F,"type":T,"role":R}` | puts back a part the edit removed, from the kept copy `F` |
+| `{"do":"remove","part":P}` | removes a part the edit added |
+| `{"do":"manifest","from":F}` | puts back the manifest keys the edit changed, from the kept fragment `F` |
+
+When an edit replaces **more than half of a table**, the file keeps that table whole, once, instead of the
+replaced values (a `restore` of `edits/<n>/<the part's path>`); how the kind counts is in its spec. So an edit's
+cost is never more than one copy of what it changed, and the table's original is always there. A manifest
+fragment, `edits/<n>/manifest.toml`, is a TOML file in the manifest's canonical form (2.7): `absent = […]` first,
+the dotted paths of keys the edit added (`"title"`, `"results.view"`), then each key or section it changed or
+removed, with the value it had, a section a whole array at a time. Putting a fragment back removes every
+`absent` key and sets the others. The JSON is compact (no spaces after `:` or `,`), keys in the order the
+tables above and the kind's spec show them, each line ending `\n`; a double or any other cell is written as the
+kind's spec says. An `edits/` part is a part like any: listed in `[[part]]` with its hash.
 
 ## 3. Text tables
 
@@ -415,7 +517,25 @@ in a container proves who made it.
 ### 5.6 Never inside
 
 No key, token, password or credential, ever, in any part or key; no environment variable's value
-unless the kind names it. A kind that carries logs strips them, and says it did.
+unless the kind names it. A kind that carries logs strips them, and says it did. (An edit mark's `by`,
+`user@host`, is the person's name on purpose: owner, 2026-12-14.)
+
+### 5.7 Leaving a mark (1.1)
+
+- A writer that changes a saved container (data, the title, the description, the views, an app's extension,
+  an extra part) MUST add its mark (2.8) in the same rewrite, as one write and one rename (1.6), and write
+  `version = "1.1"`. A writer that makes a file, or finishes a `writing` container, adds none: a file's making is
+  in its `[origin]` and `[[source]]`. A rewrite that changes nothing adds none.
+- **A subset** is a new file (a new `created`), made from part of another: it keeps every mark of the source,
+  adds one with `what = "subset"` naming the source in `from`, and drops the `edits/` parts and the marks'
+  `undo` keys, since what they replaced was in rows it no longer has (5.1's "drops only what the subset
+  leaves out"). It keeps `[origin]`, `[[source]]` and the rest.
+- What stays true: `[[source]]`, `[origin]` and the kind's record of the run keep what made the run. The part
+  hashes change with the data, so a reader never says *bit-identical* of an edited part, unless an undo put it
+  back (the part's hash is then the one in the mark's `before`).
+- **An older reader** (container 1.0) keeps `[[edit]]` and the `edits/` parts as unknown, and says "made by a
+  newer ...: 1 field not shown" (2.1). A library that rewrites such a file keeps them (5.1) and, not knowing
+  1.1, adds no mark of its own: only apps that read through the service or a 1.1 library are held to this.
 
 ## 6. Kinds and extensions
 
@@ -425,7 +545,7 @@ container by its manifest whatever its extension, so a renamed file still opens.
 
 | Kind | Extension | Spec |
 | --- | --- | --- |
-| results | `.pbr` | [results.md](results.md), 1.0 |
+| results | `.pbr` | [results.md](results.md), 1.0 (its rules as data: [kinds/results.toml](kinds/results.toml)) |
 | station | `.pst` (kept: already released) | later: the inside moves onto the container, the old `PACKAGE.json` written beside the manifest for one release |
 | screenshot, hub, and any later kind | `.pbr` | later |
 | visual | none for now (it lives inside its `.pst`) | later |
@@ -461,6 +581,17 @@ What the approved design left open, settled with the simplest answer that keeps 
 - A seed past TOML's integer range is a string of digits (4.3).
 - A kind the reader doesn't know opens as a container only, as a newer kind major does (2.1).
 - The fixtures' layout (`read/`, `write/`) and their expected values' form ([conformance/README.md](conformance/README.md)).
+
+Settled in paperboat#585 (the edit mark, owner's answers of 2026-12-14 in 2.8):
+
+- A writer writes the lowest container version that has what the file uses (2.1).
+- `origin.saved` is `user` or `auto`; a file without it is never deleted by retention (2.2).
+- The mark's keys and their order, what the three loud and two quiet `what`s are, which marks show a file as
+  Edited, and that meta marks in a row merge (2.8).
+- Undo: which marks can be undone (in force), that an undo is a mark, and that nothing is deleted (2.8).
+- What an edit keeps: `edits/<n>.ndjson`, the container's four objects, the manifest fragment, and the whole
+  table kept once when more than half of it is replaced (2.8).
+- A subset keeps the source's marks, drops `edits/` and their `undo` keys (5.7).
 
 Settled in paperboat#511, by the Python library:
 
