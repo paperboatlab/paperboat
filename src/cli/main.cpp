@@ -1543,7 +1543,10 @@ json app_icon(const std::string& app, const toml::table& e, const json& inst) {
   return nullptr;
 }
 
+// `--refresh`: the Launcher on open, and its Check for update, ask GitHub again (a 304 to the kept ETag keeps the list);
+// a poll takes what is under an hour old. GitHub out of reach or at its limit: the kept list, as `stale` says.
 int app_list(Args& a) {
+  const auto max_age = a.has("--refresh") ? std::chrono::seconds(0) : std::chrono::seconds(std::chrono::hours(1));
   json out = json::array();
   const auto running = sessions();
   std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
@@ -1563,7 +1566,7 @@ int app_list(Args& a) {
     const std::string ch = channel();
     try {
       if (!repo.empty()) {
-        const auto list = releases_list(repo, std::chrono::hours(1), &stale);
+        const auto list = releases_list(repo, max_age, &stale);
         newest = newest_by_channel(list);
         available = newest[ch].is_null() ? json(false) : newest[ch];
       }

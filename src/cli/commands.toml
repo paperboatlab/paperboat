@@ -16,6 +16,7 @@
 id = "app.list"
 name = "app list"
 alias = ["apps"]
+args = "[--refresh]"
 desc = "The apps: installed, running and available"
 group = "Apps"
 
