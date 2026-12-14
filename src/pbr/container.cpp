@@ -12,19 +12,22 @@ const std::map<KeyPath, std::vector<std::string>>& container_keys() {
   static const std::map<KeyPath, std::vector<std::string>> keys = {
       {{},
        {"format", "kind", "version", "kind_version", "state", "created", "title", "description", "origin",
-        "environment", "source", "component", "seed", "part"}},  // container 1.1's [[edit]] comes after part
-      {{"origin"}, {"app", "app_version", "engine_version", "paperboat_version"}},
+        "environment", "source", "component", "seed", "part", "edit"}},
+      {{"origin"}, {"app", "app_version", "engine_version", "paperboat_version", "saved"}},
       {{"environment"}, {"os", "os_version", "arch", "cpu", "cores"}},
       {{"source"}, {"path", "role", "sha256", "bytes", "copied"}},
       {{"component"}, {"kind", "name", "version", "sha256"}},
       {{"seed"}, {"path", "value"}},
       {{"part"}, {"path", "type", "bytes", "sha256", "role"}},
+      {{"edit"},
+       {"at", "app", "app_version", "via", "by", "account", "what", "summary", "note", "undoes", "from", "parts",
+        "before", "after", "spans", "undo"}},
   };
   return keys;
 }
 
 const std::set<std::string>& container_roles() {
-  static const std::set<std::string> roles = {"source", "log", "extension"};
+  static const std::set<std::string> roles = {"source", "log", "extension", "undo"};
   return roles;
 }
 
@@ -244,6 +247,63 @@ std::unique_ptr<Stream> Container::open_part(const std::string& path) const {
   if (stopped && (it == parts.end() || it->second.text()) && path != kManifest)
     return std::make_unique<CutStream>(raw(path));
   return raw(path);
+}
+
+std::uint64_t Container::size(const std::string& path) const {
+  if (form == "folder") {
+    const auto it = files_.find(path);
+    if (it == files_.end()) throw Error("no part " + path);
+    return fs::file_size(it->second);
+  }
+  const auto it = entries_.find(path);
+  if (it == entries_.end()) throw Error("no part " + path);
+  return it->second->size;
+}
+
+std::optional<std::uint64_t> Container::packed(const std::string& path) const {
+  if (form == "folder") return std::nullopt;
+  const auto it = entries_.find(path);
+  if (it == entries_.end()) throw Error("no part " + path);
+  return it->second->compressed;
+}
+
+// ---- the edit marks (container.md 2.8) ----
+
+bool Mark::data() const { return what != "meta" && what != "parts" && what != "undo"; }
+
+std::vector<Mark> marks(const Value& manifest) {
+  std::vector<Mark> out;
+  const Value* edits = manifest.find("edit");
+  if (!edits || !edits->is_array()) return out;
+  for (const auto& e : edits->items()) {
+    Mark m;
+    m.n = static_cast<int>(out.size()) + 1;
+    m.entry = &e;
+    if (e.is_table()) {
+      m.what = e.string_or("what");
+      if (const Value* u = e.find("undoes"); u && u->is_integer()) m.undoes = static_cast<int>(u->as_int());
+    }
+    out.push_back(std::move(m));
+  }
+  // in force unless a later mark in force names it in undoes: each depends only on those after it
+  for (std::size_t i = out.size(); i-- > 0;) {
+    out[i].in_force = true;
+    for (std::size_t j = i + 1; j < out.size(); ++j)
+      if (out[j].in_force && out[j].what == "undo" && out[j].undoes == out[i].n) out[i].in_force = false;
+  }
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    Mark& m = out[i];
+    if (!m.in_force || m.what == "subset") continue;
+    bool ok = true;
+    for (std::size_t j = i + 1; j < out.size(); ++j)
+      if (out[j].in_force && (m.what == "undo" || out[j].what != "undo")) ok = false;
+    m.undoable = ok;
+  }
+  return out;
+}
+
+bool edited(const std::vector<Mark>& marks) {
+  return std::any_of(marks.begin(), marks.end(), [](const Mark& m) { return m.in_force && m.data(); });
 }
 
 std::string Container::read(const std::string& path) const { return open_part(path)->read_all(); }

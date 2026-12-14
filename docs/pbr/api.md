@@ -80,8 +80,9 @@ it is opened beneath its root, never through a link, never a hidden name (but th
   byte (0 or 1). A column with `"missing": true` has, after its values, a mask of `ceil(rows / 8)` bytes, bit
   `i % 8` of byte `i / 8` set when row `i` is missing (its value slot holds zero bytes). A `text` column is never in
   a frame (ask for CSV). The JSON line is compact, keys in the order shown. A long answer is a sequence of frames
-  of at most 65 536 rows, so a reader draws before the end; a frame of 0 rows ends none, the end is the end of the
-  body. `thin` adds `"for": "<column id>"` to each frame's header.
+  of at most 65 536 rows and about `frame_bytes` (8 MiB) of values, whichever is fewer rows, so a table of thousands
+  of columns is as light to serve as a thin one and a reader draws before the end; a frame of 0 rows ends none, the end
+  is the end of the body. `thin` adds `"for": "<column id>"` to each frame's header.
 
 ### 1.4 Errors
 
@@ -261,12 +262,19 @@ spec's later kinds are added as they are specified, and every other kind goes th
 - **Limits** (`GET limits`, settings): `manifest_bytes` 1 048 576; `entries` 100 000; `path_bytes` 255; a part
   inflates to no more than its listed size and an unlisted one to no more than `inflate_ratio` (1 000) times its
   packed size; `upload_bytes` of an upload; `json_bytes` 8 388 608 of a request's JSON; `buckets` 8 192;
-  `frame_rows` 65 536; `cache_bytes` of the column cache.
+  `frame_rows` 65 536; `frame_bytes` 8 388 608 of a columns frame's values (a frame holds fewer rows when a row is
+  wide); `row_bytes` 16 777 216 of one CSV row, each cell counted as at least 48 bytes (a longer row answers `limit`,
+  naming the part: a hostile part can't make the service hold one line of any length); `records` 10 000, the most rows
+  of one page of `results/records`; `cache_bytes` of the column cache. The service also runs with a cap on its address
+  space (8 GiB), a backstop under these.
 - **Never inside** (container.md 5.6): on every write the service removes what looks like a key, token or password
   from `log.csv` and from setting values (private key blocks, known token prefixes, `password=`), and logs that it
   did.
 - **Hardened parsing:** the zip, manifest and CSV readers are fuzzed in CI; the service runs apart from the runtime
-  manager, limited on Linux by Landlock to its roots and its cache.
+  manager (a helper process paperboatd starts, watches and stops), limited on Linux by Landlock to the user's home,
+  the runtime dir and its cache, read-only, with write only where a root may be written. It can't be confined to
+  each root: roots are added at run time (`POST roots`), and Landlock only narrows a process once it is set, never
+  adds a folder later (*settled in paperboat#587*; built with the writes, stage 15).
 - **Large files** (the service's own business, stage 16): never the whole file in memory; a cache beside the service,
   never in the hub, keyed by the part's hash, so an edit or a new file never reads a stale one.
 - **Signatures later:** `signatures/` stays reserved (container.md 5.5); the API answers none.
@@ -290,3 +298,15 @@ What the approved design and the owner's answers left open:
 - `POST undo` without `edit` undoes the newest edit in force that isn't an undo (2.4).
 - Open questions 1, 2, 6, 7 and 8 of the plan were settled by the PM as recommended: a helper process, pages
   through the app server's relay, only the kit draws pictures, `paperboat pbr …` works alone, results only in 1.0.
+
+## Settled in paperboat#587
+
+- The HTTP library is cpp-httplib (MIT, header-only), pinned by its release and hash like toml++; the service is
+  `paperboat-pbr`, beside paperboatd, which starts it on `pbr.sock`, starts it again when it dies and stops it with
+  itself; the two share a socket pair on which the service counts its open connections for paperboatd's idle exit.
+- `results/at` follows each signal's interpolation: a `hold` signal between samples is its value at the earlier one
+  (the `results` case had a linear value for one; corrected, and a linear step added).
+- Landlock: the user's home, the runtime dir and the cache, not each root (section 6).
+- The readers are fuzzed in CI (section 6): `tests/fuzz`, the zip, the manifest and the CSV dialect under libFuzzer
+  with ASan and UBSan, seeded with the fixtures. It found undefined behaviour in toml++ 3.4.0 on a manifest anyone may
+  write; toml++ is 3.5.1, which reads TOML 1.1, so a manifest's 1.1 forms are refused after the parse (container.md 2).

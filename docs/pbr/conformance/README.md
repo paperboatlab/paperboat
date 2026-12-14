@@ -147,6 +147,7 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 | `read/container/symlink` | refuses: `link` |
 | `read/container/not-first` | refuses: `not-container` (the manifest isn't the first entry) |
 | `read/container/method` | refuses: `method` (bzip2) |
+| `read/container/toml-1-1` | refuses: `not-container` (`created` without seconds: TOML 1.1, and a manifest is TOML 1.0) |
 | `read/container/not-listed` | reads it; a part the manifest doesn't list is kept and flagged |
 | `read/container/bad-hash` | reads it; the table's hash is flagged |
 | `read/container/writing` | a `writing` folder, its last line cut short: read up to the last whole line |

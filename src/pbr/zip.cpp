@@ -75,6 +75,7 @@ class EntryStream : public Stream {
       std::memset(&z_, 0, sizeof z_);
       if (mz_inflateInit2(&z_, -MZ_DEFAULT_WINDOW_BITS) != MZ_OK) throw Error(e.name + ": cannot inflate");
       buf_.resize(std::size_t{1} << 16);
+      z_.next_in = reinterpret_cast<const unsigned char*>(buf_.data());  // empty, but never null: inflate adds to it
     }
   }
   ~EntryStream() override {
@@ -88,25 +89,30 @@ class EntryStream : public Stream {
       z_.next_out = reinterpret_cast<unsigned char*>(out);
       z_.avail_out = static_cast<unsigned>(std::min<std::size_t>(n, 1u << 30));
       while (!ended_ && z_.avail_out > 0) {
-        if (z_.avail_in == 0) {
-          const std::size_t m = in_->read(buf_.data(), buf_.size());
-          z_.next_in = reinterpret_cast<const unsigned char*>(buf_.data());
-          z_.avail_in = static_cast<unsigned>(m);
-          if (m == 0) throw Error(e_.name + ": its deflated data ends early");
-        }
+        // inflate first: what it holds back from a short read comes out before any more input is fetched
         const int r = mz_inflate(&z_, MZ_NO_FLUSH);
         if (r == MZ_STREAM_END) {
           ended_ = true;
-        } else if (r != MZ_OK && r != MZ_BUF_ERROR) {
-          throw Error(e_.name + ": its deflated data is broken");
+          break;
         }
-        if (static_cast<std::size_t>(reinterpret_cast<char*>(z_.next_out) - out) > 0 && z_.avail_in == 0 && !ended_)
-          break;  // some out, and more input to fetch: hand back what there is
+        if (r != MZ_OK && r != MZ_BUF_ERROR) throw Error(e_.name + ": its deflated data is broken");
+        const bool some = reinterpret_cast<char*>(z_.next_out) != out;
+        if (z_.avail_in == 0) {
+          if (some) break;  // some out, and more input to fetch: hand back what there is
+          const std::size_t m = in_->read(buf_.data(), buf_.size());
+          if (m == 0) throw Error(e_.name + ": its deflated data ends early");
+          z_.next_in = reinterpret_cast<const unsigned char*>(buf_.data());
+          z_.avail_in = static_cast<unsigned>(m);
+        } else if (r == MZ_BUF_ERROR) {
+          throw Error(e_.name + ": its deflated data is broken");  // input and room, yet no way on
+        }
       }
       got = static_cast<std::size_t>(reinterpret_cast<char*>(z_.next_out) - out);
     }
     crc_ = mz_crc32(crc_, reinterpret_cast<const unsigned char*>(out), got);
     total_ += got;
+    // a zip bomb stops here: never more bytes than the central directory says the entry holds
+    if (total_ > e_.size) throw Error(e_.name + ": its bytes run past the size the zip gives");
     if (got == 0 && n > 0 && !checked_) {
       checked_ = true;
       if (crc_ != e_.crc || total_ != e_.size) throw Error(e_.name + ": its bytes don't match the zip's CRC or size");

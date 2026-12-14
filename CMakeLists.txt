@@ -32,9 +32,9 @@ FetchContent_Declare(nlohmann_json
   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
   FIND_PACKAGE_ARGS 3.11)
 FetchContent_Declare(tomlplusplus
-  URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.4.0.tar.gz
-  URL_HASH SHA256=8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155
-  FIND_PACKAGE_ARGS 3.4)
+  URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz
+  URL_HASH SHA256=4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
+  FIND_PACKAGE_ARGS 3.5)
 FetchContent_MakeAvailable(nlohmann_json tomlplusplus)
 
 add_library(paperboat_warnings INTERFACE)
@@ -121,6 +121,26 @@ endif()
 # carries a paperboat::pbr of its own, which paperboat-station keeps.
 add_subdirectory(src/pbr)
 
+# The pbr service (src/pbrd, docs/pbr/api.md): its routes as a library, which `paperboat pbr …` also calls when no
+# service runs, and paperboat-pbr, the helper paperboatd starts that serves them on pbr.sock. HTTP/1.1 is cpp-httplib's
+# (MIT), header-only and pinned like toml++: the service's server and the CLI's client of it.
+FetchContent_Declare(paperboat_httplib
+  URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.67.0.tar.gz
+  URL_HASH SHA256=be711ddaf7a3655d8f23aa5655709250b24d247aedd4b2629989d18b6164e5be
+  DOWNLOAD_EXTRACT_TIMESTAMP ON
+  SOURCE_SUBDIR "cmake/do-not-build")
+FetchContent_MakeAvailable(paperboat_httplib)
+find_package(Threads REQUIRED)
+add_library(paperboat_httplib INTERFACE)
+target_include_directories(paperboat_httplib SYSTEM INTERFACE "${paperboat_httplib_SOURCE_DIR}")
+target_link_libraries(paperboat_httplib INTERFACE Threads::Threads)
+add_library(paperboat_pbr_service STATIC src/pbrd/service.cpp)
+target_include_directories(paperboat_pbr_service PUBLIC src/pbrd)
+target_link_libraries(paperboat_pbr_service PUBLIC paperboat_pbr nlohmann_json::nlohmann_json PRIVATE paperboat::runtime paperboat_warnings)
+add_executable(paperboat-pbr src/pbrd/main.cpp)
+target_compile_definitions(paperboat-pbr PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
+target_link_libraries(paperboat-pbr PRIVATE paperboat_pbr_service paperboat_httplib paperboat_warnings)
+
 # The platform's message catalogue (src/cli/messages.toml, said.hpp), embedded as the command registry is below: the
 # CLI's refusals and paperboatd's, said by id.
 file(READ src/cli/messages.toml PAPERBOAT_MESSAGES)
@@ -130,12 +150,13 @@ add_executable(paperboatd src/daemon/main.cpp ${CMAKE_CURRENT_BINARY_DIR}/messag
 target_include_directories(paperboatd PRIVATE src/cli)
 target_compile_definitions(paperboatd PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
 target_link_libraries(paperboatd PRIVATE paperboat::runtime tomlplusplus::tomlplusplus paperboat_warnings)
+add_dependencies(paperboatd paperboat-pbr)  # its helper, beside it
 
 # The command registry (src/cli/commands.toml) is embedded: the CLI's dispatch, usage and help read it.
 file(READ src/cli/commands.toml PAPERBOAT_COMMANDS)
 configure_file(src/cli/commands.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/commands.toml)
-add_executable(paperboat src/cli/main.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
+add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
 # the commit it is built from, read at every build: on the dev channel, `update --check` names main's newest commit when
 # it is another
 find_package(Git QUIET)
@@ -145,7 +166,7 @@ add_custom_target(paperboat_commit
   BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp VERBATIM)
 add_dependencies(paperboat paperboat_commit)
 target_compile_definitions(paperboat PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
-target_link_libraries(paperboat PRIVATE paperboat::runtime tomlplusplus::tomlplusplus paperboat_warnings)
+target_link_libraries(paperboat PRIVATE paperboat::runtime paperboat_pbr_service paperboat_httplib tomlplusplus::tomlplusplus paperboat_warnings)
 
 # A build tree finds the shipped manifests beside its binaries (catalog_dirs: <exe>/runtimes).
 add_custom_target(paperboat_runtimes ALL
@@ -153,7 +174,7 @@ add_custom_target(paperboat_runtimes ALL
   COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/apps.toml ${CMAKE_CURRENT_SOURCE_DIR}/toolkits.toml ${CMAKE_CURRENT_SOURCE_DIR}/kinds.toml ${CMAKE_CURRENT_SOURCE_DIR}/indexes.toml ${CMAKE_CURRENT_BINARY_DIR}/)
 
 # ── install: two components, two packages (cli Requires devel; the Launcher's package Requires cli) ──
-install(TARGETS paperboat paperboatd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
+install(TARGETS paperboat paperboatd paperboat-pbr RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
 install(DIRECTORY runtimes/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/runtimes COMPONENT cli)
 install(FILES apps.toml toolkits.toml kinds.toml indexes.toml DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat COMPONENT cli)
 # The terminal UI, when built (npm ci && npm run build -w @paperboat/cli): `paperboat` on a terminal runs it.

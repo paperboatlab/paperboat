@@ -144,11 +144,23 @@ class Stream {
   std::string read_all();
 };
 
+// A part that goes past a limit a reader keeps (a row too long, a part that inflates too far): a reader's refusal of a
+// file that may be hostile, which the service answers as `limit` (api.md 1.4).
+struct LimitError : Error {
+  using Error::Error;
+};
+
+// The most bytes one CSV row may hold (api.md 6): each cell counts as at least `kCellBytes`, so a row of commas is held
+// to as much memory as one of text.
+inline constexpr std::uint64_t kRowBytes = std::uint64_t{16} << 20;
+inline constexpr std::uint64_t kCellBytes = 48;  // a Cell and its place in the row
+
 // A CSV part's rows after its header, read as they are needed. A row with another number of cells than the header
-// is an Error naming the part and the row.
+// is an Error naming the part and the row; a row of more than `max_row_bytes` is a LimitError, so one long line of a
+// hostile part is never held whole.
 class Rows {
  public:
-  Rows(std::string path, std::unique_ptr<Stream> stream);
+  Rows(std::string path, std::unique_ptr<Stream> stream, std::uint64_t max_row_bytes = kRowBytes);
   const std::vector<std::string>& header() const { return header_; }
   bool next(Row& row);  // false at the end
   std::size_t row_number() const { return n_; }  // the line of the row last read, the header's being 1
@@ -163,6 +175,7 @@ class Rows {
   std::size_t pos_ = 0, end_ = 0;
   std::vector<std::string> header_;
   std::size_t n_ = 1;
+  std::uint64_t max_row_bytes_;
 };
 
 // ---- paths and media types (container.md 1.2, 1.3, 4.1) ----
@@ -240,6 +253,8 @@ class Container {
   std::string read(const std::string& path) const;
   Rows csv(const std::string& path) const;
   std::string check(const std::string& path) const;  // "ok", "wrong" or "unchecked" (not listed, or writing)
+  std::uint64_t size(const std::string& path) const;  // its bytes in the folder form (the zip's word for a zip's)
+  std::optional<std::uint64_t> packed(const std::string& path) const;  // its bytes in the zip; nullopt in a folder
 
  private:
   Container();
@@ -251,6 +266,20 @@ class Container {
   std::map<std::string, std::filesystem::path> files_;   // the folder form's
   std::map<std::string, std::unique_ptr<ZipEntry>> entries_;  // the zip form's
 };
+
+// ---- the edit marks (container.md 2.8, container 1.1) ----
+
+// One [[edit]] entry: its number (from 1), what it says it is, and what follows from the marks after it.
+struct Mark {
+  int n = 0;
+  std::string what;  // data, meta, parts, subset or undo; one a reader doesn't know counts as data
+  int undoes = 0;    // an undo's: the mark it puts back
+  bool in_force = false, undoable = false;
+  const Value* entry = nullptr;  // its entry, in the manifest it was read from
+  bool data() const;             // a full mark: data, subset, or a word this reader doesn't know
+};
+std::vector<Mark> marks(const Value& manifest);  // oldest first, as the file holds them
+bool edited(const std::vector<Mark>& marks);     // a data or subset mark in force: the file shows as Edited
 
 // ---- writing ----
 

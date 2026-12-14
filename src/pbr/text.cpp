@@ -40,12 +40,14 @@ std::string Stream::read_all() {
   return out;
 }
 
-Rows::Rows(std::string path, std::unique_ptr<Stream> stream)
-    : path_(std::move(path)), stream_(std::move(stream)), buf_(std::size_t{1} << 16) {
+Rows::Rows(std::string path, std::unique_ptr<Stream> stream, std::uint64_t max_row_bytes)
+    : path_(std::move(path)), stream_(std::move(stream)), buf_(std::size_t{1} << 16), max_row_bytes_(max_row_bytes) {
   Row header;
   bool got = false;
   try {
     got = parse(header);
+  } catch (const LimitError& e) {
+    throw LimitError(path_ + ", row 1: " + e.what());
   } catch (const Error& e) {
     throw Error(path_ + ", row 1: " + e.what());
   }
@@ -66,6 +68,12 @@ int Rows::get() {
 bool Rows::parse(Row& row) {
   row.clear();
   std::string cell;
+  std::uint64_t used = 0;  // what the row holds so far, against max_row_bytes_
+  const auto grow = [&](std::uint64_t by) {
+    used += by;
+    if (used > max_row_bytes_)
+      throw LimitError("a row of more than " + std::to_string(max_row_bytes_) + " bytes: the part may not be a table");
+  };
   int state = 0;  // 0 a cell's start, 1 in a bare cell, 2 in quotes, 3 a quote in quotes
   for (;;) {
     int c = get();
@@ -81,14 +89,16 @@ bool Rows::parse(Row& row) {
     const char ch = static_cast<char>(c);
     if (state == 0 || state == 1) {
       if (ch == ',' || ch == '\n') {
+        grow(kCellBytes);
         row.push_back(cell.empty() ? Cell{} : Cell{cell});
         cell.clear();
         state = 0;
         if (ch == '\n') return true;
       } else if (ch == '"') {
-        if (state == 1) throw Error("a quote inside a bare cell: \"" + cell + "\"");
+        if (state == 1) throw Error("a quote inside a bare cell: \"" + cell.substr(0, 64) + "\"");
         state = 2;
       } else {
+        grow(1);
         cell += ch;
         state = 1;
       }
@@ -96,22 +106,26 @@ bool Rows::parse(Row& row) {
       if (ch == '"') {
         state = 3;
       } else {
+        grow(1);
         cell += ch;
       }
     } else if (ch == '"') {  // state 3: a doubled quote
+      grow(1);
       cell += '"';
       state = 2;
     } else if (ch == ',' || ch == '\n') {
+      grow(kCellBytes);
       row.push_back(Cell{cell});
       cell.clear();
       state = 0;
       if (ch == '\n') return true;
     } else {
-      throw Error("text after a closing quote: \"" + cell + "\"");
+      throw Error("text after a closing quote: \"" + cell.substr(0, 64) + "\"");
     }
   }
   if (state == 2) throw Error("a quoted cell is not closed");
   if (!row.empty() || state != 0) {
+    grow(kCellBytes);
     row.push_back(state == 3 ? Cell{cell} : cell.empty() ? Cell{}
                                                          : Cell{cell});
     return true;
@@ -123,6 +137,8 @@ bool Rows::next(Row& row) {
   bool got = false;
   try {
     got = parse(row);
+  } catch (const LimitError& e) {
+    throw LimitError(path_ + ", row " + std::to_string(n_ + 1) + ": " + e.what());
   } catch (const Error& e) {
     throw Error(path_ + ", row " + std::to_string(n_ + 1) + ": " + e.what());
   }

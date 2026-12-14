@@ -35,6 +35,10 @@
 #include <set>
 #include <thread>
 
+#include <spawn.h>
+
+extern char** environ;
+
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
@@ -155,17 +159,139 @@ std::atomic<int> g_acquiring{0};  // acquires being answered
 std::atomic<bool> g_retiring{false};  // it goes: every acquire from now on is refused
 std::mutex g_retire_mutex;
 
-// Whether paperboatd may stop now, as nothing runs in it (an upgrade replaced it, or `daemon stop --if-idle`). Once
-// it says yes, every acquire is refused, so no session starts in a daemon that is going: the acquire counts itself
+long long now_s();
+
+// --- the pbr service (docs/pbr/api.md): a helper this daemon starts, watches and stops with itself ---
+//
+// paperboat-pbr serves paperboat-pbr/0 on pbr.sock beside the control socket. It is a process of its own, so a damaged
+// or hostile file can crash or stall only it, never the runtimes this daemon holds; one that dies is started again. A
+// socket pair joins the two: the helper says on it how many connections it has open, which count as clients for the
+// idle exit, and it stops when this daemon's end closes, however this daemon ends.
+
+struct PbrService {
+  fs::path exe, socket;
+  std::atomic<bool> up{false};
+  std::atomic<int> clients{0};
+  std::atomic<pid_t> pid{-1};
+  std::atomic<int> fd{-1};
+  std::thread watcher;
+};
+PbrService g_pbr;
+
+// Whether paperboatd may stop now, as nothing runs in it and no one is connected to its pbr service (an upgrade replaced
+// it, or `daemon stop --if-idle`). Once it says yes, every acquire is refused, so no session starts in a daemon that is going: the acquire counts itself
 // before it looks at g_retiring, and this sets g_retiring before it looks at the count (both sequentially consistent),
 // so one of the two always sees the other.
 bool may_retire(const Manager& m) {
   std::lock_guard lock(g_retire_mutex);
   if (g_retiring) return true;
   g_retiring = true;
-  if (g_acquiring == 0 && m.running() == 0) return true;
+  if (g_acquiring == 0 && m.running() == 0 && g_pbr.clients == 0) return true;
   g_retiring = false;
   return false;
+}
+
+pid_t spawn_pbr(int child_end) {
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+  posix_spawn_file_actions_adddup2(&actions, child_end, 3);  // dup2 clears the end's close-on-exec
+  const std::string exe = g_pbr.exe.string(), sock = g_pbr.socket.string();
+  std::vector<char*> argv = {const_cast<char*>(exe.c_str()), const_cast<char*>("--socket"), const_cast<char*>(sock.c_str()),
+                             const_cast<char*>("--parent"), const_cast<char*>("3"), nullptr};
+  // signals this daemon blocks for its sigwait thread are unblocked in the helper, which waits for its own
+  posix_spawnattr_t attr;
+  posix_spawnattr_init(&attr);
+  sigset_t none;
+  sigemptyset(&none);
+  posix_spawnattr_setsigmask(&attr, &none);
+  posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
+  pid_t pid = -1;
+  const int r = ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), environ);
+  posix_spawn_file_actions_destroy(&actions);
+  posix_spawnattr_destroy(&attr);
+  return r == 0 ? pid : -1;
+}
+
+void watch_pbr(const std::atomic<bool>& stopping) {
+  int failures = 0;
+  while (!stopping) {
+    int sv[2];
+    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
+      log("pbr service: no socket pair: " + std::string(std::strerror(errno)));
+      return;
+    }
+    const int child_end = ::fcntl(sv[1], F_DUPFD_CLOEXEC, 10);  // never 3 itself, which dup2 would leave close-on-exec
+    ::close(sv[1]);
+    const long long started = now_s();
+    const pid_t pid = spawn_pbr(child_end);
+    ::close(child_end);
+    if (pid <= 0) {
+      ::close(sv[0]);
+      log("pbr service: cannot start " + g_pbr.exe.string());
+      return;
+    }
+    g_pbr.pid = pid;
+    g_pbr.fd = sv[0];
+    // a stop that came before pid and fd were set found nothing to stop: stop it here, or this read never ends
+    if (stopping) {
+      ::shutdown(sv[0], SHUT_RDWR);
+      ::kill(pid, SIGTERM);
+    }
+    // up once its socket is there; told how many connections it has open from then on
+    std::string buf;
+    char chunk[256];
+    for (;;) {
+      const ssize_t n = ::read(sv[0], chunk, sizeof chunk);
+      if (n <= 0) break;
+      if (!g_pbr.up && fs::exists(g_pbr.socket)) g_pbr.up = true;
+      buf.append(chunk, static_cast<std::size_t>(n));
+      for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
+        const std::string line = buf.substr(0, nl);
+        buf.erase(0, nl + 1);
+        if (line.starts_with("clients ")) {
+          g_pbr.clients = std::atoi(line.c_str() + 8);
+          g_last_activity = now_s();
+        }
+      }
+    }
+    g_pbr.up = false;
+    g_pbr.clients = 0;
+    g_pbr.fd = -1;
+    ::close(sv[0]);
+    // gone: by our stop, or on its own (a crash), when it is started again, less often each time it fails at once
+    int status = 0;
+    for (int i = 0; i < 50 && ::waitpid(pid, &status, WNOHANG) == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (::waitpid(pid, &status, WNOHANG) == 0) {
+      ::kill(pid, SIGKILL);
+      ::waitpid(pid, &status, 0);
+    }
+    g_pbr.pid = -1;
+    if (stopping) return;
+    log("pbr service: paperboat-pbr ended (" +
+        (WIFSIGNALED(status) ? "signal " + std::to_string(WTERMSIG(status)) : "exit " + std::to_string(WEXITSTATUS(status))) +
+        "): starting it again");
+    failures = now_s() - started < 10 ? failures + 1 : 0;
+    for (int i = 0; i < std::min(failures, 30) * 10 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+}
+
+void start_pbr(const fs::path& control_socket, const std::atomic<bool>& stopping) {
+  g_pbr.exe = paths::exe_dir() / "paperboat-pbr";
+  g_pbr.socket = control_socket.parent_path() / "pbr.sock";
+  if (!fs::exists(g_pbr.exe)) {
+    log("no paperboat-pbr beside paperboatd: no pbr service");
+    return;
+  }
+  g_pbr.watcher = std::thread(watch_pbr, std::cref(stopping));
+}
+
+// Stops the helper: its end of the pair closes, so it stops serving and exits, and the watcher reaps it.
+void stop_pbr() {
+  if (!g_pbr.watcher.joinable()) return;
+  if (const int fd = g_pbr.fd; fd >= 0) ::shutdown(fd, SHUT_RDWR);
+  if (const pid_t pid = g_pbr.pid; pid > 0) ::kill(pid, SIGTERM);
+  g_pbr.watcher.join();
 }
 
 long long now_s() {
@@ -244,8 +370,14 @@ json package_event(const std::string& op, const json& args) {
 }
 
 json handle(Manager& m, Client& c, const std::string& op, const json& args, const std::string& daemon_id) {
-  if (op == "hello" || op == "ping")
-    return {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()}, {"backends", m.backends()}, {"features", json::array({"readonly_paths"})}};
+  if (op == "hello" || op == "ping") {
+    json r = {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()}, {"backends", m.backends()}, {"features", json::array({"readonly_paths"})}};
+    if (g_pbr.up) {  // while its pbr service runs (docs/control.md)
+      r["features"].push_back("pbr");
+      r["pbr"] = {{"socket", g_pbr.socket.string()}, {"version", PAPERBOAT_VERSION}};
+    }
+    return r;
+  }
   if (op == "runtimes.list") {
     json r = m.runtimes();
     r["backends"] = m.backends();
@@ -289,7 +421,11 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
     // if_idle: only when nothing runs (after an upgrade, `paperboat daemon stop --if-idle`); no acquire slips in
     if (args.value("if_idle", false) && !may_retire(m)) {
       const auto n = std::max<std::size_t>(1, m.running());  // 0: an acquire under way
-      throw said::error("paperboat.msg.runtimes-running", {{"running", std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run")}});
+      const int open = g_pbr.clients;
+      const std::string what = m.running() == 0 && open > 0
+                                   ? std::to_string(open) + (open == 1 ? " pbr connection is open" : " pbr connections are open")
+                                   : std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run");
+      throw said::error("paperboat.msg.runtimes-running", {{"running", what}});
     }
     stop_daemon();
     return json::object();
@@ -521,6 +657,8 @@ int main(int argc, char** argv) {
   });
   settling.detach();
 
+  start_pbr(socket, g_stop);
+
   std::thread signals([&] {
     int sig = 0;
     sigwait(&sigs, &sig);
@@ -553,7 +691,8 @@ int main(int argc, char** argv) {
         std::lock_guard lock(g_clients_mutex);
         clients = !g_clients.empty();
       }
-      if (!clients && manager.empty() && idle_exit > 0 && now_s() - g_last_activity >= idle_exit) {
+      // an open pbr connection is a client too (docs/pbr/api.md 1)
+      if (!clients && g_pbr.clients == 0 && manager.empty() && idle_exit > 0 && now_s() - g_last_activity >= idle_exit) {
         log("idle for " + std::to_string(idle_exit) + " s: exiting");
         stop_daemon();
       }
@@ -582,6 +721,7 @@ int main(int argc, char** argv) {
   ticker.join();
 
   log("stopping every runtime");
+  stop_pbr();
   manager.stop_all();
   {
     std::lock_guard lock(g_clients_mutex);

@@ -24,6 +24,16 @@ target_link_libraries(paperboat_pbr_tests PRIVATE paperboat_pbr nlohmann_json::n
 target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
   PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds")
 
+# The pbr service (src/pbrd) against the API cases, docs/pbr/conformance/api, in this process and over the socket of a
+# paperboat-pbr of its own; every read fixture through it as the library reads it alone; paperboatd starting it; the CLI.
+# "[large]" is hidden: a 300 MB file streamed with flat memory (ci.yml runs it on its own).
+add_executable(paperboat_pbr_service_tests pbr_service_test.cpp)
+target_link_libraries(paperboat_pbr_service_tests PRIVATE paperboat_pbr_service paperboat_httplib paperboat::runtime
+  tomlplusplus::tomlplusplus Catch2::Catch2WithMain paperboat_warnings)
+target_compile_definitions(paperboat_pbr_service_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
+  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>")
+add_dependencies(paperboat_pbr_service_tests paperboat paperboatd paperboat-pbr)
+
 # Against a real engine: tagged [podman], skipped (and reported) when podman is missing.
 add_executable(paperboat_container_tests container_test.cpp runtime_test.cpp sandbox_guard.cpp)
 target_link_libraries(paperboat_container_tests PRIVATE paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
@@ -36,6 +46,7 @@ add_dependencies(paperboat_container_tests paperboatd paperboat)
 include(Catch)
 catch_discover_tests(paperboat_tests)
 catch_discover_tests(paperboat_pbr_tests)
+catch_discover_tests(paperboat_pbr_service_tests)
 catch_discover_tests(paperboat_container_tests PROPERTIES LABELS container)
 
 # The CLI's binary against its registry (no daemon).

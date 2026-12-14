@@ -46,6 +46,9 @@
           "json_bytes": 8388608,
           "buckets": 8192,
           "frame_rows": 65536,
+          "frame_bytes": 8388608,
+          "row_bytes": 16777216,
+          "records": 10000,
           "cache_bytes": "@any"
         }
       }

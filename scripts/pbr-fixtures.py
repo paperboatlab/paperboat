@@ -349,13 +349,23 @@ def plain(value):
     return value
 
 
-def check_manifest(path, data, validator, errors):
+def refused_as(case):
+    """The refusal expected.json gives a case that doesn't open, or None."""
+    path = os.path.join(case, 'expected.json')
+    if not os.path.exists(path):
+        return None
+    expected = json.load(open(path))
+    return expected.get('refusal') if expected.get('opens') is False else None
+
+
+def check_manifest(path, data, validator, errors, refused=False):
     if len(data) > 1 << 20:
         errors.append(f'{path}: over 1 MiB')
     try:
         manifest = tomllib.loads(data.decode('utf-8'))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
-        errors.append(f'{path}: not TOML: {e}')
+        if not refused:  # a case a reader refuses as not-container may hold what TOML 1.0 doesn't read
+            errors.append(f'{path}: not TOML: {e}')
         return None
     for e in sorted(validator.iter_errors(plain(manifest)), key=lambda e: list(e.path)):
         errors.append(f'{path}: {"/".join(map(str, e.path)) or "(top)"}: {e.message}')
@@ -619,7 +629,8 @@ def cmd_check(_):
         files = files_of(os.path.join(case, form))
         manifest = None
         if 'manifest.toml' in files:
-            manifest = check_manifest(f'{os.path.relpath(case, ROOT)}/{form}/manifest.toml', files['manifest.toml'], validator, errors)
+            manifest = check_manifest(f'{os.path.relpath(case, ROOT)}/{form}/manifest.toml', files['manifest.toml'], validator, errors,
+                                      refused_as(case) == 'not-container')
         check_parts(case, form, manifest, errors)
         if manifest is not None:
             check_edits(f'{os.path.relpath(case, ROOT)}/{form}', files, manifest, errors)
