@@ -544,8 +544,8 @@ paperboat package install --from ~/hubs/pump-study/packages/mytools --hub ~/hubs
 - **Updates:** a new version in the hub (a sync brought it) is an `update`, as for any folder: `package check <hub>` says `old` with `update: true`, and `package update mytools` installs it. The package stays recorded from its hub.
 - **A clash:** a package of that name you have from elsewhere is never replaced. `package check <hub>` says the row is `missing` and marks it `clash: true`, and `install --hub` refuses, naming where yours came from. Removing yours first is the user's choice.
 - **The folder must be the hub's:** a folder that isn't in the hub's `packages/` is refused.
-- **\`\`make --hub\`\` writes nothing it can't finish:** the hub.toml with the new entry is read back before anything is written. A `[packages]` written inline or by dotted keys (`packages = { … }`, `packages.x = …`) can't take an entry under a header, so it is refused, naming the line to change, and no package folder is made.
-- **\`\`package doctor\`\`** lists what came from hubs (`from_hubs`). If a hub's folder isn't there any more, it says so as a problem; the package keeps working as installed.
+- **`make --hub` writes nothing it can't finish:** the hub.toml with the new entry is read back before anything is written. A `[packages]` written inline or by dotted keys (`packages = { … }`, `packages.x = …`) can't take an entry under a header, so it is refused, naming the line to change, and no package folder is made.
+- **`package doctor`** lists what came from hubs (`from_hubs`). If a hub's folder isn't there any more, it says so as a problem; the package keeps working as installed.
 
 Which hubs install their packages without asking (yours, or ones you trust) is Malachite's to decide: hubs are Malachite's (`paperboat hub`), and Paperboat only installs. The recorded `id` is the hub's own claim, from its `hub.toml`: a hub someone sends you can say any id. Trust is kept in your settings and keyed on the hub's folder (its canonical path, the record's `hub_path`) together with its id, never on the id alone.
 
