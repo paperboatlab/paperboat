@@ -280,7 +280,9 @@ one key a line, basic strings, canonical numbers, RFC 3339 dates, `[[part]]` in 
 - **Arrays** inline on one line, `[a, b]` with `, ` between items, `[]` when empty; **inline tables**
   `{ k = v, k2 = v2 }` with a space inside each brace, `{}` when empty.
 
-A reader takes any valid TOML: only a writer is held to this.
+A reader takes any valid TOML 1.0: only a writer is held to this. A manifest with one of TOML 1.1's own forms (a
+line break or a trailing comma in an inline table, a time without seconds, the `\e` and `\x` escapes) is not TOML
+1.0, and a reader refuses it: `not-container` (*settled in paperboat#587*).
 
 ### 2.8 edit: the edit mark (1.1)
 

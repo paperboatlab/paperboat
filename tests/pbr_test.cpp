@@ -14,6 +14,7 @@
 #include <random>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <nlohmann/json.hpp>
 
 namespace fs = std::filesystem;
@@ -225,6 +226,13 @@ void check_read(const fs::path& path, const json& expected, const ojson& ordered
     CHECK(parts == expected["parts"]);
     CHECK(sorted(c.unknown) == sorted(expected["unknown"]));
     CHECK(c.stopped == expected.value("stopped", false));
+    // the edit marks (container.md 2.8): each one's number, word, whether it is in force and may be undone now
+    const auto marks = pbr::marks(c.manifest);
+    json got = json::array();
+    for (const auto& m : marks)
+      got.push_back({{"n", m.n}, {"what", m.what}, {"in_force", m.in_force}, {"undoable", m.undoable}});
+    CHECK(got == expected.value("edits", json::array()));
+    CHECK(pbr::edited(marks) == expected.value("edited", false));
   }
   if (expected["opens"] != "kind") {
     CHECK_THROWS_AS(pbr::Results::open(path), pbr::Error);
@@ -415,7 +423,6 @@ TEST_CASE("pbr: every read/ fixture reads to its expected values", "[pbr]") {
   for (const auto& [name, c] : cases("read")) {
     const auto expected = read_json<json>(c / "expected.json");
     const auto ordered = read_json<ojson>(c / "expected.json");
-    if (expected.contains("edits")) continue;  // container 1.1's [[edit]]: this library does not read it yet (stage 12's cases)
     for (const auto& form : expected["forms"]) {
       DYNAMIC_SECTION(name << " (" << form.get<std::string>() << ")") {
         check_read(c / (form == "folder" ? "folder" : "file.pbr"), expected, ordered);
@@ -424,6 +431,49 @@ TEST_CASE("pbr: every read/ fixture reads to its expected values", "[pbr]") {
     }
   }
   CHECK(n > 40);
+}
+
+TEST_CASE("pbr: a manifest is TOML 1.0; what only 1.1 reads is refused", "[pbr]") {
+  // TOML 1.0, every form near one of 1.1's: read
+  for (const char* ok : {
+           "a = 2026-12-09T14:42:09Z\nb = 2026-12-09T14:42:09+01:00\nc = 2026-12-09 14:42:09.5-05:30\nd = 07:32:00\n",
+           "a = { b = 1, c = [\n  1,\n  2,\n] }\n",               // an array in an inline table may break lines
+           "a = [\n  { b = 1 }, # a comment\n  { c = 2 },\n]\n",  // and an array may end with a comma
+           "a = \"{ b = 1,\\n}\"\nb = '\\e \\x41'\nc = \"\\\\e\"\n",  // braces and escapes as a string's text
+           "a = \"\"\"\n{ x,\n}\n\"\"\"\nb = '''\n12:30\n'''\nc = \"\"\"q\"\"\"\"\n",
+           "# { a = 1,\n# 12:30\n[t]\n\"12:30\" = 1\n",
+       }) {
+    INFO(ok);
+    CHECK_NOTHROW(pbr::parse_manifest(ok));
+  }
+  // TOML 1.1 only: refused, after the parse
+  for (const char* only_1_1 : {
+           "a = { b = 1,\n  c = 2 }\n",
+           "a = { b = 1, }\n",
+           "a = [{ b = 1 }, { c = 2, }]\n",
+           "a = 2026-12-09T14:42Z\n",
+           "a = 07:32\n",
+           "a = \"\\e[0m\"\n",
+           "a = \"\\x41\"\n",
+           "a = \"\"\"\nb \\x41\"\"\"\n",
+       }) {
+    INFO(only_1_1);
+    CHECK_THROWS_WITH(pbr::parse_manifest(only_1_1), Catch::Matchers::ContainsSubstring("TOML 1.1"));
+  }
+}
+
+TEST_CASE("pbr: a deflated part reads the same in reads of any size", "[pbr]") {
+  // a reader that asks for a few bytes at a time gets what inflate held back before the input runs out
+  const fs::path dir = fixtures() / "read/results/two-rates";
+  const std::string whole = slurp(dir / "folder/tables/main.csv");
+  const auto c = pbr::Container::open(dir / "file.pbr");
+  for (const std::size_t size : {std::size_t{1}, std::size_t{4}, std::size_t{7}, std::size_t{1} << 16}) {
+    INFO("reads of " << size);
+    auto in = c.open_part("tables/main.csv");
+    std::string got(size, '\0'), all;
+    while (const std::size_t n = in->read(got.data(), size)) all.append(got.data(), n);
+    CHECK(all == whole);
+  }
 }
 
 TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {

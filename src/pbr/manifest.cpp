@@ -268,20 +268,77 @@ Value convert(const toml::node& n) {
   throw Error("a TOML value of no known type");
 }
 
+bool digit(char c) { return c >= '0' && c <= '9'; }
+
+// A manifest is TOML 1.0 (container.md 2). toml++ reads 1.1, so what it read is looked over for the four forms only
+// 1.1 has: a line break or a trailing comma in an inline table, a time without seconds, and the \e and \x escapes.
+// The text is valid TOML by now, so a token's first characters tell it.
+void refuse_toml_1_1(std::string_view t) {
+  std::vector<char> open;  // the brackets the reader is inside: '[' an array or a header, '{' an inline table
+  std::size_t line = 1;
+  auto refuse = [&](const std::string& what) {
+    throw Error(what + " on line " + std::to_string(line) + ": TOML 1.1, and a manifest is TOML 1.0");
+  };
+  for (std::size_t i = 0; i < t.size(); ++i) {
+    const char c = t[i];
+    if (c == '\n') {
+      if (!open.empty() && open.back() == '{') refuse("a line break in an inline table");
+      ++line;
+    } else if (c == '#') {
+      while (i + 1 < t.size() && t[i + 1] != '\n') ++i;
+    } else if (c == '"' || c == '\'') {
+      const bool multi = t.substr(i, 3) == std::string(3, c);
+      i += multi ? 3 : 1;
+      for (; i < t.size(); ++i) {
+        if (t[i] == '\n') ++line;
+        if (c == '"' && t[i] == '\\') {
+          if (i + 1 < t.size() && (t[i + 1] == 'e' || t[i + 1] == 'x')) refuse(std::string("the escape \\") + t[i + 1]);
+          if (i + 1 < t.size() && t[i + 1] == '\n') ++line;
+          ++i;
+        } else if (t[i] == c && (!multi || t.substr(i, 3) == std::string(3, c))) {
+          if (multi) {
+            i += 2;
+            while (i + 1 < t.size() && t[i + 1] == c) ++i;  // up to two quotes may end the string's text
+          }
+          break;
+        }
+      }
+    } else if (c == '[' || c == '{') {
+      open.push_back(c);
+    } else if (c == ']' || c == '}') {
+      if (!open.empty()) open.pop_back();
+    } else if (c == ',' && !open.empty() && open.back() == '{') {
+      std::size_t j = i + 1;
+      while (j < t.size() && (t[j] == ' ' || t[j] == '\t')) ++j;
+      if (j < t.size() && t[j] == '}') refuse("a trailing comma in an inline table");
+    } else if (digit(c) && i + 4 < t.size() && digit(t[i + 1]) && t[i + 2] == ':' && digit(t[i + 3]) && digit(t[i + 4])) {
+      // hh:mm starts a time unless it is an offset's (+01:00) or a time's minutes and seconds
+      const char before = i ? t[i - 1] : ' ';
+      const bool offset = before == '+' || before == '-';
+      if (!offset && before != ':' && !digit(before) && (i + 5 >= t.size() || t[i + 5] != ':'))
+        refuse("a time without seconds");
+      i += 4;
+    }
+  }
+}
+
 }  // namespace
 
 Value parse_manifest(std::string_view text) {
 #if TOML_EXCEPTIONS
+  Value out;
   try {
-    return convert_table(toml::parse(text));
+    out = convert_table(toml::parse(text));
   } catch (const toml::parse_error& e) {
     throw Error(std::string(e.description()));
   }
 #else
   auto r = toml::parse(text);
   if (!r) throw Error(std::string(r.error().description()));
-  return convert_table(r.table());
+  Value out = convert_table(r.table());
 #endif
+  refuse_toml_1_1(text);
+  return out;
 }
 
 }  // namespace paperboat::pbr

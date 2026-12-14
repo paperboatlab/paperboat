@@ -363,6 +363,27 @@ args = "<kind> <name>"
 desc = "Remove an add-on you added"
 group = "Packages"
 
+# ── Results files (.pbr, docs/pbr): through paperboatd's pbr service when it runs, else alone ──
+[[command]]
+id = "pbr.inspect"
+name = "pbr inspect"
+args = "<file.pbr>"
+desc = "What a .pbr file is: its kind, state, source, parts and edit marks"
+group = "Paperboat"
+
+[[command]]
+id = "pbr.check"
+name = "pbr check"
+args = "<file.pbr>"
+desc = "Check a .pbr file against its spec: its paths, every hash, its tables"
+group = "Paperboat"
+
+[[command]]
+id = "pbr.kinds"
+name = "pbr kinds"
+desc = "The .pbr kinds Paperboat knows, from the kinds registry"
+group = "Paperboat"
+
 # ── Paperboat ──
 [[command]]
 id = "paperboat.update"

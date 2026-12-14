@@ -240,6 +240,8 @@ class Container {
   std::string read(const std::string& path) const;
   Rows csv(const std::string& path) const;
   std::string check(const std::string& path) const;  // "ok", "wrong" or "unchecked" (not listed, or writing)
+  std::uint64_t size(const std::string& path) const;  // its bytes in the folder form (the zip's word for a zip's)
+  std::optional<std::uint64_t> packed(const std::string& path) const;  // its bytes in the zip; nullopt in a folder
 
  private:
   Container();
@@ -251,6 +253,20 @@ class Container {
   std::map<std::string, std::filesystem::path> files_;   // the folder form's
   std::map<std::string, std::unique_ptr<ZipEntry>> entries_;  // the zip form's
 };
+
+// ---- the edit marks (container.md 2.8, container 1.1) ----
+
+// One [[edit]] entry: its number (from 1), what it says it is, and what follows from the marks after it.
+struct Mark {
+  int n = 0;
+  std::string what;  // data, meta, parts, subset or undo; one a reader doesn't know counts as data
+  int undoes = 0;    // an undo's: the mark it puts back
+  bool in_force = false, undoable = false;
+  const Value* entry = nullptr;  // its entry, in the manifest it was read from
+  bool data() const;             // a full mark: data, subset, or a word this reader doesn't know
+};
+std::vector<Mark> marks(const Value& manifest);  // oldest first, as the file holds them
+bool edited(const std::vector<Mark>& marks);     // a data or subset mark in force: the file shows as Edited
 
 // ---- writing ----
 

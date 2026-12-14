@@ -1,5 +1,5 @@
 {
-  "about": "The data routes on a two-rate file: signals, exact rows (CSV and columns frames), thin, at.",
+  "about": "The data routes on a two-rate file: signals, exact rows (CSV and columns frames), thin, at (hold and linear).",
   "root": {
     "files": {
       "runs/two-rates.pbr": "read/results/two-rates/file.pbr"
@@ -143,7 +143,27 @@
         "json": {
           "t": 0.0005,
           "values": {
-            "ctrl.u": 0.75
+            "ctrl.u": 0.0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/at",
+        "query": {
+          "path": "runs/two-rates.pbr",
+          "t": "0.0013",
+          "columns": "motor.w"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "t": 0.0013,
+          "values": {
+            "motor.w": 0.6449999999999999
           }
         }
       }

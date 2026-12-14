@@ -1,0 +1,107 @@
+#pragma once
+// The pbr service's routes, `paperboat-pbr/0` (docs/pbr/api.md), apart from any transport: paperboat-pbr (the helper
+// paperboatd starts) serves them over HTTP/1.1 on pbr.sock, and `paperboat pbr …` calls them in its own process when no
+// service runs, so both answer the same.
+//
+//   paperboat::pbrd::Service s;
+//   auto r = s.handle({.method = "GET", .route = "head", .query = {{"root", "r1"}, {"path", "runs/x.pbr"}}});
+//
+// This stage serves reading (api.md 2.1, 2.2, 2.8, the roots of 1.2 and the limits of 6). A route that writes keeps
+// its guards (Paperboat-Pbr, a read-only root, If-Match) and answers 501 until its stage.
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace paperboat::pbrd {
+
+using ojson = nlohmann::ordered_json;
+using Headers = std::vector<std::pair<std::string, std::string>>;
+
+inline constexpr std::string_view kProtocol = "paperboat-pbr/0";
+
+// What a caller asks: the route after /pbr/0/, its query, its headers (names in lower case) and its body.
+struct Request {
+  std::string method = "GET";
+  std::string route;
+  std::map<std::string, std::string> query = {};
+  std::map<std::string, std::string> headers = {};
+  std::string body = {};
+};
+
+// Hands a streamed answer's bytes on: false when the reader went away, and the stream stops.
+using Write = std::function<bool(std::string_view)>;
+
+struct Response {
+  int status = 200;
+  Headers headers = {};
+  std::string body = {};
+  // A streamed body (every data route): writes its bytes and answers the trailer that follows them.
+  std::function<Headers(const Write&)> stream = {};
+  // A part's bytes, which a Range may ask for: their count, and a writer of `length` bytes from `offset`.
+  std::optional<std::uint64_t> length = {};
+  std::function<void(std::uint64_t offset, std::uint64_t length, const Write&)> range = {};
+
+  std::string header(std::string_view name) const;
+  // The whole body, the stream's bytes included (the CLI's own calls; tests).
+  std::string read_all(Headers* trailer = nullptr) const;
+};
+
+// A folder the service may reach (api.md 1.2): every path is opened beneath it, never through a link.
+struct Root {
+  std::string id;
+  std::filesystem::path dir;
+  bool write = false;
+  std::vector<std::string> readonly_paths = {};
+};
+
+struct Limits {
+  std::uint64_t manifest_bytes = std::uint64_t{1} << 20;
+  std::uint64_t entries = 100000;
+  std::uint64_t path_bytes = 255;
+  std::uint64_t inflate_ratio = 1000;
+  std::uint64_t upload_bytes = std::uint64_t{1} << 30;
+  std::uint64_t json_bytes = std::uint64_t{8} << 20;
+  std::uint64_t buckets = 8192;
+  std::uint64_t frame_rows = 65536;
+  std::uint64_t cache_bytes = std::uint64_t{4} << 30;
+  std::uint64_t records = 10000;  // the most rows one page of results/records gives
+  ojson json() const;
+};
+
+class Service {
+ public:
+  explicit Service(std::string version = "0.0.0-dev");
+
+  Response handle(const Request& request);
+
+  // A root registered as POST roots does (the CLI alone, the tests).
+  std::string add_root(const std::filesystem::path& dir, bool write = false,
+                       std::vector<std::string> readonly_paths = {});
+  void drop_root(const std::string& id);
+
+  const Limits& limits() const { return limits_; }
+  const std::string& version() const { return version_; }
+
+ private:
+  Response route(const Request& r);
+  std::optional<Root> root(const std::string& id) const;
+  std::string version_;
+  Limits limits_;
+  mutable std::mutex mutex_;
+  std::map<std::string, Root> roots_;
+  int next_root_ = 0;
+};
+
+// The kinds registry's files as JSON (api.md 5): GET kinds' entries, in the registry's order.
+ojson registry();
+
+}  // namespace paperboat::pbrd

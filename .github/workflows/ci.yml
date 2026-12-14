@@ -93,6 +93,30 @@ jobs:
         run: |
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pandas==2.2.3
           "$RUNNER_TEMP/venv/bin/python" -W error::ResourceWarning -m unittest discover -s tests/python -v
+  # The .pbr readers fuzzed (docs/pbr/api.md 6, paperboat#587): the zip, the manifest and the CSV dialect, each with
+  # libFuzzer, ASan and UBSan for a minute, seeded with the conformance fixtures. A crash fails it; its input is uploaded.
+  pbr-fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang
+      - run: CC=clang CXX=clang++ cmake -S tests/fuzz -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build-fuzz
+      - name: seeds from the fixtures
+        run: |
+          mkdir -p corpus/zip corpus/manifest corpus/csv
+          find docs/pbr/conformance -name '*.pbr' -type f -exec cp --backup=numbered -t corpus/zip {} +
+          find docs/pbr/conformance -name 'manifest.toml' -type f -exec cp --backup=numbered -t corpus/manifest {} +
+          find docs/pbr/conformance -name '*.csv' -type f -exec cp --backup=numbered -t corpus/csv {} +
+      - name: fuzz each reader for a minute
+        run: |
+          mkdir -p crashes
+          for t in zip manifest csv; do
+            build-fuzz/fuzz_$t -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -artifact_prefix=crashes/$t- corpus/$t
+          done
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with: { name: pbr-fuzz-crashes, path: crashes }
   # A pinned runtime image's signature, checked here once when its digest is pinned (owner, pb#357): a user's machine
   # pulls by digest and never runs cosign. Every runtime.toml that names image.signer must verify against it.
   runtime-signers:
@@ -315,6 +339,9 @@ jobs:
       # with Wasmtime's C API: the precompile cache's module host and its tests (pb#300)
       - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       - run: scripts/test.sh
+      # the pbr service streams a 300 MB results file as columns frames with flat memory (paperboat#587)
+      - name: pbr service, a 300 MB file
+        run: scripts/sandbox.sh -- build/tests/paperboat_pbr_service_tests "[large]"
       # the runtimes' images, saved once per set of image refs: a pull, not a download from Docker Hub
       - if: steps.changes.outputs.container != 'false'
         id: images

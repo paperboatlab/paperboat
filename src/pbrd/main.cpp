@@ -1,0 +1,212 @@
+// paperboat-pbr: the pbr service, `paperboat-pbr/0` (docs/pbr/api.md), HTTP/1.1 on a Unix socket and never a TCP port.
+// paperboatd starts it beside its control socket, watches it and stops it with itself (the plan's open question 1,
+// settled: a helper process, so a damaged or hostile file can crash or stall only the helper, never the runtimes
+// paperboatd holds).
+//
+//   paperboat-pbr --socket PATH [--parent FD] [--version]
+//
+// --parent: a socket to paperboatd. The service says on it how many connections it has open ("clients N\n"), which
+// paperboatd counts against its idle exit; when paperboatd goes, the socket closes and the service stops.
+#include "service.hpp"
+
+#include <atomic>
+#include <cerrno>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <thread>
+
+#include <httplib.h>
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+#ifndef PAPERBOAT_VERSION
+#define PAPERBOAT_VERSION "0.0.0-dev"
+#endif
+
+namespace {
+
+using paperboat::pbrd::Headers;
+using paperboat::pbrd::Request;
+using paperboat::pbrd::Response;
+using paperboat::pbrd::Service;
+
+void log(const std::string& line) { std::cerr << "paperboat-pbr: " << line << std::endl; }
+
+int g_parent = -1;
+std::atomic<int> g_clients{0};
+std::mutex g_report;
+
+void report() {
+  if (g_parent < 0) return;
+  std::lock_guard lock(g_report);
+  const std::string line = "clients " + std::to_string(g_clients.load()) + "\n";
+  [[maybe_unused]] const auto n = ::write(g_parent, line.data(), line.size());
+}
+
+// A thread for each connection, as paperboatd's control socket has, so a client that holds its connection open (a
+// stream, an events subscription) never waits behind another; each one counted for paperboatd's idle exit.
+class Threads : public httplib::TaskQueue {
+ public:
+  bool enqueue(std::function<void()> fn) override {
+    ++g_clients;
+    report();
+    std::thread([fn = std::move(fn)] {
+      try {
+        fn();
+      } catch (...) {
+      }
+      --g_clients;
+      report();
+    }).detach();
+    return true;
+  }
+  void shutdown() override {
+    for (int i = 0; i < 50 && g_clients > 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+};
+
+std::string lower(std::string s) {
+  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+void serve(Service& service, const httplib::Request& req, httplib::Response& res) {
+  constexpr std::string_view prefix = "/pbr/0/";
+  Request r;
+  r.method = req.method;
+  if (!req.path.starts_with(prefix)) {
+    res.status = 404;
+    res.set_content(R"({"error":{"code":"missing","message":"every route is under /pbr/0/"}})", "application/json");
+    return;
+  }
+  r.route = req.path.substr(prefix.size());
+  for (const auto& [k, v] : req.params) r.query.emplace(k, v);  // the first of each
+  for (const auto& [k, v] : req.headers) r.headers.emplace(lower(k), v);
+  r.body = req.body;
+  Response out = service.handle(r);
+  std::string type = out.header("Content-Type");
+  if (type.empty()) type = "application/octet-stream";
+  for (const auto& [k, v] : out.headers)
+    if (lower(k) != "content-type" && !(lower(k) == "trailer" && out.range && !req.ranges.empty())) res.set_header(k, v);
+  res.set_header("X-Content-Type-Options", "nosniff");
+  if (out.range && out.length && !req.ranges.empty()) {
+    // a Range of a part: httplib answers 206 with its Content-Range, from what `range` writes
+    auto range = out.range;
+    res.set_content_provider(static_cast<std::size_t>(*out.length), type,
+                             [range](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
+                               bool ok = true;
+                               try {
+                                 range(offset, length, [&](std::string_view s) {
+                                   ok = ok && sink.write(s.data(), s.size());
+                                   return ok;
+                                 });
+                               } catch (const std::exception& e) {
+                                 log(std::string("a part's bytes stopped: ") + e.what());
+                                 return false;
+                               }
+                               return ok;
+                             });
+    return;
+  }
+  res.status = out.status;
+  if (!out.stream) {
+    res.set_content(out.body, type);
+    return;
+  }
+  auto stream = out.stream;
+  res.set_chunked_content_provider(type, [stream](std::size_t, httplib::DataSink& sink) {
+    bool ok = true;
+    Headers trailer;
+    try {
+      trailer = stream([&](std::string_view s) {
+        ok = ok && sink.write(s.data(), s.size());
+        return ok;
+      });
+    } catch (const std::exception& e) {
+      log(std::string("a stream stopped half-way: ") + e.what());
+      return false;  // the body ends cut, never closed as if whole
+    }
+    if (!ok) return false;
+    if (trailer.empty()) {
+      sink.done();
+    } else {
+      httplib::Headers t;
+      for (const auto& [k, v] : trailer) t.emplace(k, v);
+      sink.done_with_trailer(t);
+    }
+    return true;
+  });
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::string socket;
+  for (int i = 1; i < argc; ++i) {
+    const std::string a = argv[i];
+    if (a == "--socket" && i + 1 < argc) socket = argv[++i];
+    else if (a == "--parent" && i + 1 < argc) g_parent = std::atoi(argv[++i]);
+    else if (a == "--version") {
+      std::cout << "paperboat-pbr " << PAPERBOAT_VERSION << "\n";
+      return 0;
+    } else {
+      std::cerr << "usage: paperboat-pbr --socket PATH [--parent FD]\n";
+      return 2;
+    }
+  }
+  if (socket.empty()) {
+    std::cerr << "usage: paperboat-pbr --socket PATH [--parent FD]\n";
+    return 2;
+  }
+  std::signal(SIGPIPE, SIG_IGN);
+
+  Service service(PAPERBOAT_VERSION);
+  httplib::Server server;
+  server.set_address_family(AF_UNIX);
+  server.new_task_queue = [] { return new Threads; };
+  server.set_payload_max_length(static_cast<std::size_t>(service.limits().json_bytes));
+  auto handler = [&service](const httplib::Request& req, httplib::Response& res) { serve(service, req, res); };
+  server.Get(R"(/.*)", handler);
+  server.Post(R"(/.*)", handler);
+  server.Put(R"(/.*)", handler);
+  server.Patch(R"(/.*)", handler);
+  server.Delete(R"(/.*)", handler);
+
+  ::unlink(socket.c_str());  // stale: paperboatd holds its lock, so no other service listens on it
+  const mode_t old = ::umask(0177);  // the socket is the user's alone
+  const bool bound = server.bind_to_port(socket, 80);
+  ::umask(old);
+  if (!bound) {
+    log("cannot listen on " + socket + ": " + std::strerror(errno));
+    return 1;
+  }
+  ::chmod(socket.c_str(), 0600);
+
+  // stops when asked, and when paperboatd is gone (its end of --parent closes)
+  sigset_t sigs;
+  sigemptyset(&sigs);
+  for (int s : {SIGINT, SIGTERM, SIGHUP}) sigaddset(&sigs, s);
+  pthread_sigmask(SIG_BLOCK, &sigs, nullptr);
+  std::thread([&] {
+    int sig = 0;
+    sigwait(&sigs, &sig);
+    server.stop();
+  }).detach();
+  if (g_parent >= 0) {
+    std::thread([&] {
+      char buf[256];
+      while (::read(g_parent, buf, sizeof buf) > 0) {
+      }
+      log("paperboatd is gone: stopping");
+      server.stop();
+    }).detach();
+    report();
+  }
+  log("serving " + std::string(paperboat::pbrd::kProtocol) + " on " + socket);
+  server.listen_after_bind();
+  ::unlink(socket.c_str());
+  std::_Exit(0);  // connection threads are detached and may still hold the service
+}

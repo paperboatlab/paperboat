@@ -1,0 +1,962 @@
+// The pbr service (src/pbrd, docs/pbr/api.md) against its conformance cases (docs/pbr/conformance/api): each case run
+// in this process, as `paperboat pbr …` does with no daemon, and over HTTP on the socket of a paperboat-pbr of its own;
+// every read fixture through the service gives what the library gives alone; the limits and the path rules; paperboatd
+// starting, watching and stopping it; the CLI. "[large]" (hidden): a 300 MB file streamed with flat memory.
+#include <paperboat/pbr/pbr.hpp>
+#include <paperboat/pbr/results.hpp>
+#include <paperboat/control.hpp>
+#include <paperboat/process.hpp>
+
+#include "service.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <fstream>
+#include <cstring>
+#include <functional>
+#include <random>
+#include <set>
+#include <sstream>
+#include <thread>
+
+#include <catch2/catch_test_macros.hpp>
+#include <httplib.h>
+#include <nlohmann/json.hpp>
+#include <toml++/toml.hpp>
+
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+namespace pbr = paperboat::pbr;
+namespace pbrd = paperboat::pbrd;
+using json = nlohmann::json;
+using namespace std::chrono_literals;
+
+namespace {
+
+const fs::path kFixtures = PBR_FIXTURES;
+const fs::path kBin = PAPERBOAT_BIN_DIR;
+
+std::string slurp(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+}
+
+void spit(const fs::path& p, std::string_view s) {
+  fs::create_directories(p.parent_path());
+  std::ofstream(p, std::ios::binary).write(s.data(), static_cast<std::streamsize>(s.size()));
+}
+
+std::string bits(double x) {
+  char b[17];
+  std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(std::bit_cast<std::uint64_t>(x)));
+  return b;
+}
+
+struct TempDir {
+  fs::path path;
+  TempDir() {
+    path = fs::temp_directory_path() / ("pbrd-test-" + std::to_string(std::random_device{}()));
+    fs::create_directories(path);
+  }
+  ~TempDir() {
+    std::error_code ec;
+    fs::remove_all(path, ec);
+  }
+};
+
+// A paperboat-pbr of the test's own, on a socket in a folder of its own; stopped (by its pid) at the end.
+struct Helper {
+  TempDir dir;
+  fs::path socket = dir.path / "pbr.sock";
+  int pid = -1;
+  Helper() {
+    pid = paperboat::ProcessRunner::run_detached({(kBin / "paperboat-pbr").string(), "--socket", socket.string()}, {}, {},
+                                                 dir.path / "pbr.log");
+    REQUIRE(pid > 0);
+    for (int i = 0; i < 100 && !fs::exists(socket); ++i) std::this_thread::sleep_for(50ms);
+    REQUIRE(fs::exists(socket));
+  }
+  ~Helper() {
+    ::kill(pid, SIGTERM);
+    ::waitpid(pid, nullptr, 0);
+  }
+};
+
+// One answer, from the service in this process or over HTTP.
+struct Answer {
+  int status = 0;
+  std::map<std::string, std::string> headers;  // names in lower case
+  std::string body;
+  std::map<std::string, std::string> trailers;
+};
+
+std::string get_or(const std::map<std::string, std::string>& m, const std::string& k) {
+  const auto it = m.find(k);
+  return it == m.end() ? std::string() : it->second;
+}
+
+std::string lower(std::string s) {
+  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+struct Call {
+  std::string method = "GET", route;
+  std::map<std::string, std::string> query = {};
+  std::map<std::string, std::string> headers = {};
+  std::string body = {}, type = "application/json";
+};
+
+Answer in_process(pbrd::Service& s, const Call& c) {
+  pbrd::Request r{c.method, c.route, c.query, {}, c.body};
+  for (const auto& [k, v] : c.headers) r.headers[lower(k)] = v;
+  const auto out = s.handle(r);
+  Answer a;
+  a.status = out.status;
+  for (const auto& [k, v] : out.headers) a.headers[lower(k)] = v;
+  pbrd::Headers trailer;
+  a.body = out.read_all(&trailer);
+  for (const auto& [k, v] : trailer) a.trailers[lower(k)] = v;
+  return a;
+}
+
+Answer over_http(const fs::path& socket, const Call& c, const std::string& range = {}) {
+  httplib::Client http(socket.string());
+  http.set_address_family(AF_UNIX);
+  http.set_read_timeout(120s);
+  httplib::Headers h;
+  for (const auto& [k, v] : c.headers) h.emplace(k, v);
+  if (!range.empty()) h.emplace("Range", range);
+  httplib::Params params(c.query.begin(), c.query.end());
+  const std::string path = "/pbr/0/" + c.route + (params.empty() ? "" : "?" + httplib::detail::params_to_query_str(params));
+  httplib::Result res = c.method == "GET"     ? http.Get(path, h)
+                        : c.method == "POST"  ? http.Post(path, h, c.body, c.type)
+                        : c.method == "PUT"   ? http.Put(path, h, c.body, c.type)
+                        : c.method == "PATCH" ? http.Patch(path, h, c.body, c.type)
+                                              : http.Delete(path, h, c.body, c.type);
+  REQUIRE(res);
+  Answer a;
+  a.status = res->status;
+  for (const auto& [k, v] : res->headers) a.headers[lower(k)] = v;
+  for (const auto& [k, v] : res->trailers) a.trailers[lower(k)] = v;
+  a.body = res->body;
+  return a;
+}
+
+// ---- the expected answers (conformance/README.md, "The API cases") ----
+
+// `want` matches `got`: "@any" anything, numbers by value, objects with the same keys in any order.
+bool matches(const json& want, const json& got, std::string& where) {
+  if (want.is_string() && want.get<std::string>() == "@any") return true;
+  if (want.is_number() && got.is_number()) {
+    if (want.get<double>() == got.get<double>()) return true;
+    where += ": " + want.dump() + " != " + got.dump();
+    return false;
+  }
+  if (want.is_object() && got.is_object()) {
+    for (const auto& [k, v] : want.items()) {
+      if (!got.contains(k)) {
+        where += "." + k + ": missing";
+        return false;
+      }
+      std::string w = where + "." + k;
+      if (!matches(v, got[k], w)) {
+        where = w;
+        return false;
+      }
+    }
+    for (const auto& [k, v] : got.items())
+      if (!want.contains(k)) {
+        where += "." + k + ": not expected";
+        return false;
+      }
+    return true;
+  }
+  if (want.is_array() && got.is_array()) {
+    if (want.size() != got.size()) {
+      where += ": " + std::to_string(want.size()) + " items expected, got " + std::to_string(got.size());
+      return false;
+    }
+    for (std::size_t i = 0; i < want.size(); ++i) {
+      std::string w = where + "[" + std::to_string(i) + "]";
+      if (!matches(want[i], got[i], w)) {
+        where = w;
+        return false;
+      }
+    }
+    return true;
+  }
+  if (want == got) return true;
+  where += ": " + want.dump() + " != " + got.dump();
+  return false;
+}
+
+json toml_json(const toml::node& n) {
+  if (const auto* t = n.as_table()) {
+    json o = json::object();
+    for (const auto& [k, v] : *t) o[std::string(k.str())] = toml_json(v);
+    return o;
+  }
+  if (const auto* a = n.as_array()) {
+    json arr = json::array();
+    for (const auto& v : *a) arr.push_back(toml_json(v));
+    return arr;
+  }
+  if (const auto* s = n.as_string()) return s->get();
+  if (const auto* i = n.as_integer()) return i->get();
+  if (const auto* f = n.as_floating_point()) return f->get();
+  if (const auto* b = n.as_boolean()) return b->get();
+  return nullptr;
+}
+
+json registry(const std::string& which) {
+  std::vector<fs::path> files;
+  for (const auto& e : fs::directory_iterator(PBR_KINDS))
+    if (e.path().extension() == ".toml") files.push_back(e.path());
+  std::sort(files.begin(), files.end());
+  if (which != "kinds") return toml_json(toml::parse_file((fs::path(PBR_KINDS) / (which + ".toml")).string()));
+  json all = json::array();
+  for (const auto& f : files) all.push_back(toml_json(toml::parse_file(f.string())));
+  return {{"kinds", all}};
+}
+
+std::string from_base64(const std::string& in) {
+  static const std::string abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  int val = 0, bits_ = -8;
+  for (const char c : in) {
+    if (c == '=') break;
+    const auto i = abc.find(c);
+    if (i == std::string::npos) continue;
+    val = (val << 6) + static_cast<int>(i);
+    bits_ += 6;
+    if (bits_ >= 0) {
+      out.push_back(static_cast<char>((val >> bits_) & 0xFF));
+      bits_ -= 8;
+    }
+  }
+  return out;
+}
+
+// What a case's step asks, as a call; the root fixed for it, as a relay fixes it.
+Call call_of(const json& req, const std::string& root, const std::string& last_id) {
+  Call c;
+  c.method = req["method"];
+  c.route = req["path"];
+  if (const auto at = c.route.find("{id}"); at != std::string::npos) c.route.replace(at, 4, last_id);
+  const json query = req.value("query", json::object()), headers = req.value("headers", json::object());
+  for (const auto& [k, v] : query.items()) c.query[k] = v;
+  c.query["root"] = root;
+  for (const auto& [k, v] : headers.items())
+    if (!v.is_null()) c.headers[k] = v;
+  if (req.contains("body")) c.body = req["body"].dump();
+  if (req.contains("text")) c.body = req["text"], c.type = "text/csv";
+  if (req.contains("file")) c.body = slurp(kFixtures / req["file"].get<std::string>()), c.type = "application/octet-stream";
+  return c;
+}
+
+void check_answer(const json& want, const Answer& got) {
+  INFO("status " << got.status << ", body " << got.body.substr(0, 2000));
+  CHECK(got.status == want["status"].get<int>());
+  const json headers = want.value("headers", json::object());
+  for (const auto& [k, v] : headers.items()) {
+    INFO("header " << k);
+    REQUIRE(got.headers.contains(lower(k)));
+    CHECK(got.headers.at(lower(k)) == v.get<std::string>());
+  }
+  if (want.contains("json")) {
+    json body;
+    REQUIRE_NOTHROW(body = json::parse(got.body));
+    std::string where = "$";
+    INFO(where);
+    const bool ok = matches(want["json"], body, where);
+    INFO(where);
+    CHECK(ok);
+  }
+  if (want.contains("text")) CHECK(got.body == want["text"].get<std::string>());
+  if (want.contains("base64")) CHECK(got.body == from_base64(want["base64"]));
+  if (want.contains("file")) CHECK(got.body == slurp(kFixtures / want["file"].get<std::string>()));
+  if (want.contains("registry")) CHECK(json::parse(got.body) == registry(want["registry"]));
+}
+
+// A case's root: its files, from the fixtures or as given.
+void fill_root(const fs::path& root, const json& files) {
+  for (const auto& [path, from] : files.items()) {
+    const fs::path to = root / path;
+    fs::create_directories(to.parent_path());
+    if (from.is_string()) fs::copy(kFixtures / from.get<std::string>(), to, fs::copy_options::recursive);
+    else spit(to, from["text"].get<std::string>());
+  }
+}
+
+std::vector<std::pair<std::string, fs::path>> api_cases() {
+  std::vector<std::pair<std::string, fs::path>> out;
+  for (const auto& e : fs::directory_iterator(kFixtures / "api"))
+    if (fs::exists(e.path() / "case.json")) out.emplace_back(e.path().filename().string(), e.path());
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// The routes later stages serve (paperboat#588, #589): a step on one is left out when the service says 501, and every
+// step after a write left out too. Any other route answering 501 fails.
+bool later(const std::string& method, const std::string& route) {
+  if (method != "GET") return true;
+  return route == "results/thin" || route == "results/difference" || route == "compare" || route == "export" ||
+         route == "find" || route == "events";
+}
+
+// Runs a case's steps; `run` makes one call. Answers how many steps were left for a later stage.
+int run_case(const json& c, const std::function<Answer(const Call&)>& run, const std::string& root) {
+  int left = 0;
+  bool wrote = false;
+  std::string last_id;
+  for (std::size_t i = 0; i < c["steps"].size(); ++i) {
+    const auto& step = c["steps"][i];
+    const Call call = call_of(step["request"], root, last_id);
+    INFO("step " << i << ": " << call.method << " " << call.route);
+    if (wrote) {
+      ++left;
+      continue;
+    }
+    const Answer got = run(call);
+    if (got.status == 501) {
+      INFO(got.body);
+      CHECK(later(call.method, call.route));
+      ++left;
+      if (call.method != "GET") wrote = true;
+      continue;
+    }
+    check_answer(step["response"], got);
+    try {
+      const auto j = json::parse(got.body);
+      if (j.is_object() && j.contains("id")) last_id = j["id"].get<std::string>();
+    } catch (...) {
+    }
+  }
+  return left;
+}
+
+// The cases this stage serves whole: every step answered as the case says.
+const std::set<std::string> kWhole = {"check", "edits", "errors", "head", "hello", "kinds", "manifest", "read-only", "state", "state-stale"};
+
+// ---- columns frames (api.md 1.3) ----
+
+struct Frame {
+  json head;
+  std::map<std::string, std::vector<std::string>> cells;  // each column's cells: the bits of a f64, i64 digits, bool, null
+};
+
+std::vector<Frame> frames(const std::string& body) {
+  std::vector<Frame> out;
+  std::size_t at = 0;
+  while (at < body.size()) {
+    const auto nl = body.find('\n', at);
+    REQUIRE(nl != std::string::npos);
+    Frame f;
+    f.head = json::parse(body.substr(at, nl - at));
+    at = nl + 1;
+    const std::size_t rows = f.head["rows"];
+    for (const auto& col : f.head["columns"]) {
+      const std::string type = col["type"];
+      const std::size_t width = type == "bool" ? 1 : 8;
+      REQUIRE(at + rows * width <= body.size());
+      std::vector<std::string> values;
+      for (std::size_t r = 0; r < rows; ++r) {
+        std::uint64_t v = 0;
+        for (std::size_t k = 0; k < width; ++k) v |= static_cast<std::uint64_t>(static_cast<unsigned char>(body[at + r * width + k])) << (8 * k);
+        if (type == "f64") values.push_back(bits(std::bit_cast<double>(v)));
+        else if (type == "i64") values.push_back(std::to_string(static_cast<std::int64_t>(v)));
+        else values.push_back(v ? "true" : "false");
+      }
+      at += rows * width;
+      if (col.value("missing", false)) {
+        for (std::size_t r = 0; r < rows; ++r)
+          if (static_cast<unsigned char>(body[at + r / 8]) & (1u << (r % 8))) values[r] = "null";
+        at += (rows + 7) / 8;
+      }
+      f.cells[col["id"]] = values;
+    }
+    out.push_back(std::move(f));
+  }
+  return out;
+}
+
+std::string datum_text(const pbr::Datum& d) {
+  if (const auto* x = std::get_if<double>(&d)) return bits(*x);
+  if (const auto* i = std::get_if<std::int64_t>(&d)) return std::to_string(*i);
+  if (const auto* b = std::get_if<bool>(&d)) return *b ? "true" : "false";
+  if (const auto* s = std::get_if<std::string>(&d)) return "text " + *s;
+  return "null";
+}
+
+// A fixture's value (README, "Values in JSON") against the API's JSON of it (api.md 1.3).
+bool same_value(const json& fixture, const json& api) {
+  if (fixture.is_object() && fixture.size() == 1 && fixture.contains("f64")) {
+    const double want = std::bit_cast<double>(std::stoull(fixture["f64"].get<std::string>(), nullptr, 16));
+    if (std::isnan(want)) return api == "NaN";
+    if (std::isinf(want)) return api == (want > 0 ? "Inf" : "-Inf");
+    return api.is_number() && bits(api.get<double>()) == bits(want);
+  }
+  if (fixture.is_object() && fixture.size() == 1 && fixture.contains("datetime")) return api == fixture["datetime"];
+  if (fixture.is_object()) {
+    if (!api.is_object() || api.size() != fixture.size()) return false;
+    for (const auto& [k, v] : fixture.items())
+      if (!api.contains(k) || !same_value(v, api[k])) return false;
+    return true;
+  }
+  if (fixture.is_array()) {
+    if (!api.is_array() || api.size() != fixture.size()) return false;
+    for (std::size_t i = 0; i < fixture.size(); ++i)
+      if (!same_value(fixture[i], api[i])) return false;
+    return true;
+  }
+  if (fixture.is_number_integer() && api.is_string()) return std::to_string(fixture.get<std::int64_t>()) == api.get<std::string>();
+  return fixture == api;
+}
+
+std::vector<std::pair<std::string, fs::path>> read_cases() {
+  std::vector<std::pair<std::string, fs::path>> out;
+  for (const auto& e : fs::recursive_directory_iterator(kFixtures / "read"))
+    if (e.path().filename() == "expected.json") {
+      const auto dir = e.path().parent_path();
+      out.emplace_back(fs::relative(dir, kFixtures / "read").generic_string(), dir);
+    }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+int connect_to(const fs::path& socket) {
+  const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  sockaddr_un sa{};
+  sa.sun_family = AF_UNIX;
+  std::strncpy(sa.sun_path, socket.c_str(), sizeof sa.sun_path - 1);
+  if (::connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) != 0) {
+    ::close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+bool alive(int pid) { return ::kill(pid, 0) == 0 && ::waitpid(pid, nullptr, WNOHANG) == 0; }
+
+#ifdef __linux__
+// A process's children, from /proc: the helper paperboatd started.
+std::vector<int> children(int pid) {
+  std::vector<int> out;
+  for (const auto& e : fs::directory_iterator("/proc")) {
+    const std::string name = e.path().filename().string();
+    if (!std::all_of(name.begin(), name.end(), ::isdigit)) continue;
+    std::ifstream stat(e.path() / "stat");
+    std::string line;
+    std::getline(stat, line);
+    const auto close = line.rfind(')');
+    if (close == std::string::npos) continue;
+    std::istringstream rest(line.substr(close + 2));
+    std::string state;
+    int ppid = 0;
+    rest >> state >> ppid;
+    if (ppid == pid && state != "Z") out.push_back(std::stoi(name));
+  }
+  return out;
+}
+
+long kib(int pid, const std::string& field) {
+  std::ifstream status("/proc/" + std::to_string(pid) + "/status");
+  for (std::string line; std::getline(status, line);)
+    if (line.starts_with(field + ":")) return std::stol(line.substr(field.size() + 1));
+  return -1;
+}
+#endif
+
+}  // namespace
+
+TEST_CASE("pbr service: the API cases, in this process and over pbr.sock", "[pbr-service]") {
+  std::set<std::string> names;
+  for (const auto& [name, dir] : api_cases()) names.insert(name);
+  for (const auto& name : kWhole) CHECK(names.contains(name));
+  Helper helper;
+  for (const auto& [name, dir] : api_cases()) {
+    const json c = json::parse(slurp(dir / "case.json"));
+    for (const bool http : {false, true}) {
+      DYNAMIC_SECTION(name << (http ? " (over pbr.sock)" : " (in this process)")) {
+        TempDir root;
+        fill_root(root.path, c["root"]["files"]);
+        pbrd::Service alone("test");
+        const Answer reg = http ? over_http(helper.socket, {.method = "POST",
+                                                            .route = "roots",
+                                                            .headers = {{"Paperboat-Pbr", "0"}},
+                                                            .body = json{{"dir", root.path.string()}, {"write", c["root"].value("write", false)}}.dump()})
+                                : in_process(alone, {.method = "POST",
+                                                     .route = "roots",
+                                                     .headers = {{"Paperboat-Pbr", "0"}},
+                                                     .body = json{{"dir", root.path.string()}, {"write", c["root"].value("write", false)}}.dump()});
+        REQUIRE(reg.status == 200);
+        const std::string id = json::parse(reg.body)["root"];
+        const int left = run_case(c, http ? std::function<Answer(const Call&)>([&](const Call& x) { return over_http(helper.socket, x); })
+                                          : std::function<Answer(const Call&)>([&](const Call& x) { return in_process(alone, x); }),
+                                  id);
+        if (kWhole.contains(name)) CHECK(left == 0);
+      }
+    }
+  }
+}
+
+TEST_CASE("pbr service: results' data routes, thin aside, as the results case says", "[pbr-service]") {
+  // the case's thin step is stage 16's; its other steps are this stage's
+  const json c = json::parse(slurp(kFixtures / "api/results/case.json"));
+  TempDir root;
+  fill_root(root.path, c["root"]["files"]);
+  pbrd::Service s("test");
+  const std::string id = s.add_root(root.path);
+  int served = 0;
+  for (const auto& step : c["steps"]) {
+    const Call call = call_of(step["request"], id, "");
+    if (call.route == "results/thin") continue;
+    DYNAMIC_SECTION(call.route << " " << step["request"].value("query", json::object()).dump()) {
+      check_answer(step["response"], in_process(s, call));
+    }
+    ++served;
+  }
+  CHECK(served == 6);
+}
+
+TEST_CASE("pbr service: every read fixture through the service gives what the library gives alone", "[pbr-service]") {
+  Helper helper;
+  CHECK(read_cases().size() > 20);
+  for (const auto& [name, dir] : read_cases()) {
+    const json expected = json::parse(slurp(dir / "expected.json"));
+    for (const auto& form : expected["forms"]) {
+      const bool zip = form == "zip";
+      DYNAMIC_SECTION(name << " (" << form.get<std::string>() << ")") {
+        TempDir root;
+        const fs::path src = dir / (zip ? "file.pbr" : "folder");
+        fs::copy(src, root.path / "run.pbr", fs::copy_options::recursive | fs::copy_options::copy_symlinks);
+        const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}},
+                                                     .body = json{{"dir", root.path.string()}}.dump()});
+        REQUIRE(reg.status == 200);
+        const std::string id = json::parse(reg.body)["root"];
+        auto get = [&](const std::string& route, std::map<std::string, std::string> q = {}) {
+          q["root"] = id;
+          q["path"] = "run.pbr";
+          return over_http(helper.socket, {.route = route, .query = q});
+        };
+        const Answer head = get("head");
+        if (expected["opens"] == false) {
+          // a file a reader must refuse: 422, as the library refuses it
+          std::string reason;
+          try {
+            (void)pbr::Container::open(src);
+          } catch (const pbr::Refused& e) {
+            reason = e.reason;
+          }
+          REQUIRE(reason == expected["refusal"].get<std::string>());
+          CHECK(head.status == 422);
+          CHECK(json::parse(head.body)["error"]["code"] == (reason == "version" ? "version" : "invalid"));
+          const json check = json::parse(get("check").body);
+          CHECK(check["ok"] == false);
+          continue;
+        }
+        REQUIRE(head.status == 200);
+        const auto c = pbr::Container::open(src);
+        const json h = json::parse(head.body);
+        CHECK(h["kind"] == c.kind);
+        CHECK(h["form"] == c.form);
+        CHECK(h["state"] == (c.stopped ? "stopped" : c.state));
+        CHECK(h["etag"] == "sha256:" + pbr::sha256_hex(c.read("manifest.toml")));
+        CHECK(h["edited"] == pbr::edited(pbr::marks(c.manifest)));
+        // the manifest, every key as the fixture says
+        const Answer m = get("manifest");
+        CHECK(same_value(expected["manifest"], json::parse(m.body)));
+        CHECK(get("manifest", {{"as", "toml"}}).body == c.read("manifest.toml"));
+        // the parts: listed or not, their hashes, their bytes as in the folder form
+        json parts = json::object();
+        const json listed = json::parse(get("parts").body);
+        for (const auto& p : listed["parts"]) parts[p["path"].get<std::string>()] = {{"listed", p["listed"]}, {"hash", p["hash"]}};
+        json want = json::object();
+        for (const auto& [p, part] : c.parts) want[p] = {{"listed", part.listed}, {"hash", c.check(p)}};
+        CHECK(parts == want);
+        CHECK(parts == expected["parts"]);
+        for (const auto& [p, part] : c.parts) {
+          INFO(p);
+          const Answer bytes = get("part", {{"part", p}});
+          CHECK(bytes.status == 200);
+          CHECK(bytes.body == c.read(p));
+          CHECK(get_or(bytes.trailers, "paperboat-hash") == "sha256:" + pbr::sha256_hex(bytes.body));
+        }
+        CHECK(json::parse(get("state").body)["newer"]["fields"] == c.unknown.size());
+        if (expected["opens"] != "kind") {
+          CHECK(get("results/signals").status == 422);
+          continue;
+        }
+        // each table's columns, as frames and as CSV, bit for bit the library's
+        const auto r = pbr::Results::open(src);
+        const json sig = json::parse(get("results/signals").body);
+        for (const auto* t : r.tables) {
+          const std::string tid = t->string_or("id");
+          INFO("table " << tid);
+          const auto cols = r.columns(tid);
+          const Answer rows = get("results/rows", {{"table", tid}});
+          bool text = false;
+          for (const auto& col : cols)
+            for (const auto& v : col.values) text = text || std::holds_alternative<std::string>(v);
+          if (text) {
+            CHECK(rows.status == 422);  // a text column comes as CSV
+          } else {
+            REQUIRE(rows.status == 200);
+            std::map<std::string, std::vector<std::string>> got;
+            for (const auto& f : frames(rows.body))
+              for (const auto& [cid, values] : f.cells) got[cid].insert(got[cid].end(), values.begin(), values.end());
+            for (const auto& col : cols) {
+              INFO("column " << col.id);
+              REQUIRE(got.contains(col.id));
+              std::vector<std::string> lib;
+              for (const auto& v : col.values) lib.push_back(datum_text(v));
+              CHECK(got[col.id] == lib);
+            }
+          }
+          const Answer csv = get("results/rows", {{"table", tid}, {"as", "csv"}});
+          REQUIRE(csv.status == 200);
+          auto lib_rows = c.csv(t->string_or("part"));
+          std::size_t lines = 0;
+          bool quoted = false;  // a quoted cell may hold a line break
+          for (const char ch : csv.body) {
+            quoted = quoted != (ch == '"');
+            lines += ch == '\n' && !quoted;
+          }
+          pbr::Row row;
+          std::size_t want_rows = 0;
+          while (lib_rows.next(row)) ++want_rows;
+          CHECK(lines == want_rows + 1);
+          for (const auto& tj : sig["tables"])
+            if (tj["id"] == tid) CHECK(tj["rows"] == want_rows);
+        }
+        // events, parameters and the log as records: each row's cells as the library reads them
+        if (c.has("events.csv")) {
+          const json ev = json::parse(get("results/records", {{"part", "events.csv"}}).body);
+          const auto lib = r.events();
+          REQUIRE(ev["rows"].size() == lib.size());
+          for (std::size_t i = 0; i < lib.size(); ++i) {
+            if (lib[i].t) CHECK(ev["rows"][i]["t"].is_number() == std::isfinite(*lib[i].t));
+            CHECK(ev["rows"][i]["name"] == (lib[i].name ? json(*lib[i].name) : json(nullptr)));
+          }
+        }
+        if (c.has("parameters.csv")) {
+          const json pj = json::parse(get("results/records", {{"part", "parameters.csv"}}).body);
+          CHECK(pj["rows"].size() == r.parameters().size());
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("pbr service: paths beneath the root, never through a link nor a hidden name", "[pbr-service]") {
+  TempDir root, outside;
+  fs::create_directories(root.path / "runs");
+  fs::copy(kFixtures / "read/results/minimal/file.pbr", root.path / "runs/minimal.pbr");
+  fs::copy(kFixtures / "read/results/minimal/file.pbr", outside.path / "secret.pbr");
+  fs::create_directories(root.path / ".hidden");
+  fs::copy(kFixtures / "read/results/minimal/file.pbr", root.path / ".hidden/x.pbr");
+  fs::create_symlink(outside.path, root.path / "out");
+  fs::create_symlink(outside.path / "secret.pbr", root.path / "runs/link.pbr");
+  pbrd::Service s("test");
+  const std::string id = s.add_root(root.path);
+  auto head = [&](const std::string& path) {
+    return in_process(s, {.route = "head", .query = {{"root", id}, {"path", path}}});
+  };
+  CHECK(head("runs/minimal.pbr").status == 200);
+  for (const char* bad : {"../secret.pbr", "/etc/passwd", "runs/../runs/minimal.pbr", ".hidden/x.pbr", "out/secret.pbr",
+                          "runs/link.pbr", "runs\\minimal.pbr", "runs//minimal.pbr"}) {
+    INFO(bad);
+    const auto a = head(bad);
+    CHECK(a.status == 400);
+    CHECK(json::parse(a.body)["error"]["code"] == "path");
+  }
+  CHECK(head(std::string(300, 'a') + ".pbr").status == 400);
+  // no root, an unknown root, a route with no path
+  CHECK(in_process(s, {.route = "head", .query = {{"path", "runs/minimal.pbr"}}}).status == 404);
+  CHECK(in_process(s, {.route = "head", .query = {{"root", "r9"}, {"path", "runs/minimal.pbr"}}}).status == 404);
+  CHECK(in_process(s, {.route = "head", .query = {{"root", id}}}).status == 422);
+  CHECK(in_process(s, {.route = "nowhere", .query = {{"root", id}}}).status == 404);
+  // roots: registered only with the header, listed, dropped
+  CHECK(in_process(s, {.method = "POST", .route = "roots", .body = json{{"dir", root.path.string()}}.dump()}).status == 403);
+  const auto listed = json::parse(in_process(s, {.route = "roots"}).body)["roots"];
+  REQUIRE(listed.size() == 1);
+  CHECK(listed[0]["dir"] == fs::canonical(root.path).string());
+  CHECK(in_process(s, {.method = "DELETE", .route = "roots/" + id, .headers = {{"Paperboat-Pbr", "0"}}}).status == 200);
+  CHECK(head("runs/minimal.pbr").status == 404);
+  // a file being written, or left by a crash: its .<name>.writing folder, read up to its last whole line, stopped
+  const std::string id2 = s.add_root(root.path);
+  fs::copy(kFixtures / "read/results/crashed/folder", root.path / "runs/.crashed.pbr.writing", fs::copy_options::recursive);
+  const auto crashed = in_process(s, {.route = "head", .query = {{"root", id2}, {"path", "runs/crashed.pbr"}}});
+  REQUIRE(crashed.status == 200);
+  CHECK(json::parse(crashed.body)["state"] == "stopped");
+  CHECK(json::parse(crashed.body)["form"] == "folder");
+}
+
+TEST_CASE("pbr service: a part inflates to no more than its manifest lists", "[pbr-service]") {
+  // a table of 1 MiB whose manifest says 10 bytes: the zip bomb's shape, stopped at what the manifest lists
+  TempDir tmp;
+  const fs::path folder = tmp.path / "bomb";
+  fs::create_directories(folder / "tables");
+  std::string table = "t,x\n";
+  while (table.size() < (std::size_t{1} << 20)) table += "0,0\n";
+  spit(folder / "tables/main.csv", table);
+  spit(folder / "manifest.toml",
+       "format = \"paperboat\"\nkind = \"results\"\nversion = \"1.0\"\nkind_version = \"1.0\"\nstate = \"complete\"\n"
+       "created = 2026-12-09T14:42:09Z\n\n[origin]\napp = \"simplicial\"\n\n[[part]]\npath = \"tables/main.csv\"\n"
+       "type = \"text/csv\"\nbytes = 10\nsha256 = \"" + pbr::sha256_hex(table) + "\"\nrole = \"table\"\n\n"
+       "[[results.table]]\nid = \"main\"\npart = \"tables/main.csv\"\nkind = \"variable\"\nrows = 262143\n\n"
+       "[[results.signal]]\nid = \"x\"\ntable = \"main\"\n");
+  fs::create_directories(tmp.path / "root");
+  pbr::zip_folder(folder, tmp.path / "root/bomb.pbr");
+  pbrd::Service s("test");
+  const std::string id = s.add_root(tmp.path / "root");
+  const auto part = s.handle({.route = "part", .query = {{"root", id}, {"path", "bomb.pbr"}, {"part", "tables/main.csv"}}});
+  REQUIRE(part.status == 200);
+  std::string got;
+  CHECK_THROWS(part.stream([&](std::string_view b) {
+    got += b;
+    return true;
+  }));
+  CHECK(got.size() <= std::size_t{1} << 16);  // one read's worth at most, never the whole of it
+  const json check = json::parse(in_process(s, {.route = "check", .query = {{"root", id}, {"path", "bomb.pbr"}}}).body);
+  CHECK(check["ok"] == false);
+  bool limit = false;
+  for (const auto& p : check["problems"]) limit = limit || p["code"] == "limit";
+  CHECK(limit);
+  const Answer rows = in_process(s, {.route = "results/rows", .query = {{"root", id}, {"path", "bomb.pbr"}, {"table", "main"}}});
+  INFO(rows.body);
+  CHECK(rows.status == 413);
+}
+
+TEST_CASE("pbr service: a part's bytes by Range, its hash as a trailer", "[pbr-service]") {
+  Helper helper;
+  TempDir root;
+  fs::copy(kFixtures / "read/results/two-rates/file.pbr", root.path / "two.pbr");
+  const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = json{{"dir", root.path.string()}}.dump()});
+  const std::string id = json::parse(reg.body)["root"];
+  const Call call{.route = "part", .query = {{"root", id}, {"path", "two.pbr"}, {"part", "tables/main.csv"}}};
+  const std::string whole = slurp(kFixtures / "read/results/two-rates/folder/tables/main.csv");
+  const Answer all = over_http(helper.socket, call);
+  CHECK(all.body == whole);
+  CHECK(get_or(all.trailers, "paperboat-hash") == "sha256:" + pbr::sha256_hex(whole));
+  CHECK(get_or(all.headers, "x-content-type-options") == "nosniff");
+  const Answer some = over_http(helper.socket, call, "bytes=4-9");
+  CHECK(some.status == 206);
+  CHECK(some.body == whole.substr(4, 6));
+  CHECK(get_or(some.headers, "content-range") == "bytes 4-9/" + std::to_string(whole.size()));
+  CHECK(over_http(helper.socket, call, "bytes=-5").body == whole.substr(whole.size() - 5));
+  CHECK(over_http(helper.socket, call, "bytes=900-").status == 416);
+}
+
+#ifdef __linux__
+TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its connections, restarts it and stops it",
+          "[pbr-service]") {
+  TempDir dir;
+  const fs::path sock = dir.path / "run/control.sock", pbr_sock = dir.path / "run/pbr.sock";
+  fs::create_directories(sock.parent_path());
+  const int pid = paperboat::ProcessRunner::run_detached(
+      {(kBin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", "3"},
+      {}, {{"PAPERBOAT_HOME", (dir.path / "home").string()}, {"PAPERBOAT_BACKENDS", "native"}}, dir.path / "daemon.log");
+  REQUIRE(pid > 0);
+  auto log = [&] { return slurp(dir.path / "daemon.log"); };
+  auto hello = [&]() -> json {
+    try {
+      paperboat::ControlClient c(sock, false);
+      return c.call("hello");
+    } catch (...) {
+      return {};
+    }
+  };
+  json h;
+  for (int i = 0; i < 100 && !h.contains("pbr"); ++i, std::this_thread::sleep_for(100ms)) h = hello();
+  INFO(log());
+  REQUIRE(h.contains("pbr"));
+  CHECK(std::find(h["features"].begin(), h["features"].end(), "pbr") != h["features"].end());
+  CHECK(h["pbr"]["socket"] == pbr_sock.string());
+  CHECK((fs::status(pbr_sock).permissions() & fs::perms::all) == (fs::perms::owner_read | fs::perms::owner_write));
+  const Answer ph = over_http(pbr_sock, {.route = "hello"});
+  CHECK(json::parse(ph.body)["protocol"] == "paperboat-pbr/0");
+  CHECK(json::parse(ph.body)["version"] == h["version"]);
+  // a helper that dies is started again
+  auto helpers = [&] {
+    auto out = children(pid);
+    std::erase_if(out, [](int p) { return slurp("/proc/" + std::to_string(p) + "/comm").find("paperboat-pbr") == std::string::npos; });
+    return out;
+  };
+  const auto first = helpers();
+  REQUIRE(first.size() == 1);
+  ::kill(first[0], SIGKILL);
+  for (int i = 0; i < 100; ++i, std::this_thread::sleep_for(100ms)) {
+    const auto now = helpers();
+    if (now.size() == 1 && now[0] != first[0] && hello().contains("pbr")) break;
+  }
+  CHECK(hello().contains("pbr"));
+  CHECK(over_http(pbr_sock, {.route = "hello"}).status == 200);
+  // an open pbr connection keeps paperboatd from its idle exit (3 s here); closed, it goes, and the helper with it
+  const int held = connect_to(pbr_sock);
+  REQUIRE(held >= 0);
+  std::this_thread::sleep_for(6s);
+  CHECK(alive(pid));
+  ::close(held);
+  for (int i = 0; i < 150 && alive(pid); ++i) std::this_thread::sleep_for(100ms);
+  CHECK_FALSE(alive(pid));
+  ::waitpid(pid, nullptr, 0);
+  for (int i = 0; i < 50 && fs::exists(pbr_sock); ++i) std::this_thread::sleep_for(100ms);
+  CHECK_FALSE(fs::exists(pbr_sock));
+  if (alive(pid)) {
+    ::kill(pid, SIGTERM);
+    ::waitpid(pid, nullptr, 0);
+  }
+}
+#endif
+
+TEST_CASE("pbr service: paperboat pbr inspect, check and kinds give the routes' answers, alone and through paperboatd",
+          "[pbr-service]") {
+  TempDir dir;
+  fs::create_directories(dir.path / "hub/runs");
+  fs::copy(kFixtures / "read/container/edited/file.pbr", dir.path / "hub/runs/edited.pbr");
+  fs::copy(kFixtures / "read/container/bad-hash/file.pbr", dir.path / "hub/runs/bad.pbr");
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_HOME", (dir.path / "home").string()},
+                                                                {"PAPERBOAT_RUNTIME_DIR", (dir.path / "run").string()},
+                                                                {"PAPERBOAT_BACKENDS", "native"}};
+  auto cli = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), (kBin / "paperboat").string());
+    return paperboat::ProcessRunner::run_sync(args, dir.path / "hub", env, 60s);
+  };
+  pbrd::Service s("test");
+  const std::string id = s.add_root(dir.path / "hub");
+  auto route = [&](const std::string& r, const std::string& path) {
+    return json::parse(in_process(s, {.route = r, .query = {{"root", id}, {"path", path}}}).body);
+  };
+  auto both = [&](bool service) {
+    auto r = cli({"pbr", "inspect", "runs/edited.pbr", "--json"});
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    json j = json::parse(r.stdout_text);
+    CHECK(j["service"] == service);
+    CHECK(j["head"] == route("head", "runs/edited.pbr"));
+    CHECK(j["parts"] == route("parts", "runs/edited.pbr")["parts"]);
+    CHECK(j["edits"] == route("edits", "runs/edited.pbr")["edits"]);
+    r = cli({"pbr", "inspect", "runs/edited.pbr"});
+    CHECK(r.exit_code == 0);
+    CHECK(r.stdout_text.find("Edited\n") != std::string::npos);
+    r = cli({"pbr", "check", "runs/bad.pbr", "--json"});
+    CHECK(r.exit_code == 1);
+    CHECK(json::parse(r.stdout_text) == route("check", "runs/bad.pbr"));
+    r = cli({"pbr", "check", (dir.path / "hub/runs/edited.pbr").string()});  // an absolute path too
+    CHECK(r.exit_code == 0);
+    CHECK(r.stdout_text.find("note edited") != std::string::npos);
+    r = cli({"pbr", "kinds", "--json"});
+    CHECK(json::parse(r.stdout_text) == registry("kinds"));
+    r = cli({"pbr", "inspect", "runs/none.pbr"});
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("no file runs/none.pbr") != std::string::npos);
+    CHECK(cli({"pbr", "inspect"}).exit_code == 2);
+  };
+  SECTION("alone: no paperboatd") { both(false); }
+  SECTION("through paperboatd's service") {
+    fs::create_directories(dir.path / "run");
+    std::vector<std::pair<std::string, std::string>> denv = env;
+    const int pid = paperboat::ProcessRunner::run_detached(
+        {(kBin / "paperboatd").string(), "--state", (dir.path / "state").string(), "--idle-exit", "0"}, {}, denv,
+        dir.path / "daemon.log");
+    REQUIRE(pid > 0);
+    for (int i = 0; i < 100 && !fs::exists(dir.path / "run/pbr.sock"); ++i) std::this_thread::sleep_for(100ms);
+    REQUIRE(fs::exists(dir.path / "run/pbr.sock"));
+    both(true);
+    ::kill(pid, SIGTERM);
+    ::waitpid(pid, nullptr, 0);
+  }
+}
+
+#ifdef __linux__
+TEST_CASE("pbr service: a 300 MB file streamed with flat memory", "[.][large][pbr-service]") {
+  TempDir tmp;
+  fs::create_directories(tmp.path / "root");
+  const fs::path file = tmp.path / "root/big.pbr";
+  constexpr int kSignals = 9;
+  std::int64_t rows = 0;
+  {
+    pbr::Value m;
+    m.set("created", pbr::Value::datetime("2026-12-14T00:00:00Z"));
+    pbr::Value results;
+    std::vector<pbr::Value> signals;
+    std::vector<std::string> ids = {"t"};
+    for (int i = 0; i < kSignals; ++i) {
+      pbr::Value sg;
+      sg.set("id", "s" + std::to_string(i));
+      sg.set("table", "main");
+      signals.push_back(sg);
+      ids.push_back("s" + std::to_string(i));
+    }
+    results.set("signal", pbr::Value::array(signals));
+    m.set("results", results);
+    pbr::ResultsWriter w(file, m);
+    auto& table = w.open_table("main", ids);
+    std::mt19937_64 rng(1);
+    std::uniform_real_distribution<double> u(-1, 1);
+    std::vector<pbr::Datum> row(ids.size());
+    // until the zip passes 300 MB: about 19 bytes a double as text, half of it after deflate
+    for (; rows < 3'600'000; ++rows) {
+      row[0] = static_cast<double>(rows) * 1e-3;
+      for (int i = 1; i <= kSignals; ++i) row[static_cast<std::size_t>(i)] = u(rng);
+      table.append(row);
+    }
+    w.close();
+  }
+  INFO("file " << fs::file_size(file) << " bytes");
+  REQUIRE(fs::file_size(file) >= 300'000'000);
+  Helper helper;
+  const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = json{{"dir", (tmp.path / "root").string()}}.dump()});
+  const std::string id = json::parse(reg.body)["root"];
+  const long before = kib(helper.pid, "VmRSS");
+  httplib::Client http(helper.socket.string());
+  http.set_address_family(AF_UNIX);
+  http.set_read_timeout(600s);
+  // every row as columns frames, read as they come and dropped
+  std::uint64_t got_rows = 0;
+  std::string pending;
+  auto res = http.Get("/pbr/0/results/rows?root=" + id + "&path=big.pbr&table=main", httplib::Headers{},
+                      [&](const char* data, std::size_t n) {
+                        pending.append(data, n);
+                        // count each frame's rows from its header, then drop it
+                        for (;;) {
+                          const auto nl = pending.find('\n');
+                          if (nl == std::string::npos) break;
+                          const json head = json::parse(pending.substr(0, nl));
+                          const std::size_t frame = nl + 1 + head["rows"].get<std::size_t>() * 8 * (kSignals + 1);
+                          if (pending.size() < frame) break;
+                          got_rows += head["rows"].get<std::uint64_t>();
+                          pending.erase(0, frame);
+                        }
+                        return true;
+                      });
+  REQUIRE(res);
+  CHECK(res->status == 200);
+  CHECK(got_rows == static_cast<std::uint64_t>(rows));
+  // the table's bytes, its hash checked as they stream
+  std::uint64_t bytes = 0;
+  auto part = http.Get("/pbr/0/part?root=" + id + "&path=big.pbr&part=tables/main.csv", httplib::Headers{},
+                       [&](const char*, std::size_t n) {
+                         bytes += n;
+                         return true;
+                       });
+  REQUIRE(part);
+  const auto c = pbr::Container::open(file);
+  CHECK(bytes == c.size("tables/main.csv"));
+  CHECK(part->get_trailer_value("Paperboat-Hash") == "sha256:" + c.parts.at("tables/main.csv").entry.string_or("sha256"));
+  const long peak = kib(helper.pid, "VmHWM");
+  INFO("helper: " << before << " KiB before, a peak of " << peak << " KiB");
+  CHECK(peak - before < 64 * 1024);  // the file is 300 MB; the service holds a frame at a time
+}
+#endif
