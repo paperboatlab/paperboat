@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # usage: scripts/install-test.sh [<tag>] : install a release's packages on this fresh system the way
-# docs/user/install.rst says, then smoke-test a first run (pb#82). Linux: as root in a fresh container
+# docs/user/install.md says, then smoke-test a first run (pb#82). Linux: as root in a fresh container
 # (scripts/install-test-container.sh starts one); macOS: with sudo, on a machine with no Paperboat yet.
 # <tag> defaults to the newest beta. INSTALL_TEST_FROM=<tag>|previous (Linux): that release's packages first, so the
 # guide's install is an upgrade from it (dnf and apt must order them before <tag>'s). Each step runs even when one before it failed; the table at the end says
@@ -11,7 +11,7 @@ set -uo pipefail
 if [ "$(uname)" = Linux ] && [ ! -e /run/.containerenv ] && [ ! -e /.dockerenv ]; then
   echo "install-test.sh: not in a container; run scripts/install-test-container.sh <image>" >&2; exit 2
 fi
-here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/user/install.rst
+here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/user/install.md
 repo=paperboatlab/paperboat  # the releases a user has before: paperboat's, a fork's run too
 api() { curl -fsSL ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} "https://api.github.com/repos/$repo/$1"; }
 tag=${1:-$(api 'releases?per_page=30' | grep -o '"tag_name": *"v[^"]*-beta[^"]*"' | head -1 | cut -d'"' -f4)}
@@ -42,9 +42,9 @@ download() {  # a release's assets matching a pattern (of <tag>, else the tested
   for u in $urls; do echo "${u##*/}"; curl -fsSLO "$u" || return 1; done
 }
 
-# the guide's code block after a line (its **Fedora** or **Ubuntu** paragraph), as it is written
-guide_block() { awk -v h="$1" 'index($0, h) == 1 {f = 1; next} f && /code-block/ {c = 1; next}
-  c && /^   / {print substr($0, 4); n++; next} c && n && !/^$/ {exit}' "$guide"; }
+# the guide's code block after a line (its **Fedora** or **Ubuntu** paragraph), as it is written: the fence's lines
+guide_block() { awk -v h="$1" 'index($0, h) == 1 {f = 1; next} f && !c && /^```/ {c = 1; next}
+  c && /^```/ {exit} c {print}' "$guide"; }
 
 install_linux() {
   . /etc/os-release
@@ -113,7 +113,7 @@ step version sh -c "$pb --version | grep -Fx 'paperboat $version'"
 step daemon daemon_cycle
 step 'channel beta' $pb channel beta
 for app in simplicial malachite articula julix; do
-  if [ "$app$(uname)" = simplicialDarwin ]; then results+=("app install simplicial|skip: no macOS release (install.rst)")
+  if [ "$app$(uname)" = simplicialDarwin ]; then results+=("app install simplicial|skip: no macOS release (install.md)")
   else step "app install $app" $pb app install "$app"; fi
 done
 step 'example open' example_open
