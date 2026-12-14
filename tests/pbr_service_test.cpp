@@ -8,6 +8,7 @@
 #include <paperboat/process.hpp>
 
 #include "service.hpp"
+#include "../src/lib/posix.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -31,6 +32,10 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <sys/proc.h>
+#endif
 
 namespace fs = std::filesystem;
 namespace pbr = paperboat::pbr;
@@ -433,7 +438,7 @@ std::vector<std::pair<std::string, fs::path>> read_cases() {
 }
 
 int connect_to(const fs::path& socket) {
-  const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  const int fd = paperboat::posix::unix_socket();
   sockaddr_un sa{};
   sa.sun_family = AF_UNIX;
   std::strncpy(sa.sun_path, socket.c_str(), sizeof sa.sun_path - 1);
@@ -446,10 +451,18 @@ int connect_to(const fs::path& socket) {
 
 bool alive(int pid) { return ::kill(pid, 0) == 0 && ::waitpid(pid, nullptr, WNOHANG) == 0; }
 
-#ifdef __linux__
-// A process's children, from /proc: the helper paperboatd started.
+// A process's children: the helper paperboatd started; and a process's name.
 std::vector<int> children(int pid) {
   std::vector<int> out;
+#ifdef __APPLE__
+  std::vector<pid_t> pids(256);
+  const int n = ::proc_listchildpids(pid, pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
+  for (int i = 0; i < n; ++i) {
+    proc_bsdinfo info{};
+    if (::proc_pidinfo(pids[static_cast<size_t>(i)], PROC_PIDTBSDINFO, 0, &info, sizeof info) == sizeof info && info.pbi_status != SZOMB)
+      out.push_back(pids[static_cast<size_t>(i)]);
+  }
+#else
   for (const auto& e : fs::directory_iterator("/proc")) {
     const std::string name = e.path().filename().string();
     if (!std::all_of(name.begin(), name.end(), ::isdigit)) continue;
@@ -464,16 +477,33 @@ std::vector<int> children(int pid) {
     rest >> state >> ppid;
     if (ppid == pid && state != "Z") out.push_back(std::stoi(name));
   }
+#endif
   return out;
 }
 
+std::string name_of(int pid) {
+#ifdef __APPLE__
+  char name[2 * MAXCOMLEN + 1] = {};
+  ::proc_name(pid, name, sizeof name);
+  return name;
+#else
+  return slurp("/proc/" + std::to_string(pid) + "/comm");
+#endif
+}
+
+// A process's memory in KiB: "VmRSS" now, "VmHWM" its peak (macOS: its physical footprint, now and at its peak).
 long kib(int pid, const std::string& field) {
+#ifdef __APPLE__
+  rusage_info_v4 ru{};
+  if (::proc_pid_rusage(pid, RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&ru)) != 0) return -1;
+  return static_cast<long>((field == "VmHWM" ? ru.ri_lifetime_max_phys_footprint : ru.ri_phys_footprint) / 1024);
+#else
   std::ifstream status("/proc/" + std::to_string(pid) + "/status");
   for (std::string line; std::getline(status, line);)
     if (line.starts_with(field + ":")) return std::stol(line.substr(field.size() + 1));
   return -1;
-}
 #endif
+}
 
 }  // namespace
 
@@ -756,7 +786,7 @@ TEST_CASE("pbr service: a part's bytes by Range, its hash as a trailer", "[pbr-s
   CHECK(over_http(helper.socket, call, "bytes=900-").status == 416);
 }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its connections, restarts it and stops it",
           "[pbr-service]") {
   TempDir dir;
@@ -788,7 +818,7 @@ TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its conn
   // a helper that dies is started again
   auto helpers = [&] {
     auto out = children(pid);
-    std::erase_if(out, [](int p) { return slurp("/proc/" + std::to_string(p) + "/comm").find("paperboat-pbr") == std::string::npos; });
+    std::erase_if(out, [](int p) { return name_of(p).find("paperboat-pbr") == std::string::npos; });
     return out;
   };
   const auto first = helpers();
@@ -818,7 +848,7 @@ TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its conn
 }
 #endif
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 namespace {
 
 // A paperboatd of the test's own and its helper's pid.
@@ -841,7 +871,7 @@ struct Daemon {
   }
   int helper() const {
     for (const int p : children(pid))
-      if (slurp("/proc/" + std::to_string(p) + "/comm").find("paperboat-pbr") != std::string::npos) return p;
+      if (name_of(p).find("paperboat-pbr") != std::string::npos) return p;
     return -1;
   }
   bool serving() const {
@@ -866,11 +896,16 @@ struct Daemon {
 
 // Whether a process of ours or one that was reparented is gone: not there, or a zombie nobody has reaped yet.
 bool gone(int pid) {
+#ifdef __APPLE__
+  proc_bsdinfo info{};
+  return ::proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info) != sizeof info || info.pbi_status == SZOMB;
+#else
   std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
   std::string line;
   if (!std::getline(stat, line)) return true;
   const auto close = line.rfind(')');
   return close != std::string::npos && line.size() > close + 2 && line[close + 2] == 'Z';
+#endif
 }
 
 }  // namespace
@@ -903,7 +938,7 @@ TEST_CASE("pbr service: paperboatd stopping takes its helper with it, however it
     for (int delay_ms : {0, 1, 3, 8, 20, 50, 120}) {
       Daemon d;
       // until it is paperboatd: a signal before the exec reaches a copy of this test, whose handler reports a failure
-      for (int i = 0; i < 200 && slurp("/proc/" + std::to_string(d.pid) + "/comm").find("paperboatd") == std::string::npos; ++i)
+      for (int i = 0; i < 200 && name_of(d.pid).find("paperboatd") == std::string::npos; ++i)
         std::this_thread::sleep_for(5ms);
       std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
       ::kill(d.pid, SIGTERM);

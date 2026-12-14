@@ -41,6 +41,18 @@ inline int accept_cloexec(int listen_fd) {
 #endif
 }
 
+// A close-on-exec AF_UNIX stream socket pair (macOS has no SOCK_CLOEXEC).
+inline int socketpair_cloexec(int sv[2]) {
+#ifdef __APPLE__
+  if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
+  ::fcntl(sv[0], F_SETFD, FD_CLOEXEC);
+  ::fcntl(sv[1], F_SETFD, FD_CLOEXEC);
+  return 0;
+#else
+  return ::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv);
+#endif
+}
+
 inline int pipe_cloexec(int fds[2]) {
 #ifdef __APPLE__
   if (::pipe(fds) != 0) return -1;
