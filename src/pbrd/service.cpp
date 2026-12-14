@@ -561,9 +561,7 @@ std::string Response::read_all(Headers* trailer) const {
 }
 
 ojson Limits::json() const {
-  return {{"manifest_bytes", manifest_bytes}, {"entries", entries},         {"path_bytes", path_bytes},
-          {"inflate_ratio", inflate_ratio},   {"upload_bytes", upload_bytes}, {"json_bytes", json_bytes},
-          {"buckets", buckets},               {"frame_rows", frame_rows},     {"cache_bytes", cache_bytes}};
+  return {{"manifest_bytes", manifest_bytes}, {"entries", entries}, {"path_bytes", path_bytes}, {"inflate_ratio", inflate_ratio}, {"upload_bytes", upload_bytes}, {"json_bytes", json_bytes}, {"buckets", buckets}, {"frame_rows", frame_rows}, {"cache_bytes", cache_bytes}};
 }
 
 ojson registry() {
@@ -701,8 +699,13 @@ Response Service::route(const Request& r) {
 
   // ---- routes that write: their guards now, their work in stage 15 and 16 ----
   static const std::set<std::pair<std::string, std::string>> writes = {
-      {"POST", "write"}, {"PATCH", "file"},   {"POST", "edit"},   {"POST", "subset"},
-      {"POST", "undo"},  {"POST", "export"},  {"POST", "import"},
+      {"POST", "write"},
+      {"PATCH", "file"},
+      {"POST", "edit"},
+      {"POST", "subset"},
+      {"POST", "undo"},
+      {"POST", "export"},
+      {"POST", "import"},
   };
   if (writes.contains({m, route}) || route.starts_with("write/")) {
     const Root rt = the_root();

@@ -75,6 +75,7 @@ class EntryStream : public Stream {
       std::memset(&z_, 0, sizeof z_);
       if (mz_inflateInit2(&z_, -MZ_DEFAULT_WINDOW_BITS) != MZ_OK) throw Error(e.name + ": cannot inflate");
       buf_.resize(std::size_t{1} << 16);
+      z_.next_in = reinterpret_cast<const unsigned char*>(buf_.data());  // empty, but never null: inflate adds to it
     }
   }
   ~EntryStream() override {

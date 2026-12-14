@@ -499,8 +499,7 @@ TEST_CASE("pbr service: the API cases, in this process and over pbr.sock", "[pbr
                                                      .body = json{{"dir", root.path.string()}, {"write", c["root"].value("write", false)}}.dump()});
         REQUIRE(reg.status == 200);
         const std::string id = json::parse(reg.body)["root"];
-        const int left = run_case(c, http ? std::function<Answer(const Call&)>([&](const Call& x) { return over_http(helper.socket, x); })
-                                          : std::function<Answer(const Call&)>([&](const Call& x) { return in_process(alone, x); }),
+        const int left = run_case(c, http ? std::function<Answer(const Call&)>([&](const Call& x) { return over_http(helper.socket, x); }) : std::function<Answer(const Call&)>([&](const Call& x) { return in_process(alone, x); }),
                                   id);
         if (kWhole.contains(name)) CHECK(left == 0);
       }
@@ -538,8 +537,7 @@ TEST_CASE("pbr service: every read fixture through the service gives what the li
         TempDir root;
         const fs::path src = dir / (zip ? "file.pbr" : "folder");
         fs::copy(src, root.path / "run.pbr", fs::copy_options::recursive | fs::copy_options::copy_symlinks);
-        const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}},
-                                                     .body = json{{"dir", root.path.string()}}.dump()});
+        const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}}, .body = json{{"dir", root.path.string()}}.dump()});
         REQUIRE(reg.status == 200);
         const std::string id = json::parse(reg.body)["root"];
         auto get = [&](const std::string& route, std::map<std::string, std::string> q = {}) {
@@ -711,9 +709,11 @@ TEST_CASE("pbr service: a part inflates to no more than its manifest lists", "[p
   spit(folder / "manifest.toml",
        "format = \"paperboat\"\nkind = \"results\"\nversion = \"1.0\"\nkind_version = \"1.0\"\nstate = \"complete\"\n"
        "created = 2026-12-09T14:42:09Z\n\n[origin]\napp = \"simplicial\"\n\n[[part]]\npath = \"tables/main.csv\"\n"
-       "type = \"text/csv\"\nbytes = 10\nsha256 = \"" + pbr::sha256_hex(table) + "\"\nrole = \"table\"\n\n"
-       "[[results.table]]\nid = \"main\"\npart = \"tables/main.csv\"\nkind = \"variable\"\nrows = 262143\n\n"
-       "[[results.signal]]\nid = \"x\"\ntable = \"main\"\n");
+       "type = \"text/csv\"\nbytes = 10\nsha256 = \"" +
+           pbr::sha256_hex(table) +
+           "\"\nrole = \"table\"\n\n"
+           "[[results.table]]\nid = \"main\"\npart = \"tables/main.csv\"\nkind = \"variable\"\nrows = 262143\n\n"
+           "[[results.signal]]\nid = \"x\"\ntable = \"main\"\n");
   fs::create_directories(tmp.path / "root");
   pbr::zip_folder(folder, tmp.path / "root/bomb.pbr");
   pbrd::Service s("test");
@@ -740,8 +740,7 @@ TEST_CASE("pbr service: a part's bytes by Range, its hash as a trailer", "[pbr-s
   Helper helper;
   TempDir root;
   fs::copy(kFixtures / "read/results/two-rates/file.pbr", root.path / "two.pbr");
-  const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}},
-                                               .body = json{{"dir", root.path.string()}}.dump()});
+  const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}}, .body = json{{"dir", root.path.string()}}.dump()});
   const std::string id = json::parse(reg.body)["root"];
   const Call call{.route = "part", .query = {{"root", id}, {"path", "two.pbr"}, {"part", "tables/main.csv"}}};
   const std::string whole = slurp(kFixtures / "read/results/two-rates/folder/tables/main.csv");
@@ -916,8 +915,7 @@ TEST_CASE("pbr service: a 300 MB file streamed with flat memory", "[.][large][pb
   INFO("file " << fs::file_size(file) << " bytes");
   REQUIRE(fs::file_size(file) >= 300'000'000);
   Helper helper;
-  const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}},
-                                               .body = json{{"dir", (tmp.path / "root").string()}}.dump()});
+  const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}}, .body = json{{"dir", (tmp.path / "root").string()}}.dump()});
   const std::string id = json::parse(reg.body)["root"];
   const long before = kib(helper.pid, "VmRSS");
   httplib::Client http(helper.socket.string());
