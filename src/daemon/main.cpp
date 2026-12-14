@@ -159,19 +159,6 @@ std::atomic<int> g_acquiring{0};  // acquires being answered
 std::atomic<bool> g_retiring{false};  // it goes: every acquire from now on is refused
 std::mutex g_retire_mutex;
 
-// Whether paperboatd may stop now, as nothing runs in it (an upgrade replaced it, or `daemon stop --if-idle`). Once
-// it says yes, every acquire is refused, so no session starts in a daemon that is going: the acquire counts itself
-// before it looks at g_retiring, and this sets g_retiring before it looks at the count (both sequentially consistent),
-// so one of the two always sees the other.
-bool may_retire(const Manager& m) {
-  std::lock_guard lock(g_retire_mutex);
-  if (g_retiring) return true;
-  g_retiring = true;
-  if (g_acquiring == 0 && m.running() == 0) return true;
-  g_retiring = false;
-  return false;
-}
-
 long long now_s();
 
 // --- the pbr service (docs/pbr/api.md): a helper this daemon starts, watches and stops with itself ---
@@ -190,6 +177,19 @@ struct PbrService {
   std::thread watcher;
 };
 PbrService g_pbr;
+
+// Whether paperboatd may stop now, as nothing runs in it and no one is connected to its pbr service (an upgrade replaced
+// it, or `daemon stop --if-idle`). Once it says yes, every acquire is refused, so no session starts in a daemon that is going: the acquire counts itself
+// before it looks at g_retiring, and this sets g_retiring before it looks at the count (both sequentially consistent),
+// so one of the two always sees the other.
+bool may_retire(const Manager& m) {
+  std::lock_guard lock(g_retire_mutex);
+  if (g_retiring) return true;
+  g_retiring = true;
+  if (g_acquiring == 0 && m.running() == 0 && g_pbr.clients == 0) return true;
+  g_retiring = false;
+  return false;
+}
 
 pid_t spawn_pbr(int child_end) {
   posix_spawn_file_actions_t actions;
@@ -233,6 +233,11 @@ void watch_pbr(const std::atomic<bool>& stopping) {
     }
     g_pbr.pid = pid;
     g_pbr.fd = sv[0];
+    // a stop that came before pid and fd were set found nothing to stop: stop it here, or this read never ends
+    if (stopping) {
+      ::shutdown(sv[0], SHUT_RDWR);
+      ::kill(pid, SIGTERM);
+    }
     // up once its socket is there; told how many connections it has open from then on
     std::string buf;
     char chunk[256];
@@ -416,7 +421,11 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
     // if_idle: only when nothing runs (after an upgrade, `paperboat daemon stop --if-idle`); no acquire slips in
     if (args.value("if_idle", false) && !may_retire(m)) {
       const auto n = std::max<std::size_t>(1, m.running());  // 0: an acquire under way
-      throw said::error("paperboat.msg.runtimes-running", {{"running", std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run")}});
+      const int open = g_pbr.clients;
+      const std::string what = m.running() == 0 && open > 0
+                                   ? std::to_string(open) + (open == 1 ? " pbr connection is open" : " pbr connections are open")
+                                   : std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run");
+      throw said::error("paperboat.msg.runtimes-running", {{"running", what}});
     }
     stop_daemon();
     return json::object();

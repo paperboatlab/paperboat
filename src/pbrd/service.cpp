@@ -38,9 +38,7 @@ struct ApiError : std::runtime_error {
 };
 
 // A part that inflates past what it may: a zip bomb stops here (api.md 6).
-struct Limit : pbr::Error {
-  using pbr::Error::Error;
-};
+using Limit = pbr::LimitError;  // the library's too, for a row past `row_bytes`
 
 // Set when a part stops at its limit, so a reader that wraps the error in its own still answers 413.
 thread_local bool t_limit = false;
@@ -217,6 +215,12 @@ struct File {
 
 File open_file(const Root& root, const std::string& path, const Limits& limits) {
   File f{path, resolve(root, path, limits.path_bytes), nullptr};
+  {
+    // a folder or a regular file only: opening a pipe or a device would wait for ever, holding its thread
+    struct stat st{};
+    if (::lstat(f.at.c_str(), &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)))
+      throw ApiError(400, "path", path + ": not a file or a folder");
+  }
   try {
     f.c = std::make_shared<pbr::Container>(pbr::Container::open(f.at));
   } catch (const ApiError&) {
@@ -265,7 +269,7 @@ std::unique_ptr<pbr::Stream> open_part(const pbr::Container& c, const std::strin
 }
 
 pbr::Rows csv(const pbr::Container& c, const std::string& part, const Limits& limits) {
-  return pbr::Rows(part, open_part(c, part, limits));
+  return pbr::Rows(part, open_part(c, part, limits), limits.row_bytes);
 }
 
 std::string sha256_of(pbr::Stream& in) {
@@ -448,8 +452,14 @@ class TableReader {
 // Columns frames (api.md 1.3): one JSON line, then each column's values and its missing mask.
 class Frames {
  public:
-  Frames(std::vector<std::pair<std::string, std::string>> columns, std::uint64_t most)
-      : cols_(std::move(columns)), most_(most), data_(cols_.size()), missing_(cols_.size()) {}
+  // A frame holds at most `most_rows` rows and about `most_bytes`, whichever is fewer rows: memory is the same however
+  // many columns a table has (a 50 x 50 matrix's signal has 2 500 of them).
+  Frames(std::vector<std::pair<std::string, std::string>> columns, std::uint64_t most_rows, std::uint64_t most_bytes)
+      : cols_(std::move(columns)), data_(cols_.size()), missing_(cols_.size()) {
+    std::uint64_t width = 1;  // a row's bytes in a frame: each value, and a bit of each column's mask
+    for (const auto& c : cols_) width += (c.second == "bool" ? 1 : 8) + 1;
+    most_ = std::clamp<std::uint64_t>(most_bytes / width, 1, std::max<std::uint64_t>(most_rows, 1));
+  }
 
   bool add(const std::vector<pbr::Datum>& row, const Write& write) {
     for (std::size_t i = 0; i < cols_.size(); ++i) {
@@ -506,7 +516,7 @@ class Frames {
 
  private:
   std::vector<std::pair<std::string, std::string>> cols_;
-  std::uint64_t most_, rows_ = 0;
+  std::uint64_t most_ = 1, rows_ = 0;
   std::vector<std::string> data_;
   std::vector<std::vector<unsigned char>> missing_;
   std::set<std::size_t> any_;
@@ -561,7 +571,7 @@ std::string Response::read_all(Headers* trailer) const {
 }
 
 ojson Limits::json() const {
-  return {{"manifest_bytes", manifest_bytes}, {"entries", entries}, {"path_bytes", path_bytes}, {"inflate_ratio", inflate_ratio}, {"upload_bytes", upload_bytes}, {"json_bytes", json_bytes}, {"buckets", buckets}, {"frame_rows", frame_rows}, {"cache_bytes", cache_bytes}};
+  return {{"manifest_bytes", manifest_bytes}, {"entries", entries}, {"path_bytes", path_bytes}, {"inflate_ratio", inflate_ratio}, {"upload_bytes", upload_bytes}, {"json_bytes", json_bytes}, {"buckets", buckets}, {"frame_rows", frame_rows}, {"frame_bytes", frame_bytes}, {"row_bytes", row_bytes}, {"records", records}, {"cache_bytes", cache_bytes}};
 }
 
 ojson registry() {
@@ -738,9 +748,16 @@ Response Service::route(const Request& r) {
       const std::string path = p.is_string() ? p.get<std::string>() : std::string();
       try {
         heads.push_back(head_json(open_file(rt, path, limits_)));
-      } catch (const ApiError& e) {
-        ojson err = {{"code", e.code}, {"message", e.what()}};
-        if (!e.part.empty()) err["part"] = e.part;
+      } catch (const std::exception& e) {  // one file's trouble (a disk error too) is its own entry, not the listing's
+        ApiError found(500, "io", e.what());
+        try {
+          if (const auto* a = dynamic_cast<const ApiError*>(&e)) throw ApiError(*a);
+          map_library_error(e);
+        } catch (const ApiError& a) {
+          found = a;
+        }
+        ojson err = {{"code", found.code}, {"message", found.what()}};
+        if (!found.part.empty()) err["part"] = found.part;
         heads.push_back({{"path", path}, {"error", err}});
       }
     }
@@ -801,6 +818,7 @@ Response Service::route(const Request& r) {
           if (!(b && b->is_integer() && b->as_int() == static_cast<std::int64_t>(n)) || part.entry.string_or("sha256") != h.hex())
             problem("error", "hash", p + ": its bytes don't match the hash and size its manifest gives", p);
         } catch (const Limit& e) {
+          t_limit = false;  // said here: a later error in this request is its own
           problem("error", "limit", e.what(), p);
         } catch (const pbr::Error& e) {
           problem("error", "invalid", e.what(), p);
@@ -830,6 +848,7 @@ Response Service::route(const Request& r) {
             } catch (const ApiError& e) {
               problem("error", e.code == "invalid" ? "schema" : e.code, e.what(), part);
             } catch (const Limit& e) {
+              t_limit = false;
               problem("error", "limit", e.what(), part);
             } catch (const pbr::Error& e) {
               problem("error", "invalid", e.what(), part);
@@ -846,6 +865,7 @@ Response Service::route(const Request& r) {
               while (rows.next(row)) {
               }
             } catch (const Limit& e) {
+              t_limit = false;
               problem("error", "limit", e.what(), part);
             } catch (const pbr::Error& e) {
               problem("error", "invalid", e.what(), part);
@@ -1098,10 +1118,13 @@ Response Service::route(const Request& r) {
     auto file = f.c;
     const Limits limits = limits_;
     const bool frames = as == "columns";
+    TableInfo own;  // what the stream reads: info's table and signals point into `res`, which ends with this call
+    own.id = info.id;
+    own.part = info.part;
     return streamed(frames ? "application/vnd.paperboat.columns" : "text/csv",
                     [=](const Write& write) -> Headers {
-                      TableReader reader(*file, info, ids, limits);
-                      Frames out(cols, limits.frame_rows);
+                      TableReader reader(*file, own, ids, limits);
+                      Frames out(cols, limits.frame_rows, limits.frame_bytes);
                       std::string text;
                       if (!frames) {
                         pbr::Row head;
@@ -1203,8 +1226,9 @@ Response Service::route(const Request& r) {
       invalid("records are of events.csv, parameters.csv or log.csv");
     if (!c.has(part)) missing("no part " + part, part);
     const std::uint64_t offset = query(r, "offset").empty() ? 0 : count(query(r, "offset"), "offset");
-    const std::uint64_t limit = std::min<std::uint64_t>(
-        query(r, "limit").empty() ? 1000 : count(query(r, "limit"), "limit"), limits_.records);
+    const std::uint64_t asked = query(r, "limit").empty() ? 1000 : count(query(r, "limit"), "limit");
+    if (asked == 0) invalid("limit is at least 1");
+    const std::uint64_t limit = std::min<std::uint64_t>(asked, limits_.records);
     pbr::Rows rows = csv(c, part, limits_);
     const auto header = rows.header();
     ojson list = ojson::array();

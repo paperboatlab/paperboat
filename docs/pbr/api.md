@@ -80,8 +80,9 @@ it is opened beneath its root, never through a link, never a hidden name (but th
   byte (0 or 1). A column with `"missing": true` has, after its values, a mask of `ceil(rows / 8)` bytes, bit
   `i % 8` of byte `i / 8` set when row `i` is missing (its value slot holds zero bytes). A `text` column is never in
   a frame (ask for CSV). The JSON line is compact, keys in the order shown. A long answer is a sequence of frames
-  of at most 65 536 rows, so a reader draws before the end; a frame of 0 rows ends none, the end is the end of the
-  body. `thin` adds `"for": "<column id>"` to each frame's header.
+  of at most 65 536 rows and about `frame_bytes` (8 MiB) of values, whichever is fewer rows, so a table of thousands
+  of columns is as light to serve as a thin one and a reader draws before the end; a frame of 0 rows ends none, the end
+  is the end of the body. `thin` adds `"for": "<column id>"` to each frame's header.
 
 ### 1.4 Errors
 
@@ -261,7 +262,11 @@ spec's later kinds are added as they are specified, and every other kind goes th
 - **Limits** (`GET limits`, settings): `manifest_bytes` 1 048 576; `entries` 100 000; `path_bytes` 255; a part
   inflates to no more than its listed size and an unlisted one to no more than `inflate_ratio` (1 000) times its
   packed size; `upload_bytes` of an upload; `json_bytes` 8 388 608 of a request's JSON; `buckets` 8 192;
-  `frame_rows` 65 536; `cache_bytes` of the column cache.
+  `frame_rows` 65 536; `frame_bytes` 8 388 608 of a columns frame's values (a frame holds fewer rows when a row is
+  wide); `row_bytes` 16 777 216 of one CSV row, each cell counted as at least 48 bytes (a longer row answers `limit`,
+  naming the part: a hostile part can't make the service hold one line of any length); `records` 10 000, the most rows
+  of one page of `results/records`; `cache_bytes` of the column cache. The service also runs with a cap on its address
+  space (8 GiB), a backstop under these.
 - **Never inside** (container.md 5.6): on every write the service removes what looks like a key, token or password
   from `log.csv` and from setting values (private key blocks, known token prefixes, `password=`), and logs that it
   did.

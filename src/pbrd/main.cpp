@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cerrno>
+#include <cstdint>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +20,11 @@
 
 #include <httplib.h>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -67,6 +73,37 @@ class Threads : public httplib::TaskQueue {
     for (int i = 0; i < 50 && g_clients > 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
 };
+
+// A backstop under the service's limits: a bug or a file that gets past them stops this process (and paperboatd starts
+// it again) before it takes the machine's memory. The cap is on address space, which counts every thread's stack and
+// malloc arena, so arenas are held to a few. A sanitizer maps terabytes of shadow: no cap then. PAPERBOAT_PBR_AS_BYTES
+// sets it (0: none), for the tests.
+constexpr std::uint64_t kAddressSpace = std::uint64_t{8} << 30;
+
+void cap_memory() {
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+  return;
+#else
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+  return;
+#endif
+#endif
+#if defined(__GLIBC__)
+  ::mallopt(M_ARENA_MAX, 4);
+#endif
+  std::uint64_t cap = kAddressSpace;
+  if (const char* e = std::getenv("PAPERBOAT_PBR_AS_BYTES"); e && *e) cap = std::strtoull(e, nullptr, 10);
+  if (cap == 0) return;
+  rlimit lim{};
+  if (::getrlimit(RLIMIT_AS, &lim) != 0) return;
+  const rlim_t want = static_cast<rlim_t>(cap);
+  if (lim.rlim_max != RLIM_INFINITY && want > lim.rlim_max) return;  // never raises what it was given
+  if (lim.rlim_cur != RLIM_INFINITY && lim.rlim_cur < want) return;
+  lim.rlim_cur = want;
+  if (::setrlimit(RLIMIT_AS, &lim) != 0) log(std::string("no address space cap: ") + std::strerror(errno));
+#endif
+}
 
 std::string lower(std::string s) {
   for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -162,6 +199,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::signal(SIGPIPE, SIG_IGN);
+  cap_memory();
 
   Service service(PAPERBOAT_VERSION);
   httplib::Server server;

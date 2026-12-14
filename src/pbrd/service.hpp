@@ -72,6 +72,8 @@ struct Limits {
   std::uint64_t json_bytes = std::uint64_t{8} << 20;
   std::uint64_t buckets = 8192;
   std::uint64_t frame_rows = 65536;
+  std::uint64_t frame_bytes = std::uint64_t{8} << 20;  // a columns frame's values, so a wide table's frames are as big as a thin one's
+  std::uint64_t row_bytes = std::uint64_t{16} << 20;  // a CSV row's bytes, each cell counted as at least 48
   std::uint64_t cache_bytes = std::uint64_t{4} << 30;
   std::uint64_t records = 10000;  // the most rows one page of results/records gives
   ojson json() const;

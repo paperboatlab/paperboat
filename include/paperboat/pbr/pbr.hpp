@@ -144,11 +144,23 @@ class Stream {
   std::string read_all();
 };
 
+// A part that goes past a limit a reader keeps (a row too long, a part that inflates too far): a reader's refusal of a
+// file that may be hostile, which the service answers as `limit` (api.md 1.4).
+struct LimitError : Error {
+  using Error::Error;
+};
+
+// The most bytes one CSV row may hold (api.md 6): each cell counts as at least `kCellBytes`, so a row of commas is held
+// to as much memory as one of text.
+inline constexpr std::uint64_t kRowBytes = std::uint64_t{16} << 20;
+inline constexpr std::uint64_t kCellBytes = 48;  // a Cell and its place in the row
+
 // A CSV part's rows after its header, read as they are needed. A row with another number of cells than the header
-// is an Error naming the part and the row.
+// is an Error naming the part and the row; a row of more than `max_row_bytes` is a LimitError, so one long line of a
+// hostile part is never held whole.
 class Rows {
  public:
-  Rows(std::string path, std::unique_ptr<Stream> stream);
+  Rows(std::string path, std::unique_ptr<Stream> stream, std::uint64_t max_row_bytes = kRowBytes);
   const std::vector<std::string>& header() const { return header_; }
   bool next(Row& row);  // false at the end
   std::size_t row_number() const { return n_; }  // the line of the row last read, the header's being 1
@@ -163,6 +175,7 @@ class Rows {
   std::size_t pos_ = 0, end_ = 0;
   std::vector<std::string> header_;
   std::size_t n_ = 1;
+  std::uint64_t max_row_bytes_;
 };
 
 // ---- paths and media types (container.md 1.2, 1.3, 4.1) ----

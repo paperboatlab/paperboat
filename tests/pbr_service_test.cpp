@@ -76,8 +76,8 @@ struct Helper {
   TempDir dir;
   fs::path socket = dir.path / "pbr.sock";
   int pid = -1;
-  Helper() {
-    pid = paperboat::ProcessRunner::run_detached({(kBin / "paperboat-pbr").string(), "--socket", socket.string()}, {}, {},
+  explicit Helper(const std::vector<std::pair<std::string, std::string>>& env = {}) {
+    pid = paperboat::ProcessRunner::run_detached({(kBin / "paperboat-pbr").string(), "--socket", socket.string()}, {}, env,
                                                  dir.path / "pbr.log");
     REQUIRE(pid > 0);
     for (int i = 0; i < 100 && !fs::exists(socket); ++i) std::this_thread::sleep_for(50ms);
@@ -818,6 +818,127 @@ TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its conn
 }
 #endif
 
+#ifdef __linux__
+namespace {
+
+// A paperboatd of the test's own and its helper's pid.
+struct Daemon {
+  TempDir dir;
+  fs::path sock = dir.path / "run/control.sock", pbr_sock = dir.path / "run/pbr.sock";
+  int pid = -1;
+  explicit Daemon(const std::string& idle_exit = "0") {
+    fs::create_directories(sock.parent_path());
+    pid = paperboat::ProcessRunner::run_detached(
+        {(kBin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", idle_exit},
+        {}, {{"PAPERBOAT_HOME", (dir.path / "home").string()}, {"PAPERBOAT_BACKENDS", "native"}}, dir.path / "daemon.log");
+    REQUIRE(pid > 0);
+  }
+  ~Daemon() {
+    if (pid > 0 && alive(pid)) {
+      ::kill(pid, SIGKILL);
+      ::waitpid(pid, nullptr, 0);
+    }
+  }
+  int helper() const {
+    for (const int p : children(pid))
+      if (slurp("/proc/" + std::to_string(p) + "/comm").find("paperboat-pbr") != std::string::npos) return p;
+    return -1;
+  }
+  bool serving() const {
+    try {
+      return over_http(pbr_sock, {.route = "hello"}).status == 200;
+    } catch (...) {
+      return false;
+    }
+  }
+  void wait_serving() const {
+    for (int i = 0; i < 100 && !(fs::exists(pbr_sock) && serving()); ++i) std::this_thread::sleep_for(100ms);
+    REQUIRE(serving());
+  }
+  bool exited(int timeout_s) {
+    for (int i = 0; i < timeout_s * 10; ++i) {
+      if (::waitpid(pid, nullptr, WNOHANG) == pid) return true;
+      std::this_thread::sleep_for(100ms);
+    }
+    return false;
+  }
+};
+
+// Whether a process of ours or one that was reparented is gone: not there, or a zombie nobody has reaped yet.
+bool gone(int pid) {
+  std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+  std::string line;
+  if (!std::getline(stat, line)) return true;
+  const auto close = line.rfind(')');
+  return close != std::string::npos && line.size() > close + 2 && line[close + 2] == 'Z';
+}
+
+}  // namespace
+
+TEST_CASE("pbr service: paperboatd stopping takes its helper with it, however it stops", "[pbr-service]") {
+  SECTION("on SIGTERM") {
+    Daemon d;
+    d.wait_serving();
+    const int helper = d.helper();
+    REQUIRE(helper > 0);
+    ::kill(d.pid, SIGTERM);
+    CHECK(d.exited(15));
+    for (int i = 0; i < 50 && !gone(helper); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(gone(helper));
+    CHECK_FALSE(fs::exists(d.pbr_sock));
+  }
+  SECTION("on SIGKILL: the helper sees its end of the socket pair close") {
+    Daemon d;
+    d.wait_serving();
+    const int helper = d.helper();
+    REQUIRE(helper > 0);
+    ::kill(d.pid, SIGKILL);
+    ::waitpid(d.pid, nullptr, 0);
+    for (int i = 0; i < 100 && !gone(helper); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(gone(helper));
+    if (!gone(helper)) ::kill(helper, SIGKILL);
+  }
+  SECTION("asked to stop as it starts, whenever the helper is on its way up") {
+    // a stop between the watcher's check and the helper's pid being known used to leave paperboatd waiting for ever
+    for (int delay_ms : {0, 1, 3, 8, 20, 50, 120}) {
+      Daemon d;
+      std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+      ::kill(d.pid, SIGTERM);
+      INFO("after " << delay_ms << " ms");
+      CHECK(d.exited(15));
+    }
+  }
+}
+
+TEST_CASE("pbr service: paperboatd does not retire while a pbr connection is open", "[pbr-service]") {
+  Daemon d;
+  d.wait_serving();
+  const int held = connect_to(d.pbr_sock);
+  REQUIRE(held >= 0);
+  std::this_thread::sleep_for(500ms);  // the helper has told paperboatd
+  auto stop_if_idle = [&] {
+    try {
+      paperboat::ControlClient c(d.sock, false);
+      c.call("shutdown", {{"if_idle", true}});
+      return true;
+    } catch (...) {
+      return false;
+    }
+  };
+  CHECK_FALSE(stop_if_idle());  // a reading client is not cut off
+  CHECK(alive(d.pid));
+  CHECK(d.serving());
+  ::close(held);
+  // closed, the helper tells paperboatd, and it may go
+  bool stopped = false;
+  for (int i = 0; i < 50 && !stopped; ++i) {
+    stop_if_idle();
+    stopped = d.exited(1);
+  }
+  CHECK(stopped);
+}
+#endif
+
 TEST_CASE("pbr service: paperboat pbr inspect, check and kinds give the routes' answers, alone and through paperboatd",
           "[pbr-service]") {
   TempDir dir;
@@ -876,6 +997,306 @@ TEST_CASE("pbr service: paperboat pbr inspect, check and kinds give the routes' 
     ::waitpid(pid, nullptr, 0);
   }
 }
+
+namespace {
+
+// A results file whose parts are `parts` (path to bytes), each listed by what it really holds: a table "main" of the
+// signal x in tables/main.csv, and any other part a file may carry.
+fs::path file_of(const fs::path& root, const std::string& name, const std::map<std::string, std::string>& parts,
+                 const std::map<std::string, std::string>& unlisted = {}) {
+  TempDir scratch;
+  const fs::path folder = scratch.path / "folder";
+  std::string manifest =
+      "format = \"paperboat\"\nkind = \"results\"\nversion = \"1.0\"\nkind_version = \"1.0\"\nstate = \"complete\"\n"
+      "created = 2026-12-09T14:42:09Z\n\n[origin]\napp = \"simplicial\"\n\n";
+  for (const auto& [path, bytes] : parts) {
+    spit(folder / path, bytes);
+    manifest += "[[part]]\npath = \"" + path + "\"\ntype = \"text/csv\"\nbytes = " + std::to_string(bytes.size()) +
+                "\nsha256 = \"" + pbr::sha256_hex(bytes) + "\"\nrole = \"" +
+                (path.starts_with("tables/") ? "table" : path.substr(0, path.find('.'))) + "\"\n\n";
+  }
+  for (const auto& [path, bytes] : unlisted) spit(folder / path, bytes);  // in the file, not in its manifest
+  manifest +=
+      "[[results.table]]\nid = \"main\"\npart = \"tables/main.csv\"\nkind = \"variable\"\n\n"
+      "[[results.signal]]\nid = \"x\"\ntable = \"main\"\n";
+  spit(folder / "manifest.toml", manifest);
+  fs::create_directories(root);
+  pbr::zip_folder(folder, root / name);
+  return root / name;
+}
+
+std::uint64_t counted(const std::string& body, std::size_t& frames, std::size_t& widest, std::size_t width) {
+  // the rows of every columns frame of a body, how many frames, and the biggest frame's bytes
+  std::uint64_t rows = 0;
+  std::size_t at = 0;
+  while (at < body.size()) {
+    const auto nl = body.find('\n', at);
+    REQUIRE(nl != std::string::npos);
+    const json head = json::parse(body.substr(at, nl - at));
+    const std::size_t n = head["rows"].get<std::size_t>();
+    const std::size_t size = nl + 1 - at + n * width;
+    widest = std::max(widest, size);
+    rows += n;
+    at = nl + 1 + n * width;
+    ++frames;
+  }
+  REQUIRE(at == body.size());
+  return rows;
+}
+
+}  // namespace
+
+TEST_CASE("pbr service: a wide table's frames are held to their bytes, not to 65 536 rows", "[pbr-service]") {
+  // 3 000 signals of 800 rows: a frame of 65 536 rows would hold 1.5 GB of values; the bytes cap makes it about 8 MiB
+  TempDir tmp;
+  fs::create_directories(tmp.path / "root");
+  constexpr int kSignals = 3000;
+  constexpr int kRows = 800;
+  const fs::path file = tmp.path / "root/wide.pbr";
+  {
+    pbr::Value m;
+    m.set("created", pbr::Value::datetime("2026-12-14T00:00:00Z"));
+    pbr::Value results;
+    std::vector<pbr::Value> signals;
+    std::vector<std::string> ids = {"t"};
+    for (int i = 0; i < kSignals; ++i) {
+      pbr::Value sg;
+      sg.set("id", "s" + std::to_string(i));
+      sg.set("table", "main");
+      signals.push_back(sg);
+      ids.push_back("s" + std::to_string(i));
+    }
+    results.set("signal", pbr::Value::array(signals));
+    m.set("results", results);
+    pbr::ResultsWriter w(file, m);
+    auto& table = w.open_table("main", ids);
+    std::vector<pbr::Datum> row(ids.size());
+    for (int r = 0; r < kRows; ++r) {
+      row[0] = r * 0.5;
+      for (int i = 1; i <= kSignals; ++i) row[static_cast<std::size_t>(i)] = static_cast<double>((r + i) % 7);
+      table.append(row);
+    }
+    w.close();
+  }
+  pbrd::Service s("test");
+  const std::string id = s.add_root(tmp.path / "root");
+  const Answer rows = in_process(s, {.route = "results/rows", .query = {{"root", id}, {"path", "wide.pbr"}, {"table", "main"}}});
+  REQUIRE(rows.status == 200);
+  std::size_t frames = 0, widest = 0;
+  const std::size_t width = 8 * (kSignals + 1);
+  CHECK(counted(rows.body, frames, widest, width) == kRows);
+  CHECK(frames >= 3);
+  CHECK(widest <= (std::size_t{8} << 20) + (std::size_t{256} << 10));  // the cap, and a header's room
+  const auto limits = s.limits();
+  CHECK(limits.frame_bytes == std::uint64_t{8} << 20);
+}
+
+TEST_CASE("pbr service: a hostile part of one long line is refused at its limit, never held", "[pbr-service]") {
+  TempDir tmp;
+  const fs::path root = tmp.path / "root";
+  // 40 MiB in a single cell: it deflates to a few dozen KiB, inside the ratio, and its manifest tells the truth
+  const std::string cell(std::size_t{40} << 20, 'x');
+  struct Shape {
+    const char* name;
+    std::string main, events;
+  };
+  const std::vector<Shape> shapes = {
+      {"a long cell in a row", "t,x\n0," + cell + "\n", "t,name\n"},
+      {"a long header", "t," + cell + "\n", "t,name\n"},
+      // each empty cell is a Cell and its place in the row: a row of commas holds as much as one of text
+      {"a row of commas", "t,x\n" + std::string(std::size_t{20} << 20, ',') + "\n", "t,name\n"},
+      {"a long quoted cell", "t,x\n0,\"" + cell + "\"\n", "t,name\n"},
+  };
+  Helper helper({{"PAPERBOAT_PBR_AS_BYTES", "0"}});  // no address cap: it is the row limit that holds it
+  const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}}, .body = json{{"dir", root.string()}}.dump()});
+  const std::string hid = json::parse(reg.body)["root"];
+  pbrd::Service s("test");
+  const std::string id = s.add_root(tmp.path);
+  std::size_t n = 0;
+  for (const auto& shape : shapes) {
+    DYNAMIC_SECTION(shape.name) {
+      const std::string name = "hostile" + std::to_string(n++) + ".pbr";
+      file_of(root, name, {{"tables/main.csv", shape.main}, {"events.csv", shape.events}});
+      const long before = kib(helper.pid, "VmRSS");
+      for (const char* route : {"results/signals", "results/at"}) {
+        const Call call{.route = route, .query = {{"root", hid}, {"path", name}, {"t", "1"}}};
+        const Answer a = over_http(helper.socket, call);
+        INFO(route << ": " << a.body.substr(0, 300));
+        CHECK(a.status == 413);
+        CHECK(json::parse(a.body)["error"]["code"] == "limit");
+        CHECK(a.body.find("tables/main.csv") != std::string::npos);  // it names the part
+      }
+      // check says it too, as a problem of the part, and the file is still answered after
+      const json check = json::parse(over_http(helper.socket, {.route = "check", .query = {{"root", hid}, {"path", name}}}).body);
+      bool limit = false;
+      for (const auto& p : check["problems"]) limit = limit || (p["code"] == "limit" && p.value("part", "") == "tables/main.csv");
+      CHECK(limit);
+      CHECK(over_http(helper.socket, {.route = "head", .query = {{"root", hid}, {"path", name}}}).status == 200);
+      // the rows route has answered 200 before it reads the row: its body ends short, never whole
+      std::uint64_t got = 0;
+      httplib::Client http(helper.socket.string());
+      http.set_address_family(AF_UNIX);
+      http.set_read_timeout(60s);
+      auto res = http.Get("/pbr/0/results/rows?root=" + hid + "&path=" + name + "&table=main&as=csv", httplib::Headers{},
+                          [&](const char*, std::size_t m) {
+                            got += m;
+                            return true;
+                          });
+      CHECK(got < (std::size_t{1} << 20));
+      CHECK((!res || res->status != 200 || got < 64));
+      // the helper held a row's worth at most, not the 40 MiB line (and the doubling of a string that grows)
+      const long after = kib(helper.pid, "VmHWM");
+      INFO("helper: " << before << " KiB before, a peak of " << after << " KiB");
+      CHECK(after - before < 96 * 1024);
+      // the same through the service in this process
+      CHECK(in_process(s, {.route = "results/signals", .query = {{"root", id}, {"path", "root/" + name}}}).status == 413);
+    }
+  }
+  SECTION("events.csv, through results/records") {
+    file_of(root, "events.pbr", {{"tables/main.csv", "t,x\n"}, {"events.csv", "t,name\n0," + cell + "\n"}});
+    const Answer a = over_http(helper.socket, {.route = "results/records", .query = {{"root", hid}, {"path", "events.pbr"}, {"part", "events.csv"}}});
+    CHECK(a.status == 413);
+    CHECK(a.body.find("events.csv") != std::string::npos);
+  }
+  SECTION("a row under the limit is read") {
+    file_of(root, "fine.pbr", {{"tables/main.csv", "t,x\n0,1\n1," + std::string(std::size_t{1} << 20, '2') + "\n"}});
+    CHECK(over_http(helper.socket, {.route = "results/signals", .query = {{"root", hid}, {"path", "fine.pbr"}}}).status == 200);
+  }
+  SECTION("GET limits lists the row limit") {
+    const json l = json::parse(over_http(helper.socket, {.route = "limits"}).body);
+    CHECK(l["row_bytes"] == std::uint64_t{16} << 20);
+    CHECK(l["frame_bytes"] == std::uint64_t{8} << 20);
+    CHECK(l["records"] == 10000);
+  }
+}
+
+TEST_CASE("pbr::Rows holds a row to its limit", "[pbr-service]") {
+  struct Mem : pbr::Stream {
+    std::string text;
+    std::size_t at = 0;
+    explicit Mem(std::string t) : text(std::move(t)) {}
+    std::size_t read(char* out, std::size_t n) override {
+      n = std::min(n, text.size() - at);
+      std::memcpy(out, text.data() + at, n);
+      at += n;
+      return n;
+    }
+  };
+  auto rows = [](std::string text, std::uint64_t most) { return pbr::Rows("t.csv", std::make_unique<Mem>(std::move(text)), most); };
+  pbr::Row row;
+  auto first = rows("a,b\n1,2\n", 4 * pbr::kCellBytes);
+  CHECK(first.next(row));
+  CHECK_THROWS_AS(rows("a,b\n" + std::string(100, 'x') + ",2\n", 2 * pbr::kCellBytes + 10).next(row), pbr::LimitError);
+  CHECK_THROWS_AS(rows(std::string(100, 'a') + ",b\n", 2 * pbr::kCellBytes + 10), pbr::LimitError);
+  CHECK_THROWS_AS(rows("a,b\n,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,\n", 4 * pbr::kCellBytes).next(row), pbr::LimitError);
+  // a LimitError is an Error, and names the part and the row
+  try {
+    rows("a,b\n" + std::string(100, 'x') + ",2\n", 2 * pbr::kCellBytes + 10).next(row);
+    FAIL("no limit");
+  } catch (const pbr::Error& e) {
+    CHECK(std::string(e.what()).starts_with("t.csv, row 2: "));
+  }
+}
+
+TEST_CASE("pbr service: a part past its ratio, or past the size its zip gives, stops", "[pbr-service]") {
+  TempDir tmp;
+  const fs::path root = tmp.path / "root";
+  // 100 MiB of zeros packs about 1 000 to 1: a part the manifest doesn't list holds no more than 1 000 times its packed size
+  const std::string zeros(std::size_t{100} << 20, '0');
+  file_of(root, "unlisted.pbr", {{"tables/main.csv", "t,x\n0,1\n"}}, {{"extra.bin", zeros}});
+  const fs::path lying = file_of(root, "lying.pbr", {{"tables/main.csv", std::string(std::size_t{1} << 20, '0')}});
+  {
+    // a central directory that says the table is 10 bytes, with 1 MiB deflated behind it
+    std::string bytes = slurp(lying);
+    std::size_t patched = 0;
+    for (std::size_t i = 0; i + 46 < bytes.size(); ++i) {
+      if (bytes.compare(i, 4, "PK\x01\x02", 4) != 0) continue;
+      const std::uint16_t nlen = static_cast<unsigned char>(bytes[i + 28]) | (static_cast<unsigned char>(bytes[i + 29]) << 8);
+      if (bytes.compare(i + 46, nlen, "tables/main.csv") != 0) continue;
+      bytes[i + 24] = 10;
+      bytes[i + 25] = bytes[i + 26] = bytes[i + 27] = 0;
+      ++patched;
+    }
+    REQUIRE(patched == 1);
+    spit(lying, bytes);
+  }
+  Helper helper;
+  const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}}, .body = json{{"dir", root.string()}}.dump()});
+  const std::string hid = json::parse(reg.body)["root"];
+  pbrd::Service s("test");
+  const std::string id = s.add_root(root);
+  auto bytes_of = [](const fs::path& socket, const Call& call, std::uint64_t& got) {
+    httplib::Client http(socket.string());
+    http.set_address_family(AF_UNIX);
+    http.set_read_timeout(120s);
+    std::string target = "/pbr/0/" + call.route + "?";
+    for (const auto& [k, v] : call.query) target += k + "=" + v + "&";
+    got = 0;
+    auto res = http.Get(target, httplib::Headers{}, [&](const char*, std::size_t n) {
+      got += n;
+      return true;
+    });
+    return res;
+  };
+  SECTION("an unlisted part: inflate_ratio") {
+    const auto part = s.handle({.route = "part", .query = {{"root", id}, {"path", "unlisted.pbr"}, {"part", "extra.bin"}}});
+    REQUIRE(part.status == 200);
+    std::uint64_t got = 0;
+    CHECK_THROWS(part.stream([&](std::string_view b) {
+      got += b.size();
+      return true;
+    }));
+    CHECK(got < zeros.size());
+    std::uint64_t over_got = 0;
+    const auto res = bytes_of(helper.socket, {.route = "part", .query = {{"root", hid}, {"path", "unlisted.pbr"}, {"part", "extra.bin"}}}, over_got);
+    CHECK(over_got < zeros.size());
+    CHECK((!res || res->status != 200 || over_got < zeros.size()));
+    // the helper is still serving
+    CHECK(over_http(helper.socket, {.route = "hello"}).status == 200);
+  }
+  SECTION("a central directory that understates its entry: its own size") {
+    CHECK_THROWS_AS(pbr::Container::open(lying).read("tables/main.csv"), pbr::Error);
+    const auto part = s.handle({.route = "part", .query = {{"root", id}, {"path", "lying.pbr"}, {"part", "tables/main.csv"}}});
+    REQUIRE(part.status == 200);
+    std::uint64_t got = 0;
+    CHECK_THROWS(part.stream([&](std::string_view b) {
+      got += b.size();
+      return true;
+    }));
+    CHECK(got < (std::size_t{1} << 20));
+    Call over{.route = "part", .query = {{"root", hid}, {"path", "lying.pbr"}, {"part", "tables/main.csv"}}};
+    std::uint64_t over_got = 0;
+    const auto res = bytes_of(helper.socket, over, over_got);
+    CHECK(over_got < (std::size_t{1} << 20));
+    CHECK((!res || res->status != 200 || over_got < (std::size_t{1} << 20)));
+    CHECK(over_http(helper.socket, {.route = "hello"}).status == 200);
+  }
+}
+
+#ifdef __linux__
+TEST_CASE("pbr service: the helper's address space is capped", "[pbr-service]") {
+  auto cap_of = [](int pid) -> std::string {
+    std::ifstream limits("/proc/" + std::to_string(pid) + "/limits");
+    for (std::string line; std::getline(limits, line);)
+      if (line.starts_with("Max address space")) {
+        std::istringstream in(line.substr(17));
+        std::string soft;
+        in >> soft;
+        return soft;
+      }
+    return {};
+  };
+  {
+    Helper helper;
+    CHECK(cap_of(helper.pid) == std::to_string(std::uint64_t{8} << 30));
+  }
+  {
+    Helper helper({{"PAPERBOAT_PBR_AS_BYTES", std::to_string(std::uint64_t{2} << 30)}});
+    CHECK(cap_of(helper.pid) == std::to_string(std::uint64_t{2} << 30));
+    CHECK(over_http(helper.socket, {.route = "hello"}).status == 200);
+  }
+}
+#endif
 
 #ifdef __linux__
 TEST_CASE("pbr service: a 300 MB file streamed with flat memory", "[.][large][pbr-service]") {
