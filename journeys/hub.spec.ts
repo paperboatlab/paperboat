@@ -96,8 +96,8 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
   }
 
   if (app() === 'malachite') {
-    // step 1: the Files panel shows every file at first (malachite#451; the important ones only up to 0.7.1): Important
-    // files only hides the environment, and turned off shows it again. Both states, from either start.
+    // step 1: the Files panel starts on the important files (every file in 0.7.2 only, malachite#451 and #476): Important
+    // files hides the environment, and turned off (All files) shows it again. Both states, from either start.
     await expect(page.getByRole('treeitem', {name: /start-here/})).toBeVisible();
     const environment = page.getByRole('treeitem', {name: 'Project.toml'});
     const was = await importantFilesOnly(page, true);
