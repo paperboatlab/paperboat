@@ -2171,8 +2171,8 @@ TEST_CASE("removing the package runs the CLI with each user's runtime dir", "[cl
   std::vector<std::string> lines;
   for (std::string line; std::getline(in, line);) lines.push_back(line);
   REQUIRE(lines.size() == 4);  // app uninstall --all, daemon stop; for each
-  for (int i : {0, 1}) CHECK_THAT(lines[i], ContainsSubstring("-u someone -- env HOME=" + home.string() + " XDG_RUNTIME_DIR=" + (run / "1234").string() + " /usr/bin/paperboat"));
-  for (int i : {2, 3}) CHECK_THAT(lines[i], ContainsSubstring("-u other -- env HOME=" + home.string() + " /usr/bin/paperboat"));
+  for (std::size_t i : {0u, 1u}) CHECK_THAT(lines[i], ContainsSubstring("-u someone -- env HOME=" + home.string() + " XDG_RUNTIME_DIR=" + (run / "1234").string() + " /usr/bin/paperboat"));
+  for (std::size_t i : {2u, 3u}) CHECK_THAT(lines[i], ContainsSubstring("-u other -- env HOME=" + home.string() + " /usr/bin/paperboat"));
   fs::remove_all(kHome);
 }
 

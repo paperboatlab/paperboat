@@ -327,9 +327,9 @@ jobs:
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
             case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_PRERELEASE="$pre" \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_PRERELEASE="$pre" -DPAPERBOAT_WERROR=ON \
             $(cat "$RUNNER_TEMP/station-host.args")
-      - run: ninja -C build
+      - run: ninja -C build  # a warning of Apple clang's in paperboat's code is an error (PAPERBOAT_WERROR, pb#553)
       - run: ./build/tests/paperboat_tests && ./build/tests/paperboat_cli_tests && ./build/tests/paperboat_pbr_service_tests
       # a sandbox on macOS has no podman (#418): a podman case says it is skipped there, and why; never a pass (Catch2's 4: all skipped)
       - name: the container tests' podman cases are skipped on macOS, saying so
@@ -339,7 +339,7 @@ jobs:
           [ "$code" = 4 ] && [ "$(grep -c 'skipped on macOS: a sandbox has no podman there (pb#418)' "$RUNNER_TEMP/ct.log")" -ge 2 ]
       # the station engine on macOS too, against the pinned Wasmtime (pb#301): a build of its own, not packaged yet
       - run: |
-          cmake -S . -B build-wasmtime -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+          cmake -S . -B build-wasmtime -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_WERROR=ON \
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
           ninja -C build-wasmtime paperboat_module_host_tests && ./build-wasmtime/tests/paperboat_module_host_tests
       - run: cd build && cpack -G productbuild

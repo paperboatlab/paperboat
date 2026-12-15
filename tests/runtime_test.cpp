@@ -316,7 +316,7 @@ TEST_CASE("session mode", "[runtime]") {
     const auto t0 = std::chrono::steady_clock::now();
     CHECK(other.request("lint", {{"code", "y = ("}})["problems"].size() >= 1);
     CHECK(std::chrono::steady_clock::now() - t0 < 2s);  // not queued behind the sleeping cell
-    busy.get();
+    static_cast<void>(busy.get());  // waited for, its answer not needed
   }
 
   // A cell says it started, and is interrupted then: on a loaded host the runtime can take seconds to

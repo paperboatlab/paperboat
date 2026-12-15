@@ -19,7 +19,7 @@ using Catch::Matchers::ContainsSubstring;
 
 namespace {
 
-std::string slurp(const fs::path& p) {
+[[maybe_unused]] std::string slurp(const fs::path& p) {  // for the Linux-only cases
   std::ifstream in(p);
   return std::string(std::istreambuf_iterator<char>(in), {});
 }

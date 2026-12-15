@@ -2491,8 +2491,8 @@ fs::path to_folder(Args& a) {
 
 std::string url_escape(const std::string& v) {
   std::string out;
-  for (const unsigned char c : v)
-    if (std::isalnum(c) || std::strchr("-_.~/", c)) out += static_cast<char>(c);
+  for (const char ch : v)
+    if (const auto c = static_cast<unsigned char>(ch); std::isalnum(c) || std::strchr("-_.~/", c)) out += static_cast<char>(c);
     else out += '%', out += "0123456789ABCDEF"[c >> 4], out += "0123456789ABCDEF"[c & 15];
   return out;
 }
