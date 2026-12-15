@@ -91,7 +91,7 @@ std::map<std::string, std::string> labels_of(const json& j) {
 
 class OciBackend final : public Backend {
  public:
-  OciBackend(std::string engine, std::string exe) : engine_(std::move(engine)), exe_(std::move(exe)) {
+  OciBackend(std::string engine, std::string exe, bool relay) : engine_(std::move(engine)), exe_(std::move(exe)), relay_(relay) {
     if (exe_.empty()) exe_ = which(engine_);
   }
 
@@ -166,6 +166,7 @@ class OciBackend final : public Backend {
     if (spec.readonly) a.insert(a.end(), {"-e", "PAPERBOAT_READONLY=1"});
     if (!spec.deps.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_DEPS=" + m.mounts.at("deps")});
     if (!spec.source.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_SOURCE=" + m.mounts.at("source")});
+    if (spec.relayed) a.insert(a.end(), {"-e", "PAPERBOAT_TRANSPORTS=uds"});  // no shared memory across the VM
     a.push_back(m.image());
     const std::map<std::string, std::string> vars = {{"ipc", m.mounts.at("ipc")}, {"project", m.mounts.at("project")}, {"deps", m.mounts.at("deps")}, {"work", m.mounts.at("work")}, {"lib", m.mounts.at("lib")}, {"lease", spec.name}};
     const auto argv = spec.mode == "exec" ? spec.command : expand(m.entry.at(spec.mode), vars);
@@ -274,8 +275,17 @@ class OciBackend final : public Backend {
     return {exe_, "rm", "-f", "-t", "1", i.name};
   }
 
+  bool relays() const override { return relay_; }
+
+  std::vector<std::string> exec_command(const std::string& instance, const std::vector<std::string>& argv) const override {
+    std::vector<std::string> a = {exe_, "exec", "-i", instance};
+    a.insert(a.end(), argv.begin(), argv.end());
+    return a;
+  }
+
  private:
   std::string engine_, exe_;
+  bool relay_ = false;
   bool selinux_ = false;
   bool rootless_ = false;
 };
@@ -333,7 +343,20 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   // a folder a user-scope lease installs from (paperboat#259): the user's, read-only, never relabelled
   if (!spec.source.empty()) a.insert(a.end(), {"-v", spec.source.string() + ":" + m.mounts.at("source") + ":ro"});
   if (!spec.work.empty()) a.insert(a.end(), {"-v", spec.work.string() + ":" + m.mounts.at("work") + ":rw" + own});
-  if (!spec.ipc.empty()) a.insert(a.end(), {"-v", spec.ipc.string() + ":" + m.mounts.at("ipc") + ":rw" + own});
+  if (!spec.ipc.empty() && spec.relayed) {
+    // The exec transport: the ipc folder is the container's own, in the VM, for the runtime's socket and its files
+    // (Julia's `cell`), owned by the user the runtime runs as. podman: U, its own option, chowns it to the container's
+    // user (it refuses uid=). docker: root in a rootless docker's container (the user outside), else the user.
+    std::string ids = "U";
+#ifndef _WIN32
+    if (engine != "podman") ids = rootless ? "uid=0,gid=0" : "uid=" + std::to_string(getuid()) + ",gid=" + std::to_string(getgid());
+#else
+    if (engine != "podman") ids = "uid=0,gid=0";
+#endif
+    a.insert(a.end(), {"--tmpfs", m.mounts.at("ipc") + ":rw,size=16m,mode=0700," + ids});
+  } else if (!spec.ipc.empty()) {
+    a.insert(a.end(), {"-v", spec.ipc.string() + ":" + m.mounts.at("ipc") + ":rw" + own});
+  }
   // The library is the daemon's copy, shared by every instance of the runtime: ":z", not ":Z".
   if (!spec.lib.empty())
     a.insert(a.end(), {"-v", spec.lib.string() + ":" + m.mounts.at("lib") + ":ro" + (own.empty() ? "" : ",z")});
@@ -349,8 +372,15 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   return a;
 }
 
-std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe) {
-  return std::make_unique<OciBackend>(engine, exe);
+std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe, bool relay) {
+  return std::make_unique<OciBackend>(engine, exe, relay);
+}
+
+bool exec_transport(const std::string& system) {
+  const char* given = std::getenv("PAPERBOAT_RUNTIME_TRANSPORT");
+  if (given && std::string(given) == "exec") return true;
+  if (given && std::string(given) == "mount") return false;
+  return system == "macos";
 }
 
 std::string which(const std::string& program) {

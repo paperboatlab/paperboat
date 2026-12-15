@@ -342,6 +342,23 @@ int ProcessRunner::run_stream(
   return exit_code;
 }
 
+int ProcessRunner::spawn_on(const std::vector<std::string>& args, int fd) {
+  if (args.empty() || fd < 0) return -1;
+  const Exec e(args, {});
+  const pid_t pid = fork();
+  if (pid != 0) return pid;  // the parent: its pid, or -1
+  setpgid(0, 0);
+  dup2(fd, STDIN_FILENO);
+  dup2(fd, STDOUT_FILENO);
+  // no other descriptor, close-on-exec or not: an exec that kept another client's connection open would keep that
+  // client from ever reading its end
+#if defined(__linux__) && defined(SYS_close_range)
+  if (syscall(SYS_close_range, 3u, ~0u, 0u) != 0)
+#endif
+    for (int i = 3, n = getdtablesize(); i < n; ++i) close(i);
+  exec_child(e, {});
+}
+
 int ProcessRunner::run_detached(
     const std::vector<std::string>& args,
     const fs::path& cwd,

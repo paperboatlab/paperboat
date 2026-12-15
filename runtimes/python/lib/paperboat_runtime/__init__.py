@@ -439,6 +439,13 @@ class Station:
 # --- server -----------------------------------------------------------------------------------
 
 
+def _transports() -> list:
+    """The transports a client may use: those PAPERBOAT_TRANSPORTS names ("uds" when paperboatd relays the socket from a
+    VM, where no shared memory crosses, paperboat#1), else all of them."""
+    given = [t.strip() for t in os.environ.get("PAPERBOAT_TRANSPORTS", "").split(",") if t.strip()]
+    return [t for t in ("shm", "uds") if not given or t in given]
+
+
 def _hello(mode: str) -> dict:
     return {
         "type": "hello",
@@ -446,7 +453,7 @@ def _hello(mode: str) -> dict:
         "mode": mode,
         "runtime": {"name": "python", "version": platform.python_version()},
         "pid": os.getpid(),
-        "transports": ["shm", "uds"],
+        "transports": _transports(),
         "ops": ["ping", "interrupt", "shutdown"]
         + ["lint"] + (["eval", "complete", "variables", "reset"] if mode == "session" else ["load", "new", "call", "drop", "shm", "bind"]),
     }

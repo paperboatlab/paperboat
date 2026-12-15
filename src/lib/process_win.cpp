@@ -479,6 +479,8 @@ int ProcessRunner::run_detached(const std::vector<std::string>& args, const fs::
   return pid;
 }
 
+int ProcessRunner::spawn_on(const std::vector<std::string>&, int) { return -1; }  // no exec relay on Windows
+
 bool ProcessRunner::is_alive(int pid) {
   if (pid <= 0) return false;
   HANDLE h = open_process(pid, SYNCHRONIZE);

@@ -6,6 +6,18 @@ host, the lease's `ipc` folder); the client connects once the lease is running, 
 manifest's `hello_timeout`. A runtime serves any number of connections, one after another or at once
 (a warm station runtime is shared by its lease's holders).
 
+**The exec transport** (paperboat#1). An engine in a VM (podman machine, Colima or Docker Desktop on a Mac) can't
+share a socket through a mounted folder. There the container's `/run/pb` is a tmpfs of its own (mode 0700, the
+runtime's user), the runtime listens in it as anywhere, and `paperboatd` listens at the lease's
+`<ipc>/runtime.sock` on the host once the runtime's socket is there. Each client that connects gets one
+`podman exec -i <container> perl -e <relay> /run/pb/runtime.sock` (`docker exec` on docker) with its connection
+as stdin and stdout: a few lines of core Perl, which every pinned image has, copy the bytes both ways. The
+container keeps `--network=none`; there is no port and no token, and who can `exec` is who can use the
+engine's socket, the user. A client sees no difference but the cost: tens of milliseconds more to connect and
+under a millisecond more a round trip. The daemon sets `PAPERBOAT_TRANSPORTS=uds`, so `hello` lists `uds` alone:
+no shared memory crosses the VM. It is on for podman and docker on a Mac, and anywhere with
+`PAPERBOAT_RUNTIME_TRANSPORT=exec` (`mount` turns it off).
+
 Two modes, one library per language:
 
 - **session**: a live namespace (Malachite notebooks, Julix). Shared by every connection to the
@@ -88,6 +100,7 @@ Frames on the socket: `[u32 little-endian length][UTF-8 JSON]`. Each side may se
 runtime → client, first:  {"type":"hello","protocol":"paperboat-runtime/0","mode":"session",
                            "runtime":{"name":"julia","version":"1.11.9"},"pid":7,
                            "transports":["shm","uds"],"ops":[...]}
+                          (transports: those $PAPERBOAT_TRANSPORTS names when it is set, e.g. "uds")
 request                   {"id":1,"op":"eval","args":{...}}
 reply                     {"id":1,"ok":true,"result":...}
                           {"id":1,"ok":false,"error":{"type":"UndefVarError","message":"...","traceback":"..."}}
@@ -112,7 +125,9 @@ the first one too, goes with `<ipc>/interrupting`: `sending N` (written whole be
 then `sent N` once the signal is (the kill can take up to its 20 s timeout), N counting its signals. A request
 writes its number to `cell` before it reads `interrupting`. If it finds an N it has not seen, it waits while
 that says `sending` (up to 25 s by its own clock: the daemon's may be another machine's, as under podman
-machine), then drops the signal, so an interrupt never stops the next request. Stopping a queue of requests
+machine), then drops the signal, so an interrupt never stops the next request. On the exec transport the files are in the
+container's own `/run/pb`: the daemon does the same steps there, in one `exec` (`sending N`, `cell` read, SIGINT to
+the container's init, which passes it on to the runtime, `sent N`). Stopping a queue of requests
 (Run All) is a client's: it interrupts each, or doesn't send the rest. An interrupt that comes before the runtime has read the
 request, with no cell running, is dropped: a client interrupts a cell once it runs.
 A Julia loop that does none of these cannot be interrupted (a Julia limitation, true of

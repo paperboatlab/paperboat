@@ -1,4 +1,5 @@
 #include "paperboat/manager.hpp"
+#include "paperboat/exec_relay.hpp"
 
 #include "paperboat/paths.hpp"
 #include "paperboat/sandbox.hpp"
@@ -7,6 +8,7 @@
 #include <condition_variable>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
 
@@ -38,6 +40,16 @@ std::string major_minor(const std::string& version) {
 }
 
 double seconds_since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
+
+// signal_cell's steps in the container, for the exec transport: "sending N" in `interrupting`, `cell` read, SIGINT to
+// the container's init (--init: it passes it on to the runtime) when `cell` is `only` or `only` is "", then "sent N".
+// Prints 1 or 0 (sent) and what `cell` read. perl -e <this> <ipc> <N> <only>
+constexpr const char* kHandshake =
+    "my ($d, $n, $only) = @ARGV;"
+    "sub say_ { open(my $f, '>', \"$d/interrupting.tmp\") or return; print $f \"$_[0] $n\"; close $f;"
+    " rename \"$d/interrupting.tmp\", \"$d/interrupting\" }"
+    "say_('sending'); my $c = ''; if (open(my $f, '<', \"$d/cell\")) { $c = <$f> // ''; chomp $c }"
+    "my $sent = ($only eq '' || $c eq $only) ? kill('INT', 1) : 0; say_('sent'); print(($sent ? 1 : 0), \"\\n$c\\n\");";
 
 std::string running_cell(const fs::path& ipc) {  // the request a runtime runs, "" for none
   std::ifstream in(ipc / "cell");
@@ -442,6 +454,8 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   spec.source = source;
   if (m->mounts_allow("work")) spec.work = l.work;
   if (m->mounts_allow("ipc")) spec.ipc = l.ipc;
+  spec.relayed = backend->relays() && !spec.ipc.empty();
+  if (spec.relayed) l.inner_ipc = m->mounts.at("ipc");
   spec.policy = req.policy;
   spec.readonly = req.readonly;
   spec.readonly_paths = readonly_paths;
@@ -513,6 +527,10 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   }
   done.instance = instance;
   done.verified = verified;
+  if (spec.relayed && spec.mode != "exec")  // a session's or a station's socket, relayed once the runtime listens
+    done.relay = std::make_shared<ExecRelay>(backend->exec_command(instance.name, {}), done.ipc / "runtime.sock",
+                                             done.inner_ipc + "/runtime.sock",
+                                             [](const std::string& line) { std::cerr << "paperboatd: " << line << std::endl; });
   done.state = "running";
   started_.notify_all();
   later({{"event", "runtime.started"}, {"lease", done.id}, {"runtime", done.runtime}, {"backend", done.backend}, {"instance", done.instance.name}, {"mode", done.mode}, {"owner", done.owner}});
@@ -553,6 +571,7 @@ std::string Manager::unavailable(const std::string& name) {
 }
 
 void Manager::stop_lease(Lease& l, const std::string& why) {
+  l.relay.reset();  // its clients read EOF, and its execs end before the container does
   Backend* b = backend_named(l.backend);
   if (b && !l.instance.name.empty()) {
     b->stop(l.instance.name);
@@ -825,7 +844,7 @@ std::string Manager::logs(const std::string& id, int tail) {
 }
 
 bool Manager::interrupt(const std::string& id) {
-  std::string backend, name;
+  std::string backend, name, inner;
   fs::path ipc;
   {
     std::lock_guard lock(mutex_);
@@ -835,9 +854,10 @@ bool Manager::interrupt(const std::string& id) {
     backend = it->second->backend;
     name = it->second->instance.name;
     ipc = it->second->ipc;
+    inner = it->second->inner_ipc;
   }
   std::string cell;
-  const bool delivered = signal_cell(ipc, backend, name, "", cell);
+  const bool delivered = signal_cell(ipc, inner, backend, name, "", cell);
   emit({{"event", "runtime.interrupted"}, {"lease", id}, {"cell", cell}, {"delivered", delivered}});
   std::lock_guard lock(mutex_);
   if (delivered && !cell.empty()) {
@@ -847,8 +867,8 @@ bool Manager::interrupt(const std::string& id) {
   return delivered;
 }
 
-bool Manager::signal_cell(const fs::path& ipc, const std::string& backend, const std::string& instance, const std::string& only,
-                          std::string& cell) {
+bool Manager::signal_cell(const fs::path& ipc, const std::string& inner, const std::string& backend, const std::string& instance,
+                          const std::string& only, std::string& cell) {
   std::shared_ptr<std::mutex> lease;
   {
     std::lock_guard lock(signal_mutex_);
@@ -861,6 +881,22 @@ bool Manager::signal_cell(const fs::path& ipc, const std::string& backend, const
   {
     std::lock_guard lock(signal_mutex_);
     n = std::to_string(++signals_);
+  }
+  if (!inner.empty()) {  // the exec transport: the same steps where the files are, in the container
+    Backend* b = backend_named(backend);
+    const auto argv = b ? b->exec_command(instance, {"perl", "-e", kHandshake, inner, n, only}) : std::vector<std::string>{};
+    if (argv.empty()) return false;
+    const auto r = ProcessRunner::run_sync(argv, {}, {}, std::chrono::seconds(20));
+    std::istringstream out(r.stdout_text);
+    std::string sent;
+    std::getline(out, sent);
+    std::getline(out, cell);
+    if (!r.ok())
+      std::cerr << "paperboatd: interrupting " << instance << " failed: "
+                << (r.timed_out ? "timed out" : r.stderr_text.empty() ? "exit " + std::to_string(r.exit_code)
+                                                                      : r.stderr_text)
+                << std::endl;
+    return r.ok() && sent == "1";
   }
   const auto say = [&](const std::string& what) {  // replaced whole: the runtime reads it at any time
     std::error_code ec;
@@ -879,6 +915,7 @@ void Manager::reinterrupt() {
   struct Again {
     std::string lease, cell, backend, name;
     fs::path ipc;
+    std::string inner;
   };
   std::vector<Again> again;
   {
@@ -889,13 +926,14 @@ void Manager::reinterrupt() {
         it = interrupted_.erase(it);
         continue;
       }
-      if (options_.now() >= it->second.next) again.push_back({it->first, it->second.cell, l->second->backend, l->second->instance.name, l->second->ipc});
+      if (options_.now() >= it->second.next) again.push_back({it->first, it->second.cell, l->second->backend, l->second->instance.name, l->second->ipc,
+                                                              l->second->inner_ipc});
       ++it;
     }
   }
   for (const auto& a : again) {
     std::string cell;
-    signal_cell(a.ipc, a.backend, a.name, a.cell, cell);  // never to a request that ended, nor the next
+    signal_cell(a.ipc, a.inner, a.backend, a.name, a.cell, cell);  // never to a request that ended, nor the next
     Later later{*this, {}};
     std::lock_guard lock(mutex_);
     const auto it = interrupted_.find(a.lease);
