@@ -12,6 +12,9 @@ For everyone who uses the Paperboat apps: how to install them, where things are 
 [[user/screenshots]]
 [[user/apps/index]]
 [[user/terminal]]
+[[concepts/hubs]]
+[[reference/interface]]
+[[reference/formats]]
 [[user/messages-cli]]
 [[user/messages-launcher]]
 ```
