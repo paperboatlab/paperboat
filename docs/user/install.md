@@ -5,7 +5,7 @@ How to install Paperboat on Fedora, Ubuntu and macOS, the update channels and ho
 ## What you need
 
 - **Linux** (x86\_64) with **glibc 2.38** or newer and a recent libstdc++ (GCC 13.2's for the rpm, GCC 14's for the deb): **Fedora 40** or newer (rpm), **Ubuntu 24.04** or newer, or **Debian 13** or newer (deb). Ubuntu 22.04 and Debian 12 are too old: their package manager refuses the packages.
-- **macOS**: Apple silicon (arm64).
+- **macOS**: 14 or newer, on Apple silicon (arm64).
 - **Node.js 22.18** or newer: Malachite, Julix and the terminal UI run on it. Fedora 42 and newer have it; for Fedora 40 and 41, Ubuntu and Debian the lines below add [NodeSource's](https://nodesource.com/) (their own is older). On macOS: `brew install node` or the installer from [nodejs.org](https://nodejs.org/). The deb, and the rpm from Paperboat 0.6.0, recommend `nodejs` (dnf and apt install it with them, unless told not to). Only the apps whose `app.toml` says `needs = ["node"]` (Julix and Malachite) need it: without it, `paperboat app install julix` installs the app but says so, and `app open` refuses, naming the command that installs it here (`sudo dnf install nodejs`, `sudo apt install nodejs`, `brew install node`). On macOS, from Paperboat 0.6.0, the CLI and the Launcher look for programs where `paperboatd` does: after `PATH`, in `/opt/homebrew/bin` (Homebrew), `/usr/local/bin` (the nodejs.org installer), `/opt/podman/bin` and Docker's. So they find `node` and `brew` even when the Launcher is opened from the Finder or the Dock, whose `PATH` has none of them.
 - **git** fetches the indexes (the apps and packages you can install) and packages that come from a repository. The packages require it (`git-core` for the rpm, `git` for the deb), so dnf and apt install it with them; in 0.7.0 and before, a system without it showed, on every command, that the default index "can't be reached", with no reason. Without git, `paperboat` now says so (`git is not installed`), not that you are offline; on macOS git comes with the Xcode command line tools (`xcode-select --install`) or `brew install git`. Apps and packages from a folder or a `.pbpkg` still install without it, and so do an app's own releases from GitHub.
 - **Podman** (or Docker) runs the Julia, Python and OpenModelica runtimes in containers. The packages suggest it but don't require it: without it, runtimes run natively, from the Julia, Python or OpenModelica on your `PATH`. A C++ station's module is built only in a container: to build or pack one (`paperboat module build`, Simplicial's `pack`, Articula's export to a `.pst`) you need podman or docker, but no compiler or CMake (from 0.4.0; in 0.3.1 `module build` refuses).
@@ -53,7 +53,7 @@ It prints the workflow and commit when the release workflow built the file, and 
 
 ### First start
 
-Open **Paperboat Launcher** from the applications menu (or run `paperboat launcher`). The daemon starts on first use; a runtime's container image is pulled the first time an app asks for that runtime, so the first run of each takes longer.
+Open **Paperboat Launcher** from the applications menu (on macOS, **paperboat-launcher** in Applications), or run `paperboat launcher`. The daemon starts on first use; a runtime's container image is pulled the first time an app asks for that runtime, so the first run of each takes longer.
 
 Install the apps from the Launcher's **Apps** page (**Install**), or from a terminal:
 
@@ -87,13 +87,16 @@ From Paperboat 0.5.0, the running `paperboatd` of the version before is restarte
 
 - **macOS: runtimes in containers**. Podman and Docker run in a Linux VM there, and a runtime's socket does not cross it, so sessions and stations run natively (`PAPERBOAT_BACKENDS=native`) ([paperboat#1](https://github.com/paperboatlab/paperboat/issues/1)).
 
-- **macOS: no Simplicial release yet**; Simplicial runs on Linux.
+- **macOS: Simplicial's Mac build comes with 0.7.0**; before that, Simplicial runs on Linux only.
 
-- **macOS: the pkg and the dmg aren't notarized yet**, so Gatekeeper quarantines them when they are downloaded, and macOS says they can't be opened or are damaged. Clear that before opening them, and again for the Launcher's app once it is copied out of the dmg:
+- **macOS: Articula opens but can't check or simulate yet.** There is no OpenModelica for macOS, so a check or a simulation is skipped (`needs omc`). It will run once runtimes can run on a Mac ([paperboat#1](https://github.com/paperboatlab/paperboat/issues/1)).
+
+- **macOS: the pkg and the dmg aren't notarized yet**, so Gatekeeper quarantines them when they are downloaded, and macOS says they can't be opened or are damaged. Clear that before opening them, and again for the Launcher's app once it is copied out of the dmg. Only files downloaded in a browser are quarantined (those fetched with `curl`, `gh release download` or `paperboat update` aren't), and the lines are safe on either. Run the first in the folder where you saved the files (`~/Downloads` is where a browser puts them):
 
   ```sh
-  xattr -d com.apple.quarantine ~/Downloads/paperboat-*.pkg ~/Downloads/paperboat-launcher-*.dmg
-  xattr -dr com.apple.quarantine /Applications/paperboat-launcher.app
+  cd ~/Downloads  # or the folder where you saved the files
+  xattr -c paperboat-*.pkg paperboat-launcher-*.dmg
+  xattr -cr /Applications/paperboat-launcher.app
   ```
 
 - **Linux: x86\_64 only**, on Fedora 40, Ubuntu 24.04, Debian 13 or newer ([What you need](install.md#what-you-need)).

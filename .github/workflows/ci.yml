@@ -309,6 +309,29 @@ jobs:
       # the modules for macOS's run of the same tests: a module is the same bytes everywhere (wasi-sdk is Linux's here)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: station-host-modules, path: ~/.cache/station-host/modules }
+  # install.md's macOS quarantine lines run without an error, on a quarantined and an unquarantined download. The Mac
+  # job runs on a pull request only when install.md or its test changed, or labelled full-ci (macOS runners are few);
+  # always on main and a tag
+  docs-macos-changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.changes.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { fetch-depth: 2 }
+      - id: changes
+        continue-on-error: true  # if it fails, its output is empty and macOS runs: never skipped by an error
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: scripts/changed.sh "macos=docs/user/install.md,scripts/docs-quarantine-test.sh,scripts/changed.sh,.github/workflows/ci.yml"
+  docs-macos:
+    needs: docs-macos-changes
+    if: needs.docs-macos-changes.outputs.macos != 'false'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: scripts/docs-quarantine-test.sh
   # The host on macOS (arm64), against the SDK built there, on the Linux job's modules
   station-host-macos:
     needs: station-host
