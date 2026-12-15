@@ -32,5 +32,6 @@ unless `JOBS` says otherwise (CI sets `JOBS=4`). A build goes through ccache whe
 | `install-test.sh [<tag>]` | a release's packages (default: the newest beta) installed on this fresh system as `docs/user/install.md` says, then a first run: `--version`, the daemon, `app install` of each app on the beta channel, an example opened without a window, the Launcher; a table of the steps. `INSTALL_TEST_FROM=<tag>\|previous`: that release installed first, so the install is an upgrade | CI's install-test, after every release; locally only on a throwaway machine (it installs packages) |
 | `install-test-container.sh <image> [<tag>]` | `install-test.sh` in a fresh container (`fedora:40`, `ubuntu:24.04`, …); runtimes native, podman not covered | CI's install-test; locally under `scripts/sandbox.sh` |
 | `changed.sh <name>=<paths>...` | whether a group of paths changed since the base (`BASE`), as `<name>=true\|false` | CI: on a pull request the container tests, the packages and the macOS jobs run only when their paths changed, or everything when it is labelled `full-ci` |
+| `changed-test.sh` | `changed.sh`'s own test, in a throwaway repository, with a paste as macOS's | CI's `linux` job; after a change to `changed.sh` |
 
 A sandbox keeps its images between runs: reuse the same `<dir>`, outside `/tmp`.

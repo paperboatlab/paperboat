@@ -349,6 +349,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { fetch-depth: 2 }
       - run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
+      - run: scripts/changed-test.sh  # what picks the jobs a pull request runs, with macOS's paste
       # the container tests on a pull request unless it only touched docs, the Launcher or the TS packages: they run
       # the daemon, the CLI (`paperboat package add`), the runtimes and the build, so anything else counts
       - id: changes
