@@ -24,6 +24,7 @@ const env = {
   PAPERBOAT_DATA_DIR: data,
   PAPERBOAT_BACKENDS: 'native',
   PAPERBOAT_TEST_HTTPS: `file://${web}`,
+  PAPERBOAT_TEST_PLATFORM: 'linux-x86_64', // its archives name no platforms: Linux x86_64's (pb#415)
 };
 const cli = (...args: string[]) => execFileSync(bin, args, {env, timeout: 60_000}).toString();
 test.describe.configure({mode: 'serial'});

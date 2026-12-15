@@ -55,10 +55,12 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
 - **`source`**: Always pinned, in exactly one of five forms:
 
   - `{ git, commit, tag? }`: a full 40-character commit (a tag can move). The repository is `https://`, `git://`, `ssh://` or `user@host:path`. It is never a local path (`file://`) and never a transport helper (`ext::`). Each part is spelled out: the user and the host start with a letter or a digit, a host has only letters, digits, `.` and `-`, a port only digits, and an `user@host:path` path doesn't start with `-`. So nothing ssh or git could read as an option gets through;
-  - `{ url, sha256 }`: an https archive and its SHA-256;
+  - `{ url, sha256, platforms? }`: an https archive and its SHA-256, built for the machines `platforms` names (below);
   - `{ path }`: inside the package, relative, never `..`;
   - `{ registry, version }`: the ecosystem's own registry (General, PyPI, the OpenModelica index) at one version in that registry's own scheme (`2024.2`, `1.0rc1`, `4.0.0+maint.om`). A pin has a digit and only letters, digits and `. _ + ! -`, so `latest` and ranges are refused;
   - `{ store, artifact, platforms? }`: a paid artifact (see below).
+
+  **Platforms** (pb#415). An archive holds binaries for some machines only, so a `url` source names them: `platforms = ["linux-x86_64"]`, from `linux-x86_64`, `linux-arm64`, `darwin-arm64` and `darwin-x86_64`, or `["any"]` (alone) for an archive the same on every machine (examples, data, a WebAssembly toolkit). `aarch64` is read as `arm64` (`linux-aarch64` is `linux-arm64`); Paperboat always writes `arm64`. A `url` source that names none is `linux-x86_64`'s only, as every archive before was. A `store` source names its platforms the same way. A `git`, `path` or `registry` source has no `platforms`: it is built or resolved on the machine (a toolkit that needs a compiler says why when the machine has none). An add-on built for several machines lists one source per build, each with its `platforms`, no machine in two of them: `source = [{ url = "…/simplicial-0.3.0-linux-x86_64.tar.gz", sha256 = "…", platforms = ["linux-x86_64"] }, { url = "…/simplicial-0.3.0-darwin-arm64.tar.gz", sha256 = "…", platforms = ["darwin-arm64"] }]`. A list holds `url` or `store` sources only. The add-on installs from the build for this machine; with none, it is `no-build` (below), and nothing is downloaded. `package install --dry-run --json` gives every build under the add-on's `sources`, and `built_here = false` when none is this machine's. An entry that uses `platforms` or a list says `paperboat = ">=0.8.1"` (the first release that reads them): an older Paperboat refuses the key.
 
   A `git` or `url` source may add `subdir`: that folder of the repository or archive is the add-on, not its top (pb#260). It is relative, with no `..` or `.` part, no `\`, not absolute and not starting with `~`, and the folder must be there, inside the repository even through links, or nothing is installed. One repository can so serve a toolkit and its examples at one pinned commit: `source = { git = "…", tag = "v0.2.0", commit = "…", subdir = "examples/opt-01-beam-sizing" }`. The add-on is recorded as `<git>@<tag>#<subdir>`. On a `url` source, `subdir` is read and checked the same way, inside the archive's one top folder, and the add-on is recorded as `<url>#<subdir>` (below, "Archive sources").
 
@@ -274,6 +276,7 @@ Each add-on gets one state in the plan (`--dry-run` shows the plan and installs 
 - **`conflict`**: Two installed things declare the kind, or a `registry` add-on is pinned at another version than the one you have (above).
 - **`unlicensed`**: A paid add-on. Paid packages aren't switched on yet (pb#262).
 - **`unsupported`**: A registry source for an app's kind.
+- **`no-build`**: No source of the add-on is built for this machine (pb#415): "app simplicial: no build for darwin-arm64; it is built for linux-x86_64". The install is refused before anything is downloaded, the builds there named; an optional add-on is left out instead.
 
 Installing is one transaction:
 
@@ -400,7 +403,7 @@ An index's CI runs `scripts/check_index.py <index> [--base <rev>] [--paperboat <
 
 For apps (P9, pb#261) it checks, of every package with an `app` add-on:
 
-- the package is named after its app, and the app add-on is its release's archive (`url` and `sha256`);
+- the package is named after its app, and the app add-on is its release's archive (`url` and `sha256`), or one per platform (a list, pb#415), each checked as below;
 - the archive downloads, matches its `sha256`, and holds one folder `<app>-<version>`, the package's version;
 - the `app.toml` in that folder is byte for byte `packages/<app>/<version>/app.toml`, which must be there (a `<version>.app.toml` beside the entry is refused: 0.5.0 would warn about it on every command);
 - the app's folder in its archive passes `paperboat app check`, run by the `paperboat` given with `--paperboat` (the one the index's CI builds): the same rules, not a copy, so an `app.toml` that Paperboat would refuse (a `needs` it doesn't know, an unknown key, `hosts` without an `addons.toml`) is refused before it is published, rather than hiding the app from every user with a warning on each command (QA of 0.6.0, NB2). Without `--paperboat` an app's package fails, saying so;

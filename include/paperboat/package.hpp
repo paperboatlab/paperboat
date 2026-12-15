@@ -29,8 +29,16 @@ struct AddonSource {
   std::string subdir;                  // git, url: the folder in the repository or archive that is the add-on (relative, never ..)
   std::string registry, version;       // registry: the ecosystem's (General, PyPI, …) at one version
   std::string store, artifact;         // store: a gated artifact ("sha256:<hex>"), pb#262
-  std::vector<std::string> platforms;  // store: os-arch it is built for
+  std::vector<std::string> platforms;  // url, store: the machines it is built for, as written (aarch64 read as arm64; pb#415)
 };
+
+// The machines a source serves (pb#415): its `platforms`; a url source that names none is linux-x86_64's only, and
+// a git, path or registry source is built or resolved on the machine, so it serves every one ("any").
+std::vector<std::string> platforms_of(const AddonSource& s);
+bool serves(const AddonSource& s, const std::string& platform);
+
+// This machine: linux-x86_64, linux-arm64, darwin-arm64 or darwin-x86_64 ($PAPERBOAT_TEST_PLATFORM in the tests).
+std::string host_platform();
 
 // A prebuilt plugin the app installs with an add-on (a toolkit's <name>.plugin.wasm, simplicial#412): one file, the
 // same on every platform, fetched and checked by paperboat and given to the app's install in PAPERBOAT_ADDON_PLUGIN.
@@ -41,7 +49,9 @@ struct AddonPlugin {
 struct Addon {
   std::string kind;  // matched against what installed apps and runtimes declare (pb#254)
   std::string name;
-  AddonSource source;
+  AddonSource source;                 // the one for this machine (host_platform()), else the first listed
+  std::vector<AddonSource> sources;   // every source listed: `source = [{ url, sha256, platforms }, …]` (pb#415)
+  bool built_here = true;             // whether one of them serves this machine
   std::vector<std::string> provides;  // symbols in the kind's namespace: block types, modules, libraries
   std::string host;                   // a range over the declaring app's or runtime's version
   bool optional = false;              // its failure doesn't fail the package

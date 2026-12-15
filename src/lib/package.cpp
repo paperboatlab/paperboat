@@ -5,6 +5,7 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <regex>
 #include <set>
@@ -75,6 +76,21 @@ const std::regex kRemote(
 // nothing a range or a word like "latest" is made of.
 const std::regex kForeignPin(R"([A-Za-z0-9][A-Za-z0-9._+!-]*)");
 const std::regex kHttps(R"(https://\S+)");
+// The machines a url or store source may name (pb#415, the PM 2026-12-15); aarch64 is read as arm64, never written.
+const std::vector<std::string> kPlatforms = {"linux-x86_64", "linux-arm64", "darwin-arm64", "darwin-x86_64", "any"};
+
+std::vector<std::string> read_platforms(const Reader& r, const toml::table& t, const std::string& at) {
+  std::vector<std::string> out = r.strings(t, at, "platforms");
+  if (t.contains("platforms") && out.empty()) r.fail(at + "platforms", "empty: name the machines it is built for, or [\"any\"]");
+  for (auto& p : out) {
+    if (p.ends_with("-aarch64")) p = p.substr(0, p.size() - 7) + "arm64";
+    if (std::ranges::find(kPlatforms, p) == kPlatforms.end())
+      r.fail(at + "platforms", "'" + p + "' isn't a platform: linux-x86_64, linux-arm64, darwin-arm64, darwin-x86_64 or any");
+    if (std::ranges::count(out, p) > 1) r.fail(at + "platforms", "'" + p + "' is listed twice");
+  }
+  if (out.size() > 1 && std::ranges::find(out, "any") != out.end()) r.fail(at + "platforms", "any stands alone: it is every machine");
+  return out;
+}
 
 AddonSource read_source(const Reader& r, const toml::table& t, const std::string& at) {
   static const std::vector<std::string> kForms = {"git", "url", "path", "registry", "store"};
@@ -99,8 +115,9 @@ AddonSource read_source(const Reader& r, const toml::table& t, const std::string
     r.match(s.git, kRemote, at + "git", "a repository URL");
     r.match(s.commit, kCommit, at + "commit", "a full commit (40 hex): a tag or branch can move");
   } else if (s.type == "url") {
-    r.only(t, at, {"url", "sha256", "subdir"});
+    r.only(t, at, {"url", "sha256", "subdir", "platforms"});
     s.url = r.str(t, at, "url", true), s.sha256 = r.str(t, at, "sha256", true);
+    s.platforms = read_platforms(r, t, at);
     s.subdir = r.str(t, at, "subdir", false);
     if (t.contains("subdir")) inside("subdir", s.subdir, "archive");
     r.match(s.url, kHttps, at + "url", "an https URL");
@@ -121,7 +138,7 @@ AddonSource read_source(const Reader& r, const toml::table& t, const std::string
   } else {
     r.only(t, at, {"store", "artifact", "platforms"});
     s.store = r.str(t, at, "store", true), s.artifact = r.str(t, at, "artifact", true);
-    s.platforms = r.strings(t, at, "platforms");
+    s.platforms = read_platforms(r, t, at);
     r.match(s.store, kHttps, at + "store", "an https URL");
     r.match(s.artifact, kArtifact, at + "artifact", "sha256:<64 hex>");
   }
@@ -209,8 +226,30 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
       if (!seen.emplace(x.kind, x.name).second) r.fail(a.substr(0, a.size() - 1), x.kind + " " + x.name + " is listed twice");
       const auto* src = at_i->get("source");
       if (!src) r.fail(a + "source", "missing (where its bytes come from, pinned)");
-      if (!src->is_table()) r.fail(a + "source", "must be a table ({ git = …, commit = … })");
-      x.source = read_source(r, *src->as_table(), a + "source.");
+      if (const auto* list = src->as_array()) {  // one build per machine (pb#415): url or store sources, each naming its platforms
+        if (list->empty()) r.fail(a + "source", "an empty list: one source per build, each with its platforms");
+        for (std::size_t k = 0; k < list->size(); ++k) {
+          const std::string sat = a + "source[" + std::to_string(k) + "]";
+          if (!list->get(k)->is_table()) r.fail(sat, "must be a table ({ url = …, sha256 = …, platforms = […] })");
+          AddonSource s = read_source(r, *list->get(k)->as_table(), sat + ".");
+          if (s.type != "url" && s.type != "store") r.fail(sat, "a list of sources holds builds: url or store sources, each with its platforms");
+          if (s.platforms.empty()) r.fail(sat + ".platforms", "missing: in a list, each source names the machines it is built for");
+          for (const auto& plat : s.platforms)
+            for (const auto& before : x.sources)
+              if (serves(before, plat) || plat == "any") r.fail(sat + ".platforms", "'" + plat + "' is served by an earlier source already");
+          x.sources.push_back(std::move(s));
+        }
+      } else if (const auto* one = src->as_table()) {
+        x.sources.push_back(read_source(r, *one, a + "source."));
+      } else {
+        r.fail(a + "source", "must be a table ({ git = …, commit = … }), or a list of builds");
+      }
+      {
+        const std::string here = host_platform();
+        const auto it = std::ranges::find_if(x.sources, [&](const AddonSource& s) { return serves(s, here); });
+        x.built_here = it != x.sources.end();
+        x.source = x.built_here ? *it : x.sources.front();
+      }
       x.provides = r.strings(*at_i, a, "provides");
       x.host = r.str(*at_i, a, "host", false);
       if (!valid_range(x.host)) r.fail(a + "host", "'" + x.host + "' isn't a version range");
@@ -241,6 +280,35 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   return p;
 }
 
+std::vector<std::string> platforms_of(const AddonSource& s) {
+  if (!s.platforms.empty()) return s.platforms;
+  if (s.type == "url") return {"linux-x86_64"};  // an archive from before platforms: Linux x86_64's builds (pb#415)
+  return {"any"};
+}
+
+bool serves(const AddonSource& s, const std::string& platform) {
+  const auto ps = platforms_of(s);
+  return std::ranges::find(ps, "any") != ps.end() || std::ranges::find(ps, platform) != ps.end();
+}
+
+std::string host_platform() {
+  if (const char* t = std::getenv("PAPERBOAT_TEST_PLATFORM"); t && *t) return t;
+#if defined(__APPLE__)
+  const std::string os = "darwin";
+#elif defined(_WIN32)
+  const std::string os = "windows";
+#else
+  const std::string os = "linux";
+#endif
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
+  return os + "-arm64";
+#elif defined(__x86_64__) || defined(_M_X64)
+  return os + "-x86_64";
+#else
+  return os + "-other";
+#endif
+}
+
 bool valid_git_url(std::string_view url) { return std::regex_match(url.begin(), url.end(), kRemote); }
 
 bool valid_addon_name(std::string_view name) { return std::regex_match(name.begin(), name.end(), kAddonName); }
@@ -255,8 +323,7 @@ PackageManifest load_package(const fs::path& file) {
 
 nlohmann::json to_json(const PackageManifest& p) {
   nlohmann::json addons = nlohmann::json::array();
-  for (const auto& a : p.addons) {
-    const auto& s = a.source;
+  const auto source_json = [](const AddonSource& s) {
     nlohmann::json src = {{"type", s.type}};
     const auto put = [&](const char* key, const std::string& v) {
       if (!v.empty()) src[key] = v;
@@ -264,7 +331,15 @@ nlohmann::json to_json(const PackageManifest& p) {
     put("git", s.git), put("tag", s.tag), put("commit", s.commit), put("url", s.url), put("sha256", s.sha256), put("path", s.path), put("subdir", s.subdir);
     put("registry", s.registry), put("version", s.version), put("store", s.store), put("artifact", s.artifact);
     if (!s.platforms.empty()) src["platforms"] = s.platforms;
-    addons.push_back({{"kind", a.kind}, {"name", a.name}, {"source", src}, {"provides", a.provides}, {"host", a.host}, {"optional", a.optional}, {"edition", a.edition}, {"description", a.description}, {"app", a.app}});
+    return src;
+  };
+  for (const auto& a : p.addons) {
+    addons.push_back({{"kind", a.kind}, {"name", a.name}, {"source", source_json(a.source)}, {"provides", a.provides}, {"host", a.host}, {"optional", a.optional}, {"edition", a.edition}, {"description", a.description}, {"app", a.app}});
+    if (a.sources.size() > 1) {  // every build, and whether one is this machine's (pb#415)
+      addons.back()["sources"] = nlohmann::json::array();
+      for (const auto& s : a.sources) addons.back()["sources"].push_back(source_json(s));
+    }
+    if (!a.built_here) addons.back()["built_here"] = false;
     if (!a.plugin.url.empty()) addons.back()["plugin"] = {{"url", a.plugin.url}, {"sha256", a.plugin.sha256}};
   }
   return {{"format", p.format}, {"name", p.name}, {"version", p.version}, {"label", p.label}, {"description", p.description}, {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat}, {"icon", p.icon}, {"dependencies", p.dependencies}, {"paid", p.paid()}, {"entitlement", p.entitlement}, {"editions", p.editions}, {"addons", addons}};

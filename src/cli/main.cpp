@@ -3817,7 +3817,12 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
     if (by.size() == 1) x["handler"] = {{"by", by[0]->by}, {"label", by[0]->label}, {"version", by[0]->version}};
     std::string state, why;
     if (a.source.type == "store" || !a.edition.empty()) state = "unlicensed", why = "a paid add-on: paid packages aren't switched on yet (pb#262)";
-    else if (by.size() > 1) state = "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
+    else if (!a.built_here) {  // refused before anything is downloaded: never another machine's binaries (pb#415)
+      std::string offered;
+      for (const auto& src : a.sources)
+        for (const auto& plat : platforms_of(src)) offered += (offered.empty() ? "" : ", ") + plat;
+      state = "no-build", why = "no build for " + host_platform() + "; it is built for " + offered;
+    } else if (by.size() > 1) state = "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
     else if (!by[0]->runtime.empty() && project.empty() && by[0]->scope != "user") state = "skipped", why = no_user_scope(by[0]->runtime).what();
@@ -3870,7 +3875,7 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
           else state = "share", why = "came with package " + owner + ": shared, removed with the last package that needs it";
         }
     }
-    if (!a.optional && state == "unsupported") problems.push_back(a.kind + " " + a.name + ": " + why);
+    if (!a.optional && (state == "unsupported" || state == "no-build")) problems.push_back(a.kind + " " + a.name + ": " + why);
     if (!a.optional && (state == "conflict" || state == "incompatible")) problems.push_back(a.kind + " " + a.name + ": " + why);
     x["state"] = state, x["why"] = why;
     addons.push_back(std::move(x));
@@ -7080,7 +7085,7 @@ json heal_updates(Args& a, bool fix) {
         const State now = load_all();
         for (std::size_t i = 0; i < old.addons.size(); ++i) {
           const std::string st = plan["addons"][i]["state"];
-          if (st == "skipped" || st == "unlicensed" || st == "unsupported" || st == "incompatible" || st == "conflict") continue;
+          if (st == "skipped" || st == "unlicensed" || st == "unsupported" || st == "no-build" || st == "incompatible" || st == "conflict") continue;
           const auto& x = old.addons[i];
           if (std::ranges::none_of(now.addons, [&](const toml::table& r) {
                 return r["kind"].value_or(std::string()) == x.kind && r["name"].value_or(std::string()) == x.name && owned_by(r, name);

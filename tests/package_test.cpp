@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cstdlib>
 #include <string>
 
 using namespace paperboat;
@@ -167,4 +168,62 @@ TEST_CASE("package: its own icon, a square SVG or PNG inside the package (RFC §
   fails(with_addon(kit, "icon = \"../icon.svg\"\n"), "package.icon");
   fails(with_addon(kit, "icon = \"icon.gif\"\n"), "package.icon");
   fails(with_addon(kit, "icon = \"https://example.org/icon.svg\"\n"), "package.icon");
+}
+
+// pb#415 (the PM, 2026-12-15): a url or store source names the machines it is built for; a url source that names none
+// is Linux x86_64's; a git, path or registry source is built or resolved on the machine. An add-on's source may be a
+// list of builds; the one for this machine ($PAPERBOAT_TEST_PLATFORM here) is its source.
+TEST_CASE("package: builds per platform, and the one for this machine (pb#415)", "[package]") {
+  const std::string sha(64, 'a'), sha2(64, 'b');
+  const auto url = [](const std::string& file, const std::string& hash, const std::string& platforms) {
+    return "{ url = \"https://example.org/" + file + "\", sha256 = \"" + hash + "\"" + (platforms.empty() ? "" : ", platforms = " + platforms) + " }";
+  };
+  const auto app = [](const std::string& source) { return with_addon("kind = \"app\"\nname = \"x\"\nsource = " + source); };
+  const std::string both = app("[" + url("x-linux.tar.gz", sha, R"(["linux-x86_64", "linux-aarch64"])") + ", " + url("x-mac.tar.gz", sha2, R"(["darwin-arm64"])") + "]");
+  const auto on = [](const std::string& platform, const std::string& toml) {
+    ::setenv("PAPERBOAT_TEST_PLATFORM", platform.c_str(), 1);
+    const PackageManifest p = parse_package(toml);
+    ::unsetenv("PAPERBOAT_TEST_PLATFORM");
+    return p;
+  };
+
+  SECTION("a list: this machine's build is its source; aarch64 is read as arm64") {
+    const PackageManifest mac = on("darwin-arm64", both);
+    REQUIRE(mac.addons[0].sources.size() == 2);
+    CHECK(mac.addons[0].built_here);
+    CHECK(mac.addons[0].source.url == "https://example.org/x-mac.tar.gz");
+    const PackageManifest arm = on("linux-arm64", both);
+    CHECK(arm.addons[0].source.url == "https://example.org/x-linux.tar.gz");
+    CHECK(arm.addons[0].source.platforms == std::vector<std::string>{"linux-x86_64", "linux-arm64"});
+    const PackageManifest intel_mac = on("darwin-x86_64", both);
+    CHECK_FALSE(intel_mac.addons[0].built_here);
+    const auto j = to_json(intel_mac)["addons"][0];
+    CHECK(j["built_here"] == false);
+    CHECK(j["sources"].size() == 2);
+    CHECK(j["sources"][0]["platforms"] == nlohmann::json{"linux-x86_64", "linux-arm64"});
+  }
+  SECTION("a url source that names none is Linux x86_64's; any is every machine; git serves every machine") {
+    CHECK(on("linux-x86_64", app(url("x.tar.gz", sha, ""))).addons[0].built_here);
+    CHECK_FALSE(on("darwin-arm64", app(url("x.tar.gz", sha, ""))).addons[0].built_here);
+    CHECK_FALSE(on("linux-arm64", app(url("x.tar.gz", sha, ""))).addons[0].built_here);
+    CHECK(on("darwin-arm64", app(url("x.tar.gz", sha, R"(["any"])"))).addons[0].built_here);
+    CHECK(on("darwin-arm64", with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit)).addons[0].built_here);
+    CHECK(on("darwin-arm64", with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { path = \"kit\" }")).addons[0].built_here);
+    CHECK(platforms_of(on("darwin-arm64", app(url("x.tar.gz", sha, ""))).addons[0].source) == std::vector<std::string>{"linux-x86_64"});
+  }
+  SECTION("what it refuses") {
+    fails(app(url("x.tar.gz", sha, R"(["macos"])")), "addon[0].source.platforms: 'macos' isn't a platform");
+    fails(app(url("x.tar.gz", sha, R"([])")), "addon[0].source.platforms: empty");
+    fails(app(url("x.tar.gz", sha, R"(["any", "linux-x86_64"])")), "any stands alone");
+    fails(app(url("x.tar.gz", sha, R"(["linux-arm64", "linux-aarch64"])")), "'linux-arm64' is listed twice");
+    fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nsource = { git = \"https://example.org/x.git\", commit = \"" + std::string(40, '0') +
+                     "\", platforms = [\"linux-x86_64\"] }"),
+          "addon[0].source.platforms: unknown");
+    fails(app("[]"), "addon[0].source: an empty list");
+    fails(app("[" + url("x.tar.gz", sha, "") + "]"), "addon[0].source[0].platforms: missing");
+    fails(app("[" + url("x.tar.gz", sha, R"(["linux-x86_64"])") + ", " + url("y.tar.gz", sha2, R"(["linux-x86_64"])") + "]"),
+          "addon[0].source[1].platforms: 'linux-x86_64' is served by an earlier source already");
+    fails(app("[" + url("x.tar.gz", sha, R"(["linux-x86_64"])") + ", " + url("y.tar.gz", sha2, R"(["any"])") + "]"), "served by an earlier source");
+    fails(app("[" + kGit.substr(9) + "]"), "addon[0].source[0]: a list of sources holds builds");
+  }
 }

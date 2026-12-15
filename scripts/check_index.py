@@ -124,17 +124,17 @@ def examples(root: Path) -> list[str]:
             missing = [k for k in ("description", "app") if not a.get(k)]
             if missing:
                 bad.append(f"{at}: say its {' and '.join(missing)} (shown before the package is installed)")
-            s = a.get("source", {})
-            if isinstance(s, dict) and ({"git", "commit"} <= s.keys() or {"url", "sha256"} <= s.keys()):
-                t, why = example_toml(s["git"], s["commit"], s.get("subdir", "")) if "git" in s else archived_example(s)
-                if why:  # the download failed: said as it is, not as a missing example.toml (QA N10)
-                    bad.append(f"{at}: {why}")
-                elif t is None:
-                    where = f"in {s['subdir']}" if s.get("subdir") else "at its top"
-                    pinned = f"{s['git']} at {s['commit'][:12]}" if "git" in s else s["url"]
-                    bad.append(f"{at}: {pinned} has no example.toml {where}")
-                elif a.get("app") and t.get("app") != a["app"] and not (t.get("kind") == "hub" and a["app"] == "malachite"):
-                    bad.append(f"{at}: its app is {a['app']}, but its example.toml says {t.get('app') or 'none'}")
+            for s in a.get("source", {}) if isinstance(a.get("source"), list) else [a.get("source", {})]:  # each build (pb#415)
+                if isinstance(s, dict) and ({"git", "commit"} <= s.keys() or {"url", "sha256"} <= s.keys()):
+                    t, why = example_toml(s["git"], s["commit"], s.get("subdir", "")) if "git" in s else archived_example(s)
+                    if why:  # the download failed: said as it is, not as a missing example.toml (QA N10)
+                        bad.append(f"{at}: {why}")
+                    elif t is None:
+                        where = f"in {s['subdir']}" if s.get("subdir") else "at its top"
+                        pinned = f"{s['git']} at {s['commit'][:12]}" if "git" in s else s["url"]
+                        bad.append(f"{at}: {pinned} has no example.toml {where}")
+                    elif a.get("app") and t.get("app") != a["app"] and not (t.get("kind") == "hub" and a["app"] == "malachite"):
+                        bad.append(f"{at}: its app is {a['app']}, but its example.toml says {t.get('app') or 'none'}")
     return bad
 
 
@@ -249,23 +249,27 @@ def apps(root: Path, paperboat: str | None = None) -> list[str]:
             shown = str(beside.relative_to(root))
             if not beside.is_file() or beside.is_symlink():
                 bad.append(f"{shown} is missing: an app's package has its app.toml beside it, read before install")
-            if not isinstance(s, dict) or not {"url", "sha256"} <= s.keys():
-                bad.append(f"{at}: app {name}: an app add-on is its release's archive (a url source with its sha256)")
+            # one archive, or one per machine it is built for (pb#415): each is checked
+            builds = s if isinstance(s, list) else [s]
+            if not builds or not all(isinstance(b, dict) and {"url", "sha256"} <= b.keys() for b in builds):
+                bad.append(f"{at}: app {name}: an app add-on is its release's archive (a url source with its sha256, or one per platform)")
                 continue
-            t, why = archive(s["url"], s["sha256"])
-            if t is None:
-                bad.append(f"{at}: app {name}: {why}")
-                continue
-            folder = top(t)
-            if folder != f"{name}-{ver}":
-                bad.append(f"{at}: app {name}: its archive's folder is {folder or 'not one folder'}, not {name}-{ver}")
-            own = member(t, f"{folder}/app.toml") if folder else None
-            if own is None:
-                bad.append(f"{at}: app {name}: its archive has no app.toml at its top")
-            elif beside.is_file() and beside.read_bytes() != own:
-                bad.append(f"{shown} isn't the app.toml in its archive: copy it from the release")
-            if own is not None:
-                bad += [f"{at}: app {name}: {p}" for p in app_check(paperboat, t, folder)]
+            for b in builds:
+                on = f" ({', '.join(b['platforms'])})" if len(builds) > 1 and b.get("platforms") else ""
+                t, why = archive(b["url"], b["sha256"])
+                if t is None:
+                    bad.append(f"{at}: app {name}{on}: {why}")
+                    continue
+                folder = top(t)
+                if folder != f"{name}-{ver}":
+                    bad.append(f"{at}: app {name}{on}: its archive's folder is {folder or 'not one folder'}, not {name}-{ver}")
+                own = member(t, f"{folder}/app.toml") if folder else None
+                if own is None:
+                    bad.append(f"{at}: app {name}{on}: its archive has no app.toml at its top")
+                elif beside.is_file() and beside.read_bytes() != own:
+                    bad.append(f"{shown} isn't the app.toml in its archive: copy it from the release")
+                if own is not None:
+                    bad += [f"{at}: app {name}{on}: {p}" for p in app_check(paperboat, t, folder)]
             if beside.is_file() and (pkg not in newest or vkey(ver) > vkey(newest[pkg][0])):
                 try:
                     newest[pkg] = ver, tomllib.loads(beside.read_text())
