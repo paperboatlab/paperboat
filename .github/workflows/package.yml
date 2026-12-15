@@ -41,9 +41,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGING: "cmake,:(glob)**/CMakeLists.txt,scripts/station_host_sdk.sh,scripts/wasmtime.sh,scripts/changed.sh,apps/launcher/electron-builder.cjs,apps/launcher/linux,apps/launcher/electron,apps/launcher/scripts,package.json,:(glob)apps/*/package.json,:(glob)packages/*/package.json,package-lock.json,.github/workflows/package.yml"
-          # the macOS package's own scripts, and the library's files with an __APPLE__ branch (grep -rl __APPLE__ src/lib;
-          # not the CLI's and the daemon's main.cpp, which nearly every change touches)
-          MACOS: ":(glob)scripts/macos-*,src/lib/paths.cpp,src/lib/posix.hpp,src/lib/backend_native.cpp,src/lib/process.cpp,src/lib/sandbox.cpp,src/lib/module_cache.cpp"
+          # the macOS package's own scripts, the sandbox (macos-arm runs sandbox-test.sh), and the library's files with an
+          # __APPLE__ branch (grep -rl __APPLE__ src/lib; not the CLI's and the daemon's main.cpp, which nearly every change touches)
+          MACOS: ":(glob)scripts/macos-*,scripts/sandbox.sh,scripts/sandbox-test.sh,src/lib/paths.cpp,src/lib/posix.hpp,src/lib/backend_native.cpp,src/lib/process.cpp,src/lib/sandbox.cpp,src/lib/module_cache.cpp"
         run: scripts/changed.sh "linux=$PACKAGING" "macos=$PACKAGING,$MACOS"
 
   rpm-x64:
@@ -304,6 +304,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: brew install ninja nlohmann-json  # Homebrew's json: no download (pb#218); the pkg carries its header
+      - run: scripts/sandbox-test.sh  # the sandbox every test runs in, on macOS's realpath and directory service (#416, #417)
       - if: github.ref_type != 'tag'
         run: brew install ccache && echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
       - if: github.ref_type != 'tag'

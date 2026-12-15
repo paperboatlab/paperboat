@@ -28,10 +28,13 @@ desktop=(WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SWAYSOCK I3SOCK
   # in the Xvfb of its own without the WAYLAND_DISPLAY it was dropped with (QA of 0.7.0, P1)
 own_display() { [ -n "${DISPLAY:-}" ] && [ -n "${XAUTHORITY:-}" ] && inside "$XAUTHORITY" "$1"; }
 
-inside() { case $(realpath -m "$1")/ in "$(realpath -m "$2")"/*) return 0 ;; esac; return 1; }
+# a path resolved, whether or not it exists: macOS's realpath has no -m (#416)
+if realpath -m / >/dev/null 2>&1; then rpath() { realpath -m "$1"; }
+else rpath() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }; fi
+inside() { case $(rpath "$1")/ in "$(rpath "$2")"/*) return 0 ;; esac; return 1; }
 private() {  # a sandbox dir: not one of yours, nor in ~/.local, ~/.config, ~/Documents or your runtime dir, nor above your home
-  local d; d=$(realpath -m "$1")
-  for o in "${owned[@]}"; do [ "$d" != "$(realpath -m "$o")" ] || return 1; done
+  local d; d=$(rpath "$1")
+  for o in "${owned[@]}"; do [ "$d" != "$(rpath "$o")" ] || return 1; done
   for o in "$me/.local" "$me/.config" "$me/Documents" "/run/user/$(id -u)"; do ! inside "$d" "$o" || return 1; done
   for o in "$me" "/run/user/$(id -u)"; do ! inside "$o" "$d" || return 1; done  # /home would hold all of yours
 }
@@ -76,7 +79,7 @@ if [ "${1:-}" = -- ]; then
   set -- "${PAPERBOAT_SANDBOX:-${XDG_CACHE_HOME:-$HOME/.cache}/pbs/$(printf %s "$checkout" | sha256sum | cut -c1-8)}" "$@"
 fi
 [ $# -ge 2 ] || { sed -n 2p "$0" >&2; exit 2; }
-dir=$(realpath -m "$1"); shift
+dir=$(rpath "$1"); shift
 private "$dir" || { echo "sandbox.sh: $dir can't be a sandbox (one of your own places)" >&2; exit 2; }
 mkdir -p "$dir"/{storage,tmp,paperboat,home,data,state,config,user/Documents}
 chmod 700 "$dir/paperboat"
