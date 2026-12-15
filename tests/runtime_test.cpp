@@ -48,12 +48,13 @@ std::vector<std::string> sessions() {
   return out;
 }
 
-// A runtime the shipped catalog has, on a backend this host has (podman, or the runtime's native interpreter).
-bool usable(const std::string& runtime, const std::string& backend) {
+// Why a runtime can't run on a backend here, or nothing when it can: one the shipped catalog has, on a backend this
+// host has (podman, or the runtime's native interpreter).
+std::string unusable(const std::string& runtime, const std::string& backend) {
   const Manifest* m = shipped().resolve(runtime);
-  if (!m) return false;
-  if (backend == "podman") return podman_ok();
-  return !which(m->native_requires).empty();
+  if (m && (backend == "podman" ? podman_ok() : !which(m->native_requires).empty())) return {};
+  if (m && backend == "podman") return runtime + " on podman: " + kNoPodman;
+  return runtime + " on " + backend + " is not available here";
 }
 
 // A lease and a client for one (runtime, backend, mode).
@@ -110,7 +111,7 @@ std::string text(const json& r) { return r["data"].is_object() ? r["data"].value
 }  // namespace
 
 TEST_CASE("an interrupt through a slow podman kill never stops the next cell (pb#114)", "[runtime]") {
-  if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
+  if (const auto why = unusable("julia", "podman"); !why.empty()) SKIP(why);
   Daemon d;
   // podman as the daemon runs it: `kill` takes 3 s (a loaded host), the rest as it is
   const fs::path bin = d.root / "bin";
@@ -164,7 +165,7 @@ TEST_CASE("an interrupt through a slow podman kill never stops the next cell (pb
 }
 
 TEST_CASE("one lease's slow podman kill holds up no other lease's interrupt", "[runtime]") {
-  if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
+  if (const auto why = unusable("julia", "podman"); !why.empty()) SKIP(why);
   Daemon d;
   const fs::path bin = d.root / "bin";  // podman as the daemon runs it: `kill` takes 5 s
   fs::create_directories(bin);
@@ -184,7 +185,7 @@ TEST_CASE("one lease's slow podman kill holds up no other lease's interrupt", "[
 }
 
 TEST_CASE("a daemon whose clock is not the runtime's never holds up a request (pb#114)", "[runtime]") {
-  if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
+  if (const auto why = unusable("julia", "podman"); !why.empty()) SKIP(why);
   // podman machine on macOS: the ipc folder is shared with a VM whose clock drifts. The runtime goes by the
   // daemon's count and its own clock, never the file's time.
   Rig rig("julia", "podman", "session");
@@ -212,7 +213,7 @@ TEST_CASE("a daemon whose clock is not the runtime's never holds up a request (p
 TEST_CASE("session mode", "[runtime]") {
   const auto runtime = GENERATE(std::string("python"), std::string("julia"));
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable(runtime, backend)) SKIP(runtime + " on " + backend + " is not available here");
+  if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
   INFO(runtime << " on " << backend);
   Rig rig(runtime, backend, "session");
   RuntimeClient& rt = *rig.rt;
@@ -469,7 +470,7 @@ TEST_CASE("session mode", "[runtime]") {
 TEST_CASE("station mode", "[runtime]") {
   const auto runtime = GENERATE(std::string("python"), std::string("julia"));
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable(runtime, backend)) SKIP(runtime + " on " + backend + " is not available here");
+  if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
   INFO(runtime << " on " << backend);
   Rig rig(runtime, backend, "station");
   RuntimeClient& rt = *rig.rt;
@@ -524,7 +525,7 @@ TEST_CASE("station mode", "[runtime]") {
 // cell (pyplot's figure numbers), or one displayed. Faked here: the image has no matplotlib.
 TEST_CASE("python: a figure says it isn't shown yet", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  if (const auto why = unusable("python", backend); !why.empty()) SKIP(why);
   INFO("python on " << backend);
   Rig rig("python", backend, "session");
   const auto err = [&](const std::string& code) {
@@ -554,7 +555,7 @@ TEST_CASE("python: a figure says it isn't shown yet", "[runtime]") {
 // imports them, writes a results file and reads it back, -0 and all.
 TEST_CASE("python: a session writes and reads a results file with paperboat.results", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  if (const auto why = unusable("python", backend); !why.empty()) SKIP(why);
   INFO("python on " << backend);
   Rig rig("python", backend, "session");
   CHECK(text(rig.rt->request("eval", {{"code",
@@ -572,7 +573,7 @@ TEST_CASE("python: a session writes and reads a results file with paperboat.resu
 // interpreter, as pip would; the runtimes started after it import it.
 TEST_CASE("python: the package volume's venv is on sys.path", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  if (const auto why = unusable("python", backend); !why.empty()) SKIP(why);
   INFO("python on " << backend);
   Rig rig("python", backend, "session");
   rig.rt->request("eval", {{"code",
@@ -615,7 +616,7 @@ pb.register("probe", Probe)
 // the background; every session after it loads that and has nothing of the runtime's own to compile.
 TEST_CASE("julia: the runtime loads precompiled from the package volume", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  if (const auto why = unusable("julia", backend); !why.empty()) SKIP(why);
   INFO("julia on " << backend);
   Rig rig("julia", backend, "session");
   const std::string root_module = "parentmodule(Main.PaperboatRuntime) === Main.PaperboatRuntime";  // a package, not an include
@@ -648,7 +649,7 @@ TEST_CASE("julia: the runtime loads precompiled from the package volume", "[runt
 // pb#89: variables names each type once and prints no more of a value than its summary shows.
 TEST_CASE("julia: variables is the same, and bounded", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  if (const auto why = unusable("julia", backend); !why.empty()) SKIP(why);
   INFO("julia on " << backend);
   Rig rig("julia", backend, "session");
   RuntimeClient& rt = *rig.rt;
@@ -690,7 +691,7 @@ TEST_CASE("julia: variables is the same, and bounded", "[runtime]") {
 TEST_CASE("a read-only project can be read but never written", "[runtime]") {
   const auto runtime = GENERATE(std::string("python"), std::string("julia"));
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable(runtime, backend)) SKIP(runtime + " on " + backend + " is not available here");
+  if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
   if (backend == "native" && ReadOnlyProject::mechanism().empty()) SKIP("no native sandbox for read-only projects here");
   INFO(runtime << " on " << backend);
   const bool jl = runtime == "julia";
@@ -758,7 +759,7 @@ TEST_CASE("a read-only project can be read but never written", "[runtime]") {
 // the user's own process natively), never root's or a subordinate id's. An example (`readonly`) still refuses.
 TEST_CASE("julia: a session with policy.writable_project writes into the opened folder as the user; an example's can't", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  if (const auto why = unusable("julia", backend); !why.empty()) SKIP(why);
   INFO("julia on " << backend);
   Daemon d;
   const fs::path project = d.root / "opened";
@@ -826,7 +827,7 @@ TEST_CASE("julia: a session with policy.writable_project writes into the opened 
 // mount over the writable project. Natively the runtime is the user's own process: nothing keeps it, and the lease says so.
 TEST_CASE("python: readonly_paths keeps an app's own folder in a writable project read-only", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  if (const auto why = unusable("python", backend); !why.empty()) SKIP(why);
   INFO("python on " << backend);
   Daemon d;
   const fs::path hub = d.root / "hub";
@@ -884,7 +885,7 @@ for what, f in [
 // including file, else the working folder.
 TEST_CASE("julia: a session has include and eval", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  if (const auto why = unusable("julia", backend); !why.empty()) SKIP(why);
   INFO("julia on " << backend);
   Rig rig("julia", backend, "session");
   RuntimeClient& rt = *rig.rt;
@@ -912,7 +913,7 @@ TEST_CASE("julia: a session has include and eval", "[runtime]") {
 TEST_CASE("a long state folder still gives a socket the runtime can listen on", "[runtime]") {
   const auto runtime = GENERATE(from_range(sessions()));
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable(runtime, backend)) SKIP(runtime + " on " + backend + " is not available here");
+  if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
   INFO(runtime << " on " << backend);
   Daemon d;
   d.state = d.root / std::string(100, 'h') / "state";
@@ -927,7 +928,7 @@ TEST_CASE("a long state folder still gives a socket the runtime can listen on", 
 // pb#90: `paperboat package add julia <git url>` adds from the URL, as Pkg does (for you, in every folder: user scope only).
 TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  if (const auto why = unusable("julia", backend); !why.empty()) SKIP(why);
   INFO("julia on " << backend);
   Daemon d;
   d.start();
@@ -968,7 +969,7 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
 // session in any folder (Julix's, Malachite's) loads it with `using`. Natively the depot is the same shared volume.
 TEST_CASE("julia: a package added for every folder loads in every folder's session (pb#257)", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  if (const auto why = unusable("julia", backend); !why.empty()) SKIP(why);
   INFO("julia on " << backend);
   Daemon d;
   d.start();
@@ -1005,7 +1006,7 @@ TEST_CASE("julia: a package added for every folder loads in every folder's sessi
 // @paperboat has is refused by Pkg's resolver on a scratch copy, and @paperboat stays as it was. A folder's own Julia
 // environment (its Project.toml, Julia's and not Paperboat's: user scope only, 2026-12-06) still wins in its folder.
 TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a folder's own Project.toml wins there (pb#257)", "[runtime]") {
-  if (!usable("julia", "podman")) SKIP("julia on podman is not available here");
+  if (const auto why = unusable("julia", "podman"); !why.empty()) SKIP(why);
   Daemon d;
   d.start();
   const fs::path depot = d.state / "deps" / "julia-1-11" / "shared";
@@ -1113,7 +1114,7 @@ TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a f
 // constraints, all of a package's together, and a conflict changes nothing. Offline: the wheels are the test's own.
 TEST_CASE("python: a package for the user imports in every folder's session; a conflict changes nothing (pb#158)", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  if (const auto why = unusable("python", backend); !why.empty()) SKIP(why);
   INFO(backend);
   if (backend == "native" && !ProcessRunner::run_sync({"python3", "-c", "import venv, ensurepip"}, {}, {}, 30s).ok()) SKIP("the host's python3 has no venv");
   Daemon d;
@@ -1203,7 +1204,7 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
 // takes effect after a restart.
 TEST_CASE("julia: a package added for the user while a session runs loads in it, no restart (pb#258)", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("julia", backend)) SKIP("julia on " + backend + " is not available here");
+  if (const auto why = unusable("julia", backend); !why.empty()) SKIP(why);
   INFO("julia on " << backend);
   Daemon d;
   d.start();
@@ -1236,7 +1237,7 @@ TEST_CASE("julia: a package added for the user while a session runs loads in it,
 
 TEST_CASE("python: a package added for the user while a session runs imports in it once its caches are cleared; an update waits for a restart (pb#258)", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  if (const auto why = unusable("python", backend); !why.empty()) SKIP(why);
   INFO(backend);
   if (backend == "native" && !ProcessRunner::run_sync({"python3", "-c", "import venv, ensurepip"}, {}, {}, 30s).ok()) SKIP("the host's python3 has no venv");
   Daemon d;
@@ -1303,7 +1304,7 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
 // what needs it, and the user venv is every folder's).
 TEST_CASE("python: re-adding a package another one needs records it was there, and its remove leaves it (pb#158)", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable("python", backend)) SKIP("python on " + backend + " is not available here");
+  if (const auto why = unusable("python", backend); !why.empty()) SKIP(why);
   INFO(backend);
   if (backend == "native" && !ProcessRunner::run_sync({"python3", "-c", "import venv, ensurepip"}, {}, {}, 30s).ok()) SKIP("the host's python3 has no venv");
   Daemon d;
@@ -1382,7 +1383,7 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
 TEST_CASE("two daemons with sockets in one folder keep their leases' sockets apart", "[runtime]") {
   const auto runtime = GENERATE(from_range(sessions()));
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
-  if (!usable(runtime, backend)) SKIP(runtime + " on " + backend + " is not available here");
+  if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
   INFO(runtime << " on " << backend);
   Daemon a, b;
   b.socket = a.socket.parent_path() / "b.sock";

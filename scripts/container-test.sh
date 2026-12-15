@@ -9,8 +9,12 @@ cd "$(dirname "$0")/.."
 scripts/sandbox.sh --check
 dir=${BUILD_DIR:-build}
 [ -x "$dir/tests/paperboat_container_tests" ] || { echo "container-test.sh: no $dir/tests/paperboat_container_tests: run scripts/build.sh first" >&2; exit 1; }
+# macOS: a sandbox has no podman, so the podman cases say "skipped on macOS" (#418); its timeout is new in macOS 26
+[ "$(uname)" != Darwin ] || echo "container-test.sh: on macOS a sandbox has no podman: its cases are skipped (#418)" >&2
+run=(nice -n 15 "$dir/tests/paperboat_container_tests" "$@")
+[ "$(uname)" = Darwin ] && ! command -v timeout >/dev/null || run=(timeout -s ABRT -k 30s "${CONTAINER_TEST_TIMEOUT:-20m}" "${run[@]}")
 code=0
-timeout -s ABRT -k 30s "${CONTAINER_TEST_TIMEOUT:-20m}" nice -n 15 "$dir/tests/paperboat_container_tests" "$@" || code=$?
+"${run[@]}" || code=$?
 if [ $code -eq 124 ]; then
   echo "container-test.sh: still running after ${CONTAINER_TEST_TIMEOUT:-20m}: stopped. Its daemon's and runtimes' logs:" >&2
   for f in "${TMPDIR:-/tmp}"/pb-ct-*/daemon.log "${TMPDIR:-/tmp}"/pb-ct-*/state/leases/*/log.txt; do
