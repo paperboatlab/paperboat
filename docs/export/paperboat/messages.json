@@ -28,6 +28,19 @@
       "fix": "Pick one of the commands it lists; paperboat help <group> says what each does."
     },
     {
+      "id": "paperboat.msg.no-command-no-build",
+      "level": "error",
+      "from": "server",
+      "title": "no command '{command}' · {app} adds it, and has no release for {platform} yet",
+      "params": {
+        "command": "the word typed",
+        "app": "the app whose command it is",
+        "platform": "this machine's system and processor, as in an archive's name"
+      },
+      "meaning": "The command is an app's own, that app isn't installed, and the app's newest release (on your update channel) has no archive for this machine, so installing it would fail.",
+      "fix": "Wait for a release of the app for this system; paperboat app list says which apps can be installed here."
+    },
+    {
       "id": "paperboat.msg.no-command-install-app",
       "level": "error",
       "from": "server",
@@ -363,6 +376,18 @@
       },
       "meaning": "The app is in the registry but not installed.",
       "fix": "Install it with the command it gives."
+    },
+    {
+      "id": "paperboat.msg.app-no-build",
+      "level": "error",
+      "from": "server",
+      "title": "{app} is not installed · {app} has no release for {platform} yet",
+      "params": {
+        "app": "the app",
+        "platform": "this machine's system and processor, as in an archive's name"
+      },
+      "meaning": "The app is in the registry but not installed, and its newest release (on your update channel) has no archive for this machine, so installing it would fail.",
+      "fix": "Wait for a release of the app for this system; paperboat app list says which apps can be installed here."
     },
     {
       "id": "paperboat.msg.checkout-missing",

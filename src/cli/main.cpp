@@ -298,6 +298,7 @@ int run_app_command(const Command& c, const std::vector<std::string>& raw) {
 }
 
 std::vector<toml::table> app_entries();
+bool no_build_here(const toml::table& e);
 
 // A word no command has: if an app in the registry adds it (apps.toml `commands`), say which to install.
 Failure unknown_command(const std::vector<std::string>& pos) {
@@ -308,6 +309,8 @@ Failure unknown_command(const std::vector<std::string>& pos) {
         for (const auto& c : *cmds)
           if (c.value_or(std::string()) == w) {
             const std::string app = e["name"].value_or(std::string());
+            // its newest release has no archive for this machine, by the releases already kept: the install would fail (#636)
+            if (no_build_here(e)) return say("paperboat.msg.no-command-no-build", {{"command", w}, {"app", app}, {"platform", host_platform()}}, 2, {{"app", app}});
             return say("paperboat.msg.no-command-install-app", {{"command", w}, {"app", app}}, 2, {{"app", app}});
           }
     }
@@ -985,14 +988,32 @@ json release_json(const json& rel) {
   return {{"version", version}, {"tag", tag}, {"prerelease", rel.value("prerelease", false)}, {"url", rel.value("html_url", std::string())}, {"assets", assets}, {"files", files}};
 }
 
-// GitHub's releases of `repo` that aren't drafts, as release_json makes them; throws when GitHub can't be reached.
-std::vector<json> releases_list(const std::string& repo, std::chrono::seconds max_age = {}, json* stale = nullptr) {
-  const json all = releases_of(repo, max_age, stale);
-  if (!all.is_array()) throw say("paperboat.msg.github-unreachable", {{"what", "the releases of " + github_slug(repo)}});
+// GitHub's releases as release_json makes them, drafts left out.
+std::vector<json> listed(const json& all) {
   std::vector<json> out;
   for (const auto& rel : all)
     if (!rel.value("draft", false)) out.push_back(release_json(rel));
   return out;
+}
+
+// GitHub's releases of `repo` that aren't drafts, as release_json makes them; throws when GitHub can't be reached.
+std::vector<json> releases_list(const std::string& repo, std::chrono::seconds max_age = {}, json* stale = nullptr) {
+  const json all = releases_of(repo, max_age, stale);
+  if (!all.is_array()) throw say("paperboat.msg.github-unreachable", {{"what", "the releases of " + github_slug(repo)}});
+  return listed(all);
+}
+
+// The releases of `repo` an earlier ask kept, with no request to GitHub: nullopt when none is kept (never asked, or the
+// repo has none), so a caller keeps the words it had.
+std::optional<std::vector<json>> kept_releases(const std::string& repo) {
+  std::string key = github_slug(repo);
+  std::ranges::replace(key, '/', '_');
+  try {
+    const json all = json::parse(std::ifstream(paths::home() / "cache" / "releases" / (key + ".json")));
+    if (all.is_array()) return listed(all);
+  } catch (const std::exception&) {
+  }
+  return std::nullopt;
 }
 
 std::vector<channels::Release> as_releases(const std::vector<json>& list) {
@@ -1040,6 +1061,47 @@ json newest_by_channel(const std::vector<json>& list) {
 json newest_to_install(const std::string& repo, std::chrono::seconds max_age = {}, json* stale = nullptr) {
   const auto list = releases_list(repo, max_age, stale);
   return release_of(list, channels::newest(channel(), as_releases(list)));
+}
+
+std::vector<update::Asset> release_files(const json& rel);
+
+// An app's archive among a release's files for `platform`: `<app>-<version>-<os>-<cpu>.tar.gz`, or for Linux x86_64 the plain
+// `<app>-<version>.tar.gz` of the releases before per-platform names (pb#415); files.end() when it has none.
+std::vector<update::Asset>::const_iterator find_archive(const std::vector<update::Asset>& files, const std::string& app, const std::string& version,
+                                                         const std::string& platform) {
+  auto it = std::ranges::find(files, app + "-" + version + "-" + platform + ".tar.gz", &update::Asset::name);
+  if (it == files.end() && platform == "linux-x86_64") it = std::ranges::find(files, app + "-" + version + ".tar.gz", &update::Asset::name);
+  return it;
+}
+
+// Whether `rel` has the archive of `app` for `platform`.
+bool has_archive(const std::string& app, const json& rel, const std::string& platform) {
+  const auto files = release_files(rel);
+  return find_archive(files, app, rel["version"].get<std::string>(), platform) != files.end();
+}
+
+// Whether this registry app's newest release on the user's channel has no archive for this machine, by the release list
+// already kept: no request to GitHub, so false when none is kept or the app has no release (today's words then). An
+// app from an index installs from its package, not from a release.
+bool no_build_here(const toml::table& e) {
+  const std::string app = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
+  if (repo.empty() || (index_app(app) && channel() == "release")) return false;
+  const auto list = kept_releases(repo);
+  if (!list) return false;
+  const json rel = release_of(*list, channels::newest(channel(), as_releases(*list)));
+  return !rel.is_null() && !has_archive(app, rel, host_platform());
+}
+
+// An app that isn't installed, said as app open and app update say it: with the install to run, unless the newest release
+// has nothing for this machine, and then that (#637).
+[[noreturn]] void app_missing(const std::string& app) {
+  bool no_build = false;
+  try {
+    no_build = no_build_here(registry_entry(app));
+  } catch (const std::exception&) {
+  }
+  if (no_build) throw say("paperboat.msg.app-no-build", {{"app", app}, {"platform", host_platform()}}, 2);
+  throw say("paperboat.msg.app-not-installed", {{"app", app}}, 2);
 }
 
 // A session: an app server paperboat started, one record in <runtime dir>/sessions.
@@ -1457,6 +1519,31 @@ int paperboat_launcher(Args& a) {
   return 0;
 }
 
+// What this machine is as a runtime's `native.cannot` says it: macos, linux or windows (host_platform's os, so a test can name one).
+std::string cannot_system() {
+  const std::string os = host_platform().substr(0, host_platform().find('-'));
+  return os == "darwin" ? "macos" : os;
+}
+
+// Why an app's runtimes can't run on this machine at all, one line each: a session or station runtime whose manifest
+// says it cannot here (`native.cannot`) has no container to fall back on, as a Mac's containers don't serve sessions
+// (Manager::serves). The app installs and opens, but nothing in it can check or simulate (#635).
+std::vector<std::string> runtimes_that_cannot(const toml::table& e) {
+  std::vector<std::string> why;
+  const Catalog catalog = default_catalog();
+  if (const auto* rts = e["runtimes"].as_array())
+    for (const auto& r : *rts)
+      if (const Manifest* m = catalog.resolve(r.value_or(std::string())); m && (m->has_mode("session") || m->has_mode("station")))
+        if (const auto it = m->native_cannot.find(cannot_system()); it != m->native_cannot.end()) why.push_back(it->second);
+  return why;
+}
+
+// Said when such an app is installed or opened (stderr, so --json stays one document).
+void say_cannot_run(const toml::table& e) {
+  for (const auto& why : runtimes_that_cannot(e))
+    std::cerr << "paperboat: " << e["label"].value_or(e["name"].value_or(std::string("the app"))) << " opens here, but can't check or simulate yet: " << why << "\n";
+}
+
 // The runtimes an app uses, pulled now so its first cell doesn't wait; they would be pulled when needed anyway.
 // One the catalog doesn't offer (none by that name, or enabled = false) is skipped, said so.
 void pull_runtimes(Args& a, const toml::table& e) {
@@ -1468,6 +1555,7 @@ void pull_runtimes(Args& a, const toml::table& e) {
         std::cerr << "paperboat: " << rt << " skipped: this Paperboat doesn't offer it\n";
         continue;
       }
+      if (const Manifest* m = catalog.resolve(rt); m && (m->has_mode("session") || m->has_mode("station")) && m->native_cannot.contains(cannot_system())) continue;  // said once, by say_cannot_run
       try {
         if (!a.json_out) std::cerr << "pulling " << rt << "…\n";
         daemon(a).call("pull", {{"runtime", rt}});
@@ -1493,8 +1581,7 @@ void install_release(const std::string& app, const json& rel) {
   const std::string version = rel["version"].get<std::string>(), platform = host_platform();
   const auto files = release_files(rel);
   std::string asset = app + "-" + version + "-" + platform + ".tar.gz";
-  auto it = std::ranges::find(files, asset, &update::Asset::name);
-  if (it == files.end() && platform == "linux-x86_64") it = std::ranges::find(files, app + "-" + version + ".tar.gz", &update::Asset::name);
+  const auto it = find_archive(files, app, version, platform);
   if (it == files.end()) throw say("paperboat.msg.release-no-asset", {{"app", app}, {"version", version}, {"asset", asset}, {"url", rel["url"].get<std::string>()}});
   asset = it->name;
   const std::string sha = update::expected_sha256(*it, release_sums(files, {*it}));
@@ -1576,12 +1663,16 @@ int app_list(Args& a) {
     // beta and release); false: no release of any kind yet (planned); null: GitHub out of reach, or an app with no repo
     // (one of your own, from its folder). On release, an index's app: its package's newest version
     // there. `newest`: each channel's newest, for the Launcher's one rule (channel.ts offerOf).
-    json available = nullptr, stale = nullptr, newest = nullptr;  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
+    // no_build: the versions of its releases that have no archive for this machine (platform), by the releases it just read;
+    // the newest of the channel among them is no install that can succeed here (#637), nor an update (#624)
+    json available = nullptr, stale = nullptr, newest = nullptr, no_build = json::array();  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
     const std::string ch = channel();
     try {
       if (!repo.empty()) {
         const auto list = releases_list(repo, max_age, &stale);
         newest = newest_by_channel(list);
+        for (const auto& r : list)
+          if (!has_archive(name, r, host_platform())) no_build.push_back(r["version"]);
         available = newest[ch].is_null() ? json(false) : newest[ch];
       }
     } catch (const Failure&) {
@@ -1590,6 +1681,7 @@ int app_list(Args& a) {
       available = from_index->version;
       if (!newest.is_object()) newest = {{"release", nullptr}, {"beta", nullptr}, {"dev", nullptr}};
       newest["release"] = from_index->version;
+      no_build = json::array();  // it installs from its package, not from a release
     }
     json rts = json::array();
     const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e), views = app_views(e);
@@ -1599,7 +1691,7 @@ int app_list(Args& a) {
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"platform", host_platform()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -1613,13 +1705,18 @@ int app_list(Args& a) {
     if (source == "checkout") return "your checkout " + i["from"].get<std::string>();
     if (source == "file" || source == "folder") return "from a " + source + " · unverified";
     if (source == "release") return "a GitHub release";
+    if (i.is_null() && x["available"].is_string() && std::ranges::find(x["no_build"], x["available"]) != x["no_build"].end())
+      return x["name"].get<std::string>() + " has no release for " + x["platform"].get<std::string>() + " yet";
     return "GitHub releases";
   };
   std::vector<std::vector<std::string>> rows;
   for (const auto& x : out) {
     const json& i = x["installed"];
+    // the channel's newest has no archive for this machine: no install that can succeed (#637)
+    const bool no_build = x["available"].is_string() && std::ranges::find(x["no_build"], x["available"]) != x["no_build"].end();
     const std::string state = x["sessions"].get<int>() ? "running" : !i.is_null()          ? "installed"
                                                                  : x["available"] == false ? "not on " + channel()
+                                                                 : no_build                ? "no build"
                                                                                            : "available";
     std::string ver = i.is_null() ? (x["available"].is_string() ? x["available"].get<std::string>() : "") : !i["from"].get<std::string>().empty() ? "checkout"
                                                                                                                                                   : i["version"].get<std::string>();
@@ -1710,6 +1807,7 @@ void finish_app_install(Args& a, const std::string& app, const toml::table& e, c
   write_marker(app, version, from);
   write_desktop_entry(app, e, !from.empty());
   pull_runtimes(a, e);
+  say_cannot_run(e);
   install_waiting(a);  // the kinds it declares may be what packages' add-ons wait for
   sync_pins(a, app);   // the packages that come with it
   if (const auto m = tool_missing(e))  // installed all the same: it opens once that is here
@@ -1919,7 +2017,7 @@ int app_update(Args& a) {
   const std::string app = need_arg(a, "app");
   const toml::table e = registry_entry(app);
   const json i = installed(app);
-  if (i.is_null()) throw say("paperboat.msg.app-not-installed", {{"app", app}}, 2);
+  if (i.is_null()) app_missing(app);
   // beta and dev: the channel's offer (channel.hpp), the newest of the app's GitHub releases on it when that is newer
   // than this one; its package from an index has only releases
   if (const std::string ch = channel(), repo = e["repo"].value_or(std::string()); ch != "release" && i["from"].get<std::string>().empty() && !repo.empty()) {
@@ -2051,7 +2149,7 @@ int app_uninstall(Args& a) {
 json open_app(Args& a, const std::string& app, const fs::path& project, bool& fresh, const std::string& query = "",
               const std::string& example = "") {
   registry_entry(app);
-  if (installed(app).is_null()) throw say("paperboat.msg.app-not-installed", {{"app", app}}, 2);
+  if (installed(app).is_null()) app_missing(app);
   json s = nullptr;
   {
     const AppLock lock(app);
@@ -2078,6 +2176,7 @@ int app_open(Args& a) {
   if (!start && !fs::is_directory(project)) throw say("paperboat.msg.not-a-folder", {{"path", project.string()}}, 2);
   bool fresh = false;
   const json s = open_app(a, app, project, fresh, "", start ? "" : example_at(project));
+  say_cannot_run(registry_entry(app));
   if (a.json_out) return print_json(s), 0;
   std::cout << (fresh ? "started " : "running ") << s["id"].get<std::string>() << " on " << (s["project"].get<std::string>().empty() ? "its Start page" : s["project"].get<std::string>()) << " · "
             << s["url"].get<std::string>() << "\n";
@@ -8343,6 +8442,23 @@ int paperboat_help(Args& a) {
   return 0;
 }
 
+// A word that starts commands (`package`), alone or with --help: those commands with their usage, as `paperboat help`
+// lists that section. False when no command starts with the word.
+bool group_help(const std::string& w, bool json_out) {
+  json out = json::array();
+  for (const auto& c : registry())
+    if (!c.tui && c.name.starts_with(w + " "))
+      out.push_back({{"id", c.id}, {"name", c.name}, {"args", c.args}, {"desc", c.desc}, {"group", c.group}, {"app", app_of(c)}, {"alias", c.alias}, {"tui", c.tui}});
+  if (out.empty()) return false;
+  if (json_out) return print_json(out), true;
+  for (const auto& c : out) {
+    const std::string usage = c["name"].get<std::string>() + (c["args"].get<std::string>().empty() ? "" : " " + c["args"].get<std::string>());
+    if (usage.size() < 56) std::cout << "  " << usage << std::string(56 - usage.size(), ' ') << c["desc"].get<std::string>() << "\n";
+    else std::cout << "  " << usage << "\n  " << std::string(56, ' ') << c["desc"].get<std::string>() << "\n";
+  }
+  return true;
+}
+
 // The terminal UI (apps/cli, bundled to share/paperboat/cli/main.js; dist/main.js in a checkout's
 // build): exec node on it with PAPERBOAT_BIN set. Returns only when it can't run: then the help.
 void launch_tui() {
@@ -8605,6 +8721,7 @@ int main(int argc, char** argv) {
         a.cmd = find_id("paperboat.help");
         return paperboat_help(a);
       }
+      if (a.pos.size() == 1 && group_help(a.pos[0], a.json_out)) return 0;  // `package`, `package --help` (#642)
       throw unknown_command(a.pos);
     }
     if (a.has("--help")) {

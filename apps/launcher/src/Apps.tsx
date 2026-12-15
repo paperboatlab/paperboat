@@ -21,7 +21,7 @@ import type {Goto} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
 import {appIcon} from './Packages.tsx';
-import {offerOf, pickOf, shortVersion} from './channel.ts';
+import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
 import {updateLabel} from './update.ts';
 import {runtimeTag} from './runsAs.ts';
 
@@ -339,18 +339,24 @@ function AppCard({
   // what the selected channel offers, by the rule Check for updates follows too (channel.ts; the owner, 2026-12-13),
   // from each channel's newest, so a channel changed in Settings shows here at once
   const newest = a.newest ?? (typeof a.available === 'string' ? {[channel]: a.available} : null);
-  const offer = a.installed && !linked ? offerOf(channel, a.installed, newest) : null;
+  const offered = a.installed && !linked ? offerOf(channel, a.installed, newest) : null;
+  // the channel's newest has no archive for this computer: no update to click, said so (#624)
+  const noUpdateBuild = hasNoBuild(a.no_build, offered);
+  const offer = noUpdateBuild ? null : offered;
   const newer = offer?.version ?? '';
   // what installing takes on this channel; an index's app on release: its package's version (`available`)
   const available =
     a.source === 'index' && channel === 'release' ? a.available : a.newest ? (pickOf(channel, a.newest)?.version ?? false) : a.available;
   const absent = !a.installed && available === false; // no release of any kind yet: greyed, a checkout still installs
+  // its newest has no archive for this computer: no Install that can succeed, a checkout still installs (#637)
+  const noBuild = !a.installed && typeof available === 'string' && hasNoBuild(a.no_build, {version: available});
+  const platform = a.platform ?? 'this computer';
   const items: MenuEntry[] = [
     {id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom},
   ];
   if (a.installed) items.push('-', {id: 'rm', label: `Uninstall ${a.label} (your projects stay)`, icon: 'trash', run: onUninstall});
   return (
-    <article ref={card} className={`acard app-${a.name}${absent ? ' absent' : ''}${picked ? ' picked' : ''}`}>
+    <article ref={card} className={`acard app-${a.name}${absent || noBuild ? ' absent' : ''}${picked ? ' picked' : ''}`}>
       <div className="ahead">
         <AppMark app={a.name} icon={appIcon(a)} size={56} idle={!session} label={a.label} />
         {job ? (
@@ -360,7 +366,17 @@ function AppCard({
         ) : (
           <Pill
             state={a.installed ? 'idle' : 'plain'}
-            label={a.installed ? 'installed' : absent ? 'no release yet' : a.source === 'index' ? 'in the index' : 'available'}
+            label={
+              a.installed
+                ? 'installed'
+                : absent
+                  ? 'no release yet'
+                  : noBuild
+                    ? 'no build'
+                    : a.source === 'index'
+                      ? 'in the index'
+                      : 'available'
+            }
           />
         )}
       </div>
@@ -397,6 +413,8 @@ function AppCard({
                 <span className="mono">{linked ? 'your checkout' : a.installed.version}</span>
               ) : absent ? (
                 <span className="muted">no release yet</span>
+              ) : noBuild ? (
+                <span className="muted">no build for {platform} yet</span>
               ) : (
                 <span className="muted">{available ? <span className="mono">{available}</span> : 'from the newest release'}</span>
               )}
@@ -423,12 +441,16 @@ function AppCard({
             )}
             {linked ? (
               <span className="muted small">updates with git, not the index</span>
+            ) : // only when there is one (M1; QA of 0.6.0, N6: Update on the newest did nothing)
+            newer ? (
+              <Key size="sm" kind="primary" icon="cloud-download" title={newer} onClick={onUpdate}>
+                {updateLabel(offer!)}
+              </Key>
             ) : (
-              // only when there is one (M1; QA of 0.6.0, N6: Update on the newest did nothing)
-              newer && (
-                <Key size="sm" kind="primary" icon="cloud-download" title={newer} onClick={onUpdate}>
-                  {updateLabel(offer!)}
-                </Key>
+              noUpdateBuild && (
+                <span className="muted small">
+                  {offered!.version} has no build for {platform} yet
+                </span>
               )
             )}
           </>
@@ -437,8 +459,8 @@ function AppCard({
             size="sm"
             kind="primary"
             busy={Boolean(job)}
-            disabled={absent}
-            title={absent ? `${a.label} has no release yet` : undefined}
+            disabled={absent || noBuild}
+            title={absent ? `${a.label} has no release yet` : noBuild ? `${a.label} has no release for ${platform} yet` : undefined}
             onClick={onInstall}
           >
             Install

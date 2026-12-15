@@ -2,7 +2,7 @@
 // (the owner, 2026-12-13; hub note "Launcher self-update").
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {isNightly, offerOf, onChannel, pickOf, shortVersion, streamOf} from '../src/channel.ts';
+import {hasNoBuild, isNightly, offerOf, onChannel, pickOf, shortVersion, streamOf} from '../src/channel.ts';
 
 // The owner's example in real numbers: Articula installed at release K; newest release J; newest beta K beta; main at
 // commit I, last night's nightly.
@@ -107,4 +107,14 @@ test('dev follows main: a nightly built after a beta or rc of the next version i
   assert.deepEqual(offerOf('dev', at(later), {release: '0.7.0', nightly: '0.7.1-nightly.202612160215.g7654321'}), {
     version: '0.7.1-nightly.202612160215.g7654321',
   });
+});
+
+// #624: a channel's newest with no archive for this computer is no offer (`app list`'s no_build names those versions)
+test('a pick or an offer with no build for this computer is said so; a nightly of main and a version with a build are not', () => {
+  const noBuild = ['0.7.0'];
+  assert.equal(hasNoBuild(noBuild, offerOf('release', at('0.6.0'), {release: '0.7.0'})), true);
+  assert.equal(hasNoBuild(noBuild, pickOf('release', {release: '0.6.0'})), false);
+  assert.equal(hasNoBuild(undefined, pickOf('release', {release: '0.7.0'})), false);
+  assert.equal(hasNoBuild(noBuild, {version: 'main 0123456', commit: '0123456'}), false);
+  assert.equal(hasNoBuild(noBuild, null), false);
 });

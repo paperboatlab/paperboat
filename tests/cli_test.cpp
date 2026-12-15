@@ -1686,6 +1686,107 @@ TEST_CASE("app install from a release takes the archive for this machine, never 
   fs::remove_all(kHome);
 }
 
+// #636, #637, #624: an app whose newest release has no archive for this machine isn't offered to install. The words
+// come from the release list already kept (no request to GitHub); where none is kept, today's words stay.
+TEST_CASE("an app whose newest release has no archive for this machine is not offered to install", "[cli]") {
+  const fs::path data = kHome / "data", gh = kHome / "github";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\ncommands = [\"demoword\"]\n";
+  fs::create_directories(gh / "repos" / "x" / "demo");
+  const auto publish = [&](const json& assets) {
+    std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"}, {"assets", assets}}}.dump();
+  };
+  const json linux_only = json::array({{{"name", "demo-1.0.0-linux-x86_64.tar.gz"}, {"browser_download_url", "file:///x"}, {"size", 1}}});
+  const std::vector<std::pair<std::string, std::string>> mac{{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}}, online{{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PAPERBOAT_GITHUB_API", "file://" + gh.string()}};
+  const std::string words_install = "no command 'demoword' · `paperboat app install demo` adds it", words_open = "demo is not installed · paperboat app install demo";
+
+  SECTION("no list kept: today's words, and nothing is asked of GitHub") {
+    publish(linux_only);
+    CHECK_THAT(cli({"demoword"}, data, mac).stderr_text, ContainsSubstring(words_install));
+    CHECK_THAT(cli({"app", "open", "demo"}, data, mac).stderr_text, ContainsSubstring(words_open));
+    CHECK_FALSE(fs::exists(kHome / "cache" / "releases"));  // the open and the unknown word asked nothing, so kept nothing
+  }
+  SECTION("a kept list whose newest has no darwin-arm64 archive") {
+    publish(linux_only);
+    REQUIRE(cli({"app", "list"}, data, online).ok());  // keeps the list
+    fs::remove_all(gh);                                 // GitHub is gone: what follows reads only what is kept
+    const auto word = cli({"demoword"}, data, mac);
+    CHECK(word.exit_code == 2);
+    CHECK_THAT(word.stderr_text, ContainsSubstring("no command 'demoword' · demo adds it, and has no release for darwin-arm64 yet"));
+    CHECK_THAT(word.stderr_text, !ContainsSubstring("app install"));
+    const auto open = cli({"app", "open", "demo"}, data, mac);
+    CHECK(open.exit_code == 2);
+    CHECK_THAT(open.stderr_text, ContainsSubstring("demo is not installed · demo has no release for darwin-arm64 yet"));
+    CHECK_THAT(open.stderr_text, !ContainsSubstring("app install"));
+    // the same list on a machine it has an archive for: the install is offered as before
+    CHECK_THAT(cli({"demoword"}, data, {{"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}}).stderr_text, ContainsSubstring(words_install));
+    CHECK_THAT(cli({"app", "open", "demo"}, data, {{"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}}).stderr_text, ContainsSubstring(words_open));
+  }
+  SECTION("app list marks it, and names the versions with no build for the Launcher") {
+    publish(linux_only);
+    const auto table = cli({"app", "list"}, data, online);
+    CHECK_THAT(table.stdout_text, ContainsSubstring("no build"));
+    CHECK_THAT(table.stdout_text, ContainsSubstring("demo has no release for darwin-arm64 yet"));
+    const auto j = json::parse(cli({"app", "list", "--json"}, data, online).stdout_text);
+    REQUIRE(j.size() == 1);
+    CHECK(j[0]["no_build"] == json::array({"1.0.0"}));
+    CHECK(j[0]["platform"] == "darwin-arm64");
+    CHECK(j[0]["available"] == "1.0.0");  // what the Launcher's card holds against no_build: no Install, no Update
+    const auto here = json::parse(cli({"app", "list", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}, {"PAPERBOAT_GITHUB_API", "file://" + gh.string()}}).stdout_text);
+    CHECK(here[0]["no_build"] == json::array());  // linux-x86_64 has its archive
+    publish(json::array({{{"name", "demo-1.0.0-darwin-arm64.tar.gz"}, {"browser_download_url", "file:///x"}, {"size", 1}}}));
+    const auto built = json::parse(cli({"app", "list", "--json", "--refresh"}, data, online).stdout_text);
+    CHECK(built[0]["no_build"] == json::array());
+    CHECK_THAT(cli({"app", "list"}, data, online).stdout_text, ContainsSubstring("available"));
+  }
+  fs::remove_all(kHome);
+}
+
+// #642: a word that starts commands lists them, alone or with --help; a word nothing starts is still no command.
+TEST_CASE("a group word alone, or with --help, lists the group's commands", "[cli]") {
+  for (const auto& args : std::vector<std::vector<std::string>>{{"package"}, {"package", "--help"}}) {
+    const auto r = cli(args);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK_THAT(r.stdout_text, ContainsSubstring("package list"));
+    CHECK_THAT(r.stdout_text, ContainsSubstring("package add"));
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("app open"));
+    CHECK(r.stderr_text.empty());
+  }
+  const auto j = json::parse(cli({"app", "--json"}).stdout_text);
+  CHECK(j.size() > 3);
+  for (const auto& c : j) CHECK(c["name"].get<std::string>().starts_with("app "));
+  CHECK(cli({"nonsense", "--help"}).exit_code == 2);
+}
+
+// #635: Articula installs and opens on a Mac, but omc can't run there: it says so, and why, once at each.
+TEST_CASE("an app whose runtime can't run on this system says it can't check or simulate", "[cli]") {
+  const fs::path data = kHome / "data", gh = kHome / "github", rel = kHome / "release", tgz = rel / "demo-1.0.0-darwin-arm64.tar.gz";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  fs::create_directories(rel / "demo-1.0.0" / "bin");
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\nruntimes = [\"omc@1.27\"]\n";
+  std::ofstream(rel / "demo-1.0.0" / "bin" / "serve") << "#!/bin/sh\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
+  fs::permissions(rel / "demo-1.0.0" / "bin" / "serve", fs::perms::owner_all);
+  fs::create_directories(kHome / "folder");
+  REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", rel.string(), "demo-1.0.0"}).ok());
+  fs::create_directories(gh / "repos" / "x" / "demo");
+  std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"}, {"assets", {{{"name", "demo-1.0.0-darwin-arm64.tar.gz"}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", 1}}}}}}.dump();
+  const std::string said = "Demo opens here, but can't check or simulate yet: OpenModelica can't run on a Mac yet";
+  const auto install = cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}});
+  INFO(install.stdout_text << install.stderr_text);
+  REQUIRE(install.ok());
+  CHECK_THAT(install.stderr_text, ContainsSubstring(said));
+  CHECK_THAT(install.stderr_text, !ContainsSubstring("it is pulled when first used"));
+  const auto open = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}});
+  INFO(open.stdout_text << open.stderr_text);
+  REQUIRE(open.ok());
+  CHECK_THAT(open.stderr_text, ContainsSubstring(said));
+  CHECK(cli({"session", "stop", json::parse(open.stdout_text)["id"].get<std::string>()}, data).ok());
+  fs::remove_all(kHome);
+}
+
 // The update channels (the owner, 2026-12-13; hub note "Launcher self-update"), on an app's GitHub releases: the owner's
 // example, demo installed at release K (1.0.0), its newest release J (1.1.0), its newest beta K beta (1.0.0-beta.2)
 // and last night's nightly of main I. app list says each channel's newest (beta: of beta and release; dev: of all
