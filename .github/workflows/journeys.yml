@@ -135,7 +135,8 @@ jobs:
         working-directory: journeys
       # the guard first: a run only ever wipes folders it made (owned.ts), never the user's own; and a release's Linux
       # archive only, never a Mac's beside it (archives.ts)
-      - run: node --test --experimental-strip-types owned.test.ts archives.test.ts
+      # one file after the other: owned.test.ts lists /tmp, where archives.test.ts makes its folder
+      - run: node --test --test-concurrency=1 --experimental-strip-types owned.test.ts archives.test.ts
         working-directory: journeys
       - run: xvfb-run -a npx playwright test --project ${{ matrix.project }}
         working-directory: journeys
