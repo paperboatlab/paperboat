@@ -31,7 +31,7 @@ class ReadOnlyProject {
   static std::string mechanism(std::string* why = nullptr);
 
  private:
-  int ruleset_ = -1;
+  [[maybe_unused]] int ruleset_ = -1;  // Landlock's: Linux only
 };
 
 // macOS: the argv prefix that runs a command under a sandbox-exec profile denying writes to `readonly`

@@ -44,6 +44,15 @@ else()
   # an else that could belong to either if is an error (pb#328): the build has no warnings
   target_compile_options(paperboat_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror=dangling-else)
 endif()
+# CI's macOS build (pb#553): a warning is an error, in paperboat's own code only (not Catch2's, toml++'s)
+option(PAPERBOAT_WERROR "Treat warnings in paperboat's own code as errors" OFF)
+if(PAPERBOAT_WERROR AND NOT MSVC)
+  target_compile_options(paperboat_warnings INTERFACE -Werror)
+endif()
+# Apple's ld says a static library named twice is ignored the second time: CMake repeats one on purpose (link order)
+if(APPLE)
+  target_link_options(paperboat_warnings INTERFACE LINKER:-no_warn_duplicate_libraries)
+endif()
 
 # The runtime manager: manifests, catalog, policy, backends, leases, the control protocol's client.
 if(WIN32)

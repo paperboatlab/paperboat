@@ -61,11 +61,11 @@ class RuntimeClient {
   nlohmann::json hello_;
   std::mutex read_, write_;
   long long next_id_ = 1;
-  // fast path
-  char* shm_ = nullptr;
-  std::size_t shm_bytes_ = 0, slot_ = 0, capacity_ = 0;
+  // fast path: shared memory, Linux only (unused elsewhere)
+  [[maybe_unused]] char* shm_ = nullptr;
+  [[maybe_unused]] std::size_t shm_bytes_ = 0, slot_ = 0, capacity_ = 0;
   std::filesystem::path shm_path_;
-  std::uint32_t seq_ = 0;
+  [[maybe_unused]] std::uint32_t seq_ = 0;
 };
 
 }  // namespace paperboat

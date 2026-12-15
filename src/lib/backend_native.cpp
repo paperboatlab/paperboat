@@ -247,7 +247,7 @@ class NativeBackend final : public Backend {
     std::vector<std::string> lines;
     for (std::string l; std::getline(in, l);) lines.push_back(l);
     std::string out;
-    for (std::size_t i = lines.size() > static_cast<std::size_t>(tail) ? lines.size() - tail : 0; i < lines.size(); ++i)
+    for (std::size_t i = lines.size() > static_cast<std::size_t>(tail) ? lines.size() - static_cast<std::size_t>(tail) : 0; i < lines.size(); ++i)
       out += lines[i] + "\n";
     return out;
   }

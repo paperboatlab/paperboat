@@ -223,11 +223,11 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
       if (x.description.size() > 500 || x.description.find_first_of("\n\r") != std::string::npos) r.fail(a + "description", "one line of at most 500 characters");
       if (const auto* pl = at_i->get("plugin")) {
         if (!pl->is_table()) r.fail(a + "plugin", "must be a table ({ url = …, sha256 = … })");
-        const std::string at = a + "plugin.";
-        r.only(*pl->as_table(), at, {"url", "sha256"});
-        x.plugin.url = r.str(*pl->as_table(), at, "url", true), x.plugin.sha256 = r.str(*pl->as_table(), at, "sha256", true);
-        r.match(x.plugin.url, kHttps, at + "url", "an https URL");
-        r.match(x.plugin.sha256, kSha256, at + "sha256", "a SHA-256 (64 hex)");
+        const std::string pat = a + "plugin.";
+        r.only(*pl->as_table(), pat, {"url", "sha256"});
+        x.plugin.url = r.str(*pl->as_table(), pat, "url", true), x.plugin.sha256 = r.str(*pl->as_table(), pat, "sha256", true);
+        r.match(x.plugin.url, kHttps, pat + "url", "an https URL");
+        r.match(x.plugin.sha256, kSha256, pat + "sha256", "a SHA-256 (64 hex)");
       }
       x.app = r.str(*at_i, a, "app", false);
       if (!x.app.empty()) r.match(x.app, kAddonName, a + "app", "an app's name (letters, digits, . _ -)");

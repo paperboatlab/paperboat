@@ -106,6 +106,7 @@ Re-check with `npm audit` when `electron-builder` moves, and drop the `tar` over
 ```sh
 npm ci && npm run check                       # format, lint, type check: before every commit
 scripts/build.sh && scripts/test.sh           # scripts/README.md: what CI runs
+scripts/build.sh -DPAPERBOAT_WERROR=ON        # a warning in paperboat's code is an error, as in CI's macOS build
 scripts/sandbox.sh ../pb-sandbox scripts/container-test.sh   # needs podman; its own store, never yours
 python3 -m unittest discover -s tests/python   # the .pbr library (paperboat.pbr, paperboat.results) over the fixtures
 npm ci

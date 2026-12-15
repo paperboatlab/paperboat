@@ -1254,7 +1254,7 @@ TEST_CASE("pbr service: a part past its ratio, or past the size its zip gives, s
     std::size_t patched = 0;
     for (std::size_t i = 0; i + 46 < bytes.size(); ++i) {
       if (bytes.compare(i, 4, "PK\x01\x02", 4) != 0) continue;
-      const std::uint16_t nlen = static_cast<unsigned char>(bytes[i + 28]) | (static_cast<unsigned char>(bytes[i + 29]) << 8);
+      const auto nlen = static_cast<std::uint16_t>(static_cast<unsigned char>(bytes[i + 28]) | (static_cast<unsigned char>(bytes[i + 29]) << 8));
       if (bytes.compare(i + 46, nlen, "tables/main.csv") != 0) continue;
       bytes[i + 24] = 10;
       bytes[i + 25] = bytes[i + 26] = bytes[i + 27] = 0;

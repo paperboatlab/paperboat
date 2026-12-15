@@ -53,7 +53,7 @@ std::string project_hash(const fs::path& project) {
   std::error_code ec;
   const std::string s = fs::weakly_canonical(project, ec).string();
   std::uint64_t h = 1469598103934665603ull;  // FNV-1a: a folder name, not a secret
-  for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
+  for (const char c : s) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
   std::ostringstream out;
   out << std::hex << std::setw(12) << std::setfill('0') << (h & 0xFFFFFFFFFFFFull);
   return out.str();

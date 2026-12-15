@@ -1,3 +1,7 @@
 // Generated from src/cli/messages.toml (CMake configure_file): the CLI's message catalogue, embedded.
 extern const char* const kMessagesToml;
+// One literal, longer than the 65536 the standard asks every compiler to take: clang says so, and takes it (pb#553)
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Woverlength-strings"
+#endif
 const char* const kMessagesToml = R"pbmsg(@PAPERBOAT_MESSAGES@)pbmsg";
