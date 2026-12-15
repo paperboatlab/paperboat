@@ -2,7 +2,7 @@
 // demo app whose launcher serves its folder over HTTP. Native folder dialogs are answered in the main process.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {connect} from 'node:net';
@@ -16,6 +16,15 @@ const checkout = join(home, 'demo-src'),
   project = join(home, 'hub'),
   data = join(home, 'data');
 process.env.XDG_DATA_HOME = join(home, 'xdg'); // an installed app's desktop entry lands here, never in the user's
+// What the Launcher runs as the CLI: the real one, with a command held back for as long as a file named for its first
+// two words says (`slow('runtime list', 4)`), so a wait that ends in a moment can be looked at.
+const held = join(home, 'pb'),
+  slowDir = join(home, 'slow');
+const slow = (command: string, seconds: number | null) => {
+  const file = join(slowDir, command.replace(/ /g, '_'));
+  if (seconds === null) rmSync(file, {force: true});
+  else writeFileSync(file, String(seconds));
+};
 // one Launcher through the steps: a failed step skips the rest instead of starting them on a fresh home
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -29,7 +38,14 @@ const answerFolder = (dir: string) =>
   }, dir);
 
 test.beforeAll(async () => {
-  for (const d of [join(checkout, 'bin'), project, data]) mkdirSync(d, {recursive: true});
+  for (const d of [join(checkout, 'bin'), project, data, slowDir]) mkdirSync(d, {recursive: true});
+  // a pull held back is never made: the test looks at the wait, not at a download
+  writeFileSync(
+    held,
+    `#!/bin/sh\nf="${slowDir}/$1_$2"; [ -e "$f" ] && sleep "$(cat "$f")"\n[ "$1_$2" = runtime_pull ] && [ -e "$f" ] && exit 1\nexec "${bin}" "$@"\n`,
+  );
+  chmodSync(held, 0o755);
+  slow('runtime list', 4); // the first thing the Runtimes page asks: the first test looks at the wait
   writeFileSync(
     join(data, 'apps.toml'),
     '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47410\n',
@@ -115,7 +131,7 @@ test.beforeAll(async () => {
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
     env: {
       ...process.env,
-      PAPERBOAT_BIN: bin,
+      PAPERBOAT_BIN: held,
       PAPERBOAT_HOME: home,
       PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
       PAPERBOAT_DATA_DIR: data,
@@ -147,6 +163,21 @@ test.afterAll(async () => {
       execFileSync(bin, args, {env, timeout: 15_000});
     } catch {}
   removeHome(home);
+});
+
+test('runtimes: while paperboatd is asked for them, the folding paper stands beside its words', async () => {
+  await page.getByRole('button', {name: 'Runtimes', exact: true}).click();
+  const asking = page.locator('.empty-state', {hasText: 'asking paperboatd'});
+  await expect(asking.locator('.spinner')).toBeVisible();
+  // it draws: the kit's turn runs (an animation that isn't `none`), in an accent that shows on the page
+  expect(
+    await asking
+      .locator('.spinner i')
+      .evaluate(e => [getComputedStyle(e).animationName, getComputedStyle(e.querySelector('b')!).backgroundColor]),
+  ).toEqual(['pb-bzt', expect.stringMatching(/^rgb/)]);
+  slow('runtime list', null);
+  await expect(page.locator('.item-row', {hasText: 'julia'})).toBeVisible();
+  await page.keyboard.press('Alt+1');
 });
 
 test("the kit's faces: the interface in Schibsted Grotesk, code in IBM Plex Mono, both bundled (paperboat-ui#140)", async () => {
@@ -321,6 +352,9 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised
   await expect(page.getByRole('listbox', {name: 'Stations'}).getByRole('option', {selected: true})).toContainText('02-cart-pole');
   await expect(page.locator('.detail-tags')).toContainText('ws://127.0.0.1:8766');
+  // where the station's folder is: its card says Location
+  await expect(page.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
+  await expect(page.getByText('Where it is')).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Build', exact: true})).toBeVisible(); // C++ only
   await shot('stations');
   await page.getByRole('button', {name: 'Check', exact: true}).click();
@@ -347,9 +381,6 @@ test('a failure says why: no release to install', async () => {
   await expect(page.locator('.toast.failed')).toContainText(/Installing Demo: failed/);
   // the CLI said its refusal by id (src/cli/said.hpp): Learn more is that message's page in the platform's docs
   await expect(page.locator('.toast.failed').getByRole('link', {name: 'Learn more'})).toHaveAttribute(
-  // where the station's folder is: its card says Location
-  await expect(page.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
-  await expect(page.getByText('Where it is')).toHaveCount(0);
     'href',
     /^https:\/\/paperboatlab\.org\/docs\/paperboat\/(next|\d[\w.-]*)\/help\/paperboat\.msg\.[a-z0-9-]+\.html$/,
   );
@@ -471,6 +502,104 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await pick('System', 'Default');
   await page.setViewportSize({width: 1440, height: 900});
   held.end();
+});
+
+test('runtimes: every other wait has the folding paper next to its words too, and it holds still under reduced motion', async () => {
+  // each wait is the CLI held back (slow): the page's words for it, and the kit's spinner in the same line or key
+  const waiting = (what: string, spinner: string) => page.locator(spinner).filter({hasText: what}).first();
+  await page.keyboard.press('Alt+3');
+  await page.locator('.item-row', {hasText: 'julia'}).click();
+  await page.getByRole('tab', {name: /Packages/}).click();
+  await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
+  // reading what is installed (Reload asks again)
+  slow('package list', 4);
+  await page.getByRole('button', {name: 'Reload'}).click();
+  await expect(waiting('reading the packages…', '.pk-loading').locator('.spinner')).toBeVisible();
+  // the kit's turn is drawn, and still under reduced motion: its animations are off, as the kit does for every spinner
+  const turn = () => page.locator('.pk-loading .spinner i').evaluate(e => getComputedStyle(e).animationName);
+  expect(await turn()).toBe('pb-bzt');
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  expect(await turn()).toBe('none');
+  await page.emulateMedia({reducedMotion: null});
+  slow('package list', null);
+  await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
+  // searching and reading General, adding and removing a package
+  await page.getByRole('tab', {name: 'registry'}).click();
+  slow('package search', 3);
+  await page.getByRole('textbox', {name: 'Search General'}).fill('data');
+  await expect(waiting('searching General…', '.pk-busy').locator('.spinner')).toBeVisible();
+  slow('package search', null);
+  await expect(page.locator('.pk-results')).toContainText('DataStructures');
+  slow('package info', 3);
+  await page.locator('.pk-name', {hasText: 'DataFrames'}).click();
+  await expect(waiting('reading DataFrames…', '.pk-busy').locator('.spinner')).toBeVisible();
+  slow('package info', null);
+  await expect(page.locator('.pk-card')).toContainText('In-memory tabular data');
+  await page.getByRole('textbox', {name: 'Search General'}).fill('');
+  slow('package add', 3);
+  await page.locator('.pk-row', {hasText: 'Plots'}).getByRole('button', {name: 'Add'}).click();
+  await expect(waiting('adding Plots…', '.pk-busy').locator('.spinner')).toBeVisible();
+  slow('package add', null);
+  await expect(page.locator('.pk-row', {hasText: 'Plots'})).toContainText('added');
+  await page.getByRole('tab', {name: 'environment'}).click();
+  slow('package remove', 3);
+  await page.getByRole('button', {name: 'Remove Plots'}).click();
+  await expect(waiting('removing Plots…', '.pk-busy').locator('.spinner')).toBeVisible();
+  slow('package remove', null);
+  await expect(page.locator('.pk-pkg', {hasText: 'Plots'})).toHaveCount(0);
+
+  // kernels held (stats still being read, logs and an interrupt on their way), a pull, and the unused volumes
+  slow('runtime stats', 3);
+  const deep = join(home, 'a-folder');
+  mkdirSync(deep, {recursive: true});
+  const kernels = connect(join(home, 'run', 'control.sock'));
+  for (const [id, owner] of [
+    [1, 'julix-e2e-held'],
+    [2, 'simplicial-e2e'],
+  ] as const)
+    kernels.write(
+      JSON.stringify({id, op: 'acquire', args: {runtime: 'demo@1.0', mode: 'session', owner, project: deep, policy: {}}}) + '\n',
+    );
+  await page.locator('.item-row', {hasText: 'demo'}).click();
+  await page.getByRole('tab', {name: /Running/}).click();
+  const rows = page.locator('table.held tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('td.mono .spinner')).toHaveCount(3); // CPU, memory, processes
+  slow('runtime stats', null);
+  await expect(rows.first().locator('td.mono .spinner')).toHaveCount(0, {timeout: 15_000});
+  slow('runtime logs', 3);
+  const logs = rows.first().getByRole('button', {name: 'Logs'});
+  await logs.click();
+  await expect(logs).toHaveAttribute('aria-busy', 'true');
+  await expect(logs.locator('.spinner')).toBeVisible();
+  slow('runtime logs', null);
+  await expect(page.locator('.dbody .detail-card-head', {hasText: 'Logs'})).toBeVisible();
+  await expect(logs).not.toHaveAttribute('aria-busy', 'true');
+  slow('runtime interrupt', 3);
+  const interrupt = rows.nth(1).getByRole('button', {name: /Interrupt/});
+  await interrupt.click();
+  await expect(interrupt).toHaveAttribute('aria-busy', 'true');
+  await expect(interrupt.locator('.spinner')).toBeVisible();
+  slow('runtime interrupt', null);
+  await expect(interrupt).not.toHaveAttribute('aria-busy', 'true', {timeout: 15_000});
+  await page.getByRole('tab', {name: /Image/}).click();
+  slow('runtime prune', 3);
+  const prune = page.getByRole('button', {name: /Remov(e unused|ing…)/});
+  await prune.click();
+  await expect(prune).toHaveAttribute('aria-busy', 'true');
+  await expect(prune.locator('.spinner')).toBeVisible();
+  await expect(prune).toContainText('Removing…');
+  slow('runtime prune', null);
+  await expect(prune).toContainText('Remove unused', {timeout: 15_000});
+  // a runtime that isn't pulled: its Pull key, in the catalog and at the head (held back, and never made)
+  const omc = page.locator('.item-row', {hasText: 'omc'});
+  slow('runtime pull', 3);
+  await omc.getByRole('button', {name: 'Pull'}).click();
+  await expect(omc.getByRole('button', {name: 'Pulling…'})).toHaveAttribute('aria-busy', 'true');
+  await expect(omc.locator('.spinner')).toBeVisible();
+  slow('runtime pull', null);
+  await expect(omc.getByRole('button', {name: 'Pull'})).toBeVisible({timeout: 15_000});
+  kernels.end();
 });
 
 test('Ctrl+K reaches every command; one without arguments runs, one with them fills the Console', async () => {

@@ -17,6 +17,25 @@ const ready = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable
 const usable = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable);
 const alive = (l: Lease) => l.state !== 'exited' && l.state !== 'failed';
 
+/** What this page is waiting for, by name (`pull julia`, `interrupt <id>`): a key shows the kit's spinner and says what it is
+ *  doing while its job runs, so every wait on the page has the folding paper beside its words. */
+function useWorking() {
+  const [working, setWorking] = useState<ReadonlySet<string>>(new Set());
+  const work = useCallback(async <T,>(id: string, job: () => Promise<T>): Promise<T> => {
+    setWorking(s => new Set(s).add(id));
+    try {
+      return await job();
+    } finally {
+      setWorking(s => {
+        const n = new Set(s);
+        n.delete(id);
+        return n;
+      });
+    }
+  }, []);
+  return {working: (id: string) => working.has(id), work};
+}
+
 export function Runtimes({client, act, want}: {client: Client; act: Act; want?: Goto}) {
   const {runtimes, instances, events, errors} = useStore(client, s => s);
   const list = runtimes?.runtimes ?? [];
@@ -26,6 +45,8 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
   const [view, setView] = useState<View>('running');
   const rt = list.find(r => r.name === pick) ?? list[0];
   const leases = rt ? instances.filter(l => l.runtime.startsWith(rt.name + '@')) : [];
+  const {working, work} = useWorking();
+  const pull = (name: string) => void work(`pull ${name}`, () => act(`runtime pull ${name}`, `Pulling ${name}`));
 
   if (!runtimes)
     return (
@@ -67,8 +88,13 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
                   {n ? (
                     <Pill state="live" label={`${n} running`} />
                   ) : !ready(r) && usable(r) ? (
-                    <Key size="sm" onClick={e => (e.stopPropagation(), void act(`runtime pull ${r.name}`, `Pulling ${r.name}`))}>
-                      Pull
+                    <Key
+                      size="sm"
+                      busy={working(`pull ${r.name}`)}
+                      disabled={working(`pull ${r.name}`)}
+                      onClick={e => (e.stopPropagation(), pull(r.name))}
+                    >
+                      {working(`pull ${r.name}`) ? 'Pulling…' : 'Pull'}
                     </Key>
                   ) : (
                     <span />
@@ -120,7 +146,9 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
               </div>
               <span className="detail-end">
                 {usable(rt) && (
-                  <Key onClick={() => void act(`runtime pull ${rt.name}`, `Pulling ${rt.name}`)}>{ready(rt) ? 'Pull again' : 'Pull'}</Key>
+                  <Key busy={working(`pull ${rt.name}`)} disabled={working(`pull ${rt.name}`)} onClick={() => pull(rt.name)}>
+                    {working(`pull ${rt.name}`) ? 'Pulling…' : ready(rt) ? 'Pull again' : 'Pull'}
+                  </Key>
                 )}
               </span>
             </div>
@@ -139,7 +167,7 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
               <div className="dbody">
                 {view === 'running' && <Running client={client} act={act} leases={leases} />}
                 {view === 'packages' && packagesOf(rt) && <Packages client={client} act={act} rt={rt} />}
-                {view === 'image' && <Image act={act} rt={rt} />}
+                {view === 'image' && <Image act={act} rt={rt} work={work} working={working} />}
                 {view === 'events' && <Events events={events} />}
               </div>
             </div>
@@ -155,6 +183,7 @@ const image = (rt: Runtime) => (rt.image ?? {}) as {ref?: string; digest: string
 function Running({client, act, leases}: {client: Client; act: Act; leases: Lease[]}) {
   const [stats, setStats] = useState<Record<string, {cpu_percent: number; memory_bytes: number; pids: number}>>({});
   const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
+  const {working, work} = useWorking();
   const live = leases.filter(alive);
   const ids = live.map(l => l.id).join(' ');
   useEffect(() => {
@@ -173,7 +202,9 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
     return () => clearInterval(t);
   }, [ids, client]);
   const showLogs = (id: string) =>
-    void client.run(`runtime logs ${id}`).then(j => j.state === 'done' && setLogs({id, text: (j.result as {text: string}).text}));
+    void work(`logs ${id}`, () => client.run(`runtime logs ${id}`)).then(
+      j => j.state === 'done' && setLogs({id, text: (j.result as {text: string}).text}),
+    );
 
   return (
     <>
@@ -223,9 +254,11 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
                           <Pill state={l.state === 'running' ? 'live' : l.state === 'starting' ? 'working' : 'idle'} label={l.state} />
                         </span>
                       </td>
-                      <td className="mono">{st ? (st.cpu_percent < 0 ? '–' : `${Math.round(st.cpu_percent)} %`) : '…'}</td>
-                      <td className="mono">{st ? formatBytes(st.memory_bytes) : '…'}</td>
-                      <td className="mono">{st ? (st.pids < 0 ? '–' : st.pids) : '…'}</td>
+                      <td className="mono">
+                        {st ? st.cpu_percent < 0 ? '–' : `${Math.round(st.cpu_percent)} %` : <Spinner size={12} label="reading CPU" />}
+                      </td>
+                      <td className="mono">{st ? formatBytes(st.memory_bytes) : <Spinner size={12} label="reading memory" />}</td>
+                      <td className="mono">{st ? st.pids < 0 ? '–' : st.pids : <Spinner size={12} label="reading processes" />}</td>
                       <td>
                         {(l.weakened as string[] | undefined)?.length ? (
                           <Tag ask title="Approved by you">
@@ -243,10 +276,21 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
                               round
                               icon="debug-pause"
                               label="Interrupt the kernel (SIGINT)"
-                              onClick={() => void act(`runtime interrupt ${l.id}`, `Interrupting ${l.id}`)}
+                              busy={working(`interrupt ${l.id}`)}
+                              disabled={working(`interrupt ${l.id}`)}
+                              onClick={() => void work(`interrupt ${l.id}`, () => act(`runtime interrupt ${l.id}`, `Interrupting ${l.id}`))}
                             />
                           )}
-                          <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => showLogs(l.id)} />
+                          <Key
+                            size="sm"
+                            kind="quiet"
+                            round
+                            icon="output"
+                            label="Logs"
+                            busy={working(`logs ${l.id}`)}
+                            disabled={working(`logs ${l.id}`)}
+                            onClick={() => showLogs(l.id)}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -263,7 +307,13 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
             <b>Logs</b>
             <span className="label">{logs.id} · the last 200 lines</span>
             <span className="detail-end">
-              <Key size="sm" kind="quiet" onClick={() => showLogs(logs.id)}>
+              <Key
+                size="sm"
+                kind="quiet"
+                busy={working(`logs ${logs.id}`)}
+                disabled={working(`logs ${logs.id}`)}
+                onClick={() => showLogs(logs.id)}
+              >
                 Refresh
               </Key>
               <Key size="sm" kind="quiet" onClick={() => setLogs(null)}>
@@ -408,7 +458,17 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
   );
 }
 
-function Image({act, rt}: {act: Act; rt: Runtime}) {
+function Image({
+  act,
+  rt,
+  work,
+  working,
+}: {
+  act: Act;
+  rt: Runtime;
+  work: ReturnType<typeof useWorking>['work'];
+  working: (id: string) => boolean;
+}) {
   const img = image(rt);
   const limits = (rt.limits ?? {}) as {memory?: string; cpus?: number | string; pids?: number};
   const backends = Object.entries(rt.backends ?? {})
@@ -473,8 +533,13 @@ function Image({act, rt}: {act: Act; rt: Runtime}) {
           <b>Package volumes</b>
           <span className="label">of projects that no longer exist</span>
           <span className="detail-end">
-            <Key size="sm" onClick={() => void act('runtime prune', 'Removing unused package volumes')}>
-              Remove unused
+            <Key
+              size="sm"
+              busy={working('prune')}
+              disabled={working('prune')}
+              onClick={() => void work('prune', () => act('runtime prune', 'Removing unused package volumes'))}
+            >
+              {working('prune') ? 'Removing…' : 'Remove unused'}
             </Key>
           </span>
         </div>
