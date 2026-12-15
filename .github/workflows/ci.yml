@@ -309,6 +309,13 @@ jobs:
       # the modules for macOS's run of the same tests: a module is the same bytes everywhere (wasi-sdk is Linux's here)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: station-host-modules, path: ~/.cache/station-host/modules }
+  # install.md's macOS quarantine lines run without an error, on a quarantined and an unquarantined download
+  docs-macos:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: scripts/docs-quarantine-test.sh
   # The host on macOS (arm64), against the SDK built there, on the Linux job's modules
   station-host-macos:
     needs: station-host
