@@ -707,7 +707,10 @@ int main(int argc, char** argv) {
         clients = !g_clients.empty();
       }
       // an open pbr connection is a client too (docs/pbr/api.md 1)
-      if (!clients && g_pbr.clients == 0 && manager.empty() && idle_exit > 0 && now_s() - g_last_activity >= idle_exit) {
+      // may_retire first: from here every acquire is refused, so no session starts in a machine being stopped (PM
+      // review of #663)
+      if (!clients && g_pbr.clients == 0 && manager.empty() && idle_exit > 0 && now_s() - g_last_activity >= idle_exit &&
+          may_retire(manager)) {
         log("idle for " + std::to_string(idle_exit) + " s: exiting");
         // a podman machine paperboatd started (and nobody restarted since) goes with it: it holds about 1.8 GB (paperboat#1)
         if (const std::string done = manager.stop_started_machine(); !done.empty()) log(done);

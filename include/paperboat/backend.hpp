@@ -35,7 +35,7 @@ struct Availability {
 struct Machine {
   std::string name;        // "podman-machine-default"
   bool running = false;
-  std::string started;     // when it last started (podman's LastUp): who started it since is told by this changing
+  std::string started;     // podman's LastUp, shown only: podman writes it when the machine stops, not when it starts
 };
 
 // The exit code of a container whose folder check failed (LaunchSpec::checks): a folder of the user's that the engine's
@@ -63,9 +63,10 @@ struct LaunchSpec {
   // Folders mounted over a part of a package volume (host, container): a container on a host of another system gets
   // `<name>-linux` where the host keeps its own (a Python venv on a Mac, paperboat#1; the manifest's [deps] per_system).
   struct Overlay {
-    fs::path host;
+    fs::path host;          // <state>/deps-linux/…: beside the volume, never in it
     std::string container;
     bool readonly = false;
+    fs::path own;           // the host's own one it stands for (the Mac's venv, in the volume)
   };
   std::vector<Overlay> overlays;
   // The folder check (paperboat#1): paths in the container that must exist (or be a link) before the entry runs, one per
@@ -130,8 +131,14 @@ class Backend {
   virtual std::string stop_machine(const std::string& /*name*/) { return "not supported"; }
   // Make one (podman machine init): its download's progress to `progress`. "" when made, else the error.
   virtual std::string init_machine(ProcessOutputCallback /*progress*/) { return "not supported"; }
-  // Containers in the engine that aren't paperboat's (no paperboat.daemon label): nullopt when it can't say.
-  virtual std::optional<int> others_running() { return std::nullopt; }
+  // The running machine's boot id (/proc/sys/kernel/random/boot_id in the VM): a new one after every boot, however the
+  // machine went down. "" when it can't be read.
+  virtual std::string machine_boot_id(const std::string& /*name*/) { return ""; }
+  // What runs in the engine that isn't this paperboatd's (its paperboat.daemon label `own`): running, paused or being
+  // built containers, in every store the machine has (the rootful one too). nullopt when it can't say.
+  virtual std::optional<int> others_running(const std::string& /*own*/) { return std::nullopt; }
+  // The folders a new machine shares by default ("/Users:/Users", …), as `podman machine init` has them; {} unknown.
+  virtual std::vector<std::string> machine_shares() { return {}; }
 };
 
 // Whether this host's engines run in a VM (macOS, Windows): podman has machines there.

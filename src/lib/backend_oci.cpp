@@ -367,22 +367,68 @@ class OciBackend final : public Backend {
                                         : err;
   }
 
-  std::optional<int> others_running() override {
-    const auto r = ProcessRunner::run_sync({exe_, "ps", "--format", engine_ == "podman" ? "json" : "{{json .}}"}, {}, {}, kQuick);
-    if (!r.ok()) return std::nullopt;
-    try {
-      std::vector<json> rows;
-      if (engine_ == "podman") {
-        for (auto& row : json::parse(r.stdout_text)) rows.push_back(row);
-      } else {
-        std::istringstream in(r.stdout_text);
-        for (std::string line; std::getline(in, line);)
-          if (!trim(line).empty()) rows.push_back(json::parse(line));
+  std::string machine_boot_id(const std::string& name) override {
+    if (!machines_) return "";
+    const auto r = ProcessRunner::run_sync({exe_, "machine", "ssh", name, "cat", "/proc/sys/kernel/random/boot_id"}, {}, {}, kQuick);
+    const std::string id = r.ok() ? trim(r.stdout_text) : "";
+    return id.size() == 36 && id.find_first_not_of("0123456789abcdef-") == std::string::npos ? id : "";
+  }
+
+  std::optional<int> others_running(const std::string& own) override {
+    // -a --external: a `podman build` shows only there (state "storage"); exited and created ones hold no work
+    std::vector<std::vector<std::string>> asks = {{exe_, "ps", "-a", "--format", engine_ == "podman" ? "json" : "{{json .}}"}};
+    if (engine_ == "podman") {
+      asks[0].insert(asks[0].begin() + 3, "--external");
+      // the rootful store of the machine: its own connection, "<machine>-root", when podman lists one
+      const auto c = ProcessRunner::run_sync({exe_, "system", "connection", "list", "--format", "json"}, {}, {}, kQuick);
+      if (!c.ok()) return std::nullopt;
+      try {
+        for (const auto& conn : json::parse(c.stdout_text))
+          if (const std::string n = conn.value("Name", std::string()); n.ends_with("-root"))
+            asks.push_back({exe_, "--connection", n, "ps", "-a", "--external", "--format", "json"});
+      } catch (...) {
+        return std::nullopt;
       }
-      return static_cast<int>(std::ranges::count_if(rows, [](const json& row) { return !labels_of(row["Labels"]).contains("paperboat.daemon"); }));
-    } catch (...) {
-      return std::nullopt;
     }
+    int others = 0;
+    for (const auto& argv : asks) {
+      const auto r = ProcessRunner::run_sync(argv, {}, {}, kQuick);
+      if (!r.ok()) return std::nullopt;  // in doubt: it isn't stopped
+      try {
+        std::vector<json> rows;
+        if (engine_ == "podman") {
+          for (auto& row : json::parse(r.stdout_text)) rows.push_back(row);
+        } else {
+          std::istringstream in(r.stdout_text);
+          for (std::string line; std::getline(in, line);)
+            if (!trim(line).empty()) rows.push_back(json::parse(line));
+        }
+        for (const auto& row : rows) {
+          std::string state = row.value("State", std::string("unknown"));
+          std::ranges::transform(state, state.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+          if (state == "exited" || state == "created" || state == "stopped" || state == "configured") continue;
+          const auto labels = labels_of(row.contains("Labels") ? row["Labels"] : json());
+          const auto it = labels.find("paperboat.daemon");
+          if (it == labels.end() || it->second != own) ++others;  // another paperboatd's counts too
+        }
+      } catch (...) {
+        return std::nullopt;
+      }
+    }
+    return others;
+  }
+
+  std::vector<std::string> machine_shares() override {
+    if (!machines_) return {};
+    const auto r = ProcessRunner::run_sync({exe_, "machine", "init", "--help"}, {}, {}, kQuick);
+    static const std::regex re(R"(--volume[^\n]*\(default \[([^\]]*)\]\))");
+    std::smatch m;
+    if (!r.ok() || !std::regex_search(r.stdout_text, m, re)) return {};
+    std::vector<std::string> out;
+    std::istringstream in(m[1].str());
+    for (std::string v; std::getline(in, v, ',');)
+      if (!trim(v).empty()) out.push_back(trim(v));
+    return out;
   }
 
   std::vector<std::string> exec_command(const std::string& instance, const std::vector<std::string>& argv) const override {

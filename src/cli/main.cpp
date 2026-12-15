@@ -405,6 +405,18 @@ ControlClient& daemon(Args& a) {
   return *c;
 }
 
+// What paperboatd does to an engine before a lease (paperboat#1): said, so a command isn't silent for the 10 s a
+// podman machine takes to start
+void say_engine(const json& e, const Args& a) {
+  if (a.json_out || !e.contains("event")) return;
+  const std::string ev = e["event"];
+  if (ev == "engine.starting") std::cerr << "starting " << e.value("engine", "") << "'s machine " << e.value("machine", "") << "…\n";
+  else if (ev == "engine.start_failed")
+    std::cerr << e.value("engine", "") << "'s machine " << e.value("machine", "") << " didn't start: " << e.value("error", "") << "\n";
+  else if (ev == "engine.machine_missing")
+    std::cerr << e.value("engine", "") << " has no machine yet: `" << e.value("command", "") << "` makes one (" << e.value("download", "") << " to download)\n";
+}
+
 // Run a command in a short-lived exec runtime and wait for it: {exit code, output}.
 std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = nullptr) {
   ControlClient& c = daemon(a);
@@ -414,6 +426,7 @@ std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = n
   bool ended = false;
   c.on_event = [&](const json& e) {
     if (e["event"] == "runtime.pulling" && !a.json_out) std::cerr << "pulling " << e["runtime"].get<std::string>() << "…\n";
+    say_engine(e, a);
     if (e["event"] == "runtime.exited" && e["lease"] == lease) {
       code = e["exit_code"].get<int>();
       ended = true;
@@ -3117,8 +3130,7 @@ int runtime_list(Args& a) {
     // an engine that is installed but can't run is named with its error, never skipped silently (paperboat#1)
     if (!b.value("reason", "").empty()) std::cout << "     " << b.value("reason", "") << "\n";
     if (b.contains("machine"))
-      std::cout << "     its machine " << b["machine"].value("name", "") << " was started by paperboatd at " << b["machine"].value("started", "")
-                << "; it stops when paperboatd exits idle\n";
+      std::cout << "     its machine " << b["machine"].value("name", "") << " was started by paperboatd; it stops when paperboatd exits idle\n";
   }
   for (const auto& e : r["errors"]) std::cerr << "skipped: " << e.get<std::string>() << "\n";
   return 0;
@@ -3141,8 +3153,10 @@ int runtime_machine(Args& a) {
 int runtime_pull(Args& a) {
   if (a.arg(0).empty()) throw say("paperboat.msg.which", {{"what", "runtime"}, {"command", "runtime pull"}, {"args", "<runtime>"}}, 2);
   ControlClient& c = daemon(a);
-  if (!a.json_out) c.on_event = [](const json& e) {
+  if (!a.json_out) c.call("subscribe");  // the machine's start, before the pull
+  if (!a.json_out) c.on_event = [&a](const json& e) {
     if (e["event"] == "pull.progress") std::cerr << e["line"].get<std::string>() << "\n";
+    say_engine(e, a);
     return true;
   };
   json args = {{"runtime", a.arg(0)}};

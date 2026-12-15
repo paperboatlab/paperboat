@@ -15,6 +15,8 @@
 #include <tuple>
 
 #ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/vfs.h>
@@ -53,11 +55,68 @@ constexpr const char* kHandshake =
     "say_('sending'); my $c = ''; if (open(my $f, '<', \"$d/cell\")) { $c = <$f> // ''; chomp $c }"
     "my $sent = ($only eq '' || $c eq $only) ? kill('INT', 1) : 0; say_('sent'); print(($sent ? 1 : 0), \"\\n$c\\n\");";
 
+// Files in a folder a runtime can write (its ipc folder, a package volume, the user's project) are read only when they
+// are regular files, never through a link or from a fifo, and written whole as a new file renamed into place, never
+// through what was there: a session can't make paperboatd block, or write where the link leads (PM review of #663).
+std::string read_regular(const fs::path& p, std::size_t limit = 1 << 20) {
+#ifndef _WIN32
+  const int fd = ::open(p.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return "";
+  struct stat st{};
+  std::string out;
+  if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+    char buf[4096];
+    for (ssize_t n; out.size() < limit && (n = ::read(fd, buf, sizeof buf)) > 0;) out.append(buf, static_cast<std::size_t>(n));
+  }
+  ::close(fd);
+  return out;
+#else
+  std::error_code ec;
+  if (!fs::is_regular_file(fs::symlink_status(p, ec))) return "";
+  std::ifstream in(p, std::ios::binary);
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  return ss.str().substr(0, limit);
+#endif
+}
+
+bool write_replacing(const fs::path& p, const std::string& text) {
+  const fs::path tmp = p.string() + ".pb-tmp";
+  std::error_code ec;
+  fs::remove(tmp, ec);  // whatever is there (a fifo, a link) goes, never opened
+#ifndef _WIN32
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+  if (fd < 0) return false;
+  const bool ok = ::write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size());
+  ::close(fd);
+  if (!ok) return fs::remove(tmp, ec), false;
+#else
+  if (!(std::ofstream(tmp, std::ios::binary) << text)) return false;
+#endif
+  fs::rename(tmp, p, ec);  // replaces a link itself, never what it points to
+  return !ec;
+}
+
 std::string running_cell(const fs::path& ipc) {  // the request a runtime runs, "" for none
-  std::ifstream in(ipc / "cell");
+  std::istringstream in(read_regular(ipc / "cell", 4096));
   std::string cell;
   std::getline(in, cell);
   return cell;
+}
+
+bool valid_utf8(const std::string& s) {
+  for (std::size_t i = 0; i < s.size();) {
+    const auto c = static_cast<unsigned char>(s[i]);
+    const std::size_t n = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2
+                                     : (c >> 4) == 0xE   ? 3
+                                     : (c >> 3) == 0x1E  ? 4
+                                                         : 0;
+    if (n == 0 || i + n > s.size()) return false;
+    for (std::size_t k = 1; k < n; ++k)
+      if ((static_cast<unsigned char>(s[i + k]) >> 6) != 0x2) return false;
+    i += n;
+  }
+  return true;
 }
 
 }  // namespace
@@ -204,17 +263,37 @@ std::string Manager::start_fix(const std::string& name) const {
   return "start " + name;
 }
 
+void Manager::refresh(const std::string& name, Backend& b) {
+  // On a host whose engines run in a VM, what was probed once goes stale: a machine stopped after use, Colima started
+  // as a lease advised (PM review of #663). Probed again before a lease: an engine marked stopped, and one marked
+  // running whose machine isn't.
+  // An engine with a machine marked stopped is looked at under machine_mutex_ by start_machines, once for every waiter.
+  const Availability a = availability(name);
+  const auto machine = b.machine();
+  const bool again = machine ? a.ok && !machine->name.empty() && !machine->running : a.installed && !a.ok;
+  if (!again) return;
+  const Availability now = b.probe();
+  std::lock_guard lock(availability_mutex_);
+  availability_[name] = now;
+  if (now.ok) engine_notes_.erase(name);
+}
+
 void Manager::start_machines(const Manifest& m, const std::string& want, const std::string& mode) {
   std::vector<std::string> order = want.empty() ? options_.backend_order : std::vector<std::string>{want};
   if (want.empty()) std::erase_if(order, [&](const std::string& name) { return !serves(name, m, mode); });
   for (const auto& name : order) {
     Backend* b = backend_named(name);
     if (!b || !b->can_run(m)) continue;
+    if (name != "native" && options_.system != "linux") refresh(name, *b);
     if (unavailable(name).empty()) return;  // the first that can run it runs now: nothing to start
     if (!availability(name).installed) continue;
+    {
+      std::lock_guard lock(availability_mutex_);
+      if (making_.contains(name)) continue;  // `runtime machine init` downloads it: passed over, its note says so
+    }
     if (!b->machine()) continue;  // not an engine with machines here (docker: paperboatd never starts it)
     std::lock_guard one(machine_mutex_);
-    if (availability(name).ok) return;  // another acquire started it meanwhile
+    if (availability(name).ok) return;  // another acquire started it while this one waited
     const auto machine = b->machine();
     if (!machine) continue;
     if (machine->name.empty()) {  // offered, never made behind the user's back: a 936 MB download and 11 GB of disk
@@ -228,7 +307,20 @@ void Manager::start_machines(const Manifest& m, const std::string& want, const s
     std::string error;
     if (!machine->running) {
       emit({{"event", "engine.starting"}, {"engine", name}, {"machine", machine->name}});
+      // recorded before the start, so a paperboatd stopped meanwhile (or a podman info that fails after) never leaves a
+      // machine it started running for good; completed with the VM's boot id once it runs
+      json record = {{"engine", name}, {"machine", machine->name}, {"state", "starting"}, {"mac_boot", options_.host_boot()}};
+      write_machine_record(record);
       error = b->start_machine(machine->name);
+      if (error.empty()) {
+        record["state"] = "started";
+        record["vm_boot"] = b->machine_boot_id(machine->name);
+        if (record["vm_boot"] == "") record["state"] = "starting";  // read at the idle exit instead
+        write_machine_record(record);
+      } else {
+        std::error_code ec;
+        fs::remove(machine_record(), ec);
+      }
     }
     Availability now = b->probe();
     if (error.empty() && !now.ok) error = now.reason.empty() ? now.detail : now.reason;
@@ -242,13 +334,7 @@ void Manager::start_machines(const Manifest& m, const std::string& want, const s
       emit({{"event", "engine.start_failed"}, {"engine", name}, {"machine", machine->name}, {"error", error}});
       continue;  // the order goes on: docker, then native
     }
-    if (!machine->running) {  // paperboatd started it: kept with its start time, so a restarted paperboatd knows it too
-      const auto after = b->machine();
-      std::error_code ec;
-      fs::create_directories(options_.state, ec);
-      std::ofstream(machine_record()) << json{{"engine", name}, {"machine", machine->name}, {"started", after ? after->started : ""}}.dump() << "\n";
-      emit({{"event", "engine.started"}, {"engine", name}, {"machine", machine->name}});
-    }
+    if (!machine->running) emit({{"event", "engine.started"}, {"engine", name}, {"machine", machine->name}});
     return;
   }
 }
@@ -533,12 +619,13 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   if (!shared_deps.empty()) fs::create_directories(shared_deps);
   if (!user_ro.empty()) fs::create_directories(user_ro);
   if (shared) {  // its projects, one a line, for volumes() (Packages' folders); each once
-    std::ifstream in(l.deps / "projects.txt");
+    const std::string had = read_regular(l.deps / "projects.txt");
+    std::istringstream in(had);
     bool listed = false;
     for (std::string line; !listed && std::getline(in, line);) listed = line == project.string();
-    if (!listed) std::ofstream(l.deps / "projects.txt", std::ios::app) << project.string() << "\n";
+    if (!listed) write_replacing(l.deps / "projects.txt", had + (had.empty() || had.ends_with('\n') ? "" : "\n") + project.string() + "\n");
   } else if (!project.empty() && !l.deps.empty()) {
-    std::ofstream(l.deps / "project.txt") << project.string() << "\n";
+    write_replacing(l.deps / "project.txt", project.string() + "\n");
   }
 
   LaunchSpec spec;
@@ -563,52 +650,20 @@ json Manager::acquire(const AcquireRequest& req, int client) {
     // the host's own, which stays for the host's native sessions (paperboat#1)
     const std::vector<std::tuple<fs::path, std::string, bool>> volumes_mounted = {
         {spec.deps, "deps", false}, {spec.shared_deps, "shared_deps", true}, {spec.user, "user", true}};
+    // Beside the volume, never in it: a session writes its volume, and a link it left there would take the next
+    // lease's mount anywhere (PM review of #663). <state>/deps-linux/<runtime>/<volume>/<name>
     for (const auto& name : m->deps_per_system)
       for (const auto& [host, mount, ro] : volumes_mounted) {
         if (host.empty() || !m->mounts.contains(mount)) continue;
+        const fs::path linux_dir = linux_beside(host) / name;
         std::error_code ec;
-        fs::create_directories(host / name, ec);  // the mount point: in a read-only volume the engine can't make it
-        fs::create_directories(host / (name + "-linux"), ec);
-        spec.overlays.push_back({host / (name + "-linux"), m->mounts.at(mount) + "/" + name, ro});
+        fs::create_directories(linux_dir, ec);
+        if (!fs::is_directory(fs::symlink_status(linux_dir, ec)))
+          throw std::runtime_error(linux_dir.string() + " isn't a folder: remove it, and it is made again");
+        // the mount point, in the volume: the engine can't make it in a read-only one. Made only where nothing is.
+        if (!fs::exists(fs::symlink_status(host / name, ec))) fs::create_directory(host / name, ec);
+        spec.overlays.push_back({linux_dir, m->mounts.at(mount) + "/" + name, ro, host / name});
       }
-  }
-  if (backend->name() != "native" && check_folders()) {
-    // The folder check (paperboat#1): a folder the engine's VM doesn't share mounts empty, with no error. An entry
-    // already there (the first by name; a broken link counts) must be seen in the container; only an empty folder that
-    // can be written gets a probe, removed once the check has run. One that can't be listed isn't checked.
-    const std::vector<std::tuple<fs::path, std::string, bool>> folders = {{project, "project", req.readonly}, {source, "source", true}};
-    for (const auto& [folder, mount, readonly] : folders) {
-      if (folder.empty() || !m->mounts.contains(mount)) continue;
-      std::error_code ec;
-      std::string first;
-      bool listed_ok = true;
-      fs::directory_iterator it(folder, ec), end;
-      if (ec) listed_ok = false;
-      for (; listed_ok && it != end; it.increment(ec)) {
-        if (ec) {
-          listed_ok = false;
-          break;
-        }
-        const std::string n = it->path().filename().string();
-        if (first.empty() || n < first) first = n;
-      }
-      if (!listed_ok) continue;
-      if (first.empty()) {
-#ifndef _WIN32
-        if (readonly || ::access(folder.c_str(), W_OK) != 0) continue;  // empty and not to be written: not checked
-#else
-        if (readonly) continue;
-#endif
-        first = ".paperboat-probe-" + l.id;
-        const fs::path probe = folder / first;
-        if (!std::ofstream(probe)) continue;
-        l.probes.push_back(probe);
-        fs::create_directories(l.dir, ec);
-        std::ofstream(l.dir / "probes.txt", std::ios::app) << probe.string() << "\n";  // for the reap, if paperboatd dies
-      }
-      spec.checks.push_back(m->mounts.at(mount) + "/" + first);
-      l.checked.push_back(folder);
-    }
   }
 #ifdef __linux__
   struct statfs sf{};
@@ -641,7 +696,9 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   for (const auto& w : req.policy.weakened()) later({{"event", "policy.weakened"}, {"lease", l.id}, {"runtime", l.runtime}, {"what", w}});
   leases_[l.id] = std::move(lease);
 
-  const std::vector<fs::path> checked_folders = l.checked;
+  const std::string lease_id = l.id;
+  const fs::path lease_dir = l.dir;
+  Check check;  // the folder check, chosen just before the start (after the pull: a probe isn't left there meanwhile)
   // Pull and start outside the lock: a pull can take minutes, a start about a second.
   lock.unlock();
   later.flush();
@@ -679,15 +736,16 @@ json Manager::acquire(const AcquireRequest& req, int client) {
       const std::string host = availability(backend->name()).arch;
       if (!arch.empty() && !host.empty() && arch != host) emulated = arch + " on " + host;
     }
+    if (backend->name() != "native" && check_folders()) choose_checks(spec, project, source, req.readonly, lease_id, lease_dir, check);
     instance = backend->start(spec);
     if (on_instance) on_instance(instance, *backend, true);
   } catch (const std::exception& e) {
     error = e.what();
     // podman machine refuses a folder it doesn't share at the start ("statfs <folder>: no such file or directory"),
     // where Colima mounts it empty: the same sentence as the check's (paperboat#1)
-    for (const auto& folder : checked_folders)
+    for (const auto& folder : check.folders)
       if (error.find("statfs " + folder.string() + ":") != std::string::npos)
-        error = not_shared(m->name + " " + m->version, backend->name(), {folder});
+        error = not_shared(m->name + " " + m->version, backend->name(), {folder}, backend->machine_shares());
   }
   lock.lock();
   Lease& done = *leases_.at(spec.labels["paperboat.lease"]);
@@ -696,7 +754,8 @@ json Manager::acquire(const AcquireRequest& req, int client) {
     done.error = error;
     later({{"event", "runtime.failed"}, {"lease", done.id}, {"runtime", done.runtime}, {"error", error}});
     std::error_code ec;
-    for (const auto& p : done.probes) fs::remove(p, ec);
+    for (const auto& p : check.probes) fs::remove(p, ec);
+    fs::remove(lease_dir / "probes.txt", ec);
     fs::remove_all(done.dir, ec);
     fs::remove_all(done.ipc, ec);
     done.holders.erase(client);
@@ -706,6 +765,9 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   }
   done.instance = instance;
   done.verified = verified;
+  done.checked = check.folders;
+  done.check_entries = check.entries;
+  done.probes = check.probes;
   done.emulated = emulated;
   if (spec.relayed && spec.mode != "exec")  // a session's or a station's socket, relayed once the runtime listens
     done.relay = std::make_shared<ExecRelay>(backend->exec_command(instance.name, {}), done.ipc / "runtime.sock",
@@ -715,8 +777,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   started_.notify_all();
   later({{"event", "runtime.started"}, {"lease", done.id}, {"runtime", done.runtime}, {"backend", done.backend}, {"instance", done.instance.name}, {"mode", done.mode}, {"owner", done.owner}, {"why_native", done.why_native}, {"emulated", done.emulated}});
   json out = to_json(done);
-  const std::string lease_id = done.id;
-  const std::vector<fs::path> probes = done.probes;
+  const std::vector<fs::path> probes = check.probes;
   lock.unlock();
   later.flush();
 
@@ -772,12 +833,59 @@ std::set<std::string> venv_packages(const fs::path& venv) {
 
 }  // namespace
 
+void Manager::choose_checks(LaunchSpec& spec, const fs::path& project, const fs::path& source, bool readonly, const std::string& lease,
+                            const fs::path& lease_dir, Check& check) {
+  // The folder check (paperboat#1): a folder the engine's VM doesn't share mounts empty, with no error. The first entry
+  // the folder gives (not sorted: a folder of 400,000 files is read once, PM review of #663; a broken link counts) must
+  // be seen in the container, its name an argument; a name that isn't UTF-8 is passed over. Only an empty folder that
+  // can be written gets a probe, removed once the check has run. One that can't be listed isn't checked.
+  const Manifest& m = *spec.manifest;
+  const std::vector<std::tuple<fs::path, std::string, bool>> folders = {{project, "project", readonly}, {source, "source", true}};
+  for (const auto& [folder, mount, ro] : folders) {
+    if (folder.empty() || !m.mounts.contains(mount)) continue;
+    std::error_code ec;
+    std::string first;
+    bool listed_ok = true, any = false;
+    fs::directory_iterator it(folder, ec), end;
+    if (ec) listed_ok = false;
+    for (; listed_ok && it != end; it.increment(ec)) {
+      if (ec) {
+        listed_ok = false;
+        break;
+      }
+      any = true;
+      if (const std::string n = it->path().filename().string(); valid_utf8(n)) {
+        first = n;
+        break;
+      }
+    }
+    if (!listed_ok || (any && first.empty())) continue;  // can't be listed, or no name it can pass
+    if (first.empty()) {
+#ifndef _WIN32
+      if (ro || ::access(folder.c_str(), W_OK) != 0) continue;  // empty and not to be written: not checked
+#else
+      if (ro) continue;
+#endif
+      first = ".paperboat-probe-" + lease;
+      const fs::path probe = folder / first;
+      if (!write_replacing(probe, "")) continue;
+      check.probes.push_back(probe);
+      fs::create_directories(lease_dir, ec);
+      std::string listed;
+      for (const auto& p : check.probes) listed += p.string() + "\n";
+      write_replacing(lease_dir / "probes.txt", listed);  // for the reap, if paperboatd dies
+    }
+    spec.checks.push_back(m.mounts.at(mount) + "/" + first);
+    check.folders.push_back(folder);
+    check.entries.push_back(folder / first);
+  }
+}
+
 void Manager::tell_native_only(const Manifest& m, const LaunchSpec& spec, const std::string& lease) {
   // what was added natively (the Mac's venv) and the container's venv lacks: said once, never installed, no network
   std::vector<std::string> missing;
   for (const auto& o : spec.overlays) {
-    const fs::path native = o.host.parent_path() / o.host.filename().string().substr(0, o.host.filename().string().size() - 6);
-    const auto here = venv_packages(native), there = venv_packages(o.host);
+    const auto here = venv_packages(o.own), there = venv_packages(o.host);
     for (const auto& p : here)
       if (!there.contains(p) && std::ranges::find(missing, p) == missing.end()) missing.push_back(p);
   }
@@ -833,19 +941,31 @@ std::string Manager::unavailable(const std::string& name) {
   return "its last " + std::to_string(it->second) + " listings of its instances (" + name + " ps) failed or timed out; it is used again once one works";
 }
 
-std::string Manager::not_shared(const std::string& runtime, const std::string& backend, const std::vector<fs::path>& folders) const {
+std::string Manager::not_shared(const std::string& runtime, const std::string& backend, const std::vector<fs::path>& folders,
+                                const std::vector<std::string>& shares) const {
   std::vector<std::string> names;
   for (const auto& f : folders) names.push_back(f.string());
   const std::string what = listed(names, "or");
   const std::string vm = availability(backend).vm;
-  std::string how;
-  if (vm == "Colima") how = "add it under `mounts:` in ~/.colima/default/colima.yaml, then run `colima restart`";
-  else if (vm == "podman machine")
-    how = "podman can't add a folder to a machine: make it again with `podman machine init -v " + names.front() + ":" + names.front() + "`";
-  else if (vm == "Docker Desktop") how = "add it in Docker Desktop's Settings › Resources › File sharing";
-  else how = "share it with " + backend + "'s VM";
   const std::string who = vm == "podman machine" ? "podman's machine" : vm.empty() ? backend + "'s VM"
                                                                                    : vm;
+  // First the move every engine shares: the home folder. Then the engine's own way, with what it costs (PM review of
+  // #663: podman machine init -v replaces the default shares, and a machine can't be made again while it exists)
+  std::string how = "move it under your home folder, which " + who + " shares";
+  if (vm == "Colima")
+    how +=
+        ", or list it under `mounts:` in ~/.colima/default/colima.yaml beside your home folder (a list there replaces the "
+        "default one), then run `colima restart`";
+  else if (vm == "podman machine") {
+    std::string v;
+    for (const auto& share : shares) v += " -v " + share;
+    for (const auto& n : names) v += " -v " + n + ":" + n;
+    how +=
+        ", or make the machine again sharing it: `podman machine rm` (it removes the machine and every image in it), then "
+        "`podman machine init" +
+        v + "`";
+  } else if (vm == "Docker Desktop")
+    how += ", or add it in Docker Desktop's Settings › Resources › File sharing";
   return runtime + " can't see " + what + ": " + who + " doesn't share it with its containers; " + how;
 }
 
@@ -974,6 +1094,7 @@ void Manager::tick() {
   for (auto& e : ended) {
     Backend* b = backend_named(e.backend);
     const std::string log = b ? b->logs(e.instance.name, 200) : "";
+    const auto shares = e.code == kFolderNotShared && b ? b->machine_shares() : std::vector<std::string>{};
     Later later{*this, {}};
     {
       std::lock_guard lock(mutex_);
@@ -984,7 +1105,17 @@ void Manager::tick() {
         l->error = l->state == "exited" ? "" : l->runtime + " exited" + (e.code >= 0 ? " with code " + std::to_string(e.code) : "") + (e.code == 137 ? " (killed: out of memory or SIGKILL)" : "");
         if (e.code == kFolderNotShared && !l->checked.empty()) {
           const Manifest* rm = catalog_.resolve(l->runtime);
-          l->error = not_shared(rm ? rm->name + " " + rm->version : l->runtime, l->backend, l->checked);
+          const std::string rt = rm ? rm->name + " " + rm->version : l->runtime;
+          // an entry gone meanwhile (a lock file) is no unshared folder: said as it is
+          std::string gone;
+          for (const auto& entry : l->check_entries) {
+            std::error_code ec;
+            if (!entry.filename().string().starts_with(".paperboat-probe-") && !fs::exists(fs::symlink_status(entry, ec))) gone = entry.string();
+          }
+          l->error = gone.empty() ? not_shared(rt, l->backend, l->checked, shares)
+                                  : rt + " didn't start: " + gone +
+                                        " was removed while its container started, so its folder couldn't be "
+                                        "checked; start it again";
         }
         l->last_log = log;
         later({{"event", "runtime.exited"}, {"lease", e.lease}, {"runtime", l->runtime}, {"exit_code", e.code}, {"state", l->state}, {"error", l->error}});
@@ -1018,9 +1149,15 @@ std::vector<std::string> Manager::reap(const std::function<bool(const std::strin
       const std::string id = e.path().filename().string();
       std::lock_guard lock(mutex_);
       if (leases_.contains(id)) continue;
-      std::ifstream probes(e.path() / "probes.txt");  // a folder check's probes in the user's folders: never left there
-      for (std::string p; std::getline(probes, p);)
-        if (fs::path(p).filename().string().starts_with(".paperboat-probe-")) fs::remove(p, ec);
+      // a folder check's probes in the user's folders: never left there. Read only from the lease folders under the
+      // state, which no runtime can write, and only a regular file (an ipc folder is the runtime's: a fifo there would
+      // hold this paperboatd for good, PM review of #663)
+      if (dir == options_.state / "leases") {
+        std::istringstream probes(read_regular(e.path() / "probes.txt"));
+        for (std::string p; std::getline(probes, p);)
+          if (fs::path(p).filename().string().starts_with(".paperboat-probe-") && fs::is_regular_file(fs::symlink_status(p, ec)))
+            fs::remove(p, ec);
+      }
       fs::remove_all(e.path(), ec);
     }
   return removed;
@@ -1068,15 +1205,10 @@ json Manager::backends() {
     out.push_back(std::move(row));
   }
   // the machine paperboatd started, which it stops when it exits idle
-  std::ifstream record(machine_record());
-  json started;
-  try {
-    if (record) started = json::parse(record);
-  } catch (...) {
-  }
-  for (auto& row : out)
-    if (started.is_object() && row["name"] == started.value("engine", ""))
-      row["machine"] = {{"name", started.value("machine", "")}, {"started", started.value("started", "")}, {"started_by_paperboatd", true}, {"stops_when_idle", true}};
+  if (const auto started = read_machine_record())
+    for (auto& row : out)
+      if (row["name"] == (*started)["engine"])
+        row["machine"] = {{"name", (*started)["machine"]}, {"started_by_paperboatd", true}, {"stops_when_idle", true}};
   return out;
 }
 
@@ -1210,9 +1342,7 @@ bool Manager::signal_cell(const fs::path& ipc, const std::string& inner, const s
     return r.ok() && sent == "1";
   }
   const auto say = [&](const std::string& what) {  // replaced whole: the runtime reads it at any time
-    std::error_code ec;
-    std::ofstream(ipc / "interrupting.tmp") << what << ' ' << n;
-    fs::rename(ipc / "interrupting.tmp", ipc / "interrupting", ec);
+    write_replacing(ipc / "interrupting", what + " " + n);  // the runtime's folder: never through what it left there
   };
   say("sending");
   cell = running_cell(ipc);
@@ -1274,30 +1404,54 @@ json Manager::pull(const std::string& runtime, const std::string& backend, Proce
   return {{"runtime", m->id()}, {"backend", b->name()}, {"image", m->image()}};
 }
 
-std::string Manager::stop_started_machine() {
-  std::ifstream in(machine_record());
-  if (!in) return "";
+std::optional<json> Manager::read_machine_record() {
+  std::error_code ec;
+  if (!fs::exists(fs::symlink_status(machine_record(), ec))) return std::nullopt;
   json record;
   try {
-    record = json::parse(in);
+    record = json::parse(read_regular(machine_record()));
   } catch (...) {
   }
-  in.close();
+  const auto text = [&](const char* k) { return record.is_object() && record.contains(k) && record[k].is_string(); };
+  if (!text("engine") || !text("machine") || !text("state") || !text("mac_boot")) {  // empty, cut short, hand-made: gone
+    fs::remove(machine_record(), ec);
+    return std::nullopt;
+  }
+  return record;
+}
+
+void Manager::write_machine_record(const json& record) {
+  std::error_code ec;
+  fs::create_directories(options_.state, ec);
+  write_replacing(machine_record(), record.dump() + "\n");  // whole or not at all: a temp file renamed
+}
+
+std::string Manager::stop_started_machine() {
+  const auto record = read_machine_record();
+  if (!record) return "";
   std::error_code ec;
   const auto forget = [&](const std::string& why) {
     fs::remove(machine_record(), ec);
     return why;
   };
-  const std::string engine = record.value("engine", ""), name = record.value("machine", ""), started = record.value("started", "");
+  const std::string engine = (*record)["engine"], name = (*record)["machine"], state = (*record)["state"];
+  const std::string vm_boot = record->value("vm_boot", "");
   Backend* b = backend_named(engine);
   const auto machine = b ? b->machine() : std::nullopt;
   if (!machine) return "";  // can't say now: kept for the next exit
   if (machine->name != name || !machine->running) return forget(engine + "'s machine " + name + " isn't running: nothing to stop");
-  if (machine->started != started)  // the user restarted it since: theirs now
-    return forget(engine + "'s machine " + name + " was started again since paperboatd started it: left running");
-  const auto others = b->others_running();
-  if (!others) return "";
-  if (*others > 0) return forget(engine + "'s machine " + name + " runs " + std::to_string(*others) + " container(s) not paperboat's: left running");
+  if ((*record)["mac_boot"] != options_.host_boot())  // this computer started again since: the machine running now isn't paperboatd's start
+    return forget(engine + "'s machine " + name + " was started since this computer started again: left running");
+  // the VM's boot id tells a start apart from any other, however the machine went down between (podman's LastUp doesn't:
+  // it is written when the machine stops, PM review of #663)
+  const std::string now = b->machine_boot_id(name);
+  if (now.empty()) return engine + "'s machine " + name + ": its boot id can't be read, so it is left running";
+  if (state == "started" && now != vm_boot) return forget(engine + "'s machine " + name + " was started again since paperboatd started it: left running");
+  // "starting": paperboatd went (or podman info failed) before it read the boot id; this computer hasn't restarted, so
+  // the start is still its own
+  const auto others = b->others_running(options_.daemon_id);
+  if (!others) return engine + "'s machine " + name + ": what runs in it can't be listed, so it is left running";
+  if (*others > 0) return engine + "'s machine " + name + " runs " + std::to_string(*others) + " container(s) not this paperboatd's: left running";
   const std::string error = b->stop_machine(name);
   if (!error.empty()) return engine + "'s machine " + name + " didn't stop: " + error;
   return forget("stopped " + engine + "'s machine " + name + ", which paperboatd started");
@@ -1305,18 +1459,30 @@ std::string Manager::stop_started_machine() {
 
 json Manager::init_machine(ProcessOutputCallback progress) {
   wait_probed();
-  std::lock_guard one(machine_mutex_);
+  std::unique_lock one(init_mutex_, std::try_to_lock);
+  if (!one.owns_lock()) throw std::runtime_error("a machine is being made already");
   for (auto& b : backends_) {
     const auto machine = b->machine();
     if (!machine) continue;
     if (!machine->name.empty()) return {{"engine", b->name()}, {"machine", machine->name}, {"made", false}};
+    // sessions meanwhile pass it over at once, never waiting for the download (PM review of #663)
+    {
+      std::lock_guard lock(availability_mutex_);
+      making_.insert(b->name());
+      engine_notes_[b->name()] = b->name() + "'s machine is being made";
+    }
+    struct Done {
+      Manager& m;
+      std::string name;
+      ~Done() {
+        std::lock_guard lock(m.availability_mutex_);
+        m.making_.erase(name);
+        m.engine_notes_.erase(name);
+      }
+    } done{*this, b->name()};
     const std::string error = b->init_machine(std::move(progress));
     if (!error.empty()) throw std::runtime_error(b->name() + " machine init failed: " + error);
     const auto made = b->machine();
-    {
-      std::lock_guard lock(availability_mutex_);
-      engine_notes_.erase(b->name());
-    }
     emit({{"event", "engine.machine_made"}, {"engine", b->name()}, {"machine", made ? made->name : ""}});
     return {{"engine", b->name()}, {"machine", made ? made->name : ""}, {"made", true}};
   }
@@ -1328,11 +1494,11 @@ json Manager::volumes() {
   std::error_code ec;
   for (const auto& runtime : fs::directory_iterator(options_.state / "deps", ec))
     for (const auto& vol : fs::directory_iterator(runtime.path(), ec)) {
-      std::ifstream f(vol.path() / "project.txt");
+      std::istringstream f(read_regular(vol.path() / "project.txt"));  // the volume is the runtime's: a regular file only
       std::string project;
       if (std::getline(f, project))  // the one without a project ("none") has none
         out.push_back({{"runtime", runtime.path().filename().string()}, {"project", project}, {"path", vol.path().string()}, {"exists", fs::exists(project, ec)}});
-      std::ifstream many(vol.path() / "projects.txt");  // a shared volume: a row per project it serves
+      std::istringstream many(read_regular(vol.path() / "projects.txt"));  // a shared volume: a row per project it serves
       for (std::string p; std::getline(many, p);)
         if (!p.empty())
           out.push_back({{"runtime", runtime.path().filename().string()}, {"project", p}, {"path", vol.path().string()}, {"exists", fs::exists(p, ec)}, {"shared", true}});
@@ -1356,8 +1522,17 @@ json Manager::prune(bool dry_run) {
     const bool replaced = fs::exists(path.parent_path() / "shared", ec) && !path.filename().string().ends_with("-ro");
     if (v.value("shared", false) || (v["exists"].get<bool>() && !replaced) || in_use.contains(path.string())) continue;
     removed.push_back({{"path", v["path"]}, {"project", v["project"]}});
-    if (!dry_run) fs::remove_all(v["path"].get<std::string>(), ec);
+    if (!dry_run) fs::remove_all(v["path"].get<std::string>(), ec), fs::remove_all(linux_beside(path), ec);  // and its venv-linux
   }
+  // a container's part kept beside a volume that is gone (<state>/deps-linux/<runtime>/<volume>)
+  for (const auto& runtime : fs::directory_iterator(options_.state / "deps-linux", ec))
+    for (const auto& vol : fs::directory_iterator(runtime.path(), ec)) {
+      const fs::path volume = options_.state / "deps" / runtime.path().filename() / vol.path().filename();
+      if (fs::exists(volume, ec) && !std::ranges::any_of(removed, [&](const json& r) { return r["path"] == volume.string(); })) continue;
+      if (std::ranges::any_of(removed, [&](const json& r) { return r["path"] == volume.string(); })) continue;  // said above
+      removed.push_back({{"path", vol.path().string()}, {"project", ""}});
+      if (!dry_run) fs::remove_all(vol.path(), ec);
+    }
   return {{"removed", removed}, {"dry_run", dry_run}};
 }
 

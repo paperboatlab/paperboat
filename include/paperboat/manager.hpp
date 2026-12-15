@@ -9,6 +9,7 @@
 
 #include "paperboat/backend.hpp"
 #include "paperboat/catalog.hpp"
+#include "paperboat/paths.hpp"
 #include "paperboat/policy.hpp"
 
 #include <nlohmann/json.hpp>
@@ -100,6 +101,7 @@ struct Lease {
   std::string emulated;                 // "amd64 on arm64": the image isn't for the engine's CPU; "" when it is
   // The folder check (paperboat#1): the user's folders the container checked, and the probes written into empty ones
   std::vector<fs::path> checked, probes;
+  std::vector<fs::path> check_entries;  // what the check looked for in each, on the host
 };
 
 nlohmann::json to_json(const Lease& l);
@@ -120,6 +122,8 @@ struct ManagerOptions {
   std::optional<bool> check_folders;
   // How long acquire waits for a container's check to have run before it removes a probe (an empty folder's)
   std::chrono::milliseconds check_wait{10000};
+  // This computer's boot id (paths::boot_id): a machine.json from before a restart is no start of this paperboatd's
+  std::function<std::string()> host_boot = paths::boot_id;
   std::string daemon_id;                // "<boot id>:<pid>"; the label every instance carries
   fs::path state;                       // lease folders, deps volumes
   // Lease ipc folders (<ipc>/<lease>): a short path, as a socket's holds 108 bytes and state can be long; this manager's
@@ -197,12 +201,26 @@ class Manager {
   // Before a lease or a pull: a VM engine first in the order whose machine is stopped is started (engine.starting), one
   // with no machine yet is offered (engine.machine_missing). Outside the manager's lock: a start takes about 10 s.
   void start_machines(const Manifest& m, const std::string& want, const std::string& mode);
+  void refresh(const std::string& name, Backend& b);  // probe again what may have changed (a VM host's engines)
+  // machine.json: {engine, machine, state ("starting", "started"), mac_boot, vm_boot}. Read only when whole; anything
+  // else is removed. Written as a new file renamed into place.
+  std::optional<nlohmann::json> read_machine_record();
+  void write_machine_record(const nlohmann::json& record);
   Availability availability(const std::string& backend) const;  // a copy, under availability_mutex_
   // What a user does about an engine that is installed but can't run now ("open Docker Desktop"), for messages
   std::string start_fix(const std::string& backend) const;
   bool check_folders() const { return options_.check_folders.value_or(options_.system != "linux"); }
   // A container's exit kFolderNotShared: the sentence naming the folders and how to share them with the engine's VM
-  std::string not_shared(const std::string& runtime, const std::string& backend, const std::vector<fs::path>& folders) const;
+  std::string not_shared(const std::string& runtime, const std::string& backend, const std::vector<fs::path>& folders,
+                         const std::vector<std::string>& shares) const;
+  // The folder check of one lease: the folders, the entries looked for, the probes written
+  struct Check {
+    std::vector<fs::path> folders, entries, probes;
+  };
+  void choose_checks(LaunchSpec& spec, const fs::path& project, const fs::path& source, bool readonly, const std::string& lease,
+                     const fs::path& lease_dir, Check& check);
+  // Where a container's part of a volume built for its system lives: <state>/deps-linux/<runtime>/<volume>
+  fs::path linux_beside(const fs::path& volume) const { return options_.state / "deps-linux" / volume.parent_path().filename() / volume.filename(); }
   // packages.native_only: what the host's venv has that the container's lacks, said once
   void tell_native_only(const Manifest& m, const LaunchSpec& spec, const std::string& lease);
   Backend* backend_named(const std::string& name);
@@ -235,7 +253,9 @@ class Manager {
   std::map<std::string, Availability> availability_;  // one entry per backend from the constructor on: never grows
   mutable std::mutex availability_mutex_;              // last of all the locks: availability_ and engine_notes_
   std::map<std::string, std::string> engine_notes_;    // why an engine can't run now, beyond its probe (no machine yet…)
-  std::mutex machine_mutex_;                           // one machine start (or init) at a time
+  std::mutex machine_mutex_;                           // one machine start at a time
+  std::mutex init_mutex_;                              // one machine init at a time
+  std::set<std::string> making_;                       // engines whose machine is being made (under availability_mutex_)
   std::set<std::string> told_;                         // events said once per daemon (an emulated runtime, packages)
   std::mutex told_mutex_;
   std::map<std::string, std::string> image_arch_;      // by backend and image
