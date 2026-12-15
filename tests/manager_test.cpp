@@ -65,8 +65,7 @@ struct Fake final : Backend {
     std::lock_guard lock(mu);
     ++machine_starts;
     if (!start_error.empty()) return start_error;
-    machine_->running = true;
-    machine_->started = "t" + std::to_string(machine_starts);
+    machine_->running = true;  // podman writes LastUp (started) when a machine stops, not when it starts
     vm_boot = boot_unreadable ? "" : "boot-" + std::to_string(machine_starts);
     installed = false;
     ok_ = true;
@@ -619,7 +618,7 @@ TEST_CASE("on a Mac, paperboatd starts a stopped podman machine before the sessi
   // kept in paperboatd's state with the VM's and the Mac's boot ids, so a restarted paperboatd knows it started it
   std::ifstream record(mac.state / "machine.json");
   const json r = json::parse(record);
-  CHECK(r == json{{"engine", "podman"}, {"machine", "podman-machine-default"}, {"state", "started"}, {"mac_boot", "mac-boot-1"}, {"vm_boot", "boot-1"}});
+  CHECK(r == json{{"engine", "podman"}, {"machine", "podman-machine-default"}, {"state", "started"}, {"mac_boot", "mac-boot-1"}, {"last_up", "t0"}, {"vm_boot", "boot-1"}});
   CHECK(mac.manager->acquire(mac.req("station"), 1)["backend"] == "podman");
   CHECK(mac.podman->machine_starts == 1);  // once
   const json backends = mac.manager->backends();
@@ -747,13 +746,33 @@ TEST_CASE("the machine is recorded before its start, so one started is never lef
   CHECK(during["state"] == "starting");
   // paperboatd went during the start (its record says starting): never stopped on that alone; the next lease (or the
   // next paperboatd's start) completes it with the VM's boot id, and then it is
-  json record = {{"engine", "podman"}, {"machine", "podman-machine-default"}, {"state", "starting"}, {"mac_boot", "mac-boot-1"}};
+  json record = {{"engine", "podman"}, {"machine", "podman-machine-default"}, {"state", "starting"}, {"mac_boot", "mac-boot-1"}, {"last_up", "t0"}};
   std::ofstream(mac.state / "machine.json") << record.dump();
   CHECK_THAT(mac.manager->stop_started_machine(), ContainsSubstring("never completed with its boot id, so it is left running"));
   CHECK(mac.podman->machine_stops == 0);
   mac.manager->acquire(mac.req("session"), 2);
   CHECK(json::parse(std::ifstream(mac.state / "machine.json"))["vm_boot"] == "boot-1");
   CHECK(mac.manager->stop_started_machine() == "stopped podman's machine podman-machine-default, which paperboatd started");
+}
+
+TEST_CASE("a start completed later never takes the user's restart for paperboatd's", "[manager]") {
+  // the boot id can't be read after paperboatd's start; the user stops and starts the machine; the next lease reads
+  // the user's boot id: podman's LastUp changed with that stop, so the record goes and the machine is left running
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake& docker) {
+    stopped_machine(podman, docker);
+    podman.boot_unreadable = true;
+  });
+  mac.manager->acquire(mac.req("session"), 1);
+  CHECK(json::parse(std::ifstream(mac.state / "machine.json"))["state"] == "starting");
+  {
+    std::lock_guard lock(mac.podman->mu);
+    mac.podman->machine_->started = "the user's stop";
+    mac.podman->vm_boot = "the user's boot";
+  }
+  mac.manager->acquire(mac.req("session"), 2);
+  CHECK_FALSE(fs::exists(mac.state / "machine.json"));
+  CHECK(mac.manager->stop_started_machine().empty());
+  CHECK(mac.podman->machine_stops == 0);
 }
 
 TEST_CASE("a start whose boot id couldn't be read never stops a machine the user restarted", "[manager]") {
@@ -775,7 +794,7 @@ TEST_CASE("on a Mac, Colima stopped after use: its next session runs natively, s
   CHECK(mac.manager->acquire(mac.req("session"), 1)["backend"] == "docker");
   mac.docker->ok_ = false;  // colima stop: docker info fails, and so does the next start
   mac.docker->installed = true;
-  mac.docker->fail_with = "docker could not start julia@1.0.0: Cannot connect to the Docker daemon at unix:///Users/leo/.colima/default/docker.sock";
+  mac.docker->fail_with = "docker could not start julia@1.0.0: Cannot connect to the Docker daemon at unix:///Users/me/.colima/default/docker.sock";
   const json l = mac.manager->acquire(mac.req("session"), 2);
   CHECK(l["backend"] == "native");
   CHECK(l["why_native"] == "Colima isn't running: run `colima start`");
@@ -939,7 +958,7 @@ TEST_CASE("on a Mac a container's venv is venv-linux beside its volume, and the 
   const auto& overlays = mac.podman->overlays[l["instance"].get<std::string>()];
   const fs::path deps = l["deps"].get<std::string>(), user = l["user"].get<std::string>();
   REQUIRE(overlays.size() == 2);
-  // beside the volume, never in it: no session can write where its mount comes from (PM review of #663)
+  // beside the volume, never in it: no session can write where its mount comes from
   CHECK(overlays[0].host == mac.state / "deps-linux" / deps.parent_path().filename() / deps.filename() / "venv");
   CHECK(overlays[0].container == "/work/deps/venv");
   CHECK(overlays[0].own == deps / "venv");

@@ -57,7 +57,7 @@ constexpr const char* kHandshake =
 
 // Files in a folder a runtime can write (its ipc folder, a package volume, the user's project) are read only when they
 // are regular files, never through a link or from a fifo, and written whole as a new file renamed into place, never
-// through what was there: a session can't make paperboatd block, or write where the link leads (PM review of #663).
+// through what was there: a session can't make paperboatd block, or write where the link leads.
 std::string read_regular(const fs::path& p, std::size_t limit = 1 << 20) {
 #ifndef _WIN32
   const int fd = ::open(p.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -266,7 +266,7 @@ std::string Manager::start_fix(const std::string& name) const {
 
 void Manager::refresh(const std::string& name, Backend& b) {
   // On a host whose engines run in a VM, what was probed once goes stale: a machine stopped after use, Colima started
-  // as a lease advised (PM review of #663). Probed again before a lease: an engine marked stopped, and one marked
+  // as a lease advised. Probed again before a lease: an engine marked stopped, and one marked
   // running whose machine isn't.
   // An engine with a machine marked stopped is looked at under machine_mutex_ by start_machines, once for every waiter.
   const Availability a = availability(name);
@@ -308,7 +308,9 @@ void Manager::start_machines(const Manifest& m, const std::string& want, const s
       emit({{"event", "engine.starting"}, {"engine", name}, {"machine", machine->name}});
       // recorded before the start, so a paperboatd stopped meanwhile (or a podman info that fails after) never leaves a
       // machine it started running for good; completed with the VM's boot id once it runs
-      json record = {{"engine", name}, {"machine", machine->name}, {"state", "starting"}, {"mac_boot", options_.host_boot()}};
+      // podman's LastUp, written when the machine stops: a stop and start by the user before the record is completed
+      // changes it, so a user's start is never taken for paperboatd's
+      json record = {{"engine", name}, {"machine", machine->name}, {"state", "starting"}, {"mac_boot", options_.host_boot()}, {"last_up", machine->started}};
       write_machine_record(record);
       error = b->start_machine(machine->name);
       if (error.empty()) {
@@ -651,7 +653,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
     const std::vector<std::tuple<fs::path, std::string, bool>> volumes_mounted = {
         {spec.deps, "deps", false}, {spec.shared_deps, "shared_deps", true}, {spec.user, "user", true}};
     // Beside the volume, never in it: a session writes its volume, and a link it left there would take the next
-    // lease's mount anywhere (PM review of #663). <state>/deps-linux/<runtime>/<volume>/<name>
+    // lease's mount anywhere. <state>/deps-linux/<runtime>/<volume>/<name>
     for (const auto& name : m->deps_per_system)
       for (const auto& [host, mount, ro] : volumes_mounted) {
         if (host.empty() || !m->mounts.contains(mount)) continue;
@@ -748,7 +750,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   } catch (const std::exception& e) {
     error = e.what();
     // On a VM host an engine stopped after it was probed (`colima stop`) fails its pull or start: probed again, and if it
-    // no longer runs, that is kept and the order gone through once more, natively saying why (PM review of #663, A)
+    // no longer runs, that is kept and the order gone through once more, natively saying why
     if (!again && backend->name() != "native" && options_.system != "linux") {
       const Availability now = backend->probe();
       if (!now.ok) {
@@ -856,7 +858,7 @@ std::set<std::string> venv_packages(const fs::path& venv) {
 void Manager::choose_checks(LaunchSpec& spec, const fs::path& project, const fs::path& source, bool readonly, const std::string& lease,
                             const fs::path& lease_dir, Check& check) {
   // The folder check (paperboat#1): a folder the engine's VM doesn't share mounts empty, with no error. The first entry
-  // the folder gives (not sorted: a folder of 400,000 files is read once, PM review of #663; a broken link counts) must
+  // the folder gives (not sorted: a folder of 400,000 files is read once; a broken link counts) must
   // be seen in the container, its name an argument; a name that isn't UTF-8 is passed over. Only an empty folder that
   // can be written gets a probe, removed once the check has run. One that can't be listed isn't checked.
   const Manifest& m = *spec.manifest;
@@ -952,7 +954,7 @@ void Manager::set_availability(const std::string& name, const Availability& a) {
     availability_[name] = a;
     if (a.ok) engine_notes_.erase(name);
   }
-  // an engine that answers its probe again lists again: its failed listings are forgotten (PM review of #663, D)
+  // an engine that answers its probe again lists again: its failed listings are forgotten
   if (a.ok) {
     std::lock_guard lock(unlisted_mutex_);
     unlisted_.erase(name);
@@ -982,16 +984,16 @@ std::string Manager::not_shared(const std::string& runtime, const std::string& b
   const std::string vm = availability(backend).vm;
   const std::string who = vm == "podman machine" ? "podman's machine" : vm.empty() ? backend + "'s VM"
                                                                                    : vm;
-  // First the move every engine shares: the home folder. Then the engine's own way, with what it costs (PM review of
-  // #663: podman machine init -v replaces the default shares, and a machine can't be made again while it exists)
+  // First the move every engine shares: the home folder. Then the engine's own way, with what it costs (podman machine
+  // init -v replaces the default shares, and a machine can't be made again while it exists)
   std::string how = "move it under your home folder, which " + who + " shares";
   if (vm == "Colima")
     how +=
         ", or list it under `mounts:` in ~/.colima/default/colima.yaml beside your home folder (a list there replaces the "
         "default one), then run `colima restart`";
   else if (vm == "podman machine") {
-    // the command only with the machine's own default shares: without them it would share this folder alone (PM review
-    // of #663, G). Each path quoted for a shell.
+    // the command only with the machine's own default shares: without them it would share this folder alone. Each path
+    // quoted for a shell.
     const auto quoted = [](const std::string& x) {
       if (x.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-:+@%,") == std::string::npos) return x;
       std::string q = "'";
@@ -1198,7 +1200,7 @@ std::vector<std::string> Manager::reap(const std::function<bool(const std::strin
       if (leases_.contains(id)) continue;
       // a folder check's probes in the user's folders: never left there. Read only from the lease folders under the
       // state, which no runtime can write, and only a regular file (an ipc folder is the runtime's: a fifo there would
-      // hold this paperboatd for good, PM review of #663)
+      // hold this paperboatd for good)
       if (dir == options_.state / "leases") {
         std::istringstream probes(read_regular(e.path() / "probes.txt"));
         for (std::string p; std::getline(probes, p);)
@@ -1481,6 +1483,11 @@ void Manager::complete_machine_record() {
   Backend* b = backend_named((*record)["engine"]);
   const auto machine = b ? b->machine() : std::nullopt;
   if (!machine || machine->name != (*record)["machine"].get<std::string>() || !machine->running) return;
+  std::error_code ec;
+  if (machine->started != record->value("last_up", "")) {  // stopped and started since: the user's start, left running
+    fs::remove(machine_record(), ec);
+    return;
+  }
   const std::string id = b->machine_boot_id(machine->name);
   if (id.empty()) return;
   json done = *record;
@@ -1506,8 +1513,8 @@ std::string Manager::stop_started_machine() {
   if ((*record)["mac_boot"] != options_.host_boot())  // this computer started again since: the machine running now isn't paperboatd's start
     return forget(engine + "'s machine " + name + " was started since this computer started again: left running");
   // the VM's boot id tells a start apart from any other, however the machine went down between (podman's LastUp doesn't:
-  // it is written when the machine stops, PM review of #663)
-  // never stopped without a VM boot id that matches the one recorded after paperboatd's start (PM review of #663, C): a
+  // it is written when the machine stops)
+  // never stopped without a VM boot id that matches the one recorded after paperboatd's start: a
   // "starting" record is completed at the next lease or paperboatd start (complete_machine_record), never here
   if (state != "started") return engine + "'s machine " + name + ": its start was never completed with its boot id, so it is left running";
   const std::string now = b->machine_boot_id(name);
@@ -1529,7 +1536,7 @@ json Manager::init_machine(ProcessOutputCallback progress) {
     const auto machine = b->machine();
     if (!machine) continue;
     if (!machine->name.empty()) return {{"engine", b->name()}, {"machine", machine->name}, {"made", false}};
-    // sessions meanwhile pass it over at once, never waiting for the download (PM review of #663)
+    // sessions meanwhile pass it over at once, never waiting for the download
     {
       std::lock_guard lock(availability_mutex_);
       making_.insert(b->name());

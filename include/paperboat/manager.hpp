@@ -201,11 +201,12 @@ class Manager {
   // Before a lease or a pull: a VM engine first in the order whose machine is stopped is started (engine.starting), one
   // with no machine yet is offered (engine.machine_missing). Outside the manager's lock: a start takes about 10 s.
   void start_machines(const Manifest& m, const std::string& want, const std::string& mode);
-  void refresh(const std::string& name, Backend& b);
+  void refresh(const std::string& name, Backend& b);  // probe again what may have changed (a VM host's engines)
   void set_availability(const std::string& name, const Availability& a);  // and forgets failed listings once it answers
   void complete_machine_record();
-  nlohmann::json acquire_once(const AcquireRequest& request, int client, bool again);  // probe again what may have changed (a VM host's engines)
-  // machine.json: {engine, machine, state ("starting", "started"), mac_boot, vm_boot}. Read only when whole; anything
+  // acquire, once more (again) after an engine on a VM host failed its pull or start and no longer runs
+  nlohmann::json acquire_once(const AcquireRequest& request, int client, bool again);
+  // machine.json: {engine, machine, state ("starting", "started"), mac_boot, last_up, vm_boot}. Read only when whole; anything
   // else is removed. Written as a new file renamed into place.
   std::optional<nlohmann::json> read_machine_record();
   void write_machine_record(const nlohmann::json& record);
