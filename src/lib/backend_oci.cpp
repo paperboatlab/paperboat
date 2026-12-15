@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <optional>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -32,6 +34,18 @@ std::string last_line(const std::string& text) {
   const std::string t = trim(text);
   const auto nl = t.rfind('\n');
   return nl == std::string::npos ? t : t.substr(nl + 1);
+}
+
+// docker's `ps` has no ExitCode, only its Status: "Exited (137) 5 seconds ago" -> 137; anything else -> none
+std::optional<int> exited_with(const std::string& status) {
+  static const std::regex re(R"(^Exited \((-?\d+)\))");
+  std::smatch m;
+  if (!std::regex_search(status, m, re)) return std::nullopt;
+  try {
+    return std::stoi(m[1].str());
+  } catch (...) {
+    return std::nullopt;
+  }
 }
 
 // "12.5%" -> 12.5; "1.2GB / 4GB" -> bytes of the first; "--" -> -1
@@ -211,6 +225,7 @@ class OciBackend final : public Backend {
       std::ranges::transform(state, state.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
       i.state = state;
       if (row.contains("ExitCode") && row["ExitCode"].is_number()) i.exit_code = row["ExitCode"].get<int>();
+      else if (const auto code = exited_with(row.value("Status", std::string()))) i.exit_code = *code;  // docker's (pb#627)
       if (row.contains("Pid") && row["Pid"].is_number()) i.pid = row["Pid"].get<int>();
       i.labels = labels_of(row["Labels"]);
       if (!i.name.empty()) out.push_back(std::move(i));
