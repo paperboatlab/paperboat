@@ -5,3 +5,4 @@ export * from './client.ts';
 export * from './fake.ts';
 export * from './version.ts';
 export * from './packages.ts';
+export * from './engine.ts';

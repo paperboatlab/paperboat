@@ -4,10 +4,11 @@
 import {useCallback, useEffect, useState} from 'react';
 import {AppMark, APPS, formatBytes, Icon, Key, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {PackagePanel, type InstalledPackage, type RegistryDetail, type RegistryItem} from '@paperboatlab/ui/packages';
-import {quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
+import {engineStatuses, MAKE_MACHINE, quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
 import type {Act} from './act.ts';
+import {EngineStatus} from './EngineStatus.tsx';
 import {runsAs} from './runsAs.ts';
 
 type View = 'running' | 'packages' | 'image' | 'events';
@@ -37,7 +38,7 @@ function useWorking() {
 }
 
 export function Runtimes({client, act, want}: {client: Client; act: Act; want?: Goto}) {
-  const {runtimes, instances, events, errors} = useStore(client, s => s);
+  const {runtimes, instances, events, errors, jobs} = useStore(client, s => s);
   const list = runtimes?.runtimes ?? [];
   const [pick, setPick] = useState<string>(want?.runtime ?? '');
   // `paperboat launcher --page runtimes --runtime <name>` (an app's Manage runtimes…): that runtime, each time it asks
@@ -46,6 +47,8 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
   const rt = list.find(r => r.name === pick) ?? list[0];
   const leases = rt ? instances.filter(l => l.runtime.startsWith(rt.name + '@')) : [];
   const {working, work} = useWorking();
+  // the machine is made only by this key (paperboat runtime machine init), never behind the user's back
+  const make = () => void act(MAKE_MACHINE, "Making Podman's virtual machine", {quiet: true});
   const pull = (name: string) => void work(`pull ${name}`, () => act(`runtime pull ${name}`, `Pulling ${name}`));
 
   if (!runtimes)
@@ -110,15 +113,18 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
             <div className="be" key={b.name}>
               <Icon name={b.available ? 'check' : 'circle-slash'} className={b.available ? '' : 'no'} />
               <span>{b.name}</span>
-              <small>
+              <small title={b.reason || undefined}>
                 {b.available
-                  ? [b.detail, b.rootless && 'rootless', b.selinux && 'SELinux'].filter(Boolean).join(' · ')
+                  ? [b.detail, b.vm && b.vm !== b.name && b.vm, b.rootless && 'rootless', b.selinux && 'SELinux']
+                      .filter(Boolean)
+                      .join(' · ')
                   : b.installed
                     ? 'installed, not running'
                     : 'not installed'}
               </small>
             </div>
           ))}
+          <EngineStatus statuses={engineStatuses(events, runtimes.backends, jobs)} onMake={make} />
         </div>
       </section>
 
