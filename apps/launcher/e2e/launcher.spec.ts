@@ -177,7 +177,8 @@ test("the wordmark and an app's name are Funnel Display (the logo); the window's
 test('apps: install a checkout, open it in its own window, stop it', async () => {
   const card = page.locator('.acard.app-demo');
   await expect(card).toContainText('available');
-  await expect(card).toContainText('demo 1.0');
+  // what runs it here (runsAs): natively the host's `sleep`, whose --version is coreutils' on Linux, none on a Mac
+  await expect(card).toContainText(/demo (\S+ · )?native/);
   await expect(page.locator('.phead .count')).toContainText('GitHub limit reached, retrying at');
   await shot('apps');
   await answerFolder(checkout);
