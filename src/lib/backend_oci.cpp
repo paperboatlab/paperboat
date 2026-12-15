@@ -192,7 +192,12 @@ class OciBackend final : public Backend {
   }
 
   bool stop(const std::string& name) override {
-    const auto r = ProcessRunner::run_sync({exe_, "rm", "-f", "-t", "2", name}, {}, {}, std::chrono::seconds(30));
+    // podman's rm takes the stop timeout (-t); docker's rm has no -t and refused the whole command, so the container
+    // stayed (pb#657): on docker the same 2 s go to docker stop, then rm -f
+    if (engine_ != "podman") ProcessRunner::run_sync({exe_, "stop", "-t", "2", name}, {}, {}, std::chrono::seconds(30));
+    const auto r = ProcessRunner::run_sync(engine_ == "podman" ? std::vector<std::string>{exe_, "rm", "-f", "-t", "2", name}
+                                                               : std::vector<std::string>{exe_, "rm", "-f", name},
+                                           {}, {}, std::chrono::seconds(30));
     return r.ok() || r.stderr_text.find("no such container") != std::string::npos ||
            r.stderr_text.find("No such container") != std::string::npos;
   }
@@ -264,7 +269,10 @@ class OciBackend final : public Backend {
     return r.ok();
   }
 
-  std::vector<std::string> remove_command(const Instance& i) const override { return {exe_, "rm", "-f", "-t", "1", i.name}; }
+  std::vector<std::string> remove_command(const Instance& i) const override {
+    if (engine_ != "podman") return {exe_, "rm", "-f", i.name};  // docker's rm has no -t (pb#657)
+    return {exe_, "rm", "-f", "-t", "1", i.name};
+  }
 
  private:
   std::string engine_, exe_;
