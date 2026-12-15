@@ -611,10 +611,10 @@ fix = "Install podman, then try again."
 
 [[message]]
 id = "paperboat.msg.no-container-why"
-title = "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again\n({error})"
-params = { error = "what paperboatd said" }
+title = "a station's module is built in Paperboat's build image, which needs podman or docker, and {error}, then try again"
+params = { error = "what paperboatd said: what is missing, and what to start or install" }
 meaning = "The build image runs in a container, and no backend could run one."
-fix = "Install podman, then try again."
+fix = "Start podman or docker if one is installed but not running, or install podman, then try again."
 
 [[message]]
 id = "paperboat.msg.cant-make"
@@ -1845,6 +1845,13 @@ id = "paperboat.msg.daemon-stopping"
 title = "paperboatd is stopping (an update replaced it, or it was asked to): connect again"
 meaning = "paperboatd takes no new runtimes once it is stopping; a new one starts for the next request."
 fix = "Do it again: the client starts a new paperboatd."
+
+[[message]]
+id = "paperboat.msg.no-backend"
+title = "{runtime} can't run here, as {state}: {fix}"
+params = { runtime = "the runtime and the version its app pins", state = "what is missing, or installed but not running", fix = "what to start or install" }
+meaning = "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. paperboatd's log says why each one can't."
+fix = "Do what the message says: start the engine that is installed, or install podman, or the runtime's own program. Then try again."
 
 [[message]]
 id = "paperboat.msg.runtimes-running"

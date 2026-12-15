@@ -17,8 +17,8 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | op | args | result |
 | --- | --- | --- |
 | `hello` | – | `protocol`, `version`, `daemon` (`<boot id>:<pid>`), `pid`, `backends`, `features` (what this paperboatd keeps that an older one ignores: `readonly_paths`, and `pbr` while its pbr service runs, then with `pbr`: `{socket, version}`, the `paperboat-pbr/0` service of [pbr/api.md](pbr/api.md)) |
-| `backends` | – | `[{name, available, detail, rootless, selinux, listed}]` (`listed`: false while its `ps` fails) |
-| `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready}], errors, backends}` |
+| `backends` | – | `[{name, available, installed, detail, rootless, selinux, listed}]` (`installed` and not `available`: its program is here, its daemon or machine isn't running; `listed`: false while its `ps` fails) |
+| `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready, version?}], errors, backends}` (`version`: what runs there when it isn't the manifest's, natively the host's interpreter's, as `<requires> --version` says it) |
 | `pull` | `runtime`, `backend?` | `{runtime, backend, image}`; `pull.progress` events meanwhile |
 | `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `readonly_paths?`, `scope?`, `source?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?` | a lease |
 | | `scope: "user"` (exec only, no project): the runtime's **user volume** as its deps, writable: what installs a package once for every folder (pb#257). Every lease of the runtime reads that volume at `mounts.user`. For a `[deps] shared` runtime the shared volume is the user volume: every non-read-only project lease has it read-write already, so any folder can write it | |
@@ -37,6 +37,11 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `packages.failed` | `package`, `why`, `command`, `from` | `{}`; the same for a refused or rolled-back one |
 | `licence.token` | `entitlement` | `{token: null}`: stubbed until paid packages are switched on (pb#262) |
 | `shutdown` | `if_idle?` | `{}`; the daemon stops every instance and exits. With `if_idle`, refused (it keeps running) while a lease is `starting` or `running` or an `acquire` is under way; once it goes, every `acquire` is refused (the same when an upgrade replaced its binary and it exits on its own) |
+
+When no backend can run the runtime, `acquire` and `pull` are refused with `msg` `paperboat.msg.no-backend`: one sentence
+of what is missing and what to start or install, the same for every app ("julia 1.11.9 can't run here, as docker is
+installed but not running and there is no podman or julia: start docker, or install podman (podman.io) or julia
+1.11.9"). Each backend's own reason is in paperboatd's log.
 
 A **lease**: `id`, `runtime`, `mode`, `owner`, `backend`, `state` (`starting`, `running`, `idle`,
 `exited`, `failed`), `error`, `instance`, `project`, `readonly`, `readonly_paths` (those kept read-only), `work`, `deps`, `user` (the host folder of the
@@ -107,7 +112,7 @@ daemon enforces it on every backend, and passes over a backend that can't:
 | podman, docker | the project is mounted `:ro` (as by default) and `--workdir` is the work folder |
 | native, Linux | Landlock (Linux 5.19+): the project and everything under it can't be written; the rest of the file system is as it was, except that no new entry can be made directly in a folder above the project (a new file in `$HOME` itself). When the temporary folder holds the project, `TMPDIR` is the work folder |
 | native, macOS | `sandbox-exec` with a profile that denies writes under the project |
-| native, elsewhere | refused: `no backend can run …: native: cannot keep a read-only project read-only here (…); podman or docker can` |
+| native, elsewhere | refused, unless podman or docker can (`paperboat.msg.no-backend`: "… can't keep a read-only folder read-only here …") |
 
 It needs a `project` and can't go with `policy.writable_project` (both refused with an error). Writes
 go to the lease's work folder, the runtime's working directory on every backend, so `open("out.csv",
@@ -222,8 +227,8 @@ hello_timeout = "60s"
 `acquire` with `mode: "exec"`, `command: ["sh", "/opt/pb/build-module.sh"]`, a copy of the station's `main.cpp` and
 `domain/` as a `readonly` `project` and a `work` folder of its own, then `station.wasm` and `station.wasm.json` copied
 to `<station>/build-wasm/`, and the linked toolkits' web parts to the paperboat home's `web-parts/<name>@<version>/`
-(paperboat#452). When no backend can run it (no podman or docker) the CLI refuses: *install podman
-(podman.io), then try again*. Simplicial's `pack` and Articula's export call it; `docs/runtime.md` has the image and
+(paperboat#452). When no backend can run it (no podman or docker running) the CLI refuses, saying what to start or
+install (`paperboat.msg.no-container-why`). Simplicial's `pack` and Articula's export call it; `docs/runtime.md` has the image and
 what it guarantees.
 
 Placeholders in `entry`: `{ipc}`, `{project}`, `{deps}`, `{work}`, `{lib}` (container paths; host

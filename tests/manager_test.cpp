@@ -38,7 +38,13 @@ fs::path temp_dir(const std::string& prefix) {
 struct Fake final : Backend {
   explicit Fake(std::string n, bool ok = true, bool images = true) : name_(std::move(n)), ok_(ok), images_(images) {}
   std::string name() const override { return name_; }
-  Availability probe() override { return {ok_, ok_ ? "fake" : "fake is down", true, false}; }
+  Availability probe() override {
+    if (installed) return {false, name_ + " is installed but not running", false, false, true, name_ + " info failed: Cannot connect"};
+    return {ok_, ok_ ? "fake" : "fake is down", true, false, false, ""};
+  }
+  bool installed = false;  // here, but not running (set before the manager probes)
+  std::string host_version(const Manifest&) override { return version; }
+  std::string version;  // natively, the host's interpreter's
   bool can_run(const Manifest& m) const override { return name_ == "native" ? !m.native_requires.empty() : !m.image_ref.empty(); }
   bool has_image(const Manifest&) override {
     ++image_asks;
@@ -360,6 +366,60 @@ TEST_CASE("errors a user can act on", "[manager]") {
   CHECK_THROWS_WITH(rig.manager->acquire(p, 1), ContainsSubstring("project folder not found"));
 }
 
+// QA on a Mac (2026-12-15): Malachite's Julia cell said "no backend can run julia@1.11.9: podman: podman is not installed;
+// docker: docker info failed: …; native: julia is not on PATH; ", with no word of what to install and a stray "; ".
+TEST_CASE("no backend: one sentence of what is missing and what to start or install; each backend's reason apart", "[manager]") {
+  const fs::path state = temp_dir("pb-manager-test-");
+  Catalog c;
+  c.add(manifest("julia"));
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman", false));
+  auto docker = std::make_unique<Fake>("docker", false);
+  docker->installed = true;  // its daemon is stopped
+  b.push_back(std::move(docker));
+  b.push_back(std::make_unique<Fake>("native", true, false));  // its program isn't on PATH
+  ManagerOptions o;
+  o.daemon_id = "boot:42";
+  o.state = state;
+  o.backend_order = {"podman", "docker", "native"};
+  Manager m(std::move(c), std::move(b), o);
+  AcquireRequest r;
+  r.runtime = "julia";
+  r.mode = "session";
+  const std::string said = "julia 1.0.0 can't run here, as docker is installed but not running and there is no podman or sh: start docker, or install podman (podman.io) or julia 1.0.0";
+  const std::string detail = "podman: fake is down; docker: docker info failed: Cannot connect; native: sh is not on PATH";
+  try {
+    m.acquire(r, 1);
+    FAIL("acquired");
+  } catch (const NoBackend& e) {
+    CHECK(std::string(e.what()) == said);
+    CHECK(e.runtime == "julia 1.0.0");
+    CHECK(e.detail == detail);
+  }
+  try {
+    m.pull("julia", "", nullptr);
+    FAIL("pulled");
+  } catch (const NoBackend& e) {
+    CHECK(std::string(e.what()) == said);
+  }
+  r.backend = "podman";  // asked for by name: only it
+  CHECK_THROWS_WITH(m.acquire(r, 1), "julia 1.0.0 can't run here, as there is no podman: install podman (podman.io)");
+  m.stop_all();
+  fs::remove_all(state);
+}
+
+// QA on a Mac: the Runtimes page said "python 3.12 · ready" while the host's python3, 3.9.6, was what ran
+TEST_CASE("runtimes says the version a backend runs when it isn't the manifest's", "[manager]") {
+  Rig rig(std::chrono::seconds(300), /*podman_ok=*/false);
+  rig.native->version = "3.9.6";
+  const json rts = rig.manager->runtimes()["runtimes"];
+  const auto julia = std::ranges::find_if(rts, [](const json& r) { return r["name"] == "julia"; });
+  REQUIRE(julia != rts.end());
+  CHECK((*julia)["version"] == "1.0.0");
+  CHECK((*julia)["backends"]["native"] == json{{"usable", true}, {"ready", true}, {"version", "3.9.6"}});
+  CHECK_FALSE((*julia)["backends"]["podman"].contains("version"));
+}
+
 TEST_CASE("container first, native when no container backend works", "[manager]") {
   Rig rig(std::chrono::seconds(300), /*podman_ok=*/false);
   const json l = rig.manager->acquire(rig.req(), 1);
@@ -367,7 +427,7 @@ TEST_CASE("container first, native when no container backend works", "[manager]"
   CHECK(rig.native->starts == 1);
   auto only = rig.req();
   only.backend = "podman";
-  CHECK_THROWS_WITH(rig.manager->acquire(only, 1), ContainsSubstring("fake is down"));
+  CHECK_THROWS_WITH(rig.manager->acquire(only, 1), "julia 1.0.0 can't run here, as there is no podman: install podman (podman.io)");
 }
 
 TEST_CASE("a missing image is pulled before the start", "[manager]") {
@@ -723,7 +783,13 @@ TEST_CASE("a backend whose listings keep failing is passed over, saying why, unt
   CHECK(rig.manager->acquire(rig.req("julia", "session"), 3)["backend"] == "native");  // the next in order
   auto on_podman = rig.req("julia", "session");
   on_podman.backend = "podman";
-  CHECK_THROWS_WITH(rig.manager->acquire(on_podman, 4), ContainsSubstring("podman ps) failed or timed out"));
+  try {
+    rig.manager->acquire(on_podman, 4);
+    FAIL("acquired");
+  } catch (const NoBackend& e) {
+    CHECK(std::string(e.what()) == "julia 1.0.0 can't run here, as podman isn't answering: restart podman");
+    CHECK_THAT(e.detail, ContainsSubstring("podman ps) failed or timed out"));  // for the log
+  }
   rig.podman->unlisted = false;
   rig.manager->tick();
   CHECK(rig.manager->backends()[0]["available"] == true);

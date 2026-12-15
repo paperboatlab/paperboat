@@ -95,8 +95,10 @@ class OciBackend final : public Backend {
       std::this_thread::sleep_for(std::chrono::milliseconds(500));
       r = ProcessRunner::run_sync({exe_, "info", "--format", "{{json .}}"}, {}, {}, kQuick);
     }
-    if (!r.ok()) {
-      a.detail = engine_ + " info failed: " + last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text);
+    if (!r.ok()) {  // here, but its daemon (docker) or machine (podman on a Mac) isn't running
+      a.installed = true;
+      a.detail = engine_ + " is installed but not running";
+      a.reason = engine_ + " info failed: " + last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text);
       return a;
     }
     try {

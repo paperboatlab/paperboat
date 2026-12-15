@@ -456,6 +456,9 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
       try {
         const json result = handle(m, *c, req.value("op", std::string()), req.value("args", json::object()), daemon_id);
         c->send({{"id", id}, {"ok", true}, {"result", result}});
+      } catch (const NoBackend& e) {  // one sentence for every app; each backend's reason in the log
+        log("no backend can run " + e.runtime + ": " + e.detail);
+        c->send({{"id", id}, {"ok", false}, {"error", said::words("paperboat.msg.no-backend", {{"runtime", e.runtime}, {"state", e.state}, {"fix", e.fix}})}, {"msg", "paperboat.msg.no-backend"}});
       } catch (const said::Said& e) {  // its own words: the id beside them (the CLI passes it on as msg)
         json no = {{"id", id}, {"ok", false}, {"error", e.what()}};
         if (!e.id.empty()) no["msg"] = e.id;

@@ -661,3 +661,27 @@ TEST_CASE("[deps] shared: one package volume for every project; off by default",
   // the Julia runtime's: shared, as ~/.julia is
   CHECK(load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "julia" / "runtime.toml").deps_shared);
 }
+
+// natively the host's own interpreter runs: its version as it says it, not the one the manifest pins (QA on a Mac)
+TEST_CASE("native: the version that runs is the host's interpreter's", "[manifest]") {
+  const fs::path dir = fs::temp_directory_path() / ("pb-native-version-" + std::to_string(::getpid()));
+  fs::create_directories(dir);
+  const fs::path python = dir / "python3";
+  std::ofstream(python) << "#!/bin/sh\necho 'Python 3.9.6'\n";
+  fs::permissions(python, fs::perms::owner_all);
+  Manifest m = parse_manifest(R"(
+name = "python"
+version = "3.12"
+protocol = "p"
+modes = ["session"]
+[native]
+requires = "python3"
+entry.session = ["python3"]
+)");
+  m.native_requires = python.string();
+  auto b = make_native_backend(dir);
+  CHECK(b->host_version(m) == "3.9.6");
+  m.native_requires = (dir / "nowhere").string();
+  CHECK(b->host_version(m).empty());
+  fs::remove_all(dir);
+}

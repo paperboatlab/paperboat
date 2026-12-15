@@ -28,6 +28,17 @@ namespace paperboat {
 using Event = nlohmann::json;  // {"event": "runtime.started", ...}
 using EventSink = std::function<void(const Event&)>;
 
+// No backend can run a runtime: what() is one sentence a user can act on, "julia 1.11.9 can't run here, as there is no
+// podman, docker or julia: install podman (podman.io) or julia 1.11.9" (its parts are the catalogue's
+// paperboat.msg.no-backend). Each backend's own reason is in `detail`, for paperboatd's log.
+struct NoBackend : std::runtime_error {
+  NoBackend(std::string runtime_, std::string state_, std::string fix_, std::string detail_);
+  std::string runtime;  // "julia 1.11.9"
+  std::string state;    // "docker is installed but not running and there is no podman or julia"
+  std::string fix;      // "start docker, or install podman (podman.io) or julia 1.11.9"
+  std::string detail;   // "podman: podman is not installed; docker: docker info failed: …; native: julia is not on PATH"
+};
+
 struct AcquireRequest {
   std::string runtime;                  // "julia@1.11"
   std::string mode = "station";
@@ -142,7 +153,8 @@ class Manager {
   const Catalog& catalog() const { return catalog_; }
 
  private:
-  Backend* pick_backend(const Manifest& m, const std::string& want, std::string& why, bool readonly = false);
+  // The first backend of the order (or `want`) that can run m; none: throws NoBackend.
+  Backend* pick_backend(const Manifest& m, const std::string& want, bool readonly = false);
   Backend* backend_named(const std::string& name);
   void stop_lease(Lease& l, const std::string& why);
   std::optional<bool> instance_running(const std::string& backend, const std::string& instance);  // listed as running; nullopt: can't say

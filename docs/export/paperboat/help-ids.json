@@ -426,7 +426,7 @@
     {
       "id": "paperboat.msg.no-container-why",
       "kind": "message",
-      "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again\n({error})"
+      "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and {error}, then try again"
     },
     {
       "id": "paperboat.msg.cant-make",
@@ -1302,6 +1302,11 @@
       "id": "paperboat.msg.daemon-stopping",
       "kind": "message",
       "title": "paperboatd is stopping (an update replaced it, or it was asked to): connect again"
+    },
+    {
+      "id": "paperboat.msg.no-backend",
+      "kind": "message",
+      "title": "{runtime} can't run here, as {state}: {fix}"
     },
     {
       "id": "paperboat.msg.runtimes-running",

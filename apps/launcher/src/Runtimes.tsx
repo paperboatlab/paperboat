@@ -8,6 +8,7 @@ import {quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
 import type {Act} from './act.ts';
+import {runsAs} from './runsAs.ts';
 
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
@@ -61,9 +62,7 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
                   </span>
                   <span className="item-row-name">
                     <b>{r.name}</b>
-                    <small>
-                      {r.version} · {ready(r) ? 'ready' : usable(r) ? 'not pulled' : 'no backend'}
-                    </small>
+                    <small>{runsAs(r)}</small>
                   </span>
                   {n ? (
                     <Pill state="live" label={`${n} running`} />
@@ -86,7 +85,11 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
               <Icon name={b.available ? 'check' : 'circle-slash'} className={b.available ? '' : 'no'} />
               <span>{b.name}</span>
               <small>
-                {b.available ? [b.detail, b.rootless && 'rootless', b.selinux && 'SELinux'].filter(Boolean).join(' · ') : 'not installed'}
+                {b.available
+                  ? [b.detail, b.rootless && 'rootless', b.selinux && 'SELinux'].filter(Boolean).join(' · ')
+                  : b.installed
+                    ? 'installed, not running'
+                    : 'not installed'}
               </small>
             </div>
           ))}
