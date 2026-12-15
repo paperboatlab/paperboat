@@ -641,6 +641,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   for (const auto& w : req.policy.weakened()) later({{"event", "policy.weakened"}, {"lease", l.id}, {"runtime", l.runtime}, {"what", w}});
   leases_[l.id] = std::move(lease);
 
+  const std::vector<fs::path> checked_folders = l.checked;
   // Pull and start outside the lock: a pull can take minutes, a start about a second.
   lock.unlock();
   later.flush();
@@ -682,6 +683,11 @@ json Manager::acquire(const AcquireRequest& req, int client) {
     if (on_instance) on_instance(instance, *backend, true);
   } catch (const std::exception& e) {
     error = e.what();
+    // podman machine refuses a folder it doesn't share at the start ("statfs <folder>: no such file or directory"),
+    // where Colima mounts it empty: the same sentence as the check's (paperboat#1)
+    for (const auto& folder : checked_folders)
+      if (error.find("statfs " + folder.string() + ":") != std::string::npos)
+        error = not_shared(m->name + " " + m->version, backend->name(), {folder});
   }
   lock.lock();
   Lease& done = *leases_.at(spec.labels["paperboat.lease"]);
@@ -838,7 +844,9 @@ std::string Manager::not_shared(const std::string& runtime, const std::string& b
     how = "podman can't add a folder to a machine: make it again with `podman machine init -v " + names.front() + ":" + names.front() + "`";
   else if (vm == "Docker Desktop") how = "add it in Docker Desktop's Settings › Resources › File sharing";
   else how = "share it with " + backend + "'s VM";
-  return runtime + " can't see " + what + ": " + (vm.empty() ? backend : vm) + " doesn't share it with its VM, so the container would see it empty; " + how;
+  const std::string who = vm == "podman machine" ? "podman's machine" : vm.empty() ? backend + "'s VM"
+                                                                                   : vm;
+  return runtime + " can't see " + what + ": " + who + " doesn't share it with its containers; " + how;
 }
 
 void Manager::stop_lease(Lease& l, const std::string& why) {

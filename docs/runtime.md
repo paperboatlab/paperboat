@@ -18,6 +18,35 @@ under a millisecond more a round trip. The daemon sets `PAPERBOAT_TRANSPORTS=uds
 no shared memory crosses the VM. It is on for podman and docker on a Mac, and anywhere with
 `PAPERBOAT_RUNTIME_TRANSPORT=exec` (`mount` turns it off).
 
+**On a Mac** (paperboat#1; owner, 2026-12-15) sessions, stations and what installs their packages run in their
+containers as on Linux: podman first, then docker, then natively.
+
+- **podman's machine.** A stopped one is started before the lease (`podman machine start`, about 10 s), with the
+  event `engine.starting`; if it can't start, `engine.start_failed` says why and the order goes on. paperboatd
+  keeps that it started it, with the machine's start time, in its state (`machine.json`), and stops it when it
+  exits idle, only if that is still the start it made (the user hasn't restarted it) and no container but
+  paperboat's runs there. With no machine yet, it makes none: `engine.machine_missing` offers it (936 MB to
+  download, 11 GB of disk), and `paperboat runtime machine init` makes it.
+- **Docker Desktop and Colima** are never started. A lease that runs natively because one is stopped says so in its
+  `why_native` ("Colima isn't running: run `colima start`", "Docker Desktop isn't running: open Docker Desktop").
+  Docker Desktop is expected to work like Colima, not tested.
+- **Natively** only when no engine can run, with the reason in `why_native` ("no podman or docker is installed:
+  install podman (podman.io)").
+- **Python's venv** is built for one system (`[deps] per_system = ["venv"]`): a container's is `venv-linux`, mounted
+  at `/work/deps/venv` and `/work/user/venv`, beside the Mac's own `venv`, which stays. Nothing is moved or copied. A
+  session whose container lacks packages the Mac's venv has gets `packages.native_only` once, naming them and the
+  command that adds them; nothing is installed.
+- **The folder check.** A folder the VM doesn't share mounts empty, with no error. So the container's command starts
+  with a check of each folder of the user's it mounts (the project, a source folder): the first entry by name must
+  be there (`test -e` or `-L`: a broken link counts), its name an argument, never shell text. Only an empty folder
+  that can be written gets a probe (`.paperboat-probe-<lease>`), removed once the check has run, and by the reap if
+  paperboatd died meanwhile; an empty read-only one, or one paperboatd can't list, isn't checked. A failed check
+  exits 86, and the lease fails naming the folder and how to share it (Colima's `mounts:`, `podman machine init -v`,
+  Docker Desktop's File sharing). podman's machine refuses such a folder when the container is made (`statfs …: no such
+  file or directory`): the same sentence says so.
+- **Emulation** is said: an image that isn't for the engine's CPU sets the lease's `emulated` ("amd64 on arm64") and
+  `runtime.emulated` once. Every pinned image has an arm64 build.
+
 Two modes, one library per language:
 
 - **session**: a live namespace (Malachite notebooks, Julix). Shared by every connection to the

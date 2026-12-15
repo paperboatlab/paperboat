@@ -96,6 +96,7 @@ struct Fake final : Backend {
       fail_next = false;
       throw std::runtime_error("boom");
     }
+    if (!fail_with.empty()) throw std::runtime_error(std::exchange(fail_with, ""));
     Instance i{name_, s.name, "running", -1, 1, s.labels};
     running[s.name] = i;
     readonly[s.name] = s.readonly;
@@ -168,6 +169,7 @@ struct Fake final : Backend {
   std::vector<std::string> stopped;
   int starts = 0, pulls = 0;
   bool fail_next = false;
+  std::string fail_with;  // the next start throws this
 };
 
 Manifest manifest(const std::string& name, bool pinned = true, std::vector<std::string> modes = {"station", "session", "exec"}) {
@@ -815,9 +817,22 @@ TEST_CASE("a container whose folder isn't shared fails its lease naming the fold
   const json now = mac.manager->ps()[0];
   CHECK(now["state"] == "failed");
   CHECK(now["error"] == "julia 1.0.0 can't see " + fs::canonical(project).string() +
-                            ": Colima doesn't share it with its VM, so the container would see it empty; add it under `mounts:` in "
+                            ": Colima doesn't share it with its containers; add it under `mounts:` in "
                             "~/.colima/default/colima.yaml, then run `colima restart`");
   (void)l;
+  fs::remove_all(project);
+}
+
+TEST_CASE("podman machine's refusal of a folder it doesn't share says the same", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) { podman.vm = "podman machine"; });
+  const fs::path project = fs::canonical(temp_dir("pb-manager-project-"));
+  std::ofstream(project / "a.jl") << "1\n";
+  mac.podman->fail_with = "podman could not start julia@1.0.0: Error: statfs " + project.string() + ": no such file or directory";
+  auto session = mac.req("session");
+  session.project = project;
+  CHECK_THROWS_WITH(mac.manager->acquire(session, 1),
+                    "julia 1.0.0 can't see " + project.string() + ": podman's machine doesn't share it with its containers; podman can't add a folder to a machine: make it again with `podman machine init -v " +
+                        project.string() + ":" + project.string() + "`");
   fs::remove_all(project);
 }
 
