@@ -711,12 +711,12 @@
     {
       "id": "paperboat.msg.dry-run-nothing",
       "kind": "message",
-      "title": "addon add --dry-run checks a runtime's package against yours; an add-on of kind {kind} has nothing to check: leave out --dry-run"
+      "title": "addon add --dry-run checks a runtime's package against yours; an app package of kind {kind} has nothing to check: leave out --dry-run"
     },
     {
       "id": "paperboat.msg.runtime-addon-file",
       "kind": "message",
-      "title": "a runtime add-on is its runtime.toml file, or a folder with one"
+      "title": "a runtime app package is its runtime.toml file, or a folder with one"
     },
     {
       "id": "paperboat.msg.not-a-runtime",
@@ -731,7 +731,7 @@
     {
       "id": "paperboat.msg.example-addon-what",
       "kind": "message",
-      "title": "an example add-on is a folder with an example.toml, or a repository URL"
+      "title": "an example app package is a folder with an example.toml, or a repository URL"
     },
     {
       "id": "paperboat.msg.bad-name",
@@ -746,7 +746,7 @@
     {
       "id": "paperboat.msg.app-addon-folder",
       "kind": "message",
-      "title": "an app add-on is a folder (its release, or a checkout): paperboat app install installs releases"
+      "title": "an app is added from a folder (its release, or a checkout): paperboat app install installs releases"
     },
     {
       "id": "paperboat.msg.not-a-source",
@@ -861,7 +861,7 @@
     {
       "id": "paperboat.msg.no-maker",
       "kind": "message",
-      "title": "no installed app or runtime makes an add-on of {file} · paperboat addon kinds"
+      "title": "no installed app or runtime makes an app package of {file} · paperboat addon kinds"
     },
     {
       "id": "paperboat.msg.maker-twice",
@@ -926,17 +926,17 @@
     {
       "id": "paperboat.msg.app-addon-not-its",
       "kind": "message",
-      "title": "the app add-on {app} is {name} (its app.toml)"
+      "title": "the app {app} in the package is {name} (its app.toml)"
     },
     {
       "id": "paperboat.msg.app-addon-no-toml",
       "kind": "message",
-      "title": "the app add-on {app} has no app.toml"
+      "title": "the app {app} in the package has no app.toml"
     },
     {
       "id": "paperboat.msg.app-addon-no-launch",
       "kind": "message",
-      "title": "the app add-on {app} has no {launch}"
+      "title": "the app {app} in the package has no {launch}"
     },
     {
       "id": "paperboat.msg.app-copy-failed",
@@ -1146,7 +1146,7 @@
     {
       "id": "paperboat.msg.addons-projects",
       "kind": "message",
-      "title": "{package}'s add-ons are in more than one project: paperboat package doctor --fix installs them for you first"
+      "title": "{package}'s app packages are in more than one project: paperboat package doctor --fix installs them for you first"
     },
     {
       "id": "paperboat.msg.index-gone",
