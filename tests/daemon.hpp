@@ -23,13 +23,25 @@ namespace test {
 using namespace paperboat;
 using namespace std::chrono_literals;
 
+// On macOS a sandbox has no podman (pb#418): podman there is a client of a VM whose store is never the sandbox's, so
+// a podman case is skipped, and says why, without asking podman. A podman machine per sandbox is the follow-up.
+#ifdef __APPLE__
+inline constexpr const char* kNoPodman = "skipped on macOS: a sandbox has no podman there (pb#418)";
+#else
+inline constexpr const char* kNoPodman = "podman is not available";
+#endif
+
 inline bool podman_ok() {
+#ifdef __APPLE__
+  return false;
+#else
   static const bool ok = !which("podman").empty() && ProcessRunner::run_sync({"podman", "info"}, {}, {}, 20s).ok();
   return ok;
+#endif
 }
 
 #define NEED_PODMAN() \
-  if (!podman_ok()) SKIP("podman is not available")
+  if (!podman_ok()) SKIP(kNoPodman)
 
 // A daemon of our own: its socket, state and runtimes (the shipped ones plus a test folder).
 struct Daemon {

@@ -4,6 +4,10 @@
 # and TMPDIR, a HOME (new hubs' ~/Documents/paperboat, XDG_DOCUMENTS_DIR), and XDG_RUNTIME_DIR is a folder of its own (/run/user/<uid>/pb-sandbox/<id>): nothing touches your own
 # containers, images, daemon or Paperboat data. --check (what the podman and paperboatd scripts call first) fails unless all of them are in one.
 # -- (what `npm test` and the test scripts use): the sandbox you are in, else this checkout's own in ~/.cache/pbs/<id>.
+# macOS (#418): a sandbox has no podman. podman there is a client of a Linux VM (podman machine), whose store is in the
+# VM, never in <dir>, and the sandbox's own XDG_CONFIG_HOME has no connection to a machine. So --check asks podman for
+# no store there, and the container tests skip their podman cases ("skipped on macOS"); the rest is isolated as on Linux.
+# A podman machine of each sandbox's own is the follow-up.
 set -euo pipefail
 vars=(PAPERBOAT_RUNTIME_DIR PAPERBOAT_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME TMPDIR HOME XDG_DOCUMENTS_DIR)
 # your home from the user database: in a sandbox HOME is the sandbox's
@@ -28,10 +32,13 @@ desktop=(WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS SWAYSOCK I3SOCK
   # in the Xvfb of its own without the WAYLAND_DISPLAY it was dropped with (QA of 0.7.0, P1)
 own_display() { [ -n "${DISPLAY:-}" ] && [ -n "${XAUTHORITY:-}" ] && inside "$XAUTHORITY" "$1"; }
 
-inside() { case $(realpath -m "$1")/ in "$(realpath -m "$2")"/*) return 0 ;; esac; return 1; }
+# a path resolved, whether or not it exists: macOS's realpath has no -m (#416)
+if realpath -m / >/dev/null 2>&1; then rpath() { realpath -m "$1"; }
+else rpath() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }; fi
+inside() { case $(rpath "$1")/ in "$(rpath "$2")"/*) return 0 ;; esac; return 1; }
 private() {  # a sandbox dir: not one of yours, nor in ~/.local, ~/.config, ~/Documents or your runtime dir, nor above your home
-  local d; d=$(realpath -m "$1")
-  for o in "${owned[@]}"; do [ "$d" != "$(realpath -m "$o")" ] || return 1; done
+  local d; d=$(rpath "$1")
+  for o in "${owned[@]}"; do [ "$d" != "$(rpath "$o")" ] || return 1; done
   for o in "$me/.local" "$me/.config" "$me/Documents" "/run/user/$(id -u)"; do ! inside "$d" "$o" || return 1; done
   for o in "$me" "/run/user/$(id -u)"; do ! inside "$o" "$d" || return 1; done  # /home would hold all of yours
 }
@@ -61,7 +68,7 @@ if [ "${1:-}" = --check ]; then
     kept "$v" && continue
     case ${!v} in /*) inside "${!v}" "$sb" || fail "$v (${!v}) is not in the sandbox" ;; */* | . | ..) fail "$v (${!v}) is a relative path" ;; esac
   done
-  if command -v podman >/dev/null; then
+  if [ "$(uname)" != Darwin ] && command -v podman >/dev/null; then  # macOS: no podman in a sandbox (#418)
     graph=$(podman info --format '{{.Store.GraphRoot}}')
     inside "$graph" "$sb" || fail "podman's store ($graph) is not in the sandbox"
   fi
@@ -76,7 +83,7 @@ if [ "${1:-}" = -- ]; then
   set -- "${PAPERBOAT_SANDBOX:-${XDG_CACHE_HOME:-$HOME/.cache}/pbs/$(printf %s "$checkout" | sha256sum | cut -c1-8)}" "$@"
 fi
 [ $# -ge 2 ] || { sed -n 2p "$0" >&2; exit 2; }
-dir=$(realpath -m "$1"); shift
+dir=$(rpath "$1"); shift
 private "$dir" || { echo "sandbox.sh: $dir can't be a sandbox (one of your own places)" >&2; exit 2; }
 mkdir -p "$dir"/{storage,tmp,paperboat,home,data,state,config,user/Documents}
 chmod 700 "$dir/paperboat"
