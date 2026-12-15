@@ -1848,9 +1848,9 @@ fix = "Do it again: the client starts a new paperboatd."
 
 [[message]]
 id = "paperboat.msg.no-backend"
-title = "{runtime} can't run here, as {state}: {fix}"
-params = { runtime = "the runtime and the version its app pins", state = "what is missing, or installed but not running", fix = "what to start or install" }
-meaning = "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. paperboatd's log says why each one can't."
+title = "{runtime} can't run here, as {why}"
+params = { runtime = "the runtime and the version its app pins", why = "what is missing, or installed but not running, and what to start or install" }
+meaning = "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. On a Mac a session or a station runs only natively, as a container's socket doesn't cross the VM. paperboatd's log says why each backend can't."
 fix = "Do what the message says: start the engine that is installed, or install podman, or the runtime's own program. Then try again."
 
 [[message]]

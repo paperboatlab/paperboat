@@ -1306,7 +1306,7 @@
     {
       "id": "paperboat.msg.no-backend",
       "kind": "message",
-      "title": "{runtime} can't run here, as {state}: {fix}"
+      "title": "{runtime} can't run here, as {why}"
     },
     {
       "id": "paperboat.msg.runtimes-running",

@@ -189,6 +189,15 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     m.native_requires = str(*native, "requires", source, true);
     m.native_entry = entries((*native)["entry"].as_table(), source, "native.entry");
     m.native_host_env = strings(native->get("host_env"), source, "native.host_env");
+    if (const auto* cannot = native->get("cannot")) {
+      if (!cannot->is_table()) fail(source, "native.cannot", "a table: <system> = \"what to say there\"");
+      for (const auto& [k, v] : *cannot->as_table()) {
+        const std::string sys(k.str());
+        if (sys != "macos" && sys != "linux" && sys != "windows") fail(source, "native.cannot", "\"" + sys + "\" is not a system (macos, linux, windows)");
+        if (!v.is_string() || v.as_string()->get().empty()) fail(source, "native.cannot." + sys, "what to say there, as a string");
+        m.native_cannot[sys] = v.as_string()->get();
+      }
+    }
     for (const auto& k : m.native_host_env)  // only [env]'s own: another name is a typo, doing nothing
       if (std::ranges::none_of(m.env, [&](const auto& e) { return e.first == k; }))
         fail(source, "native.host_env", "\"" + k + "\" is not a variable of [env]");
@@ -276,11 +285,11 @@ nlohmann::json to_json(const Manifest& m) {
           {"modes", m.modes},
           {"image", {{"ref", m.image_ref}, {"digest", m.image_digest}, {"arch", m.arch}, {"run", m.image()}, {"signer", m.image_signer}}},
           {"pinned", m.pinned()},
-          {"native", {{"requires", m.native_requires}, {"modes", [&] {
-                                                          std::vector<std::string> modes;
-                                                          for (const auto& [k, v] : m.native_entry) modes.push_back(k);
-                                                          return modes;
-                                                        }()}}},
+          {"native", {{"requires", m.native_requires}, {"cannot", m.native_cannot}, {"modes", [&] {
+                                                                                       std::vector<std::string> modes;
+                                                                                       for (const auto& [k, v] : m.native_entry) modes.push_back(k);
+                                                                                       return modes;
+                                                                                     }()}}},
           {"limits", {{"memory", m.limits.memory}, {"cpus", m.limits.cpus}, {"pids", m.limits.pids}}},
           {"transports", m.transports},
           {"granularities", m.granularities},

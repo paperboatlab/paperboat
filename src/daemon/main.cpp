@@ -458,7 +458,7 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
         c->send({{"id", id}, {"ok", true}, {"result", result}});
       } catch (const NoBackend& e) {  // one sentence for every app; each backend's reason in the log
         log("no backend can run " + e.runtime + ": " + e.detail);
-        c->send({{"id", id}, {"ok", false}, {"error", said::words("paperboat.msg.no-backend", {{"runtime", e.runtime}, {"state", e.state}, {"fix", e.fix}})}, {"msg", "paperboat.msg.no-backend"}});
+        c->send({{"id", id}, {"ok", false}, {"error", said::words("paperboat.msg.no-backend", {{"runtime", e.runtime}, {"why", e.why()}})}, {"msg", "paperboat.msg.no-backend"}});
       } catch (const said::Said& e) {  // its own words: the id beside them (the CLI passes it on as msg)
         json no = {{"id", id}, {"ok", false}, {"error", e.what()}};
         if (!e.id.empty()) no["msg"] = e.id;
@@ -611,6 +611,7 @@ int main(int argc, char** argv) {
   options.idle_timeout = std::chrono::seconds(idle_timeout);
   options.probe_later = true;  // listen first: podman info and docker info can take 20 s each on a busy host (QA of 0.7.0, P5)
   if (const char* order = std::getenv("PAPERBOAT_BACKENDS")) {  // "native" or "docker,native"
+    options.order_given = true;  // obeyed as given, on a Mac too
     options.backend_order.clear();
     std::string s = order;
     for (std::size_t at = 0; at <= s.size();) {

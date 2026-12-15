@@ -6,7 +6,15 @@
 
 import {useEffect, useRef, useState} from 'react';
 import {AppMark, Dialog, Icon, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
-import {quoteWord as q, type App, type Client, type IndexPackage, type PackageStatusItem, type Session} from '@paperboat/client/browser';
+import {
+  quoteWord as q,
+  type App,
+  type Client,
+  type IndexPackage,
+  type PackageStatusItem,
+  type Runtime,
+  type Session,
+} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
 import type {Goto} from '../electron/bridge.ts';
@@ -15,6 +23,7 @@ import {HELP, cliHelp, toast} from './docs.ts';
 import {appIcon} from './Packages.tsx';
 import {offerOf, pickOf, shortVersion} from './channel.ts';
 import {updateLabel} from './update.ts';
+import {runtimeTag} from './runsAs.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 /** "2 h ago", "5 min ago", "just now": when an index was read. */
@@ -77,7 +86,7 @@ export function Apps({
   channel: string;
   onPackage: (name: string) => void;
 }) {
-  const {apps, sessions, jobs, packages} = useStore(client, s => s);
+  const {apps, sessions, jobs, packages, runtimes} = useStore(client, s => s);
   // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed; and when
   // each index was read, for the head
   const [index, setIndex] = useState<IndexPackage[]>([]);
@@ -152,6 +161,7 @@ export function Apps({
                   a={a}
                   more={more(a)}
                   channel={channel}
+                  runtimes={runtimes?.runtimes}
                   picked={want?.app === a.name}
                   onPackage={onPackage}
                   session={sessions.find(s => s.app === a.name)}
@@ -296,6 +306,7 @@ function AppCard({
   a,
   more,
   channel,
+  runtimes,
   session,
   job,
   picked,
@@ -310,6 +321,7 @@ function AppCard({
   a: App;
   more: string;
   channel: string;
+  runtimes?: Runtime[];
   session?: Session;
   job?: string;
   picked?: boolean;
@@ -394,7 +406,7 @@ function AppCard({
         <dt>Runtimes</dt>
         <dd>
           {a.runtimes.map(r => (
-            <Tag key={r}>{r.replace('@', ' ')}</Tag>
+            <Tag key={r}>{runtimeTag(r, runtimes)}</Tag>
           ))}
         </dd>
       </dl>

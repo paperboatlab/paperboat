@@ -29,15 +29,19 @@ using Event = nlohmann::json;  // {"event": "runtime.started", ...}
 using EventSink = std::function<void(const Event&)>;
 
 // No backend can run a runtime: what() is one sentence a user can act on, "julia 1.11.9 can't run here, as there is no
-// podman, docker or julia: install podman (podman.io) or julia 1.11.9" (its parts are the catalogue's
-// paperboat.msg.no-backend). Each backend's own reason is in `detail`, for paperboatd's log.
+// podman, docker or julia: install podman (podman.io) or julia 1.11.9" (the catalogue's paperboat.msg.no-backend, its
+// {why} why()). Each backend's own reason is in `detail`, for paperboatd's log.
 struct NoBackend : std::runtime_error {
   NoBackend(std::string runtime_, std::string state_, std::string fix_, std::string detail_);
   std::string runtime;  // "julia 1.11.9"
   std::string state;    // "docker is installed but not running and there is no podman or julia"
-  std::string fix;      // "start docker, or install podman (podman.io) or julia 1.11.9"
+  std::string fix;      // "start docker, or install podman (podman.io) or julia 1.11.9"; "" when there is nothing to do
   std::string detail;   // "podman: podman is not installed; docker: docker info failed: …; native: julia is not on PATH"
+  std::string why() const { return state + (fix.empty() ? "" : ": " + fix); }
 };
+
+// The system paperboatd runs on: "macos", "linux" or "windows" (ManagerOptions::system).
+std::string this_system();
 
 struct AcquireRequest {
   std::string runtime;                  // "julia@1.11"
@@ -91,6 +95,11 @@ nlohmann::json to_json(const Lease& l);
 struct ManagerOptions {
   std::chrono::seconds idle_timeout{300};
   std::vector<std::string> backend_order{"podman", "docker", "native"};  // container first
+  // On a Mac a container can't serve a session or a station: the runtime's socket doesn't cross the VM (paperboat#1).
+  // There, unless the order was given (order_given: PAPERBOAT_BACKENDS), session and station leases skip podman and
+  // docker; exec leases (module build, package add) keep them. A backend a request names is always obeyed.
+  std::string system = this_system();
+  bool order_given = false;
   std::string daemon_id;                // "<boot id>:<pid>"; the label every instance carries
   fs::path state;                       // lease folders, deps volumes
   // Lease ipc folders (<ipc>/<lease>): a short path, as a socket's holds 108 bytes and state can be long; this manager's
@@ -154,7 +163,9 @@ class Manager {
 
  private:
   // The first backend of the order (or `want`) that can run m; none: throws NoBackend.
-  Backend* pick_backend(const Manifest& m, const std::string& want, bool readonly = false);
+  Backend* pick_backend(const Manifest& m, const std::string& want, const std::string& mode, bool readonly = false);
+  // Whether a backend serves a mode's leases here, by default (the Mac rule above); exec: every backend.
+  bool serves(const std::string& backend, const std::string& mode) const;
   Backend* backend_named(const std::string& name);
   void stop_lease(Lease& l, const std::string& why);
   std::optional<bool> instance_running(const std::string& backend, const std::string& instance);  // listed as running; nullopt: can't say
