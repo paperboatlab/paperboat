@@ -1,0 +1,3 @@
+Welcome to Paperboat.
+
+This installer puts the Paperboat command line, the paperboat and paperboatd programs and their runtimes, into /usr/local, so that the paperboat command works in any terminal.
