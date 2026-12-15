@@ -786,6 +786,42 @@ TEST_CASE("pbr service: a part's bytes by Range, its hash as a trailer", "[pbr-s
   CHECK(over_http(helper.socket, call, "bytes=900-").status == 416);
 }
 
+// The QA nits on 0.9.0 (S2, S3, S4): the helper restarting, and what a caller can get wrong.
+TEST_CASE("pbr service: a root's id is not one an earlier helper gave, and a restart does not reuse it (S4)", "[pbr-service]") {
+  TempDir root;
+  pbrd::Service first("test"), second("test");
+  const std::string a = first.add_root(root.path), b = second.add_root(root.path);
+  CHECK(a != b);  // both are the first root of their helper: "r1" for each before
+  CHECK(in_process(second, {.route = "head", .query = {{"root", a}, {"path", "x.pbr"}}}).status == 404);  // the kept id names nothing now
+}
+
+TEST_CASE("pbr service: bad input is said in words, with no raw exception, no empty answer and no path of this disk (S2, S3)", "[pbr-service]") {
+  TempDir root;
+  fs::copy(kFixtures / "read/results/two-rates/file.pbr", root.path / "two.pbr");
+  pbrd::Service s("test");
+  const std::string id = s.add_root(root.path);
+  // a path that is not UTF-8: said, not a 500 with nothing in it
+  const Answer bytes = in_process(s, {.route = "head", .query = {{"root", id}, {"path", std::string("\xff\xfe.pbr")}}});
+  INFO(bytes.body);
+  CHECK(bytes.status != 500);
+  CHECK_NOTHROW(json::parse(bytes.body));
+  // {"write": "yes"}
+  const Answer write = in_process(s, {.method = "POST", .route = "roots", .headers = {{"Paperboat-Pbr", "0"}}, .body = json{{"dir", root.path.string()}, {"write", "yes"}}.dump()});
+  INFO(write.body);
+  CHECK(write.status == 422);
+  CHECK(write.body.find("json.exception") == std::string::npos);
+  // an error does not carry where the root is on this disk
+  const Answer gone = in_process(s, {.route = "head", .query = {{"root", id}, {"path", "missing.pbr"}}});
+  INFO(gone.body);
+  CHECK(gone.body.find(root.path.string()) == std::string::npos);
+  // from=nan is no time, rows=5-2 ends before it starts: neither answers the whole table
+  for (const auto& q : std::vector<std::pair<std::string, std::string>>{{"from", "nan"}, {"to", "NaN"}, {"rows", "5-2"}}) {
+    const Answer r = in_process(s, {.route = "results/rows", .query = {{"root", id}, {"path", "two.pbr"}, {"table", "main"}, {"columns", "motor.w"}, {q.first, q.second}, {"as", "csv"}}});
+    INFO(q.first << "=" << q.second << ": " << r.body);
+    CHECK(r.status == 422);
+  }
+}
+
 #if defined(__linux__) || defined(__APPLE__)
 TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its connections, restarts it and stops it",
           "[pbr-service]") {

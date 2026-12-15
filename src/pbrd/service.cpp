@@ -11,9 +11,11 @@
 #include <fstream>
 #include <variant>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <random>
 #include <set>
 
 #include <sys/stat.h>
@@ -42,6 +44,8 @@ using Limit = pbr::LimitError;  // the library's too, for a row past `row_bytes`
 
 // Set when a part stops at its limit, so a reader that wraps the error in its own still answers 413.
 thread_local bool t_limit = false;
+// The folder of the request's root, so a message never says where it is on this disk (S3 of the QA nits on 0.9.0).
+thread_local std::string t_root_dir;
 
 [[noreturn]] void missing(const std::string& m, const std::string& part = {}) { throw ApiError(404, "missing", m, part); }
 [[noreturn]] void invalid(const std::string& m, const std::string& part = {}) { throw ApiError(422, "invalid", m, part); }
@@ -50,12 +54,23 @@ Response json_answer(const ojson& j, int status = 200) {
   Response r;
   r.status = status;
   r.headers.emplace_back("Content-Type", "application/json");
-  r.body = j.dump();
+  // a path that is not UTF-8 is in no JSON: its bytes are replaced, never an exception with an empty 500 (S2)
+  r.body = j.dump(-1, ' ', false, ojson::error_handler_t::replace);
   return r;
 }
 
+// A message without the root's folder: "cannot open ./runs/a.pbr", not where on this disk that is (S3).
+std::string without_root(std::string m) {
+  if (t_root_dir.empty()) return m;
+  for (std::size_t at = m.find(t_root_dir); at != std::string::npos; at = m.find(t_root_dir, at)) {
+    const bool slash = m.compare(at + t_root_dir.size(), 1, "/") == 0;
+    m.replace(at, t_root_dir.size() + (slash ? 1 : 0), slash ? "" : ".");
+  }
+  return m;
+}
+
 Response error_answer(int status, const std::string& code, const std::string& message, const std::string& part = {}) {
-  ojson e = {{"code", code}, {"message", message}};
+  ojson e = {{"code", code}, {"message", without_root(message)}};
   if (!part.empty()) e["part"] = part;
   return json_answer({{"error", e}}, status);
 }
@@ -112,11 +127,15 @@ std::string bare_hash(std::string h) { return h.starts_with("sha256:") ? h.subst
 
 // A query's number: what a caller sends as from, to or t.
 double number(const std::string& text, const std::string& what) {
+  double x = 0;
   try {
-    return pbr::parse_double(text);
+    x = pbr::parse_double(text);
   } catch (const pbr::Error&) {
     invalid(what + " is \"" + text + "\", not a number");
   }
+  // NaN is no time: every comparison with it is false, so it filtered nothing and answered the whole table (S3)
+  if (std::isnan(x)) invalid(what + " is \"" + text + "\", not a number");
+  return x;
 }
 
 std::uint64_t count(const std::string& text, const std::string& what) {
@@ -135,6 +154,23 @@ std::vector<std::string> split(const std::string& s, char sep) {
     if (at == std::string::npos) return out;
     from = at + 1;
   }
+}
+
+// A list of column ids: split at the commas outside brackets, as a matrix element's id R[1,1] has one.
+std::vector<std::string> split_columns(const std::string& s) {
+  std::vector<std::string> out;
+  if (s.empty()) return out;
+  std::size_t from = 0;
+  int depth = 0;
+  for (std::size_t i = 0; i <= s.size(); ++i) {
+    if (i < s.size() && s[i] == '[') ++depth;
+    else if (i < s.size() && s[i] == ']' && depth > 0) --depth;
+    else if (i == s.size() || (s[i] == ',' && depth == 0)) {
+      out.push_back(s.substr(from, i - from));
+      from = i + 1;
+    }
+  }
+  return out;
 }
 
 std::string query(const Request& r, const std::string& key, const std::string& fallback = {}) {
@@ -582,7 +618,14 @@ ojson registry() {
 
 // ---- the service ----
 
-Service::Service(std::string version) : version_(std::move(version)) {}
+// A root's id carries what this service instance is: after the helper restarts its roots are gone, and a caller that
+// kept "r1" would have asked another caller's folder (S4 of the QA nits on 0.9.0).
+Service::Service(std::string version) : version_(std::move(version)) {
+  std::random_device entropy;
+  char nonce[9];
+  std::snprintf(nonce, sizeof nonce, "%08x", entropy());
+  instance_ = nonce;
+}
 
 std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::string> readonly_paths) {
   std::error_code ec;
@@ -591,7 +634,7 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
   for (const auto& p : readonly_paths)
     if (pbr::path_problem(p)) throw ApiError(400, "path", "readonly_paths: " + p + " is not a path in the folder");
   std::lock_guard lock(mutex_);
-  const std::string id = "r" + std::to_string(++next_root_);
+  const std::string id = "r" + instance_ + "-" + std::to_string(++next_root_);
   roots_[id] = {id, real, write, std::move(readonly_paths)};
   return id;
 }
@@ -610,6 +653,7 @@ std::optional<Root> Service::root(const std::string& id) const {
 
 Response Service::handle(const Request& request) {
   t_limit = false;
+  t_root_dir.clear();
   try {
     return route(request);
   } catch (const ApiError& e) {
@@ -651,6 +695,7 @@ Response Service::route(const Request& r) {
     if (id.empty()) missing("no root given: register a folder with POST roots and pass root=");
     auto found = root(id);
     if (!found) missing("no root " + id);
+    t_root_dir = found->dir.string();
     return *found;
   };
 
@@ -699,6 +744,7 @@ Response Service::route(const Request& r) {
         ro.push_back(p.get<std::string>());
       }
     }
+    if (body.contains("write") && !body["write"].is_boolean()) invalid("write is true or false");
     const bool w = body.value("write", false);
     return json_answer({{"root", add_root(dir, w, std::move(ro))}});
   }
@@ -1085,7 +1131,7 @@ Response Service::route(const Request& r) {
     const TableInfo info = table_info(res, table);
     std::vector<std::string> ids;
     if (const std::string cols = query(r, "columns"); !cols.empty()) {
-      for (const auto& id : split(cols, ',')) {
+      for (const auto& id : split_columns(cols)) {
         if (id == "t") continue;  // always first
         if (!info.signal_of.contains(id)) missing("table " + table + " has no column " + id);
         ids.push_back(id);
@@ -1104,6 +1150,7 @@ Response Service::route(const Request& r) {
       const auto ab = split(v, '-');
       if (ab.size() != 2) invalid("rows is a-b, the first and last row, from 0");
       rows = {count(ab[0], "rows"), count(ab[1], "rows")};
+      if (rows->first > rows->second) invalid("rows is a-b, the first and last row: " + v + " ends before it starts");
       if (from || to) invalid("rows= or from= and to=, not both");
     }
     const std::string as = query(r, "as", "columns");
@@ -1164,7 +1211,7 @@ Response Service::route(const Request& r) {
     const std::string side = query(r, "side", "right");
     if (side != "left" && side != "right") invalid("side is left or right");
     std::vector<std::string> wanted;
-    if (const std::string cols = query(r, "columns"); !cols.empty()) wanted = split(cols, ',');
+    if (const std::string cols = query(r, "columns"); !cols.empty()) wanted = split_columns(cols);
     else
       for (const auto* s : res.signals)
         for (const auto& e : pbr::element_ids(*s)) wanted.push_back(e);
