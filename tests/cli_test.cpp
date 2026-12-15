@@ -3994,7 +3994,10 @@ TEST_CASE("package update from a folder: the newer version replaces the installe
 namespace {
 // The tests' web: https://example.org/<file> is <kHome>/web/example.org/<file> (PAPERBOAT_TEST_HTTPS).
 const fs::path kWeb = kHome / "web";
-std::vector<std::pair<std::string, std::string>> web() { return {{"PAPERBOAT_TEST_HTTPS", "file://" + kWeb.string()}}; }
+// On a Linux x86_64 machine, whatever runs the tests: an archive that names no platforms is that machine's (pb#415).
+std::vector<std::pair<std::string, std::string>> web(const std::string& platform = "linux-x86_64") {
+  return {{"PAPERBOAT_TEST_HTTPS", "file://" + kWeb.string()}, {"PAPERBOAT_TEST_PLATFORM", platform}};
+}
 
 // <web>/example.org/<file>, a .tar.gz of `folder`'s `members` (each a name in it), and its SHA-256
 std::string publish(const std::string& file, const fs::path& folder, const std::vector<std::string>& members) {
@@ -4121,6 +4124,76 @@ TEST_CASE("archive sources: an app and an example from one archive, downloaded o
   CHECK(r.ok());
   CHECK(fs::is_directory(kHome / "apps" / "demoapp" / "bin"));
   REQUIRE(cli({"package", "remove", "demoapp"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+// pb#415: an add-on's source may be a list of builds, each naming the machines it is for; this machine's is the one
+// installed. A url source that names none is Linux x86_64's. No build for this machine: refused before any download,
+// the builds there are named.
+TEST_CASE("archive sources: the build for this machine, or a refusal before any download", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path rel = app_release("demoapp", "1.0.0", 47260);
+  const auto build = [&](const std::string& platform) {
+    std::ofstream(rel / "BUILT_FOR") << platform << "\n";
+    return publish("demoapp-1.0.0-" + platform + ".tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  };
+  const std::string linux_sha = build("linux-x86_64"), mac_sha = build("darwin-arm64");
+  const auto entry = [](const std::string& platform, const std::string& sha, const std::string& written) {
+    return "{ url = \"https://example.org/demoapp-1.0.0-" + platform + ".tar.gz\", sha256 = \"" + sha + "\", platforms = [\"" + written + "\"] }";
+  };
+  // darwin's written as aarch64, which is read as arm64
+  const fs::path both = package_folder("demoapp", "[[addon]]\nkind = \"app\"\nname = \"demoapp\"\nsource = [" + entry("linux-x86_64", linux_sha, "linux-x86_64") + ", " +
+                                                      entry("darwin-arm64", mac_sha, "darwin-aarch64") + "]\n");
+  const auto built_for = [&] {
+    std::string v;
+    std::getline(std::ifstream(kHome / "apps" / "demoapp" / "BUILT_FOR"), v);
+    return v;
+  };
+  const auto sources = [&] {
+    std::error_code ec;
+    return fs::exists(kHome / "cache" / "sources", ec) ? std::distance(fs::directory_iterator(kHome / "cache" / "sources"), fs::directory_iterator()) : 0;
+  };
+  for (const std::string platform : {"darwin-arm64", "linux-x86_64"}) {
+    const auto r = cli({"package", "install", "--from", both.string()}, data, web(platform));
+    INFO(platform << ": " << r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK(built_for() == platform);
+    REQUIRE(cli({"package", "remove", "demoapp"}, data).ok());
+  }
+  fs::remove_all(kHome / "cache");
+  {
+    const auto r = cli({"package", "install", "--from", both.string()}, data, web("linux-arm64"));
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("app demoapp: no build for linux-arm64; it is built for linux-x86_64, darwin-arm64"));
+    CHECK(sources() == 0);  // nothing downloaded
+    CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
+  }
+  {  // the dry run says so too
+    const auto r = cli({"package", "install", "--from", both.string(), "--dry-run", "--json"}, data, web("linux-arm64"));
+    const json plan = json::parse(r.stdout_text);
+    CHECK(plan["addons"][0]["state"] == "no-build");
+    CHECK(plan["package"]["addons"][0]["built_here"] == false);
+    CHECK(plan["package"]["addons"][0]["sources"][1]["platforms"] == json{"darwin-arm64"});
+  }
+  // an archive that names no platforms, as every one before pb#415: Linux x86_64's only
+  const fs::path plain = package_folder("demoapp", url_addon("app", "demoapp", "demoapp-1.0.0-linux-x86_64.tar.gz", linux_sha));
+  {
+    const auto r = cli({"package", "install", "--from", plain.string()}, data, web("darwin-arm64"));
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("app demoapp: no build for darwin-arm64; it is built for linux-x86_64"));
+    CHECK(sources() == 0);
+    CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
+  }
+  {
+    const auto r = cli({"package", "install", "--from", plain.string()}, data, web("linux-x86_64"));
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK(built_for() == "linux-x86_64");
+    REQUIRE(cli({"package", "remove", "demoapp"}, data).ok());
+  }
   fs::remove_all(kHome);
 }
 
@@ -7680,6 +7753,42 @@ void replace_in(const fs::path& f, const std::string& from, const std::string& t
   std::ofstream(f) << t;
 }
 }  // namespace
+
+// pb#415: an app built per machine lists one archive per build; each is checked as the one archive is
+TEST_CASE("scripts/check_index.py: an app's builds per platform, each archive checked", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path idx = index_folder("apps-builds");
+  const fs::path rel = app_release("demoapp", "1.0.0", 30475);
+  std::ofstream(rel / "app.toml", std::ios::app) << "description = \"An app from the index\"\n";
+  const std::string linux_sha = publish("demoapp-1.0.0-linux-x86_64.tar.gz", kHome / "rel", {"demoapp-1.0.0"}),
+                    mac_sha = publish("demoapp-1.0.0-darwin-arm64.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  fs::create_directories(idx / "packages" / "demoapp" / "1.0.0");
+  fs::copy_file(rel / "app.toml", idx / "packages" / "demoapp" / "1.0.0" / "app.toml");
+  const auto entry = [&](const std::string& mac) {
+    std::ofstream(idx / "packages" / "demoapp" / "1.0.0.toml")
+        << "paperboat-package = 1\n[package]\nname = \"demoapp\"\nversion = \"1.0.0\"\npaperboat = \">=0.8.1\"\n"
+        << "[[addon]]\nkind = \"app\"\nname = \"demoapp\"\nsource = [\n"
+        << "  { url = \"https://example.org/demoapp-1.0.0-linux-x86_64.tar.gz\", sha256 = \"" << linux_sha << "\", platforms = [\"linux-x86_64\"] },\n"
+        << "  { url = \"https://example.org/" << mac << "\", sha256 = \"" << mac_sha << "\", platforms = [\"darwin-arm64\"] },\n]\n";
+  };
+  entry("demoapp-1.0.0-darwin-arm64.tar.gz");
+  auto r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.ok());
+  // the second build gone from the web: said of that build
+  entry("demoapp-1.0.0-darwin-x86_64.tar.gz");
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("packages/demoapp/1.0.0.toml: app demoapp (darwin-arm64): "));
+  // a list that isn't archives
+  std::ofstream(idx / "packages" / "demoapp" / "1.0.0.toml")
+      << "paperboat-package = 1\n[package]\nname = \"demoapp\"\nversion = \"1.0.0\"\n[[addon]]\nkind = \"app\"\nname = \"demoapp\"\n"
+      << "source = [{ git = \"https://example.org/x.git\", commit = \"" << std::string(40, '0') << "\" }]\n";
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("an app add-on is its release's archive (a url source with its sha256, or one per platform)"));
+  fs::remove_all(kHome);
+}
 
 TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml beside it, its port, opens and words (P9)", "[cli][index][index-apps]") {
   fs::remove_all(kHome);
