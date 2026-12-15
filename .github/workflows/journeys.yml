@@ -38,7 +38,8 @@ on:
         options: [paperboat, simplicial, julix, malachite, articula]
         default: paperboat
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "0 0 * * *"
+      timezone: "Europe/Rome"
   pull_request:
     paths: ["journeys/**", ".github/workflows/journeys.yml"]
 
