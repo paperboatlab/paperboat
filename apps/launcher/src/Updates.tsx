@@ -12,6 +12,7 @@ import {
   CHECK_EVERY_MS,
   checkOffer,
   checkWords,
+  cliBehind,
   endsWords,
   progressWords,
   restartNeeds,
@@ -39,6 +40,7 @@ export function useUpdates({
   launcher,
   auto,
   channel,
+  cli,
   shown,
   onAbout,
 }: {
@@ -48,6 +50,8 @@ export function useUpdates({
   auto: AutoUpdate;
   /** the selected update channel: a change re-checks an offer still on screen (P5) */
   channel?: string;
+  /** the version of the CLI on disk, from `about` once it is read (#544) */
+  cli?: string;
   /** whether the toast with this id is still on screen */
   shown: (id: number) => boolean;
   onAbout: () => void;
@@ -142,6 +146,29 @@ export function useUpdates({
     },
     [client, show, launcher, onAbout, offerRestart, restart],
   );
+
+  // a CLI older than this Launcher (#544): said once per version of it, with the one key that installs (the same
+  // `update --install` the updates use, from the check's newest)
+  const behind = useRef('');
+  const updateCli = useCallback(async () => {
+    const job = await client.run('update --check');
+    if (job.state === 'failed') return void show({...toast('launcher.msg.update-check-failed', {error: job.error ?? ''}), ...cliHelp(job)});
+    const c = job.result as Check;
+    if (checkOffer(c) && c.installable) void install(c);
+    else
+      show({
+        ...news(checkWords(c)),
+        actions: c.newest?.url ? [{label: 'Open the release', run: () => void window.open(c.newest!.url)}] : [],
+      });
+  }, [client, show, install]);
+  useEffect(() => {
+    if (!cli || behind.current === cli || !cliBehind(cli, launcher)) return;
+    behind.current = cli;
+    show({
+      ...toast('launcher.msg.cli-older', {cli, launcher}),
+      actions: [{label: 'Update the CLI', primary: true, run: () => void updateCli()}],
+    });
+  }, [cli, launcher, show, updateCli]);
 
   /** `manual`: Check for updates (always says); else "Check and ask" (says once of each version). Either offers an
    *  update only when the selected channel has one (channel.ts, the rule the app cards follow), with one key, as an

@@ -69,6 +69,17 @@ export function restartNeeds(cli: string, launcher: string, daemon?: string | nu
 }
 export type Needs = ReturnType<typeof restartNeeds>;
 
+/** Whether the CLI on disk is older than this Launcher by MAJOR.MINOR (#544): on macOS the dmg and the pkg are installed
+ *  apart, so the Launcher can run over a CLI that lacks the commands it and the apps call, and every app then fails in
+ *  ways that point elsewhere. A patch behind is no drift. A checkout (`-dev`, either side) is exempt, as restartNeeds
+ *  treats it. */
+export function cliBehind(cli: string, launcher: string): boolean {
+  if (/-dev\b/.test(cli) || /-dev\b/.test(launcher)) return false;
+  const minor = (v: string) => /^(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number);
+  const [c, l] = [minor(cli), minor(launcher)];
+  return !!c && !!l && (c[0] < l[0] || (c[0] === l[0] && c[1] < l[1]));
+}
+
 // a warm station that idles holds nobody's work
 const alive = (l: Lease) => l.state === 'running' || l.state === 'starting';
 
