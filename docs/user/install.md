@@ -89,7 +89,7 @@ From Paperboat 0.5.0, the running `paperboatd` of the version before is restarte
 
 - **macOS: Simplicial's Mac build comes with 0.7.0**; before that, Simplicial runs on Linux only.
 
-- **macOS: Articula opens but can't check or simulate yet.** There is no OpenModelica for macOS, so a check or a simulation is skipped (`needs omc`). It will run once runtimes can run on a Mac ([paperboat#1](https://github.com/paperboatlab/paperboat/issues/1)).
+- **macOS: Articula opens but can't check or simulate yet.** There is no OpenModelica for macOS, so a check or a simulation fails, saying that *OpenModelica can't run on a Mac yet*. It will run once runtimes can run in containers on a Mac ([paperboat#1](https://github.com/paperboatlab/paperboat/issues/1)).
 
 - **macOS: the pkg and the dmg aren't notarized yet**, so Gatekeeper quarantines them when they are downloaded, and macOS says they can't be opened or are damaged. Clear that before opening them, and again for the Launcher's app once it is copied out of the dmg. Only files downloaded in a browser are quarantined (those fetched with `curl`, `gh release download` or `paperboat update` aren't), and the lines are safe on either. Run the first in the folder where you saved the files (`~/Downloads` is where a browser puts them):
 

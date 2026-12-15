@@ -164,6 +164,17 @@ try {
   });
   const at = (p: string) => page.waitForFunction(want => location.href.endsWith(want), p, {timeout: 5000});
   const doc = page.locator('article.pb-reader-doc'); // the page as the reader draws it
+  // the reader changes the address before it scrolls: wait until the heading is at the top of the view, then read where
+  // it is (after 5 s, wherever it is: the check fails with its position)
+  const landed = async (heading: string) => {
+    const inPlace = (id: string) => {
+      const top = document.querySelector(id)?.getBoundingClientRect().top ?? -1;
+      return top >= 0 && top < 300;
+    };
+    await page.waitForFunction(inPlace, heading, {timeout: 5000}).catch(() => {});
+    const top = await page.locator(heading).evaluate(h => h.getBoundingClientRect().top);
+    assert.ok(top >= 0 && top < 300, `the heading at the top of the view (${Math.round(top)} px)`);
+  };
 
   await step('the start page draws the reader and its contents', async () => {
     await page.goto(base);
@@ -207,14 +218,12 @@ try {
     await page.goto(`${base}user/launcher.html`);
     await doc.getByRole('link', {name: 'Updating'}).first().click();
     await at('user/install.html#updating');
-    const top = await page.locator('#updating').evaluate(h => h.getBoundingClientRect().top);
-    assert.ok(top >= 0 && top < 300, `the heading at the top of the view (${Math.round(top)} px)`);
+    await landed('#updating');
   });
   await step("a help id's page goes on to its page and lands on the heading", async () => {
     await page.goto(`${base}help/launcher.page.packages.html`);
     await at('user/launcher.html#packages');
-    const top = await page.locator('#packages').evaluate(h => h.getBoundingClientRect().top);
-    assert.ok(top >= 0 && top < 300, `the heading at the top of the view (${Math.round(top)} px)`);
+    await landed('#packages');
   });
   // the Launcher's messages and the CLI's: each on its section of its Messages page
   for (const [app, page_] of [
