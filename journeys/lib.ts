@@ -308,9 +308,10 @@ export async function treeFile(page: Page, path: string) {
 
 /** Malachite's Files panel: its "Important files only" filter set to `on`; whether it was on before. Where the build keeps
  *  the command: a key in the panel's head up to Malachite 0.7.1 (a pressed button), and since paperboat-ui#381 in the ⋯
- *  menu ("More in Files"), a checkbox there, with a chip in the head while it is on. Every file shows at first from
- *  Malachite 0.7.2 (malachite#451), the important ones only before. It is read from the control and clicked only when
- *  it differs, so it works from either start. */
+ *  menu ("More in Files"), a checkbox there, with a chip in the head while it is on. Every file shows at first in
+ *  Malachite 0.7.2 (malachite#451), the important ones only before and again from malachite#476, where the checkbox is
+ *  "All files", the opposite, off at first and with no chip. It is read from the control and clicked only when it
+ *  differs, so it works from either start and either build. */
 export async function importantFilesOnly(page: Page, on: boolean) {
   const name = 'Important files only';
   const key = page.getByRole('button', {name, exact: true});
@@ -323,8 +324,12 @@ export async function importantFilesOnly(page: Page, on: boolean) {
     return was;
   }
   await more.click();
-  const item = page.getByRole('menuitemcheckbox', {name, exact: true});
-  const was = (await item.getAttribute('aria-checked')) === 'true';
+  const only = page.getByRole('menuitemcheckbox', {name, exact: true});
+  const all = page.getByRole('menuitemcheckbox', {name: 'All files', exact: true});
+  await only.or(all).first().waitFor();
+  const opposite = (await all.count()) > 0; // All files: checked means Important is off
+  const item = opposite ? all : only;
+  const was = ((await item.getAttribute('aria-checked')) === 'true') !== opposite;
   await (was !== on ? item.click() : page.keyboard.press('Escape')); // a click closes the menu
   await expect(page.getByRole('menu')).toHaveCount(0);
   return was;
