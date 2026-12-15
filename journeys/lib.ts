@@ -306,6 +306,30 @@ export async function treeFile(page: Page, path: string) {
     .first();
 }
 
+/** Malachite's Files panel: its "Important files only" filter set to `on`; whether it was on before. Where the build keeps
+ *  the command: a key in the panel's head up to Malachite 0.7.1 (a pressed button), and since paperboat-ui#381 in the ⋯
+ *  menu ("More in Files"), a checkbox there, with a chip in the head while it is on. Every file shows at first from
+ *  Malachite 0.7.2 (malachite#451), the important ones only before. It is read from the control and clicked only when
+ *  it differs, so it works from either start. */
+export async function importantFilesOnly(page: Page, on: boolean) {
+  const name = 'Important files only';
+  const key = page.getByRole('button', {name, exact: true});
+  const more = page.getByRole('button', {name: /^More in Files/}); // "…, Important files only is on" while it is
+  await key.or(more).first().waitFor();
+  if (await key.count()) {
+    const was = (await key.getAttribute('aria-pressed')) === 'true';
+    if (was !== on) await key.click();
+    await expect(key).toHaveAttribute('aria-pressed', String(on));
+    return was;
+  }
+  await more.click();
+  const item = page.getByRole('menuitemcheckbox', {name, exact: true});
+  const was = (await item.getAttribute('aria-checked')) === 'true';
+  await (was !== on ? item.click() : page.keyboard.press('Escape')); // a click closes the menu
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  return was;
+}
+
 export async function openFolder(launcher: ElectronApplication, page: Page, dir: string) {
   await pick(launcher, dir);
   const before = new Set(launcher.windows());
