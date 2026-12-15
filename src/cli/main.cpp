@@ -3679,10 +3679,10 @@ int packages(Args& a, const std::string& op) {
       pkgs.push_back({{"name", n}, {"version", v}});
     } else if (line.starts_with("FROM ")) {  // "FROM <name> <folder|git> <where>": a package not from the registry
       std::istringstream l(line.substr(5));
-      std::string n, kind, where;
+      std::string n, kind, origin;
       l >> n >> kind;
-      std::getline(l >> std::ws, where);
-      if ((kind == "folder" || kind == "git") && !n.empty()) told[n] = {{"kind", kind}, {"where", where}};
+      std::getline(l >> std::ws, origin);
+      if ((kind == "folder" || kind == "git") && !n.empty()) told[n] = {{"kind", kind}, {"where", origin}};
     }
   if (op == "list") {  // `from`: only a package that is not the registry's has one (folder, git); the rest are left out
     const json recorded = recorded_origins(runtime);

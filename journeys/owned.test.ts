@@ -3,7 +3,7 @@
 //   node --test --experimental-strip-types owned.test.ts
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -28,23 +28,24 @@ const theirs = [
   join(home, '.local/share/containers/storage'),
   '/home',
 ];
-/** What is there: the folder's own entries and their times, enough to see a deletion or a new marker. */
-const snapshot = (d: string) => {
+/** What is there: the folder's own entries. Another process may add to /tmp (or change an entry) while a test runs, so a
+ *  test compares what it is about: that nothing that was there is gone (`kept`), and that no marker was planted. */
+const snapshot = (d: string): string[] | 'absent' | 'unreadable' => {
   if (!existsSync(d)) return 'absent';
   try {
-    return readdirSync(d)
-      .sort()
-      .map(n => {
-        try {
-          return `${n}:${statSync(join(d, n)).mtimeMs}`;
-        } catch {
-          return n;
-        }
-      })
-      .join('\n');
+    return readdirSync(d).sort();
   } catch {
     return 'unreadable';
   }
+};
+const kept = (d: string, before: string[] | 'absent' | 'unreadable') => {
+  const after = snapshot(d);
+  if (typeof before === 'string' || typeof after === 'string') return assert.equal(after, before);
+  assert.deepEqual(
+    before.filter(n => !after.includes(n)),
+    [],
+    `${d}: entries that were there are gone`,
+  );
 };
 
 // ~/Projects stands for any folder of the user's that exists: refused for having no marker (absent on a CI runner)
@@ -53,13 +54,13 @@ for (const d of theirs) {
   test(`refuses ${d} and leaves it as it is`, {skip: byMarkerOnly.has(d) && !existsSync(d) && 'not on this machine'}, () => {
     const before = snapshot(d);
     assert.throws(() => claim(d), /refusing/);
-    assert.equal(snapshot(d), before);
+    kept(d, before);
     try {
       release(d);
     } catch (e) {
       assert.match(String(e), /refusing/);
     } // a refusal or a no-op, never a deletion
-    assert.equal(snapshot(d), before);
+    kept(d, before);
     assert.equal(existsSync(join(d, MARK)), false);
   });
 }
@@ -112,7 +113,8 @@ for (const d of [
     });
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /refusing/);
-    assert.equal(snapshot(d), before);
+    kept(d, before);
+    assert.equal(existsSync(join(d, MARK)), false);
   });
 }
 
