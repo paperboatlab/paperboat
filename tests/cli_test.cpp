@@ -7870,7 +7870,7 @@ TEST_CASE("scripts/check_index.py: an app's builds per platform, each archive ch
   fs::copy_file(rel / "app.toml", idx / "packages" / "demoapp" / "1.0.0" / "app.toml");
   const auto entry = [&](const std::string& mac) {
     std::ofstream(idx / "packages" / "demoapp" / "1.0.0.toml")
-        << "paperboat-package = 1\n[package]\nname = \"demoapp\"\nversion = \"1.0.0\"\npaperboat = \">=0.8.1\"\n"
+        << "paperboat-package = 1\n[package]\nname = \"demoapp\"\nversion = \"1.0.0\"\npaperboat = \">=0.9.0\"\n"
         << "[[addon]]\nkind = \"app\"\nname = \"demoapp\"\nsource = [\n"
         << "  { url = \"https://example.org/demoapp-1.0.0-linux-x86_64.tar.gz\", sha256 = \"" << linux_sha << "\", platforms = [\"linux-x86_64\"] },\n"
         << "  { url = \"https://example.org/" << mac << "\", sha256 = \"" << mac_sha << "\", platforms = [\"darwin-arm64\"] },\n]\n";
