@@ -162,3 +162,27 @@ test('watch: a stream that ends is followed again, later each time it ends with 
   assert.ok(await followedAfter(WATCH_RETRY_MS));
   stop();
 });
+
+test('run: onDone is called as the job ends, before the lists are read again, however long `app list` takes (pb#648)', async () => {
+  let release = () => {};
+  let slow = false;
+  const t = fakeTransport({
+    help,
+    'app list': () => (slow ? new Promise(r => (release = () => r(apps))) : apps),
+    'session list': [],
+    'app open': {url: 'http://127.0.0.1:30473/'},
+  });
+  const c = createClient(t);
+  await c.refresh();
+  slow = true;
+  const seen: string[] = [];
+  const run = c.run('app open julix --start --no-open', {onDone: j => seen.push(`${j.state} ${(j.result as {url: string}).url}`)});
+  let ended = false;
+  void run.then(() => (ended = true));
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(seen, ['done http://127.0.0.1:30473/']); // the window can open now
+  assert.equal(ended, false); // the lists are still being read
+  release();
+  assert.equal((await run).state, 'done');
+  assert.equal(seen.length, 1);
+});
