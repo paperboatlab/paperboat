@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <regex>
 #include <tuple>
 
@@ -701,3 +702,31 @@ TEST_CASE("native: cannot says by system what to say instead of install", "[mani
   // the shipped omc says it for a Mac
   CHECK(load_manifest(PAPERBOAT_SOURCE_RUNTIMES "/omc/runtime.toml").native_cannot.count("macos") == 1);
 }
+
+#ifndef _WIN32
+// docker's `ps --format '{{json .}}'` has no ExitCode, only "Status": "Exited (N) …": every exec lease on docker ended
+// failed with -1, so `package add` always failed there (pb#627). podman's json has ExitCode.
+TEST_CASE("oci: docker's exit code is read from its Status", "[manifest]") {
+  const fs::path dir = fs::temp_directory_path() / ("pb-docker-ps-" + std::to_string(::getpid()));
+  fs::create_directories(dir);
+  const fs::path docker = dir / "docker";
+  std::ofstream(docker) << "#!/bin/sh\n[ \"$1\" = ps ] || exit 1\n"
+                           "echo '{\"Names\":\"pb-ok\",\"State\":\"exited\",\"Status\":\"Exited (0) 5 seconds ago\",\"Labels\":\"paperboat.daemon=d\"}'\n"
+                           "echo '{\"Names\":\"pb-bad\",\"State\":\"exited\",\"Status\":\"Exited (3) 1 second ago\",\"Labels\":\"paperboat.daemon=d\"}'\n"
+                           "echo '{\"Names\":\"pb-odd\",\"State\":\"exited\",\"Status\":\"Exited a while ago\",\"Labels\":\"paperboat.daemon=d\"}'\n"
+                           "echo '{\"Names\":\"pb-up\",\"State\":\"running\",\"Status\":\"Up 2 minutes\",\"Labels\":\"paperboat.daemon=d\"}'\n";
+  fs::permissions(docker, fs::perms::owner_all);
+  const auto listed = make_oci_backend("docker", docker.string())->list();
+  REQUIRE(listed);
+  std::map<std::string, Instance> by;
+  for (const auto& i : *listed) by[i.name] = i;
+  REQUIRE(by.size() == 4);
+  CHECK(by["pb-ok"].state == "exited");
+  CHECK(by["pb-ok"].exit_code == 0);
+  CHECK(by["pb-bad"].exit_code == 3);
+  CHECK(by["pb-odd"].exit_code == -1);  // a Status it can't read stays a failure, never 0
+  CHECK(by["pb-up"].state == "running");
+  CHECK(by["pb-up"].exit_code == -1);  // still running: none yet
+  fs::remove_all(dir);
+}
+#endif
