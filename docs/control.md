@@ -18,7 +18,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | --- | --- | --- |
 | `hello` | – | `protocol`, `version`, `daemon` (`<boot id>:<pid>`), `pid`, `backends`, `features` (what this paperboatd keeps that an older one ignores: `readonly_paths`, and `pbr` while its pbr service runs, then with `pbr`: `{socket, version}`, the `paperboat-pbr/0` service of [pbr/api.md](pbr/api.md)) |
 | `backends` | – | `[{name, available, installed, detail, rootless, selinux, listed}]` (`installed` and not `available`: its program is here, its daemon or machine isn't running; `listed`: false while its `ps` fails) |
-| `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready, sessions, version?}], errors, backends}` (`sessions`: whether it runs the runtime's sessions and stations here, false for podman and docker on macOS; `version`: what runs there when it isn't the manifest's, natively the host's interpreter's, as `<requires> --version` says it) |
+| `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready, sessions, version?}], errors, backends}` (`sessions`: whether it runs the runtime's sessions and stations here, false for podman and docker on macOS for a runtime that has them; `version`: what runs there when it isn't the manifest's, natively the host's interpreter's, as `<requires> --version` says it) |
 | `pull` | `runtime`, `backend?` | `{runtime, backend, image}`; `pull.progress` events meanwhile |
 | `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `readonly_paths?`, `scope?`, `source?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?` | a lease |
 | | `scope: "user"` (exec only, no project): the runtime's **user volume** as its deps, writable: what installs a package once for every folder (pb#257). Every lease of the runtime reads that volume at `mounts.user`. For a `[deps] shared` runtime the shared volume is the user volume: every non-read-only project lease has it read-write already, so any folder can write it | |
@@ -44,8 +44,10 @@ installed but not running and there is no podman or julia: start docker, or inst
 1.11.9"). Each backend's own reason is in paperboatd's log.
 
 On macOS a container can't serve a session or a station: the runtime's socket doesn't cross the VM (paperboat#1).
-There a `session` or `station` lease skips podman and docker and runs natively; an `exec` lease keeps the order. A
-`backend` in the request, or the order `PAPERBOAT_BACKENDS` gives, is obeyed as it is. The refusal follows the same
+There every lease of a runtime that has sessions or stations skips podman and docker and runs natively, its `exec`
+leases too: what installs its packages (add and remove, a folder's or the user's) runs where its sessions run, so they
+can import them, and `pull` fetches no image of it. A runtime with `exec` only (`wasm-build`: `module build`) keeps the
+order. A `backend` in the request, or the order `PAPERBOAT_BACKENDS` gives, is obeyed as it is. The refusal follows the same
 rule: "julia 1.11.9 can't run here, as there is no julia: install julia 1.11.9", or what the manifest's `[native]
 cannot` says for that system ("omc 1.27.1 can't run here, as OpenModelica can't run on a Mac yet").
 

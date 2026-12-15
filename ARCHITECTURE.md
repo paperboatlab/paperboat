@@ -141,7 +141,8 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 2. **Containers first, native as the fallback.** Backends are tried in the order podman, docker,
    native, unless the request or `PAPERBOAT_BACKENDS` says otherwise. On macOS a container can't serve a
    session or a station (the runtime's socket doesn't cross the VM, paperboat#1), so those leases skip
-   podman and docker there and run natively; exec leases (module build, package add) keep them.
+   podman and docker there and run natively, and so does what installs their packages (a runtime's exec
+   leases); only a runtime with exec alone (wasm-build: module build) keeps them.
 3. **Pinned or refused.** A container runs its image by digest; an unpinned manifest runs only when
    the request allows it. Images are scanned and their signatures checked in CI, never on a user's machine.
 4. **Strictest by default.** No network, a read-only root, no capabilities, the project read-only.
