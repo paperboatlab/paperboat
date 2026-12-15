@@ -3,7 +3,7 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {AppMark, APPS, formatBytes, Icon, Key, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
-import {PackagePanel, type InstalledPackage, type RegistryItem} from '@paperboatlab/ui/packages';
+import {PackagePanel, type InstalledPackage, type RegistryDetail, type RegistryItem} from '@paperboatlab/ui/packages';
 import {quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
@@ -166,7 +166,7 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
             <div className="scroll">
               <div className="dbody">
                 {view === 'running' && <Running client={client} act={act} leases={leases} />}
-                {view === 'packages' && packagesOf(rt) && <Packages client={client} act={act} rt={rt} />}
+                {view === 'packages' && packagesOf(rt) && <Packages key={rt.name} client={client} act={act} rt={rt} />}
                 {view === 'image' && <Image act={act} rt={rt} work={work} working={working} />}
                 {view === 'events' && <Events events={events} />}
               </div>
@@ -349,6 +349,8 @@ interface Info {
   stars: number | null;
   topics: string[];
 }
+/** What the registry said of an installed package this session: its card, or null for "no such package". */
+const looked = new Map<string, RegistryDetail | null>();
 // Packages are yours, in every folder (the owner, 2026-12-06: user scope only): one environment per runtime, which
 // every session of it reads after its folder's own (a Julia Project.toml still comes first in its folder).
 function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
@@ -396,6 +398,20 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
     },
     [client, rt.name],
   ); // not reg: each runtimes poll brings a new copy of the same [packages]
+  // An installed package's information is the registry's (`package info`), read when it is chosen. Kept for the session:
+  // what was found, and that the registry has no such package; not a failure to reach it (asked again next time).
+  const info = async (name: string) => {
+    const key = `${rt.name}/${name}`;
+    if (looked.has(key)) return looked.get(key)!;
+    try {
+      const d = await detail(name);
+      looked.set(key, d);
+      return d;
+    } catch (e) {
+      if (String((e as Error).message).startsWith('no package named')) looked.set(key, null);
+      throw e;
+    }
+  };
   const detail = async (name: string) => {
     const j = await client.run(`package info ${rt.name} ${q(name)}`);
     if (j.state !== 'done') throw new Error(j.error ?? 'failed');
@@ -431,6 +447,7 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
             empty: 'No packages yet. Add one from the registry: it is yours, in every folder.',
             actions: [{label: 'Reload', run: load}],
             remove: name => void change('remove', name),
+            info: reg.search ? info : async () => null, // a runtime with no lookup (Python, OpenModelica): what is known, and no more
           }
         }
         registry={{

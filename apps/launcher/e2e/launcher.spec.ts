@@ -2,7 +2,7 @@
 // demo app whose launcher serves its folder over HTTP. Native folder dialogs are answered in the main process.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {connect} from 'node:net';
@@ -42,7 +42,7 @@ test.beforeAll(async () => {
   // a pull held back is never made: the test looks at the wait, not at a download
   writeFileSync(
     held,
-    `#!/bin/sh\nf="${slowDir}/$1_$2"; [ -e "$f" ] && sleep "$(cat "$f")"\n[ "$1_$2" = runtime_pull ] && [ -e "$f" ] && exit 1\nexec "${bin}" "$@"\n`,
+    `#!/bin/sh\nf="${slowDir}/$1_$2"; [ "$1_$2" = package_info ] && echo "$4" >> "${slowDir}/info-calls"; [ -e "$f" ] && sleep "$(cat "$f")"\n[ "$1_$2" = runtime_pull ] && [ -e "$f" ] && exit 1\nexec "${bin}" "$@"\n`,
   );
   chmodSync(held, 0o755);
   slow('runtime list', 4); // the first thing the Runtimes page asks: the first test looks at the wait
@@ -100,9 +100,12 @@ test.beforeAll(async () => {
   writeFileSync(
     join(home, 'fakebin/julia'),
     '#!/bin/sh\ncase "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
-      'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; echo "${n%%\\"*}" >> "$f";; esac\n' +
+      'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; n=${n%%\\"*}; grep -qx "$n" "$f" || echo "$n" >> "$f";; esac\n' +
       'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
-      'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n',
+      'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n' +
+      // Pkg's own word for a package it was told to develop from a folder, or add from a Git address
+      'grep -qx DevPkg "$f" && echo "FROM DevPkg folder /home/me/DevPkg"\n' +
+      'grep -qx GitPkg "$f" && echo "FROM GitPkg git https://example.org/GitPkg.jl.git"\nexit 0\n',
   );
   chmodSync(join(home, 'fakebin/julia'), 0o755);
   // GitHub is a folder: General's Registry.toml, DataFrames' folder in it, its repository
@@ -600,6 +603,106 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   slow('runtime pull', null);
   await expect(omc.getByRole('button', {name: 'Pull'})).toBeVisible({timeout: 15_000});
   kernels.end();
+});
+
+test("runtimes: an installed package chosen shows the registry's card at the bottom, read then; a folder's or Git's is never looked up", async () => {
+  const env = {
+    ...process.env,
+    PAPERBOAT_HOME: home,
+    PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+    PAPERBOAT_DATA_DIR: data,
+    PAPERBOAT_BACKENDS: 'native',
+    PATH: `${join(home, 'fakebin')}:${process.env.PATH}`,
+    PAPERBOAT_GITHUB_API: `file://${join(home, 'github')}`,
+  };
+  // Plots: the registry has no such package; DataStructures: it lists it but can't say more (as with no network);
+  // DevPkg and GitPkg: Pkg says they came from a folder and a Git address
+  for (const name of ['DataFrames', 'Plots', 'DataStructures', 'DevPkg', 'GitPkg'])
+    execFileSync(bin, ['package', 'add', 'julia', name], {env, timeout: 30_000});
+  const calls = join(slowDir, 'info-calls');
+  rmSync(calls, {force: true});
+  const asked = () => (existsSync(calls) ? readFileSync(calls, 'utf8') : '').split('\n').filter(Boolean).sort();
+  await page.keyboard.press('Alt+3');
+  await page.locator('.item-row', {hasText: 'julia'}).click();
+  await page.getByRole('tab', {name: /Packages/}).click();
+  await page.getByRole('button', {name: 'Reload'}).click();
+  const pkg = (name: string) => page.locator('.pk-pkg .pk-name', {hasText: new RegExp(`^${name}$`)});
+  await expect(pkg('GitPkg')).toBeVisible();
+  const card = page.locator('.pk-card');
+  await expect(card).toHaveCount(0);
+  expect(asked(), 'nothing is looked up at load').toEqual([]);
+  // found: DataFrames, read when chosen (held back), the folding paper meanwhile, then the registry's card, below the list
+  slow('package info', 3);
+  await pkg('DataFrames').click();
+  await expect(card.locator('.pk-busy', {hasText: 'reading DataFrames…'}).locator('.spinner')).toBeVisible();
+  await expect(card.locator('.pk-card-head b')).toHaveText('DataFrames');
+  await expect(card.locator('.pk-card-head .tag')).toHaveText('1.10.0'); // the installed version
+  await expect(card).toContainText('In-memory tabular data', {timeout: 15_000});
+  await expect(card).toContainText('1845 stars');
+  await expect(card.locator('.pk-installed')).toHaveText('installed');
+  expect(await card.evaluate(e => e.getBoundingClientRect().top > document.querySelector('.pk-foot')!.getBoundingClientRect().top)).toBe(
+    true,
+  );
+  await shot('installed-package-found');
+  // quick switching: DataFrames, then DataStructures at once; DataFrames' answer, which comes first, never shows on it
+  await pkg('DataFrames').click(); // closes
+  await expect(card).toHaveCount(0);
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as {seen: string[]}).seen = seen;
+    new MutationObserver(() => {
+      const c = document.querySelector('.pk-card');
+      if (c) seen.push(`${c.querySelector('.pk-card-head b')?.textContent}|${c.querySelector('.pk-desc')?.textContent ?? ''}`);
+    }).observe(document.body, {subtree: true, childList: true, characterData: true});
+  });
+  expect(asked(), 'the one that was chosen, once').toEqual(['DataFrames']);
+  rmSync(calls, {force: true});
+  slow('package info', 2);
+  await pkg('Plots').click();
+  await pkg('DataStructures').click();
+  await expect(card.locator('.pk-card-head b')).toHaveText('DataStructures');
+  await expect(card.locator('.pk-quiet')).toHaveText('no more information', {timeout: 15_000});
+  const seen = await page.evaluate(() => (window as unknown as {seen: string[]}).seen);
+  expect(
+    seen.some(x => x.startsWith('DataStructures|')),
+    'the card of the one chosen',
+  ).toBe(true);
+  expect(
+    seen.filter(x => x.startsWith('Plots|') && seen.lastIndexOf(x) > seen.findIndex(y => y.startsWith('DataStructures|'))),
+    'Plots after DataStructures was chosen',
+  ).toEqual([]);
+  // no network, or the registry unable to say: what is known and one quiet line, no error and no toast
+  await expect(card.locator('.pk-card-head .tag')).toHaveText('1.10.0');
+  await expect(page.locator('.pk-error')).toHaveCount(0);
+  await expect(page.locator('.toast', {hasText: /DataStructures|no package named/})).toHaveCount(0);
+  await shot('installed-package-no-information');
+  // not in the registry: the same lines
+  await pkg('Plots').click();
+  await expect(card.locator('.pk-card-head b')).toHaveText('Plots');
+  await expect(card.locator('.pk-quiet')).toHaveText('no more information', {timeout: 15_000});
+  // kept for the session: what was found and "no such package" show at once now (a failure to reach it is asked again)
+  slow('package info', 5);
+  await pkg('DataFrames').click();
+  await expect(card).toContainText('In-memory tabular data', {timeout: 1500});
+  await expect(card.locator('.spinner')).toHaveCount(0);
+  await pkg('Plots').click();
+  await expect(card.locator('.pk-quiet')).toBeVisible({timeout: 1500});
+  await expect(card.locator('.spinner')).toHaveCount(0);
+  await pkg('DataStructures').click();
+  await expect(card.locator('.pk-busy .spinner')).toBeVisible();
+  // a folder's and a Git package: local information, where it is from, and nothing asked of any registry
+  await pkg('DevPkg').click();
+  await expect(card.locator('.pk-card-head b')).toHaveText('DevPkg');
+  await expect(card.locator('.pk-facts')).toHaveText('from a folder: /home/me/DevPkg');
+  await expect(card.locator('.pk-quiet')).toHaveText('no more information', {timeout: 1500});
+  await pkg('GitPkg').click();
+  await expect(card.locator('.pk-facts')).toHaveText('from Git: https://example.org/GitPkg.jl.git');
+  await expect(card.locator('.spinner')).toHaveCount(0);
+  slow('package info', null);
+  expect(asked()).toEqual(['DataStructures', 'DataStructures', 'Plots']); // asked again where it failed; never DevPkg or GitPkg
+  await shot('installed-package-folder');
+  for (const name of ['Plots', 'DataStructures', 'DevPkg', 'GitPkg'])
+    execFileSync(bin, ['package', 'remove', 'julia', name], {env, timeout: 30_000});
 });
 
 test('Ctrl+K reaches every command; one without arguments runs, one with them fills the Console', async () => {
