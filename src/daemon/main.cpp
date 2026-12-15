@@ -217,7 +217,7 @@ void watch_pbr(const std::atomic<bool>& stopping) {
   int failures = 0;
   while (!stopping) {
     int sv[2];
-    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
+    if (posix::socketpair_cloexec(sv) != 0) {
       log("pbr service: no socket pair: " + std::string(std::strerror(errno)));
       return;
     }

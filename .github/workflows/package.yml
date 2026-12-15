@@ -329,7 +329,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_PRERELEASE="$pre" \
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
-      - run: ./build/tests/paperboat_tests && ./build/tests/paperboat_cli_tests
+      - run: ./build/tests/paperboat_tests && ./build/tests/paperboat_cli_tests && ./build/tests/paperboat_pbr_service_tests
       # the station engine on macOS too, against the pinned Wasmtime (pb#301): a build of its own, not packaged yet
       - run: |
           cmake -S . -B build-wasmtime -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
