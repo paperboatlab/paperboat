@@ -53,7 +53,7 @@ It prints the workflow and commit when the release workflow built the file, and 
 
 ### First start
 
-Open **Paperboat Launcher** from the applications menu (on macOS, **paperboat-launcher** in Applications) (or run `paperboat launcher`). The daemon starts on first use; a runtime's container image is pulled the first time an app asks for that runtime, so the first run of each takes longer.
+Open **Paperboat Launcher** from the applications menu (on macOS, **paperboat-launcher** in Applications), or run `paperboat launcher`. The daemon starts on first use; a runtime's container image is pulled the first time an app asks for that runtime, so the first run of each takes longer.
 
 Install the apps from the Launcher's **Apps** page (**Install**), or from a terminal:
 
@@ -91,10 +91,10 @@ From Paperboat 0.5.0, the running `paperboatd` of the version before is restarte
 
 - **macOS: Articula opens but can't check or simulate yet.** There is no OpenModelica for macOS, so a check or a simulation is skipped (`needs omc`). It will run once runtimes can run on a Mac ([paperboat#1](https://github.com/paperboatlab/paperboat/issues/1)).
 
-- **macOS: the pkg and the dmg aren't notarized yet**, so Gatekeeper quarantines them when they are downloaded, and macOS says they can't be opened or are damaged. Clear that before opening them, and again for the Launcher's app once it is copied out of the dmg. Only files downloaded in a browser are quarantined (those fetched with `curl`, `gh release download` or `paperboat update` aren't), and the lines are safe on either. Run the first in the folder where you saved the files:
+- **macOS: the pkg and the dmg aren't notarized yet**, so Gatekeeper quarantines them when they are downloaded, and macOS says they can't be opened or are damaged. Clear that before opening them, and again for the Launcher's app once it is copied out of the dmg. Only files downloaded in a browser are quarantined (those fetched with `curl`, `gh release download` or `paperboat update` aren't), and the lines are safe on either. Run the first in the folder where you saved the files (`~/Downloads` is where a browser puts them):
 
   ```sh
-  cd <the folder where you saved the files>
+  cd ~/Downloads  # or the folder where you saved the files
   xattr -c paperboat-*.pkg paperboat-launcher-*.dmg
   xattr -cr /Applications/paperboat-launcher.app
   ```
