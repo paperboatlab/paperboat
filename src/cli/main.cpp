@@ -1372,12 +1372,20 @@ std::vector<json> sessions_of(const std::string& app) {
 // The Launcher that opens an app's page in a Paperboat window (plans/2026-11-26_11-05_one_file_workflow.md):
 // $PAPERBOAT_LAUNCHER (a program; "browser" for none), paperboat-launcher on PATH, the rpm's own
 // /opt/paperboat-launcher (its /usr/bin link is gone after an update from 0.2.0~beta.12 or older: their %postun
-// removes it), or the dev checkout's apps/launcher beside build/ with its Electron. Empty: the browser.
+// removes it), the dmg's app in /Applications or ~/Applications on a Mac, or the dev checkout's apps/launcher beside
+// build/ with its Electron. Empty: the browser.
 std::vector<std::string> launcher() {
   if (const char* v = std::getenv("PAPERBOAT_LAUNCHER"); v && *v)
     return std::string(v) == "browser" ? std::vector<std::string>{} : std::vector<std::string>{v};
   if (const auto w = which("paperboat-launcher"); !w.empty()) return {w};
   if (const fs::path opt = "/opt/paperboat-launcher/paperboat-launcher"; ::access(opt.c_str(), X_OK) == 0) return {opt.string()};
+#ifdef __APPLE__
+  std::vector<fs::path> apps = {"/Applications"};
+  if (const char* home = std::getenv("HOME"); home && *home) apps.push_back(fs::path(home) / "Applications");
+  for (const auto& dir : apps)
+    if (const fs::path exe = dir / "paperboat-launcher.app" / "Contents" / "MacOS" / "paperboat-launcher"; ::access(exe.c_str(), X_OK) == 0)
+      return {exe.string()};
+#endif
   const fs::path repo = paths::exe_dir().parent_path(), electron = repo / "node_modules" / ".bin" / "electron";
   if (fs::exists(repo / "apps" / "launcher" / "dist" / "main.cjs") && fs::exists(electron)) return {electron.string(), (repo / "apps" / "launcher").string()};
   return {};

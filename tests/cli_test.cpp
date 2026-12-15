@@ -1854,6 +1854,27 @@ TEST_CASE("launcher: the Launcher on a page and a runtime (an app's Manage runti
   fs::remove_all(kHome);
 }
 
+#ifdef __APPLE__
+// The dmg puts the Launcher in /Applications, or the user drags it into ~/Applications: neither is on PATH, and a
+// terminal's `launcher` or `app open` found no Launcher and opened the browser (Mac QA, 2026-12-15).
+TEST_CASE("launcher: on a Mac, the Launcher installed as an app is found", "[cli]") {
+  if (fs::exists("/Applications/paperboat-launcher.app")) SKIP("a Launcher is installed in /Applications: it would be the one found");
+  const fs::path app = kHome / "Applications" / "paperboat-launcher.app" / "Contents" / "MacOS";
+  const fs::path stand_in = app / "paperboat-launcher", seen = kHome / "launcher-app-args";
+  fs::create_directories(app);
+  std::ofstream(stand_in) << "#!/bin/sh\necho \"$*\" > " << seen.string() << "\n";
+  fs::permissions(stand_in, fs::perms::owner_all);
+  // no PAPERBOAT_LAUNCHER and no paperboat-launcher on PATH: only the app
+  const auto r = cli({"launcher", "--page", "runtimes"}, {}, {{"PAPERBOAT_LAUNCHER", ""}, {"HOME", kHome.string()}, {"PATH", "/usr/bin:/bin"}});
+  CHECK(r.ok());
+  for (int i = 0; i < 50 && !(fs::exists(seen) && fs::file_size(seen) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  std::string args;
+  std::getline(std::ifstream(seen), args);
+  CHECK(args == "--page runtimes");
+  fs::remove_all(kHome);
+}
+#endif
+
 #ifndef _WIN32
 // With no XDG_RUNTIME_DIR the runtime dir is <tmp>/paperboat-<uid>, in a folder every user writes: it is made and kept
 // closed to others, and one that is not ours (another user's, or a link to elsewhere) is refused, never used (pb#176).
