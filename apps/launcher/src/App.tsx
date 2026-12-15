@@ -150,7 +150,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
     ...(hubs ? [{id: 'hubs', label: 'Hubs', icon: 'mark-malachite'} as RailItem] : []),
     {id: 'console', label: 'Console', icon: 'a-console'},
   ];
-  const pages = base.map((p, i) => ({...p, keys: `Alt+${i + 1}`}));
+  const pages = base.map((p, i) => ({...p, keys: `Alt ${i + 1}`}));
   const checkUpdates = () => void updates.check(true);
   const openAbout = () => (loadAbout(), setAboutOpen(true));
   const openDocs = () => bridge().openDocs(about?.paperboat ?? PAPERBOAT_VERSION);
@@ -272,8 +272,8 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
           wide={wide}
           onWide={setWide}
           foot={[
-            {id: 'search', label: 'Commands', icon: 'search', keys: 'Ctrl+K'},
-            {id: 'settings', label: 'Settings', icon: 'a-settings', keys: 'Ctrl+,'},
+            {id: 'search', label: 'Commands', icon: 'search', keys: 'Ctrl K'},
+            {id: 'settings', label: 'Settings', icon: 'a-settings', keys: 'Ctrl ,'},
             {id: 'help', label: 'Help', icon: 'question', keys: 'F1'},
             {id: 'about', label: 'About', icon: 'info'},
           ]}
