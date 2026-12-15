@@ -23,7 +23,7 @@ In a Paperboat window the bar is also the title bar: drag an empty part of it to
 **The well.** Its picture at the left shows the files ({kbd}`Ctrl Shift E`); its name opens a menu:
 
 - in a folder: **Open folder…** ({kbd}`Ctrl Shift O`), the folders and hubs you opened lately, **Connect to a hub…** (when you have hubs) and **Close folder**;
-- in a hub: your other hubs, to switch to one, **New hub…** and **Close hub**; outside Malachite, also **Open in Malachite** and **Use a local folder instead…**. A hub whose folder can't be found is greyed. See [Hubs](../concepts/hubs.md).
+- in a hub: your other hubs, to switch to one, **New hub…** and **Close hub**; outside Malachite, also **Open in Malachite** and **Use a local folder instead…**. Simplicial doesn't make hubs: its **New hub…** says to make one in Malachite. A hub whose folder can't be found is greyed. See [Hubs](../concepts/hubs.md).
 
 In a Paperboat window the menu also has **Reveal in file manager**. While a folder opens, the well says so.
 

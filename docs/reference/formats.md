@@ -58,7 +58,7 @@ In a terminal, `paperboat settings` prints the file, and `paperboat settings set
 paperboat settings set '{"scale": 1}'
 ```
 
-If the file can't be read as JSON, `paperboat settings set` keeps it beside the new one, as `settings.json.bad-` and the time, rather than overwrite it.
+If the file can't be read as JSON, `paperboat settings set` doesn't make the change and says so: it renames the file to `settings.json.bad-` and the time, and the next change starts a new one.
 
 What each setting does in an app is on that app's page: [Julix](pb:julix/reference/settings), [Articula](pb:articula/settings), [Malachite](pb:malachite/getting_started#settings), [Simplicial](pb:simplicial/user_manual#settings). A hub's own settings are not here: they travel with the hub, in its `.malachite/hub.toml` ([Hubs](../concepts/hubs.md)).
 

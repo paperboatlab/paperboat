@@ -107,6 +107,6 @@ From Paperboat 0.5.0, the running `paperboatd` of the version before is restarte
 
 - **Python packages are on this computer only:** `paperboat package add python` installs them for you, in every folder ([Add a package](tasks.md#add-a-package)), on this computer only, so another computer needs them added again (it says so after each add) ([paperboat#158](https://github.com/paperboatlab/paperboat/issues/158)).
 
-- **Hubs** are Malachite's own folder format for now; other apps can't connect to one ([paperboat#16](https://github.com/paperboatlab/paperboat/issues/16)).
+- **Hubs need Malachite.** Julix, Articula and Simplicial can connect to a hub, but only with Malachite installed: without it they work in plain folders ([Hubs](../concepts/hubs.md)).
 
 - **Python figures aren't shown yet**: a matplotlib or plotly figure in a Python cell only says so in its output; for plots, use a Julia cell with JulixPlot ([paperboat#158](https://github.com/paperboatlab/paperboat/issues/158)).

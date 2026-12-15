@@ -16,7 +16,7 @@ Julix, Articula and Simplicial don't need a hub: they open any folder. Malachite
 
 ## Making one and opening it
 
-Hubs come with Malachite: without it the other apps don't offer them. Make one in Malachite with {menu}`File > New hub…`, or open a folder you already have there and make it a hub; your files stay where they are. The Launcher makes them too ([Hubs in the Launcher](../user/launcher.md#hubs)), and so does `paperboat hub new` in a terminal.
+Hubs come with Malachite: without it the other apps don't offer them. Make one in Malachite with **New hub…**, on its Start page, in the bar's menu while a hub is open, or in the list that {menu}`File > Open a hub…` opens. Or open a folder you already have there and make it a hub; your files stay where they are. The Launcher makes them too ([Hubs in the Launcher](../user/launcher.md#hubs)), and so does `paperboat hub new` in a terminal.
 
 In Julix, Articula and Simplicial, {menu}`File > Connect to a hub…` lists the hubs on this computer. Opening a file that is inside a hub opens its hub.
 
