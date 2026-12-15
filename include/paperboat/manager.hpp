@@ -96,8 +96,10 @@ struct ManagerOptions {
   std::chrono::seconds idle_timeout{300};
   std::vector<std::string> backend_order{"podman", "docker", "native"};  // container first
   // On a Mac a container can't serve a session or a station: the runtime's socket doesn't cross the VM (paperboat#1).
-  // There, unless the order was given (order_given: PAPERBOAT_BACKENDS), session and station leases skip podman and
-  // docker; exec leases (module build, package add) keep them. A backend a request names is always obeyed.
+  // There, unless the order was given (order_given: PAPERBOAT_BACKENDS), every lease of a runtime that has sessions or
+  // stations skips podman and docker, its exec leases too: what installs its packages (add and remove, a folder's or the
+  // user's) runs where its sessions run, so they can import them. A runtime with exec only (wasm-build: module build)
+  // keeps them. A backend a request names is always obeyed.
   std::string system = this_system();
   bool order_given = false;
   std::string daemon_id;                // "<boot id>:<pid>"; the label every instance carries
@@ -163,9 +165,9 @@ class Manager {
 
  private:
   // The first backend of the order (or `want`) that can run m; none: throws NoBackend.
-  Backend* pick_backend(const Manifest& m, const std::string& want, const std::string& mode, bool readonly = false);
-  // Whether a backend serves a mode's leases here, by default (the Mac rule above); exec: every backend.
-  bool serves(const std::string& backend, const std::string& mode) const;
+  Backend* pick_backend(const Manifest& m, const std::string& want, bool readonly = false);
+  // Whether a backend serves the runtime's leases here, by default (the Mac rule above).
+  bool serves(const std::string& backend, const Manifest& m) const;
   Backend* backend_named(const std::string& name);
   void stop_lease(Lease& l, const std::string& why);
   std::optional<bool> instance_running(const std::string& backend, const std::string& instance);  // listed as running; nullopt: can't say

@@ -168,14 +168,15 @@ NoBackend::NoBackend(std::string runtime_, std::string state_, std::string fix_,
       fix(std::move(fix_)),
       detail(std::move(detail_)) {}
 
-bool Manager::serves(const std::string& backend, const std::string& mode) const {
+bool Manager::serves(const std::string& backend, const Manifest& m) const {
   if (options_.order_given || options_.system != "macos" || backend == "native") return true;
-  return mode != "session" && mode != "station";  // the socket doesn't cross a Mac's VM (paperboat#1)
+  // the socket doesn't cross a Mac's VM (paperboat#1): its sessions run natively, and so does what installs their packages
+  return !m.has_mode("session") && !m.has_mode("station");
 }
 
-Backend* Manager::pick_backend(const Manifest& m, const std::string& want, const std::string& mode, bool readonly) {
+Backend* Manager::pick_backend(const Manifest& m, const std::string& want, bool readonly) {
   std::vector<std::string> order = want.empty() ? options_.backend_order : std::vector<std::string>{want};
-  if (want.empty()) std::erase_if(order, [&](const std::string& name) { return !serves(name, mode); });
+  if (want.empty()) std::erase_if(order, [&](const std::string& name) { return !serves(name, m); });
   // what the sentence says: engines installed but not running, ones that stopped answering, what isn't here at all
   std::vector<std::string> details, stopped, failing, absent, refusing;
   std::string install_engine, install_native, cannot;
@@ -279,7 +280,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   if (req.readonly && req.policy.writable_project)
     throw std::runtime_error("a read-only project can't also be writable (policy.writable_project)");
 
-  Backend* backend = pick_backend(*m, req.backend, req.mode, req.readonly);
+  Backend* backend = pick_backend(*m, req.backend, req.readonly);
   if (backend->name() != "native" && !m->pinned() && !req.allow_unpinned)
     throw std::runtime_error(m->id() + " is not pinned to an image digest (" + m->source.string() +
                              "); refusing to run a moving tag");
@@ -770,7 +771,7 @@ json Manager::runtimes() {
         }
       }
       // sessions: whether it runs this runtime's sessions and stations here (not a container on a Mac)
-      on[b->name()] = {{"usable", ok}, {"ready", ready}, {"sessions", serves(b->name(), "session")}};
+      on[b->name()] = {{"usable", ok}, {"ready", ready}, {"sessions", serves(b->name(), m)}};
       // natively the host's own interpreter runs, not the version the manifest pins: the one a user sees run
       if (ready) {
         if (const std::string v = b->host_version(m); !v.empty()) on[b->name()]["version"] = v;
@@ -912,7 +913,7 @@ json Manager::pull(const std::string& runtime, const std::string& backend, Proce
   wait_probed();
   const Manifest* m = catalog_.resolve(runtime);
   if (!m) throw std::runtime_error("unknown runtime \"" + runtime + "\"");
-  Backend* b = pick_backend(*m, backend, "exec");  // an image is pulled for every mode
+  Backend* b = pick_backend(*m, backend);  // on a Mac a runtime with sessions has no image to pull: they run natively
   emit({{"event", "runtime.pulling"}, {"runtime", m->id()}, {"backend", b->name()}});
   const auto r = b->pull(*m, progress);
   if (!r.ok()) {

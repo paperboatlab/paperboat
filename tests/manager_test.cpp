@@ -431,9 +431,10 @@ struct MacRig {
   Fake* podman = nullptr;
   Fake* native = nullptr;
   std::unique_ptr<Manager> manager;
-  explicit MacRig(bool order_given = false, bool julia_here = true, Manifest extra = {}) {
+  explicit MacRig(bool order_given = false, bool julia_here = true, Manifest extra = {}, const std::string& system = "macos") {
     Catalog c;
     c.add(manifest("julia"));
+    c.add(manifest("build", true, {"exec"}));  // as wasm-build: exec only (module build)
     if (!extra.name.empty()) c.add(extra);
     std::vector<std::unique_ptr<Backend>> b;
     auto p = std::make_unique<Fake>("podman");
@@ -443,7 +444,7 @@ struct MacRig {
     b.push_back(std::move(p));
     b.push_back(std::move(n));
     ManagerOptions o;
-    o.system = "macos";
+    o.system = system;
     o.order_given = order_given;
     o.daemon_id = "boot:42";
     o.state = state;
@@ -469,12 +470,44 @@ TEST_CASE("on a Mac, sessions and stations run natively; exec keeps the containe
   MacRig mac;
   CHECK(mac.manager->acquire(mac.req("session"), 1)["backend"] == "native");
   CHECK(mac.manager->acquire(mac.req("station"), 1)["backend"] == "native");
-  CHECK(mac.manager->acquire(mac.req("exec"), 1)["backend"] == "podman");  // module build, package add
+  CHECK(mac.manager->acquire(mac.req("exec", "build"), 1)["backend"] == "podman");  // module build: exec only
   auto named = mac.req("session");
   named.backend = "podman";  // a backend the request names is obeyed
   CHECK(mac.manager->acquire(named, 1)["backend"] == "podman");
   MacRig given(/*order_given=*/true);  // PAPERBOAT_BACKENDS: obeyed as given
   CHECK(given.manager->acquire(given.req("session"), 1)["backend"] == "podman");
+}
+
+// QA on a Mac (2026-12-15): with docker running, `package add python` built the venv with the container's Linux Python
+// 3.12, and a native session (the Mac's 3.9.6) couldn't import what it added. Packages install where sessions run.
+TEST_CASE("on a Mac, what installs a runtime's packages runs where its sessions run", "[manager]") {
+  MacRig mac;
+  auto folder = mac.req("exec");  // a folder's add or remove: an exec lease of the runtime, with the project
+  folder.project = mac.state;
+  folder.policy.network = true;
+  CHECK(mac.manager->acquire(folder, 1)["backend"] == "native");
+  auto user = mac.req("exec");  // the user volume's (pb#257): scope user
+  user.scope = "user";
+  user.policy.network = true;
+  CHECK(mac.manager->acquire(user, 1)["backend"] == "native");
+  CHECK(mac.podman->starts == 0);
+  auto named = mac.req("exec");
+  named.backend = "podman";  // a backend the request names is obeyed
+  CHECK(mac.manager->acquire(named, 1)["backend"] == "podman");
+  MacRig given(/*order_given=*/true);  // PAPERBOAT_BACKENDS: obeyed as given
+  CHECK(given.manager->acquire(given.req("exec"), 1)["backend"] == "podman");
+  // a runtime with sessions has no image to pull on a Mac: nothing of podman's is fetched
+  CHECK(mac.manager->pull("julia", "", nullptr)["backend"] == "native");
+  CHECK(mac.podman->pulls == 0);
+  CHECK(mac.manager->pull("build", "", nullptr)["backend"] == "podman");  // the build image still is
+}
+
+TEST_CASE("on Linux, a runtime's sessions and packages keep the containers", "[manager]") {
+  MacRig linux_(false, true, {}, "linux");
+  CHECK(linux_.manager->acquire(linux_.req("session"), 1)["backend"] == "podman");
+  CHECK(linux_.manager->acquire(linux_.req("exec"), 1)["backend"] == "podman");
+  CHECK(linux_.manager->pull("julia", "", nullptr)["backend"] == "podman");
+  CHECK(linux_.manager->runtimes()["runtimes"][0]["backends"]["podman"]["sessions"] == true);
 }
 
 TEST_CASE("on a Mac, a session that can't run names only the program to install", "[manager]") {
@@ -484,7 +517,9 @@ TEST_CASE("on a Mac, a session that can't run names only the program to install"
   MacRig mac(false, /*julia_here=*/false, omc);
   CHECK_THROWS_WITH(mac.manager->acquire(mac.req("session"), 1), "julia 1.0.0 can't run here, as there is no sh: install julia 1.0.0");
   CHECK_THROWS_WITH(mac.manager->acquire(mac.req("session", "omc"), 1), "omc 1.0.0 can't run here, as OpenModelica can't run on a Mac yet");
-  CHECK(mac.manager->acquire(mac.req("exec", "omc"), 1)["backend"] == "podman");  // its image still runs an exec
+  // its packages (Modelica libraries) install where its sessions would run: the same sentence
+  CHECK_THROWS_WITH(mac.manager->acquire(mac.req("exec", "omc"), 1), "omc 1.0.0 can't run here, as OpenModelica can't run on a Mac yet");
+  CHECK_THROWS_WITH(mac.manager->acquire(mac.req("exec"), 1), "julia 1.0.0 can't run here, as there is no sh: install julia 1.0.0");
 }
 
 TEST_CASE("on a Mac, runtimes says a container doesn't run sessions", "[manager]") {

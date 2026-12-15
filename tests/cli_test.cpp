@@ -1000,6 +1000,17 @@ TEST_CASE("daemon stop: paperboatd is gone in moments", "[cli]") {
   fs::remove_all(kHome);
 }
 
+// A runtime that runs natively (a Mac's sessions and packages, pb#1; or PAPERBOAT_BACKENDS=native) has no image to pull:
+// `runtime pull` named the image as pulled, though nothing was fetched
+TEST_CASE("runtime pull: natively it says there is no image to pull", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  const auto r = cli({"runtime", "pull", "python"}, {}, env);
+  CHECK(r.ok());
+  CHECK(r.stdout_text == "python@3.12 runs natively here: no image to pull\n");
+  cli({"daemon", "stop"});
+  fs::remove_all(kHome);
+}
+
 namespace {
 
 // A paperboatd of another version on the CLI's socket, as an upgrade leaves the one before running (QA of 0.5.0, B1):

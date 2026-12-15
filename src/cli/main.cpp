@@ -3029,7 +3029,9 @@ int runtime_pull(Args& a) {
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const json r = c.call("pull", args);
   if (a.json_out) return print_json(r), 0;
-  std::cout << "pulled " << r["runtime"].get<std::string>() << " (" << r["image"].get<std::string>() << ")\n";
+  if (r.value("backend", "") == "native")  // natively nothing is pulled: its program is the host's (a Mac's sessions, pb#1)
+    std::cout << r["runtime"].get<std::string>() << " runs natively here: no image to pull\n";
+  else std::cout << "pulled " << r["runtime"].get<std::string>() << " (" << r["image"].get<std::string>() << ")\n";
   return 0;
 }
 
