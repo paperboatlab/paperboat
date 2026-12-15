@@ -900,7 +900,8 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
     if (stale) *stale = {{"reason", limit ? "limit" : "offline"}, {"retry", retry}};
     return have ? read(kept) : json(nullptr);
   };
-  if (max_age.count() > 0 && ask.value("retry", std::time_t{0}) > now)  // backing off: a poll doesn't ask again
+  // backing off: a poll doesn't ask again, nor does --refresh while GitHub's limit is known to be hit (it asks again when the limit ends)
+  if (ask.value("retry", std::time_t{0}) > now && (max_age.count() > 0 || ask.value("limit", false)))
     return failed(ask.value("limit", false), ask["retry"].get<std::time_t>(), false);
 
   auto curl = github_curl(path, "application/vnd.github+json");
