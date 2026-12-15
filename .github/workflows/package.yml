@@ -343,6 +343,7 @@ jobs:
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
           ninja -C build-wasmtime paperboat_module_host_tests && ./build-wasmtime/tests/paperboat_module_host_tests
       - run: cd build && cpack -G productbuild
+      - run: scripts/macos-pkg-text.sh build/paperboat-*-Darwin.pkg  # the Installer's own title, Welcome and Read Me (pb#640)
       # the pre-release in the name (pb#83); a beta's pkg, installed first, is upgraded by this one
       - name: a beta's pkg says so, and this one installs over it
         run: |
@@ -398,6 +399,7 @@ jobs:
           hdiutil attach apps/launcher/release/paperboat-launcher-*-arm64.dmg -mountpoint /Volumes/pl -nobrowse
           cp -R /Volumes/pl/paperboat-launcher.app /Applications/ && hdiutil detach /Volumes/pl
           codesign --verify --deep /Applications/paperboat-launcher.app
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' /Applications/paperboat-launcher.app/Contents/Info.plist)" = 14.0 ]  # the CLI's (pb#641)
           [ "$(/Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher --version)" = "$(/usr/local/bin/paperboat --version | sed 's/^paperboat //')" ]
       - name: opened with launchd's PATH (from Finder), it reaches the CLI in /usr/local/bin
         run: |

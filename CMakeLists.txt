@@ -263,6 +263,13 @@ set(CPACK_DEBIAN_CLI_PACKAGE_CONTROL_EXTRA ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/p
 set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION ON)
 # macOS: one .pkg with both components
 set(CPACK_PRODUCTBUILD_IDENTIFIER "org.paperboatlab.paperboat")
+if(APPLE)  # the Installer's title, Welcome and Read Me are ours, not CPack's (cmake/macos/)
+  configure_file(cmake/macos/Welcome.txt ${CMAKE_CURRENT_BINARY_DIR}/Welcome.txt COPYONLY)
+  configure_file(cmake/macos/ReadMe.txt ${CMAKE_CURRENT_BINARY_DIR}/ReadMe.txt COPYONLY)
+  set(CPACK_RESOURCE_FILE_WELCOME ${CMAKE_CURRENT_BINARY_DIR}/Welcome.txt)
+  set(CPACK_RESOURCE_FILE_README ${CMAKE_CURRENT_BINARY_DIR}/ReadMe.txt)
+  list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos)  # CPack.distribution.dist.in: the title
+endif()
 if(APPLE)  # productbuild's own default is not on PATH; rpm keeps CMAKE_INSTALL_PREFIX (/usr)
   set(CPACK_PACKAGING_INSTALL_PREFIX /usr/local)
   # the pre-release in its name and receipt (paperboat-0.2.0-beta.1-Darwin.pkg): rpm and deb carry theirs in the release
