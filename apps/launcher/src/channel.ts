@@ -82,3 +82,8 @@ export function shortVersion(c: Candidate): string {
   const m = /-nightly\.\d+\.g([0-9a-f]+)$/.exec(c.version);
   return m ? `nightly ${m[1]}` : c.version;
 }
+
+/** Whether `c` (a channel's pick, or its offer) is a release with no archive for this computer, by `app list`'s
+ *  `no_build`: installing or updating to it can't succeed, so the card doesn't offer it (#624). */
+export const hasNoBuild = (noBuild: string[] | undefined, c: Candidate | null | undefined): boolean =>
+  Boolean(c && !c.commit && noBuild?.includes(c.version));

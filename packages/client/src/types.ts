@@ -32,6 +32,10 @@ export interface App {
   available?: string | false | null;
   /** Each channel's newest version (release, beta, dev's nightly), or null: what the Launcher's one rule picks from. */
   newest?: {release: string | null; beta: string | null; dev: string | null} | null;
+  /** The versions of its releases that have no archive for this machine (`platform`): offering one is an install or an update that can't succeed (#624, #637). */
+  no_build?: string[];
+  /** This machine, as in an archive's name (`darwin-arm64`). */
+  platform?: string;
   /** GitHub didn't answer, so `available` is the kept copy: its hourly limit is used up, or it is out of reach; asked again at `retry` (Unix time). */
   stale?: {reason: 'limit' | 'offline'; retry: number} | null;
   /** The packages that come with it, as its app.toml pins them (`{julixplot: "0.2.0"}`). */

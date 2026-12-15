@@ -14,6 +14,11 @@
       "title": "no command '{command}' · {group} has {commands}: paperboat help lists them"
     },
     {
+      "id": "paperboat.msg.no-command-no-build",
+      "kind": "message",
+      "title": "no command '{command}' · {app} adds it, and has no release for {platform} yet"
+    },
+    {
       "id": "paperboat.msg.no-command-install-app",
       "kind": "message",
       "title": "no command '{command}' · `paperboat app install {app}` adds it"
@@ -157,6 +162,11 @@
       "id": "paperboat.msg.app-not-installed",
       "kind": "message",
       "title": "{app} is not installed · paperboat app install {app}"
+    },
+    {
+      "id": "paperboat.msg.app-no-build",
+      "kind": "message",
+      "title": "{app} is not installed · {app} has no release for {platform} yet"
     },
     {
       "id": "paperboat.msg.checkout-missing",
