@@ -229,6 +229,18 @@ def app_check(paperboat: str | None, t: tarfile.TarFile, folder: str) -> list[st
         return [p.replace(f"{d}/", "") for p in problems]
 
 
+def platform_kinds(paperboat: str) -> set[str] | None:
+    """The add-on kinds the paperboat the index's CI builds declares: the platform's own and the runtimes' (`addon kinds`),
+    in a home of its own where no app is installed; None when it can't say."""
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "HOME": d, "PAPERBOAT_HOME": f"{d}/home", "PAPERBOAT_RUNTIME_DIR": f"{d}/run"}
+        r = subprocess.run([paperboat, "addon", "kinds", "--json"], capture_output=True, text=True, env=env)
+        try:
+            return {k["kind"] for k in json.loads(r.stdout)} if r.returncode == 0 else None
+        except (json.JSONDecodeError, KeyError, TypeError):
+            return None
+
+
 def apps(root: Path, paperboat: str | None = None) -> list[str]:
     bad, newest = [], {}  # package -> (version, its app.toml) of its newest version
     # 0.5.0 reads every packages/<name>/*.toml as an entry and warns about one that isn't, on every command (QA N11)
@@ -298,6 +310,18 @@ def apps(root: Path, paperboat: str | None = None) -> list[str]:
             if k in hosts:
                 bad.append(f"{at}: the add-on kind {k} is hosted by both {hosts[k]} and {app}: one app hosts a kind")
             hosts.setdefault(k, app)
+    # a kind an app uses that nobody declares hears no packages.changed, ever: a typo (QA of 0.6.0, N12). Known: the
+    # platform's and the runtimes' (paperboat's own), and what the index's apps host
+    if paperboat and any(newest[pkg][1].get("uses") for pkg in newest):
+        own = platform_kinds(paperboat)
+        if own is None:
+            bad.append("the kinds an app uses can't be checked: `paperboat addon kinds` failed")
+        else:
+            for pkg in sorted(newest):
+                ver, t = newest[pkg]
+                for k in t.get("uses", []):
+                    if k not in own and k not in hosts:
+                        bad.append(f"packages/{pkg}/{ver}/app.toml: uses has '{k}', a kind no runtime, app or index declares")
     return bad
 
 
