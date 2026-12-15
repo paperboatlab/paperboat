@@ -23,7 +23,9 @@ The examples they open (`hubs/my-hub`, `julix/03-julixplot`,
 | `launcher` | the toolkits on Packages, Available (the Toolkits page before paperboat 0.3.0); Check for updates, and Update now runs the installer (a stand-in for pkexec that runs paperboat#140's root script with a recording dnf) |
 
 Malachite's journeys take its note either way, one mode (Blocks, malachite#141) or Read, Live and Edit up to 0.1.7
-(`lib.ts` `oneMode`, `noteSource`, `readView`), so a release of either passes them, whatever order the pins move in.
+(`lib.ts` `oneMode`, `noteSource`, `readView`), so a release of either passes them, whatever order the pins move in. So do
+its Files filter, a key in the panel's head up to 0.7.1 and a checkbox in its ⋯ menu from 0.7.2, where every file shows at
+first (`importantFilesOnly`), and the My Hub step, which checks both states.
 
 A journey that fails because of a known bug is marked `knownBug(issue, why, {app: lastVersionWithTheBug})`, just
 before the step that shows it: on those builds it must fail there, and any newer build must pass. A release that
