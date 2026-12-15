@@ -28,6 +28,18 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run check
+  # install.md's macOS lines say what they must, and its quarantine lines run without an error on a Mac, for a
+  # browser's download and for one without the attribute (paperboat#638, #639)
+  install-doc:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: scripts/check-install-doc.sh
   # the docs (docs/, a Malachite hub read in Malachite reader): exported with Malachite's hub-site action at its
   # release, failing on what `--check` finds (a broken link, a toctree line to nothing, a help id with no heading),
   # then the export a release ships for the Launcher's and the CLI's F1 read with no connection, every help id of
