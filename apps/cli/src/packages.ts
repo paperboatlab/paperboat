@@ -10,6 +10,7 @@ import {
   type PackageStatus,
   type PackageStatusItem,
 } from '@paperboat/client';
+import {appPackageName} from '@paperboatlab/ui/app-packages';
 import {fit, seg, table, width, type Line} from './grid.ts';
 import {C} from './theme.ts';
 
@@ -112,7 +113,13 @@ export const chosen = (v: PackagesView, s: PackageStatus | null): Row | undefine
 };
 
 const kindWords = (k: string) => k.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase());
-const goesTo = (a: PackageAddonStatus) => (a.goes_to ? `${kindWords(a.kind)} · ${a.goes_to.label}` : `${kindWords(a.kind)} · waiting`);
+// where an app package goes: the app's letter and the owner's words ([S] toolkits: the terminal has no file-tree marks),
+// the kit's `appPackageName`; a kind not in his list keeps its words
+const goesTo = (a: PackageAddonStatus) => {
+  const named = appPackageName(a.kind);
+  if (named) return a.goes_to ? named : `${named} · waiting`;
+  return a.goes_to ? `${kindWords(a.kind)} · ${a.goes_to.label}` : `${kindWords(a.kind)} · waiting`;
+};
 
 /** The keys line: what the chosen row takes on this tab. */
 export function keysOf(v: PackagesView, r: Row | undefined, installed: boolean): string {
@@ -197,7 +204,7 @@ function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefine
             seg(`${kindWords(a.kind)} · from ${a.owner || 'loose'}: waits for an app or runtime that takes ${a.kind}`, C.mu),
           ]),
         ]
-      : [[seg('Nothing is waiting: every add-on went where its kind goes.', C.mu)]];
+      : [[seg('Nothing is waiting: every app package went where its kind goes.', C.mu)]];
   }
   if (v.tab === 'developer') {
     const d = v.doctor;
@@ -223,7 +230,9 @@ function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefine
     [p?.publisher ?? e?.publisher, e?.signed ? 'signed' : ''].filter(Boolean).join(', '),
     r.update && !r.with ? `→ ${r.update}` : '',
   ].filter(Boolean);
-  const addons = p ? p.addons.map(a => [goesTo(a), a.name, a.version]) : (e?.addons ?? []).map(a => [kindWords(a.kind), a.name, '']);
+  const addons = p
+    ? p.addons.map(a => [goesTo(a), a.name, a.version])
+    : (e?.addons ?? []).map(a => [appPackageName(a.kind) ?? kindWords(a.kind), a.name, '']);
   const examples = addons.filter((_, i) => (p ? p.addons[i].kind : e?.addons?.[i].kind) === 'example');
   const out: Line[] = [
     [seg(r.name, C.fg, true), seg(` ${r.version}`, C.mu), seg(facts.length ? ` · ${facts.join(' · ')}` : '', C.mu)],
@@ -239,7 +248,7 @@ function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefine
     );
   // each column as wide as its widest cell, up to its cap, two spaces between (pb#325)
   out.push(
-    [seg(p ? 'Add-ons' : 'It adds', C.fg, true)],
+    [seg('App packages', C.fg, true)],
     ...table(
       addons.map(([g, n, ver]) => [[seg(g, C.mu)], [seg(n, C.fg)], [seg(ver, C.mu)]]),
       [40, 28, 16],

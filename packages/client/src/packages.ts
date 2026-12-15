@@ -110,7 +110,7 @@ export function refusalReason(why: string): string {
   return words.length > 160 ? `${words.slice(0, 159)}…` : words;
 }
 
-/** A packages event as a note: "control 0.3.1 installed" · "4 add-ons · from the Launcher"; a refusal says why (the
+/** A packages event as a note: "control 0.3.1 installed" · "4 app packages · from the Launcher"; a refusal says why (the
  *  resolver's words), that nothing changed and where it started, and keeps the whole of `why` for its Details. null
  *  for any other event. */
 export function packageNote(
@@ -134,11 +134,11 @@ export function packageNote(
     const n = Math.max(e.added.length, e.removed.length);
     // an update reads as the new version installed, as the bell says it
     const title = `${p.name}${p.version ? ` ${p.version} installed` : ' removed'}${e.packages.length > 1 ? ` and ${plural(e.packages.length - 1, 'other package')}` : ''}`;
-    return {title, detail: `${plural(n, 'add-on')} · ${from}`, failed: false};
+    return {title, detail: `${plural(n, 'app package')} · ${from}`, failed: false};
   }
   const a = e.added[0] ?? e.removed[0];
   return {
-    title: `${a?.name ?? 'add-ons'} ${e.added.length ? 'added' : 'removed'}`,
+    title: `${a?.name ?? 'app packages'} ${e.added.length ? 'added' : 'removed'}`,
     detail: `${a?.kind ?? e.kinds.join(', ')} · ${from}`,
     failed: false,
   };

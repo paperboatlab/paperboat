@@ -2,7 +2,7 @@
 // demo app whose launcher serves its folder over HTTP. Native folder dialogs are answered in the main process.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {connect} from 'node:net';
@@ -16,6 +16,15 @@ const checkout = join(home, 'demo-src'),
   project = join(home, 'hub'),
   data = join(home, 'data');
 process.env.XDG_DATA_HOME = join(home, 'xdg'); // an installed app's desktop entry lands here, never in the user's
+// What the Launcher runs as the CLI: the real one, with a command held back for as long as a file named for its first
+// two words says (`slow('runtime list', 4)`), so a wait that ends in a moment can be looked at.
+const held = join(home, 'pb'),
+  slowDir = join(home, 'slow');
+const slow = (command: string, seconds: number | null) => {
+  const file = join(slowDir, command.replace(/ /g, '_'));
+  if (seconds === null) rmSync(file, {force: true});
+  else writeFileSync(file, String(seconds));
+};
 // one Launcher through the steps: a failed step skips the rest instead of starting them on a fresh home
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -29,7 +38,14 @@ const answerFolder = (dir: string) =>
   }, dir);
 
 test.beforeAll(async () => {
-  for (const d of [join(checkout, 'bin'), project, data]) mkdirSync(d, {recursive: true});
+  for (const d of [join(checkout, 'bin'), project, data, slowDir]) mkdirSync(d, {recursive: true});
+  // a pull held back is never made: the test looks at the wait, not at a download
+  writeFileSync(
+    held,
+    `#!/bin/sh\nf="${slowDir}/$1_$2"; [ "$1_$2" = package_info ] && echo "$4" >> "${slowDir}/info-calls"; [ -e "$f" ] && sleep "$(cat "$f")"\n[ "$1_$2" = runtime_pull ] && [ -e "$f" ] && exit 1\nexec "${bin}" "$@"\n`,
+  );
+  chmodSync(held, 0o755);
+  slow('runtime list', 4); // the first thing the Runtimes page asks: the first test looks at the wait
   writeFileSync(
     join(data, 'apps.toml'),
     '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47410\n',
@@ -84,9 +100,12 @@ test.beforeAll(async () => {
   writeFileSync(
     join(home, 'fakebin/julia'),
     '#!/bin/sh\ncase "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
-      'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; echo "${n%%\\"*}" >> "$f";; esac\n' +
+      'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; n=${n%%\\"*}; grep -qx "$n" "$f" || echo "$n" >> "$f";; esac\n' +
       'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
-      'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n',
+      'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n' +
+      // Pkg's own word for a package it was told to develop from a folder, or add from a Git address
+      'grep -qx DevPkg "$f" && echo "FROM DevPkg folder /home/me/DevPkg"\n' +
+      'grep -qx GitPkg "$f" && echo "FROM GitPkg git https://example.org/GitPkg.jl.git"\nexit 0\n',
   );
   chmodSync(join(home, 'fakebin/julia'), 0o755);
   // GitHub is a folder: General's Registry.toml, DataFrames' folder in it, its repository
@@ -115,7 +134,7 @@ test.beforeAll(async () => {
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
     env: {
       ...process.env,
-      PAPERBOAT_BIN: bin,
+      PAPERBOAT_BIN: held,
       PAPERBOAT_HOME: home,
       PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
       PAPERBOAT_DATA_DIR: data,
@@ -147,6 +166,21 @@ test.afterAll(async () => {
       execFileSync(bin, args, {env, timeout: 15_000});
     } catch {}
   removeHome(home);
+});
+
+test('runtimes: while paperboatd is asked for them, the folding paper stands beside its words', async () => {
+  await page.getByRole('button', {name: 'Runtimes', exact: true}).click();
+  const asking = page.locator('.empty-state', {hasText: 'asking paperboatd'});
+  await expect(asking.locator('.spinner')).toBeVisible();
+  // it draws: the kit's turn runs (an animation that isn't `none`), in an accent that shows on the page
+  expect(
+    await asking
+      .locator('.spinner i')
+      .evaluate(e => [getComputedStyle(e).animationName, getComputedStyle(e.querySelector('b')!).backgroundColor]),
+  ).toEqual(['pb-bzt', expect.stringMatching(/^rgb/)]);
+  slow('runtime list', null);
+  await expect(page.locator('.item-row', {hasText: 'julia'})).toBeVisible();
+  await page.keyboard.press('Alt+1');
 });
 
 test("the kit's faces: the interface in Schibsted Grotesk, code in IBM Plex Mono, both bundled (paperboat-ui#140)", async () => {
@@ -321,6 +355,9 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised
   await expect(page.getByRole('listbox', {name: 'Stations'}).getByRole('option', {selected: true})).toContainText('02-cart-pole');
   await expect(page.locator('.detail-tags')).toContainText('ws://127.0.0.1:8766');
+  // where the station's folder is: its card says Location
+  await expect(page.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
+  await expect(page.getByText('Where it is')).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Build', exact: true})).toBeVisible(); // C++ only
   await shot('stations');
   await page.getByRole('button', {name: 'Check', exact: true}).click();
@@ -468,6 +505,204 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await pick('System', 'Default');
   await page.setViewportSize({width: 1440, height: 900});
   held.end();
+});
+
+test('runtimes: every other wait has the folding paper next to its words too, and it holds still under reduced motion', async () => {
+  // each wait is the CLI held back (slow): the page's words for it, and the kit's spinner in the same line or key
+  const waiting = (what: string, spinner: string) => page.locator(spinner).filter({hasText: what}).first();
+  await page.keyboard.press('Alt+3');
+  await page.locator('.item-row', {hasText: 'julia'}).click();
+  await page.getByRole('tab', {name: /Packages/}).click();
+  await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
+  // reading what is installed (Reload asks again)
+  slow('package list', 4);
+  await page.getByRole('button', {name: 'Reload'}).click();
+  await expect(waiting('reading the packages…', '.pk-loading').locator('.spinner')).toBeVisible();
+  // the kit's turn is drawn, and still under reduced motion: its animations are off, as the kit does for every spinner
+  const turn = () => page.locator('.pk-loading .spinner i').evaluate(e => getComputedStyle(e).animationName);
+  expect(await turn()).toBe('pb-bzt');
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  expect(await turn()).toBe('none');
+  await page.emulateMedia({reducedMotion: null});
+  slow('package list', null);
+  await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
+  // searching and reading General, adding and removing a package
+  await page.getByRole('tab', {name: 'registry'}).click();
+  slow('package search', 3);
+  await page.getByRole('textbox', {name: 'Search General'}).fill('data');
+  await expect(waiting('searching General…', '.pk-busy').locator('.spinner')).toBeVisible();
+  slow('package search', null);
+  await expect(page.locator('.pk-results')).toContainText('DataStructures');
+  slow('package info', 3);
+  await page.locator('.pk-name', {hasText: 'DataFrames'}).click();
+  await expect(waiting('reading DataFrames…', '.pk-busy').locator('.spinner')).toBeVisible();
+  slow('package info', null);
+  await expect(page.locator('.pk-card')).toContainText('In-memory tabular data');
+  await page.getByRole('textbox', {name: 'Search General'}).fill('');
+  slow('package add', 3);
+  await page.locator('.pk-row', {hasText: 'Plots'}).getByRole('button', {name: 'Add'}).click();
+  await expect(waiting('adding Plots…', '.pk-busy').locator('.spinner')).toBeVisible();
+  slow('package add', null);
+  await expect(page.locator('.pk-row', {hasText: 'Plots'})).toContainText('added');
+  await page.getByRole('tab', {name: 'environment'}).click();
+  slow('package remove', 3);
+  await page.getByRole('button', {name: 'Remove Plots'}).click();
+  await expect(waiting('removing Plots…', '.pk-busy').locator('.spinner')).toBeVisible();
+  slow('package remove', null);
+  await expect(page.locator('.pk-pkg', {hasText: 'Plots'})).toHaveCount(0);
+
+  // kernels held (stats still being read, logs and an interrupt on their way), a pull, and the unused volumes
+  slow('runtime stats', 3);
+  const deep = join(home, 'a-folder');
+  mkdirSync(deep, {recursive: true});
+  const kernels = connect(join(home, 'run', 'control.sock'));
+  for (const [id, owner] of [
+    [1, 'julix-e2e-held'],
+    [2, 'simplicial-e2e'],
+  ] as const)
+    kernels.write(
+      JSON.stringify({id, op: 'acquire', args: {runtime: 'demo@1.0', mode: 'session', owner, project: deep, policy: {}}}) + '\n',
+    );
+  await page.locator('.item-row', {hasText: 'demo'}).click();
+  await page.getByRole('tab', {name: /Running/}).click();
+  const rows = page.locator('table.held tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('td.mono .spinner')).toHaveCount(3); // CPU, memory, processes
+  slow('runtime stats', null);
+  await expect(rows.first().locator('td.mono .spinner')).toHaveCount(0, {timeout: 15_000});
+  slow('runtime logs', 3);
+  const logs = rows.first().getByRole('button', {name: 'Logs'});
+  await logs.click();
+  await expect(logs).toHaveAttribute('aria-busy', 'true');
+  await expect(logs.locator('.spinner')).toBeVisible();
+  slow('runtime logs', null);
+  await expect(page.locator('.dbody .detail-card-head', {hasText: 'Logs'})).toBeVisible();
+  await expect(logs).not.toHaveAttribute('aria-busy', 'true');
+  slow('runtime interrupt', 3);
+  const interrupt = rows.nth(1).getByRole('button', {name: /Interrupt/});
+  await interrupt.click();
+  await expect(interrupt).toHaveAttribute('aria-busy', 'true');
+  await expect(interrupt.locator('.spinner')).toBeVisible();
+  slow('runtime interrupt', null);
+  await expect(interrupt).not.toHaveAttribute('aria-busy', 'true', {timeout: 15_000});
+  await page.getByRole('tab', {name: /Image/}).click();
+  slow('runtime prune', 3);
+  const prune = page.getByRole('button', {name: /Remov(e unused|ing…)/});
+  await prune.click();
+  await expect(prune).toHaveAttribute('aria-busy', 'true');
+  await expect(prune.locator('.spinner')).toBeVisible();
+  await expect(prune).toContainText('Removing…');
+  slow('runtime prune', null);
+  await expect(prune).toContainText('Remove unused', {timeout: 15_000});
+  // a runtime that isn't pulled: its Pull key, in the catalog and at the head (held back, and never made)
+  const omc = page.locator('.item-row', {hasText: 'omc'});
+  slow('runtime pull', 3);
+  await omc.getByRole('button', {name: 'Pull'}).click();
+  await expect(omc.getByRole('button', {name: 'Pulling…'})).toHaveAttribute('aria-busy', 'true');
+  await expect(omc.locator('.spinner')).toBeVisible();
+  slow('runtime pull', null);
+  await expect(omc.getByRole('button', {name: 'Pull'})).toBeVisible({timeout: 15_000});
+  kernels.end();
+});
+
+test("runtimes: an installed package chosen shows the registry's card at the bottom, read then; a folder's or Git's is never looked up", async () => {
+  const env = {
+    ...process.env,
+    PAPERBOAT_HOME: home,
+    PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+    PAPERBOAT_DATA_DIR: data,
+    PAPERBOAT_BACKENDS: 'native',
+    PATH: `${join(home, 'fakebin')}:${process.env.PATH}`,
+    PAPERBOAT_GITHUB_API: `file://${join(home, 'github')}`,
+  };
+  // Plots: the registry has no such package; DataStructures: it lists it but can't say more (as with no network);
+  // DevPkg and GitPkg: Pkg says they came from a folder and a Git address
+  for (const name of ['DataFrames', 'Plots', 'DataStructures', 'DevPkg', 'GitPkg'])
+    execFileSync(bin, ['package', 'add', 'julia', name], {env, timeout: 30_000});
+  const calls = join(slowDir, 'info-calls');
+  rmSync(calls, {force: true});
+  const asked = () => (existsSync(calls) ? readFileSync(calls, 'utf8') : '').split('\n').filter(Boolean).sort();
+  await page.keyboard.press('Alt+3');
+  await page.locator('.item-row', {hasText: 'julia'}).click();
+  await page.getByRole('tab', {name: /Packages/}).click();
+  await page.getByRole('button', {name: 'Reload'}).click();
+  const pkg = (name: string) => page.locator('.pk-pkg .pk-name', {hasText: new RegExp(`^${name}$`)});
+  await expect(pkg('GitPkg')).toBeVisible();
+  const card = page.locator('.pk-card');
+  await expect(card).toHaveCount(0);
+  expect(asked(), 'nothing is looked up at load').toEqual([]);
+  // found: DataFrames, read when chosen (held back), the folding paper meanwhile, then the registry's card, below the list
+  slow('package info', 3);
+  await pkg('DataFrames').click();
+  await expect(card.locator('.pk-busy', {hasText: 'reading DataFrames…'}).locator('.spinner')).toBeVisible();
+  await expect(card.locator('.pk-card-head b')).toHaveText('DataFrames');
+  await expect(card.locator('.pk-card-head .tag')).toHaveText('1.10.0'); // the installed version
+  await expect(card).toContainText('In-memory tabular data', {timeout: 15_000});
+  await expect(card).toContainText('1845 stars');
+  await expect(card.locator('.pk-installed')).toHaveText('installed');
+  expect(await card.evaluate(e => e.getBoundingClientRect().top > document.querySelector('.pk-foot')!.getBoundingClientRect().top)).toBe(
+    true,
+  );
+  await shot('installed-package-found');
+  // quick switching: DataFrames, then DataStructures at once; DataFrames' answer, which comes first, never shows on it
+  await pkg('DataFrames').click(); // closes
+  await expect(card).toHaveCount(0);
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as {seen: string[]}).seen = seen;
+    new MutationObserver(() => {
+      const c = document.querySelector('.pk-card');
+      if (c) seen.push(`${c.querySelector('.pk-card-head b')?.textContent}|${c.querySelector('.pk-desc')?.textContent ?? ''}`);
+    }).observe(document.body, {subtree: true, childList: true, characterData: true});
+  });
+  expect(asked(), 'the one that was chosen, once').toEqual(['DataFrames']);
+  rmSync(calls, {force: true});
+  slow('package info', 2);
+  await pkg('Plots').click();
+  await pkg('DataStructures').click();
+  await expect(card.locator('.pk-card-head b')).toHaveText('DataStructures');
+  await expect(card.locator('.pk-quiet')).toHaveText('no more information', {timeout: 15_000});
+  const seen = await page.evaluate(() => (window as unknown as {seen: string[]}).seen);
+  expect(
+    seen.some(x => x.startsWith('DataStructures|')),
+    'the card of the one chosen',
+  ).toBe(true);
+  expect(
+    seen.filter(x => x.startsWith('Plots|') && seen.lastIndexOf(x) > seen.findIndex(y => y.startsWith('DataStructures|'))),
+    'Plots after DataStructures was chosen',
+  ).toEqual([]);
+  // no network, or the registry unable to say: what is known and one quiet line, no error and no toast
+  await expect(card.locator('.pk-card-head .tag')).toHaveText('1.10.0');
+  await expect(page.locator('.pk-error')).toHaveCount(0);
+  await expect(page.locator('.toast', {hasText: /DataStructures|no package named/})).toHaveCount(0);
+  await shot('installed-package-no-information');
+  // not in the registry: the same lines
+  await pkg('Plots').click();
+  await expect(card.locator('.pk-card-head b')).toHaveText('Plots');
+  await expect(card.locator('.pk-quiet')).toHaveText('no more information', {timeout: 15_000});
+  // kept for the session: what was found and "no such package" show at once now (a failure to reach it is asked again)
+  slow('package info', 5);
+  await pkg('DataFrames').click();
+  await expect(card).toContainText('In-memory tabular data', {timeout: 1500});
+  await expect(card.locator('.spinner')).toHaveCount(0);
+  await pkg('Plots').click();
+  await expect(card.locator('.pk-quiet')).toBeVisible({timeout: 1500});
+  await expect(card.locator('.spinner')).toHaveCount(0);
+  await pkg('DataStructures').click();
+  await expect(card.locator('.pk-busy .spinner')).toBeVisible();
+  // a folder's and a Git package: local information, where it is from, and nothing asked of any registry
+  await pkg('DevPkg').click();
+  await expect(card.locator('.pk-card-head b')).toHaveText('DevPkg');
+  await expect(card.locator('.pk-facts')).toHaveText('from a folder: /home/me/DevPkg');
+  await expect(card.locator('.pk-quiet')).toHaveText('no more information', {timeout: 1500});
+  await pkg('GitPkg').click();
+  await expect(card.locator('.pk-facts')).toHaveText('from Git: https://example.org/GitPkg.jl.git');
+  await expect(card.locator('.spinner')).toHaveCount(0);
+  slow('package info', null);
+  expect(asked()).toEqual(['DataStructures', 'DataStructures', 'Plots']); // asked again where it failed; never DevPkg or GitPkg
+  await shot('installed-package-folder');
+  for (const name of ['Plots', 'DataStructures', 'DevPkg', 'GitPkg'])
+    execFileSync(bin, ['package', 'remove', 'julia', name], {env, timeout: 30_000});
 });
 
 test('Ctrl+K reaches every command; one without arguments runs, one with them fills the Console', async () => {

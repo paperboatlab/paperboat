@@ -45,25 +45,25 @@ test('package status: read when asked, and again on each packages event', async 
   stop();
 });
 
-test('an event in words: what changed, how many add-ons, where it started', () => {
-  assert.deepEqual(packageNote(changed), {title: 'control 0.3.1 installed', detail: '1 add-on · from the Launcher', failed: false});
+test('an event in words: what changed, how many app packages, where it started', () => {
+  assert.deepEqual(packageNote(changed), {title: 'control 0.3.1 installed', detail: '1 app package · from the Launcher', failed: false});
   assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '', was: '0.3.0'}], added: [], removed: changed.added}), {
     title: 'control removed',
-    detail: '1 add-on · from the Launcher',
+    detail: '1 app package · from the Launcher',
     failed: false,
   });
   assert.deepEqual(packageNote({...changed, packages: [{name: 'control', version: '0.3.0', was: ''}], from: 'terminal'}), {
     title: 'control 0.3.0 installed',
-    detail: '1 add-on · from the terminal',
+    detail: '1 app package · from the terminal',
     failed: false,
   });
-  assert.equal(packageNote({...changed, from: 'tui:4242'})!.detail, '1 add-on · from the terminal'); // the TUI is a terminal too
+  assert.equal(packageNote({...changed, from: 'tui:4242'})!.detail, '1 app package · from the terminal'); // the TUI is a terminal too
   assert.deepEqual(
     packageNote({...changed, packages: [], added: [{kind: 'toolkit', name: 'my-blocks', version: '', owners: []}], from: 'julix'}),
     {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false},
   );
   // an app by its label, when the caller knows it (paperboat starts an app's server with PAPERBOAT_FROM=<app>)
-  assert.equal(packageNote({...changed, from: 'julix'}, a => (a === 'julix' ? 'Julix' : undefined))!.detail, '1 add-on · from Julix');
+  assert.equal(packageNote({...changed, from: 'julix'}, a => (a === 'julix' ? 'Julix' : undefined))!.detail, '1 app package · from Julix');
   assert.match(packageNote({...failed, from: 'julix'}, () => 'Julix')!.detail, /· from Julix$/);
   assert.deepEqual(packageNote(failed), {
     title: "robotics-lab can't be installed",

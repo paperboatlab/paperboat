@@ -273,7 +273,7 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
       if (!x.edition.empty() && std::ranges::find(p.editions, x.edition) == p.editions.end())
         r.fail(a + "edition", "'" + x.edition + "' isn't one of package.editions");
       if ((x.source.type == "store" || !x.edition.empty()) && !p.paid())
-        r.fail(a.substr(0, a.size() - 1), "a gated add-on (a store source or an edition) needs package.entitlement");
+        r.fail(a.substr(0, a.size() - 1), "a gated app package (a store source or an edition) needs package.entitlement");
       p.addons.push_back(std::move(x));
     }
   }

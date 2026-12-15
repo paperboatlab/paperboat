@@ -626,7 +626,7 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
     own_kinds = {"app", "runtime", "example"};
   }
   if (const auto* h = t.get("hosts")) {
-    if (!h->as_array()) bad("hosts", "is a list of add-on kinds: hosts = [\"toolkit\"]");
+    if (!h->as_array()) bad("hosts", "is a list of app package kinds: hosts = [\"toolkit\"]");
     else
       for (const auto& x : *h->as_array()) {
         const auto k = x.value<std::string>();
@@ -2573,7 +2573,7 @@ json find_example(Args& a, const std::string& id) {
       throw say("paperboat.msg.example-not-installed", {{"example", id}, {"package", package}, {"version", version}, {"command", command}}, 2,
                 {{"install", {{"package", package}, {"version", version}, {"command", command}}}});
     }
-    std::cout << what << ". Install it (" << (*offer)["addons"].get<int>() << " add-ons) and open the example? [y/N] " << std::flush;
+    std::cout << what << ". Install it (" << (*offer)["addons"].get<int>() << " app packages) and open the example? [y/N] " << std::flush;
     std::string answer;
     if (!std::getline(std::cin, answer) || (answer != "y" && answer != "Y" && answer != "yes")) throw say("paperboat.msg.not-installed-install", {{"command", command}});
     Args install = a;
@@ -3601,6 +3601,10 @@ Failure no_user_scope(const std::string& runtime) { return say("paperboat.msg.no
 
 json last_packages = json::array();  // what the last packages() listed: {name, version}, for the record of an add
 
+// Where a runtime's packages came from by Paperboat's own record: name -> {kind: "folder"|"git", where}, for the kinds
+// the runtime takes (defined with the record, below).
+json recorded_origins(const std::string& runtime);
+
 // The user scope (pb#257), once for every folder: the only one (the owner, 2026-12-06). --project is refused before
 // this; only an add-on recorded in a folder from before (package doctor --fix, package update) still names one.
 int packages(Args& a, const std::string& op) {
@@ -3665,7 +3669,7 @@ int packages(Args& a, const std::string& op) {
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
   if (code != 0) throw say("paperboat.msg.command-failed", {{"command", a.cmd->name}, {"code", std::to_string(code)}, {"log", tail_of(out)}});
-  json pkgs = json::array();
+  json pkgs = json::array(), told = json::object();
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
     if (line.starts_with("PKG ")) {
@@ -3673,7 +3677,21 @@ int packages(Args& a, const std::string& op) {
       std::string n, v;
       l >> n >> v;
       pkgs.push_back({{"name", n}, {"version", v}});
+    } else if (line.starts_with("FROM ")) {  // "FROM <name> <folder|git> <where>": a package not from the registry
+      std::istringstream l(line.substr(5));
+      std::string n, kind, where;
+      l >> n >> kind;
+      std::getline(l >> std::ws, where);
+      if ((kind == "folder" || kind == "git") && !n.empty()) told[n] = {{"kind", kind}, {"where", where}};
     }
+  if (op == "list") {  // `from`: only a package that is not the registry's has one (folder, git); the rest are left out
+    const json recorded = recorded_origins(runtime);
+    for (auto& p : pkgs) {
+      const std::string n = p["name"];
+      if (told.contains(n)) p["from"] = told[n];
+      else if (recorded.contains(n)) p["from"] = recorded[n];
+    }
+  }
   last_packages = pkgs;
   const std::string note = op == "add" ? pk.note : "";
   if (a.json_out)
@@ -3828,7 +3846,7 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
       k.kind = *kind->value<std::string>(), k.label = h["label"].value_or(label), k.by = by, k.version = version;
       k.scope = h["scope"].value_or(std::string("user"));
       if (k.scope != "user")  // user scope only (the owner, 2026-12-06)
-        throw std::runtime_error("a [[handles]] scope is user: add-ons are installed for the user, in every folder");
+        throw std::runtime_error("a [[handles]] scope is user: app packages are installed for the user, in every folder");
       k.after = h["after"].value_or(std::string());
       k.via = h["via"].value_or(std::string());
       if (!k.via.empty() && (!platform || (k.via != "app" && k.via != "runtime" && k.via != "example")))
@@ -3938,7 +3956,7 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
     json x = {{"kind", a.kind}, {"name", a.name}, {"source", a.source.type}, {"optional", a.optional}, {"handler", nullptr}};
     if (by.size() == 1) x["handler"] = {{"by", by[0]->by}, {"label", by[0]->label}, {"version", by[0]->version}};
     std::string state, why;
-    if (a.source.type == "store" || !a.edition.empty()) state = "unlicensed", why = "a paid add-on: paid packages aren't switched on yet (pb#262)";
+    if (a.source.type == "store" || !a.edition.empty()) state = "unlicensed", why = "a paid app package: paid packages aren't switched on yet (pb#262)";
     else if (!a.built_here) {  // refused before anything is downloaded: never another machine's binaries (pb#415)
       std::string offered;
       for (const auto& src : a.sources)
@@ -4013,7 +4031,7 @@ int package_manifest_info(Args& a) {
   if (!p.description.empty()) std::cout << p.description << "\n";
   std::cout << "licence " << (p.license.empty() ? "(none)" : p.license) << (p.publisher.empty() ? "" : " · publisher " + p.publisher)
             << (p.paperboat.empty() ? "" : " · Paperboat " + p.paperboat) << "\n";
-  std::cout << (p.addons.empty() ? "no add-ons" : "add-ons:") << "\n";
+  std::cout << (p.addons.empty() ? "no app packages" : "app packages:") << "\n";
   // columns as wide as the longest kind and name (at least 16), two spaces apart (QA of P8, B10)
   std::size_t kind_w = 16, name_w = 16;
   for (const Addon& x : p.addons) kind_w = std::max(kind_w, x.kind.size()), name_w = std::max(name_w, x.name.size());
@@ -4077,7 +4095,7 @@ void save_all(const State& s) {
   const fs::path tmp = state_file().string() + ".tmp";
   {
     std::ofstream out(tmp);
-    out << "# What Paperboat packages and loose add-ons installed, and where (pb#254). Written by paperboat: edit with\n"
+    out << "# What Paperboat packages and loose app packages installed, and where (pb#254). Written by paperboat: edit with\n"
            "# `paperboat addon` and `paperboat package`.\n\n"
         << [&] {  // an empty list is left out, so the file is [[package]] and [[addon]] tables only
              toml::table t;
@@ -4092,6 +4110,23 @@ void save_all(const State& s) {
 }
 
 std::vector<toml::table> load_state() { return load_all().addons; }
+
+json recorded_origins(const std::string& runtime) {
+  json out = json::object();
+  std::set<std::string> kinds;
+  for (const auto& k : declared_kinds())
+    if (k.runtime == runtime) kinds.insert(k.kind);
+  if (kinds.empty()) return out;
+  for (const auto& r : load_all().addons) {
+    const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), src = r["source"].value_or(std::string());
+    if (!kinds.contains(kind) || name.empty() || src.empty()) continue;
+    // what was typed: an absolute folder, a git address (url@tag), else the registry's name (or a doctor's note)
+    const bool folder = src.front() == '/' || (src.size() > 2 && src[1] == ':' && (src[2] == '\\' || src[2] == '/'));
+    const bool git = src.find("://") != std::string::npos || src.starts_with("git@");
+    if (folder || git) out[name] = {{"kind", folder ? "folder" : "git"}, {"where", src}};
+  }
+  return out;
+}
 
 void save_state(const std::vector<toml::table>& rows) {
   State s = load_all();
@@ -4621,7 +4656,7 @@ int addon_add(Args& a) {
 
 int addon_remove(Args& a) {
   const std::string kind = need_arg(a, "kind"), name = a.arg(1);
-  if (name.empty()) throw say("paperboat.msg.which", {{"what", "add-on"}, {"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
+  if (name.empty()) throw say("paperboat.msg.which", {{"what", "app package"}, {"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
   const std::string project = a.has("--project") ? fs::absolute(a.get("--project")).string() : "";
   auto rows = load_state();
   const auto it = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name, project); });
@@ -4672,7 +4707,7 @@ int addon_list(Args& a) {
     if ((a.arg(0).empty() || r["kind"].value_or(std::string()) == a.arg(0)) && (!a.has("--loose") || r["owner"].value_or(std::string()) == "loose"))
       out.push_back(addon_json(r));
   if (a.json_out) return print_json(out), 0;
-  if (out.empty()) return std::cout << "No add-ons yet · paperboat addon add <kind> <folder|git url>\n", 0;
+  if (out.empty()) return std::cout << "No app packages yet · paperboat addon add <kind> <folder|git url>\n", 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& r : out)
     rows.push_back({r["kind"], r["name"], r["owner"], r["by"],
@@ -4713,7 +4748,7 @@ std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::str
     for (const auto& e : json::parse(r.stdout_text))
       if (!e.value("builtin", false) && e.value("installed", true)) out.insert(e.at("name").get<std::string>());
   } catch (const std::exception& e) {
-    error = h.by + " couldn't list its " + h.kind + " add-ons (" + e.what() + ")";
+    error = h.by + " couldn't list its " + h.kind + " app packages (" + e.what() + ")";
     return std::nullopt;
   }
   return out;
@@ -5022,7 +5057,7 @@ int package_doctor(Args& a) {
         due.emplace_back(r["kind"].value_or(std::string()) + " " + r["name"].value_or(std::string()), r["owner"].value_or(std::string()));
     if (fix && !due.empty()) {
       for (const auto& w : try_waiting(a, false)) {  // doctor says what it did
-        if (w.error.empty()) fixed.push_back("installed the waiting add-on " + w.kind + " " + w.name + " of package " + w.owner + " → " + w.label);
+        if (w.error.empty()) fixed.push_back("installed the waiting app package " + w.kind + " " + w.name + " of package " + w.owner + " → " + w.label);
         else problem(w.kind + " " + w.name + " of package " + w.owner + " still waits: " + w.error,
                      "fix what it says, then paperboat package doctor --fix installs it");
       }
@@ -5122,7 +5157,7 @@ int package_doctor(Args& a) {
   for (const auto& f : fixed) std::cout << f.get<std::string>() << "\n";
   for (const auto& n : notes) std::cout << "· " << n["what"].get<std::string>() << "\n    " << n["fix"].get<std::string>() << "\n";
   for (const auto& p : problems) std::cout << "✗ " << p["what"].get<std::string>() << "\n    " << p["fix"].get<std::string>() << "\n";
-  if (problems.empty() && fixed.empty()) std::cout << "Nothing to fix: every add-on is where its record says.\n";
+  if (problems.empty() && fixed.empty()) std::cout << "Nothing to fix: every app package is where its record says.\n";
   return code;
 }
 
@@ -7319,7 +7354,7 @@ int package_update(Args& a) {
     if (a.has("--dry-run")) {
       done.push_back({{"name", name}, {"from", version}, {"to", next->version}, {"project", project}, {"plan", plan}});
       if (!a.json_out) {
-        std::cout << name << " " << version << " → " << next->version << (project.empty() ? "" : " (add-ons into " + project + ")") << ": the plan (a dry run)\n";
+        std::cout << name << " " << version << " → " << next->version << (project.empty() ? "" : " (app packages into " + project + ")") << ": the plan (a dry run)\n";
         for (const auto& x : plan["addons"])
           std::cout << "  " << x["kind"].get<std::string>() << " " << x["name"].get<std::string>() << ": " << x["state"].get<std::string>() << "\n";
       }
@@ -7412,7 +7447,7 @@ int package_list_installed(Args& a) {
   for (const auto& r : out)
     rows.push_back({r["name"], r["version"], std::to_string(r["addons"].get<int>()) + (r["pending"].get<int>() ? " (+" + std::to_string(r["pending"].get<int>()) + " waiting)" : ""),
                     r["hub"].is_string() ? "from hub " + r["hub"].get<std::string>() : r["source"].get<std::string>()});
-  print_table({"PACKAGE", "VERSION", "ADD-ONS", "FROM"}, rows);
+  print_table({"PACKAGE", "VERSION", "APP PACKAGES", "FROM"}, rows);
   return 0;
 }
 
@@ -7497,10 +7532,10 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
           if (!pin.empty()) x.insert_or_assign("commit", pin);
         }
       save_all(now);
-      if (loud) std::cerr << "installed the waiting add-on " << kind << " " << name << " of package " << owner << " → " << h.label << "\n";
+      if (loud) std::cerr << "installed the waiting app package " << kind << " " << name << " of package " << owner << " → " << h.label << "\n";
       out.push_back({kind, name, owner, h.label, ""});
     } catch (const std::exception& e) {
-      if (loud) std::cerr << "paperboat: the waiting add-on " << kind << " " << name << " of package " << owner << " still waits: " << e.what() << "\n";
+      if (loud) std::cerr << "paperboat: the waiting app package " << kind << " " << name << " of package " << owner << " still waits: " << e.what() << "\n";
       out.push_back({kind, name, owner, h.label, e.what()});
       State now = load_all();  // why, kept on its record: doctor says it
       for (auto& x : now.addons)
@@ -8557,7 +8592,7 @@ int package_status(Args& a) {
   for (const auto& k : kinds) kind_list.push_back({{"kind", k.kind}, {"by", k.by}, {"label", k.label}, {"version", k.version}});
   const json out = {{"packages", packages}, {"loose", loose}, {"waiting", waiting}, {"kinds", kind_list}};
   if (a.json_out) return print_json(out), 0;
-  std::cout << packages.size() << " packages, " << loose.size() << " loose add-ons, " << waiting.size() << " waiting · "
+  std::cout << packages.size() << " packages, " << loose.size() << " loose app packages, " << waiting.size() << " waiting · "
             << kind_list.size() << " kinds\n";
   return 0;
 }

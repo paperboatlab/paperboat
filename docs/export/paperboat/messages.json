@@ -173,7 +173,7 @@
       "params": {
         "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:"
       },
-      "meaning": "An entry of the app registry names the add-on kinds it uses in a form that isn't a list.",
+      "meaning": "An entry of the app registry names the app package kinds it uses in a form that isn't a list.",
       "fix": "Write it as the message shows (a registry you keep, PAPERBOAT_DATA_DIR); else install Paperboat again."
     },
     {
@@ -184,7 +184,7 @@
       "params": {
         "entry": "where the app is described: apps.toml: <app>'s, or <folder>/app.toml:"
       },
-      "meaning": "An add-on kind in the app registry has characters a kind can't have.",
+      "meaning": "An app package kind in the app registry has characters a kind can't have.",
       "fix": "Name the kind with letters, digits and . _ - only."
     },
     {
@@ -588,14 +588,14 @@
       "from": "server",
       "title": "{kind} {name} went in for {app} {was}, and {app} is {now} now: it may not load it",
       "params": {
-        "kind": "the add-on's kind (toolkit)",
-        "name": "the add-on",
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
         "app": "the app whose kind it is",
         "was": "the app's version it was installed for",
         "now": "the app's version installed now"
       },
-      "meaning": "An app installs the add-ons of its kinds (Simplicial its toolkits), and one built for another version of the app may not be loaded by this one: Simplicial 0.4.1 skips a toolkit built for 0.3.0. app update installs them again for the new version; this one wasn't, or was updated another way.",
-      "fix": "Run paperboat package doctor --fix: it installs the add-on again for the version installed now, with its package, from the package's kept source."
+      "meaning": "An app installs the app packages of its kinds (Simplicial its toolkits), and one built for another version of the app may not be loaded by this one: Simplicial 0.4.1 skips a toolkit built for 0.3.0. app update installs them again for the new version; this one wasn't, or was updated another way.",
+      "fix": "Run paperboat package doctor --fix: it installs the app package again for the version installed now, with its package, from the package's kept source."
     },
     {
       "id": "paperboat.msg.hosted-reinstalled",
@@ -603,13 +603,13 @@
       "from": "server",
       "title": "installed {kind} {name} again for {app} {now} (it went in for {was})",
       "params": {
-        "kind": "the add-on's kind (toolkit)",
-        "name": "the add-on",
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
         "app": "the app whose kind it is",
         "was": "the app's version it was installed for",
         "now": "the app's version installed now"
       },
-      "meaning": "The app's version changed, and an add-on of its kinds had been installed for the old one: it was installed again, with its package, for the new one.",
+      "meaning": "The app's version changed, and an app package of its kinds had been installed for the old one: it was installed again, with its package, for the new one.",
       "fix": "Nothing to do."
     },
     {
@@ -618,14 +618,14 @@
       "from": "server",
       "title": "{kind} {name} went in for {app} {was}, and couldn't be installed again for {now}: {error}",
       "params": {
-        "kind": "the add-on's kind (toolkit)",
-        "name": "the add-on",
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
         "app": "the app whose kind it is",
         "was": "the app's version it was installed for",
         "now": "the app's version installed now",
         "error": "why"
       },
-      "meaning": "The app's version changed, and installing an add-on of its kinds again for the new one failed: the app may not load it.",
+      "meaning": "The app's version changed, and installing an app package of its kinds again for the new one failed: the app may not load it.",
       "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
     },
     {
@@ -1485,7 +1485,7 @@
         "command": "the command",
         "args": "its arguments"
       },
-      "meaning": "The command needs the add-on to look for.",
+      "meaning": "The command needs the app package to look for.",
       "fix": "Give it, as the usage line shows."
     },
     {
@@ -1550,9 +1550,9 @@
       "from": "server",
       "title": "no installed app or runtime takes {kind} · paperboat addon kinds lists the kinds that are",
       "params": {
-        "kind": "the add-on kind"
+        "kind": "the app package kind"
       },
-      "meaning": "Add-ons of a kind are installed by the app or runtime that takes them, and none installed takes this one.",
+      "meaning": "App packages of a kind are installed by the app or runtime that takes them, and none installed takes this one.",
       "fix": "Install the app that takes it, or check the kind with paperboat addon kinds."
     },
     {
@@ -1561,7 +1561,7 @@
       "from": "server",
       "title": "{kind} is declared by both {first} and {second}: one of them must go",
       "params": {
-        "kind": "the add-on kind",
+        "kind": "the app package kind",
         "first": "one app or runtime",
         "second": "the other"
       },
@@ -1612,16 +1612,16 @@
         "error": "why it couldn't be added by name",
         "hint": "the package that provides it"
       },
-      "meaning": "The add-on isn't in the runtime's registry by that name, but a Paperboat package provides it.",
+      "meaning": "The app package isn't in the runtime's registry by that name, but a Paperboat package provides it.",
       "fix": "Install the package it names."
     },
     {
       "id": "paperboat.msg.dry-run-nothing",
       "level": "error",
       "from": "server",
-      "title": "addon add --dry-run checks a runtime's package against yours; an add-on of kind {kind} has nothing to check: leave out --dry-run",
+      "title": "addon add --dry-run checks a runtime's package against yours; an app package of kind {kind} has nothing to check: leave out --dry-run",
       "params": {
-        "kind": "the add-on kind"
+        "kind": "the app package kind"
       },
       "meaning": "Only a runtime's package can be checked before it is installed.",
       "fix": "Run it again without --dry-run."
@@ -1630,7 +1630,7 @@
       "id": "paperboat.msg.runtime-addon-file",
       "level": "error",
       "from": "server",
-      "title": "a runtime add-on is its runtime.toml file, or a folder with one",
+      "title": "a runtime app package is its runtime.toml file, or a folder with one",
       "meaning": "A runtime is added from its runtime.toml, or from a folder that holds one (an archive's, or a repository's subdir).",
       "fix": "Give the runtime.toml, or its folder."
     },
@@ -1660,7 +1660,7 @@
       "id": "paperboat.msg.example-addon-what",
       "level": "error",
       "from": "server",
-      "title": "an example add-on is a folder with an example.toml, or a repository URL",
+      "title": "an example app package is a folder with an example.toml, or a repository URL",
       "meaning": "An example is added from its folder or its repository.",
       "fix": "Give one of those."
     },
@@ -1672,7 +1672,7 @@
       "params": {
         "name": "the name"
       },
-      "meaning": "An add-on's name is letters, digits and . _ -.",
+      "meaning": "An app package's name is letters, digits and . _ -.",
       "fix": "Give one with --name."
     },
     {
@@ -1690,7 +1690,7 @@
       "id": "paperboat.msg.app-addon-folder",
       "level": "error",
       "from": "server",
-      "title": "an app add-on is a folder (its release, or a checkout): paperboat app install installs releases",
+      "title": "an app is added from a folder (its release, or a checkout): paperboat app install installs releases",
       "meaning": "An app is added from its folder.",
       "fix": "Give the folder, or install the app's release with paperboat app install."
     },
@@ -1702,7 +1702,7 @@
       "params": {
         "source": "what was given"
       },
-      "meaning": "An add-on comes from a folder, a file or a repository.",
+      "meaning": "An app package comes from a folder, a file or a repository.",
       "fix": "Check the path or the URL."
     },
     {
@@ -1712,7 +1712,7 @@
       "title": "{by} declares {kind} but no install command for it",
       "params": {
         "by": "the app or runtime",
-        "kind": "the add-on kind"
+        "kind": "the app package kind"
       },
       "meaning": "The app or runtime that takes the kind doesn't say how to install it.",
       "fix": "Tell its authors; update it when they have."
@@ -1724,7 +1724,7 @@
       "title": "{by} declares {kind} but no remove command for it",
       "params": {
         "by": "the app or runtime",
-        "kind": "the add-on kind"
+        "kind": "the app package kind"
       },
       "meaning": "The app or runtime that takes the kind doesn't say how to remove it.",
       "fix": "Tell its authors; update it when they have."
@@ -1736,11 +1736,11 @@
       "title": "{by} could not install {kind} {name} (exit {code})",
       "params": {
         "by": "the app or runtime",
-        "kind": "the add-on kind",
-        "name": "the add-on",
+        "kind": "the app package kind",
+        "name": "the app package",
         "code": "its exit code"
       },
-      "meaning": "The app or runtime that takes the add-on failed to install it; what it said is above.",
+      "meaning": "The app or runtime that takes the app package failed to install it; what it said is above.",
       "fix": "Read what it said, and try again."
     },
     {
@@ -1750,12 +1750,12 @@
       "title": "{by} could not install {kind} {name} (exit {code}): {error}",
       "params": {
         "by": "the app or runtime",
-        "kind": "the add-on kind",
-        "name": "the add-on",
+        "kind": "the app package kind",
+        "name": "the app package",
         "code": "its exit code",
         "error": "the last it said"
       },
-      "meaning": "The app or runtime that takes the add-on failed to install it, and took out what it had written; the end of what it said is given.",
+      "meaning": "The app or runtime that takes the app package failed to install it, and took out what it had written; the end of what it said is given.",
       "fix": "Read what it said, and try again."
     },
     {
@@ -1765,10 +1765,10 @@
       "title": "{package} is installed, but its {kind} {name} still waits · paperboat package doctor --fix installs it",
       "params": {
         "package": "the package",
-        "kind": "the add-on kind",
-        "name": "the add-on"
+        "kind": "the app package kind",
+        "name": "the app package"
       },
-      "meaning": "The app that takes this add-on is here now, but the add-on isn't installed yet. Installing the package again isn't the way.",
+      "meaning": "The app that takes this app package is here now, but the app package isn't installed yet. Installing the package again isn't the way.",
       "fix": "Run paperboat package doctor --fix."
     },
     {
@@ -1778,11 +1778,11 @@
       "title": "{package} is installed, but its {kind} {name} still waits (its install failed: {error}) · fix that, then paperboat package doctor --fix installs it",
       "params": {
         "package": "the package",
-        "kind": "the add-on kind",
-        "name": "the add-on",
+        "kind": "the app package kind",
+        "name": "the app package",
         "error": "why its install failed"
       },
-      "meaning": "The add-on's install failed when the app that takes it came, so the package isn't whole.",
+      "meaning": "The app package's install failed when the app that takes it came, so the package isn't whole.",
       "fix": "Fix what its install said, then run paperboat package doctor --fix."
     },
     {
@@ -1792,11 +1792,11 @@
       "title": "{by} could not remove {kind} {name} (exit {code})",
       "params": {
         "by": "the app or runtime",
-        "kind": "the add-on kind",
-        "name": "the add-on",
+        "kind": "the app package kind",
+        "name": "the app package",
         "code": "its exit code"
       },
-      "meaning": "The app or runtime that takes the add-on failed to remove it; what it said is above.",
+      "meaning": "The app or runtime that takes the app package failed to remove it; what it said is above.",
       "fix": "Read what it said, and try again."
     },
     {
@@ -1805,11 +1805,11 @@
       "from": "server",
       "title": "no {kind} {name}{where} was added · paperboat addon list",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the add-on",
+        "kind": "the app package kind",
+        "name": "the app package",
         "where": "the folder, when one was given"
       },
-      "meaning": "No add-on of that kind and name is installed.",
+      "meaning": "No app package of that kind and name is installed.",
       "fix": "Check with paperboat addon list."
     },
     {
@@ -1818,11 +1818,11 @@
       "from": "server",
       "title": "{kind} {name} came with package {package}: paperboat package remove {package}",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the add-on",
+        "kind": "the app package kind",
+        "name": "the app package",
         "package": "its package"
       },
-      "meaning": "An add-on that came with a package goes with its package.",
+      "meaning": "An app package that came with a package goes with its package.",
       "fix": "Remove the package (the command it gives)."
     },
     {
@@ -1831,11 +1831,11 @@
       "from": "server",
       "title": "{kind} {name} failed (exit {code})",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the add-on",
+        "kind": "the app package kind",
+        "name": "the app package",
         "code": "its exit code"
       },
-      "meaning": "Installing one of the package's add-ons failed; what it said is above.",
+      "meaning": "Installing one of the package's app packages failed; what it said is above.",
       "fix": "Read what it said, and try again."
     },
     {
@@ -1844,11 +1844,11 @@
       "from": "server",
       "title": "{kind} {name} isn't {package}'s again",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the add-on",
+        "kind": "the app package kind",
+        "name": "the app package",
         "package": "the package"
       },
-      "meaning": "Putting a package back, one of its add-ons didn't come back as the package's.",
+      "meaning": "Putting a package back, one of its app packages didn't come back as the package's.",
       "fix": "Run paperboat package doctor --fix."
     },
     {
@@ -1882,7 +1882,7 @@
       "title": "{file} isn't {what} ({error})",
       "params": {
         "file": "the file",
-        "what": "what it should be: a package archive, or an archive an add-on is fetched from",
+        "what": "what it should be: a package archive, or an archive an app package is fetched from",
         "error": "what tar said"
       },
       "meaning": "A .pbpkg is a gzip tarball of a package's folder, and this isn't one.",
@@ -1967,11 +1967,11 @@
       "id": "paperboat.msg.no-maker",
       "level": "error",
       "from": "server",
-      "title": "no installed app or runtime makes an add-on of {file} · paperboat addon kinds",
+      "title": "no installed app or runtime makes an app package of {file} · paperboat addon kinds",
       "params": {
         "file": "the file"
       },
-      "meaning": "Each file becomes an add-on of the app or runtime that takes it, and none installed takes this one.",
+      "meaning": "Each file becomes an app package of the app or runtime that takes it, and none installed takes this one.",
       "fix": "Install the app that takes it, or leave the file out."
     },
     {
@@ -2026,12 +2026,12 @@
       "from": "server",
       "title": "addon[{index}] {kind} {name}: its path {path} isn't in the package",
       "params": {
-        "index": "the add-on's place in the manifest",
+        "index": "the app package's place in the manifest",
         "kind": "its kind",
         "name": "its name",
         "path": "its path"
       },
-      "meaning": "An add-on's files are inside its package's folder.",
+      "meaning": "An app package's files are inside its package's folder.",
       "fix": "Fix the path in paperboat-package.toml."
     },
     {
@@ -2077,7 +2077,7 @@
       "params": {
         "url": "the archive's URL"
       },
-      "meaning": "An add-on from an archive names the SHA-256 its download must have; this one isn't 64 hex digits.",
+      "meaning": "An app package from an archive names the SHA-256 its download must have; this one isn't 64 hex digits.",
       "fix": "The package's entry is wrong: tell its publisher, or fix it in your own index."
     },
     {
@@ -2100,7 +2100,7 @@
         "url": "the archive's URL",
         "top": "what is at its top"
       },
-      "meaning": "An add-on's archive holds one top folder (a release's tarball); this one holds something else.",
+      "meaning": "An app package's archive holds one top folder (a release's tarball); this one holds something else.",
       "fix": "The archive isn't a release's: tell the package's publisher."
     },
     {
@@ -2119,19 +2119,19 @@
       "id": "paperboat.msg.app-addon-not-its",
       "level": "error",
       "from": "server",
-      "title": "the app add-on {app} is {name} (its app.toml)",
+      "title": "the app {app} in the package is {name} (its app.toml)",
       "params": {
         "app": "the app the package names",
         "name": "the app its app.toml names"
       },
-      "meaning": "A package's app add-on is the app it names; the app.toml in its folder names another.",
+      "meaning": "A package with an app names it; the app.toml in the app's folder names another.",
       "fix": "The package's entry is wrong: tell its publisher."
     },
     {
       "id": "paperboat.msg.app-addon-no-toml",
       "level": "error",
       "from": "server",
-      "title": "the app add-on {app} has no app.toml",
+      "title": "the app {app} in the package has no app.toml",
       "params": {
         "app": "the app"
       },
@@ -2142,7 +2142,7 @@
       "id": "paperboat.msg.app-addon-no-launch",
       "level": "error",
       "from": "server",
-      "title": "the app add-on {app} has no {launch}",
+      "title": "the app {app} in the package has no {launch}",
       "params": {
         "app": "the app",
         "launch": "the file its app.toml launches"
@@ -2351,9 +2351,9 @@
       "title": "its subdir {subdir} isn't a folder in the {where}",
       "params": {
         "subdir": "the subdir given",
-        "where": "repository, or archive: where the add-on is fetched from"
+        "where": "repository, or archive: where the app package is fetched from"
       },
-      "meaning": "The add-on's subdir isn't a folder of the repository or archive it is fetched from.",
+      "meaning": "The app package's subdir isn't a folder of the repository or archive it is fetched from.",
       "fix": "Check the subdir."
     },
     {
@@ -2423,7 +2423,7 @@
         "package": "the package",
         "version": "its version",
         "error": "why",
-        "undone": "the add-ons taken out again, when there were any"
+        "undone": "the app packages taken out again, when there were any"
       },
       "meaning": "Installing failed part way; what it had installed was taken out again.",
       "fix": "Read why, and try again."
@@ -2657,11 +2657,11 @@
       "id": "paperboat.msg.addons-projects",
       "level": "error",
       "from": "server",
-      "title": "{package}'s add-ons are in more than one project: paperboat package doctor --fix installs them for you first",
+      "title": "{package}'s app packages are in more than one project: paperboat package doctor --fix installs them for you first",
       "params": {
         "package": "the package"
       },
-      "meaning": "The package's add-ons were installed per folder, from before packages were yours in every folder.",
+      "meaning": "The package's app packages were installed per folder, from before packages were yours in every folder.",
       "fix": "Run the command it gives, then update."
     },
     {
@@ -2737,7 +2737,7 @@
       "params": {
         "type": "the source's type"
       },
-      "meaning": "The add-on's source is of a kind this Paperboat doesn't install.",
+      "meaning": "The app package's source is of a kind this Paperboat doesn't install.",
       "fix": "Update Paperboat."
     },
     {
@@ -3079,9 +3079,9 @@
       "from": "server",
       "title": "a plugin's sha256 must be 64 lowercase hex, not \"{sha256}\"",
       "params": {
-        "sha256": "what its package, or a waiting add-on's record, says"
+        "sha256": "what its package, or a waiting app package's record, says"
       },
-      "meaning": "An add-on's prebuilt plugin is named by its SHA-256, and this one isn't a SHA-256: the package (or the record of an add-on waiting to install) is damaged.",
+      "meaning": "An app package's prebuilt plugin is named by its SHA-256, and this one isn't a SHA-256: the package (or the record of an app package waiting to install) is damaged.",
       "fix": "Install the package again from its index; if it still says this, report it to the package's publisher."
     },
     {
@@ -3094,7 +3094,7 @@
         "url": "where its package says it is",
         "error": "what the download said"
       },
-      "meaning": "An add-on comes with a prebuilt plugin (a toolkit's WebAssembly plugin), and it could not be downloaded. Nothing of the add-on was installed.",
+      "meaning": "An app package comes with a prebuilt plugin (a toolkit's WebAssembly plugin), and it could not be downloaded. Nothing of the app package was installed.",
       "fix": "Check the network connection and try again; if the URL is gone, the package's index entry needs updating."
     },
     {
@@ -3108,7 +3108,7 @@
         "got": "the SHA-256 of what was fetched",
         "sha256": "the SHA-256 its package pins"
       },
-      "meaning": "The prebuilt plugin downloaded for an add-on is not the file its package pins, so it was thrown away and never given to the app.",
+      "meaning": "The prebuilt plugin downloaded for an app package is not the file its package pins, so it was thrown away and never given to the app.",
       "fix": "Try again later; if it stays, the file at that URL was changed after the package was published: report it to the package's publisher."
     },
     {

@@ -228,7 +228,7 @@ group = "Packages"
 id = "package.remove"
 name = "package remove"
 args = "<package> | <runtime> <package>"
-desc = "Remove a Paperboat package and its add-ons (or a runtime package: addon remove)"
+desc = "Remove a Paperboat package and its app packages (or a runtime package: addon remove)"
 group = "Packages"
 
 [[command]]
@@ -242,14 +242,14 @@ group = "Packages"
 id = "package.info"
 name = "package info"
 args = "--from <folder> | julia <package> [--refresh]"
-desc = "A Paperboat package's add-ons, or a package in Julia's General registry"
+desc = "A Paperboat package's app packages, or a package in Julia's General registry"
 group = "Packages"
 
 [[command]]
 id = "package.install"
 name = "package install"
 args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite] [--replace]"
-desc = "Install a Paperboat package: each add-on where its kind goes"
+desc = "Install a Paperboat package: each app package where its kind goes"
 group = "Packages"
 
 [[command]]
@@ -326,26 +326,26 @@ group = "Packages"
 id = "package.doctor"
 name = "package doctor"
 args = "[--fix]"
-desc = "Check that every add-on is where its record says; --fix makes them agree, and installs for you what a folder had from before"
+desc = "Check that every app package is where its record says; --fix makes them agree, and installs for you what a folder had from before"
 group = "Packages"
 
 [[command]]
 id = "package.status"
 name = "package status"
-desc = "What is installed for you: each package with its add-ons and where each goes, the loose and the waiting add-ons, and the kinds"
+desc = "What is installed for you: each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds"
 group = "Packages"
 
 [[command]]
 id = "addon.kinds"
 name = "addon kinds"
-desc = "The add-on kinds installed apps and runtimes take, and where each goes"
+desc = "The app package kinds installed apps and runtimes take, and where each goes"
 group = "Packages"
 
 [[command]]
 id = "addon.add"
 name = "addon add"
 args = "<kind> <folder>|<git url>[@<tag>|@<commit>]|<file>|<name>[@<version>] [--name <name>] [--dry-run]"
-desc = "Add one add-on, with no package: a toolkit, a runtime package, a library"
+desc = "Add one app package, with no package: a toolkit, a runtime package, a library"
 group = "Packages"
 
 [[command]]
@@ -353,14 +353,14 @@ id = "addon.list"
 name = "addon list"
 alias = ["addons"]
 args = "[<kind>] [--loose]"
-desc = "The add-ons packages and you added"
+desc = "The app packages your packages and you added"
 group = "Packages"
 
 [[command]]
 id = "addon.remove"
 name = "addon remove"
 args = "<kind> <name>"
-desc = "Remove an add-on you added"
+desc = "Remove an app package you added"
 group = "Packages"
 
 # ── Results files (.pbr, docs/pbr): through paperboatd's pbr service when it runs, else alone ──
@@ -443,7 +443,7 @@ tui = true
 [[command]]
 id = "paperboat.packages"
 name = "packages"
-desc = "The packages you have, the index, updates, waiting add-ons and the Developer tab"
+desc = "The packages you have, the index, updates, waiting app packages and the Developer tab"
 group = "Paperboat"
 tui = true
 

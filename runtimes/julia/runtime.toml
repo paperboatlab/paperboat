@@ -128,7 +128,7 @@ add_path       = '''import UUIDs, TOML; let s = ENV["PAPERBOAT_SOURCE"], n = "{n
   end
 end; '''
 remove         = '''Pkg.offline(true); Pkg.rm("{name}"); '''
-list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep && println("PKG ", p.name, " ", something(p.version, "")); end'''
+list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep || continue; println("PKG ", p.name, " ", something(p.version, "")); p.is_tracking_path && println("FROM ", p.name, " folder ", p.source); p.is_tracking_repo && println("FROM ", p.name, " git ", something(p.git_source, "")); end'''
 # for every folder (pb#257): @paperboat in the shared depot, which a user-scope lease has writable as /work/deps
 user_start     = '''import Pkg; Pkg.activate("paperboat"; shared=true, io=devnull); '''
 # the RFC's check (§7): the adds first on a scratch copy of @paperboat, where Pkg resolves them with what it has; a

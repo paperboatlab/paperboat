@@ -40,13 +40,13 @@ export const ago = (iso: string, now = Date.now()) => {
           : `${Math.floor(m / 1440)} days ago`;
 };
 
-/** The second part of a card's Package line (M1): what the app brings (its pins), else how many add-ons when its
+/** The second part of a card's Package line (M1): what the app brings (its pins), else how many app packages when its
  *  package has more than the app and its examples, else its examples; from a file, the file's name. */
 export function packageMore(a: Pick<App, 'source' | 'packages'>, addons: {kind: string}[] = [], source = ''): string {
   if (a.source === 'file' && source) return source.split('/').pop() ?? '';
   const pins = Object.keys(a.packages ?? {});
   if (pins.length) return `brings ${pins.join(', ')}`;
-  if (addons.some(x => x.kind !== 'app' && x.kind !== 'example')) return `${addons.length} add-ons`;
+  if (addons.some(x => x.kind !== 'app' && x.kind !== 'example')) return `${addons.length} app packages`;
   const n = addons.filter(x => x.kind === 'example').length;
   return n ? `${n} example${n === 1 ? '' : 's'}` : '';
 }

@@ -590,7 +590,7 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
       {"commands", "commands = [\"Go Go\", \"good-go\"]", "has a word that isn't one"},
       {"commands", "commands = []", "lacks 'good-go', a word its commands.toml adds"},
       {"hosts", "hosts = [\"app\"]", "has 'app', a kind paperboat installs itself"},
-      {"hosts", "hosts = \"toolkit\"", "hosts is a list of add-on kinds"},
+      {"hosts", "hosts = \"toolkit\"", "hosts is a list of app package kinds"},
       {"hosts", "hosts = [\"template\"]", "the folder has no addons.toml declaring them"},
       {"opens", "opens = [\".md\"]", "opens has \".md\""},
       {"opens", "opens = \"md\"", "opens is a list"},
@@ -2704,8 +2704,10 @@ TEST_CASE("package doctor: the record against what each handler says is installe
   CHECK(rows[0]["owner"] == "loose");
   r = cli({"package", "doctor"});
   CHECK(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("Nothing to fix"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Nothing to fix: every app package is where its record says."));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("add-on"));
   REQUIRE(cli({"addon", "remove", "demo-kit", "found"}).ok());
+  CHECK_THAT(cli({"addon", "list"}).stdout_text, ContainsSubstring("No app packages yet"));
   remove_app("demo");
 }
 
@@ -2899,6 +2901,11 @@ TEST_CASE("package install --from a folder: each add-on to its handler, recorded
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("installed tools 1.0.0"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("later-kind waits"));
+  // what a package brings the apps is "app packages" wherever the CLI says it (the table's head, the status line)
+  const auto listed = cli({"package", "list"});
+  CHECK_THAT(listed.stdout_text, ContainsSubstring("APP PACKAGES"));
+  CHECK_THAT(listed.stdout_text, !ContainsSubstring("ADD-ONS"));
+  CHECK_THAT(cli({"package", "status"}).stdout_text, ContainsSubstring("loose app packages"));
 
   auto pk = packages_installed();
   REQUIRE(pk.size() == 1);
@@ -3159,7 +3166,9 @@ TEST_CASE("a runtime's add-on from <git url>@<tag> is the repository at the tag'
                          "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%%.*}\"; '\n"
                          "add_url_rev = 'n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%%.*}\"; '\n"
                          "remove = 'rm -f \"$L/{name}\"; '\n"
-                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+                         // FROM <name> folder <where>: the runtime says a package is a folder's (as Julia's Pkg does for a developed one)
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] || continue; n=${f##*/}; echo \"PKG $n 1\"; "
+                         "[ \"$n\" = Dev ] && echo \"FROM $n folder /home/me/my dev/$n\"; done; true'\n";
   REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
   const fs::path repo = kHome / "repos" / "TagLib.jl";
   fs::remove_all(repo);
@@ -3196,6 +3205,26 @@ TEST_CASE("a runtime's add-on from <git url>@<tag> is the repository at the tag'
   CHECK(rec["source"] == url + "@v0.2.0");
   CHECK(rec["commit"] == one);
   CHECK(rec["version"] == "1");
+  // `package list` says where each package is from when it is not the registry's: Paperboat's record (a git address), or
+  // the runtime's own FROM line (a folder); a registry's has no `from`
+  std::ofstream(given.parent_path() / "Dev") << "dev\n";
+  std::ofstream(given.parent_path() / "Plain") << "registry\n";
+  json listed = json::parse(cli({"package", "list", "tagrt", "--json"}, {}, kNative).stdout_text)["packages"];
+  const auto from = [&](const std::string& name) {
+    for (const auto& p : listed)
+      if (p["name"] == name) return p.contains("from") ? p["from"] : json("none");
+    return json("missing");
+  };
+  CHECK(from("TagLib") == json{{"kind", "git"}, {"where", url + "@v0.2.0"}});
+  CHECK(from("Dev") == json{{"kind", "folder"}, {"where", "/home/me/my dev/Dev"}});
+  CHECK(from("Plain") == "none");
+  // one added by its registry name is recorded with that name as its source: no `from`
+  REQUIRE(cli({"addon", "add", "tag-lib", "Known"}, {}, kNative).ok());
+  listed = json::parse(cli({"package", "list", "tagrt", "--json"}, {}, kNative).stdout_text)["packages"];
+  CHECK(from("Known") == "none");
+  REQUIRE(cli({"addon", "remove", "tag-lib", "Known"}, {}, kNative).ok());
+  fs::remove(given.parent_path() / "Dev");
+  fs::remove(given.parent_path() / "Plain");
 
   // the tag moved: the same add says so, and pins where it is now
   git({"tag", "-f", "-a", "-m", "moved", "v0.2.0", two});
@@ -3303,7 +3332,7 @@ TEST_CASE("addon add --dry-run checks and adds nothing; a killed check says it s
   // a kind with no check: --dry-run is refused, nothing done
   r = cli({"addon", "add", "runtime", (kHome / "src" / "libs.runtime.toml").string(), "--dry-run"}, {}, kNative);
   CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("an add-on of kind runtime has nothing to check"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("an app package of kind runtime has nothing to check"));
   // then the real add records it as its own, not as there before
   REQUIRE(cli({"addon", "add", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(record("Foo").value("there_before", std::string()).empty());
@@ -3779,7 +3808,7 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");
-  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("waiting add-on"));
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("waiting app package"));
   const auto rec = record("kit-a");
   CHECK(rec["state"] == "installed");
   CHECK(rec["owner"] == "waiter");
@@ -3861,7 +3890,7 @@ TEST_CASE("a waiting add-on whose install fails when its kind comes: taken out, 
   INFO(r.stdout_text << r.stderr_text);
   CHECK(r.exit_code == 0);
   said = json::parse(r.stdout_text);
-  CHECK_THAT(said["fixed"].dump(), ContainsSubstring("installed the waiting add-on demo-kit kit-a of package waiter"));
+  CHECK_THAT(said["fixed"].dump(), ContainsSubstring("installed the waiting app package demo-kit kit-a of package waiter"));
   CHECK(fs::exists(kits / "kit-a" / "plugin"));
   CHECK(record("kit-a")["state"] == "installed");
   CHECK(record("kit-a")["owner"] == "waiter");
@@ -4590,7 +4619,7 @@ TEST_CASE("archive sources: an add-on that waits installs from its archive when 
   const auto r = cli({"app", "install", "taker", "--from", src.string()}, data, web());
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
-  CHECK_THAT(r.stderr_text, ContainsSubstring("installed the waiting add-on zed-kind kit-z"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("installed the waiting app package zed-kind kit-z"));
   CHECK(fs::is_regular_file(kHome / "got" / "kit.toml"));
   CHECK(record("kit-z")["source"] == "https://example.org/kit-z.tar.gz");
   CHECK(cli({"app", "uninstall", "taker"}, data).ok());
@@ -5352,7 +5381,7 @@ TEST_CASE("package make refuses what no installer takes, a file two take, and a 
   std::ofstream(mine / "notes.xyz") << "?\n";
   auto r = cli({"package", "make", "p", (mine / "notes.xyz").string(), "--to", to.string()});
   CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("no installed app or runtime makes an add-on of notes.xyz"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no installed app or runtime makes an app package of notes.xyz"));
   CHECK(cli({"package", "make", "p", "--to", to.string()}).exit_code == 2);  // no files
   CHECK(cli({"package", "make", "p", mine.string(), "--to", to.string()}).exit_code == 2);  // a folder: name the files
   // a second app that takes .kit files too

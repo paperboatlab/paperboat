@@ -320,7 +320,7 @@ export const MESSAGES = msg([
     from: 'page',
     title: '{title}',
     detail: '{detail}',
-    params: {title: 'what changed (the package, its version)', detail: 'how many add-ons, and from where'},
+    params: {title: 'what changed (the package, its version)', detail: 'how many app packages, and from where'},
     meaning: 'Packages were installed, updated or removed, from the Launcher, the terminal or an app; the apps that use them follow.',
     fix: 'Nothing to do.',
   },
