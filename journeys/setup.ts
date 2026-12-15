@@ -6,6 +6,7 @@ import {execFileSync, spawn} from 'node:child_process';
 import {chmodSync, existsSync, openSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
+import {linuxArchive} from './archives.ts';
 import {APPS, bin, deps, dist, env, examples, prefix, root, runtimeDir, sh} from './lib.ts';
 import {claim, ours, release} from './owned.ts';
 
@@ -130,10 +131,13 @@ export default async function setup() {
   // JOURNEYS_APPS="julix simplicial": only those of the tarballs (a job installs what its journeys use)
   const wanted = (app: string) => !process.env.JOURNEYS_APPS || process.env.JOURNEYS_APPS.split(/[\s,]+/).includes(app);
   const apps: Record<string, string> = {};
+  // Linux x86_64's archive of each app (archives.ts), never a Mac's beside it as a second release
   for (const f of files) {
-    const m = /^([a-z]+)-(\d[^/]*)\.tar\.gz$/.exec(f);
-    if (m && (APPS as readonly string[]).includes(m[1]) && wanted(m[1]))
-      (apps[m[1]] = m[2]), release(m[1], `v${m[2]}`, [{name: f, path: join(dist, f)}]);
+    const a = linuxArchive(f);
+    if (a && (APPS as readonly string[]).includes(a.app) && wanted(a.app)) {
+      apps[a.app] = a.version;
+      release(a.app, `v${a.version}`, [{name: f, path: join(dist, f)}]);
+    }
   }
   const stubs = ['paperboat-cli-99.0.0-1.x86_64.rpm', 'paperboat-devel-99.0.0-1.x86_64.rpm', 'paperboat-launcher-99.0.0.x86_64.rpm'];
   for (const s of stubs) writeFileSync(join(root, 'stub', s), s);
