@@ -14,6 +14,7 @@
 #include <random>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <nlohmann/json.hpp>
 
@@ -727,4 +728,14 @@ TEST_CASE("pbr: a kind's file that breaks its shape is refused", "[pbr][kinds]")
   CHECK(k.keys.at({"x"}) == std::vector<std::string>{"a", "b"});
   CHECK(k.keys.at({"x", "c"}) == std::vector<std::string>{"d"});
   CHECK(!k.unknown);  // a kind the library has no reader of
+}
+
+// pbr-fuzz's input (pb#614, run 49453440034): a Zip64 end record puts the central directory at 512, 2^64 - 80 bytes
+// long. 512 + that wraps to 432, under the file's 980 bytes, and the reader made a string of 2^64 - 80 bytes:
+// std::length_error, and whatever opened the file aborted. It is refused, as a zip whose directory isn't in it.
+TEST_CASE("pbr: a zip whose central directory's size wraps past 2^64 is refused, never read (pb#614)", "[pbr]") {
+  const fs::path f = fs::path(PBR_REGRESSIONS) / "zip-directory-size-wraps.pbr";
+  REQUIRE(fs::file_size(f) == 980);
+  CHECK_THROWS_MATCHES(pbr::Container::open(f), pbr::Error,
+                       Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("its central directory is past its end")));
 }

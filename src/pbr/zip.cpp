@@ -35,11 +35,17 @@ void put64(std::string& s, std::uint64_t v) {
   for (int i = 0; i < 8; ++i) s += static_cast<char>((v >> (8 * i)) & 0xFF);
 }
 
+// At most `n` bytes at `offset`: never more than the file holds there, whatever an offset or a size read from the file
+// says (pb#614), so a short read is how a size past the end shows, and the caller refuses the zip.
 std::string read_at(std::ifstream& f, std::uint64_t offset, std::size_t n) {
-  std::string out(n, '\0');
   f.clear();
+  f.seekg(0, std::ios::end);
+  const auto end = f.tellg();
+  const std::uint64_t size = end > 0 ? static_cast<std::uint64_t>(end) : 0;
+  if (offset >= size) return {};
+  std::string out(static_cast<std::size_t>(std::min<std::uint64_t>(n, size - offset)), '\0');
   f.seekg(static_cast<std::streamoff>(offset));
-  f.read(out.data(), static_cast<std::streamsize>(n));
+  f.read(out.data(), static_cast<std::streamsize>(out.size()));
   out.resize(static_cast<std::size_t>(f.gcount()));
   return out;
 }
@@ -163,7 +169,8 @@ std::vector<ZipEntry> read_zip_directory(const fs::path& zip) {
     cd_size = u64(bytes(rec) + 40);
     cd_offset = u64(bytes(rec) + 48);
   }
-  if (cd_offset + cd_size > size) throw not_zip("its central directory is past its end");
+  // never cd_offset + cd_size: a Zip64 record's two can wrap past 2^64 to a sum under the size (pb#614)
+  if (cd_size > size || cd_offset > size - cd_size) throw not_zip("its central directory is past its end");
   const std::string cd = read_at(f, cd_offset, static_cast<std::size_t>(cd_size));
   std::vector<ZipEntry> out;
   std::size_t p = 0;

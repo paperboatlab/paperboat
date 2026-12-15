@@ -130,6 +130,7 @@ jobs:
         run: |
           mkdir -p corpus/zip corpus/manifest corpus/csv
           find docs/pbr/conformance -name '*.pbr' -type f -exec cp --backup=numbered -t corpus/zip {} +
+          cp -t corpus/zip tests/fuzz/regressions/zip-*  # what it found before (pb#614): each one again, every run
           find docs/pbr/conformance -name 'manifest.toml' -type f -exec cp --backup=numbered -t corpus/manifest {} +
           find docs/pbr/conformance -name '*.csv' -type f -exec cp --backup=numbered -t corpus/csv {} +
       - name: fuzz each reader for a minute
