@@ -517,5 +517,6 @@ std::string ProcessRunner::read_cmdline(int) { return {}; }  // not available wi
 // (kill_pgid: taskkill /T, by parent pid), which holds what the server started, detached too, while the server runs.
 std::vector<int> ProcessRunner::started_with(std::string_view) { return {}; }
 bool ProcessRunner::kill_started_with(std::string_view, int, int) { return true; }
+std::vector<int> ProcessRunner::in_group_under(int, const fs::path&) { return {}; }
 
 }  // namespace paperboat

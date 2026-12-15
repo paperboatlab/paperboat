@@ -283,6 +283,21 @@ class NativeBackend final : public Backend {
 #endif
   }
 
+  std::optional<int> cancel(const Instance& i, const std::string& work) override {
+#ifdef _WIN32
+    (void)i;
+    (void)work;
+    return std::nullopt;
+#else
+    // the runtime leads its process group (run_detached): what it started that works in the lease's work folder
+    const auto rec = read(i.name);
+    if (!rec || rec->pid <= 0) return std::nullopt;
+    int n = 0;
+    for (const int pid : ProcessRunner::in_group_under(rec->pid, work)) n += ::kill(pid, SIGTERM) == 0;
+    return n;
+#endif
+  }
+
   std::vector<std::string> remove_command(const Instance& i) const override {
     return {"kill", "-KILL", "--", "-" + std::to_string(i.pid)};
   }

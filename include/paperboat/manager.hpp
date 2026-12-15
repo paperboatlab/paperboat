@@ -182,6 +182,10 @@ class Manager {
   // names the request it runs (<ipc>/cell) is sent it again by reinterrupt() while that request goes on:
   // a signal can be lost (Julia drops one that comes during type inference, pb#114).
   bool interrupt(const std::string& lease);
+  // runtime.cancel (paperboat#1): SIGTERM to what the lease's runtime started for a run (a compiler, a simulator: the
+  // processes working in its work folder), never the runtime itself, so the session and what it loaded stay. Only a
+  // client holding the lease may; it touches that lease's processes alone. {lease, stopped}.
+  nlohmann::json cancel(const std::string& lease, int client);
   // Called every second: SIGINT again to an interrupted request still running a second after the last one,
   // for up to 30 s; never to the next request (another number, or none).
   void reinterrupt();

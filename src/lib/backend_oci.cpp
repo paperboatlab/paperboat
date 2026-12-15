@@ -436,6 +436,30 @@ class OciBackend final : public Backend {
     return out;
   }
 
+  std::optional<int> cancel(const Instance& i, const std::string& work) override {
+    // One exec in the container (its processes are in the VM on a Mac): SIGTERM to every process working in `work`,
+    // but init (1), the runtime (init's oldest child) and what `exec` started (parent 0: the relays, this script)
+    static const char* kCancel =
+        "my ($w) = @ARGV; my (%ppid, %start);"
+        "opendir(my $d, '/proc') or exit 1;"
+        "for my $p (grep { /^\\d+$/ } readdir $d) {"
+        " open(my $s, '<', \"/proc/$p/stat\") or next; my $t = <$s> // next; $t =~ s/^.*\\) //;"
+        " my @f = split / /, $t; $ppid{$p} = $f[1]; $start{$p} = $f[19] }"
+        "my ($rt) = sort { $start{$a} <=> $start{$b} } grep { $ppid{$_} == 1 } keys %ppid; my $n = 0;"
+        "for my $p (keys %ppid) {"
+        " next if $p == 1 || $p == $$ || $ppid{$p} == 0 || (defined $rt && $p == $rt);"
+        " my $c = readlink(\"/proc/$p/cwd\") // next; next unless $c eq $w || index($c, \"$w/\") == 0;"
+        " $n += kill('TERM', $p) }"
+        "print \"$n\\n\";";
+    const auto r = ProcessRunner::run_sync(exec_command(i.name, {"perl", "-e", kCancel, work}), {}, {}, kQuick);
+    if (!r.ok()) return std::nullopt;
+    try {
+      return std::stoi(trim(r.stdout_text));
+    } catch (...) {
+      return std::nullopt;
+    }
+  }
+
   std::vector<std::string> exec_command(const std::string& instance, const std::vector<std::string>& argv) const override {
     std::vector<std::string> a = {exe_, "exec", "-i", instance};
     a.insert(a.end(), argv.begin(), argv.end());

@@ -1448,6 +1448,30 @@ bool Manager::interrupt(const std::string& id) {
   return delivered;
 }
 
+json Manager::cancel(const std::string& id, int client) {
+  std::string backend, work;
+  Instance instance;
+  {
+    std::lock_guard lock(mutex_);
+    const auto it = leases_.find(id);
+    if (it == leases_.end()) throw std::runtime_error("no lease " + id);
+    const Lease& l = *it->second;
+    if (!l.holders.contains(client)) throw std::runtime_error("only a client holding lease " + id + " can cancel its run");
+    if (l.state != "running") return {{"lease", id}, {"stopped", 0}};
+    backend = l.backend;
+    instance = l.instance;
+    // the work folder as the runtime sees it: the host's natively, its mount in a container
+    const Manifest* m = catalog_.resolve(l.runtime);
+    work = backend == "native" ? l.work.string() : m && m->mounts.contains("work") ? m->mounts.at("work")
+                                                                                   : "";
+  }
+  Backend* b = backend_named(backend);
+  const auto stopped = b && !work.empty() ? b->cancel(instance, work) : std::nullopt;
+  if (!stopped) throw std::runtime_error(backend + " couldn't cancel the run of lease " + id);
+  emit({{"event", "runtime.cancelled"}, {"lease", id}, {"stopped", *stopped}});
+  return {{"lease", id}, {"stopped", *stopped}};
+}
+
 bool Manager::signal_cell(const fs::path& ipc, const std::string& inner, const std::string& backend, const std::string& instance,
                           const std::string& only, std::string& cell) {
   std::shared_ptr<std::mutex> lease;

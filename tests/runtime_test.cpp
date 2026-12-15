@@ -1469,3 +1469,33 @@ TEST_CASE("two daemons with sockets in one folder keep their leases' sockets apa
   RuntimeClient again(lease["ipc"].get<std::string>(), std::chrono::seconds(5));
   CHECK(text(again.request("eval", {{"code", "1 + 1"}})) == "2");
 }
+
+// runtime.cancel (paperboat#1): what a run started in the lease's work folder (omc's compiler and simulator) gets SIGTERM,
+// natively by the runtime's process group, in a container through one exec (a Mac's processes are in the VM). The
+// runtime goes on with what it holds; a process working elsewhere stays; only a client holding the lease may.
+TEST_CASE("runtime.cancel stops what a run started in its work folder, never the runtime", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("podman-exec"), std::string("native"));
+  if (const auto why = unusable("python", backend); !why.empty()) SKIP(why);
+  Rig rig("python", backend, "session");
+  const std::string work = backend == "native" ? rig.lease["work"].get<std::string>() : "/work/out";
+  rig.rt->request("eval", {{"code",
+                            "import subprocess, os\n"
+                            "os.makedirs('" +
+                                work + "/build', exist_ok=True)\n"
+                                       "run = subprocess.Popen(['sleep', '60'], cwd='" +
+                                work + "/build')\n"
+                                       "other = subprocess.Popen(['sleep', '60'], cwd='/')\n"
+                                       "kept = 7"}});
+  auto stranger = rig.d.client();
+  CHECK_THROWS_WITH(stranger->call("runtime.cancel", {{"lease", rig.lease["id"]}}), ContainsSubstring("only a client holding lease"));
+  const json r = rig.control->call("runtime.cancel", {{"lease", rig.lease["id"]}});
+  CHECK(r["stopped"] == 1);
+  const json after = rig.rt->request("eval", {{"code",
+                                               "import time\n"
+                                               "for _ in range(50):\n"
+                                               "    if run.poll() is not None: break\n"
+                                               "    time.sleep(0.1)\n"
+                                               "(run.poll(), other.poll(), kept)"}});
+  CHECK(text(after) == "(-15, None, 7)");  // the run's process ended on SIGTERM; the other and the session stay
+  rig.rt->request("eval", {{"code", "other.kill(); other.wait()"}});
+}
