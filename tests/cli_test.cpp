@@ -1583,7 +1583,8 @@ TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli
     fs::create_directories(gh / "repos" / "x" / "demo");
     std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"}, {"assets", {{{"name", "demo-1.0.0.tar.gz"}, {"browser_download_url", "file://" + tgz.string()}, {"digest", digest}, {"size", 1}}}}}}.dump();
     fs::remove_all(kHome / "cache");
-    return cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}});
+    // the plain name of a release is Linux x86_64's archive (pb#415)
+    return cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}});
   };
   const fs::path serve = kHome / "apps" / "demo" / "bin" / "serve";
   const auto none = install(nullptr);  // no digest, no SHA256SUMS
@@ -1600,6 +1601,69 @@ TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli
   INFO(list.stdout_text << list.stderr_text);
   CHECK_THAT(list.stdout_text, ContainsSubstring("a GitHub release"));
   CHECK_THAT(list.stdout_text, !ContainsSubstring("before 0.6.0"));
+  fs::remove_all(kHome);
+}
+
+// pb#415: a release's archive is the one for this machine, `<app>-<version>-<os>-<cpu>.tar.gz`; the plain name of the
+// releases before is Linux x86_64's only. A release with none for this machine is refused before any download.
+TEST_CASE("app install from a release takes the archive for this machine, never another's", "[cli]") {
+  const fs::path data = kHome / "data", gh = kHome / "github", rel = kHome / "release";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\n";
+  // an archive whose bin/serve says which machine it was built for
+  const auto archive = [&](const std::string& name, const std::string& built_for) -> json {
+    const fs::path stage = kHome / "stage" / built_for, top = stage / "demo-1.0.0", tgz = rel / name;
+    fs::create_directories(top / "bin");
+    fs::create_directories(rel);
+    std::ofstream(top / "bin" / "serve") << "#!/bin/sh\n# " << built_for << "\n";
+    REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", stage.string(), "demo-1.0.0"}).ok());
+    return {{"name", name}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", 1}};
+  };
+  const auto publish = [&](const json& assets) {
+    fs::create_directories(gh / "repos" / "x" / "demo");
+    std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"}, {"assets", assets}}}.dump();
+  };
+  const fs::path serve = kHome / "apps" / "demo" / "bin" / "serve";
+  const auto built_for = [&] {
+    std::ifstream in(serve);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+  const auto install = [&](const std::string& platform) {
+    fs::remove_all(kHome / "apps");
+    fs::remove_all(kHome / "cache");
+    const auto r = cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", platform}});
+    UNSCOPED_INFO(platform << ": " << r.stdout_text << r.stderr_text);
+    return r;
+  };
+  const json plain = archive("demo-1.0.0.tar.gz", "linux-x86_64"), linux_x86 = archive("demo-1.0.0-linux-x86_64.tar.gz", "linux-x86_64"),
+             mac = archive("demo-1.0.0-darwin-arm64.tar.gz", "darwin-arm64");
+
+  SECTION("a release of the plain name only: Linux x86_64 installs it; a Mac is refused, nothing unpacked") {
+    publish(json::array({plain}));
+    REQUIRE(install("linux-x86_64").ok());
+    CHECK_THAT(built_for(), ContainsSubstring("linux-x86_64"));
+    const auto r = install("darwin-arm64");
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("demo 1.0.0 has no demo-1.0.0-darwin-arm64.tar.gz"));
+    CHECK_FALSE(fs::exists(kHome / "apps" / "demo"));
+    CHECK_FALSE(fs::exists(kHome / "apps" / "demo.toml"));
+  }
+  SECTION("a release per machine: each takes its own") {
+    publish(json::array({linux_x86, mac}));
+    REQUIRE(install("darwin-arm64").ok());
+    CHECK_THAT(built_for(), ContainsSubstring("darwin-arm64"));
+    REQUIRE(install("linux-x86_64").ok());
+    CHECK_THAT(built_for(), ContainsSubstring("linux-x86_64"));
+    const auto r = install("linux-arm64");
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("demo 1.0.0 has no demo-1.0.0-linux-arm64.tar.gz"));
+  }
+  SECTION("this machine's archive before the plain name, when a release has both") {
+    publish(json::array({plain, mac}));
+    REQUIRE(install("darwin-arm64").ok());
+    CHECK_THAT(built_for(), ContainsSubstring("darwin-arm64"));
+  }
   fs::remove_all(kHome);
 }
 
@@ -1625,7 +1689,8 @@ TEST_CASE("app list and app update follow the selected channel; a nightly is nev
   }
   fs::create_directories(gh / "repos" / "x" / "demo");
   std::ofstream(gh / "repos" / "x" / "demo" / "releases") << releases.dump();
-  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}};
+  // the plain name of a release is Linux x86_64's archive (pb#415)
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}};
   // installed at K
   const auto at_k = [&] {
     fs::remove_all(kHome / "apps");

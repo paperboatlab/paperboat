@@ -52,7 +52,7 @@ Read from the apps and sessions section of `src/cli/main.cpp`; app servers are n
 
 ## Installing apps
 
-`app install` unpacks a GitHub release's `<app>-<version>.tar.gz` to `<home>/apps/<app>`, or links a checkout (`--from`); `<home>/apps/<app>.toml` records which. On Linux it also writes the app's desktop entry, `~/.local/share/applications/paperboat-<app>.desktop` (`Exec=paperboat app open <app> --start`, the app's own icon, `StartupWMClass=paperboat-<app>`), which `app uninstall` removes.
+`app install` unpacks a GitHub release's archive for this machine, `<app>-<version>-<os>-<cpu>.tar.gz` (os `linux` or `darwin`, cpu `x86_64` or `arm64`; the plain `<app>-<version>.tar.gz` is Linux x86_64's, and a release with none for this machine is refused before any download), to `<home>/apps/<app>`, or links a checkout (`--from`); `<home>/apps/<app>.toml` records which. On Linux it also writes the app's desktop entry, `~/.local/share/applications/paperboat-<app>.desktop` (`Exec=paperboat app open <app> --start`, the app's own icon, `StartupWMClass=paperboat-<app>`), which `app uninstall` removes.
 
 Erasing the `paperboat-cli` package runs `app uninstall --all` and `daemon stop` for each user (`cmake/rpm-cli-preun.sh`; not on an upgrade); projects, hubs and settings stay. After an install or an upgrade, `cmake/cli-posttrans.sh` stops each user's idle `paperboatd` that runs the replaced binary, and starts nothing.
 
