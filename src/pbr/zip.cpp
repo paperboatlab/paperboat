@@ -191,9 +191,13 @@ std::vector<ZipEntry> read_zip_directory(const fs::path& zip) {
     z.offset = u32(c + 42);
     if (p + 46 + nlen + xlen + clen > cd.size()) throw not_zip("a broken central directory");
     z.name = cd.substr(p + 46, nlen);
-    // Zip64's extra field: the 64-bit values of the classic fields at their maximum, in this order
-    for (std::size_t x = p + 46 + nlen; x + 4 <= p + 46 + nlen + xlen;) {
+    // Zip64's extra field: the 64-bit values of the classic fields at their maximum, in this order. A field that says
+    // it runs past the extra field's end is a broken directory (pb#618; Python's zipfile refuses it too), never read
+    // past; fewer than 4 bytes left over (zipalign's padding) are no field and are passed over.
+    const std::size_t xend = p + 46 + nlen + xlen;
+    for (std::size_t x = p + 46 + nlen; x + 4 <= xend;) {
       const std::uint16_t id = u16(bytes(cd) + x), len = u16(bytes(cd) + x + 2);
+      if (x + 4 + len > xend) throw not_zip("a broken central directory");
       if (id == 0x0001) {
         std::size_t q = x + 4;
         const std::size_t qend = x + 4 + len;

@@ -739,3 +739,14 @@ TEST_CASE("pbr: a zip whose central directory's size wraps past 2^64 is refused,
   CHECK_THROWS_MATCHES(pbr::Container::open(f), pbr::Error,
                        Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("its central directory is past its end")));
 }
+
+// Found by reading the code (pb#618): the directory's last entry has a 4-byte extra field, Zip64's (id 1), that says it
+// is 24 bytes long, and the entry's size is 0xFFFFFFFF, so a reader that went by that length read the size's 8 bytes
+// past the end of the directory. An extra field that runs past its own end is a broken directory, as Python's zipfile
+// says too ("Corrupt extra field").
+TEST_CASE("pbr: a zip whose Zip64 extra field runs past its end is refused, never read past (pb#618)", "[pbr]") {
+  const fs::path f = fs::path(PBR_REGRESSIONS) / "zip-extra-field-past-end.pbr";
+  REQUIRE(fs::file_size(f) == 104);
+  CHECK_THROWS_MATCHES(pbr::Container::open(f), pbr::Error,
+                       Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("a broken central directory")));
+}
