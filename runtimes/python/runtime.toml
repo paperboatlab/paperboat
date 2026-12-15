@@ -58,9 +58,10 @@ user_add_version = '''R="$R $(nm "{name}")"; if [ -n "$C" ]; then A="$A {name}==
 user_list      = '''[ -x "$V/bin/python" ] && "$V/bin/python" -m pip list --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'; exit 0'''
 # the RFC's check (§7): pip resolves the adds with everything the user has, its top-level packages asked for again and
 # all of it pinned, as a dry run (in a scratch venv when there is none yet); a conflict says why (CONFLICT lines: pip's
-# error and what caused it) and exits 3, changing nothing
+# error and what caused it) and exits 3, changing nothing. --dry-run needs pip 22.2: natively (a Mac's sessions and
+# packages, paperboat#1) the venv may come from a python3 with an older pip (macOS's own has 21.2): raised first, then
 user_check     = '''C=1; '''
-user_check_end = '''T="$V"; [ -x "$T/bin/python" ] || { T=$(mktemp -d) && python3 -m venv "$T" || exit 1; }; F=$(mktemp) || exit 1; pins "$T" > "$F"; O=$("$T/bin/python" -m pip install --disable-pip-version-check --dry-run -c "$F" $(pins "$T" --not-required) $A 2>&1); E=$?; [ "$T" = "$V" ] || rm -rf "$T"; rm -f "$F"; [ $E -eq 0 ] && exit 0; W=$(echo "$O" | sed -n -e '/^ERROR: Cannot/p' -e '/conflict is caused by/,/^$/p' | sed -e '/^ *$/d' -e 's/^ *//'); [ -n "$W" ] || W=$(echo "$O" | grep '^ERROR'); [ -n "$W" ] || W="$O"; echo "$W" | sed 's/^/CONFLICT /'; exit 3'''
+user_check_end = '''T="$V"; [ -x "$T/bin/python" ] || { T=$(mktemp -d) && python3 -m venv "$T" || exit 1; }; "$T/bin/python" -m pip install --help 2>/dev/null | grep -q -- --dry-run || "$T/bin/python" -m pip install -q --disable-pip-version-check "pip>=22.2" || exit 1; F=$(mktemp) || exit 1; pins "$T" > "$F"; O=$("$T/bin/python" -m pip install --disable-pip-version-check --dry-run -c "$F" $(pins "$T" --not-required) $A 2>&1); E=$?; [ "$T" = "$V" ] || rm -rf "$T"; rm -f "$F"; [ $E -eq 0 ] && exit 0; W=$(echo "$O" | sed -n -e '/^ERROR: Cannot/p' -e '/conflict is caused by/,/^$/p' | sed -e '/^ *$/d' -e 's/^ *//'); [ -n "$W" ] || W=$(echo "$O" | grep '^ERROR'); [ -n "$W" ] || W="$O"; echo "$W" | sed 's/^/CONFLICT /'; exit 3'''
 
 [native]
 requires = "python3"
