@@ -172,7 +172,7 @@ Manager::Manager(Catalog catalog, std::vector<std::unique_ptr<Backend>> backends
     probed_ = ready_ = false;
     return;
   }
-  for (auto& b : backends_) availability_[b->name()] = b->probe();
+  for (auto& b : backends_) availability_[b->name()] = probe_engine(b->name(), *b, true);
 }
 
 void Manager::wait_probed() const {
@@ -195,7 +195,7 @@ std::vector<std::string> Manager::settle(const std::function<bool(const std::str
     }
   } ready{*this};
   std::map<std::string, Availability> found;
-  for (auto& b : backends_) found[b->name()] = b->probe();
+  for (auto& b : backends_) found[b->name()] = probe_engine(b->name(), *b, true);
   {
     std::lock_guard lock(probe_mutex_);
     std::lock_guard alock(availability_mutex_);
@@ -273,7 +273,37 @@ void Manager::refresh(const std::string& name, Backend& b) {
   const auto machine = b.machine();
   const bool again = machine ? a.ok && !machine->name.empty() && !machine->running : a.installed && !a.ok;
   if (!again) return;
-  set_availability(name, b.probe());
+  set_availability(name, probe_engine(name, b));
+}
+
+Availability Manager::probe_engine(const std::string& name, Backend& b, bool fresh) {
+  {
+    std::lock_guard lock(availability_mutex_);
+    if (const auto it = probe_timed_out_.find(name); it != probe_timed_out_.end()) {
+      // a probe that timed out is remembered for a while: every lease meanwhile would wait as long again
+      if (!fresh && Clock::now() - it->second < options_.remember_failure) return availability_[name];
+      probe_timed_out_.erase(it);
+    }
+  }
+  Availability a = b.probe();
+  if (a.timed_out) {
+    std::lock_guard lock(availability_mutex_);
+    probe_timed_out_[name] = Clock::now();
+  }
+  return a;
+}
+
+bool Manager::would_start(const std::string& name, Backend& b) {
+  if (name == "native" || options_.system == "linux") return false;
+  const Availability a = availability(name);
+  if (a.ok || !a.installed) return false;
+  {
+    std::lock_guard lock(availability_mutex_);
+    if (making_.contains(name)) return false;
+    if (const auto it = start_failed_.find(name); it != start_failed_.end() && Clock::now() - it->second < options_.remember_failure) return false;
+  }
+  const auto machine = b.machine();
+  return machine && !machine->name.empty() && !machine->running;
 }
 
 void Manager::start_machines(const Manifest& m, const std::string& want, const std::string& mode) {
@@ -284,7 +314,10 @@ void Manager::start_machines(const Manifest& m, const std::string& want, const s
     Backend* b = backend_named(name);
     if (!b || !b->can_run(m)) continue;
     if (name != "native" && options_.system != "linux") refresh(name, *b);
-    if (unavailable(name).empty()) return;  // the first that can run it runs now: nothing to start
+    if (unavailable(name).empty()) {  // the first that can run it runs now: nothing to start
+      if (name != "native" || b->has_image(m)) return;
+      continue;  // natively its program isn't here: the next in the order is started (PAPERBOAT_BACKENDS=native,podman)
+    }
     if (!availability(name).installed) continue;
     {
       std::lock_guard lock(availability_mutex_);
@@ -293,6 +326,15 @@ void Manager::start_machines(const Manifest& m, const std::string& want, const s
     if (!b->machine()) continue;  // not an engine with machines here (docker: paperboatd never starts it)
     std::lock_guard one(machine_mutex_);
     if (availability(name).ok) return;  // another acquire started it while this one waited
+    {
+      // one that failed (or hung) a moment ago, for this lease or another waiting meanwhile, isn't started again for a
+      // while: each is told the same error (its note), and the order goes on
+      std::lock_guard lock(availability_mutex_);
+      if (const auto it = start_failed_.find(name); it != start_failed_.end()) {
+        if (Clock::now() - it->second < options_.remember_failure) continue;
+        start_failed_.erase(it);
+      }
+    }
     const auto machine = b->machine();
     if (!machine) continue;
     if (machine->name.empty()) {  // offered, never made behind the user's back: a 936 MB download and 11 GB of disk
@@ -323,18 +365,25 @@ void Manager::start_machines(const Manifest& m, const std::string& want, const s
         fs::remove(machine_record(), ec);
       }
     }
-    Availability now = b->probe();
+    // right after a start, asked whatever; a machine that was running already, not again while a time-out is remembered
+    Availability now = probe_engine(name, *b, !machine->running);
     if (error.empty() && !now.ok) error = now.reason.empty() ? now.detail : now.reason;
     set_availability(name, now);
     if (!error.empty()) {
       std::lock_guard lock(availability_mutex_);
-      engine_notes_[name] = name + "'s machine " + machine->name + " didn't start: " + error;
+      engine_notes_[name] = name + "'s machine " + machine->name + (machine->running ? " isn't answering: " : " didn't start: ") + error;
+      start_failed_[name] = Clock::now();
     }
     if (!error.empty()) {
       emit({{"event", "engine.start_failed"}, {"engine", name}, {"machine", machine->name}, {"error", error}});
       continue;  // the order goes on: docker, then native
     }
-    if (!machine->running) emit({{"event", "engine.started"}, {"engine", name}, {"machine", machine->name}});
+    if (!machine->running) {
+      emit({{"event", "engine.started"}, {"engine", name}, {"machine", machine->name}});
+      // what dead paperboatds left in it: the reap at paperboatd's start passed it over while it was stopped
+      if (daemon_alive_)
+        for (const auto& gone : reap_engine(*b, daemon_alive_)) std::cerr << "paperboatd: reaped " << gone << " (its daemon is gone)" << std::endl;
+    }
     return;
   }
 }
@@ -745,14 +794,33 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
       std::lock_guard held(mutex_);
       if (const auto it = leases_.find(lease_id); it != leases_.end()) it->second->probes = check.probes;
     }
-    instance = backend->start(spec);
+    try {
+      instance = backend->start(spec);
+    } catch (const std::exception& e) {
+      // a folder the machine shares that it can't find yet: one removed and made again at the same path, which podman's
+      // machine sees about 5 s later ("statfs <folder>: no such file or directory" meanwhile). Looked for once more.
+      const std::string said = e.what();
+      const auto in_share = [&](const fs::path& folder) {
+        for (const auto& share : backend->machine_shares()) {
+          const std::string host = share.substr(0, share.find(':'));
+          if (!host.empty() && (folder.string() == host || folder.string().starts_with(host + "/"))) return true;
+        }
+        return false;
+      };
+      const bool late = std::ranges::any_of(std::vector<fs::path>{spec.project, spec.source}, [&](const fs::path& folder) {
+        return !folder.empty() && said.find("statfs " + folder.string() + ":") != std::string::npos && in_share(folder);
+      });
+      if (!late) throw;
+      std::this_thread::sleep_for(options_.share_wait);
+      instance = backend->start(spec);
+    }
     if (on_instance) on_instance(instance, *backend, true);
   } catch (const std::exception& e) {
     error = e.what();
     // On a VM host an engine stopped after it was probed (`colima stop`) fails its pull or start: probed again, and if it
     // no longer runs, that is kept and the order gone through once more, natively saying why
     if (!again && backend->name() != "native" && options_.system != "linux") {
-      const Availability now = backend->probe();
+      const Availability now = probe_engine(backend->name(), *backend);
       if (!now.ok) {
         set_availability(backend->name(), now);
         retry = true;
@@ -838,14 +906,16 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
 namespace {
 
 // The packages a Python venv holds, by its dist-info folders (PEP 376), named as pip compares them; pip, setuptools and
-// wheel, which every venv has, left out
-std::set<std::string> venv_packages(const fs::path& venv) {
+// wheel, which every venv has, left out. requested: only those installed by name (pip's REQUESTED, PEP 376), not what
+// they brought with them
+std::set<std::string> venv_packages(const fs::path& venv, bool requested = false) {
   std::set<std::string> out;
   std::error_code ec;
   for (const auto& lib : fs::directory_iterator(venv / "lib", ec))
     for (const auto& e : fs::directory_iterator(lib.path() / "site-packages", ec)) {
       const std::string n = e.path().filename().string();
       if (!n.ends_with(".dist-info")) continue;
+      if (requested && !fs::exists(e.path() / "REQUESTED", ec)) continue;
       std::string name = n.substr(0, n.find('-'));
       std::ranges::transform(name, name.begin(), [](unsigned char c) { return c == '_' || c == '.' ? '-' : static_cast<char>(std::tolower(c)); });
       if (name != "pip" && name != "setuptools" && name != "wheel") out.insert(name);
@@ -907,7 +977,8 @@ void Manager::tell_native_only(const Manifest& m, const LaunchSpec& spec, const 
   // what was added natively (the Mac's venv) and the container's venv lacks: said once, never installed, no network
   std::vector<std::string> missing;
   for (const auto& o : spec.overlays) {
-    const auto here = venv_packages(o.own), there = venv_packages(o.host);
+    // what the user added natively, against everything the container's venv holds (a dependency there counts)
+    const auto here = venv_packages(o.own, true), there = venv_packages(o.host);
     for (const auto& p : here)
       if (!there.contains(p) && std::ranges::find(missing, p) == missing.end()) missing.push_back(p);
   }
@@ -918,8 +989,8 @@ void Manager::tell_native_only(const Manifest& m, const LaunchSpec& spec, const 
     std::lock_guard tl(told_mutex_);
     if (!told_.insert(key).second) return;
   }
-  std::string commands;
-  for (const auto& p : missing) commands += (commands.empty() ? "" : "; ") + ("paperboat package add " + m.name + " " + p);
+  std::string commands = "paperboat package add " + m.name;  // one command for all of them
+  for (const auto& p : missing) commands += " " + p;
   const std::string where = options_.system == "macos" ? "on this Mac" : "on this computer";
   emit({{"event", "packages.native_only"}, {"lease", lease}, {"runtime", m.id()}, {"project", spec.project.string()}, {"packages", missing}, {"message", listed(missing, "and") + (missing.size() == 1 ? " was" : " were") + " added for sessions " + where + ", not for containers: " + commands}});
 }
@@ -1178,18 +1249,28 @@ void Manager::tick() {
   }
 }
 
+std::vector<std::string> Manager::reap_engine(Backend& b, const std::function<bool(const std::string&)>& daemon_alive) {
+  std::vector<std::string> removed;
+  for (const auto& i : listing(b).value_or(std::vector<Instance>{})) {  // unlisted: nothing reaped, and said
+    const auto it = i.labels.find("paperboat.daemon");
+    if (it == i.labels.end() || it->second == options_.daemon_id || daemon_alive(it->second)) continue;
+    b.stop(i.name);
+    removed.push_back(i.name);
+    emit({{"event", "runtime.reaped"}, {"instance", i.name}, {"backend", b.name()}, {"daemon", it->second}});
+  }
+  return removed;
+}
+
 std::vector<std::string> Manager::reap(const std::function<bool(const std::string&)>& daemon_alive) {
   wait_probed();
+  {
+    std::lock_guard one(machine_mutex_);
+    daemon_alive_ = daemon_alive;  // an engine whose machine is stopped now is reaped once it is started
+  }
   std::vector<std::string> removed;
   for (auto& b : backends_) {
     if (!availability(b->name()).ok) continue;
-    for (const auto& i : listing(*b).value_or(std::vector<Instance>{})) {  // unlisted: nothing reaped, and said
-      const auto it = i.labels.find("paperboat.daemon");
-      if (it == i.labels.end() || it->second == options_.daemon_id || daemon_alive(it->second)) continue;
-      b->stop(i.name);
-      removed.push_back(i.name);
-      emit({{"event", "runtime.reaped"}, {"instance", i.name}, {"backend", b->name()}, {"daemon", it->second}});
-    }
+    for (auto& name : reap_engine(*b, daemon_alive)) removed.push_back(std::move(name));
   }
   // Lease folders no live lease owns (a previous daemon's).
   std::error_code ec;
@@ -1263,26 +1344,34 @@ json Manager::backends() {
 
 json Manager::runtimes() {
   wait_probed();
+  // an engine whose stopped machine a lease would start: it runs the runtime, not the next in the order (a Mac's podman)
+  std::map<std::string, bool> starts;
+  for (auto& b : backends_) {
+    if (b->name() != "native" && options_.system != "linux") refresh(b->name(), *b);
+    starts[b->name()] = would_start(b->name(), *b);
+  }
   json out = json::array();
   for (const auto& m : catalog_.all()) {
     json j = to_json(m);
     json on = json::object();
     for (auto& b : backends_) {
       const bool ok = unavailable(b->name()).empty() && b->can_run(m);
+      const bool starting = !ok && starts[b->name()] && b->can_run(m);
       const std::string key = b->name() + " " + m.id() + " " + m.image();
       bool ready = false;
-      if (ok) {
+      if (ok || starting) {
         {
           std::lock_guard lock(have_image_mutex_);
           ready = have_image_.contains(key);
         }
-        if (!ready && (ready = b->has_image(m))) {
+        if (ok && !ready && (ready = b->has_image(m))) {
           std::lock_guard lock(have_image_mutex_);
           have_image_.insert(key);
         }
       }
       // sessions: whether it runs this runtime's sessions and stations here (not a container on a Mac)
-      on[b->name()] = {{"usable", ok}, {"ready", ready}, {"sessions", serves(b->name(), m, "session")}};
+      on[b->name()] = {{"usable", ok || starting}, {"ready", ready}, {"sessions", serves(b->name(), m, "session")}};
+      if (starting) on[b->name()]["starts_machine"] = true;  // its machine is stopped: a lease starts it
       // natively the host's own interpreter runs, not the version the manifest pins: the one a user sees run
       if (ready) {
         if (const std::string v = b->host_version(m); !v.empty()) on[b->name()]["version"] = v;
@@ -1293,7 +1382,7 @@ json Manager::runtimes() {
   }
   json errors = json::array();
   for (const auto& e : catalog_.errors()) errors.push_back(e);
-  return {{"runtimes", out}, {"errors", errors}};
+  return {{"runtimes", out}, {"errors", errors}, {"order", options_.backend_order}};  // the order leases try them
 }
 
 json Manager::ps() {
@@ -1520,7 +1609,7 @@ std::string Manager::stop_started_machine() {
   const std::string now = b->machine_boot_id(name);
   if (now.empty()) return engine + "'s machine " + name + ": its boot id can't be read, so it is left running";
   if (now != vm_boot) return forget(engine + "'s machine " + name + " was started again since paperboatd started it: left running");
-  const auto others = b->others_running(options_.daemon_id);
+  const auto others = b->others_running(options_.daemon_id, name);
   if (!others) return engine + "'s machine " + name + ": what runs in it can't be listed, so it is left running";
   if (*others > 0) return engine + "'s machine " + name + " runs " + std::to_string(*others) + " container(s) not this paperboatd's: left running";
   const std::string error = b->stop_machine(name);

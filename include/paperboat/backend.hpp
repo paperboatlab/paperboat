@@ -29,6 +29,7 @@ struct Availability {
   // "" when it runs on the host itself (Linux) or can't be told
   std::string vm;
   std::string arch;        // the engine's CPU, as images name it ("arm64", "amd64"); "" when unknown
+  bool timed_out = false;  // the probe got no answer in time (a machine that hangs): not asked again for a while
 };
 
 // A VM engine's machine (podman machine on a Mac, paperboat#1): what paperboatd starts, offers to make and stops.
@@ -135,8 +136,9 @@ class Backend {
   // machine went down. "" when it can't be read.
   virtual std::string machine_boot_id(const std::string& /*name*/) { return ""; }
   // What runs in the engine that isn't this paperboatd's (its paperboat.daemon label `own`): running, paused or being
-  // built containers, in every store the machine has (the rootful one too). nullopt when it can't say.
-  virtual std::optional<int> others_running(const std::string& /*own*/) { return std::nullopt; }
+  // built containers, in every store the machine `machine` has (its rootful one too, never another machine's). nullopt
+  // when it can't say.
+  virtual std::optional<int> others_running(const std::string& /*own*/, const std::string& /*machine*/) { return std::nullopt; }
   // The folders a new machine shares by default ("/Users:/Users", …), as `podman machine init` has them; {} unknown.
   virtual std::vector<std::string> machine_shares() { return {}; }
 };

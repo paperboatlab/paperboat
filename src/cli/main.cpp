@@ -3114,10 +3114,21 @@ int runtime_list(Args& a) {
   for (const auto& rt : r["runtimes"]) {
     std::string modes, where;
     for (const auto& m : rt["modes"]) modes += (modes.empty() ? "" : ",") + m.get<std::string>();
-    for (const auto& [b, s] : rt["backends"].items())
-      if (!s["usable"].get<bool>()) continue;
-      else if (s["ready"].get<bool>()) where += (where.empty() ? "" : " ") + b;
-      else if (b != "native") where += (where.empty() ? "" : " ") + b + " (pulls when needed)";  // natively: its tool isn't on PATH
+    // where a session runs it: the first in the order that can (podman's stopped machine is started for it), not every
+    // one that could
+    std::vector<std::string> order;
+    for (const auto& b : r.value("order", json::array())) order.push_back(b.get<std::string>());
+    if (order.empty())
+      for (const auto& [b, s] : rt["backends"].items()) order.push_back(b);
+    for (const auto& b : order) {
+      if (!rt["backends"].contains(b)) continue;
+      const json& s = rt["backends"][b];
+      if (!s.value("usable", false) || (b == "native" && !s.value("ready", false))) continue;  // natively: its tool isn't on PATH
+      where = b;
+      if (s.value("starts_machine", false)) where += " (starts its machine" + std::string(s.value("ready", false) ? ")" : ", pulls when needed)");
+      else if (!s.value("ready", false)) where += " (pulls when needed)";
+      break;
+    }
     const auto running = std::ranges::count_if(ps, [&](const json& l) { return l["runtime"] == rt["id"]; });
     rows.push_back({rt["id"], modes, where.empty() ? "-" : where, running ? std::to_string(running) + " running" : ""});
   }

@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
 
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -31,6 +32,8 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/un.h>
+#include <poll.h>
 #include <sys/wait.h>
 #include <csignal>
 #endif
@@ -8388,4 +8391,98 @@ TEST_CASE("apps from before 0.6.0: the first package command adopts them; one at
   CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp" / "stamp"));  // the package's copy took its place
   REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
   wipe_home();
+}
+
+// A paperboatd that is stopping (it was idle, or an update replaced it) refuses every acquire. The client library, and
+// so the paperboat command, asks the next one itself, on a new connection subscribed again as the old one was. A
+// stand-in paperboatd: its first connection refuses, its second grants.
+TEST_CASE("an acquire refused by a stopping paperboatd is asked again of the next one", "[cli]") {
+  const fs::path sock = kHome / "run-stopping" / "control.sock";
+  fs::create_directories(sock.parent_path());
+  const int listener = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  sockaddr_un sa{};
+  sa.sun_family = AF_UNIX;
+  std::strncpy(sa.sun_path, sock.c_str(), sizeof sa.sun_path - 1);
+  REQUIRE(::bind(listener, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  REQUIRE(::listen(listener, 4) == 0);
+  std::vector<std::string> second;  // the ops the second connection got
+  std::thread server([&] {
+    for (int conn = 0; conn < 2; ++conn) {
+      pollfd ready{listener, POLLIN, 0};
+      if (::poll(&ready, 1, 5000) <= 0) return;  // a client that never came back: the test fails below, never hangs
+      const int fd = ::accept(listener, nullptr, nullptr);
+      if (fd < 0) return;
+      std::string buf;
+      char chunk[4096];
+      for (bool done = false; !done;) {
+        const ssize_t n = ::read(fd, chunk, sizeof chunk);
+        if (n <= 0) break;
+        buf.append(chunk, static_cast<std::size_t>(n));
+        for (std::size_t nl; !done && (nl = buf.find('\n')) != std::string::npos;) {
+          const json req = json::parse(buf.substr(0, nl));
+          buf.erase(0, nl + 1);
+          if (conn == 1) second.push_back(req["op"]);
+          json reply = {{"id", req["id"]}, {"ok", true}, {"result", json::object()}};
+          if (req["op"] == "acquire" && conn == 0)
+            reply = {{"id", req["id"]}, {"ok", false}, {"error", "paperboatd is stopping"}, {"msg", "paperboat.msg.daemon-stopping"}};
+          else if (req["op"] == "acquire") reply["result"] = {{"id", "l-1"}};
+          const std::string line = reply.dump() + "\n";
+          CHECK(::write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()));
+          done = req["op"] == "acquire";
+        }
+      }
+      if (conn == 1) {  // the lease is the new connection's: held until the client lets go
+        while (::read(fd, chunk, sizeof chunk) > 0) {
+        }
+      }
+      ::close(fd);
+    }
+  });
+  try {
+    ControlClient c(sock, false);
+    c.call("subscribe");
+    CHECK(c.call("acquire", {{"runtime", "julia"}, {"mode", "session"}})["id"] == "l-1");
+  } catch (const std::exception& e) {
+    FAIL_CHECK("refused: " << e.what());
+  }
+  server.join();
+  ::close(listener);
+  CHECK(second == std::vector<std::string>{"subscribe", "acquire"});
+  // what it says when it is refused for good: an idle exit as well as an update
+  CHECK_THAT(said::words("paperboat.msg.daemon-stopping"), StartsWith("paperboatd is stopping (it was idle, "));
+  // given up after its time, with paperboatd's words
+  const int refusing = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  fs::remove(sock);
+  REQUIRE(::bind(refusing, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  REQUIRE(::listen(refusing, 16) == 0);
+  std::atomic<bool> stop = false;
+  std::thread always([&] {
+    while (!stop) {
+      const int fd = ::accept(refusing, nullptr, nullptr);
+      if (fd < 0 || stop) break;
+      char chunk[4096];
+      std::string buf;
+      for (ssize_t n; buf.find('\n') == std::string::npos && (n = ::read(fd, chunk, sizeof chunk)) > 0;) buf.append(chunk, static_cast<std::size_t>(n));
+      if (!buf.empty()) {
+        const json req = json::parse(buf.substr(0, buf.find('\n')));
+        const std::string line = json{{"id", req["id"]}, {"ok", false}, {"error", "paperboatd is stopping"}, {"msg", "paperboat.msg.daemon-stopping"}}.dump() + "\n";
+        CHECK(::write(fd, line.data(), line.size()) > 0);
+      }
+      ::close(fd);
+    }
+  });
+  {
+    ControlClient c(sock, false);
+    c.retry_stopping = std::chrono::milliseconds(600);
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_THROWS_WITH(c.call("acquire", {{"runtime", "julia"}, {"mode", "session"}}), "paperboatd is stopping");
+    CHECK(std::chrono::steady_clock::now() - t0 >= std::chrono::milliseconds(600));
+  }
+  stop = true;
+  const int wake = ::socket(AF_UNIX, SOCK_STREAM, 0);  // accept returns: the loop sees stop
+  CHECK(::connect(wake, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  always.join();
+  ::close(wake);
+  ::close(refusing);
+  fs::remove_all(kHome);
 }
