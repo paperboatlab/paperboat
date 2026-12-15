@@ -3251,7 +3251,14 @@ int module_build(Args& a) {
   bool container = false;
   for (const auto& [b, s] : (*rt)["backends"].items())
     if (b != "native" && available.contains(b) && s["usable"].get<bool>()) container = true;
-  if (!container) throw say("paperboat.msg.no-container");
+  if (!container) {  // the daemon's one sentence (paperboat.msg.no-backend): what is missing or not running, what to do
+    try {
+      c.call("pull", {{"runtime", kBuildRuntime}});
+    } catch (const ControlError& e) {
+      if (e.msg == "paperboat.msg.no-backend") throw say("paperboat.msg.no-container-why", {{"error", e.what()}});
+    }
+    throw say("paperboat.msg.no-container");
+  }
   // The lease builds a copy of what the module is made of, main.cpp and domain/ (what the sources hash reads; never
   // build-wasm/), in Paperboat's own folder: a station in a FUSE-mounted cloud folder would lose podman's keep-id and
   // build as root. It writes into a folder of its own beside it (a read-only project's work folder can't be inside
@@ -3296,8 +3303,8 @@ int module_build(Args& a) {
   json lease;
   try {
     std::tie(code, log) = run_in(a, args, &lease);
-  } catch (const std::runtime_error& e) {  // the daemon's own order of backends (PAPERBOAT_BACKENDS) has none that can
-    if (std::string_view(e.what()).find("no backend can run") != std::string_view::npos) throw say("paperboat.msg.no-container-why", {{"error", e.what()}});
+  } catch (const ControlError& e) {  // the daemon's own order of backends (PAPERBOAT_BACKENDS) has none that can
+    if (e.msg == "paperboat.msg.no-backend") throw say("paperboat.msg.no-container-why", {{"error", e.what()}});
     throw;
   }
   if (code != 0) throw say("paperboat.msg.module-build-failed", {{"code", std::to_string(code)}, {"log", tail_of(log)}});

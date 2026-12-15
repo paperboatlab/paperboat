@@ -65,14 +65,17 @@ export interface Runtime {
   name: string;
   version: string;
   modes: string[];
-  backends: Record<string, {usable: boolean; ready: boolean}>;
+  /** `version`: what runs there when it isn't the runtime's own (natively, the host's interpreter: "3.9.6");
+   *  `sessions`: false when it doesn't run this runtime's sessions and stations here (a container on a Mac). */
+  backends: Record<string, {usable: boolean; ready: boolean; sessions?: boolean; version?: string}>;
   [key: string]: unknown;
 }
 
 export interface RuntimeList {
   runtimes: Runtime[];
   errors: string[];
-  backends: {name: string; available: boolean; detail: string; rootless: boolean; selinux: boolean}[];
+  /** `installed` and not `available`: its program is here, its daemon or machine isn't running. */
+  backends: {name: string; available: boolean; installed?: boolean; detail: string; rootless: boolean; selinux: boolean}[];
 }
 
 /** A running instance: a kernel (mode session), a station or an exec. */

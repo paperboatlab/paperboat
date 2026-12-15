@@ -21,7 +21,8 @@ the session. Its working directory is `/`: `cd("/work/out")` before a build. Mod
 packages: `paperboat addon add modelica-library Modelica` (or `package add omc Modelica`, pb#257) puts a library
 once into omc's user volume, and every session loads it with `loadModel`: `OPENMODELICALIBRARY` lists the
 folder's own package volume (where libraries added per folder before 2026-12-06 still are), then the user's
-(`/work/user`, read-only). Natively omc keeps its own path (`[native] host_env`), where
+(`/work/user`, read-only). Natively omc keeps its own path (`[native] host_env`); on a Mac,
+where OpenModelica has no official build, its `[native] cannot` says so instead of what to install. Natively, omc's
 `~/.openmodelica/libraries` already serves every folder. An add
 records the version that is new in the list, and `addon remove` takes out only that one, so other versions there
 (OMEdit's) stay; an add that put nothing new in removes nothing. A package's library from a repository's subfolder or an

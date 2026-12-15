@@ -38,7 +38,13 @@ fs::path temp_dir(const std::string& prefix) {
 struct Fake final : Backend {
   explicit Fake(std::string n, bool ok = true, bool images = true) : name_(std::move(n)), ok_(ok), images_(images) {}
   std::string name() const override { return name_; }
-  Availability probe() override { return {ok_, ok_ ? "fake" : "fake is down", true, false}; }
+  Availability probe() override {
+    if (installed) return {false, name_ + " is installed but not running", false, false, true, name_ + " info failed: Cannot connect"};
+    return {ok_, ok_ ? "fake" : "fake is down", true, false, false, ""};
+  }
+  bool installed = false;  // here, but not running (set before the manager probes)
+  std::string host_version(const Manifest&) override { return version; }
+  std::string version;  // natively, the host's interpreter's
   bool can_run(const Manifest& m) const override { return name_ == "native" ? !m.native_requires.empty() : !m.image_ref.empty(); }
   bool has_image(const Manifest&) override {
     ++image_asks;
@@ -157,6 +163,8 @@ struct Rig {
     b.push_back(std::move(p));
     b.push_back(std::move(n));
     ManagerOptions o;
+    o.system = "linux";  // containers serve every mode (a test of the Mac rule says macos)
+    o.system = "linux";  // containers serve every mode (a test of the Mac rule says macos)
     o.daemon_id = "boot:42";
     o.state = state;
     o.idle_timeout = idle;
@@ -360,6 +368,134 @@ TEST_CASE("errors a user can act on", "[manager]") {
   CHECK_THROWS_WITH(rig.manager->acquire(p, 1), ContainsSubstring("project folder not found"));
 }
 
+// QA on a Mac (2026-12-15): Malachite's Julia cell said "no backend can run julia@1.11.9: podman: podman is not installed;
+// docker: docker info failed: …; native: julia is not on PATH; ", with no word of what to install and a stray "; ".
+TEST_CASE("no backend: one sentence of what is missing and what to start or install; each backend's reason apart", "[manager]") {
+  const fs::path state = temp_dir("pb-manager-test-");
+  Catalog c;
+  c.add(manifest("julia"));
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman", false));
+  auto docker = std::make_unique<Fake>("docker", false);
+  docker->installed = true;  // its daemon is stopped
+  b.push_back(std::move(docker));
+  b.push_back(std::make_unique<Fake>("native", true, false));  // its program isn't on PATH
+  ManagerOptions o;
+  o.system = "linux";  // containers serve every mode (a test of the Mac rule says macos)
+  o.daemon_id = "boot:42";
+  o.state = state;
+  o.backend_order = {"podman", "docker", "native"};
+  Manager m(std::move(c), std::move(b), o);
+  AcquireRequest r;
+  r.runtime = "julia";
+  r.mode = "session";
+  const std::string said = "julia 1.0.0 can't run here, as docker is installed but not running and there is no podman or sh: start docker, or install podman (podman.io) or julia 1.0.0";
+  const std::string detail = "podman: fake is down; docker: docker info failed: Cannot connect; native: sh is not on PATH";
+  try {
+    m.acquire(r, 1);
+    FAIL("acquired");
+  } catch (const NoBackend& e) {
+    CHECK(std::string(e.what()) == said);
+    CHECK(e.runtime == "julia 1.0.0");
+    CHECK(e.detail == detail);
+  }
+  try {
+    m.pull("julia", "", nullptr);
+    FAIL("pulled");
+  } catch (const NoBackend& e) {
+    CHECK(std::string(e.what()) == said);
+  }
+  r.backend = "podman";  // asked for by name: only it
+  CHECK_THROWS_WITH(m.acquire(r, 1), "julia 1.0.0 can't run here, as there is no podman: install podman (podman.io)");
+  m.stop_all();
+  fs::remove_all(state);
+}
+
+// QA on a Mac: the Runtimes page said "python 3.12 · ready" while the host's python3, 3.9.6, was what ran
+TEST_CASE("runtimes says the version a backend runs when it isn't the manifest's", "[manager]") {
+  Rig rig(std::chrono::seconds(300), /*podman_ok=*/false);
+  rig.native->version = "3.9.6";
+  const json rts = rig.manager->runtimes()["runtimes"];
+  const auto julia = std::ranges::find_if(rts, [](const json& r) { return r["name"] == "julia"; });
+  REQUIRE(julia != rts.end());
+  CHECK((*julia)["version"] == "1.0.0");
+  CHECK((*julia)["backends"]["native"] == json{{"usable", true}, {"ready", true}, {"sessions", true}, {"version", "3.9.6"}});
+  CHECK_FALSE((*julia)["backends"]["podman"].contains("version"));
+}
+
+// paperboat#1: on a Mac a container can't serve a session or a station (the runtime's socket doesn't cross the VM). With
+// Docker running and Julia installed, a cell went to a container that never connected (QA on a Mac, 2026-12-15).
+namespace {
+struct MacRig {
+  fs::path state = temp_dir("pb-manager-test-");
+  Fake* podman = nullptr;
+  Fake* native = nullptr;
+  std::unique_ptr<Manager> manager;
+  explicit MacRig(bool order_given = false, bool julia_here = true, Manifest extra = {}) {
+    Catalog c;
+    c.add(manifest("julia"));
+    if (!extra.name.empty()) c.add(extra);
+    std::vector<std::unique_ptr<Backend>> b;
+    auto p = std::make_unique<Fake>("podman");
+    auto n = std::make_unique<Fake>("native", true, julia_here);
+    podman = p.get();
+    native = n.get();
+    b.push_back(std::move(p));
+    b.push_back(std::move(n));
+    ManagerOptions o;
+    o.system = "macos";
+    o.order_given = order_given;
+    o.daemon_id = "boot:42";
+    o.state = state;
+    o.backend_order = {"podman", "native"};
+    manager = std::make_unique<Manager>(std::move(c), std::move(b), o);
+  }
+  ~MacRig() {
+    manager->stop_all();
+    manager.reset();
+    fs::remove_all(state);
+  }
+  AcquireRequest req(const std::string& mode, const std::string& runtime = "julia") {
+    AcquireRequest r;
+    r.runtime = runtime;
+    r.mode = mode;
+    if (mode == "exec") r.command = {"true"};
+    return r;
+  }
+};
+}  // namespace
+
+TEST_CASE("on a Mac, sessions and stations run natively; exec keeps the containers", "[manager]") {
+  MacRig mac;
+  CHECK(mac.manager->acquire(mac.req("session"), 1)["backend"] == "native");
+  CHECK(mac.manager->acquire(mac.req("station"), 1)["backend"] == "native");
+  CHECK(mac.manager->acquire(mac.req("exec"), 1)["backend"] == "podman");  // module build, package add
+  auto named = mac.req("session");
+  named.backend = "podman";  // a backend the request names is obeyed
+  CHECK(mac.manager->acquire(named, 1)["backend"] == "podman");
+  MacRig given(/*order_given=*/true);  // PAPERBOAT_BACKENDS: obeyed as given
+  CHECK(given.manager->acquire(given.req("session"), 1)["backend"] == "podman");
+}
+
+TEST_CASE("on a Mac, a session that can't run names only the program to install", "[manager]") {
+  Manifest omc = manifest("omc");
+  omc.native_requires = "omc";
+  omc.native_cannot = {{"macos", "OpenModelica can't run on a Mac yet"}};
+  MacRig mac(false, /*julia_here=*/false, omc);
+  CHECK_THROWS_WITH(mac.manager->acquire(mac.req("session"), 1), "julia 1.0.0 can't run here, as there is no sh: install julia 1.0.0");
+  CHECK_THROWS_WITH(mac.manager->acquire(mac.req("session", "omc"), 1), "omc 1.0.0 can't run here, as OpenModelica can't run on a Mac yet");
+  CHECK(mac.manager->acquire(mac.req("exec", "omc"), 1)["backend"] == "podman");  // its image still runs an exec
+}
+
+TEST_CASE("on a Mac, runtimes says a container doesn't run sessions", "[manager]") {
+  MacRig mac;
+  const json julia = mac.manager->runtimes()["runtimes"][0];
+  CHECK(julia["backends"]["podman"]["sessions"] == false);
+  CHECK(julia["backends"]["native"]["sessions"] == true);
+  MacRig given(/*order_given=*/true);
+  CHECK(given.manager->runtimes()["runtimes"][0]["backends"]["podman"]["sessions"] == true);
+}
+
 TEST_CASE("container first, native when no container backend works", "[manager]") {
   Rig rig(std::chrono::seconds(300), /*podman_ok=*/false);
   const json l = rig.manager->acquire(rig.req(), 1);
@@ -367,7 +503,7 @@ TEST_CASE("container first, native when no container backend works", "[manager]"
   CHECK(rig.native->starts == 1);
   auto only = rig.req();
   only.backend = "podman";
-  CHECK_THROWS_WITH(rig.manager->acquire(only, 1), ContainsSubstring("fake is down"));
+  CHECK_THROWS_WITH(rig.manager->acquire(only, 1), "julia 1.0.0 can't run here, as there is no podman: install podman (podman.io)");
 }
 
 TEST_CASE("a missing image is pulled before the start", "[manager]") {
@@ -480,6 +616,7 @@ TEST_CASE("a signed runtime is leased by its digest alone: no signature check on
   std::vector<std::unique_ptr<Backend>> b;
   b.push_back(std::make_unique<Fake>("podman"));
   ManagerOptions o;
+  o.system = "linux";  // containers serve every mode (a test of the Mac rule says macos)
   o.daemon_id = "boot:1";
   o.state = temp_dir("pb-verify-test-");
   Manager mgr(std::move(c), std::move(b), o);
@@ -723,7 +860,13 @@ TEST_CASE("a backend whose listings keep failing is passed over, saying why, unt
   CHECK(rig.manager->acquire(rig.req("julia", "session"), 3)["backend"] == "native");  // the next in order
   auto on_podman = rig.req("julia", "session");
   on_podman.backend = "podman";
-  CHECK_THROWS_WITH(rig.manager->acquire(on_podman, 4), ContainsSubstring("podman ps) failed or timed out"));
+  try {
+    rig.manager->acquire(on_podman, 4);
+    FAIL("acquired");
+  } catch (const NoBackend& e) {
+    CHECK(std::string(e.what()) == "julia 1.0.0 can't run here, as podman isn't answering: restart podman");
+    CHECK_THAT(e.detail, ContainsSubstring("podman ps) failed or timed out"));  // for the log
+  }
   rig.podman->unlisted = false;
   rig.manager->tick();
   CHECK(rig.manager->backends()[0]["available"] == true);
@@ -811,6 +954,7 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   b.push_back(std::make_unique<Fake>("podman"));
   auto* fake = static_cast<Fake*>(b.back().get());
   ManagerOptions o;
+  o.system = "linux";  // containers serve every mode (a test of the Mac rule says macos)
   o.daemon_id = "boot:42";
   o.state = temp_dir("pb-manager-shared-");
   o.backend_order = {"podman"};
@@ -874,6 +1018,7 @@ TEST_CASE("a user-scope lease writes the runtime's user volume; every other leas
   b.push_back(std::make_unique<Fake>("podman"));
   auto* fake = static_cast<Fake*>(b.back().get());
   ManagerOptions o;
+  o.system = "linux";  // containers serve every mode (a test of the Mac rule says macos)
   o.daemon_id = "boot:42";
   o.state = temp_dir("pb-manager-user-");
   o.backend_order = {"podman"};

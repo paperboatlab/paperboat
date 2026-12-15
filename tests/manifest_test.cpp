@@ -661,3 +661,43 @@ TEST_CASE("[deps] shared: one package volume for every project; off by default",
   // the Julia runtime's: shared, as ~/.julia is
   CHECK(load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "julia" / "runtime.toml").deps_shared);
 }
+
+// natively the host's own interpreter runs: its version as it says it, not the one the manifest pins (QA on a Mac)
+TEST_CASE("native: the version that runs is the host's interpreter's", "[manifest]") {
+  const fs::path dir = fs::temp_directory_path() / ("pb-native-version-" + std::to_string(::getpid()));
+  fs::create_directories(dir);
+  const fs::path python = dir / "python3";
+  std::ofstream(python) << "#!/bin/sh\necho 'Python 3.9.6'\n";
+  fs::permissions(python, fs::perms::owner_all);
+  Manifest m = parse_manifest(R"(
+name = "python"
+version = "3.12"
+protocol = "p"
+modes = ["session"]
+[native]
+requires = "python3"
+entry.session = ["python3"]
+)");
+  m.native_requires = python.string();
+  auto b = make_native_backend(dir);
+  CHECK(b->host_version(m) == "3.9.6");
+  m.native_requires = (dir / "nowhere").string();
+  CHECK(b->host_version(m).empty());
+  fs::remove_all(dir);
+}
+
+// [native] cannot: what to say where the program can't be installed (omc on a Mac)
+TEST_CASE("native: cannot says by system what to say instead of install", "[manifest]") {
+  const auto with = [](const std::string& cannot) {
+    return parse_manifest(
+        "name = \"omc\"\nversion = \"1\"\nprotocol = \"p\"\nmodes = [\"session\"]\n[native]\nrequires = \"omc\"\n"
+        "entry.session = [\"omc\"]\n" +
+        cannot);
+  };
+  CHECK(with("cannot = { macos = \"OpenModelica can't run on a Mac yet\" }").native_cannot.at("macos") == "OpenModelica can't run on a Mac yet");
+  CHECK(with("").native_cannot.empty());
+  CHECK_THROWS_WITH(with("cannot = { beos = \"no\" }"), Catch::Matchers::ContainsSubstring("not a system"));
+  CHECK_THROWS_WITH(with("cannot = \"no\""), Catch::Matchers::ContainsSubstring("a table"));
+  // the shipped omc says it for a Mac
+  CHECK(load_manifest(PAPERBOAT_SOURCE_RUNTIMES "/omc/runtime.toml").native_cannot.count("macos") == 1);
+}

@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -64,16 +65,35 @@ class NativeBackend final : public Backend {
 
   Availability probe() override {
 #ifdef _WIN32
-    return {false, "the native backend is not ported to Windows yet", false, false};
+    return {false, "the native backend is not ported to Windows yet", false, false, false, ""};
 #else
     std::string why;
     const std::string ro = ReadOnlyProject::mechanism(&why);
-    return {true, "processes on this host (environment cleaned, no sandbox; read-only projects: " + (ro.empty() ? "no, " + why : ro) + ")", false, false};
+    return {true, "processes on this host (environment cleaned, no sandbox; read-only projects: " + (ro.empty() ? "no, " + why : ro) + ")", false, false, true, ""};
 #endif
   }
 
   bool can_run(const Manifest& m) const override { return !m.native_requires.empty(); }
   bool has_image(const Manifest& m) override { return can_run(m) && !which(m.native_requires).empty(); }
+
+  // What runs natively is the host's own interpreter, whatever version the manifest pins: `python3 --version` says
+  // "Python 3.9.6", `julia --version` "julia version 1.11.9". Read once per program.
+  std::string host_version(const Manifest& m) override {
+    if (!can_run(m)) return "";
+    const std::string exe = which(m.native_requires);
+    if (exe.empty()) return "";
+#ifdef __APPLE__
+    // /usr/bin's python3 is a stub of the Command Line Tools: without them, running it asks the user to install them
+    if (exe.starts_with("/usr/bin/") && !ProcessRunner::run_sync({"/usr/bin/xcode-select", "-p"}, {}, {}, std::chrono::seconds(5)).ok()) return "";
+#endif
+    std::lock_guard lock(versions_mutex_);
+    if (const auto it = versions_.find(exe); it != versions_.end()) return it->second;
+    const auto r = ProcessRunner::run_sync({exe, "--version"}, {}, {}, std::chrono::seconds(20));
+    std::smatch v;
+    const std::string said = r.stdout_text + "\n" + r.stderr_text;
+    static const std::regex number(R"(\d+(\.\d+)+)");
+    return versions_[exe] = r.ok() && std::regex_search(said, v, number) ? v.str() : "";
+  }
 
   ProcessResult pull(const Manifest& m, ProcessOutputCallback) override {
     ProcessResult r;
@@ -307,6 +327,8 @@ class NativeBackend final : public Backend {
 #endif
   }
 
+  std::mutex versions_mutex_;
+  std::map<std::string, std::string> versions_;  // by program path
   fs::path state_;
   std::mutex mutex_;
   std::map<std::string, int> exits_;

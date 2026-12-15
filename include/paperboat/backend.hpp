@@ -23,6 +23,8 @@ struct Availability {
   std::string detail;   // why not, or the engine's version
   bool rootless = false;
   bool selinux = false;
+  bool installed = false;  // not ok, yet its program is here: an engine whose daemon or VM isn't running
+  std::string reason;      // what the probe said, for paperboatd's log ("" when detail says it all)
 };
 
 // Everything a backend needs to start one runtime instance.
@@ -65,6 +67,9 @@ class Backend {
   virtual Availability probe() = 0;
   virtual bool can_run(const Manifest& m) const = 0;
   virtual bool has_image(const Manifest& m) = 0;  // native: true when `requires` is on PATH
+  // The version that runs the manifest here when it isn't the manifest's own (native: the host's interpreter, as
+  // `<requires> --version` says it); "" for an image, or when it can't be read.
+  virtual std::string host_version(const Manifest&) { return ""; }
   virtual ProcessResult pull(const Manifest& m, ProcessOutputCallback progress = nullptr) = 0;
   // The exact command start() runs: shown by the Launcher, asserted by tests.
   virtual std::vector<std::string> command(const LaunchSpec& spec) const = 0;

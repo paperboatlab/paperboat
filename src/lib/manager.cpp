@@ -137,34 +137,108 @@ Backend* Manager::backend_named(const std::string& name) {
   return nullptr;
 }
 
-Backend* Manager::pick_backend(const Manifest& m, const std::string& want, std::string& why, bool readonly) {
+namespace {
+
+// "podman, docker or julia"; "docker and podman"
+std::string listed(const std::vector<std::string>& names, const std::string& last) {
+  std::string out;
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    if (i > 0) out += i + 1 == names.size() ? " " + last + " " : ", ";
+    out += names[i];
+  }
+  return out;
+}
+
+}  // namespace
+
+std::string this_system() {
+#if defined(__APPLE__)
+  return "macos";
+#elif defined(_WIN32)
+  return "windows";
+#else
+  return "linux";
+#endif
+}
+
+NoBackend::NoBackend(std::string runtime_, std::string state_, std::string fix_, std::string detail_)
+    : std::runtime_error(runtime_ + " can't run here, as " + state_ + (fix_.empty() ? "" : ": " + fix_)),
+      runtime(std::move(runtime_)),
+      state(std::move(state_)),
+      fix(std::move(fix_)),
+      detail(std::move(detail_)) {}
+
+bool Manager::serves(const std::string& backend, const std::string& mode) const {
+  if (options_.order_given || options_.system != "macos" || backend == "native") return true;
+  return mode != "session" && mode != "station";  // the socket doesn't cross a Mac's VM (paperboat#1)
+}
+
+Backend* Manager::pick_backend(const Manifest& m, const std::string& want, const std::string& mode, bool readonly) {
   std::vector<std::string> order = want.empty() ? options_.backend_order : std::vector<std::string>{want};
+  if (want.empty()) std::erase_if(order, [&](const std::string& name) { return !serves(name, mode); });
+  // what the sentence says: engines installed but not running, ones that stopped answering, what isn't here at all
+  std::vector<std::string> details, stopped, failing, absent, refusing;
+  std::string install_engine, install_native, cannot;
   for (const auto& name : order) {
     Backend* b = backend_named(name);
     if (!b) {
-      why += name + ": not configured; ";
+      details.push_back(name + ": not configured");
       continue;
     }
     if (const std::string no = unavailable(name); !no.empty()) {
-      why += name + ": " + no + "; ";
+      const auto& a = availability_[name];
+      details.push_back(name + ": " + (a.reason.empty() ? no : a.reason));
+      if (!b->can_run(m)) continue;       // nothing to say of it: it couldn't run this one anyway
+      if (a.ok) failing.push_back(name);  // it worked, then its listings failed
+      else if (a.installed) stopped.push_back(name);
+      else if (name == "native") failing.push_back(name);
+      else {
+        absent.push_back(name);
+        if (install_engine.empty()) install_engine = name == "podman" ? "podman (podman.io)" : name;
+      }
       continue;
     }
     if (!b->can_run(m)) {
-      why += name + ": " + m.id() + " has no recipe for it; ";
+      details.push_back(name + ": " + m.id() + " has no recipe for it");
       continue;
     }
     if (name == "native" && !b->has_image(m)) {
-      why += "native: " + m.native_requires + " is not on PATH; ";
+      details.push_back("native: " + m.native_requires + " is not on PATH");
+      if (const auto it = m.native_cannot.find(options_.system); it != m.native_cannot.end()) {
+        cannot = it->second;  // nothing to install on this system ("OpenModelica can't run on a Mac yet")
+        continue;
+      }
+      absent.push_back(m.native_requires);
+      install_native = m.name + " " + m.version;
       continue;
     }
     std::string no;
     if (name == "native" && readonly && ReadOnlyProject::mechanism(&no).empty()) {
-      why += "native: cannot keep a read-only project read-only here (" + no + "); podman or docker can; ";
+      details.push_back("native: cannot keep a read-only project read-only here (" + no + "); podman or docker can");
+      refusing.push_back(m.native_requires);
       continue;
     }
     return b;
   }
-  return nullptr;
+  std::string detail;
+  for (const auto& d : details) detail += (detail.empty() ? "" : "; ") + d;
+  if (!cannot.empty() && stopped.empty() && failing.empty() && absent.empty() && refusing.empty())
+    throw NoBackend(m.name + " " + m.version, cannot, "", detail);
+  if (!cannot.empty()) absent.push_back(m.native_requires);
+  std::vector<std::string> state;
+  if (!stopped.empty()) state.push_back(listed(stopped, "and") + (stopped.size() == 1 ? " is" : " are") + " installed but not running");
+  if (!failing.empty()) state.push_back(listed(failing, "and") + (failing.size() == 1 ? " isn't" : " aren't") + " answering");
+  if (!refusing.empty()) state.push_back(listed(refusing, "and") + " can't keep a read-only folder read-only here");
+  if (!absent.empty()) state.push_back("there is no " + listed(absent, "or"));
+  if (state.empty()) state.push_back(m.image_ref.empty() ? "nothing here can run it" : "it runs only in podman or docker");  // no backend in the order has a recipe for it
+  std::vector<std::string> fixes;
+  if (!stopped.empty()) fixes.push_back("start " + listed(stopped, "or"));
+  else if (!failing.empty()) fixes.push_back("restart " + listed(failing, "or"));
+  if (refusing.empty() && !install_native.empty() && !install_engine.empty()) fixes.push_back("install " + install_engine + " or " + install_native);
+  else if (!install_engine.empty()) fixes.push_back("install " + install_engine);
+  else if (refusing.empty() && !install_native.empty()) fixes.push_back("install " + install_native);
+  if (fixes.empty()) fixes.push_back("install podman (podman.io)");  // the engine Paperboat runs its images in first
+  throw NoBackend(m.name + " " + m.version, listed(state, "and"), fixes.size() == 2 ? fixes[0] + ", or " + fixes[1] : fixes[0], detail);
 }
 
 json Manager::acquire(const AcquireRequest& req, int client) {
@@ -205,9 +279,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   if (req.readonly && req.policy.writable_project)
     throw std::runtime_error("a read-only project can't also be writable (policy.writable_project)");
 
-  std::string why;
-  Backend* backend = pick_backend(*m, req.backend, why, req.readonly);
-  if (!backend) throw std::runtime_error("no backend can run " + m->id() + ": " + why);
+  Backend* backend = pick_backend(*m, req.backend, req.mode, req.readonly);
   if (backend->name() != "native" && !m->pinned() && !req.allow_unpinned)
     throw std::runtime_error(m->id() + " is not pinned to an image digest (" + m->source.string() +
                              "); refusing to run a moving tag");
@@ -665,14 +737,14 @@ std::size_t Manager::running() const {
 json Manager::backends() {
   json out = json::array();
   if (!probed()) {  // hello and ping answer at once: what each can do isn't known yet
-    for (auto& b : backends_) out.push_back({{"name", b->name()}, {"available", false}, {"detail", "still being probed"}, {"probing", true}, {"rootless", false}, {"selinux", false}, {"listed", true}});
+    for (auto& b : backends_) out.push_back({{"name", b->name()}, {"available", false}, {"installed", false}, {"detail", "still being probed"}, {"probing", true}, {"rootless", false}, {"selinux", false}, {"listed", true}});
     return out;
   }
   for (auto& b : backends_) {
     const auto& a = availability_[b->name()];
     const std::string no = unavailable(b->name());
     std::lock_guard lock(unlisted_mutex_);
-    out.push_back({{"name", b->name()}, {"available", no.empty()}, {"detail", no.empty() ? a.detail : no}, {"rootless", a.rootless}, {"selinux", a.selinux}, {"listed", !unlisted_.contains(b->name())}});
+    out.push_back({{"name", b->name()}, {"available", no.empty()}, {"installed", no.empty() || a.ok || a.installed}, {"detail", no.empty() ? a.detail : no}, {"rootless", a.rootless}, {"selinux", a.selinux}, {"listed", !unlisted_.contains(b->name())}});
   }
   return out;
 }
@@ -697,7 +769,12 @@ json Manager::runtimes() {
           have_image_.insert(key);
         }
       }
-      on[b->name()] = {{"usable", ok}, {"ready", ready}};
+      // sessions: whether it runs this runtime's sessions and stations here (not a container on a Mac)
+      on[b->name()] = {{"usable", ok}, {"ready", ready}, {"sessions", serves(b->name(), "session")}};
+      // natively the host's own interpreter runs, not the version the manifest pins: the one a user sees run
+      if (ready) {
+        if (const std::string v = b->host_version(m); !v.empty()) on[b->name()]["version"] = v;
+      }
     }
     j["backends"] = on;
     out.push_back(std::move(j));
@@ -835,9 +912,7 @@ json Manager::pull(const std::string& runtime, const std::string& backend, Proce
   wait_probed();
   const Manifest* m = catalog_.resolve(runtime);
   if (!m) throw std::runtime_error("unknown runtime \"" + runtime + "\"");
-  std::string why;
-  Backend* b = pick_backend(*m, backend, why);
-  if (!b) throw std::runtime_error("no backend can run " + m->id() + ": " + why);
+  Backend* b = pick_backend(*m, backend, "exec");  // an image is pulled for every mode
   emit({{"event", "runtime.pulling"}, {"runtime", m->id()}, {"backend", b->name()}});
   const auto r = b->pull(*m, progress);
   if (!r.ok()) {
