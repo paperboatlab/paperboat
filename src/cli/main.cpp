@@ -1068,7 +1068,7 @@ std::vector<update::Asset> release_files(const json& rel);
 // An app's archive among a release's files for `platform`: `<app>-<version>-<os>-<cpu>.tar.gz`, or for Linux x86_64 the plain
 // `<app>-<version>.tar.gz` of the releases before per-platform names (pb#415); files.end() when it has none.
 std::vector<update::Asset>::const_iterator find_archive(const std::vector<update::Asset>& files, const std::string& app, const std::string& version,
-                                                         const std::string& platform) {
+                                                        const std::string& platform) {
   auto it = std::ranges::find(files, app + "-" + version + "-" + platform + ".tar.gz", &update::Asset::name);
   if (it == files.end() && platform == "linux-x86_64") it = std::ranges::find(files, app + "-" + version + ".tar.gz", &update::Asset::name);
   return it;
