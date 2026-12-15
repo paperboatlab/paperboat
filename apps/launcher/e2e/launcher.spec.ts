@@ -609,7 +609,7 @@ test('settings: the theme, the channel and the keys, from the rail foot or Ctrl+
   await settings.getByRole('button', {name: 'Launcher'}).click();
   await expect(settings.getByRole('radiogroup', {name: 'Update channel'})).toBeVisible();
   await settings.getByRole('button', {name: 'Shortcuts'}).click();
-  await expect(settings).toContainText('Ctrl K');
+  await expect(settings).toContainText(process.platform === 'darwin' ? '⌘ K' : 'Ctrl K'); // the kit's describe: ⌘ on a Mac
   await shot('settings-shortcuts');
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);
