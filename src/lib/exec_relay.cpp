@@ -141,9 +141,10 @@ void ExecRelay::run() {
   }
   std::memcpy(sa.sun_path, tmp.c_str(), tmp.size() + 1);
   ::unlink(tmp.c_str());
-  const mode_t old = ::umask(0177);  // the user's alone, as every socket of paperboatd's
-  const bool bound = ::bind(listen_fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0 && ::listen(listen_fd, 64) == 0;
-  ::umask(old);
+  // The user's alone, as every socket of paperboatd's: chmod before the rename, never the umask, which is the process's
+  // and would change the mode of what paperboatd's other threads make meanwhile.
+  const bool bound = ::bind(listen_fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0 &&
+                     ::chmod(tmp.c_str(), 0600) == 0 && ::listen(listen_fd, 64) == 0;
   std::error_code ec;
   if (bound) fs::rename(tmp, socket_, ec);
   if (!bound || ec) {

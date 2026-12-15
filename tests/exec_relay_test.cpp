@@ -18,6 +18,7 @@
 #ifndef _WIN32
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -183,6 +184,40 @@ TEST_CASE("exec relay: a runtime that never listens leaves no socket, and the re
     CHECK_FALSE(gone.listening());
   }
   CHECK_FALSE(fs::exists(dir / "runtime.sock"));
+  fs::remove_all(dir);
+}
+// paperboatd starts a relay on a thread at every lease, while its other threads make folders and files: the relay must
+// not change the process's umask (a folder made meanwhile came out 0600, its owner unable to enter it).
+TEST_CASE("exec relay: starting leaves the umask alone, so folders made meanwhile have their usual mode", "[exec-relay]") {
+  const fs::path dir = fs::temp_directory_path() / ("pb-relay-umask-" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  fs::create_directories(dir / "made");
+  Echo runtime(dir / "inner.sock");
+  const mode_t mask = ::umask(022);
+  ::umask(mask);
+  const mode_t usual = 0777 & ~mask;
+
+  std::atomic<bool> stop{false};
+  std::atomic<int> made{0}, wrong{0};
+  std::thread maker([&] {
+    while (!stop) {
+      const fs::path f = dir / "made" / std::to_string(made++);
+      if (::mkdir(f.c_str(), 0777) != 0) continue;
+      struct stat st{};
+      if (::stat(f.c_str(), &st) == 0 && (st.st_mode & 07777) != usual) ++wrong;
+      ::rmdir(f.c_str());
+    }
+  });
+  for (int i = 0; i < 40; ++i) {
+    const fs::path outer = dir / ("runtime-" + std::to_string(i) + ".sock");
+    ExecRelay relay({"env"}, outer, runtime.path.string());
+    REQUIRE(eventually([&] { return relay.listening(); }));
+    CHECK((fs::status(outer).permissions() & fs::perms::all) == (fs::perms::owner_read | fs::perms::owner_write));
+  }
+  stop = true;
+  maker.join();
+  CHECK(made > 0);
+  CHECK(wrong == 0);
   fs::remove_all(dir);
 }
 #endif
