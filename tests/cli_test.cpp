@@ -3166,7 +3166,9 @@ TEST_CASE("a runtime's add-on from <git url>@<tag> is the repository at the tag'
                          "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%%.*}\"; '\n"
                          "add_url_rev = 'n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%%.*}\"; '\n"
                          "remove = 'rm -f \"$L/{name}\"; '\n"
-                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+                         // FROM <name> folder <where>: the runtime says a package is a folder's (as Julia's Pkg does for a developed one)
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] || continue; n=${f##*/}; echo \"PKG $n 1\"; "
+                         "[ \"$n\" = Dev ] && echo \"FROM $n folder /home/me/my dev/$n\"; done; true'\n";
   REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
   const fs::path repo = kHome / "repos" / "TagLib.jl";
   fs::remove_all(repo);
@@ -3203,6 +3205,26 @@ TEST_CASE("a runtime's add-on from <git url>@<tag> is the repository at the tag'
   CHECK(rec["source"] == url + "@v0.2.0");
   CHECK(rec["commit"] == one);
   CHECK(rec["version"] == "1");
+  // `package list` says where each package is from when it is not the registry's: Paperboat's record (a git address), or
+  // the runtime's own FROM line (a folder); a registry's has no `from`
+  std::ofstream(given.parent_path() / "Dev") << "dev\n";
+  std::ofstream(given.parent_path() / "Plain") << "registry\n";
+  json listed = json::parse(cli({"package", "list", "tagrt", "--json"}, {}, kNative).stdout_text)["packages"];
+  const auto from = [&](const std::string& name) {
+    for (const auto& p : listed)
+      if (p["name"] == name) return p.contains("from") ? p["from"] : json("none");
+    return json("missing");
+  };
+  CHECK(from("TagLib") == json{{"kind", "git"}, {"where", url + "@v0.2.0"}});
+  CHECK(from("Dev") == json{{"kind", "folder"}, {"where", "/home/me/my dev/Dev"}});
+  CHECK(from("Plain") == "none");
+  // one added by its registry name is recorded with that name as its source: no `from`
+  REQUIRE(cli({"addon", "add", "tag-lib", "Known"}, {}, kNative).ok());
+  listed = json::parse(cli({"package", "list", "tagrt", "--json"}, {}, kNative).stdout_text)["packages"];
+  CHECK(from("Known") == "none");
+  REQUIRE(cli({"addon", "remove", "tag-lib", "Known"}, {}, kNative).ok());
+  fs::remove(given.parent_path() / "Dev");
+  fs::remove(given.parent_path() / "Plain");
 
   // the tag moved: the same add says so, and pins where it is now
   git({"tag", "-f", "-a", "-m", "moved", "v0.2.0", two});

@@ -3601,6 +3601,10 @@ Failure no_user_scope(const std::string& runtime) { return say("paperboat.msg.no
 
 json last_packages = json::array();  // what the last packages() listed: {name, version}, for the record of an add
 
+// Where a runtime's packages came from by Paperboat's own record: name -> {kind: "folder"|"git", where}, for the kinds
+// the runtime takes (defined with the record, below).
+json recorded_origins(const std::string& runtime);
+
 // The user scope (pb#257), once for every folder: the only one (the owner, 2026-12-06). --project is refused before
 // this; only an add-on recorded in a folder from before (package doctor --fix, package update) still names one.
 int packages(Args& a, const std::string& op) {
@@ -3665,7 +3669,7 @@ int packages(Args& a, const std::string& op) {
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
   if (code != 0) throw say("paperboat.msg.command-failed", {{"command", a.cmd->name}, {"code", std::to_string(code)}, {"log", tail_of(out)}});
-  json pkgs = json::array();
+  json pkgs = json::array(), told = json::object();
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
     if (line.starts_with("PKG ")) {
@@ -3673,7 +3677,21 @@ int packages(Args& a, const std::string& op) {
       std::string n, v;
       l >> n >> v;
       pkgs.push_back({{"name", n}, {"version", v}});
+    } else if (line.starts_with("FROM ")) {  // "FROM <name> <folder|git> <where>": a package not from the registry
+      std::istringstream l(line.substr(5));
+      std::string n, kind, where;
+      l >> n >> kind;
+      std::getline(l >> std::ws, where);
+      if ((kind == "folder" || kind == "git") && !n.empty()) told[n] = {{"kind", kind}, {"where", where}};
     }
+  if (op == "list") {  // `from`: only a package that is not the registry's has one (folder, git); the rest are left out
+    const json recorded = recorded_origins(runtime);
+    for (auto& p : pkgs) {
+      const std::string n = p["name"];
+      if (told.contains(n)) p["from"] = told[n];
+      else if (recorded.contains(n)) p["from"] = recorded[n];
+    }
+  }
   last_packages = pkgs;
   const std::string note = op == "add" ? pk.note : "";
   if (a.json_out)
@@ -4092,6 +4110,23 @@ void save_all(const State& s) {
 }
 
 std::vector<toml::table> load_state() { return load_all().addons; }
+
+json recorded_origins(const std::string& runtime) {
+  json out = json::object();
+  std::set<std::string> kinds;
+  for (const auto& k : declared_kinds())
+    if (k.runtime == runtime) kinds.insert(k.kind);
+  if (kinds.empty()) return out;
+  for (const auto& r : load_all().addons) {
+    const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), src = r["source"].value_or(std::string());
+    if (!kinds.contains(kind) || name.empty() || src.empty()) continue;
+    // what was typed: an absolute folder, a git address (url@tag), else the registry's name (or a doctor's note)
+    const bool folder = src.front() == '/' || (src.size() > 2 && src[1] == ':' && (src[2] == '\\' || src[2] == '/'));
+    const bool git = src.find("://") != std::string::npos || src.starts_with("git@");
+    if (folder || git) out[name] = {{"kind", folder ? "folder" : "git"}, {"where", src}};
+  }
+  return out;
+}
 
 void save_state(const std::vector<toml::table>& rows) {
   State s = load_all();

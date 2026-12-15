@@ -50,7 +50,10 @@ std::pair<std::vector<std::string>, json> before(const std::string& lang, const 
       body += "Pkg.offline(true); Pkg.rm(\"" + name + "\"); ";
       policy = {{"writable_project", true}};
     }
-    body += "for p in values(Pkg.dependencies()); p.is_direct_dep && println(\"PKG \", p.name, \" \", something(p.version, \"\")); end";
+    body +=
+        "for p in values(Pkg.dependencies()); p.is_direct_dep || continue; println(\"PKG \", p.name, \" \", something(p.version, \"\")); "
+        "p.is_tracking_path && println(\"FROM \", p.name, \" folder \", p.source); "
+        "p.is_tracking_repo && println(\"FROM \", p.name, \" git \", something(p.git_source, \"\")); end";
     cmd = {"julia", "--startup-file=no", "-e", body};
   } else if (lang == "omc") {
     // Modelica libraries: omc's package manager into ~/.openmodelica/libraries (HOME is the package
