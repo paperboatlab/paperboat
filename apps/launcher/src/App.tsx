@@ -53,7 +53,7 @@ import {Packages} from './Packages.tsx';
 import {noteEvent, onDetails, type Details} from './notes.ts';
 import {HELP, docsAt, f1, toast} from './docs.ts';
 import type {MessageId} from './messages.ts';
-import {KEYS, MENUS} from './keys.ts';
+import {KEYS, MENUS, SEARCH_KEY, SETTINGS_KEY} from './keys.ts';
 
 // what the Launcher ships beyond the kit (About lists the kit's after these)
 const OWN: Credit[] = [
@@ -214,10 +214,10 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (chordMatches({key: 'k', ctrl: true}, e)) {
+      if (chordMatches(SEARCH_KEY, e)) {
         e.preventDefault();
         setSearch(s => !s);
-      } else if (chordMatches({key: ',', ctrl: true}, e)) {
+      } else if (chordMatches(SETTINGS_KEY, e)) {
         e.preventDefault();
         setSettings('general');
       } else if (e.key === 'F1') {
