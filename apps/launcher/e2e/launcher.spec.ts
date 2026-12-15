@@ -424,7 +424,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
       .catch(() => {});
   const settings = page.getByRole('dialog', {name: 'Settings'});
   const pick = async (theme: string, scale: string) => {
-    await page.keyboard.press('Control+,');
+    await page.keyboard.press('ControlOrMeta+,');
     await settings.getByRole('radio', {name: theme}).click();
     await settings.getByRole('radio', {name: new RegExp(`^${scale}`)}).click();
     await page.keyboard.press('Escape');
@@ -474,7 +474,7 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
   const commands = JSON.parse(
     execFileSync(bin, ['help', '--json'], {env: {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_DATA_DIR: data}}).toString(),
   ) as {name: string; tui: boolean}[];
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('ControlOrMeta+k');
   const box = page.getByRole('combobox');
   for (const c of commands.filter(x => !x.tui)) {
     await box.fill(c.name);
@@ -579,7 +579,7 @@ test('help: F1 in the rail, a page or a dialog opens its page in the Interface r
   await f1('launcher.panel.rail');
   await page.locator('main.pages').locator('button, input, [tabindex]').first().focus();
   await f1('launcher.page.apps');
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   const settings = page.getByRole('dialog', {name: 'Settings'});
   await expect(settings).toBeVisible();
   await settings.getByRole('radio').first().focus();
@@ -614,7 +614,7 @@ test('settings: the theme, the channel and the keys, from the rail foot or Ctrl+
   await shot('settings-shortcuts');
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   await settings.getByRole('radio', {name: 'System'}).click();
   await page.keyboard.press('Escape');
 });
@@ -629,7 +629,7 @@ test('settings: the interface scale zooms the window, its keys stay in sight', a
       .click({timeout: 2000})
       .catch(() => {}); // some leave on their own meanwhile
   await expect(page.locator('.toast')).toHaveCount(0);
-  await page.keyboard.press('Control+,');
+  await page.keyboard.press('ControlOrMeta+,');
   const settings = page.getByRole('dialog', {name: 'Settings'});
   const zoom = () => app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
   for (const [name, factor] of [
@@ -649,7 +649,7 @@ test('settings: the interface scale zooms the window, its keys stay in sight', a
       expect((await keys)!.x + (await keys)!.width).toBeLessThanOrEqual(width);
     }
     await shot(`scale-${factor * 100}`);
-    await page.keyboard.press('Control+,');
+    await page.keyboard.press('ControlOrMeta+,');
   }
   await page.keyboard.press('Escape');
   await page.setViewportSize({width: 1440, height: 900});

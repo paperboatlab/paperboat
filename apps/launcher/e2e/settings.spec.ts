@@ -53,7 +53,7 @@ test('an old localStorage theme moves into settings.json once', async () => {
 });
 
 test('Settings › General is the kit pane: theme, size, other apps; a change lands in settings.json', async () => {
-  await page.keyboard.press('Control+Comma');
+  await page.keyboard.press('ControlOrMeta+Comma');
   const settings = page.getByRole('dialog', {name: 'Settings'});
   for (const label of ['Interface scale', "Open other apps' files", 'Keep the previous app running'])
     await expect(settings).toContainText(label);
@@ -74,7 +74,7 @@ test('a write that gets no answer in 10 s (its lock held) is killed: the page sh
   // another writer holds settings.json's lock (flock, as the CLI takes it) for 14 s
   const holder = spawn('flock', [join(home, 'settings.json.lock'), 'sleep', '14'], {stdio: 'ignore'});
   await new Promise(r => setTimeout(r, 300));
-  await page.keyboard.press('Control+Comma');
+  await page.keyboard.press('ControlOrMeta+Comma');
   const settings = page.getByRole('dialog', {name: 'Settings'});
   await settings.getByRole('radio', {name: 'Morph in this window'}).click(); // the file says window
   await expect(settings.getByRole('radio', {name: 'Morph in this window'})).toBeChecked();

@@ -40,3 +40,25 @@ test("no key label the Launcher writes spells Ctrl itself: each goes through the
   }
   assert.deepEqual(found, []);
 });
+
+test("Ctrl K and Ctrl , take ⌘ on a Mac, never Control (Control K is the text fields' own), and Ctrl elsewhere", async () => {
+  const {chordMatches} = await import('@paperboatlab/ui');
+  const {SEARCH_KEY, SETTINGS_KEY} = await import('../src/keys.ts');
+  const key = (k: string, mods: {ctrlKey?: boolean; metaKey?: boolean}) => ({
+    key: k,
+    code: '',
+    altKey: false,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    ...mods,
+  });
+  for (const [chord, k] of [
+    [SEARCH_KEY, 'k'],
+    [SETTINGS_KEY, ','],
+  ] as const) {
+    assert.equal(chordMatches(chord, key(k, {metaKey: true}), true), true, `⌘ ${k} on a Mac`);
+    assert.equal(chordMatches(chord, key(k, {ctrlKey: true}), true), false, `Control ${k} on a Mac`);
+    assert.equal(chordMatches(chord, key(k, {ctrlKey: true}), false), true, `Ctrl ${k} on Linux`);
+  }
+});
