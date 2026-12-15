@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -94,6 +95,11 @@ struct Lease {
   // folder, `ipc`), and the relay listening at <ipc>/runtime.sock for a session or a station
   std::string inner_ipc;
   std::shared_ptr<ExecRelay> relay;
+  // Natively although an engine comes first in the order: why ("Colima isn't running: run `colima start`"), for the user
+  std::string why_native;
+  std::string emulated;                 // "amd64 on arm64": the image isn't for the engine's CPU; "" when it is
+  // The folder check (paperboat#1): the user's folders the container checked, and the probes written into empty ones
+  std::vector<fs::path> checked, probes;
 };
 
 nlohmann::json to_json(const Lease& l);
@@ -101,13 +107,19 @@ nlohmann::json to_json(const Lease& l);
 struct ManagerOptions {
   std::chrono::seconds idle_timeout{300};
   std::vector<std::string> backend_order{"podman", "docker", "native"};  // container first
-  // On a Mac a container can't serve a session or a station: the runtime's socket doesn't cross the VM (paperboat#1).
-  // There, unless the order was given (order_given: PAPERBOAT_BACKENDS), every lease of a runtime that has sessions or
-  // stations skips podman and docker, its exec leases too: what installs its packages (add and remove, a folder's or the
-  // user's) runs where its sessions run, so they can import them. A runtime with exec only (wasm-build: module build)
-  // keeps them. A backend a request names is always obeyed.
+  // A Mac behaves as Linux does (owner, 2026-12-15, paperboat#1): sessions, stations and their exec leases go to podman,
+  // then docker, then natively, the containers reached through the exec transport. The system says what a user is told
+  // ("on this Mac") and whether a container's folders are checked (check_folders) and its venv kept apart.
   std::string system = this_system();
-  bool order_given = false;
+  bool order_given = false;  // PAPERBOAT_BACKENDS: obeyed as given
+  // The one place that decides whether stations run in containers on a host whose engines run in a VM (a Mac): true,
+  // as sessions do (owner, 2026-12-15). false sends them natively there, unless the order was given.
+  bool stations_in_containers = true;
+  // The folder check (LaunchSpec::checks): on a host whose engines run in a VM, which may not share a folder; nullopt:
+  // where the system isn't Linux
+  std::optional<bool> check_folders;
+  // How long acquire waits for a container's check to have run before it removes a probe (an empty folder's)
+  std::chrono::milliseconds check_wait{10000};
   std::string daemon_id;                // "<boot id>:<pid>"; the label every instance carries
   fs::path state;                       // lease folders, deps volumes
   // Lease ipc folders (<ipc>/<lease>): a short path, as a socket's holds 108 bytes and state can be long; this manager's
@@ -138,6 +150,12 @@ class Manager {
   void tick();
   // A backend whose listings fail this many times in a row is passed over until one works (pb#109).
   static constexpr int kUnlistedLimit = 3;
+  // A VM engine's machine that this paperboatd (or an earlier one: the record is in the state folder) started, stopped
+  // when paperboatd exits idle: only while it is still the start paperboatd made (the user hasn't restarted it since) and
+  // nothing but paperboat's containers runs in it. Returns what it did, for the log ("" when nothing was recorded).
+  std::string stop_started_machine();
+  // podman machine init, for `paperboat runtime machine init`: progress lines to `progress`. Throws with the error.
+  nlohmann::json init_machine(ProcessOutputCallback progress);
   // Remove instances labelled with a daemon that is no longer running. Returns their names.
   std::vector<std::string> reap(const std::function<bool(const std::string& daemon_id)>& daemon_alive);
   // With ManagerOptions::probe_later: probe every backend, then reap, then let the leases start (acquire waits for it,
@@ -170,10 +188,23 @@ class Manager {
   const Catalog& catalog() const { return catalog_; }
 
  private:
-  // The first backend of the order (or `want`) that can run m; none: throws NoBackend.
-  Backend* pick_backend(const Manifest& m, const std::string& want, bool readonly = false);
-  // Whether a backend serves the runtime's leases here, by default (the Mac rule above).
-  bool serves(const std::string& backend, const Manifest& m) const;
+  // The first backend of the order (or `want`) that can run m; none: throws NoBackend. When it is native although an
+  // engine came first, `why_native` says why that engine couldn't, as a user can act on it.
+  Backend* pick_backend(const Manifest& m, const std::string& want, const std::string& mode, bool readonly = false,
+                        std::string* why_native = nullptr);
+  // Whether a backend serves the runtime's leases of a mode here by default (ManagerOptions::stations_in_containers).
+  bool serves(const std::string& backend, const Manifest& m, const std::string& mode) const;
+  // Before a lease or a pull: a VM engine first in the order whose machine is stopped is started (engine.starting), one
+  // with no machine yet is offered (engine.machine_missing). Outside the manager's lock: a start takes about 10 s.
+  void start_machines(const Manifest& m, const std::string& want, const std::string& mode);
+  Availability availability(const std::string& backend) const;  // a copy, under availability_mutex_
+  // What a user does about an engine that is installed but can't run now ("open Docker Desktop"), for messages
+  std::string start_fix(const std::string& backend) const;
+  bool check_folders() const { return options_.check_folders.value_or(options_.system != "linux"); }
+  // A container's exit kFolderNotShared: the sentence naming the folders and how to share them with the engine's VM
+  std::string not_shared(const std::string& runtime, const std::string& backend, const std::vector<fs::path>& folders) const;
+  // packages.native_only: what the host's venv has that the container's lacks, said once
+  void tell_native_only(const Manifest& m, const LaunchSpec& spec, const std::string& lease);
   Backend* backend_named(const std::string& name);
   void stop_lease(Lease& l, const std::string& why);
   std::optional<bool> instance_running(const std::string& backend, const std::string& instance);  // listed as running; nullopt: can't say
@@ -202,6 +233,13 @@ class Manager {
   Catalog catalog_;
   std::vector<std::unique_ptr<Backend>> backends_;
   std::map<std::string, Availability> availability_;  // one entry per backend from the constructor on: never grows
+  mutable std::mutex availability_mutex_;              // last of all the locks: availability_ and engine_notes_
+  std::map<std::string, std::string> engine_notes_;    // why an engine can't run now, beyond its probe (no machine yet…)
+  std::mutex machine_mutex_;                           // one machine start (or init) at a time
+  std::set<std::string> told_;                         // events said once per daemon (an emulated runtime, packages)
+  std::mutex told_mutex_;
+  std::map<std::string, std::string> image_arch_;      // by backend and image
+  fs::path machine_record() const { return options_.state / "machine.json"; }
   mutable std::mutex probe_mutex_;                     // first of all the locks; guards availability_ while probing
   mutable std::condition_variable probe_cv_;
   bool probed_ = true, ready_ = true;  // availability_ is filled; and the reap after it is done

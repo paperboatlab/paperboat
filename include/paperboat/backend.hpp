@@ -25,7 +25,22 @@ struct Availability {
   bool selinux = false;
   bool installed = false;  // not ok, yet its program is here: an engine whose daemon or VM isn't running
   std::string reason;      // what the probe said, for paperboatd's log ("" when detail says it all)
+  // What the engine runs in on this host, for what a user is told to do: "podman machine", "Colima", "Docker Desktop";
+  // "" when it runs on the host itself (Linux) or can't be told
+  std::string vm;
+  std::string arch;        // the engine's CPU, as images name it ("arm64", "amd64"); "" when unknown
 };
+
+// A VM engine's machine (podman machine on a Mac, paperboat#1): what paperboatd starts, offers to make and stops.
+struct Machine {
+  std::string name;        // "podman-machine-default"
+  bool running = false;
+  std::string started;     // when it last started (podman's LastUp): who started it since is told by this changing
+};
+
+// The exit code of a container whose folder check failed (LaunchSpec::checks): a folder of the user's that the engine's
+// VM doesn't share, so the container would see it empty.
+constexpr int kFolderNotShared = 86;
 
 // Everything a backend needs to start one runtime instance.
 struct LaunchSpec {
@@ -45,6 +60,17 @@ struct LaunchSpec {
   // The exec transport (paperboat#1, exec_relay.hpp): the ipc folder is a tmpfs in the container, not the host's `ipc`,
   // and the runtime offers its socket alone (PAPERBOAT_TRANSPORTS=uds): paperboatd relays it through `exec`.
   bool relayed = false;
+  // Folders mounted over a part of a package volume (host, container): a container on a host of another system gets
+  // `<name>-linux` where the host keeps its own (a Python venv on a Mac, paperboat#1; the manifest's [deps] per_system).
+  struct Overlay {
+    fs::path host;
+    std::string container;
+    bool readonly = false;
+  };
+  std::vector<Overlay> overlays;
+  // The folder check (paperboat#1): paths in the container that must exist (or be a link) before the entry runs, one per
+  // folder of the user's the lease mounts; the container exits 86 when one is missing (a folder its VM doesn't share).
+  std::vector<std::string> checks;
   std::map<std::string, std::string> labels;
   fs::path log;                         // native: where output goes
 };
@@ -92,10 +118,28 @@ class Backend {
   virtual std::vector<std::string> exec_command(const std::string& /*instance*/, const std::vector<std::string>& /*argv*/) const {
     return {};
   }
+  // The image's CPU as the engine has it ("amd64"); "" when unknown. Compared with Availability::arch: emulated or not.
+  virtual std::string image_arch(const Manifest&) { return ""; }
+
+  // Machines (paperboat#1): an engine that runs in a VM of its own that paperboatd may start (podman machine on a Mac).
+  // nullopt: this engine has none to manage here (docker, podman on Linux) or the program isn't there; a Machine with
+  // no name: it has none yet.
+  virtual std::optional<Machine> machine() { return std::nullopt; }
+  // "" when it started (or was running), else the engine's error, its last line.
+  virtual std::string start_machine(const std::string& /*name*/) { return "not supported"; }
+  virtual std::string stop_machine(const std::string& /*name*/) { return "not supported"; }
+  // Make one (podman machine init): its download's progress to `progress`. "" when made, else the error.
+  virtual std::string init_machine(ProcessOutputCallback /*progress*/) { return "not supported"; }
+  // Containers in the engine that aren't paperboat's (no paperboat.daemon label): nullopt when it can't say.
+  virtual std::optional<int> others_running() { return std::nullopt; }
 };
 
-// engine = "podman" or "docker"; exe = its path ("" = found on PATH); relay: the exec transport (LaunchSpec::relayed).
-std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe = "", bool relay = false);
+// Whether this host's engines run in a VM (macOS, Windows): podman has machines there.
+bool vm_host();
+// engine = "podman" or "docker"; exe = its path ("" = found on PATH); relay: the exec transport (LaunchSpec::relayed);
+// machines: podman's machines are managed (Backend::machine), as on a Mac or Windows, where podman runs in one.
+std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe = "", bool relay = false,
+                                          bool machines = vm_host());
 // Whether paperboatd's OCI engines use the exec transport: PAPERBOAT_RUNTIME_TRANSPORT ("exec" or "mount") when it is
 // set, else on a Mac, whose engines run in a VM that a socket in a shared folder doesn't cross ("macos": this_system()).
 bool exec_transport(const std::string& system);
