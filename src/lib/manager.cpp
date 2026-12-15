@@ -203,6 +203,7 @@ std::vector<std::string> Manager::settle(const std::function<bool(const std::str
     probed_ = true;
     probe_cv_.notify_all();
   }
+  complete_machine_record();
   return reap(daemon_alive);
 }
 
@@ -272,13 +273,11 @@ void Manager::refresh(const std::string& name, Backend& b) {
   const auto machine = b.machine();
   const bool again = machine ? a.ok && !machine->name.empty() && !machine->running : a.installed && !a.ok;
   if (!again) return;
-  const Availability now = b.probe();
-  std::lock_guard lock(availability_mutex_);
-  availability_[name] = now;
-  if (now.ok) engine_notes_.erase(name);
+  set_availability(name, b.probe());
 }
 
 void Manager::start_machines(const Manifest& m, const std::string& want, const std::string& mode) {
+  if (options_.system != "linux") complete_machine_record();
   std::vector<std::string> order = want.empty() ? options_.backend_order : std::vector<std::string>{want};
   if (want.empty()) std::erase_if(order, [&](const std::string& name) { return !serves(name, m, mode); });
   for (const auto& name : order) {
@@ -324,11 +323,10 @@ void Manager::start_machines(const Manifest& m, const std::string& want, const s
     }
     Availability now = b->probe();
     if (error.empty() && !now.ok) error = now.reason.empty() ? now.detail : now.reason;
-    {
+    set_availability(name, now);
+    if (!error.empty()) {
       std::lock_guard lock(availability_mutex_);
-      availability_[name] = now;
-      if (error.empty()) engine_notes_.erase(name);
-      else engine_notes_[name] = name + "'s machine " + machine->name + " didn't start: " + error;
+      engine_notes_[name] = name + "'s machine " + machine->name + " didn't start: " + error;
     }
     if (!error.empty()) {
       emit({{"event", "engine.start_failed"}, {"engine", name}, {"machine", machine->name}, {"error", error}});
@@ -435,7 +433,9 @@ Backend* Manager::pick_backend(const Manifest& m, const std::string& want, const
   throw NoBackend(m.name + " " + m.version, listed(state, "and"), fixes.size() == 2 ? fixes[0] + ", or " + fixes[1] : fixes[0], detail);
 }
 
-json Manager::acquire(const AcquireRequest& req, int client) {
+json Manager::acquire(const AcquireRequest& req, int client) { return acquire_once(req, client, false); }
+
+json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   wait_ready();  // the backends probed and the dead daemons' instances reaped (probe_later)
   // a stopped podman machine first in the order is started before the lock: about 10 s (the catalog never changes)
   if (const Manifest* first = catalog_.resolve(req.runtime); first && first->has_mode(req.mode)) start_machines(*first, req.backend, req.mode);
@@ -703,6 +703,7 @@ json Manager::acquire(const AcquireRequest& req, int client) {
   lock.unlock();
   later.flush();
   std::string error, verified, emulated;
+  bool retry = false;
   Instance instance;
   try {
     // The image is pulled by its sha256 digest, which fixes its content. Its signer is checked once, in CI, when the
@@ -736,11 +737,25 @@ json Manager::acquire(const AcquireRequest& req, int client) {
       const std::string host = availability(backend->name()).arch;
       if (!arch.empty() && !host.empty() && arch != host) emulated = arch + " on " + host;
     }
-    if (backend->name() != "native" && check_folders()) choose_checks(spec, project, source, req.readonly, lease_id, lease_dir, check);
+    if (backend->name() != "native" && check_folders()) {
+      choose_checks(spec, project, source, req.readonly, lease_id, lease_dir, check);
+      // the lease holds its probes before the start: a paperboatd stopped meanwhile (stop_all) removes them with it
+      std::lock_guard held(mutex_);
+      if (const auto it = leases_.find(lease_id); it != leases_.end()) it->second->probes = check.probes;
+    }
     instance = backend->start(spec);
     if (on_instance) on_instance(instance, *backend, true);
   } catch (const std::exception& e) {
     error = e.what();
+    // On a VM host an engine stopped after it was probed (`colima stop`) fails its pull or start: probed again, and if it
+    // no longer runs, that is kept and the order gone through once more, natively saying why (PM review of #663, A)
+    if (!again && backend->name() != "native" && options_.system != "linux") {
+      const Availability now = backend->probe();
+      if (!now.ok) {
+        set_availability(backend->name(), now);
+        retry = true;
+      }
+    }
     // podman machine refuses a folder it doesn't share at the start ("statfs <folder>: no such file or directory"),
     // where Colima mounts it empty: the same sentence as the check's (paperboat#1)
     for (const auto& folder : check.folders)
@@ -761,6 +776,11 @@ json Manager::acquire(const AcquireRequest& req, int client) {
     done.holders.erase(client);
     if (done.holders.empty()) leases_.erase(done.id);  // else the last waiter removes it
     started_.notify_all();
+    if (retry) {
+      lock.unlock();
+      later.flush();
+      return acquire_once(req, client, true);
+    }
     throw std::runtime_error(error);
   }
   done.instance = instance;
@@ -926,6 +946,19 @@ std::optional<std::vector<Instance>> Manager::listing(Backend& b) {
   return out;
 }
 
+void Manager::set_availability(const std::string& name, const Availability& a) {
+  {
+    std::lock_guard lock(availability_mutex_);
+    availability_[name] = a;
+    if (a.ok) engine_notes_.erase(name);
+  }
+  // an engine that answers its probe again lists again: its failed listings are forgotten (PM review of #663, D)
+  if (a.ok) {
+    std::lock_guard lock(unlisted_mutex_);
+    unlisted_.erase(name);
+  }
+}
+
 Availability Manager::availability(const std::string& backend) const {
   std::lock_guard lock(availability_mutex_);
   const auto it = availability_.find(backend);
@@ -957,13 +990,27 @@ std::string Manager::not_shared(const std::string& runtime, const std::string& b
         ", or list it under `mounts:` in ~/.colima/default/colima.yaml beside your home folder (a list there replaces the "
         "default one), then run `colima restart`";
   else if (vm == "podman machine") {
-    std::string v;
-    for (const auto& share : shares) v += " -v " + share;
-    for (const auto& n : names) v += " -v " + n + ":" + n;
-    how +=
-        ", or make the machine again sharing it: `podman machine rm` (it removes the machine and every image in it), then "
-        "`podman machine init" +
-        v + "`";
+    // the command only with the machine's own default shares: without them it would share this folder alone (PM review
+    // of #663, G). Each path quoted for a shell.
+    const auto quoted = [](const std::string& x) {
+      if (x.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-:+@%,") == std::string::npos) return x;
+      std::string q = "'";
+      for (const char c : x) q += c == '\'' ? std::string("'\\''") : std::string(1, c);
+      return q + "'";
+    };
+    if (shares.empty())
+      how +=
+          ", or make the machine again sharing it beside its default shares (`podman machine rm` removes the machine and "
+          "every image in it)";
+    else {
+      std::string v;
+      for (const auto& share : shares) v += " -v " + quoted(share);
+      for (const auto& n : names) v += " -v " + quoted(n + ":" + n);
+      how +=
+          ", or make the machine again sharing it: `podman machine rm` (it removes the machine and every image in it), then "
+          "`podman machine init" +
+          v + "`";
+    }
   } else if (vm == "Docker Desktop")
     how += ", or add it in Docker Desktop's Settings › Resources › File sharing";
   return runtime + " can't see " + what + ": " + who + " doesn't share it with its containers; " + how;
@@ -1426,6 +1473,22 @@ void Manager::write_machine_record(const json& record) {
   write_replacing(machine_record(), record.dump() + "\n");  // whole or not at all: a temp file renamed
 }
 
+void Manager::complete_machine_record() {
+  // A start whose VM boot id couldn't be read (paperboatd stopped during it, or the machine not yet answering): read
+  // again at the next lease or the next paperboatd's start, while this computer hasn't restarted and it still runs
+  const auto record = read_machine_record();
+  if (!record || (*record)["state"] != "starting" || (*record)["mac_boot"] != options_.host_boot()) return;
+  Backend* b = backend_named((*record)["engine"]);
+  const auto machine = b ? b->machine() : std::nullopt;
+  if (!machine || machine->name != (*record)["machine"].get<std::string>() || !machine->running) return;
+  const std::string id = b->machine_boot_id(machine->name);
+  if (id.empty()) return;
+  json done = *record;
+  done["state"] = "started";
+  done["vm_boot"] = id;
+  write_machine_record(done);
+}
+
 std::string Manager::stop_started_machine() {
   const auto record = read_machine_record();
   if (!record) return "";
@@ -1444,11 +1507,12 @@ std::string Manager::stop_started_machine() {
     return forget(engine + "'s machine " + name + " was started since this computer started again: left running");
   // the VM's boot id tells a start apart from any other, however the machine went down between (podman's LastUp doesn't:
   // it is written when the machine stops, PM review of #663)
+  // never stopped without a VM boot id that matches the one recorded after paperboatd's start (PM review of #663, C): a
+  // "starting" record is completed at the next lease or paperboatd start (complete_machine_record), never here
+  if (state != "started") return engine + "'s machine " + name + ": its start was never completed with its boot id, so it is left running";
   const std::string now = b->machine_boot_id(name);
   if (now.empty()) return engine + "'s machine " + name + ": its boot id can't be read, so it is left running";
-  if (state == "started" && now != vm_boot) return forget(engine + "'s machine " + name + " was started again since paperboatd started it: left running");
-  // "starting": paperboatd went (or podman info failed) before it read the boot id; this computer hasn't restarted, so
-  // the start is still its own
+  if (now != vm_boot) return forget(engine + "'s machine " + name + " was started again since paperboatd started it: left running");
   const auto others = b->others_running(options_.daemon_id);
   if (!others) return engine + "'s machine " + name + ": what runs in it can't be listed, so it is left running";
   if (*others > 0) return engine + "'s machine " + name + " runs " + std::to_string(*others) + " container(s) not this paperboatd's: left running";

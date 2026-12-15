@@ -67,7 +67,7 @@ struct Fake final : Backend {
     if (!start_error.empty()) return start_error;
     machine_->running = true;
     machine_->started = "t" + std::to_string(machine_starts);
-    vm_boot = "boot-" + std::to_string(machine_starts);
+    vm_boot = boot_unreadable ? "" : "boot-" + std::to_string(machine_starts);
     installed = false;
     ok_ = true;
     return "";
@@ -77,7 +77,9 @@ struct Fake final : Backend {
     std::lock_guard lock(mu);
     return machine_ && machine_->running ? vm_boot : "";
   }
-  std::vector<std::string> machine_shares() override { return {"/Users:/Users", "/private:/private", "/var/folders:/var/folders"}; }
+  std::vector<std::string> shares = {"/Users:/Users", "/private:/private", "/var/folders:/var/folders"};
+  std::vector<std::string> machine_shares() override { return shares; }
+  bool boot_unreadable = false;  // the VM's boot id can't be read right after a start
   std::string others_asked;  // the daemon id others_running was given
   std::function<std::string(ProcessOutputCallback)> on_init;
   std::string init_machine(ProcessOutputCallback progress) override { return on_init ? on_init(std::move(progress)) : "not supported"; }
@@ -109,7 +111,9 @@ struct Fake final : Backend {
     return {0, "", "", false};
   }
   std::vector<std::string> command(const LaunchSpec& s) const override { return {"fake", s.name}; }
+  std::function<void()> before_start;  // at the start's beginning, holding nothing
   Instance start(const LaunchSpec& s) override {
+    if (before_start) before_start();
     std::this_thread::sleep_for(std::chrono::milliseconds(20));  // long enough for a second acquire to race
     std::lock_guard lock(mu);
     if (fail_next) {
@@ -741,10 +745,104 @@ TEST_CASE("the machine is recorded before its start, so one started is never lef
   mac.podman->while_starting = [&] { during = json::parse(std::ifstream(mac.state / "machine.json")); };
   mac.manager->acquire(mac.req("session"), 1);
   CHECK(during["state"] == "starting");
-  // paperboatd went during the start (its record says starting); the Mac hasn't restarted: the start is its own
+  // paperboatd went during the start (its record says starting): never stopped on that alone; the next lease (or the
+  // next paperboatd's start) completes it with the VM's boot id, and then it is
   json record = {{"engine", "podman"}, {"machine", "podman-machine-default"}, {"state", "starting"}, {"mac_boot", "mac-boot-1"}};
   std::ofstream(mac.state / "machine.json") << record.dump();
+  CHECK_THAT(mac.manager->stop_started_machine(), ContainsSubstring("never completed with its boot id, so it is left running"));
+  CHECK(mac.podman->machine_stops == 0);
+  mac.manager->acquire(mac.req("session"), 2);
+  CHECK(json::parse(std::ifstream(mac.state / "machine.json"))["vm_boot"] == "boot-1");
   CHECK(mac.manager->stop_started_machine() == "stopped podman's machine podman-machine-default, which paperboatd started");
+}
+
+TEST_CASE("a start whose boot id couldn't be read never stops a machine the user restarted", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake& docker) {
+    stopped_machine(podman, docker);
+    podman.boot_unreadable = true;
+  });
+  mac.manager->acquire(mac.req("session"), 1);
+  CHECK(json::parse(std::ifstream(mac.state / "machine.json"))["state"] == "starting");
+  mac.podman->vm_boot = "";  // still unreadable at the idle exit
+  CHECK_THAT(mac.manager->stop_started_machine(), ContainsSubstring("left running"));
+  CHECK(mac.podman->machine_stops == 0);
+}
+
+TEST_CASE("on a Mac, Colima stopped after use: its next session runs natively, saying to start it", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake& docker) {
+    podman.ok_ = false;
+    docker.vm = "Colima"; }, {}, /*with_docker=*/true);
+  CHECK(mac.manager->acquire(mac.req("session"), 1)["backend"] == "docker");
+  mac.docker->ok_ = false;  // colima stop: docker info fails, and so does the next start
+  mac.docker->installed = true;
+  mac.docker->fail_with = "docker could not start julia@1.0.0: Cannot connect to the Docker daemon at unix:///Users/leo/.colima/default/docker.sock";
+  const json l = mac.manager->acquire(mac.req("session"), 2);
+  CHECK(l["backend"] == "native");
+  CHECK(l["why_native"] == "Colima isn't running: run `colima start`");
+  CHECK(mac.manager->acquire(mac.req("session"), 3)["backend"] == "native");  // and the ones after, at once
+  CHECK(mac.docker->starts == 1);
+}
+
+TEST_CASE("a probe written for a start is removed if paperboatd stops during that start", "[manager]") {
+  MacRig mac;
+  const fs::path empty = temp_dir("pb-manager-empty-");
+  mac.podman->before_start = [&] {
+    CHECK_FALSE(fs::is_empty(empty));
+    mac.manager->stop_all();  // paperboatd stopping
+  };
+  auto in_empty = mac.req("session");
+  in_empty.project = empty;
+  try {
+    mac.manager->acquire(in_empty, 1);
+  } catch (...) {
+  }
+  CHECK(fs::is_empty(empty));
+  mac.podman->before_start = nullptr;
+  fs::remove_all(empty);
+}
+
+TEST_CASE("the first session after a restarted machine uses it, its failed listings forgotten", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) {
+    podman.vm = "podman machine";
+    podman.machine_ = Machine{"podman-machine-default", true, "t0"};
+  });
+  const json held = mac.manager->acquire(mac.req("session"), 1);
+  {  // the machine stops while a lease is held: its listings fail
+    std::lock_guard lock(mac.podman->mu);
+    mac.podman->machine_->running = false;
+  }
+  mac.podman->unlisted = true;
+  for (int i = 0; i < Manager::kUnlistedLimit; ++i) mac.manager->tick();
+  mac.podman->ok_ = false;
+  mac.podman->installed = true;
+  mac.podman->while_starting = [&] { mac.podman->unlisted = false; };
+  const json l = mac.manager->acquire(mac.req("session"), 2);
+  CHECK(mac.podman->machine_starts == 1);
+  CHECK(l["backend"] == "podman");
+  CHECK(l["why_native"] == "");
+  (void)held;
+}
+
+TEST_CASE("the advice for an unshared folder gives podman's command only with the default shares, quoted", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) { podman.vm = "podman machine"; });
+  const fs::path project = fs::canonical(temp_dir("pb-manager-project-")) / "my models";
+  fs::create_directories(project);
+  std::ofstream(project / "a.jl") << "1\n";
+  auto session = mac.req("session");
+  session.project = project;
+  mac.podman->fail_with = "podman could not start julia@1.0.0: Error: statfs " + project.string() + ": no such file or directory";
+  CHECK_THROWS_WITH(mac.manager->acquire(session, 1), ContainsSubstring("-v '" + project.string() + ":" + project.string() + "'`"));
+  mac.podman->shares = {};  // --help didn't say: no command that would share this folder alone
+  mac.podman->fail_with = "podman could not start julia@1.0.0: Error: statfs " + project.string() + ": no such file or directory";
+  try {
+    mac.manager->acquire(session, 2);
+    FAIL("it started");
+  } catch (const std::exception& e) {
+    const std::string what = e.what();
+    CHECK(what.find("podman machine init") == std::string::npos);
+    CHECK_THAT(what, ContainsSubstring("beside its default shares"));
+  }
+  fs::remove_all(project.parent_path());
 }
 
 TEST_CASE("an empty, cut short or hand-made machine.json is removed, never fatal", "[manager]") {
