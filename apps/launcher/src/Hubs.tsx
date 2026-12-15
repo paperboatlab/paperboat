@@ -3,7 +3,7 @@
 // command. The Launcher lists and sets up hubs; it never picks one for an app (each app picks its own).
 
 import {useCallback, useEffect, useState} from 'react';
-import {AskDialog, formatBytes, Icon, Key, Tabs, Tag, type Ask} from '@paperboatlab/ui';
+import {AskDialog, formatBytes, Icon, Key, Spinner, Tabs, Tag, type Ask} from '@paperboatlab/ui';
 import {HubMark, HubSettings, PLACE_NAMES, hubStatus, type Hub as KitHub, type HubPlace} from '@paperboatlab/ui/hub';
 import {isOpening, useOpening} from '@paperboatlab/ui/workspace';
 import {quoteWord as q, type Client, type Session} from '@paperboat/client/browser';
@@ -257,7 +257,8 @@ export function Hubs({client, act, show}: {client: Client; act: Act; show: Show}
                         <dd>{shown.shown}</dd>
                         <dt>History</dt>
                         <dd>
-                          {versions ? `${versions.length} versions` : '…'} · kept {KEEP[shown.keep]}
+                          {versions ? `${versions.length} versions` : <Spinner size={12} label="reading the history" />} · kept{' '}
+                          {KEEP[shown.keep]}
                         </dd>
                         <dt>Made</dt>
                         <dd>
