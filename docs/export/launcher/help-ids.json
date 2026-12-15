@@ -224,6 +224,11 @@
       "title": "Paperboat {version} is installed"
     },
     {
+      "id": "launcher.msg.cli-older",
+      "kind": "message",
+      "title": "The paperboat command is older than the Launcher"
+    },
+    {
       "id": "launcher.msg.restart-waiting",
       "kind": "message",
       "title": "Paperboat {version} restarts when nothing runs"

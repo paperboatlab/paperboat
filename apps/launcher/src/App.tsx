@@ -118,7 +118,16 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const shownNow = useRef(toasts);
   shownNow.current = toasts;
   const shown = useCallback((id: number) => shownNow.current.some(t => t.id === id), []);
-  const updates = useUpdates({client, show, launcher: PAPERBOAT_VERSION, auto, channel: about?.channel, shown, onAbout: loadAbout});
+  const updates = useUpdates({
+    client,
+    show,
+    launcher: PAPERBOAT_VERSION,
+    auto,
+    channel: about?.channel,
+    cli: about?.paperboat,
+    shown,
+    onAbout: loadAbout,
+  });
   // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
   const seen = useRef(new WeakSet<object>());
   const [details, setDetails] = useState<Details | null>(null); // a refusal's whole words, from its toast's Details
