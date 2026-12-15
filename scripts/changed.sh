@@ -31,7 +31,7 @@ for group in "$@"; do
   if [ -n "$all" ]; then v=true why=$all
   else
     files=$(git diff --name-only "$BASE" HEAD -- "${specs[@]}") || { echo "changed.sh: git diff failed for $name" >&2; exit 1; }
-    if [ -n "$files" ]; then v=true why="changed: $(echo "$files" | head -3 | paste -sd' ')"
+    if [ -n "$files" ]; then v=true why="changed: $(echo "$files" | head -3 | paste -sd' ' -)"
     else v=false why="nothing under ${group#*=} changed"; fi
   fi
   echo "$name=$v" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
