@@ -729,4 +729,38 @@ TEST_CASE("oci: docker's exit code is read from its Status", "[manifest]") {
   CHECK(by["pb-up"].exit_code == -1);  // still running: none yet
   fs::remove_all(dir);
 }
+
+// docker's rm has no -t (podman's --time): `docker rm -f -t 2` failed with "unknown shorthand flag", so on docker no lease's
+// container was ever removed, neither when its lease ended nor by the cleaner and the reap (pb#657).
+TEST_CASE("oci: docker removes a lease's container (its rm has no -t)", "[manifest]") {
+  const fs::path dir = fs::temp_directory_path() / ("pb-docker-rm-" + std::to_string(::getpid()));
+  fs::create_directories(dir);
+  const fs::path docker = dir / "docker", calls = dir / "calls";
+  // a stand-in docker: it logs its arguments, and its rm refuses -t as docker's does
+  std::ofstream(docker) << "#!/bin/sh\necho \"$*\" >> '" << calls.string() << "'\n"
+                        << "if [ \"$1\" = rm ]; then\n"
+                        << "  for a in \"$@\"; do [ \"$a\" = -t ] && { echo \"unknown shorthand flag: 't' in -t\" >&2; exit 125; }; done\n"
+                        << "  touch '" << (dir / "removed").string() << "'\nfi\nexit 0\n";
+  fs::permissions(docker, fs::perms::owner_all);
+  const auto read_calls = [&] {
+    std::ifstream in(calls);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  const auto b = make_oci_backend("docker", docker.string());
+  CHECK(b->stop("pb-lease"));
+  CHECK(fs::exists(dir / "removed"));
+  CHECK(read_calls() == "stop -t 2 pb-lease\nrm -f pb-lease\n");  // the runtime still gets its 2 s, from docker stop
+
+  fs::remove(dir / "removed");
+  Instance i;
+  i.name = "pb-left";
+  const auto cmd = b->remove_command(i);  // what the cleaner and the reap run
+  CHECK(ProcessRunner::run_sync(cmd, {}, {}, std::chrono::seconds(10)).ok());
+  CHECK(fs::exists(dir / "removed"));
+
+  // podman's rm takes -t, as before
+  const auto podman = make_oci_backend("podman", "/usr/bin/podman")->remove_command(i);
+  CHECK(podman == std::vector<std::string>{"/usr/bin/podman", "rm", "-f", "-t", "1", "pb-left"});
+  fs::remove_all(dir);
+}
 #endif
