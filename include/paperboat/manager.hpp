@@ -122,6 +122,12 @@ struct ManagerOptions {
   std::optional<bool> check_folders;
   // How long acquire waits for a container's check to have run before it removes a probe (an empty folder's)
   std::chrono::milliseconds check_wait{10000};
+  // A machine start that failed, and an engine probe that timed out, are remembered this long: every lease meanwhile
+  // is told the same, and none pays for another start or probe (a hung start took up to 180 s each)
+  std::chrono::seconds remember_failure{60};
+  // A folder the machine shares that it can't find yet (one removed and made again at the same path: podman's machine
+  // sees the new one about 5 s later) is looked for once more after this
+  std::chrono::milliseconds share_wait{6000};
   // This computer's boot id (paths::boot_id): a machine.json from before a restart is no start of this paperboatd's
   std::function<std::string()> host_boot = paths::boot_id;
   std::string daemon_id;                // "<boot id>:<pid>"; the label every instance carries
@@ -202,6 +208,13 @@ class Manager {
   // with no machine yet is offered (engine.machine_missing). Outside the manager's lock: a start takes about 10 s.
   void start_machines(const Manifest& m, const std::string& want, const std::string& mode);
   void refresh(const std::string& name, Backend& b);  // probe again what may have changed (a VM host's engines)
+  // b.probe(), unless its last probe timed out less than remember_failure ago: then what that probe found
+  // fresh: probed whatever (right after a machine's start), the time-out still remembered
+  Availability probe_engine(const std::string& name, Backend& b, bool fresh = false);
+  // Whether start_machines would start this engine's stopped machine for a lease now (runtimes.list says so)
+  bool would_start(const std::string& name, Backend& b);
+  // A dead paperboatd's instances in one engine (reap, and after its machine is started)
+  std::vector<std::string> reap_engine(Backend& b, const std::function<bool(const std::string&)>& daemon_alive);
   void set_availability(const std::string& name, const Availability& a);  // and forgets failed listings once it answers
   void complete_machine_record();
   // acquire, once more (again) after an engine on a VM host failed its pull or start and no longer runs
@@ -260,6 +273,9 @@ class Manager {
   std::mutex machine_mutex_;                           // one machine start at a time
   std::mutex init_mutex_;                              // one machine init at a time
   std::set<std::string> making_;                       // engines whose machine is being made (under availability_mutex_)
+  // under availability_mutex_: a machine start that failed (when, and its error), a probe that timed out (when)
+  std::map<std::string, std::chrono::steady_clock::time_point> start_failed_, probe_timed_out_;
+  std::function<bool(const std::string&)> daemon_alive_;  // reap's, kept for an engine started later (under machine_mutex_)
   std::set<std::string> told_;                         // events said once per daemon (an emulated runtime, packages)
   std::mutex told_mutex_;
   std::map<std::string, std::string> image_arch_;      // by backend and image

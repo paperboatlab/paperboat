@@ -63,12 +63,14 @@ bool write_json_line(int fd, const json& j) {
 #endif
 }
 
-ControlClient::ControlClient(const std::filesystem::path& socket, bool autostart) {
+ControlClient::ControlClient(const std::filesystem::path& socket, bool autostart) : socket_(socket), autostart_(autostart) { open(); }
+
+void ControlClient::open() {
 #ifdef _WIN32
-  (void)socket;
-  (void)autostart;
   throw ControlError("paperboatd is not ported to Windows yet");
 #else
+  const std::filesystem::path& socket = socket_;
+  const bool autostart = autostart_;
   fd_ = connect_to(socket);
   if (fd_ >= 0 || !autostart) {
     if (fd_ < 0) throw ControlError("paperboatd is not running (" + socket.string() + ")");
@@ -114,6 +116,7 @@ bool ControlClient::read_line(std::string& line) {
 }
 
 void ControlClient::timeout(int ms) {
+  timeout_ms_ = ms;
 #ifdef _WIN32
   (void)ms;
 #else
@@ -124,6 +127,34 @@ void ControlClient::timeout(int ms) {
 }
 
 json ControlClient::call(const std::string& op, const json& args) {
+  const auto until = std::chrono::steady_clock::now() + retry_stopping;
+  for (;;) {
+    try {
+      json r = call_once(op, args);
+      if (op == "subscribe") subscribed_ = true;
+      return r;
+    } catch (const ControlError& e) {
+      // paperboatd stopping (idle, or replaced by an update) refuses every acquire: the next one takes it
+      if (op != "acquire" || e.msg != "paperboat.msg.daemon-stopping" || std::chrono::steady_clock::now() >= until) throw;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+#ifndef _WIN32
+    ::close(fd_);
+#endif
+    fd_ = -1;
+    buf_.clear();
+    try {
+      open();  // the stopping one while it still listens (refused again), then a new one
+    } catch (const ControlError&) {
+      if (std::chrono::steady_clock::now() >= until) throw;
+      continue;
+    }
+    if (timeout_ms_ > 0) timeout(timeout_ms_);
+    if (subscribed_) call_once("subscribe", json::object());
+  }
+}
+
+json ControlClient::call_once(const std::string& op, const json& args) {
   const long long id = next_id_++;
   if (!write_json_line(fd_, {{"id", id}, {"op", op}, {"args", args}})) throw ControlError("paperboatd went away");
   for (std::string line; read_line(line);) {

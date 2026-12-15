@@ -1311,7 +1311,7 @@
     {
       "id": "paperboat.msg.daemon-stopping",
       "kind": "message",
-      "title": "paperboatd is stopping (an update replaced it, or it was asked to): connect again"
+      "title": "paperboatd is stopping (it was idle, an update replaced it, or it was asked to): connect again"
     },
     {
       "id": "paperboat.msg.no-backend",

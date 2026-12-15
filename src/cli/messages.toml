@@ -1856,8 +1856,8 @@ fix = "Update the app or the Launcher that sent it."
 
 [[message]]
 id = "paperboat.msg.daemon-stopping"
-title = "paperboatd is stopping (an update replaced it, or it was asked to): connect again"
-meaning = "paperboatd takes no new runtimes once it is stopping; a new one starts for the next request."
+title = "paperboatd is stopping (it was idle, an update replaced it, or it was asked to): connect again"
+meaning = "paperboatd takes no new runtimes once it is stopping; a new one starts for the next request. The paperboat command and the client library ask the new one themselves, for up to 30 s."
 fix = "Do it again: the client starts a new paperboatd."
 
 [[message]]

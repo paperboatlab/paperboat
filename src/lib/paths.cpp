@@ -119,10 +119,11 @@ fs::path exe_dir() {
 
 std::string boot_id() {
 #ifdef __APPLE__
-  timeval tv{};
-  std::size_t n = sizeof tv;
-  if (::sysctlbyname("kern.boottime", &tv, &n, nullptr, 0) != 0) return {};
-  return std::to_string(tv.tv_sec) + "." + std::to_string(tv.tv_usec);
+  // a UUID made at each boot; kern.boottime moves when the clock is set, so a running Mac would seem to have restarted
+  char uuid[64] = {};
+  std::size_t n = sizeof uuid;
+  if (::sysctlbyname("kern.bootsessionuuid", uuid, &n, nullptr, 0) != 0) return {};
+  return std::string(uuid);
 #endif
   std::ifstream f("/proc/sys/kernel/random/boot_id");
   std::string id;

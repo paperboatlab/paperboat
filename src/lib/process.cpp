@@ -241,7 +241,8 @@ ProcessResult ProcessRunner::run_sync(
     const std::vector<std::string>& args,
     const fs::path& cwd,
     const Env& env,
-    std::chrono::milliseconds timeout) {
+    std::chrono::milliseconds timeout,
+    int timeout_signal) {
   ProcessResult result;
   if (args.empty()) return result;
 
@@ -261,7 +262,7 @@ ProcessResult ProcessRunner::run_sync(
               std::chrono::steady_clock::now() - start_time);
           if (elapsed >= timeout) {
             result.timed_out = true;
-            kill_pgid(pid, SIGKILL, 500);
+            kill_pgid(pid, timeout_signal, timeout_signal == SIGKILL ? 500 : 10000);
             return false;
           }
         }
