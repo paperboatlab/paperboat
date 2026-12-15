@@ -292,12 +292,16 @@ test('/packages: the tabs, installed by you and what comes with an app, its keys
   assert.match(f, /installed by you[\s\S]*control +0\.3\.0 +→ 0\.3\.1/);
   assert.match(f, /julixplot +0\.4\.1 +with Julix/);
   assert.match(f, /u update +r remove/); // control, chosen first
+  // what it brings the apps: app packages, under the app with the owner's names (a kind not in his list keeps its words)
+  assert.match(f, /App packages/);
+  assert.match(f, /\[S\] toolkits {2,}control {2,}0\.3\.0/);
+  assert.doesNotMatch(f, /Add-ons|It adds|Toolkit ·/);
   stdin.write('\x1b[B'); // ↓ julixplot
   f = await until(lastFrame, /Julix brings it/);
   assert.match(f, /u, r: not for a package that comes with an app/);
   assert.match(f, /Pinned by +Julix 0\.9\.2 · julixplot = 0\.4\.1/);
-  // "Goes to" never runs into the name (pb#325)
-  assert.match(f, /Julia package · julia 1\.11 runtime {2,}JulixPlot {2,}0\.4\.1/);
+  // "Targets" never runs into the name (pb#325)
+  assert.match(f, /\[J\] Julia packages {2,}JulixPlot {2,}0\.4\.1/);
   stdin.write('r');
   assert.match(await until(lastFrame, /✗ julixplot comes with/), /✗ julixplot comes with Julix: it goes when Julix goes/);
   assert.ok(!t.calls.some(c => c.startsWith('package remove'))); // not even asked
@@ -322,6 +326,7 @@ test('/packages: Available searched, an install refused on the line above the ke
   stdin.write('\r'); // done searching: the keys act on the chosen row
   f = await until(lastFrame, /i install +o install and open example/);
   assert.match(f, /Examples +not installed yet/);
+  assert.match(f, /App packages/); // an index's package, not installed yet: the same heading
   stdin.write('i');
   f = await until(lastFrame, /✗ RigidBodyDynamics needs/);
   assert.match(f, /✗ RigidBodyDynamics needs StaticArrays 2; you have 1\.9 \(from control\) · nothing.* d details│/); // the resolver's words
@@ -371,7 +376,7 @@ test("at the prompt: a package change from anywhere else is one transcript line;
       'RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control)',
   });
   const f = await until(lastFrame, /can't be installed/);
-  assert.match(f, /✓ control 0\.3\.1 installed · 1 add-on · from the Launcher/);
+  assert.match(f, /✓ control 0\.3\.1 installed · 1 app package · from the Launcher/);
   assert.match(f, /✗ robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1\.9 \(from co/); // the resolver's words, cut to the width
   assert.doesNotMatch(f, /mine 1\.0\.0/);
   unmount();
@@ -395,6 +400,6 @@ test('paperboatd started after the TUI (by /app open, another terminal): followe
     packages: [{name: 'mpc', version: '0.1.2', was: ''}],
     from: 'julix',
   });
-  assert.match(await until(lastFrame, /mpc 0\.1\.2 installed/), /✓ mpc 0\.1\.2 installed · 1 add-on · from julix/);
+  assert.match(await until(lastFrame, /mpc 0\.1\.2 installed/), /✓ mpc 0\.1\.2 installed · 1 app package · from julix/);
   unmount();
 });

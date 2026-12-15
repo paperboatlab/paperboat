@@ -1,5 +1,5 @@
 // The Packages page (pb#258) on Electron against the real CLI (build/paperboat): an index of its own whose packages'
-// add-ons are kept already (nothing is fetched), an installed app that takes their kind and has one of them come
+// app packages are kept already (nothing is fetched), an installed app that takes their kind and has one of them come
 // with it. Installs from the page, a change from the terminal, and the app's package, each said in the bell. Make a
 // package… from a folder's files (paperboat#259), its toast's Save as .pbpkg…, and a hub's package in From your hubs.
 
@@ -28,7 +28,7 @@ let page: Page;
 
 const shot = (name: string) => page.screenshot({path: join(here, '../test-results', `packages-${name}.png`)}).catch(() => {});
 
-// a package of the index: one demo-kit add-on, its source kept as an earlier install would have (by its commit, pb#404)
+// a package of the index: one demo-kit app package, its source kept as an earlier install would have (by its commit, pb#404)
 function kit(name: string, version: string, description: string) {
   const commit = `${'0123456789abcdef'.repeat(2)}01234567`;
   mkdirSync(join(lab, 'packages', name), {recursive: true});
@@ -44,7 +44,7 @@ function kit(name: string, version: string, description: string) {
 }
 
 test.beforeAll(async () => {
-  // demo, installed: it takes demo-kit add-ons (a script that keeps their names), and plots comes with it
+  // demo, installed: it takes demo-kit app packages (a script that keeps their names), and plots comes with it
   const demo = join(home, 'apps/demo');
   mkdirSync(join(demo, 'bin'), {recursive: true});
   mkdirSync(data, {recursive: true});
@@ -75,7 +75,7 @@ test.beforeAll(async () => {
   kit('control', '0.3.1', 'Controllers and observers');
   kit('plots', '0.4.1', 'Plots for demo');
   kit('optim', '0.2.0', 'Optimizers');
-  // an add-on of a kind nothing takes: it waits, so the Waiting tab has a count (pb#327)
+  // an app package of a kind nothing takes: it waits, so the Waiting tab has a count (pb#327)
   mkdirSync(join(lab, 'packages', 'later'), {recursive: true});
   writeFileSync(
     join(lab, 'packages', 'later', '1.0.0.toml'),
@@ -252,7 +252,7 @@ test("Make a package…: a folder's files under their folders, each with what ta
   await shot('make');
   await d.getByRole('button', {name: 'Make package'}).click();
   const toast = page.locator('.toast', {hasText: 'mytools 0.1.0 made'});
-  await expect(toast).toContainText(`in ${made}/mytools · installed for you · 1 add-on`);
+  await expect(toast).toContainText(`in ${made}/mytools · installed for you · 1 app package`);
   await expect(page.getByRole('dialog', {name: 'Make a package'})).toHaveCount(0);
   expect(existsSync(join(made, 'mytools/demo-kit/level.kit'))).toBe(true);
   await expect(page.getByRole('group', {name: 'Installed by you'})).toContainText('mytools');
@@ -341,7 +341,7 @@ test("Make from a hub: the hub's files, not its packages/; made in the hub and i
   await shot('make-hub');
   await d.getByRole('button', {name: 'Make package'}).click();
   await expect(page.locator('.toast', {hasText: 'valves 0.1.0 made'})).toContainText(
-    'in Pump study/packages/valves · installed for you · 1 add-on',
+    'in Pump study/packages/valves · installed for you · 1 app package',
   );
   expect(existsSync(join(hub, 'packages/valves/demo-kit/valve.kit'))).toBe(true);
   await expect(page.getByRole('group', {name: 'From your hubs'})).toContainText('valves');
@@ -354,4 +354,57 @@ test("Make from a hub: the hub's files, not its packages/; made in the hub and i
   await page.getByRole('menu', {name: 'Hub'}).getByText('A folder').click();
   await expect(d.getByRole('group', {name: 'lib'})).toHaveCount(0);
   await d.getByRole('button', {name: 'Cancel'}).click();
+});
+
+test('what a package brings the apps is app packages, under their app: the names of the list, any other kind as it was', async () => {
+  const commit = `${'0123456789abcdef'.repeat(2)}01234567`;
+  const brings = (kind: string, name: string) =>
+    `[[addon]]\nkind = "${kind}"\nname = "${name}"\nsource = { git = "https://example.invalid/${name}.git", tag = "v1.0.0", commit = "${commit}" }\n`;
+  mkdirSync(join(lab, 'packages', 'bundle'), {recursive: true});
+  writeFileSync(
+    join(lab, 'packages', 'bundle', '1.0.0.toml'),
+    'paperboat-package = 1\n[package]\nname = "bundle"\nversion = "1.0.0"\ndescription = "A piece for several apps"\nlicense = "MIT"\n' +
+      [
+        ['toolkit', 'Pendulum'],
+        ['julia-package', 'Plots'],
+        ['modelica-library', 'Buildings'],
+        ['python-package', 'numpy'],
+        ['nobody-takes', 'weekly-report'],
+      ]
+        .map(([k, n]) => brings(k, n))
+        .join(''),
+  );
+  cli('index', 'update', 'lab');
+  await page.getByRole('tab', {name: /Available/}).click();
+  await page.getByRole('button', {name: 'Update index'}).click();
+  await page.locator('.pp-row', {hasText: 'bundle'}).click();
+  const card = page.locator('.detail-card', {hasText: 'App packages'});
+  await expect(card.locator('.detail-card-head b')).toHaveText('App packages');
+  await expect(card.locator('.count')).toHaveText('5');
+  await expect(card.locator('thead th').first()).toHaveText('Targets');
+  const goes = card.locator('tbody tr td:first-child');
+  // the app's file-tree mark, then toolkits, Julia packages, Modelica packages; Python's and a kind nothing takes keep their words
+  await expect(goes).toHaveText([
+    'toolkits · waiting', // no Simplicial installed here
+    'Julia packages',
+    'Modelica packages',
+    'Python package · python',
+    'Nobody takes · waiting',
+  ]);
+  await expect(goes.locator('[role=img]')).toHaveText(['', '', '']);
+  await expect(goes.locator('[role=img]')).toHaveCount(3);
+  await expect(goes.nth(0).locator('[role=img]')).toHaveAttribute('aria-label', 'Simplicial');
+  await expect(goes.nth(1).locator('[role=img]')).toHaveAttribute('aria-label', 'Julix');
+  await expect(goes.nth(2).locator('[role=img]')).toHaveAttribute('aria-label', 'Articula');
+  await expect(goes.nth(1).locator('[role=img] svg')).toBeVisible();
+  await expect(page.locator('.bay')).not.toContainText('Goes to');
+  await expect(page.locator('.bay')).not.toContainText('It adds');
+  await expect(page.locator('.bay')).not.toContainText('Modelica librar');
+  await shot('app-packages');
+  // an installed package's card says it too
+  await page.getByRole('tab', {name: /Installed/}).click();
+  await page.locator('.pp-row', {hasText: 'mytools'}).click();
+  await expect(page.locator('.detail-card-head b', {hasText: 'App packages'})).toBeVisible();
+  await expect(page.locator('.bay')).not.toContainText('Add-ons');
+  await expect(page.locator('.pp-row', {hasText: 'mytools'})).toContainText('1 app package');
 });

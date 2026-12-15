@@ -143,7 +143,7 @@ test('each card says where its app came from; an app the kit has no mark for sho
   await shot('cards');
 });
 
-test("a card's package opens on the Packages page, its app packages first (Your apps); Open on the Apps page comes back", async () => {
+test("a card's package opens on the Packages page, the packages with an app first (Your apps); Open on the Apps page comes back", async () => {
   await page.locator('.acard.app-patio .af').getByRole('button', {name: 'patio 0.1.0'}).click();
   const row = page.locator('.pp-row[data-package="patio"]');
   await expect(row).toHaveAttribute('aria-selected', 'true');

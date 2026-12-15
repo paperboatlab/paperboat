@@ -239,7 +239,7 @@ export function Packages({
               onSelect={p => setPick(p.name)}
               groups={false}
               absent={p => !installed.has(p.name)}
-              sub={p => p.description || `${p.version} · ${p.addons.length} add-ons`}
+              sub={p => p.description || `${p.version} · ${p.addons.length} app packages`}
               end={p =>
                 installed.has(p.name) ? (
                   <Tag>installed</Tag>
@@ -412,7 +412,7 @@ function Detail({
           )}
           <div className="detail-card">
             <div className="detail-card-head">
-              <b>{installed ? 'Add-ons' : 'It adds'}</b>
+              <b>App packages</b>
               <span className="count">{pkg.addons.length}</span>
             </div>
             <AddonTable addons={pkg.addons} third={installed ? 'Version' : ''} value={installed ? undefined : () => ''} />
@@ -494,7 +494,7 @@ function Detail({
 }
 
 function Waiting({waiting}: {waiting: PackageAddonStatus[]}) {
-  if (!waiting.length) return <p className="pp-empty">Nothing is waiting: every add-on went where its kind goes.</p>;
+  if (!waiting.length) return <p className="pp-empty">Nothing is waiting: every app package went where its kind goes.</p>;
   return (
     <div className="pp-list" role="listbox" aria-label="Waiting">
       {waiting.map(a => (
@@ -549,7 +549,7 @@ function Developer({client, status, run}: {client: Client; status: PackageStatus
       </div>
       <div className="detail-card">
         <div className="detail-card-head">
-          <b>Loose add-ons</b>
+          <b>Loose app packages</b>
           <span className="label">paperboat addon</span>
         </div>
         {status.loose.length ? (
@@ -569,7 +569,7 @@ function Developer({client, status, run}: {client: Client; status: PackageStatus
             </div>
           ))
         ) : (
-          <p className="pp-empty">None: every add-on came with a package.</p>
+          <p className="pp-empty">None: every app package came with a package.</p>
         )}
       </div>
       <div className="detail-card">

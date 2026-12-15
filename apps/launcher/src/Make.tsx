@@ -155,7 +155,7 @@ export function MakeDialog({
     const place = inHub ? `${hub.name}/packages/${name}` : dir;
     // one add-on per kind, as make writes them (not the preview's, which may not be back yet)
     const n = kinds.length,
-      addons = `${n} add-on${n === 1 ? '' : 's'}`;
+      addons = `${n} app package${n === 1 ? '' : 's'}`;
     const line = `package make ${q(name)} ${chosen.map(f => q(f.abs)).join(' ')} ${inHub ? `--hub ${q(hub.path)}` : `--to ${q(folder!)}`} --license ${q(lic)}`;
     setBusy(true);
     const id = show({...toast('launcher.msg.command-running', {title: `Making ${name}`, line}), state: 'working'});
