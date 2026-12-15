@@ -347,6 +347,9 @@ test('a failure says why: no release to install', async () => {
   await expect(page.locator('.toast.failed')).toContainText(/Installing Demo: failed/);
   // the CLI said its refusal by id (src/cli/said.hpp): Learn more is that message's page in the platform's docs
   await expect(page.locator('.toast.failed').getByRole('link', {name: 'Learn more'})).toHaveAttribute(
+  // where the station's folder is: its card says Location
+  await expect(page.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
+  await expect(page.getByText('Where it is')).toHaveCount(0);
     'href',
     /^https:\/\/paperboatlab\.org\/docs\/paperboat\/(next|\d[\w.-]*)\/help\/paperboat\.msg\.[a-z0-9-]+\.html$/,
   );

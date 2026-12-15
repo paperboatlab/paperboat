@@ -163,7 +163,7 @@ export function Stations({client, act}: {client: Client; act: Act}) {
                 </div>
                 <div className="detail-card">
                   <div className="detail-card-head">
-                    <b>Where it is</b>
+                    <b>Location</b>
                     <span className="detail-end">
                       <Key size="sm" kind="quiet" icon="folder-opened" onClick={() => bridge().reveal(st.dir)}>
                         Reveal folder
