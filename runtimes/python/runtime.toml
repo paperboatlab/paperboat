@@ -21,6 +21,11 @@ PYTHONDONTWRITEBYTECODE = "1"
 PIP_CACHE_DIR           = "/work/deps/pip-cache"
 PAPERBOAT_USER_VENV     = "/work/user/venv"  # the user's packages (pb#158): lib/ puts them on the path after the folder's
 
+# The venv is built for one system: on a Mac a container's is venv-linux beside the Mac's own venv, mounted at
+# /work/deps/venv and /work/user/venv in the container (paperboat#1). Nothing changes on Linux.
+[deps]
+per_system = ["venv"]
+
 [limits]
 memory = "4g"
 cpus   = 2

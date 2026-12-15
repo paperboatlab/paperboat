@@ -405,6 +405,18 @@ ControlClient& daemon(Args& a) {
   return *c;
 }
 
+// What paperboatd does to an engine before a lease (paperboat#1): said, so a command isn't silent for the 10 s a
+// podman machine takes to start
+void say_engine(const json& e, const Args& a) {
+  if (a.json_out || !e.contains("event")) return;
+  const std::string ev = e["event"];
+  if (ev == "engine.starting") std::cerr << "starting " << e.value("engine", "") << "'s machine " << e.value("machine", "") << "…\n";
+  else if (ev == "engine.start_failed")
+    std::cerr << e.value("engine", "") << "'s machine " << e.value("machine", "") << " didn't start: " << e.value("error", "") << "\n";
+  else if (ev == "engine.machine_missing")
+    std::cerr << e.value("engine", "") << " has no machine yet: `" << e.value("command", "") << "` makes one (" << e.value("download", "") << " to download)\n";
+}
+
 // Run a command in a short-lived exec runtime and wait for it: {exit code, output}.
 std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = nullptr) {
   ControlClient& c = daemon(a);
@@ -414,6 +426,7 @@ std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = n
   bool ended = false;
   c.on_event = [&](const json& e) {
     if (e["event"] == "runtime.pulling" && !a.json_out) std::cerr << "pulling " << e["runtime"].get<std::string>() << "…\n";
+    say_engine(e, a);
     if (e["event"] == "runtime.exited" && e["lease"] == lease) {
       code = e["exit_code"].get<int>();
       ended = true;
@@ -3110,18 +3123,40 @@ int runtime_list(Args& a) {
   }
   print_table({"RUNTIME", "MODES", "WHERE", "RUNNING"}, rows);
   std::cout << "\n";
-  for (const auto& b : r["backends"])
+  for (const auto& b : r["backends"]) {
     std::cout << (b["available"].get<bool>() ? "✓ " : "  ") << b["name"].get<std::string>() << "  " << b["detail"].get<std::string>()
-              << (b["rootless"].get<bool>() ? ", rootless" : "") << (b["selinux"].get<bool>() ? ", SELinux" : "") << "\n";
+              << (b.value("vm", "").empty() ? "" : ", in " + b.value("vm", "")) << (b["rootless"].get<bool>() ? ", rootless" : "")
+              << (b["selinux"].get<bool>() ? ", SELinux" : "") << "\n";
+    // an engine that is installed but can't run is named with its error, never skipped silently (paperboat#1)
+    if (!b.value("reason", "").empty()) std::cout << "     " << b.value("reason", "") << "\n";
+    if (b.contains("machine"))
+      std::cout << "     its machine " << b["machine"].value("name", "") << " was started by paperboatd; it stops when paperboatd exits idle\n";
+  }
   for (const auto& e : r["errors"]) std::cerr << "skipped: " << e.get<std::string>() << "\n";
+  return 0;
+}
+
+// paperboat runtime machine init: podman's machine, made when the user asks (paperboat#1): its download shown as it goes
+int runtime_machine(Args& a) {
+  if (a.arg(0) != "init") throw say("paperboat.msg.which", {{"what", "machine command"}, {"command", "runtime machine"}, {"args", "init"}}, 2);
+  ControlClient& c = daemon(a);
+  if (!a.json_out) c.on_event = [](const json& e) {
+    if (e["event"] == "machine.progress") std::cerr << e["line"].get<std::string>() << "\n";
+    return true;
+  };
+  const json r = c.call("machine.init", json::object());
+  if (a.json_out) return print_json(r), 0;
+  std::cout << (r.value("made", false) ? "made " : "already made: ") << r.value("engine", "") << "'s machine " << r.value("machine", "") << "\n";
   return 0;
 }
 
 int runtime_pull(Args& a) {
   if (a.arg(0).empty()) throw say("paperboat.msg.which", {{"what", "runtime"}, {"command", "runtime pull"}, {"args", "<runtime>"}}, 2);
   ControlClient& c = daemon(a);
-  if (!a.json_out) c.on_event = [](const json& e) {
+  if (!a.json_out) c.call("subscribe");  // the machine's start, before the pull
+  if (!a.json_out) c.on_event = [&a](const json& e) {
     if (e["event"] == "pull.progress") std::cerr << e["line"].get<std::string>() << "\n";
+    say_engine(e, a);
     return true;
   };
   json args = {{"runtime", a.arg(0)}};
@@ -8713,7 +8748,7 @@ int with_report(Args& a, const Handler& run) {
 
 const std::map<std::string, Handler>& handlers() {
   static const std::map<std::string, Handler> h = {
-      {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update}, {"app.uninstall", app_uninstall}, {"app.check", app_check}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs}, {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info}, {"example.list", example_list}, {"example.search", example_search}, {"example.check", example_check}, {"example.open", example_open}, {"example.copy", example_copy}, {"runtime.list", runtime_list}, {"module.build", module_build}, {"module.toolkits", module_toolkits}, {"runtime.pull", runtime_pull}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats}, {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune}, {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }}, {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }}, {"package.doctor", package_doctor}, {"package.status", package_status}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack}, {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"package.check", package_check}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list}, {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon}, {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}, {"pbr.inspect", pbr_command}, {"pbr.check", pbr_command}, {"pbr.kinds", pbr_command}};
+      {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update}, {"app.uninstall", app_uninstall}, {"app.check", app_check}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs}, {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info}, {"example.list", example_list}, {"example.search", example_search}, {"example.check", example_check}, {"example.open", example_open}, {"example.copy", example_copy}, {"runtime.list", runtime_list}, {"module.build", module_build}, {"module.toolkits", module_toolkits}, {"runtime.pull", runtime_pull}, {"runtime.machine", runtime_machine}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats}, {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune}, {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }}, {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }}, {"package.doctor", package_doctor}, {"package.status", package_status}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack}, {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"package.check", package_check}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list}, {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon}, {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}, {"pbr.inspect", pbr_command}, {"pbr.check", pbr_command}, {"pbr.kinds", pbr_command}};
   return h;
 }
 

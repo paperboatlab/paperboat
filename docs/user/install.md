@@ -38,7 +38,7 @@ sudo apt install nodejs
 sudo apt install ./paperboat-cli_*_amd64.deb ./paperboat-devel_*_amd64.deb ./paperboat-launcher_*_amd64.deb
 ```
 
-**macOS**: open `paperboat-<version>-Darwin.pkg` (the CLI, into `/usr/local`), then `paperboat-launcher-<version>-arm64.dmg` and drag **paperboat-launcher** to Applications. Containers on macOS can't run sessions yet (see [Known limitations](install.md#known-limitations)), so install the runtimes you use natively.
+**macOS**: open `paperboat-<version>-Darwin.pkg` (the CLI, into `/usr/local`), then `paperboat-launcher-<version>-arm64.dmg` and drag **paperboat-launcher** to Applications. Install podman too (`brew install podman`, then `podman machine init` once): sessions and stations run in their containers on a Mac as on Linux, and paperboat starts podman's machine when it is stopped (see [Known limitations](install.md#known-limitations)).
 
 ### Checking the packages
 
@@ -85,11 +85,11 @@ From Paperboat 0.5.0, the running `paperboatd` of the version before is restarte
 
 - **No Windows build** yet ([paperboat#3](https://github.com/paperboatlab/paperboat/issues/3)).
 
-- **macOS: runtimes in containers**. Podman and Docker run in a Linux VM there, and a runtime's socket does not cross it, so sessions and stations run natively (`PAPERBOAT_BACKENDS=native`) ([paperboat#1](https://github.com/paperboatlab/paperboat/issues/1)).
+- **macOS: runtimes in containers**. Sessions and stations run in podman's machine (or Colima), which paperboat starts when it is stopped (about 10 s) and stops when it is idle, if it started it. A folder the machine doesn't share (outside your home folder) is refused, saying how to share it. Natively only when no engine can run, and the session says why. Docker Desktop is expected to work like Colima, not tested ([paperboat#1](https://github.com/paperboatlab/paperboat/issues/1)).
 
 - **macOS: Simplicial's Mac build comes with 0.7.0**; before that, Simplicial runs on Linux only.
 
-- **macOS: Articula opens but can't check or simulate yet.** There is no OpenModelica for macOS, so a check or a simulation fails, saying that *OpenModelica can't run on a Mac yet*. It will run once runtimes can run in containers on a Mac ([paperboat#1](https://github.com/paperboatlab/paperboat/issues/1)).
+- **macOS: Articula checks and simulates in OpenModelica's container**, so it needs podman (or Colima). With no engine, a check or a simulation fails, saying that *OpenModelica can't run on a Mac yet*. Cancel doesn't stop a running simulation there yet ([paperboat#1](https://github.com/paperboatlab/paperboat/issues/1)).
 
 - **macOS: the pkg and the dmg aren't notarized yet**, so Gatekeeper quarantines them when they are downloaded, and macOS says they can't be opened or are damaged. Clear that before opening them, and again for the Launcher's app once it is copied out of the dmg. Only files downloaded in a browser are quarantined (those fetched with `curl`, `gh release download` or `paperboat update` aren't), and the lines are safe on either. Run the first in the folder where you saved the files (`~/Downloads` is where a browser puts them):
 

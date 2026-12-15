@@ -18,6 +18,47 @@ under a millisecond more a round trip. The daemon sets `PAPERBOAT_TRANSPORTS=uds
 no shared memory crosses the VM. It is on for podman and docker on a Mac, and anywhere with
 `PAPERBOAT_RUNTIME_TRANSPORT=exec` (`mount` turns it off).
 
+**On a Mac** (paperboat#1; owner, 2026-12-15) sessions, stations and what installs their packages run in their
+containers as on Linux: podman first, then docker, then natively.
+
+- **podman's machine.** A stopped one is started before the lease (`podman machine start`, about 10 s), with the
+  event `engine.starting`; if it can't start, `engine.start_failed` says why and the order goes on. paperboatd
+  records that it started it in its state (`machine.json`, written before the start and completed after it, with
+  the Mac's boot id and the VM's, `/proc/sys/kernel/random/boot_id`), and stops it when it exits idle, after it
+  refuses new leases, only if both boot ids are still the ones it recorded (the machine wasn't started again, by the
+  user or after a crash) and nothing else runs or is being built there (`podman ps -a --external`, the rootful store
+  too, another paperboatd's containers included). In doubt (a boot id or a list that can't be read) it is left
+  running. A record that isn't whole is removed. With no machine yet, it makes none: `engine.machine_missing` offers
+  it (936 MB to download, 11 GB of disk), and `paperboat runtime machine init` makes it; sessions meanwhile pass
+  podman over at once ("podman's machine is being made"). The engines are probed again before a lease: a machine
+  stopped after use is started again, and Colima started as a lease advised is used by the next one.
+- **Docker Desktop and Colima** are never started. A lease that runs natively because one is stopped says so in its
+  `why_native` ("Colima isn't running: run `colima start`", "Docker Desktop isn't running: open Docker Desktop").
+  Docker Desktop is expected to work like Colima, not tested.
+- **Natively** only when no engine can run, with the reason in `why_native` ("no podman or docker is installed:
+  install podman (podman.io)").
+- **Python's venv** is built for one system (`[deps] per_system = ["venv"]`): a container's is kept beside its volume,
+  in `<state>/deps-linux/<runtime>/<volume>/venv`, never in it (a session writes its volume), and mounted at
+  `/work/deps/venv` and `/work/user/venv` over the Mac's own `venv`, which stays. One that isn't a real folder is
+  refused. `runtime prune` removes it with its volume. Nothing is moved or copied. A
+  session whose container lacks packages the Mac's venv has gets `packages.native_only` once, naming them and the
+  command that adds them; nothing is installed.
+- **The folder check.** A folder the VM doesn't share mounts empty, with no error. So the container's command starts
+  with a check of each folder of the user's it mounts (the project, a source folder), chosen just before the start:
+  the first entry the folder gives must be there (`test -e` or `-L`: a broken link counts; a name that isn't UTF-8 is
+  passed over), its name an argument, never shell text. Only an empty folder that can be written gets a probe
+  (`.paperboat-probe-<lease>`), removed once the check has run or the start failed, and by the reap if paperboatd
+  died meanwhile (from `probes.txt` in the lease's folder under the state, a regular file only); an empty read-only
+  one, or one paperboatd can't list, isn't checked. A failed check exits 86, and the lease fails naming the folder:
+  move it under the home folder, which every engine shares, or share it (Colima's `mounts:` beside the home folder;
+  `podman machine rm`, which removes the machine and its images, then `podman machine init` with the default shares
+  and the folder; Docker Desktop's File sharing). An entry that went meanwhile is said as such. podman's machine
+  refuses such a folder when the container is made (`statfs …: no such file or directory`): the same sentence says so.
+- **Files a runtime can write** (its ipc folder, its package volume) are read by paperboatd only when they are regular
+  files, and written as a new file renamed into place, never through a link or into a fifo left there.
+- **Emulation** is said: an image that isn't for the engine's CPU sets the lease's `emulated` ("amd64 on arm64") and
+  `runtime.emulated` once. Every pinned image has an arm64 build.
+
 Two modes, one library per language:
 
 - **session**: a live namespace (Malachite notebooks, Julix). Shared by every connection to the

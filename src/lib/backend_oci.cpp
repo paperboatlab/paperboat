@@ -23,6 +23,10 @@ namespace {
 using json = nlohmann::json;
 constexpr auto kQuick = std::chrono::seconds(20);
 
+// sh -c <this> paperboat-check <path>... -- <entry>...: LaunchSpec::checks, then the entry
+constexpr const char* kFolderCheck =
+    "while [ \"$1\" != -- ]; do [ -e \"$1\" ] || [ -L \"$1\" ] || exit 86; shift; done; shift; : > /tmp/.paperboat-checked; exec \"$@\"";
+
 std::string trim(std::string s) {
   while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
   std::size_t i = 0;
@@ -75,6 +79,30 @@ long long bytes(const std::string& s) {
   return static_cast<long long>(v * k);
 }
 
+// Images and engines name a CPU "arm64"/"amd64"; docker's info says the kernel's ("aarch64", "x86_64")
+std::string image_cpu(std::string a) {
+  if (a == "aarch64") return "arm64";
+  if (a == "x86_64") return "amd64";
+  return a;
+}
+
+// What docker runs in on a Mac, when it can't say itself (its daemon isn't running): its context's socket, else what is
+// installed. "" when nothing tells.
+std::string docker_vm(const std::string& exe) {
+#ifdef __APPLE__
+  const auto r = ProcessRunner::run_sync({exe, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"}, {}, {}, kQuick);
+  const std::string host = r.ok() ? r.stdout_text : "";
+  if (host.find(".colima") != std::string::npos) return "Colima";
+  if (host.find("/.docker/run/") != std::string::npos) return "Docker Desktop";
+  if (!which("colima").empty()) return "Colima";
+  std::error_code ec;
+  if (fs::exists("/Applications/Docker.app", ec)) return "Docker Desktop";
+#else
+  (void)exe;
+#endif
+  return "";
+}
+
 std::map<std::string, std::string> labels_of(const json& j) {
   std::map<std::string, std::string> out;
   if (j.is_object()) {
@@ -91,7 +119,8 @@ std::map<std::string, std::string> labels_of(const json& j) {
 
 class OciBackend final : public Backend {
  public:
-  OciBackend(std::string engine, std::string exe, bool relay) : engine_(std::move(engine)), exe_(std::move(exe)), relay_(relay) {
+  OciBackend(std::string engine, std::string exe, bool relay, bool machines)
+      : engine_(std::move(engine)), exe_(std::move(exe)), relay_(relay), machines_(machines && engine_ == "podman") {
     if (exe_.empty()) exe_ = which(engine_);
   }
 
@@ -109,6 +138,8 @@ class OciBackend final : public Backend {
       std::this_thread::sleep_for(std::chrono::milliseconds(500));
       r = ProcessRunner::run_sync({exe_, "info", "--format", "{{json .}}"}, {}, {}, kQuick);
     }
+    if (machines_) a.vm = "podman machine";
+    else if (engine_ == "docker") a.vm = docker_vm(exe_);  // refined below from its info when it answers
     if (!r.ok()) {  // here, but its daemon (docker) or machine (podman on a Mac) isn't running
       a.installed = true;
       a.detail = engine_ + " is installed but not running";
@@ -121,6 +152,7 @@ class OciBackend final : public Backend {
         a.rootless = info["host"]["security"].value("rootless", false);
         a.selinux = info["host"]["security"].value("selinuxEnabled", false);
         a.detail = "podman " + info["version"].value("Version", std::string("?"));
+        a.arch = image_cpu(info["host"].value("arch", std::string()));
       } else {
         for (const auto& opt : info.value("SecurityOptions", json::array())) {
           const std::string o = opt.get<std::string>();
@@ -128,6 +160,9 @@ class OciBackend final : public Backend {
           if (o.find("name=selinux") != std::string::npos) a.selinux = true;
         }
         a.detail = "docker " + info.value("ServerVersion", std::string("?"));
+        a.arch = image_cpu(info.value("Architecture", std::string()));
+        if (info.value("OperatingSystem", std::string()).find("Docker Desktop") != std::string::npos) a.vm = "Docker Desktop";
+        else if (info.value("Name", std::string()).find("colima") != std::string::npos) a.vm = "Colima";
       }
       a.ok = true;
       selinux_ = a.selinux;
@@ -170,6 +205,14 @@ class OciBackend final : public Backend {
     a.push_back(m.image());
     const std::map<std::string, std::string> vars = {{"ipc", m.mounts.at("ipc")}, {"project", m.mounts.at("project")}, {"deps", m.mounts.at("deps")}, {"work", m.mounts.at("work")}, {"lib", m.mounts.at("lib")}, {"lease", spec.name}};
     const auto argv = spec.mode == "exec" ? spec.command : expand(m.entry.at(spec.mode), vars);
+    if (!spec.checks.empty()) {
+      // The folder check (paperboat#1): each path is an argument, never shell text; a missing one (a folder the VM
+      // doesn't share mounts empty) ends the container with kFolderNotShared before the runtime starts. Passed, it says
+      // so in the container's /tmp (Manager waits for that before it removes a probe) and runs the entry in its place.
+      a.insert(a.end(), {"sh", "-c", kFolderCheck, "paperboat-check"});
+      a.insert(a.end(), spec.checks.begin(), spec.checks.end());
+      a.emplace_back("--");
+    }
     a.insert(a.end(), argv.begin(), argv.end());
     return a;
   }
@@ -277,6 +320,117 @@ class OciBackend final : public Backend {
 
   bool relays() const override { return relay_; }
 
+  std::string image_arch(const Manifest& m) override {
+    if (m.image_ref.empty()) return "";
+    const auto r = ProcessRunner::run_sync({exe_, "image", "inspect", "--format", "{{.Architecture}}", m.image()}, {}, {}, kQuick);
+    return r.ok() ? image_cpu(trim(r.stdout_text)) : "";
+  }
+
+  std::optional<Machine> machine() override {
+    if (!machines_ || exe_.empty()) return std::nullopt;
+    const auto r = ProcessRunner::run_sync({exe_, "machine", "list", "--format", "json"}, {}, {}, kQuick);
+    if (!r.ok()) return std::nullopt;
+    try {
+      const json all = json::parse(r.stdout_text);
+      if (!all.is_array() || all.empty()) return Machine{};  // none made yet
+      json pick = all[0];
+      for (const auto& x : all)
+        if (x.value("Default", false)) pick = x;
+      return Machine{pick.value("Name", std::string()), pick.value("Running", false) || pick.value("Starting", false),
+                     pick.value("LastUp", std::string())};
+    } catch (...) {
+      return std::nullopt;
+    }
+  }
+
+  std::string start_machine(const std::string& name) override {
+    const auto r = ProcessRunner::run_sync({exe_, "machine", "start", name}, {}, {}, std::chrono::seconds(180));
+    if (r.ok()) return "";
+    if (r.timed_out) return "podman machine start " + name + " timed out";
+    const std::string why = last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text);
+    return why.empty() ? "podman machine start failed with code " + std::to_string(r.exit_code) : why;
+  }
+
+  std::string stop_machine(const std::string& name) override {
+    const auto r = ProcessRunner::run_sync({exe_, "machine", "stop", name}, {}, {}, std::chrono::seconds(60));
+    return r.ok() ? "" : last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text);
+  }
+
+  std::string init_machine(ProcessOutputCallback progress) override {
+    if (!machines_) return "podman has no machines here";
+    std::string err;
+    const int code = ProcessRunner::run_stream({exe_, "machine", "init"}, {}, {}, [&](std::string_view stream, std::string_view line) {
+      if (stream == "stderr" && !trim(std::string(line)).empty()) err.assign(line);
+      if (progress) progress(stream, line);
+    });
+    return code == 0 ? "" : err.empty() ? "podman machine init failed with code " + std::to_string(code)
+                                        : err;
+  }
+
+  std::string machine_boot_id(const std::string& name) override {
+    if (!machines_) return "";
+    const auto r = ProcessRunner::run_sync({exe_, "machine", "ssh", name, "cat", "/proc/sys/kernel/random/boot_id"}, {}, {}, kQuick);
+    const std::string id = r.ok() ? trim(r.stdout_text) : "";
+    return id.size() == 36 && id.find_first_not_of("0123456789abcdef-") == std::string::npos ? id : "";
+  }
+
+  std::optional<int> others_running(const std::string& own) override {
+    // -a --external: a `podman build` shows only there (state "storage"); exited and created ones hold no work
+    std::vector<std::vector<std::string>> asks = {{exe_, "ps", "-a", "--format", engine_ == "podman" ? "json" : "{{json .}}"}};
+    if (engine_ == "podman") {
+      asks[0].insert(asks[0].begin() + 3, "--external");
+      // the rootful store of the machine: its own connection, "<machine>-root", when podman lists one
+      const auto c = ProcessRunner::run_sync({exe_, "system", "connection", "list", "--format", "json"}, {}, {}, kQuick);
+      if (!c.ok()) return std::nullopt;
+      try {
+        for (const auto& conn : json::parse(c.stdout_text))
+          if (const std::string n = conn.value("Name", std::string()); n.ends_with("-root"))
+            asks.push_back({exe_, "--connection", n, "ps", "-a", "--external", "--format", "json"});
+      } catch (...) {
+        return std::nullopt;
+      }
+    }
+    int others = 0;
+    for (const auto& argv : asks) {
+      const auto r = ProcessRunner::run_sync(argv, {}, {}, kQuick);
+      if (!r.ok()) return std::nullopt;  // in doubt: it isn't stopped
+      try {
+        std::vector<json> rows;
+        if (engine_ == "podman") {
+          for (auto& row : json::parse(r.stdout_text)) rows.push_back(row);
+        } else {
+          std::istringstream in(r.stdout_text);
+          for (std::string line; std::getline(in, line);)
+            if (!trim(line).empty()) rows.push_back(json::parse(line));
+        }
+        for (const auto& row : rows) {
+          std::string state = row.value("State", std::string("unknown"));
+          std::ranges::transform(state, state.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+          if (state == "exited" || state == "created" || state == "stopped" || state == "configured") continue;
+          const auto labels = labels_of(row.contains("Labels") ? row["Labels"] : json());
+          const auto it = labels.find("paperboat.daemon");
+          if (it == labels.end() || it->second != own) ++others;  // another paperboatd's counts too
+        }
+      } catch (...) {
+        return std::nullopt;
+      }
+    }
+    return others;
+  }
+
+  std::vector<std::string> machine_shares() override {
+    if (!machines_) return {};
+    const auto r = ProcessRunner::run_sync({exe_, "machine", "init", "--help"}, {}, {}, kQuick);
+    static const std::regex re(R"(--volume[^\n]*\(default \[([^\]]*)\]\))");
+    std::smatch m;
+    if (!r.ok() || !std::regex_search(r.stdout_text, m, re)) return {};
+    std::vector<std::string> out;
+    std::istringstream in(m[1].str());
+    for (std::string v; std::getline(in, v, ',');)
+      if (!trim(v).empty()) out.push_back(trim(v));
+    return out;
+  }
+
   std::vector<std::string> exec_command(const std::string& instance, const std::vector<std::string>& argv) const override {
     std::vector<std::string> a = {exe_, "exec", "-i", instance};
     a.insert(a.end(), argv.begin(), argv.end());
@@ -286,6 +440,7 @@ class OciBackend final : public Backend {
  private:
   std::string engine_, exe_;
   bool relay_ = false;
+  bool machines_ = false;
   bool selinux_ = false;
   bool rootless_ = false;
 };
@@ -340,6 +495,9 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   if (!spec.shared_deps.empty()) a.insert(a.end(), {"-v", spec.shared_deps.string() + ":" + m.mounts.at("shared_deps") + ":ro"});
   // the user's packages (pb#257), shared by every instance of the runtime: read-only, ":z" as the deps volume
   if (!spec.user.empty()) a.insert(a.end(), {"-v", spec.user.string() + ":" + m.mounts.at("user") + ":ro" + (own.empty() ? "" : ",z")});
+  // a part of a package volume kept apart for this system (a Python venv on a Mac: venv-linux, paperboat#1), over it
+  for (const auto& o : spec.overlays)
+    a.insert(a.end(), {"-v", o.host.string() + ":" + o.container + (o.readonly ? ":ro" : ":rw") + (own.empty() ? "" : ",z")});
   // a folder a user-scope lease installs from (paperboat#259): the user's, read-only, never relabelled
   if (!spec.source.empty()) a.insert(a.end(), {"-v", spec.source.string() + ":" + m.mounts.at("source") + ":ro"});
   if (!spec.work.empty()) a.insert(a.end(), {"-v", spec.work.string() + ":" + m.mounts.at("work") + ":rw" + own});
@@ -372,8 +530,16 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   return a;
 }
 
-std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe, bool relay) {
-  return std::make_unique<OciBackend>(engine, exe, relay);
+std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe, bool relay, bool machines) {
+  return std::make_unique<OciBackend>(engine, exe, relay, machines);
+}
+
+bool vm_host() {
+#if defined(__APPLE__) || defined(_WIN32)
+  return true;
+#else
+  return false;
+#endif
 }
 
 bool exec_transport(const std::string& system) {
