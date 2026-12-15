@@ -5,6 +5,7 @@ import {createClient, fakeTransport, CliError, type Job, type State, emptyState}
 import {App} from '../src/App.tsx';
 import {plain} from '../src/grid.ts';
 import {markLines} from '../src/mark.ts';
+import {PACKAGES_KEYS} from '../src/packages.ts';
 import {spinner} from '../src/theme.ts';
 import {asSlash, jobLines} from '../src/views.ts';
 
@@ -402,4 +403,16 @@ test('paperboatd started after the TUI (by /app open, another terminal): followe
   });
   assert.match(await until(lastFrame, /mpc 0\.1\.2 installed/), /✓ mpc 0\.1\.2 installed · 1 app package · from julix/);
   unmount();
+});
+
+test('the keys are written as the registry writes them, Ctrl R and Shift Tab, never with a plus (pb#625 K1)', async () => {
+  const {lastFrame, stdin, unmount} = await tui();
+  stdin.write('?');
+  const f = await until(lastFrame, /Ctrl C twice/);
+  assert.match(f, /Ctrl R +search the history/);
+  assert.match(f, /Ctrl A E U K W +start, end/);
+  assert.doesNotMatch(f, /(Ctrl|Shift|Alt)\+/);
+  unmount();
+  assert.match(PACKAGES_KEYS.map(([k]) => k).join('\n'), /Tab {2}Shift Tab/);
+  assert.doesNotMatch(PACKAGES_KEYS.map(([k]) => k).join('\n'), /\+/);
 });
