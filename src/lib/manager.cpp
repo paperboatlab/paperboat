@@ -1450,6 +1450,7 @@ bool Manager::interrupt(const std::string& id) {
 
 json Manager::cancel(const std::string& id, int client) {
   std::string backend, work;
+  std::vector<std::string> keep;
   Instance instance;
   {
     std::lock_guard lock(mutex_);
@@ -1464,9 +1465,10 @@ json Manager::cancel(const std::string& id, int client) {
     const Manifest* m = catalog_.resolve(l.runtime);
     work = backend == "native" ? l.work.string() : m && m->mounts.contains("work") ? m->mounts.at("work")
                                                                                    : "";
+    if (m) keep = m->cancel_keep;
   }
   Backend* b = backend_named(backend);
-  const auto stopped = b && !work.empty() ? b->cancel(instance, work) : std::nullopt;
+  const auto stopped = b && !work.empty() ? b->cancel(instance, work, keep) : std::nullopt;
   if (!stopped) throw std::runtime_error(backend + " couldn't cancel the run of lease " + id);
   emit({{"event", "runtime.cancelled"}, {"lease", id}, {"stopped", *stopped}});
   return {{"lease", id}, {"stopped", *stopped}};

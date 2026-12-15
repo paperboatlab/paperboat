@@ -179,9 +179,11 @@ struct Fake final : Backend {
   std::vector<std::pair<std::string, int>> signals;
   std::vector<std::string> remove_command(const Instance& i) const override { return {"rm", i.name}; }
   std::vector<std::pair<std::string, std::string>> cancels;  // runtime.cancel: each instance and work folder asked
-  std::optional<int> cancel(const Instance& i, const std::string& work) override {
+  std::vector<std::string> kept;  // what the last cancel was told never to stop
+  std::optional<int> cancel(const Instance& i, const std::string& work, const std::vector<std::string>& keep) override {
     std::lock_guard lock(mu);
     cancels.emplace_back(i.name, work);
+    kept = keep;
     return 2;
   }
   // the exec transport, with this machine as the "container": `env` runs the relay's perl here
@@ -2283,6 +2285,7 @@ TEST_CASE("runtime.cancel: only a holder, the work folder as the runtime sees it
   REQUIRE(rig.podman->cancels.size() == 1);
   CHECK(rig.podman->cancels[0] == std::pair<std::string, std::string>{l["instance"].get<std::string>(), "/work/out"});  // its mount, in the container
   CHECK(rig.saw("runtime.cancelled"));
+  CHECK(rig.podman->kept.empty());  // julia names none of its own
   auto native = rig.req("julia", "session");
   native.backend = "native";
   const json n = rig.manager->acquire(native, 1);

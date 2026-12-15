@@ -371,6 +371,7 @@ TEST_CASE("process: in_group_under finds a group's processes working in a folder
   }
   CHECK(found.size() == 2);  // the two in it; not the one in /, nor the shell that leads
   CHECK(std::ranges::find(found, leader) == found.end());
+  CHECK(ProcessRunner::in_group_under(leader, real, {"sleep"}).empty());  // a runtime's own, by name: never
   ProcessRunner::kill_pgid(leader, SIGKILL, 500);
   ::waitpid(leader, nullptr, 0);
   std::filesystem::remove_all(w);

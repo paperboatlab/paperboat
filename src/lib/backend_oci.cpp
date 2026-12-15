@@ -436,11 +436,12 @@ class OciBackend final : public Backend {
     return out;
   }
 
-  std::optional<int> cancel(const Instance& i, const std::string& work) override {
+  std::optional<int> cancel(const Instance& i, const std::string& work, const std::vector<std::string>& keep) override {
     // One exec in the container (its processes are in the VM on a Mac): SIGTERM to every process working in `work`,
-    // but init (1), the runtime (init's oldest child) and what `exec` started (parent 0: the relays, this script)
+    // but init (1), the runtime (init's oldest child), its own named in `keep` (by comm), and what `exec` started
+    // (parent 0: the relays, this script)
     static const char* kCancel =
-        "my ($w) = @ARGV; my (%ppid, %start);"
+        "my ($w, @keep) = @ARGV; my %keep = map { $_ => 1 } @keep; my (%ppid, %start);"
         "opendir(my $d, '/proc') or exit 1;"
         "for my $p (grep { /^\\d+$/ } readdir $d) {"
         " open(my $s, '<', \"/proc/$p/stat\") or next; my $t = <$s> // next; $t =~ s/^.*\\) //;"
@@ -449,9 +450,12 @@ class OciBackend final : public Backend {
         "for my $p (keys %ppid) {"
         " next if $p == 1 || $p == $$ || $ppid{$p} == 0 || (defined $rt && $p == $rt);"
         " my $c = readlink(\"/proc/$p/cwd\") // next; next unless $c eq $w || index($c, \"$w/\") == 0;"
+        " if (open(my $n, '<', \"/proc/$p/comm\")) { my $m = <$n> // ''; chomp $m; next if $keep{$m} }"
         " $n += kill('TERM', $p) }"
         "print \"$n\\n\";";
-    const auto r = ProcessRunner::run_sync(exec_command(i.name, {"perl", "-e", kCancel, work}), {}, {}, kQuick);
+    std::vector<std::string> argv = {"perl", "-e", kCancel, work};
+    argv.insert(argv.end(), keep.begin(), keep.end());
+    const auto r = ProcessRunner::run_sync(exec_command(i.name, argv), {}, {}, kQuick);
     if (!r.ok()) return std::nullopt;
     try {
       return std::stoi(trim(r.stdout_text));

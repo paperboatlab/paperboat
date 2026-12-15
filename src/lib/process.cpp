@@ -636,7 +636,7 @@ std::string ProcessRunner::read_cmdline(int pid) {
 #endif
 }
 
-std::vector<int> ProcessRunner::in_group_under(int pgid, const fs::path& folder) {
+std::vector<int> ProcessRunner::in_group_under(int pgid, const fs::path& folder, const std::vector<std::string>& keep) {
   std::vector<int> out;
   if (pgid <= 1 || folder.empty()) return out;
   const std::string under = folder.string();
@@ -651,7 +651,17 @@ std::vector<int> ProcessRunner::in_group_under(int pgid, const fs::path& folder)
     std::error_code ec;
     cwd = fs::read_symlink("/proc/" + std::to_string(pid) + "/cwd", ec).string();
 #endif
-    if (cwd == under || cwd.starts_with(under + "/")) out.push_back(pid);
+    if (cwd != under && !cwd.starts_with(under + "/")) continue;
+    std::string name;
+#ifdef __APPLE__
+    char buf[2 * MAXCOMLEN + 1] = {};
+    proc_name(pid, buf, sizeof buf);
+    name = buf;
+#else
+    std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+    std::getline(comm, name);
+#endif
+    if (std::ranges::find(keep, name) == keep.end()) out.push_back(pid);
   }
   return out;
 }

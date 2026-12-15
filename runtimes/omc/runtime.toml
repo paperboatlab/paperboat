@@ -22,6 +22,11 @@ HOME = "/work/deps"
 USER = "omc"
 OPENMODELICALIBRARY = "/work/deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"  # the project's, then the user's
 
+# runtime.cancel (paperboat#1): omc, behind serve.pl, works in the work folder too; a cancel stops the compiler and the
+# simulator it started, never omc, so the session keeps what it loaded
+[cancel]
+keep = ["omc"]
+
 [limits]
 memory = "8g"
 cpus   = 4

@@ -110,6 +110,9 @@ struct Manifest {
   std::map<std::string, Toolkit> toolkits;
 
   std::chrono::seconds hello_timeout{30};
+  // [cancel] keep: the runtime's own processes, by name, that runtime.cancel never stops though they work in the work
+  // folder (omc, behind serve.pl: the session and what it loaded)
+  std::vector<std::string> cancel_keep;
   fs::path source;  // the file it was read from
 
   std::string id() const { return name + "@" + version; }

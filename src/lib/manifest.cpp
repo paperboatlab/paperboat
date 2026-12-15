@@ -103,7 +103,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   for (const auto& [k, v] : t) {
     static const std::vector<std::string> known = {"name", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
                                                    "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps",
-                                                   "toolkits"};
+                                                   "toolkits", "cancel"};
     if (std::ranges::find(known, std::string(k.str())) == known.end()) fail(source, std::string(k.str()), "unknown key");
   }
 
@@ -170,6 +170,11 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       m.env.emplace_back(std::string(k.str()), *v.value<std::string>());
     }
 
+  if (const auto* cancel = t["cancel"].as_table()) {
+    for (const auto& [k, v] : *cancel)
+      if (k.str() != "keep") fail(source, "cancel." + std::string(k.str()), "unknown key (keep)");
+    m.cancel_keep = strings(cancel->get("keep"), source, "cancel.keep");
+  }
   if (const auto* deps = t["deps"].as_table()) {
     for (const auto& [k, v] : *deps)
       if (k.str() != "shared" && k.str() != "per_system") fail(source, "deps." + std::string(k.str()), "unknown key (shared, per_system)");

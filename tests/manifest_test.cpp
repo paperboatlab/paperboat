@@ -192,6 +192,18 @@ TEST_CASE("the shipped runtimes parse and are pinned", "[catalog]") {
   }
 }
 
+TEST_CASE("[cancel] keep names the runtime's own processes, which runtime.cancel never stops (#1)", "[manifest]") {
+  const std::string base = "name='x'\nversion='1'\nprotocol='p'\nmodes=['exec']\n[native]\nrequires='x'\n";
+  CHECK(parse_manifest(base).cancel_keep.empty());
+  CHECK(parse_manifest(base + "[cancel]\nkeep=['omc']\n").cancel_keep == std::vector<std::string>{"omc"});
+  CHECK_THROWS_WITH(parse_manifest(base + "[cancel]\nkill=['x']\n"), ContainsSubstring("cancel.kill: unknown key (keep)"));
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest* omc = c.resolve("omc");
+  REQUIRE(omc);
+  CHECK(omc->cancel_keep == std::vector<std::string>{"omc"});  // omc, behind serve.pl, works in the work folder too
+}
+
 TEST_CASE("the build image is an exec-only runtime, container only, and offered only once pinned (pb#300)", "[catalog]") {
   const Manifest m = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "wasm-build" / "runtime.toml");
   CHECK(m.name == "wasm-build");
