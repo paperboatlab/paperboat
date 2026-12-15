@@ -918,14 +918,22 @@ TEST_CASE("app list --refresh asks GitHub again: a new release shows, a 304 keep
   CHECK(a["stale"]["reason"] == "offline");
   CHECK(seen().size() == 3);
 
-  // at its limit: the kept list again; and a new Check for update asks anyway, then is answered
+  // at its limit: the kept list again; while the limit is known to be hit --refresh doesn't ask, it says when it retries
   const std::time_t reset = std::time(nullptr) + 1800;
   std::ofstream(mode) << reset;
   a = list(true, env);
   CHECK(a["available"] == "1.3.0");
   CHECK(a["stale"] == json{{"reason", "limit"}, {"retry", reset}});
   CHECK(seen().size() == 4);
+  a = list(true, env);
+  CHECK(a["available"] == "1.3.0");
+  CHECK(a["stale"] == json{{"reason", "limit"}, {"retry", reset}});
+  CHECK(seen().size() == 4);  // the limit marker was kept: nothing asked
+  // the limit ends: --refresh asks again
   std::ofstream(mode) << "";
+  json marker = json::parse(std::ifstream(kHome / "cache" / "releases" / "x_demo.ask"));
+  marker["retry"] = std::time(nullptr) - 1;
+  std::ofstream(kHome / "cache" / "releases" / "x_demo.ask") << marker.dump();
   publish({"v1.4.0", "v1.3.0", "v1.2.0"});
   a = list(true, env);
   CHECK(a["available"] == "1.4.0");
