@@ -2319,6 +2319,12 @@ fs::path handler_app(const std::string& kind) {
   fs::remove(log);
   return log;
 }
+// What an earlier test can leave in the shared home (pb#395): an app named demo that declares a kind, and whose list
+// prints nothing (its demo-list.json is gone). doctor asks it, can't read its answer, and says so: exit 1.
+void leftover_demo() {
+  handler_app("demo-kit");
+  fs::remove(kHome / "demo-list.json");
+}
 std::string slurp(const fs::path& f) {
   std::ifstream in(f);
   std::stringstream ss;
@@ -3549,6 +3555,8 @@ TEST_CASE("for every folder, the adds are checked on a scratch copy first; a con
 // What a folder had from before user scope only (the owner, 2026-12-06) stays there and keeps working; doctor says
 // so, and --fix installs each for you, through the check, and drops the folder's record. One that can't go in stays.
 TEST_CASE("package doctor: a per-folder install from before is said; --fix installs it for you", "[cli][package-install]") {
+  leftover_demo();  // what a test before it can leave (pb#395)
+  fs::remove_all(kHome);  // doctor reads the whole home: this test starts from an empty one
   libs_runtime(true, kNative);
   const fs::path project = kHome / "proj-old";
   fs::create_directories(project);
@@ -7323,6 +7331,8 @@ TEST_CASE("packages.changed and packages.failed reach a subscriber, from the CLI
 // ── packages that come with an app (RFC §8, pb#258): the app's [packages] in apps.toml, exact versions ──
 
 TEST_CASE("an app's packages: installed with it at its version, refused to remove or update, gone with it", "[cli][app-pins]") {
+  leftover_demo();  // what a test before it can leave (pb#395)
+  fs::remove_all(kHome);  // doctor reads the whole home: this test starts from an empty one
   handler_app("demo-kit");
   const fs::path lab = index_folder("pins");
   kit_entry(lab, "plots", "0.4.1");
