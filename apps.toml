@@ -3,7 +3,8 @@
 #
 #   name         what you type: app install malachite
 #   label        how the Launcher and the TUI show it
-#   repo         its GitHub repository: a release carries `<name>-<version>.tar.gz` (one top folder),
+#   repo         its GitHub repository: a release carries `<name>-<version>-<os>-<cpu>.tar.gz` per machine (one top folder;
+#                the plain `<name>-<version>.tar.gz` is Linux x86_64's),
 #                unpacked to <home>/apps/<name>; `app install <name> --from <folder>` links a checkout
 #   description  one line
 #   runtimes     pulled at install (paperboatd would pull them when first used anyway)

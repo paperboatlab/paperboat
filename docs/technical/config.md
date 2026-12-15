@@ -65,7 +65,7 @@ This repository's `apps.toml`, installed beside the binary (`share/paperboat`; `
 | --- | --- |
 | `name` | what you type: `app install malachite` |
 | `label` | how the Launcher and the TUI show it |
-| `repo` | its GitHub repository; a release carries `<name>-<version>.tar.gz` (one top folder) |
+| `repo` | its GitHub repository; a release carries `<name>-<version>-<os>-<cpu>.tar.gz` for each machine it is built for (one top folder; the plain `<name>-<version>.tar.gz` is Linux x86_64's) |
 | `description` | one line |
 | `runtimes` | pulled at install, e.g. `["julia@1.11", "python@3.12"]` |
 | `launch` | the app server, run as `<launch> <folder> --port <port>`; ready when it listens on `127.0.0.1:<port>` |

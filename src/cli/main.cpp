@@ -1477,13 +1477,18 @@ std::vector<update::Asset> release_files(const json& rel) {
 std::vector<std::string> release_curl(std::initializer_list<std::string> args);
 std::map<std::string, std::string> release_sums(const std::vector<update::Asset>& files, const std::vector<update::Asset>& want);
 
-// Unpack a release's `<app>-<version>.tar.gz` (one top folder) over <home>/apps/<app>, once its SHA-256 matches the
-// release's (as `paperboat update` checks its packages).
+// Unpack a release's archive for this machine (host_platform()), `<app>-<version>-<os>-<cpu>.tar.gz` (one top folder), over
+// <home>/apps/<app>, once its SHA-256 matches the release's (as `paperboat update` checks its packages). The plain
+// `<app>-<version>.tar.gz` of the releases before per-platform names is Linux x86_64's only (pb#415): a release with no
+// archive for this machine is refused before anything is downloaded, never another machine's binaries unpacked.
 void install_release(const std::string& app, const json& rel) {
-  const std::string asset = app + "-" + rel["version"].get<std::string>() + ".tar.gz";
+  const std::string version = rel["version"].get<std::string>(), platform = host_platform();
   const auto files = release_files(rel);
-  const auto it = std::ranges::find(files, asset, &update::Asset::name);
-  if (it == files.end()) throw say("paperboat.msg.release-no-asset", {{"app", app}, {"version", rel["version"].get<std::string>()}, {"asset", asset}, {"url", rel["url"].get<std::string>()}});
+  std::string asset = app + "-" + version + "-" + platform + ".tar.gz";
+  auto it = std::ranges::find(files, asset, &update::Asset::name);
+  if (it == files.end() && platform == "linux-x86_64") it = std::ranges::find(files, app + "-" + version + ".tar.gz", &update::Asset::name);
+  if (it == files.end()) throw say("paperboat.msg.release-no-asset", {{"app", app}, {"version", version}, {"asset", asset}, {"url", rel["url"].get<std::string>()}});
+  asset = it->name;
   const std::string sha = update::expected_sha256(*it, release_sums(files, {*it}));
   if (sha.empty()) throw say("paperboat.msg.release-no-sha", {{"asset", asset}, {"url", rel["url"].get<std::string>()}});
   const fs::path tgz = paths::home() / "apps" / ("." + asset), fresh = paths::home() / "apps" / ("." + app + ".new");
