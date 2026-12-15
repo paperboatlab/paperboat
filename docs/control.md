@@ -27,7 +27,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `release` | `lease`, `stop?` | `{}`; with `stop`, a station runtime ends now instead of staying warm (when no one else holds it) |
 | `ps` | – | `[lease]` |
 | `stats` | `lease` | `{lease, stats: {cpu_percent, memory_bytes, pids}}` (−1 = unavailable) |
-| `interrupt` | `lease` | `{delivered}`: SIGINT to the runtime process (podman/docker `kill`, or `kill(2)` natively) |
+| `interrupt` | `lease` | `{delivered}`: SIGINT to the runtime process (podman/docker `kill`, or `kill(2)` natively; on the exec transport, from an `exec` in the container) |
 | `logs` | `lease`, `tail?` | `{text}`; an ended lease keeps its last output |
 | `volumes` | – | `[{runtime, project, path, exists}]`: the package volumes (`<runtime>-<major.minor>`) and the project each is for |
 | `prune` | `dry_run?` | `{removed: [{path, project}], dry_run}` |
@@ -58,7 +58,9 @@ is on the host; `""` for a `[deps] shared` runtime, whose `deps` is it), `ipc` (
 the manifest's `mounts.ipc`, `<control socket>.ipc/<lease>`, the daemon's own: short enough for a socket however long
 `PAPERBOAT_HOME` is. Where a lease's socket wouldn't fit `sun_path` there (macOS, whose `$TMPDIR` alone is 49
 characters), it is `/tmp/paperboat-<uid>/<hash of the socket>.ipc/<lease>`, a folder of the user's own (pb#561). The runtime
-listens there on `runtime.sock`; a client reads the folder from the lease, never from the socket's path), `digest`, `verified`
+listens there on `runtime.sock`; a client reads the folder from the lease, never from the socket's path. On the exec
+transport (a Mac's engines, `PAPERBOAT_RUNTIME_TRANSPORT=exec`; docs/runtime.md) the folder isn't mounted: the container
+has its own `mounts.ipc`, and `runtime.sock` here is the daemon's, which relays each connection through `exec`), `digest`, `verified`
 (what fixes the image: `digest`, the pinned sha256 it was pulled by; `unpinned`, allowed by the request; `native`), `isolation` (the flags in effect), `policy`, `weakened`,
 `holders`, `uptime_s`, `idle_s`. `digest`, `isolation` and the runtime id are what a run record keeps.
 

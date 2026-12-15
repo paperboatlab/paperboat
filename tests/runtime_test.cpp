@@ -50,10 +50,12 @@ std::vector<std::string> sessions() {
 
 // Why a runtime can't run on a backend here, or nothing when it can: one the shipped catalog has, on a backend this
 // host has (podman, or the runtime's native interpreter).
+// "podman-exec": podman through the exec transport (paperboat#1), as on a Mac, forced by PAPERBOAT_RUNTIME_TRANSPORT.
 std::string unusable(const std::string& runtime, const std::string& backend) {
   const Manifest* m = shipped().resolve(runtime);
-  if (m && (backend == "podman" ? podman_ok() : !which(m->native_requires).empty())) return {};
-  if (m && backend == "podman") return runtime + " on podman: " + kNoPodman;
+  const bool podman = backend == "podman" || backend == "podman-exec";
+  if (m && (podman ? podman_ok() : !which(m->native_requires).empty())) return {};
+  if (m && podman) return runtime + " on " + backend + ": " + kNoPodman;
   return runtime + " on " + backend + " is not available here";
 }
 
@@ -98,9 +100,10 @@ class Gain:
 
 pb.register("gain", Gain, definition={"inputs": ["u"], "outputs": ["y"]})
 )py";
+    if (backend == "podman-exec") d.env.emplace_back("PAPERBOAT_RUNTIME_TRANSPORT", "exec");
     d.start();
     control = d.client();
-    lease = control->call("acquire", {{"runtime", runtime}, {"mode", mode}, {"backend", backend}, {"project", project.string()}, {"readonly", readonly}});
+    lease = control->call("acquire", {{"runtime", runtime}, {"mode", mode}, {"backend", backend == "podman-exec" ? "podman" : backend}, {"project", project.string()}, {"readonly", readonly}});
     rt = std::make_unique<RuntimeClient>(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
   }
   std::string file(const std::string& runtime) { return runtime == "julia" ? "blocks.jl" : "blocks.py"; }
@@ -212,7 +215,7 @@ TEST_CASE("a daemon whose clock is not the runtime's never holds up a request (p
 
 TEST_CASE("session mode", "[runtime]") {
   const auto runtime = GENERATE(std::string("python"), std::string("julia"));
-  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  const auto backend = GENERATE(std::string("podman"), std::string("podman-exec"), std::string("native"));
   if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
   INFO(runtime << " on " << backend);
   Rig rig(runtime, backend, "session");
@@ -469,7 +472,7 @@ TEST_CASE("session mode", "[runtime]") {
 
 TEST_CASE("station mode", "[runtime]") {
   const auto runtime = GENERATE(std::string("python"), std::string("julia"));
-  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  const auto backend = GENERATE(std::string("podman"), std::string("podman-exec"), std::string("native"));
   if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
   INFO(runtime << " on " << backend);
   Rig rig(runtime, backend, "station");
@@ -491,6 +494,10 @@ TEST_CASE("station mode", "[runtime]") {
   CHECK(logs[0]["level"] == "warn");
 
   SECTION("the shared-memory fast path") {
+    if (backend == "podman-exec") {  // none across a VM: the runtime offers its socket alone
+      CHECK(rt.hello()["transports"] == json::array({"uds"}));
+      return;
+    }
     const int h = rt.bind(g, "step");
     const std::vector<double> in = {1, 2, 3, 4};
     rt.open_fast(64);  // and the first call at once: not taken for one already answered, before its loop ran (pb#79)
@@ -519,6 +526,73 @@ TEST_CASE("station mode", "[runtime]") {
     RuntimeClient other(rig.lease["ipc"].get<std::string>());
     CHECK_THROWS_AS(other.request("call", {{"instance", g}, {"method", "step"}, {"args", {{1.0}}}}), RuntimeError);
   }
+}
+
+// The exec transport (paperboat#1), as on a Mac: the container's /run/pb is a tmpfs of its own, which no host socket
+// reaches; paperboatd listens at the lease's runtime.sock in its place and relays each client through `podman exec`.
+// The runtime offers its socket alone, the interrupt's files stay in the container, and the lease's end leaves no exec.
+TEST_CASE("exec transport: the runtime's socket stays in the container, and paperboatd relays it", "[runtime]") {
+  const auto runtime = GENERATE(std::string("python"), std::string("julia"));
+  if (const auto why = unusable(runtime, "podman-exec"); !why.empty()) SKIP(why);
+  INFO(runtime);
+  Rig rig(runtime, "podman-exec", "session");
+  RuntimeClient& rt = *rig.rt;
+  const bool jl = runtime == "julia";
+  const fs::path ipc = rig.lease["ipc"].get<std::string>();
+  const std::string name = rig.lease["instance"];
+  CHECK(rt.hello()["transports"] == json::array({"uds"}));
+  // no bind of the ipc folder: /run/pb is the container's tmpfs, as its user
+  const auto mounts = ProcessRunner::run_sync({"podman", "inspect", "--format", "{{range .Mounts}}{{.Destination}} {{end}}", name}, {}, {}, 20s);
+  REQUIRE(mounts.ok());
+  CHECK(mounts.stdout_text.find("/run/pb") == std::string::npos);
+  const auto inside = ProcessRunner::run_sync({"podman", "exec", name, "sh", "-c", "stat -c '%a %u' /run/pb; id -u"}, {}, {}, 20s);
+  REQUIRE(inside.ok());
+  std::istringstream ids(inside.stdout_text);
+  std::string mode, owner, user;
+  ids >> mode >> owner >> user;
+  CHECK(mode == "700");
+  CHECK(owner == user);
+
+  // a 50 MB result through the relay, and several clients at once
+  const std::string big = jl ? "s = repeat(\"x\", 50_000_000); print(s); length(s)" : "s = 'x' * 50_000_000\nprint(s, end='')\nlen(s)";
+  std::size_t printed = 0;
+  CHECK(text(rt.request("eval", {{"code", big}}, [&](const json& m) {
+          if (m["type"] == "stream") printed += m["text"].get<std::string>().size();
+        })) == "50000000");
+  CHECK(printed == 50000000);
+  std::vector<std::unique_ptr<RuntimeClient>> many;
+  for (int i = 0; i < 4; ++i) many.push_back(std::make_unique<RuntimeClient>(ipc, 60s));
+  for (auto& c : many) CHECK(text(c->request("eval", {{"code", "6*7"}})) == "42");
+  many.clear();
+  const auto execs = [&] {
+    return ProcessRunner::run_sync({"pgrep", "-f", "podman exec -i " + name}, {}, {}, 10s).stdout_text;
+  };
+  CHECK(eventually([&] { return std::ranges::count(execs(), '\n') == 1; }));  // rt's alone: the others' ended with them
+
+  // the interrupt's handshake in the container: `interrupting` there, none of it on the host
+  auto busy = std::async(std::launch::async, [&] {
+    try {
+      rt.request("eval", {{"code", jl ? "println(\"started\"); while true; sleep(0.01); end" : "import time\nprint('started', flush=True)\nwhile True: time.sleep(0.01)"}});
+      return std::string("not interrupted");
+    } catch (const RuntimeError& e) {
+      return e.type;
+    }
+  });
+  std::this_thread::sleep_for(3s);
+  CHECK(rig.control->call("interrupt", {{"lease", rig.lease["id"]}})["delivered"] == true);
+  REQUIRE(busy.wait_for(60s) == std::future_status::ready);
+  CHECK(busy.get() == (jl ? "InterruptException" : "KeyboardInterrupt"));
+  CHECK(text(rt.request("eval", {{"code", "1 + 1"}})) == "2");
+  const auto said = ProcessRunner::run_sync({"podman", "exec", name, "cat", "/run/pb/interrupting"}, {}, {}, 20s);
+  CHECK(said.stdout_text.rfind("sent ", 0) == 0);
+  std::vector<std::string> on_host;
+  for (const auto& e : fs::directory_iterator(ipc)) on_host.push_back(e.path().filename().string());
+  CHECK(on_host == std::vector<std::string>{"runtime.sock"});
+
+  // the lease's end: the client reads EOF, and no exec is left
+  rig.control->call("release", {{"lease", rig.lease["id"]}});
+  CHECK_THROWS_AS(rt.request("ping", json::object()), RuntimeError);
+  CHECK(eventually([&] { return execs().empty(); }));
 }
 
 // pb#158: Python figures aren't shown yet, and say so: a figure value (matplotlib, plotly), a figure drawn in the

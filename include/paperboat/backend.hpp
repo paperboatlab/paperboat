@@ -42,6 +42,9 @@ struct LaunchSpec {
   bool readonly = false;                // the project can't be written (pb#85): :ro, or a sandbox natively
   std::vector<std::string> readonly_paths;  // in a writable project, relative to it: each mounted :ro over it (they exist)
   bool project_on_fuse = false;         // rclone, sshfs, gvfs…: podman can't mount it under --userns=keep-id
+  // The exec transport (paperboat#1, exec_relay.hpp): the ipc folder is a tmpfs in the container, not the host's `ipc`,
+  // and the runtime offers its socket alone (PAPERBOAT_TRANSPORTS=uds): paperboatd relays it through `exec`.
+  bool relayed = false;
   std::map<std::string, std::string> labels;
   fs::path log;                         // native: where output goes
 };
@@ -83,10 +86,19 @@ class Backend {
   virtual bool signal(const std::string& name, int sig) = 0;
   // The command a cleaner runs to remove an instance after the daemon is gone.
   virtual std::vector<std::string> remove_command(const Instance& i) const = 0;
+  // The exec transport: whether a session's or a station's socket is reached through `exec` (LaunchSpec::relayed).
+  virtual bool relays() const { return false; }
+  // What runs `argv` in the instance with its stdin attached (`podman exec -i <name> argv…`); {} when it can't.
+  virtual std::vector<std::string> exec_command(const std::string& /*instance*/, const std::vector<std::string>& /*argv*/) const {
+    return {};
+  }
 };
 
-// engine = "podman" or "docker"; exe = its path ("" = found on PATH).
-std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe = "");
+// engine = "podman" or "docker"; exe = its path ("" = found on PATH); relay: the exec transport (LaunchSpec::relayed).
+std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe = "", bool relay = false);
+// Whether paperboatd's OCI engines use the exec transport: PAPERBOAT_RUNTIME_TRANSPORT ("exec" or "mount") when it is
+// set, else on a Mac, whose engines run in a VM that a socket in a shared folder doesn't cross ("macos": this_system()).
+bool exec_transport(const std::string& system);
 // state = where native instances keep their pid records.
 std::unique_ptr<Backend> make_native_backend(const fs::path& state);
 

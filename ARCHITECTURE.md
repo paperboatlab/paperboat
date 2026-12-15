@@ -88,6 +88,7 @@ The library, one header each in `include/paperboat/` and its source in `src/lib/
 | `catalog.hpp` | `Catalog`: every manifest in the catalog folders; `resolve("julia@1.11")` |
 | `manager.hpp` | `Manager`, `Lease`, `AcquireRequest`: acquire and release, the warm pool, `tick`, `reap`, `prune` |
 | `backend.hpp` | `Backend` and its two implementations (`backend_oci.cpp` for podman and docker, `backend_native.cpp`); `isolation_flags` |
+| `exec_relay.hpp` | `ExecRelay`: the exec transport, a lease's socket on the host relayed through `podman exec` or `docker exec` to the runtime's in the container (a VM's engine, paperboat#1) |
 | `policy.hpp` | `Policy`, the only way to weaken isolation |
 | `sandbox.hpp` | `ReadOnlyProject`: a read-only project on the native backend (Landlock on Linux, `sandbox-exec` on macOS) |
 | `control.hpp` | `ControlClient`: the client side of `paperboat-control/0`; starts the daemon on demand |
@@ -152,7 +153,9 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 6. **Clients only speak the protocols.** No client talks to podman or docker; the CLI's `--json` is
    the daemon's objects; an app reaches a runtime only through `paperboat-runtime/0`.
 7. **Data never crosses stdio.** A runtime listens on a socket in its lease's folder, and hot calls
-   use shared memory there.
+   use shared memory there. On the exec transport (an engine in a VM: a Mac's) the runtime's socket is in the
+   container's own tmpfs; the daemon listens in the lease's folder in its place and relays each connection through
+   one `exec`, with no network, and the runtime offers no shared memory (`PAPERBOAT_TRANSPORTS=uds`).
 8. **The platform names no app.** What an app adds (commands, kinds, ports) comes from its
    `app.toml` and the registries.
 9. **The daemon never installs.** The CLI installs and tells the daemon, which passes the news on.

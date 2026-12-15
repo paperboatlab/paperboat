@@ -66,6 +66,7 @@ add_library(paperboat_runtime STATIC
   src/lib/policy.cpp
   src/lib/paths.cpp
   src/lib/backend_oci.cpp
+  src/lib/exec_relay.cpp
   src/lib/backend_native.cpp
   src/lib/sandbox.cpp
   src/lib/manager.cpp

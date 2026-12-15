@@ -820,10 +820,17 @@ onstation(f, conn) = fetch(Threads.@spawn :default task_local_storage(f, :paperb
 
 # --- server ---
 
+# The transports a client may use: those PAPERBOAT_TRANSPORTS names ("uds" when paperboatd relays the socket from a VM,
+# where no shared memory crosses, paperboat#1), else all of them.
+function transports()
+    given = filter(!isempty, strip.(split(get(ENV, "PAPERBOAT_TRANSPORTS", ""), ",")))
+    return [t for t in ["shm", "uds"] if isempty(given) || t in given]
+end
+
 hello(mode) = Dict(
     "type" => "hello", "protocol" => PROTOCOL, "mode" => mode,
     "runtime" => Dict("name" => "julia", "version" => string(VERSION)),
-    "pid" => getpid(), "transports" => ["shm", "uds"],
+    "pid" => getpid(), "transports" => transports(),
     "ops" => vcat(["ping", "interrupt", "shutdown"],
                   vcat(["lint"], mode == "session" ? ["eval", "complete", "variables", "reset"] : ["load", "new", "call", "drop", "shm", "bind"])),
 )

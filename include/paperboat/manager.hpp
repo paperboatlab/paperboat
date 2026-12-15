@@ -25,6 +25,8 @@
 
 namespace paperboat {
 
+class ExecRelay;
+
 using Event = nlohmann::json;  // {"event": "runtime.started", ...}
 using EventSink = std::function<void(const Event&)>;
 
@@ -88,6 +90,10 @@ struct Lease {
   std::string state = "starting";       // starting | running | idle | exited | failed
   std::string error;
   std::string last_log;                 // the tail of its output once it has ended
+  // The exec transport (exec_relay.hpp): the ipc folder in the container, which only `exec` reaches ("": a shared
+  // folder, `ipc`), and the relay listening at <ipc>/runtime.sock for a session or a station
+  std::string inner_ipc;
+  std::shared_ptr<ExecRelay> relay;
 };
 
 nlohmann::json to_json(const Lease& l);
@@ -219,8 +225,9 @@ class Manager {
   // SIGINT with the <ipc>/interrupting handshake ("sending N", then "sent N"): the next request, which writes
   // `cell` first and reads `interrupting` after, either is seen here or waits for this signal and drops it.
   // Sent when `cell` reads `only` ("": always). Returns whether it was, and what `cell` read.
-  bool signal_cell(const fs::path& ipc, const std::string& backend, const std::string& instance, const std::string& only,
-                   std::string& cell);
+  // On the exec transport (`inner`: the ipc folder in the container) the same steps run in the container, in one `exec`.
+  bool signal_cell(const fs::path& ipc, const std::string& inner, const std::string& backend, const std::string& instance,
+                   const std::string& only, std::string& cell);
   // One handshake at a time per lease (by ipc folder), so their writes to `interrupting` never interleave; another
   // lease's slow kill holds up none of this one's.
   std::map<fs::path, std::shared_ptr<std::mutex>> signalling_;

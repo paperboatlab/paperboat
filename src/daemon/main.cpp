@@ -601,8 +601,11 @@ int main(int argc, char** argv) {
   for (const auto& e : catalog.errors()) log("runtime manifest skipped: " + e);
 
   std::vector<std::unique_ptr<Backend>> backends;
-  backends.push_back(make_oci_backend("podman"));
-  backends.push_back(make_oci_backend("docker"));
+  // a Mac's engines run in a VM: a session's socket is relayed through `exec` (paperboat#1)
+  const bool relay = exec_transport(this_system());
+  if (relay) log("containers' sessions and stations are reached through exec (the exec transport)");
+  backends.push_back(make_oci_backend("podman", "", relay));
+  backends.push_back(make_oci_backend("docker", "", relay));
   backends.push_back(make_native_backend(state / "native"));
   ManagerOptions options;
   options.daemon_id = daemon_id;

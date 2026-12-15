@@ -16,6 +16,7 @@
 #include <mutex>
 #include <thread>
 
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -71,6 +72,7 @@ struct Fake final : Backend {
     shared_deps[s.name] = s.shared_deps;
     user[s.name] = s.user;
     source[s.name] = s.source;
+    relayed[s.name] = s.relayed;
     ++starts;
     return i;
   }
@@ -106,6 +108,15 @@ struct Fake final : Backend {
   std::chrono::milliseconds signal_delay{0};
   std::vector<std::pair<std::string, int>> signals;
   std::vector<std::string> remove_command(const Instance& i) const override { return {"rm", i.name}; }
+  // the exec transport, with this machine as the "container": `env` runs the relay's perl here
+  bool relays() const override { return relay; }
+  std::vector<std::string> exec_command(const std::string&, const std::vector<std::string>& argv) const override {
+    std::vector<std::string> a = {"env"};
+    a.insert(a.end(), argv.begin(), argv.end());
+    return a;
+  }
+  bool relay = false;
+  std::map<std::string, bool> relayed;  // what each start was asked for
 
   std::string name_;
   bool ok_, images_;
@@ -1171,4 +1182,124 @@ TEST_CASE("ipc_dir: a lease's socket always fits sun_path; a short socket keeps 
   CHECK(S_ISDIR(st.st_mode));
   CHECK((st.st_mode & 077) == 0);
   CHECK(st.st_uid == getuid());
+}
+
+#ifndef _WIN32
+// The exec transport (paperboat#1): a backend that relays gets the spec's relayed, and a session's socket is the
+// relay's, on the host, once the runtime listens in the "container"; the lease's end ends it. An exec lease has none.
+TEST_CASE("exec transport: a relaying backend's session is reached through its relay, which ends with the lease", "[manager]") {
+  Rig rig;
+  const fs::path inner = temp_dir("pb-inner-");  // the container's ipc folder, here
+  Manifest m = manifest("relayed", true, {"session", "exec"});
+  m.mounts["ipc"] = inner.string();
+  Catalog c;
+  c.add(m);
+  std::vector<std::unique_ptr<Backend>> b;
+  auto fake = std::make_unique<Fake>("podman");
+  fake->relay = true;
+  Fake& podman = *fake;
+  b.push_back(std::move(fake));
+  ManagerOptions o;
+  o.system = "linux";
+  o.daemon_id = "boot:42";
+  o.state = rig.state / "relayed";
+  o.ipc = fs::path("/tmp") / ("pb-relay-ipc-" + std::to_string(::getpid()));  // short enough for a socket, as paperboatd's
+  Manager manager(std::move(c), std::move(b), o);
+
+  const json lease = manager.acquire({.runtime = "relayed", .mode = "session"}, 1);
+  CHECK(podman.relayed.begin()->second);
+  const fs::path outer = fs::path(lease["ipc"].get<std::string>()) / "runtime.sock";
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  CHECK_FALSE(fs::exists(outer));  // the runtime doesn't listen yet
+
+  // the runtime: one connection, its bytes back
+  const int listen_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  sockaddr_un sa{};
+  sa.sun_family = AF_UNIX;
+  const std::string in_path = (inner / "runtime.sock").string();
+  std::memcpy(sa.sun_path, in_path.c_str(), in_path.size() + 1);
+  REQUIRE(::bind(listen_fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  REQUIRE(::listen(listen_fd, 4) == 0);
+  std::thread runtime([&] {
+    const int c = ::accept(listen_fd, nullptr, nullptr);
+    char buf[256];
+    for (ssize_t n; (n = ::read(c, buf, sizeof buf)) > 0;) CHECK(::write(c, buf, static_cast<std::size_t>(n)) == n);
+    ::close(c);
+  });
+  for (int i = 0; i < 200 && !fs::exists(outer); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  REQUIRE(fs::exists(outer));
+  const int client = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  std::memcpy(sa.sun_path, outer.c_str(), outer.string().size() + 1);
+  REQUIRE(::connect(client, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  REQUIRE(::write(client, "ping", 4) == 4);
+  char back[4];
+  std::size_t got = 0;
+  while (got < 4) {
+    const ssize_t n = ::read(client, back + got, 4 - got);
+    REQUIRE(n > 0);
+    got += static_cast<std::size_t>(n);
+  }
+  CHECK(std::string(back, 4) == "ping");
+
+  manager.release(lease["id"], 1);  // the relay ends: the client reads EOF, the socket is gone
+  char eof;
+  CHECK(::read(client, &eof, 1) == 0);
+  ::close(client);
+  runtime.join();
+  ::close(listen_fd);
+  CHECK_FALSE(fs::exists(outer));
+
+  const json exec = manager.acquire({.runtime = "relayed", .mode = "exec", .command = {"true"}}, 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  CHECK_FALSE(fs::exists(fs::path(exec["ipc"].get<std::string>()) / "runtime.sock"));  // an exec lease has no socket
+  manager.release(exec["id"], 2);
+  fs::remove_all(inner);
+  fs::remove_all(o.ipc);
+}
+#endif
+
+// The exec transport's flags: the container's own ipc tmpfs, as its user, in place of the host's folder, and the
+// runtime told to offer its socket alone.
+TEST_CASE("exec transport: the ipc folder is a tmpfs of the container's, and the runtime offers uds alone", "[manager]") {
+  Manifest m = manifest("julia");
+  m.mounts["lib"] = "/opt/pb";
+  LaunchSpec s;
+  s.manifest = &m;
+  s.mode = "session";
+  s.name = "pb-x";
+  s.ipc = "/tmp/pb.ipc/1";
+  s.work = "/state/leases/1/work";
+  const auto has = [](const std::vector<std::string>& f, const std::string& x) { return std::ranges::find(f, x) != f.end(); };
+  const auto mounted = isolation_flags(s, "podman", false);
+  CHECK(has(mounted, "/tmp/pb.ipc/1:/run/pb:rw"));
+  CHECK_FALSE(has(make_oci_backend("podman", "/usr/bin/podman")->command(s), "PAPERBOAT_TRANSPORTS=uds"));
+  s.relayed = true;
+  const auto podman = isolation_flags(s, "podman", false);
+  CHECK_FALSE(has(podman, "/tmp/pb.ipc/1:/run/pb:rw"));
+  CHECK(has(podman, "/run/pb:rw,size=16m,mode=0700,U"));  // podman's U: the container's user, keep-id or not
+  const auto docker = isolation_flags(s, "docker", false);
+  CHECK(has(docker, "/run/pb:rw,size=16m,mode=0700,uid=" + std::to_string(::getuid()) + ",gid=" + std::to_string(::getgid())));
+  CHECK(has(isolation_flags(s, "docker", false, true), "/run/pb:rw,size=16m,mode=0700,uid=0,gid=0"));  // rootless: root in it
+  for (const auto& engine : {"podman", "docker"}) {
+    const auto b = make_oci_backend(engine, std::string("/usr/bin/") + engine, true);
+    CHECK(b->relays());
+    CHECK(has(b->command(s), "PAPERBOAT_TRANSPORTS=uds"));
+    CHECK(b->exec_command("pb-x", {"perl", "-e", "1"}) ==
+          std::vector<std::string>{std::string("/usr/bin/") + engine, "exec", "-i", "pb-x", "perl", "-e", "1"});
+  }
+  CHECK_FALSE(make_oci_backend("podman", "/usr/bin/podman")->relays());
+}
+
+TEST_CASE("exec transport: on by default on a Mac; PAPERBOAT_RUNTIME_TRANSPORT says otherwise", "[manager]") {
+  const char* was = std::getenv("PAPERBOAT_RUNTIME_TRANSPORT");
+  const std::string before = was ? was : "";
+  ::unsetenv("PAPERBOAT_RUNTIME_TRANSPORT");
+  CHECK(exec_transport("macos"));
+  CHECK_FALSE(exec_transport("linux"));
+  ::setenv("PAPERBOAT_RUNTIME_TRANSPORT", "exec", 1);
+  CHECK(exec_transport("linux"));
+  ::setenv("PAPERBOAT_RUNTIME_TRANSPORT", "mount", 1);
+  CHECK_FALSE(exec_transport("macos"));
+  if (was) ::setenv("PAPERBOAT_RUNTIME_TRANSPORT", before.c_str(), 1);
+  else ::unsetenv("PAPERBOAT_RUNTIME_TRANSPORT");
 }

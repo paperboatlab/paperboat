@@ -56,6 +56,10 @@ class ProcessRunner {
       const std::filesystem::path& log_file = {},
       const std::function<void()>& in_child = nullptr);
 
+  // Start `args` in a process group of its own with `fd` as its stdin and stdout (stderr stays this process's), and
+  // signals as a child of a plain shell has them: one connection of an exec relay (paperboat#1). Reap it with waitpid.
+  // Returns its pid, or -1 on error. POSIX only (-1 on Windows).
+  static int spawn_on(const std::vector<std::string>& args, int fd);
   // Check if a process PID is currently alive.
   static bool is_alive(int pid);
 
