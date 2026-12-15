@@ -15,6 +15,6 @@ You need macOS 14 or newer on Apple silicon.
 
 Where to read more
 
-The user manual is at https://paperboatlab.org/paperboat/user/ and the install page is https://paperboatlab.org/paperboat/user/install.html
+The user manual is at https://paperboatlab.org/docs/paperboat/ and the install page is https://paperboatlab.org/docs/paperboat/next/user/install.html
 
 After installing, open a terminal and run: paperboat help
