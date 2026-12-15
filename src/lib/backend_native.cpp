@@ -65,11 +65,11 @@ class NativeBackend final : public Backend {
 
   Availability probe() override {
 #ifdef _WIN32
-    return {false, "the native backend is not ported to Windows yet", false, false, false, ""};
+    return {false, "the native backend is not ported to Windows yet", false, false, false, "", "", ""};
 #else
     std::string why;
     const std::string ro = ReadOnlyProject::mechanism(&why);
-    return {true, "processes on this host (environment cleaned, no sandbox; read-only projects: " + (ro.empty() ? "no, " + why : ro) + ")", false, false, true, ""};
+    return {true, "processes on this host (environment cleaned, no sandbox; read-only projects: " + (ro.empty() ? "no, " + why : ro) + ")", false, false, true, "", "", ""};
 #endif
   }
 

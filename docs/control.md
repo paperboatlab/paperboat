@@ -17,9 +17,10 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | op | args | result |
 | --- | --- | --- |
 | `hello` | – | `protocol`, `version`, `daemon` (`<boot id>:<pid>`), `pid`, `backends`, `features` (what this paperboatd keeps that an older one ignores: `readonly_paths`, and `pbr` while its pbr service runs, then with `pbr`: `{socket, version}`, the `paperboat-pbr/0` service of [pbr/api.md](pbr/api.md)) |
-| `backends` | – | `[{name, available, installed, detail, rootless, selinux, listed}]` (`installed` and not `available`: its program is here, its daemon or machine isn't running; `listed`: false while its `ps` fails) |
-| `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready, sessions, version?}], errors, backends}` (`sessions`: whether it runs the runtime's sessions and stations here, false for podman and docker on macOS for a runtime that has them; `version`: what runs there when it isn't the manifest's, natively the host's interpreter's, as `<requires> --version` says it) |
+| `backends` | – | `[{name, available, installed, detail, rootless, selinux, listed, vm, arch, reason, machine?}]` (`installed` and not `available`: its program is here, its daemon or machine isn't running; `listed`: false while its `ps` fails; `vm`: what it runs in, `podman machine`, `Colima` or `Docker Desktop`, `""` on the host itself; `arch`: its CPU; `reason`: why it can't run now, word for word, `""` when it can; `machine`: `{name, started_by_paperboatd, stops_when_idle}`, the machine this paperboatd, or an earlier one, started) |
+| `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready, sessions, version?}], errors, backends}` (`sessions`: whether it runs the runtime's sessions here, true everywhere since paperboat#1; `version`: what runs there when it isn't the manifest's, natively the host's interpreter's, as `<requires> --version` says it) |
 | `pull` | `runtime`, `backend?` | `{runtime, backend, image}`; `pull.progress` events meanwhile |
+| `machine.init` | – | `{engine, machine, made}`: makes podman's machine on a Mac when it has none (`podman machine init`, a 936 MB download), `made: false` when there is one; `machine.progress` events (`stream`, `line`) meanwhile. `paperboat runtime machine init` |
 | `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `readonly_paths?`, `scope?`, `source?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?` | a lease |
 | | `scope: "user"` (exec only, no project): the runtime's **user volume** as its deps, writable: what installs a package once for every folder (pb#257). Every lease of the runtime reads that volume at `mounts.user`. For a `[deps] shared` runtime the shared volume is the user volume: every non-read-only project lease has it read-write already, so any folder can write it | |
 | | `readonly_paths` (with a project): names directly in it that the runtime can't write even in a writable project, such as an app's own folder there (Malachite's `.malachite`). See [Who writes the project](#who-writes-the-project) | |
@@ -43,13 +44,14 @@ of what is missing and what to start or install, the same for every app ("julia 
 installed but not running and there is no podman or julia: start docker, or install podman (podman.io) or julia
 1.11.9"). Each backend's own reason is in paperboatd's log.
 
-On macOS a container can't serve a session or a station: the runtime's socket doesn't cross the VM (paperboat#1).
-There every lease of a runtime that has sessions or stations skips podman and docker and runs natively, its `exec`
-leases too: what installs its packages (add and remove, a folder's or the user's) runs where its sessions run, so they
-can import them, and `pull` fetches no image of it. A runtime with `exec` only (`wasm-build`: `module build`) keeps the
-order. A `backend` in the request, or the order `PAPERBOAT_BACKENDS` gives, is obeyed as it is. The refusal follows the same
-rule: "julia 1.11.9 can't run here, as there is no julia: install julia 1.11.9", or what the manifest's `[native]
-cannot` says for that system ("omc 1.27.1 can't run here, as OpenModelica can't run on a Mac yet").
+On macOS the order is Linux's (paperboat#1; owner, 2026-12-15): sessions, stations and their `exec` leases go to
+podman, then docker, then natively, the containers reached through the exec transport (runtime.md). Before a lease or a
+pull, a stopped podman machine first in the order is started (`engine.starting`, then `engine.started` or
+`engine.start_failed`); one with no machine yet is offered (`engine.machine_missing`, `machine.init`). Docker Desktop and
+Colima are never started: the refusal says how to start them ("open Docker Desktop", "run `colima start`"), and a lease
+that runs natively says why in `why_native`. A `backend` in the request, or the order `PAPERBOAT_BACKENDS` gives, is
+obeyed as it is. The refusal still names what the manifest's `[native] cannot` says for that system ("omc 1.27.1 can't
+run here, as OpenModelica can't run on a Mac yet").
 
 A **lease**: `id`, `runtime`, `mode`, `owner`, `backend`, `state` (`starting`, `running`, `idle`,
 `exited`, `failed`), `error`, `instance`, `project`, `readonly`, `readonly_paths` (those kept read-only), `work`, `deps`, `user` (the host folder of the
@@ -62,7 +64,11 @@ listens there on `runtime.sock`; a client reads the folder from the lease, never
 transport (a Mac's engines, `PAPERBOAT_RUNTIME_TRANSPORT=exec`; docs/runtime.md) the folder isn't mounted: the container
 has its own `mounts.ipc`, and `runtime.sock` here is the daemon's, which relays each connection through `exec`), `digest`, `verified`
 (what fixes the image: `digest`, the pinned sha256 it was pulled by; `unpinned`, allowed by the request; `native`), `isolation` (the flags in effect), `policy`, `weakened`,
-`holders`, `uptime_s`, `idle_s`. `digest`, `isolation` and the runtime id are what a run record keeps.
+`holders`, `why_native` (natively although an engine came first: why that engine couldn't, as a user can act on it;
+`""` otherwise), `emulated` (`"amd64 on arm64"` when the image isn't for the engine's CPU), `checked` (the user's
+folders the container checked are shared with its VM, runtime.md), `uptime_s`, `idle_s`. `digest`, `isolation` and the
+runtime id are what a run record keeps. A lease whose container exits 86 failed that check: its `error` names the
+folder and how to share it.
 
 A **policy** (only ever weakens the defaults): `network`, `devices` (`["/dev/video0"]`), `gpu`,
 `ipc_host`, `writable_project`.
@@ -137,7 +143,11 @@ runtime gets `PAPERBOAT_READONLY=1`.
 ## Events
 
 `lease.acquired` (`reused`), `lease.released`, `runtime.pulling`, `runtime.pulled`,
-`runtime.pull_failed`, `runtime.started`, `runtime.stopped` (`reason`: released, idle, exited: a
+`runtime.pull_failed` (`error`: the engine's last line; a lease whose pull failed fails, never runs natively instead),
+`runtime.started` (with `why_native` and `emulated`), `runtime.emulated` (`emulated`, `message`, once per runtime),
+`packages.native_only` (`runtime`, `project`, `packages`, `message`: what the host's venv has and the container's lacks,
+once), `engine.starting`, `engine.started`, `engine.start_failed` (`engine`, `machine`, `error`),
+`engine.machine_missing` (`engine`, `download`, `disk`, `command`), `engine.machine_made`, `runtime.stopped` (`reason`: released, idle, exited: a
 warm instance that ended, daemon stopping), `runtime.exited` (`exit_code`, `state`, `error`), `runtime.failed` (a start that failed),
 `runtime.reaped`, `policy.weakened` (`what`), `backend.unlisted`
 (`backend`: its `ps` failed, timed out or answered something unreadable, so its leases are left as they were, a warm one

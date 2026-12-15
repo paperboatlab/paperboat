@@ -172,9 +172,13 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
 
   if (const auto* deps = t["deps"].as_table()) {
     for (const auto& [k, v] : *deps)
-      if (k.str() != "shared") fail(source, "deps." + std::string(k.str()), "unknown key (shared)");
+      if (k.str() != "shared" && k.str() != "per_system") fail(source, "deps." + std::string(k.str()), "unknown key (shared, per_system)");
     if ((*deps)["shared"] && !(*deps)["shared"].is_boolean()) fail(source, "deps.shared", "must be true or false");
     m.deps_shared = (*deps)["shared"].value_or(false);
+    m.deps_per_system = strings(deps->get("per_system"), source, "deps.per_system");
+    for (const auto& name : m.deps_per_system)
+      if (name.empty() || name.find_first_of("/\\:,") != std::string::npos || name == "." || name == "..")
+        fail(source, "deps.per_system", "\"" + name + "\" is not a folder name directly in the volume");
   }
   if (const auto* limits = t["limits"].as_table()) {
     m.limits.memory = str(*limits, "memory", source, false);

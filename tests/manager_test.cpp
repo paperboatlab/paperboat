@@ -39,11 +39,60 @@ fs::path temp_dir(const std::string& prefix) {
 struct Fake final : Backend {
   explicit Fake(std::string n, bool ok = true, bool images = true) : name_(std::move(n)), ok_(ok), images_(images) {}
   std::string name() const override { return name_; }
+  std::atomic<int> probes = 0;
   Availability probe() override {
-    if (installed) return {false, name_ + " is installed but not running", false, false, true, name_ + " info failed: Cannot connect"};
-    return {ok_, ok_ ? "fake" : "fake is down", true, false, false, ""};
+    ++probes;
+    if (installed) return {false, name_ + " is installed but not running", false, false, true, name_ + " info failed: Cannot connect", vm, arch};
+    return {ok_, ok_ ? "fake" : "fake is down", true, false, false, "", vm, arch};
   }
   bool installed = false;  // here, but not running (set before the manager probes)
+  std::string vm, arch;    // what it runs in ("Colima"), its CPU
+  std::string image_cpu;   // what image_arch() says
+  std::string image_arch(const Manifest&) override { return image_cpu; }
+  // a machine (podman's on a Mac): nullopt, none to manage; started: "t<n>" after the n-th start
+  std::optional<Machine> machine_;
+  std::string start_error;
+  int machine_starts = 0, machine_stops = 0;
+  std::optional<int> others = 0;
+  std::optional<Machine> machine() override {
+    std::lock_guard lock(mu);
+    return machine_;
+  }
+  std::function<void()> while_starting;  // during a machine start, before it is up
+  std::string start_machine(const std::string&) override {
+    if (while_starting) while_starting();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));  // long enough for another acquire to race
+    std::lock_guard lock(mu);
+    ++machine_starts;
+    if (!start_error.empty()) return start_error;
+    machine_->running = true;  // podman writes LastUp (started) when a machine stops, not when it starts
+    vm_boot = boot_unreadable ? "" : "boot-" + std::to_string(machine_starts);
+    installed = false;
+    ok_ = true;
+    return "";
+  }
+  std::string vm_boot;  // the VM's boot id while it runs ("": can't be read)
+  std::string machine_boot_id(const std::string&) override {
+    std::lock_guard lock(mu);
+    return machine_ && machine_->running ? vm_boot : "";
+  }
+  std::vector<std::string> shares = {"/Users:/Users", "/private:/private", "/var/folders:/var/folders"};
+  std::vector<std::string> machine_shares() override { return shares; }
+  bool boot_unreadable = false;  // the VM's boot id can't be read right after a start
+  std::string others_asked;  // the daemon id others_running was given
+  std::function<std::string(ProcessOutputCallback)> on_init;
+  std::string init_machine(ProcessOutputCallback progress) override { return on_init ? on_init(std::move(progress)) : "not supported"; }
+  std::string stop_machine(const std::string&) override {
+    std::lock_guard lock(mu);
+    ++machine_stops;
+    machine_->running = false;
+    return "";
+  }
+  std::optional<int> others_running(const std::string& own) override {
+    others_asked = own;
+    return others;
+  }
+  std::string pull_error;  // a pull that fails with this as its stderr
   std::string host_version(const Manifest&) override { return version; }
   std::string version;  // natively, the host's interpreter's
   bool can_run(const Manifest& m) const override { return name_ == "native" ? !m.native_requires.empty() : !m.image_ref.empty(); }
@@ -52,19 +101,25 @@ struct Fake final : Backend {
     return images_;
   }
   std::atomic<int> image_asks = 0;
+  std::function<void()> while_pulling;
   ProcessResult pull(const Manifest&, ProcessOutputCallback) override {
+    if (while_pulling) while_pulling();
     ++pulls;
+    if (!pull_error.empty()) return {125, "", pull_error, false};
     images_ = true;
     return {0, "", "", false};
   }
   std::vector<std::string> command(const LaunchSpec& s) const override { return {"fake", s.name}; }
+  std::function<void()> before_start;  // at the start's beginning, holding nothing
   Instance start(const LaunchSpec& s) override {
+    if (before_start) before_start();
     std::this_thread::sleep_for(std::chrono::milliseconds(20));  // long enough for a second acquire to race
     std::lock_guard lock(mu);
     if (fail_next) {
       fail_next = false;
       throw std::runtime_error("boom");
     }
+    if (!fail_with.empty()) throw std::runtime_error(std::exchange(fail_with, ""));
     Instance i{name_, s.name, "running", -1, 1, s.labels};
     running[s.name] = i;
     readonly[s.name] = s.readonly;
@@ -73,6 +128,9 @@ struct Fake final : Backend {
     user[s.name] = s.user;
     source[s.name] = s.source;
     relayed[s.name] = s.relayed;
+    checks[s.name] = s.checks;
+    overlays[s.name] = s.overlays;
+    if (on_start) on_start(s);
     ++starts;
     return i;
   }
@@ -111,12 +169,17 @@ struct Fake final : Backend {
   // the exec transport, with this machine as the "container": `env` runs the relay's perl here
   bool relays() const override { return relay; }
   std::vector<std::string> exec_command(const std::string&, const std::vector<std::string>& argv) const override {
+    if (!argv.empty() && argv[0] == "test") return checked_when.empty() ? std::vector<std::string>{"true"} : std::vector<std::string>{"test", "-e", checked_when.string()};
     std::vector<std::string> a = {"env"};
     a.insert(a.end(), argv.begin(), argv.end());
     return a;
   }
   bool relay = false;
+  fs::path checked_when;  // set: the container's check has run once this file exists ("": at once)
   std::map<std::string, bool> relayed;  // what each start was asked for
+  std::map<std::string, std::vector<std::string>> checks;
+  std::map<std::string, std::vector<LaunchSpec::Overlay>> overlays;
+  std::function<void(const LaunchSpec&)> on_start;
 
   std::string name_;
   bool ok_, images_;
@@ -130,6 +193,7 @@ struct Fake final : Backend {
   std::vector<std::string> stopped;
   int starts = 0, pulls = 0;
   bool fail_next = false;
+  std::string fail_with;  // the next start throws this
 };
 
 Manifest manifest(const std::string& name, bool pinned = true, std::vector<std::string> modes = {"station", "session", "exec"}) {
@@ -434,38 +498,67 @@ TEST_CASE("runtimes says the version a backend runs when it isn't the manifest's
   CHECK_FALSE((*julia)["backends"]["podman"].contains("version"));
 }
 
-// paperboat#1: on a Mac a container can't serve a session or a station (the runtime's socket doesn't cross the VM). With
-// Docker running and Julia installed, a cell went to a container that never connected (QA on a Mac, 2026-12-15).
+std::string g_mac_boot = "mac-boot-1";  // the Mac's boot id the MacRigs see
+
+// paperboat#1, the owner's decision of 2026-12-15: a Mac behaves as Linux does. Sessions, stations and what installs
+// their packages go to podman, then docker, then natively, saying why.
 namespace {
 struct MacRig {
-  fs::path state = temp_dir("pb-manager-test-");
+  fs::path state;
   Fake* podman = nullptr;
+  Fake* docker = nullptr;
   Fake* native = nullptr;
   std::unique_ptr<Manager> manager;
-  explicit MacRig(bool order_given = false, bool julia_here = true, Manifest extra = {}, const std::string& system = "macos") {
-    Catalog c;
+  std::vector<json> events;
+  std::mutex events_mutex;
+  ManagerOptions o;
+  Catalog c;
+  // podman: how the podman stand-in is before the manager probes it (nullptr: as it comes, running)
+  explicit MacRig(bool order_given = false, bool julia_here = true, Manifest extra = {}, const std::string& system = "macos",
+                  const std::function<void(Fake&, Fake&)>& engines = nullptr, fs::path state_ = {}, bool with_docker = false)
+      : state(state_.empty() ? temp_dir("pb-manager-test-") : state_) {
     c.add(manifest("julia"));
     c.add(manifest("build", true, {"exec"}));  // as wasm-build: exec only (module build)
     if (!extra.name.empty()) c.add(extra);
     std::vector<std::unique_ptr<Backend>> b;
     auto p = std::make_unique<Fake>("podman");
+    auto d = std::make_unique<Fake>("docker");
     auto n = std::make_unique<Fake>("native", true, julia_here);
     podman = p.get();
+    docker = d.get();
     native = n.get();
+    if (engines) engines(*podman, *docker);
     b.push_back(std::move(p));
+    if (with_docker) b.push_back(std::move(d));
+    else docker = nullptr;
     b.push_back(std::move(n));
-    ManagerOptions o;
     o.system = system;
     o.order_given = order_given;
     o.daemon_id = "boot:42";
     o.state = state;
-    o.backend_order = {"podman", "native"};
-    manager = std::make_unique<Manager>(std::move(c), std::move(b), o);
+    o.backend_order = with_docker ? std::vector<std::string>{"podman", "docker", "native"} : std::vector<std::string>{"podman", "native"};
+    o.check_wait = std::chrono::milliseconds(2000);
+    o.host_boot = [] { return g_mac_boot; };
+    manager = std::make_unique<Manager>(c, std::move(b), o, [this](const json& e) {
+      std::lock_guard lock(events_mutex);
+      events.push_back(e);
+    });
   }
   ~MacRig() {
     manager->stop_all();
     manager.reset();
-    fs::remove_all(state);
+    if (!keep) fs::remove_all(state);
+  }
+  bool keep = false;  // the state outlives this paperboatd: a restarted one reads it
+  std::optional<json> saw(const std::string& event) {
+    std::lock_guard lock(events_mutex);
+    for (const auto& e : events)
+      if (e["event"] == event) return e;
+    return std::nullopt;
+  }
+  int count(const std::string& event) {
+    std::lock_guard lock(events_mutex);
+    return static_cast<int>(std::ranges::count_if(events, [&](const json& e) { return e["event"] == event; }));
   }
   AcquireRequest req(const std::string& mode, const std::string& runtime = "julia") {
     AcquireRequest r;
@@ -475,71 +568,689 @@ struct MacRig {
     return r;
   }
 };
+
+// podman installed on a Mac with its machine stopped (podman info fails until it starts)
+void stopped_machine(Fake& podman, Fake&) {
+  podman.installed = true;
+  podman.vm = "podman machine";
+  podman.machine_ = Machine{"podman-machine-default", false, "t0"};
+}
 }  // namespace
 
-TEST_CASE("on a Mac, sessions and stations run natively; exec keeps the containers", "[manager]") {
+TEST_CASE("on a Mac, sessions, stations and their packages go to podman, as on Linux", "[manager]") {
   MacRig mac;
-  CHECK(mac.manager->acquire(mac.req("session"), 1)["backend"] == "native");
-  CHECK(mac.manager->acquire(mac.req("station"), 1)["backend"] == "native");
-  CHECK(mac.manager->acquire(mac.req("exec", "build"), 1)["backend"] == "podman");  // module build: exec only
-  auto named = mac.req("session");
-  named.backend = "podman";  // a backend the request names is obeyed
-  CHECK(mac.manager->acquire(named, 1)["backend"] == "podman");
-  MacRig given(/*order_given=*/true);  // PAPERBOAT_BACKENDS: obeyed as given
-  CHECK(given.manager->acquire(given.req("session"), 1)["backend"] == "podman");
-}
-
-// QA on a Mac (2026-12-15): with docker running, `package add python` built the venv with the container's Linux Python
-// 3.12, and a native session (the Mac's 3.9.6) couldn't import what it added. Packages install where sessions run.
-TEST_CASE("on a Mac, what installs a runtime's packages runs where its sessions run", "[manager]") {
-  MacRig mac;
-  auto folder = mac.req("exec");  // a folder's add or remove: an exec lease of the runtime, with the project
+  CHECK(mac.manager->acquire(mac.req("session"), 1)["backend"] == "podman");
+  CHECK(mac.manager->acquire(mac.req("station"), 1)["backend"] == "podman");
+  auto folder = mac.req("exec");  // a folder's add or remove
   folder.project = mac.state;
   folder.policy.network = true;
-  CHECK(mac.manager->acquire(folder, 1)["backend"] == "native");
-  auto user = mac.req("exec");  // the user volume's (pb#257): scope user
+  CHECK(mac.manager->acquire(folder, 1)["backend"] == "podman");
+  auto user = mac.req("exec");  // the user volume's (pb#257)
   user.scope = "user";
   user.policy.network = true;
-  CHECK(mac.manager->acquire(user, 1)["backend"] == "native");
-  CHECK(mac.podman->starts == 0);
-  auto named = mac.req("exec");
-  named.backend = "podman";  // a backend the request names is obeyed
-  CHECK(mac.manager->acquire(named, 1)["backend"] == "podman");
-  MacRig given(/*order_given=*/true);  // PAPERBOAT_BACKENDS: obeyed as given
-  CHECK(given.manager->acquire(given.req("exec"), 1)["backend"] == "podman");
-  // a runtime with sessions has no image to pull on a Mac: nothing of podman's is fetched
-  CHECK(mac.manager->pull("julia", "", nullptr)["backend"] == "native");
-  CHECK(mac.podman->pulls == 0);
-  CHECK(mac.manager->pull("build", "", nullptr)["backend"] == "podman");  // the build image still is
+  CHECK(mac.manager->acquire(user, 1)["backend"] == "podman");
+  CHECK(mac.manager->pull("julia", "", nullptr)["backend"] == "podman");
+  CHECK(mac.manager->runtimes()["runtimes"][0]["backends"]["podman"]["sessions"] == true);
+  auto named = mac.req("session");
+  named.backend = "native";  // a backend the request names is obeyed
+  CHECK(mac.manager->acquire(named, 1)["backend"] == "native");
+  // the one place that decides stations (ManagerOptions::stations_in_containers): sent natively, sessions stay
+  MacRig native_stations(false, true, {}, "macos", [](Fake&, Fake&) {});
+  native_stations.o.stations_in_containers = false;
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman"));
+  b.push_back(std::make_unique<Fake>("native"));
+  Manager m(native_stations.c, std::move(b), native_stations.o);
+  CHECK(m.acquire(native_stations.req("station"), 1)["backend"] == "native");
+  CHECK(m.acquire(native_stations.req("session"), 1)["backend"] == "podman");
+  m.stop_all();
 }
 
-TEST_CASE("on Linux, a runtime's sessions and packages keep the containers", "[manager]") {
-  MacRig linux_(false, true, {}, "linux");
-  CHECK(linux_.manager->acquire(linux_.req("session"), 1)["backend"] == "podman");
-  CHECK(linux_.manager->acquire(linux_.req("exec"), 1)["backend"] == "podman");
-  CHECK(linux_.manager->pull("julia", "", nullptr)["backend"] == "podman");
-  CHECK(linux_.manager->runtimes()["runtimes"][0]["backends"]["podman"]["sessions"] == true);
+TEST_CASE("on a Mac, paperboatd starts a stopped podman machine before the session, and says so", "[manager]") {
+  MacRig mac(false, true, {}, "macos", stopped_machine);
+  const json l = mac.manager->acquire(mac.req("session"), 1);
+  CHECK(l["backend"] == "podman");
+  CHECK(l["why_native"] == "");
+  CHECK(mac.podman->machine_starts == 1);
+  REQUIRE(mac.saw("engine.starting"));
+  CHECK((*mac.saw("engine.starting"))["machine"] == "podman-machine-default");
+  CHECK(mac.saw("engine.started"));
+  // kept in paperboatd's state with the VM's and the Mac's boot ids, so a restarted paperboatd knows it started it
+  std::ifstream record(mac.state / "machine.json");
+  const json r = json::parse(record);
+  CHECK(r == json{{"engine", "podman"}, {"machine", "podman-machine-default"}, {"state", "started"}, {"mac_boot", "mac-boot-1"}, {"last_up", "t0"}, {"vm_boot", "boot-1"}});
+  CHECK(mac.manager->acquire(mac.req("station"), 1)["backend"] == "podman");
+  CHECK(mac.podman->machine_starts == 1);  // once
+  const json backends = mac.manager->backends();
+  CHECK(backends[0]["machine"]["started_by_paperboatd"] == true);
 }
 
-TEST_CASE("on a Mac, a session that can't run names only the program to install", "[manager]") {
-  Manifest omc = manifest("omc");
-  omc.native_requires = "omc";
-  omc.native_cannot = {{"macos", "OpenModelica can't run on a Mac yet"}};
-  MacRig mac(false, /*julia_here=*/false, omc);
-  CHECK_THROWS_WITH(mac.manager->acquire(mac.req("session"), 1), "julia 1.0.0 can't run here, as there is no sh: install julia 1.0.0");
-  CHECK_THROWS_WITH(mac.manager->acquire(mac.req("session", "omc"), 1), "omc 1.0.0 can't run here, as OpenModelica can't run on a Mac yet");
-  // its packages (Modelica libraries) install where its sessions would run: the same sentence
-  CHECK_THROWS_WITH(mac.manager->acquire(mac.req("exec", "omc"), 1), "omc 1.0.0 can't run here, as OpenModelica can't run on a Mac yet");
-  CHECK_THROWS_WITH(mac.manager->acquire(mac.req("exec"), 1), "julia 1.0.0 can't run here, as there is no sh: install julia 1.0.0");
+TEST_CASE("on a Mac, a podman machine that can't start is said, and the order goes on", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake& docker) {
+    stopped_machine(podman, docker);
+    podman.start_error = "Error: krunkit exited unexpectedly with exit code 1";
+  });
+  const json l = mac.manager->acquire(mac.req("session"), 1);
+  CHECK(l["backend"] == "native");
+  CHECK(l["why_native"] == "podman's machine podman-machine-default didn't start: Error: krunkit exited unexpectedly with exit code 1");
+  REQUIRE(mac.saw("engine.start_failed"));
+  CHECK((*mac.saw("engine.start_failed"))["error"] == "Error: krunkit exited unexpectedly with exit code 1");
+  CHECK_FALSE(fs::exists(mac.state / "machine.json"));
+  CHECK(mac.manager->backends()[0]["reason"] == l["why_native"]);  // runtime list names it, word for word
+  // with nothing to fall back on, the refusal says it
+  MacRig bare(false, /*julia_here=*/false, {}, "macos", [](Fake& podman, Fake& docker) {
+    stopped_machine(podman, docker);
+    podman.start_error = "Error: krunkit exited unexpectedly with exit code 1";
+  });
+  CHECK_THROWS_WITH(bare.manager->acquire(bare.req("session"), 1),
+                    ContainsSubstring("podman's machine podman-machine-default didn't start: Error: krunkit exited"));
 }
 
-TEST_CASE("on a Mac, runtimes says a container doesn't run sessions", "[manager]") {
+TEST_CASE("on a Mac, podman with no machine yet: offered, never made; natively meanwhile, saying why", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) {
+    podman.installed = true;
+    podman.vm = "podman machine";
+    podman.machine_ = Machine{};
+  });
+  const json l = mac.manager->acquire(mac.req("session"), 1);
+  CHECK(l["backend"] == "native");
+  CHECK_THAT(l["why_native"].get<std::string>(), ContainsSubstring("podman has no machine yet: run `paperboat runtime machine init`"));
+  REQUIRE(mac.saw("engine.machine_missing"));
+  CHECK(*mac.saw("engine.machine_missing") == json{{"event", "engine.machine_missing"}, {"engine", "podman"}, {"download", "936 MB"}, {"disk", "11 GB"}, {"command", "paperboat runtime machine init"}});
+  CHECK(mac.podman->machine_starts == 0);
+}
+
+TEST_CASE("on a Mac, a stopped Docker Desktop or Colima is never started: natively, saying how to start it", "[manager]") {
+  for (const std::string vm : {"Docker Desktop", "Colima"}) {
+    MacRig mac(false, true, {}, "macos", [&](Fake& podman, Fake& docker) {
+      podman.ok_ = false;  // no podman
+      docker.installed = true;
+      docker.vm = vm; }, {}, /*with_docker=*/true);
+    const json l = mac.manager->acquire(mac.req("session"), 1);
+    CHECK(l["backend"] == "native");
+    CHECK(l["why_native"] == (vm == "Colima" ? "Colima isn't running: run `colima start`" : "Docker Desktop isn't running: open Docker Desktop"));
+    MacRig bare(false, false, {}, "macos", [&](Fake& podman, Fake& docker) {
+      podman.ok_ = false;
+      docker.installed = true;
+      docker.vm = vm; }, {}, true);
+    CHECK_THROWS_WITH(bare.manager->acquire(bare.req("session"), 1),
+                      "julia 1.0.0 can't run here, as docker is installed but not running and there is no podman or sh: " +
+                          std::string(vm == "Colima" ? "run `colima start`" : "open Docker Desktop") + ", or install podman (podman.io) or julia 1.0.0");
+  }
+  MacRig none(false, true, {}, "macos", [](Fake& podman, Fake&) { podman.ok_ = false; });  // no engine at all
+  CHECK(none.manager->acquire(none.req("session"), 1)["why_native"] == "no podman is installed: install podman (podman.io)");
+}
+
+TEST_CASE("the machine paperboatd started is stopped when it exits idle, and only that one", "[manager]") {
+  const fs::path state = temp_dir("pb-manager-test-");
+  const auto running_machine = [](const std::string& boot) {
+    return [boot](Fake& podman, Fake&) {
+      podman.machine_ = Machine{"podman-machine-default", true, "t1"};
+      podman.vm_boot = boot;
+    };
+  };
+  {
+    MacRig mac(false, true, {}, "macos", stopped_machine, state);
+    mac.keep = true;
+    mac.manager->acquire(mac.req("session"), 1);
+  }
+  {  // a restarted paperboatd still knows it; something else runs there (another paperboatd's too): left running, kept
+    MacRig again(false, true, {}, "macos", running_machine("boot-1"), state);
+    again.keep = true;
+    again.podman->others = 1;
+    CHECK_THAT(again.manager->stop_started_machine(), ContainsSubstring("not this paperboatd's: left running"));
+    CHECK(again.podman->others_asked == "boot:42");  // only its own containers are left out of the count
+    CHECK(again.podman->machine_stops == 0);
+    again.podman->others = std::nullopt;  // podman ps failed: in doubt, left running
+    CHECK_THAT(again.manager->stop_started_machine(), ContainsSubstring("can't be listed, so it is left running"));
+    again.podman->others = 0;
+    again.podman->vm_boot = "";  // the boot id can't be read: left running
+    CHECK_THAT(again.manager->stop_started_machine(), ContainsSubstring("its boot id can't be read"));
+    CHECK(again.podman->machine_stops == 0);
+    again.podman->vm_boot = "boot-1";
+    CHECK(again.manager->stop_started_machine() == "stopped podman's machine podman-machine-default, which paperboatd started");
+    CHECK(again.podman->machine_stops == 1);
+    CHECK_FALSE(fs::exists(state / "machine.json"));
+  }
+  {  // a VM crash or a shutdown, then the user starts it: podman's LastUp is the same, the VM's boot id isn't
+    MacRig mac(false, true, {}, "macos", stopped_machine, state);
+    mac.keep = true;
+    mac.manager->acquire(mac.req("session"), 1);
+    mac.podman->vm_boot = "boot-after-a-crash";
+    CHECK_THAT(mac.manager->stop_started_machine(), ContainsSubstring("was started again since paperboatd started it: left running"));
+    CHECK(mac.podman->machine_stops == 0);
+    CHECK_FALSE(fs::exists(state / "machine.json"));
+  }
+  {  // the Mac restarted since: whatever runs now isn't paperboatd's start
+    MacRig mac(false, true, {}, "macos", stopped_machine, state);
+    mac.keep = true;
+    mac.manager->acquire(mac.req("session"), 1);
+    g_mac_boot = "mac-boot-2";
+    CHECK_THAT(mac.manager->stop_started_machine(), ContainsSubstring("since this computer started again"));
+    g_mac_boot = "mac-boot-1";
+    CHECK(mac.podman->machine_stops == 0);
+  }
+  {  // running when paperboatd found it: never its to stop
+    MacRig mac(false, true, {}, "macos", running_machine("boot-9"), state);
+    mac.manager->acquire(mac.req("session"), 1);
+    CHECK(mac.manager->stop_started_machine().empty());
+    CHECK(mac.podman->machine_stops == 0);
+  }
+}
+
+TEST_CASE("the machine is recorded before its start, so one started is never left on for good", "[manager]") {
+  MacRig mac(false, true, {}, "macos", stopped_machine);
+  json during;
+  mac.podman->while_starting = [&] { during = json::parse(std::ifstream(mac.state / "machine.json")); };
+  mac.manager->acquire(mac.req("session"), 1);
+  CHECK(during["state"] == "starting");
+  // paperboatd went during the start (its record says starting): never stopped on that alone; the next lease (or the
+  // next paperboatd's start) completes it with the VM's boot id, and then it is
+  json record = {{"engine", "podman"}, {"machine", "podman-machine-default"}, {"state", "starting"}, {"mac_boot", "mac-boot-1"}, {"last_up", "t0"}};
+  std::ofstream(mac.state / "machine.json") << record.dump();
+  CHECK_THAT(mac.manager->stop_started_machine(), ContainsSubstring("never completed with its boot id, so it is left running"));
+  CHECK(mac.podman->machine_stops == 0);
+  mac.manager->acquire(mac.req("session"), 2);
+  CHECK(json::parse(std::ifstream(mac.state / "machine.json"))["vm_boot"] == "boot-1");
+  CHECK(mac.manager->stop_started_machine() == "stopped podman's machine podman-machine-default, which paperboatd started");
+}
+
+TEST_CASE("a start completed later never takes the user's restart for paperboatd's", "[manager]") {
+  // the boot id can't be read after paperboatd's start; the user stops and starts the machine; the next lease reads
+  // the user's boot id: podman's LastUp changed with that stop, so the record goes and the machine is left running
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake& docker) {
+    stopped_machine(podman, docker);
+    podman.boot_unreadable = true;
+  });
+  mac.manager->acquire(mac.req("session"), 1);
+  CHECK(json::parse(std::ifstream(mac.state / "machine.json"))["state"] == "starting");
+  {
+    std::lock_guard lock(mac.podman->mu);
+    mac.podman->machine_->started = "the user's stop";
+    mac.podman->vm_boot = "the user's boot";
+  }
+  mac.manager->acquire(mac.req("session"), 2);
+  CHECK_FALSE(fs::exists(mac.state / "machine.json"));
+  CHECK(mac.manager->stop_started_machine().empty());
+  CHECK(mac.podman->machine_stops == 0);
+}
+
+TEST_CASE("a start whose boot id couldn't be read never stops a machine the user restarted", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake& docker) {
+    stopped_machine(podman, docker);
+    podman.boot_unreadable = true;
+  });
+  mac.manager->acquire(mac.req("session"), 1);
+  CHECK(json::parse(std::ifstream(mac.state / "machine.json"))["state"] == "starting");
+  mac.podman->vm_boot = "";  // still unreadable at the idle exit
+  CHECK_THAT(mac.manager->stop_started_machine(), ContainsSubstring("left running"));
+  CHECK(mac.podman->machine_stops == 0);
+}
+
+TEST_CASE("on a Mac, Colima stopped after use: its next session runs natively, saying to start it", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake& docker) {
+    podman.ok_ = false;
+    docker.vm = "Colima"; }, {}, /*with_docker=*/true);
+  CHECK(mac.manager->acquire(mac.req("session"), 1)["backend"] == "docker");
+  mac.docker->ok_ = false;  // colima stop: docker info fails, and so does the next start
+  mac.docker->installed = true;
+  mac.docker->fail_with = "docker could not start julia@1.0.0: Cannot connect to the Docker daemon at unix:///Users/me/.colima/default/docker.sock";
+  const json l = mac.manager->acquire(mac.req("session"), 2);
+  CHECK(l["backend"] == "native");
+  CHECK(l["why_native"] == "Colima isn't running: run `colima start`");
+  CHECK(mac.manager->acquire(mac.req("session"), 3)["backend"] == "native");  // and the ones after, at once
+  CHECK(mac.docker->starts == 1);
+}
+
+TEST_CASE("a probe written for a start is removed if paperboatd stops during that start", "[manager]") {
   MacRig mac;
-  const json julia = mac.manager->runtimes()["runtimes"][0];
-  CHECK(julia["backends"]["podman"]["sessions"] == false);
-  CHECK(julia["backends"]["native"]["sessions"] == true);
-  MacRig given(/*order_given=*/true);
-  CHECK(given.manager->runtimes()["runtimes"][0]["backends"]["podman"]["sessions"] == true);
+  const fs::path empty = temp_dir("pb-manager-empty-");
+  mac.podman->before_start = [&] {
+    CHECK_FALSE(fs::is_empty(empty));
+    mac.manager->stop_all();  // paperboatd stopping
+  };
+  auto in_empty = mac.req("session");
+  in_empty.project = empty;
+  try {
+    mac.manager->acquire(in_empty, 1);
+  } catch (...) {
+  }
+  CHECK(fs::is_empty(empty));
+  mac.podman->before_start = nullptr;
+  fs::remove_all(empty);
+}
+
+TEST_CASE("the first session after a restarted machine uses it, its failed listings forgotten", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) {
+    podman.vm = "podman machine";
+    podman.machine_ = Machine{"podman-machine-default", true, "t0"};
+  });
+  const json held = mac.manager->acquire(mac.req("session"), 1);
+  {  // the machine stops while a lease is held: its listings fail
+    std::lock_guard lock(mac.podman->mu);
+    mac.podman->machine_->running = false;
+  }
+  mac.podman->unlisted = true;
+  for (int i = 0; i < Manager::kUnlistedLimit; ++i) mac.manager->tick();
+  mac.podman->ok_ = false;
+  mac.podman->installed = true;
+  mac.podman->while_starting = [&] { mac.podman->unlisted = false; };
+  const json l = mac.manager->acquire(mac.req("session"), 2);
+  CHECK(mac.podman->machine_starts == 1);
+  CHECK(l["backend"] == "podman");
+  CHECK(l["why_native"] == "");
+  (void)held;
+}
+
+TEST_CASE("the advice for an unshared folder gives podman's command only with the default shares, quoted", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) { podman.vm = "podman machine"; });
+  const fs::path project = fs::canonical(temp_dir("pb-manager-project-")) / "my models";
+  fs::create_directories(project);
+  std::ofstream(project / "a.jl") << "1\n";
+  auto session = mac.req("session");
+  session.project = project;
+  mac.podman->fail_with = "podman could not start julia@1.0.0: Error: statfs " + project.string() + ": no such file or directory";
+  CHECK_THROWS_WITH(mac.manager->acquire(session, 1), ContainsSubstring("-v '" + project.string() + ":" + project.string() + "'`"));
+  mac.podman->shares = {};  // --help didn't say: no command that would share this folder alone
+  mac.podman->fail_with = "podman could not start julia@1.0.0: Error: statfs " + project.string() + ": no such file or directory";
+  try {
+    mac.manager->acquire(session, 2);
+    FAIL("it started");
+  } catch (const std::exception& e) {
+    const std::string what = e.what();
+    CHECK(what.find("podman machine init") == std::string::npos);
+    CHECK_THAT(what, ContainsSubstring("beside its default shares"));
+  }
+  fs::remove_all(project.parent_path());
+}
+
+TEST_CASE("an empty, cut short or hand-made machine.json is removed, never fatal", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) { podman.machine_ = Machine{"podman-machine-default", true, "t1"}; });
+  for (const std::string text : {"", "{\"engine\": \"podm", "null", "[1]", "{\"engine\": 5, \"machine\": \"x\", \"state\": \"started\", \"mac_boot\": \"m\"}"}) {
+    std::ofstream(mac.state / "machine.json") << text;
+    CHECK_NOTHROW(mac.manager->stop_started_machine());
+    CHECK_NOTHROW(mac.manager->backends());
+    CHECK_FALSE(fs::exists(mac.state / "machine.json"));
+  }
+  CHECK(mac.podman->machine_stops == 0);
+}
+
+TEST_CASE("leases at once start a stopped machine once, and probe it once after", "[manager]") {
+  MacRig mac(false, true, {}, "macos", stopped_machine);
+  const int before = mac.podman->probes;
+  std::vector<std::future<json>> all;
+  for (int i = 0; i < 8; ++i) all.push_back(std::async(std::launch::async, [&mac, i] { return mac.manager->acquire(mac.req("session"), i + 1); }));
+  for (auto& f : all) CHECK(f.get()["backend"] == "podman");
+  CHECK(mac.podman->machine_starts == 1);
+  CHECK(mac.podman->probes == before + 1);  // the waiters look again once they have the lock, and find it up
+}
+
+TEST_CASE("on a Mac, engines are probed again: a machine stopped after use, Colima started as advised", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) {
+    podman.vm = "podman machine";
+    podman.machine_ = Machine{"podman-machine-default", true, "t0"};
+  });
+  CHECK(mac.manager->acquire(mac.req("session"), 1)["backend"] == "podman");
+  {  // the user stopped the machine: its next lease starts it again
+    std::lock_guard lock(mac.podman->mu);
+    mac.podman->machine_->running = false;
+    mac.podman->ok_ = false;
+    mac.podman->installed = true;
+  }
+  CHECK(mac.manager->acquire(mac.req("session"), 2)["backend"] == "podman");
+  CHECK(mac.podman->machine_starts == 1);
+
+  MacRig colima(false, true, {}, "macos", [](Fake& podman, Fake& docker) {
+    podman.ok_ = false;
+    docker.installed = true;
+    docker.vm = "Colima"; }, {}, /*with_docker=*/true);
+  CHECK(colima.manager->acquire(colima.req("session"), 1)["backend"] == "native");
+  colima.docker->installed = false;  // `colima start`, as why_native said
+  colima.docker->ok_ = true;
+  CHECK(colima.manager->acquire(colima.req("session"), 2)["backend"] == "docker");
+}
+
+TEST_CASE("a machine being made is passed over at once, not waited for", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) {
+    podman.installed = true;
+    podman.vm = "podman machine";
+    podman.machine_ = Machine{};
+  });
+  std::promise<void> release;
+  std::atomic<bool> downloading = false;
+  auto done = release.get_future().share();
+  mac.podman->on_init = [&](ProcessOutputCallback) {
+    downloading = true;
+    done.wait();  // the 936 MB download
+    std::lock_guard lock(mac.podman->mu);
+    mac.podman->machine_ = Machine{"podman-machine-default", false, ""};
+    return std::string();
+  };
+  auto init = std::async(std::launch::async, [&] { return mac.manager->init_machine(nullptr); });
+  while (!downloading) std::this_thread::yield();
+  auto session = std::async(std::launch::async, [&] { return mac.manager->acquire(mac.req("session"), 1); });
+  const auto ready = session.wait_for(std::chrono::seconds(20));
+  release.set_value();
+  REQUIRE(ready == std::future_status::ready);
+  const json l = session.get();
+  CHECK(l["backend"] == "native");
+  CHECK(l["why_native"] == "podman's machine is being made");
+  CHECK(init.get()["made"] == true);
+  CHECK(mac.manager->init_machine(nullptr)["made"] == false);  // made already: nothing to do
+}
+
+namespace {
+Manifest python_like() {  // a runtime whose venv is built for one system ([deps] per_system)
+  Manifest m = manifest("python");
+  m.deps_per_system = {"venv"};
+  return m;
+}
+void dist_info(const fs::path& venv, const std::string& name) { fs::create_directories(venv / "lib" / "python3.12" / "site-packages" / (name + "-1.0.dist-info")); }
+}  // namespace
+
+TEST_CASE("on a Mac a container's venv is venv-linux beside its volume, and the Mac's own stays", "[manager]") {
+  MacRig mac(false, true, python_like());
+  const fs::path project = temp_dir("pb-manager-project-");
+  std::ofstream(project / "a.py") << "1\n";
+  auto session = mac.req("session", "python");
+  session.project = project;
+  const json l = mac.manager->acquire(session, 1);
+  const auto& overlays = mac.podman->overlays[l["instance"].get<std::string>()];
+  const fs::path deps = l["deps"].get<std::string>(), user = l["user"].get<std::string>();
+  REQUIRE(overlays.size() == 2);
+  // beside the volume, never in it: no session can write where its mount comes from
+  CHECK(overlays[0].host == mac.state / "deps-linux" / deps.parent_path().filename() / deps.filename() / "venv");
+  CHECK(overlays[0].container == "/work/deps/venv");
+  CHECK(overlays[0].own == deps / "venv");
+  CHECK_FALSE(overlays[0].readonly);
+  CHECK(overlays[1].host == mac.state / "deps-linux" / user.parent_path().filename() / user.filename() / "venv");
+  CHECK(overlays[1].container == "/work/user/venv");
+  CHECK(overlays[1].readonly);
+  CHECK(fs::is_directory(user / "venv"));  // the mount point, made: the engine can't make it in a read-only volume
+  // the flags: the volume, then the container's venv over its venv
+  LaunchSpec s;
+  Manifest m = python_like();
+  m.mounts["lib"] = "/opt/pb";
+  s.manifest = &m;
+  s.mode = "session";
+  s.name = "x";
+  s.deps = deps;
+  s.overlays = overlays;
+  const auto cmd = make_oci_backend("podman", "/usr/bin/podman")->command(s);
+  const std::string text = json(cmd).dump();
+  CHECK(text.find(overlays[0].host.string() + ":/work/deps/venv:rw") != std::string::npos);
+  CHECK(text.find(deps.string() + ":/work/deps:rw") < text.find(":/work/deps/venv:rw"));
+  // what a session leaves in its volume changes nothing: a link there named like the old place is never mounted
+  fs::create_directory_symlink(project, deps / "venv-linux");
+  const json again = mac.manager->acquire(session, 2);
+  for (const auto& o : mac.podman->overlays[again["instance"].get<std::string>()]) CHECK(o.host.string().find(deps.string()) == std::string::npos);
+  // and a container's venv that isn't a real folder is refused, never followed
+  fs::remove_all(overlays[0].host);
+  fs::create_directory_symlink(project, overlays[0].host);
+  CHECK_THROWS_WITH(mac.manager->acquire(session, 3), ContainsSubstring("isn't a folder"));
+  MacRig linux_(false, true, python_like(), "linux");  // nothing changes on Linux
+  const json ll = linux_.manager->acquire(session, 1);
+  CHECK(linux_.podman->overlays[ll["instance"].get<std::string>()].empty());
+  fs::remove_all(project);
+}
+
+TEST_CASE("prune removes a volume's venv-linux with it, and one whose volume is gone", "[manager]") {
+  MacRig mac(false, true, python_like());
+  const fs::path project = temp_dir("pb-manager-project-");
+  auto session = mac.req("session", "python");
+  session.project = project;
+  const json l = mac.manager->acquire(session, 1);
+  const fs::path deps = l["deps"].get<std::string>();
+  const fs::path beside = mac.state / "deps-linux" / deps.parent_path().filename() / deps.filename();
+  REQUIRE(fs::is_directory(beside / "venv"));
+  mac.manager->stop_all();
+  fs::remove_all(project);  // its project is gone: the volume goes, and the venv beside it
+  mac.manager->prune(false);
+  CHECK_FALSE(fs::exists(deps));
+  CHECK_FALSE(fs::exists(beside));
+  fs::create_directories(mac.state / "deps-linux" / "python-1-0" / "gone" / "venv");  // its volume removed by hand
+  mac.manager->prune(false);
+  CHECK_FALSE(fs::exists(mac.state / "deps-linux" / "python-1-0" / "gone"));
+}
+
+TEST_CASE("packages added natively that the container lacks are named once; nothing is installed", "[manager]") {
+  MacRig mac(false, true, python_like());
+  auto user = mac.req("exec", "python");  // what makes the volumes
+  user.scope = "user";
+  const fs::path volume = mac.manager->acquire(user, 1)["deps"].get<std::string>();
+  const fs::path linux_venv = mac.state / "deps-linux" / volume.parent_path().filename() / volume.filename() / "venv";
+  dist_info(volume / "venv", "numpy");
+  dist_info(volume / "venv", "scipy");
+  dist_info(volume / "venv", "pip");
+  dist_info(linux_venv, "numpy");
+  const json l = mac.manager->acquire(mac.req("session", "python"), 1);
+  REQUIRE(mac.saw("packages.native_only"));
+  const json e = *mac.saw("packages.native_only");
+  CHECK(e["packages"] == json{"scipy"});
+  CHECK(e["message"] == "scipy was added for sessions on this Mac, not for containers: paperboat package add python scipy");
+  mac.manager->acquire(mac.req("session", "python"), 2);
+  CHECK(mac.count("packages.native_only") == 1);  // once
+  CHECK(mac.podman->pulls == 0);
+  (void)l;
+}
+
+TEST_CASE("on a Mac, a container checks the user's folder is shared before its runtime starts", "[manager]") {
+  MacRig mac;
+  const fs::path project = temp_dir("pb-manager-project-");
+  std::ofstream(project / "b.txt") << "1\n";
+  fs::create_symlink(project / "nowhere", project / "a-link");  // a broken link counts
+  auto session = mac.req("session");
+  session.project = project;
+  const json l = mac.manager->acquire(session, 1);
+  const auto first = mac.podman->checks[l["instance"].get<std::string>()];
+  REQUIRE(first.size() == 1);  // the first entry the folder gives: never the whole folder read and sorted
+  CHECK((first[0] == "/work/project/a-link" || first[0] == "/work/project/b.txt"));
+  CHECK(l["checked"] == json{fs::canonical(project).string()});
+  CHECK(std::distance(fs::directory_iterator(project), fs::directory_iterator()) == 2);  // nothing written into it
+  fs::remove(project / "b.txt");
+  CHECK(mac.podman->checks[mac.manager->acquire(session, 1)["instance"].get<std::string>()] == std::vector<std::string>{"/work/project/a-link"});
+
+  // empty and read-only (an example): nothing written, nothing checked
+  const fs::path empty = temp_dir("pb-manager-empty-");
+  auto ro = mac.req("session");
+  ro.project = empty;
+  ro.readonly = true;
+  CHECK(mac.podman->checks[mac.manager->acquire(ro, 1)["instance"].get<std::string>()].empty());
+  CHECK(fs::is_empty(empty));
+  // natively nothing is checked, nor on Linux
+  auto native = session;
+  native.backend = "native";
+  CHECK(mac.native->checks[mac.manager->acquire(native, 1)["instance"].get<std::string>()].empty());
+  MacRig linux_(false, true, {}, "linux");
+  CHECK(linux_.podman->checks[linux_.manager->acquire(session, 1)["instance"].get<std::string>()].empty());
+  fs::remove_all(project);
+  fs::remove_all(empty);
+}
+
+TEST_CASE("an empty folder's probe is written after the pull, kept until the check has run, and removed if the start fails", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) { podman.images_ = false; });
+  const fs::path empty = temp_dir("pb-manager-empty-");
+  const fs::path marker = mac.state / "checked";
+  mac.podman->checked_when = marker;
+  bool empty_while_pulling = false;
+  mac.podman->while_pulling = [&] { empty_while_pulling = fs::is_empty(empty); };
+  auto in_empty = mac.req("session");
+  in_empty.project = empty;
+  auto lease = std::async(std::launch::async, [&] { return mac.manager->acquire(in_empty, 1); });
+  while (mac.podman->starts == 0) std::this_thread::yield();
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));  // the acquire waits on the check meanwhile
+  CHECK(lease.wait_for(std::chrono::seconds(0)) == std::future_status::timeout);
+  CHECK_FALSE(fs::is_empty(empty));  // the probe stays until the container's check has run
+  std::ofstream(marker) << "";
+  const json e = lease.get();
+  CHECK(empty_while_pulling);
+  CHECK(mac.podman->checks[e["instance"].get<std::string>()] == std::vector<std::string>{"/work/project/.paperboat-probe-" + e["id"].get<std::string>()});
+  CHECK(fs::is_empty(empty));
+  mac.podman->fail_with = "podman could not start julia@1.0.0: Error: crun: boom";  // a start that fails leaves none
+  CHECK_THROWS(mac.manager->acquire(in_empty, 2));
+  CHECK(fs::is_empty(empty));
+  fs::remove_all(empty);
+}
+
+#ifdef __linux__
+TEST_CASE("a name that isn't UTF-8 is never the one checked", "[manager]") {
+  MacRig mac;
+  const fs::path project = temp_dir("pb-manager-project-");
+  std::ofstream(project / std::string("\xff\xfe")) << "";
+  auto session = mac.req("session");
+  session.project = project;
+  CHECK(mac.podman->checks[mac.manager->acquire(session, 1)["instance"].get<std::string>()].empty());  // nothing it can pass
+  std::ofstream(project / "ok.txt") << "";
+  const auto checks = mac.podman->checks[mac.manager->acquire(session, 2)["instance"].get<std::string>()];
+  CHECK(checks == std::vector<std::string>{"/work/project/ok.txt"});
+  fs::remove_all(project);
+}
+#endif
+
+TEST_CASE("a container whose folder isn't shared fails its lease naming the folder and how to share it", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) { podman.vm = "Colima"; });
+  const fs::path project = temp_dir("pb-manager-project-");
+  std::ofstream(project / "a.jl") << "1\n";
+  auto session = mac.req("session");
+  session.project = project;
+  const auto exited = [&] {
+    std::lock_guard lock(mac.podman->mu);
+    for (auto& [n, i] : mac.podman->running) i.state = "exited", i.exit_code = kFolderNotShared;
+  };
+  const json l = mac.manager->acquire(session, 1);
+  exited();
+  mac.manager->tick();
+  json now = mac.manager->ps()[0];
+  CHECK(now["state"] == "failed");
+  CHECK(now["error"] == "julia 1.0.0 can't see " + fs::canonical(project).string() +
+                            ": Colima doesn't share it with its containers; move it under your home folder, which Colima shares, or "
+                            "list it under `mounts:` in ~/.colima/default/colima.yaml beside your home folder (a list there replaces "
+                            "the default one), then run `colima restart`");
+  mac.manager->release(l["id"], 1);
+  // the entry it looked for went meanwhile (a lock file): no unshared folder, said as it is
+  const json again = mac.manager->acquire(session, 2);
+  exited();
+  fs::remove(project / "a.jl");
+  mac.manager->tick();
+  now = mac.manager->ps()[0];
+  CHECK_THAT(now["error"].get<std::string>(), ContainsSubstring("a.jl was removed while its container started"));
+  (void)again;
+  fs::remove_all(project);
+}
+
+TEST_CASE("podman machine's refusal of a folder it doesn't share says the same, with the machine's own shares", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) { podman.vm = "podman machine"; });
+  const fs::path project = fs::canonical(temp_dir("pb-manager-project-"));
+  std::ofstream(project / "a.jl") << "1\n";
+  mac.podman->fail_with = "podman could not start julia@1.0.0: Error: statfs " + project.string() + ": no such file or directory";
+  auto session = mac.req("session");
+  session.project = project;
+  const std::string p = project.string();
+  CHECK_THROWS_WITH(mac.manager->acquire(session, 1),
+                    "julia 1.0.0 can't see " + p +
+                        ": podman's machine doesn't share it with its containers; move it under your home folder, which "
+                        "podman's machine shares, or make the machine again sharing it: `podman machine rm` (it removes the machine and every "
+                        "image in it), then `podman machine init -v /Users:/Users -v /private:/private -v /var/folders:/var/folders -v " +
+                        p + ":" + p + "`");
+  fs::remove_all(project);
+}
+
+TEST_CASE("the reap removes a folder check's probe that a dead paperboatd left, reading only the state's lease folders", "[manager]") {
+  MacRig mac;
+  const fs::path folder = temp_dir("pb-manager-empty-");
+  const fs::path probe = folder / ".paperboat-probe-dead-1";
+  std::ofstream(probe) << "";
+  std::ofstream(folder / "kept") << "";  // anything else stays
+  fs::create_directories(mac.state / "leases" / "dead-1");
+  std::ofstream(mac.state / "leases" / "dead-1" / "probes.txt") << probe.string() << "\n"
+                                                                << (folder / "kept").string() << "\n";
+  mac.manager->reap([](const std::string&) { return false; });
+  CHECK_FALSE(fs::exists(probe));
+  CHECK(fs::exists(folder / "kept"));
+  CHECK_FALSE(fs::exists(mac.state / "leases" / "dead-1"));
+  fs::remove_all(folder);
+}
+
+TEST_CASE("what a runtime leaves in the folders it can write never holds up or redirects paperboatd", "[manager]") {
+  // an ipc folder is the runtime's (rw in its container): a fifo named probes.txt there, or in a lease folder, must not
+  // block the next paperboatd's reap while it holds its lock; a link in a package volume must not be written through
+  Rig rig;
+  const fs::path ipc = rig.state / "ipc";
+  fs::create_directories(ipc / "dead-2");
+  REQUIRE(::mkfifo((ipc / "dead-2" / "probes.txt").c_str(), 0600) == 0);
+  fs::create_directories(rig.state / "leases" / "dead-3");
+  REQUIRE(::mkfifo((rig.state / "leases" / "dead-3" / "probes.txt").c_str(), 0600) == 0);
+  ManagerOptions o;
+  o.system = "linux";
+  o.daemon_id = "boot:43";
+  o.state = rig.state;
+  o.ipc = ipc;
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman"));
+  Catalog c;
+  c.add(manifest("julia"));
+  Manager m(c, std::move(b), o);
+  auto reaped = std::async(std::launch::async, [&] { return m.reap([](const std::string&) { return false; }); });
+  REQUIRE(reaped.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+  CHECK_FALSE(fs::exists(ipc / "dead-2"));
+  // a package volume's project.txt: a link to a file of the user's is replaced, never written through
+  const fs::path project = temp_dir("pb-manager-project-");
+  const fs::path victim = rig.state / "victim.txt";
+  std::ofstream(victim) << "the user's\n";
+  AcquireRequest r;
+  r.runtime = "julia";
+  r.mode = "exec";
+  r.command = {"true"};
+  r.project = project;
+  const fs::path deps = m.acquire(r, 1)["deps"].get<std::string>();
+  m.stop_all();
+  fs::remove(deps / "project.txt");
+  fs::create_symlink(victim, deps / "project.txt");
+  REQUIRE(::mkfifo((deps / "projects.txt").c_str(), 0600) == 0);
+  auto again = std::async(std::launch::async, [&] {
+    m.acquire(r, 2);
+    return m.volumes();
+  });
+  REQUIRE(again.wait_for(std::chrono::seconds(20)) == std::future_status::ready);
+  (void)again.get();
+  CHECK(std::ifstream(victim).rdbuf() != nullptr);
+  std::string text;
+  std::getline(std::ifstream(victim) >> std::ws, text);
+  CHECK(text == "the user's");
+  CHECK_FALSE(fs::is_symlink(deps / "project.txt"));
+  m.stop_all();
+  fs::remove_all(project);
+}
+
+TEST_CASE("nothing runs emulated without saying so", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) {
+    podman.arch = "arm64";
+    podman.image_cpu = "amd64";
+  });
+  const json l = mac.manager->acquire(mac.req("session"), 1);
+  CHECK(l["emulated"] == "amd64 on arm64");
+  REQUIRE(mac.saw("runtime.emulated"));
+  CHECK((*mac.saw("runtime.emulated"))["message"] == "julia runs emulated (amd64 on this arm64 Mac): slower");
+  mac.manager->acquire(mac.req("session"), 1);
+  CHECK(mac.count("runtime.emulated") == 1);
+  MacRig native_cpu(false, true, {}, "macos", [](Fake& podman, Fake&) {
+    podman.arch = "arm64";
+    podman.image_cpu = "arm64";
+  });
+  CHECK(native_cpu.manager->acquire(native_cpu.req("session"), 1)["emulated"] == "");
+}
+
+TEST_CASE("a failed download is named with the engine's last line, and nothing runs natively instead", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) {
+    podman.images_ = false;
+    podman.pull_error = "Trying to pull docker.io/library/julia...\nError: dial tcp: lookup registry-1.docker.io: no such host\n";
+  });
+  CHECK_THROWS_WITH(mac.manager->acquire(mac.req("session"), 1),
+                    "pull of example.org/julia@sha256:" + std::string(64, 'a') + " failed: Error: dial tcp: lookup registry-1.docker.io: no such host");
+  CHECK(mac.saw("runtime.pulling"));
+  REQUIRE(mac.saw("runtime.pull_failed"));
+  CHECK((*mac.saw("runtime.pull_failed"))["error"] == "Error: dial tcp: lookup registry-1.docker.io: no such host");
+  CHECK(mac.native->starts == 0);
 }
 
 TEST_CASE("container first, native when no container backend works", "[manager]") {
@@ -1302,4 +2013,73 @@ TEST_CASE("exec transport: on by default on a Mac; PAPERBOAT_RUNTIME_TRANSPORT s
   CHECK_FALSE(exec_transport("macos"));
   if (was) ::setenv("PAPERBOAT_RUNTIME_TRANSPORT", before.c_str(), 1);
   else ::unsetenv("PAPERBOAT_RUNTIME_TRANSPORT");
+}
+
+TEST_CASE("podman's machine is read from `podman machine list`, and what else runs there counted", "[manager]") {
+  const fs::path dir = temp_dir("pb-manager-standin-");
+  const fs::path podman = dir / "podman";
+  std::ofstream(podman) << "#!/bin/sh\n"
+                           "echo \"$@\" >> \""
+                        << (dir / "calls").string() << "\"\n"
+                                                       "case \"$*\" in\n"
+                                                       "  'machine list --format json') echo '[{\"Name\":\"other\",\"Default\":false,\"Running\":false,\"LastUp\":\"a\"},"
+                                                       "{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":true,\"Starting\":false,\"LastUp\":\"2026-12-15T19:30:04+01:00\"}]' ;;\n"
+                                                       "  'machine start'*) echo 'Error: krunkit exited unexpectedly' >&2; exit 125 ;;\n"
+                                                       "  'machine ssh podman-machine-default cat /proc/sys/kernel/random/boot_id') echo 843657ff-b3ee-48fd-927b-978a98636c96 ;;\n"
+                                                       "  'machine init --help') echo '  -v, --volume stringArray     Volumes to mount, source:target (default [/Users:/Users,/private:/private,/var/folders:/var/folders])' ;;\n"
+                                                       "  'system connection list --format json') echo '[{\"Name\":\"podman-machine-default\"},{\"Name\":\"podman-machine-default-root\"}]' ;;\n"
+                                                       // the user's store: this paperboatd's, another paperboatd's, a build (storage), a paused one, exited ones
+                                                       "  'ps -a --external --format json') echo '[{\"Names\":[\"pb-x\"],\"State\":\"running\",\"Labels\":{\"paperboat.daemon\":\"b:1\"}},"
+                                                       "{\"Names\":[\"pb-y\"],\"State\":\"running\",\"Labels\":{\"paperboat.daemon\":\"b:2\"}},"
+                                                       "{\"Names\":[\"python-working-container\"],\"State\":\"storage\",\"Labels\":null},"
+                                                       "{\"Names\":[\"held\"],\"State\":\"paused\",\"Labels\":{}},{\"Names\":[\"old\"],\"State\":\"exited\",\"Labels\":{}}]' ;;\n"
+                                                       // the rootful store: one running
+                                                       "  '--connection podman-machine-default-root ps -a --external --format json') echo '[{\"Names\":[\"r\"],\"State\":\"running\"}]' ;;\n"
+                                                       "esac\n";
+  fs::permissions(podman, fs::perms::owner_all);
+  const auto b = make_oci_backend("podman", podman.string(), true, /*machines=*/true);
+  const auto m = b->machine();
+  REQUIRE(m);
+  CHECK(m->name == "podman-machine-default");
+  CHECK(m->running);
+  CHECK(b->start_machine("podman-machine-default") == "Error: krunkit exited unexpectedly");
+  CHECK(b->machine_boot_id("podman-machine-default") == "843657ff-b3ee-48fd-927b-978a98636c96");
+  CHECK(b->others_running("b:1") == 4);  // another paperboatd's, the build, the paused one, the rootful one
+  CHECK(b->machine_shares() == std::vector<std::string>{"/Users:/Users", "/private:/private", "/var/folders:/var/folders"});
+  std::ofstream(dir / "podman", std::ios::app) << "";  // a ps that fails: can't say
+  CHECK_FALSE(make_oci_backend("podman", (dir / "nothing").string(), true, true)->others_running("b:1"));
+  CHECK_FALSE(make_oci_backend("podman", podman.string(), true, /*machines=*/false)->machine());  // Linux: none to manage
+  CHECK_FALSE(make_oci_backend("docker", podman.string(), true, true)->machine());               // docker: never started
+  fs::remove_all(dir);
+}
+
+TEST_CASE("the folder check passes its paths as arguments, never as shell text, and exits 86 for a missing one", "[manager]") {
+  const fs::path dir = temp_dir("pb-manager-check-");
+  const fs::path odd = dir / "it's $(touch PWNED) `x` ;";
+  std::ofstream(odd) << "";
+  fs::create_symlink(dir / "nowhere", dir / "broken");
+  Manifest m = manifest("julia");
+  m.mounts["lib"] = "/opt/pb";
+  m.entry["session"] = {"echo", "ran"};
+  LaunchSpec s;
+  s.manifest = &m;
+  s.mode = "session";
+  s.name = "x";
+  const bool marker_was_there = fs::exists("/tmp/.paperboat-checked");
+  const auto run = [&](std::vector<std::string> checks) {
+    s.checks = std::move(checks);
+    auto cmd = make_oci_backend("podman", "/usr/bin/podman")->command(s);
+    const auto sh = std::ranges::find(cmd, "sh");
+    REQUIRE(sh != cmd.end());
+    return ProcessRunner::run_sync(std::vector<std::string>(sh, cmd.end()), dir, {}, std::chrono::seconds(10));
+  };
+  const auto ok = run({odd.string(), (dir / "broken").string()});
+  CHECK(ok.exit_code == 0);
+  CHECK(ok.stdout_text == "ran\n");
+  CHECK_FALSE(fs::exists(dir / "PWNED"));
+  const auto missing = run({odd.string(), (dir / "not shared").string()});
+  CHECK(missing.exit_code == kFolderNotShared);
+  CHECK(missing.stdout_text.empty());  // the runtime never started
+  if (!marker_was_there) fs::remove("/tmp/.paperboat-checked");
+  fs::remove_all(dir);
 }

@@ -393,6 +393,10 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
                   [&](std::string_view stream, std::string_view line) {
                     c.send({{"event", "pull.progress"}, {"stream", stream}, {"line", line}});
                   });
+  if (op == "machine.init")  // podman machine init, when the user agrees (paperboat#1): the download's lines meanwhile
+    return m.init_machine([&](std::string_view stream, std::string_view line) {
+      c.send({{"event", "machine.progress"}, {"stream", stream}, {"line", line}});
+    });
   if (op == "acquire") {
     ++g_acquiring;
     const struct Done {
@@ -631,6 +635,10 @@ int main(int argc, char** argv) {
     if (e.value("event", "") == "runtime.interrupted")
       log("interrupted " + e.value("lease", "") + (e.value("cell", "").empty() ? ": no request named" : ": request " + e.value("cell", "")) +
           (e.value("delivered", false) ? "" : " (not delivered)"));
+    if (e.value("event", "") == "engine.starting") log("starting " + e.value("engine", "") + "'s machine " + e.value("machine", ""));
+    if (e.value("event", "") == "engine.started") log("started " + e.value("engine", "") + "'s machine " + e.value("machine", "") + ": it stops when paperboatd exits idle");
+    if (e.value("event", "") == "engine.start_failed") log(e.value("engine", "") + "'s machine " + e.value("machine", "") + " didn't start: " + e.value("error", ""));
+    if (e.value("event", "") == "engine.machine_missing") log(e.value("engine", "") + " has no machine yet: " + e.value("command", ""));
     if (e.value("event", "") == "runtime.reinterrupted")
       log("interrupted " + e.value("lease", "") + " again: request " + e.value("cell", "") + " still runs");
     broadcast(e);
@@ -699,8 +707,13 @@ int main(int argc, char** argv) {
         clients = !g_clients.empty();
       }
       // an open pbr connection is a client too (docs/pbr/api.md 1)
-      if (!clients && g_pbr.clients == 0 && manager.empty() && idle_exit > 0 && now_s() - g_last_activity >= idle_exit) {
+      // may_retire first: from here every acquire is refused, so no session starts in a machine being stopped (PM
+      // review of #663)
+      if (!clients && g_pbr.clients == 0 && manager.empty() && idle_exit > 0 && now_s() - g_last_activity >= idle_exit &&
+          may_retire(manager)) {
         log("idle for " + std::to_string(idle_exit) + " s: exiting");
+        // a podman machine paperboatd started (and nobody restarted since) goes with it: it holds about 1.8 GB (paperboat#1)
+        if (const std::string done = manager.stop_started_machine(); !done.empty()) log(done);
         stop_daemon();
       }
     }

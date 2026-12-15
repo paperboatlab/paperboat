@@ -89,6 +89,7 @@ The library, one header each in `include/paperboat/` and its source in `src/lib/
 | `manager.hpp` | `Manager`, `Lease`, `AcquireRequest`: acquire and release, the warm pool, `tick`, `reap`, `prune` |
 | `backend.hpp` | `Backend` and its two implementations (`backend_oci.cpp` for podman and docker, `backend_native.cpp`); `isolation_flags` |
 | `exec_relay.hpp` | `ExecRelay`: the exec transport, a lease's socket on the host relayed through `podman exec` or `docker exec` to the runtime's in the container (a VM's engine, paperboat#1) |
+| `backend.hpp` (VM engines) | `Machine` and `Backend::machine`, `start_machine`, `stop_machine`, `init_machine`: podman's machine on a Mac; `Availability::vm` and `arch`; `LaunchSpec::overlays` (venv-linux) and `checks` (the folder check, exit `kFolderNotShared`) |
 | `policy.hpp` | `Policy`, the only way to weaken isolation |
 | `sandbox.hpp` | `ReadOnlyProject`: a read-only project on the native backend (Landlock on Linux, `sandbox-exec` on macOS) |
 | `control.hpp` | `ControlClient`: the client side of `paperboat-control/0`; starts the daemon on demand |
@@ -140,10 +141,11 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 
 1. **A runtime is data.** The daemon has no code per runtime; a `runtime.toml` adds one.
 2. **Containers first, native as the fallback.** Backends are tried in the order podman, docker,
-   native, unless the request or `PAPERBOAT_BACKENDS` says otherwise. On macOS a container can't serve a
-   session or a station (the runtime's socket doesn't cross the VM, paperboat#1), so those leases skip
-   podman and docker there and run natively, and so does what installs their packages (a runtime's exec
-   leases); only a runtime with exec alone (wasm-build: module build) keeps them.
+   native, unless the request or `PAPERBOAT_BACKENDS` says otherwise. A Mac behaves as Linux does (owner,
+   2026-12-15, paperboat#1): its sessions and stations reach their containers through the exec transport. There
+   paperboatd starts a stopped podman machine itself (and stops it when it exits idle, if it started it), offers
+   to make one, never starts Docker Desktop or Colima, and runs natively only when no engine can, saying why.
+   Whether stations use containers there is decided in one place, `ManagerOptions::stations_in_containers`.
 3. **Pinned or refused.** A container runs its image by digest; an unpinned manifest runs only when
    the request allows it. Images are scanned and their signatures checked in CI, never on a user's machine.
 4. **Strictest by default.** No network, a read-only root, no capabilities, the project read-only.

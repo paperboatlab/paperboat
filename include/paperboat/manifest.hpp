@@ -83,6 +83,10 @@ struct Manifest {
   // [deps] shared = true: every project's leases share one package volume per runtime version (a Julia depot,
   // as ~/.julia is), each project keeping its own environment in its folder; otherwise one volume each.
   bool deps_shared = false;
+  // [deps] per_system = ["venv"]: folders in a package volume that hold programs built for one system (a Python venv:
+  // its interpreter's links, its compiled wheels). A container on a host of another system (a Mac, paperboat#1) gets
+  // `<name>-linux` mounted in their place, so the host's own stays as it is for its native sessions.
+  std::vector<std::string> deps_per_system;
   std::vector<std::string> transports, granularities;
 
   // The native backend's recipe: a tool on PATH ("julia"), and argv per mode ({runtime} = this file's folder)

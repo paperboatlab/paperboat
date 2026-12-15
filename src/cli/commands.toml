@@ -156,6 +156,13 @@ desc = "Fetch a runtime's pinned image"
 group = "Runtimes"
 
 [[command]]
+id = "runtime.machine"
+name = "runtime machine"
+args = "init"
+desc = "Make podman's machine, which runs the containers on a Mac (a 936 MB download)"
+group = "Runtimes"
+
+[[command]]
 id = "runtime.ps"
 name = "runtime ps"
 desc = "Running instances: kernels and stations"
