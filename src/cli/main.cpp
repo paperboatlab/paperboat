@@ -2621,7 +2621,7 @@ std::vector<json> every_example(bool refresh, bool pending) {
     for (auto& x : examples(root, pending))
       if (!ids.contains(x["id"].get<std::string>())) {
         x["source"] = "examples", x["package"] = nullptr, x["version"] = nullptr;
-        x["root"] = root.string(), x["cache"] = root == paths::home() / "cache" / "examples";
+        x["root"] = root.string();
         out.push_back(std::move(x));
       }
   } catch (const Failure& e) {
@@ -2757,13 +2757,12 @@ std::string url_escape(const std::string& v) {
 }
 
 // Open an example where it is (its checkout, or the cache) in its app. The page is told it is one, by its URL:
-// ?example=<id>&name=<name>, &to=<folder> (where its Copy puts it: --to, the folder the user opened it from)
-// and &cache=1 (changes there aren't kept), so it shows the kit's ExampleBanner (pb#75).
+// ?example=<id>&name=<name> and &to=<folder> (where its Copy puts it: --to, the folder the user opened it from), so it
+// shows the kit's ExampleBanner (pb#75).
 int example_open(Args& a) {
   json ex = find_example(a, need_arg(a, "example"));
   std::string query = "?example=" + url_escape(ex["id"]) + "&name=" + url_escape(ex["name"]);
   if (a.has("--to")) query += "&to=" + url_escape(to_folder(a).string());
-  if (ex["cache"].get<bool>()) query += "&cache=1";
   bool fresh = false;
   ex["session"] = open_app(a, ex["app"], ex["path"].get<std::string>(), fresh, query, ex["id"].get<std::string>());
   ex["url"] = ex["session"]["url"].get<std::string>() + query;
@@ -2781,7 +2780,6 @@ int example_copy(Args& a) {
   copy_example(from, to);
   set_writable(to, true);  // yours to change, though a package's installed example is read-only (pb#296)
   ex["path"] = to.string();
-  ex["cache"] = false;
   bool fresh = false;
   if (a.has("--open")) ex["session"] = open_app(a, ex["app"], to, fresh);
   if (a.json_out) return print_json(ex), 0;
@@ -4587,7 +4585,7 @@ std::vector<json> package_examples(bool pending) {
       for (const auto& p : s.packages)
         if (p["name"].value_or(std::string()) == owners[0]) x["version"] = p["version"].value_or(std::string());
     }
-    x["root"] = root.string(), x["cache"] = false;
+    x["root"] = root.string();
     out.push_back(std::move(x));
   }
   return out;
