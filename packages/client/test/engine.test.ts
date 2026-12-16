@@ -55,3 +55,27 @@ test("the machine being made shows the CLI's latest line", () => {
   ]);
   assert.deepEqual(engineStatuses([], [], [{...job, state: 'done'}]), []);
 });
+
+test('a backend that is available now clears a failed or missing state, never a machine starting or being made', () => {
+  const up = be('', {available: true});
+  // podman started by hand after its machine failed to start; the machine made elsewhere after it was offered
+  assert.deepEqual(engineStatuses([ev('engine.start_failed', {error: 'no memory'})], [up]), []);
+  assert.deepEqual(engineStatuses([ev('engine.machine_missing')], [up]), []);
+  // still down: the failure and the offer stay
+  assert.equal(engineStatuses([ev('engine.start_failed', {error: 'no memory'})], [be('machine failed')])[0].kind, 'failed');
+  assert.equal(engineStatuses([ev('engine.machine_missing')], [be('podman has no machine yet')])[0].kind, 'missing');
+  // another engine's backend is no answer for this one
+  assert.equal(engineStatuses([ev('engine.start_failed', {error: 'x'})], [{...up, name: 'docker'}])[0].kind, 'failed');
+  // starting stays shown: its backend isn't up until the start ends
+  assert.deepEqual(engineStatuses([ev('engine.starting')], [up]), [{kind: 'starting', engine: 'podman', machine: 'm'}]);
+  // being made stays shown, though the backend answers meanwhile
+  const job = {
+    id: 1,
+    line: 'runtime machine init',
+    command: 'runtime machine init',
+    state: 'running',
+    output: ['Copying'],
+    started: 0,
+  } as Job;
+  assert.deepEqual(engineStatuses([ev('engine.machine_missing')], [up], [job]), [{kind: 'making', engine: 'podman', line: 'Copying'}]);
+});
