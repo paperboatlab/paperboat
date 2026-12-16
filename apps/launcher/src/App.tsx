@@ -24,6 +24,7 @@ import {
   Toasts,
   WindowKeys,
   chordMatches,
+  dialogOpen,
   useShortcuts,
   readStored,
   useScale,
@@ -234,6 +235,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         e.preventDefault();
         f1(openDocs);
       } else if (e.altKey && /^[1-6]$/.test(e.key) && pages[+e.key - 1]) {
+        if (dialogOpen()) return; // the page waits behind it, as the kit's own keys do
         e.preventDefault();
         setPage(pages[+e.key - 1].id as Page);
       }
