@@ -29,12 +29,14 @@ using ProcessOutputCallback = std::function<void(std::string_view stream, std::s
 
 class ProcessRunner {
  public:
-  // Synchronous execution: waits for exit, captures stdout and stderr text.
+  // Synchronous execution: waits for exit, captures stdout and stderr text. At the timeout its process group gets
+  // `timeout_signal`, then SIGKILL 10 s later if it is still there (SIGKILL: at once).
   static ProcessResult run_sync(
       const std::vector<std::string>& args,
       const std::filesystem::path& cwd = {},
       const std::vector<std::pair<std::string, std::string>>& env = {},
-      std::chrono::milliseconds timeout = std::chrono::milliseconds(0));
+      std::chrono::milliseconds timeout = std::chrono::milliseconds(0),
+      int timeout_signal = 9 /*SIGKILL*/);
 
   // Streaming execution: forwards stdout and stderr lines to callback in real-time.
   // Handles process group isolation and ensures children are cleanly reaped on stop or signal.

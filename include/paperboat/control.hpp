@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <mutex>
@@ -38,9 +39,12 @@ class ControlClient {
   ControlClient& operator=(const ControlClient&) = delete;
 
   // One request; events that arrive before its response go to on_event. Throws ControlError.
+  // An acquire that paperboatd refuses as it is stopping (it was idle, or an update replaced it) is asked again of the
+  // next paperboatd, on a new connection (subscribed again if this one was), for up to retry_stopping.
   nlohmann::json call(const std::string& op, const nlohmann::json& args = nlohmann::json::object());
   // A reply not in `ms`: call throws, as when the other end went away.
   void timeout(int ms);
+  std::chrono::milliseconds retry_stopping{30000};
   // Block reading events until on_event returns false or the daemon goes.
   void listen();
 
@@ -48,6 +52,11 @@ class ControlClient {
 
  private:
   bool read_line(std::string& line);
+  nlohmann::json call_once(const std::string& op, const nlohmann::json& args);
+  void open();  // connect, starting paperboatd when autostart_ and nobody listens
+  std::filesystem::path socket_;
+  bool autostart_ = true, subscribed_ = false;
+  int timeout_ms_ = 0;
   int fd_ = -1;
   long long next_id_ = 1;
   std::string buf_;

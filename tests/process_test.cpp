@@ -339,3 +339,17 @@ TEST_CASE("a child starts with no blocked or ignored signals", "[process]") {
   CHECK(r.stdout_text.find("SigIgn:\t0000000000000000") != std::string::npos);
 }
 #endif
+
+#ifndef _WIN32
+// A command that hangs (podman machine start) gets SIGTERM first at its timeout, so it can undo what it began: a SIGKILL
+// left podman's machine marked Starting for good
+TEST_CASE("process: a timed-out command can be sent SIGTERM first, and ends on it") {
+  const std::filesystem::path said = std::filesystem::temp_directory_path() / ("pb-process-term-" + std::to_string(::getpid()));
+  std::filesystem::remove(said);
+  const auto r = ProcessRunner::run_sync({"sh", "-c", "trap 'echo term > \"$0\"; exit 0' TERM; while :; do sleep 0.1; done", said.string()}, {}, {},
+                                         std::chrono::milliseconds(300), SIGTERM);
+  CHECK(r.timed_out);
+  CHECK(std::filesystem::exists(said));
+  std::filesystem::remove(said);
+}
+#endif

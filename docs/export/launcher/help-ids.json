@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "launcher",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "ids": [
     {
       "id": "launcher.panel.rail",
@@ -222,6 +222,11 @@
       "id": "launcher.msg.update-installed",
       "kind": "message",
       "title": "Paperboat {version} is installed"
+    },
+    {
+      "id": "launcher.msg.cli-older",
+      "kind": "message",
+      "title": "The paperboat command is older than the Launcher"
     },
     {
       "id": "launcher.msg.restart-waiting",

@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "launcher",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "messages": [
     {
       "id": "launcher.msg.command-running",
@@ -283,6 +283,19 @@
       },
       "meaning": "The new version is on disk. The Launcher or paperboatd may still run the one before.",
       "fix": "Restart on the toast when it offers, now or when nothing runs."
+    },
+    {
+      "id": "launcher.msg.cli-older",
+      "level": "warning",
+      "from": "page",
+      "title": "The paperboat command is older than the Launcher",
+      "detail": "paperboat {cli} here, Launcher {launcher}: apps may fail for commands the old one lacks",
+      "params": {
+        "cli": "the version of the paperboat command (the CLI)",
+        "launcher": "the Launcher's version"
+      },
+      "meaning": "The Launcher and the paperboat command are installed apart on macOS (the dmg and the pkg), and the command is at least a minor version behind the Launcher. The apps then fail with errors that point elsewhere, such as a hub whose packages cannot be read.",
+      "fix": "Update the CLI on the toast installs the newest release of both (it asks for your password), or install the matching pkg."
     },
     {
       "id": "launcher.msg.restart-waiting",

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <iostream>
 #include <optional>
 #include <regex>
@@ -144,6 +145,7 @@ class OciBackend final : public Backend {
       a.installed = true;
       a.detail = engine_ + " is installed but not running";
       a.reason = engine_ + " info failed: " + last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text);
+      if (r.timed_out) a.timed_out = true, a.reason = engine_ + " info timed out";
       return a;
     }
     try {
@@ -336,15 +338,17 @@ class OciBackend final : public Backend {
       json pick = all[0];
       for (const auto& x : all)
         if (x.value("Default", false)) pick = x;
-      return Machine{pick.value("Name", std::string()), pick.value("Running", false) || pick.value("Starting", false),
-                     pick.value("LastUp", std::string())};
+      // a machine still starting isn't running: its start may yet fail, or hang (a SIGKILL at the timeout can leave
+      // podman's Starting set for good)
+      return Machine{pick.value("Name", std::string()), pick.value("Running", false), pick.value("LastUp", std::string())};
     } catch (...) {
       return std::nullopt;
     }
   }
 
   std::string start_machine(const std::string& name) override {
-    const auto r = ProcessRunner::run_sync({exe_, "machine", "start", name}, {}, {}, std::chrono::seconds(180));
+    // at the timeout SIGTERM first, so podman can undo its start (a SIGKILL leaves the machine marked Starting)
+    const auto r = ProcessRunner::run_sync({exe_, "machine", "start", name}, {}, {}, std::chrono::seconds(180), SIGTERM);
     if (r.ok()) return "";
     if (r.timed_out) return "podman machine start " + name + " timed out";
     const std::string why = last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text);
@@ -374,17 +378,18 @@ class OciBackend final : public Backend {
     return id.size() == 36 && id.find_first_not_of("0123456789abcdef-") == std::string::npos ? id : "";
   }
 
-  std::optional<int> others_running(const std::string& own) override {
+  std::optional<int> others_running(const std::string& own, const std::string& machine) override {
     // -a --external: a `podman build` shows only there (state "storage"); exited and created ones hold no work
     std::vector<std::vector<std::string>> asks = {{exe_, "ps", "-a", "--format", engine_ == "podman" ? "json" : "{{json .}}"}};
     if (engine_ == "podman") {
       asks[0].insert(asks[0].begin() + 3, "--external");
-      // the rootful store of the machine: its own connection, "<machine>-root", when podman lists one
+      // the rootful store of this machine: its own connection, "<machine>-root", when podman lists one. Never another
+      // machine's: a stopped one can't answer, and this one would never be stopped
       const auto c = ProcessRunner::run_sync({exe_, "system", "connection", "list", "--format", "json"}, {}, {}, kQuick);
       if (!c.ok()) return std::nullopt;
       try {
         for (const auto& conn : json::parse(c.stdout_text))
-          if (const std::string n = conn.value("Name", std::string()); n.ends_with("-root"))
+          if (const std::string n = conn.value("Name", std::string()); n == machine + "-root")
             asks.push_back({exe_, "--connection", n, "ps", "-a", "--external", "--format", "json"});
       } catch (...) {
         return std::nullopt;
