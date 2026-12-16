@@ -705,6 +705,50 @@ TEST_CASE("on a Mac, podman with no machine yet: backends says so with its comma
   CHECK(mac.podman->machine_starts == 0);
 }
 
+// A runtime with no release for the Mac (omc, [native] cannot) is refused as its manifest says (#680): podman first, its
+// machine's command when podman has none; docker only when it is installed; never "install docker", nor "install podman"
+// to one who has it
+TEST_CASE("on a Mac, a runtime with no Mac release is refused as its manifest says: podman first, docker only if here", "[manager]") {
+  Manifest omc = manifest("omc");
+  omc.native_requires = "omc";
+  omc.native_cannot = {{"macos", "omc has no Mac release to install: install podman (podman.io), or its Mac pre-release"}};
+  const auto refusal = [&](const std::function<void(Fake&, Fake&)>& engines) {
+    MacRig mac(false, /*julia_here=*/false, omc, "macos", engines, {}, /*with_docker=*/true);
+    try {
+      mac.manager->acquire(mac.req("session", "omc"), 1);
+    } catch (const std::exception& e) {
+      return std::string(e.what());
+    }
+    return std::string("acquired");
+  };
+  const auto no_machine = [](Fake& podman) {
+    podman.installed = true;
+    podman.vm = "podman machine";
+    podman.machine_ = Machine{};
+  };
+  const auto docker_stopped = [](Fake& docker) {
+    docker.installed = true;
+    docker.vm = "Docker Desktop";
+  };
+  const std::string init = "podman has no machine yet: run `paperboat runtime machine init` (it downloads 936 MB and takes 11 GB of disk)";
+  CHECK(refusal([&](Fake& podman, Fake& docker) {
+          no_machine(podman);
+          docker.ok_ = false;  // no docker
+        }) == "omc 1.0.0 can't run here, as " + init);
+  CHECK(refusal([&](Fake& podman, Fake& docker) {
+          no_machine(podman);
+          docker_stopped(docker);
+        }) == "omc 1.0.0 can't run here, as " + init + " and docker is installed but not running: open Docker Desktop");
+  CHECK(refusal([&](Fake& podman, Fake& docker) {
+          podman.ok_ = false;
+          docker_stopped(docker);
+        }) == "omc 1.0.0 can't run here, as docker is installed but not running and there is no podman: open Docker Desktop, or install podman (podman.io)");
+  CHECK(refusal([](Fake& podman, Fake& docker) {  // no engine at all: the manifest's word
+          podman.ok_ = false;
+          docker.ok_ = false;
+        }) == "omc 1.0.0 can't run here, as omc has no Mac release to install: install podman (podman.io), or its Mac pre-release");
+}
+
 TEST_CASE("on a Mac, a stopped Docker Desktop or Colima is never started: natively, saying how to start it", "[manager]") {
   for (const std::string vm : {"Docker Desktop", "Colima"}) {
     MacRig mac(false, true, {}, "macos", [&](Fake& podman, Fake& docker) {
