@@ -1538,28 +1538,56 @@ std::string cannot_system() {
   return os == "darwin" ? "macos" : os;
 }
 
-// Why an app's runtimes can't run on this machine at all, one line each: a session or station runtime whose manifest
-// says it cannot here (`native.cannot`) has no container to fall back on, as a Mac's containers don't serve sessions
-// (Manager::serves). The app installs and opens, but nothing in it can check or simulate (#635).
-std::vector<std::string> runtimes_that_cannot(const toml::table& e) {
-  std::vector<std::string> why;
+// Where the daemon runs a runtime's sessions, of runtimes.list: the first backend of its order that can (podman's
+// stopped machine is started for it; natively only with its program on PATH), "" when none can.
+std::string where_it_runs(const json& listed, const json& rt) {
+  std::vector<std::string> order;
+  for (const auto& b : listed.value("order", json::array())) order.push_back(b.get<std::string>());
+  if (order.empty())
+    for (const auto& [b, s] : rt["backends"].items()) order.push_back(b);
+  for (const auto& b : order) {
+    if (!rt["backends"].contains(b)) continue;
+    const json& s = rt["backends"][b];
+    if (!s.value("usable", false) || (b == "native" && !s.value("ready", false))) continue;  // natively: its tool isn't on PATH
+    return b;
+  }
+  return "";
+}
+
+// Why an app's runtimes can't run on this machine, one line each: a session or station runtime whose manifest says
+// its program can't be had here (`native.cannot`, omc on a Mac), and that no backend of the daemon's can run now (#635).
+// A Mac's podman runs its sessions since paperboat#1, and an omc on PATH runs natively: then nothing is said. With no
+// daemon to ask, the manifest's word is said.
+std::vector<std::pair<std::string, std::string>> runtimes_that_cannot(Args& a, const toml::table& e) {
+  std::vector<std::pair<std::string, std::string>> cannot;  // id, why
   const Catalog catalog = default_catalog();
   if (const auto* rts = e["runtimes"].as_array())
     for (const auto& r : *rts)
       if (const Manifest* m = catalog.resolve(r.value_or(std::string())); m && (m->has_mode("session") || m->has_mode("station")))
-        if (const auto it = m->native_cannot.find(cannot_system()); it != m->native_cannot.end()) why.push_back(it->second);
-  return why;
+        if (const auto it = m->native_cannot.find(cannot_system()); it != m->native_cannot.end()) cannot.emplace_back(m->id(), it->second);
+  if (cannot.empty()) return {};
+  json listed;
+  try {
+    listed = daemon(a).call("runtimes.list");
+  } catch (const std::exception&) {
+  }
+  const json rts = listed.value("runtimes", json::array());
+  std::erase_if(cannot, [&](const auto& c) {
+    const auto rt = std::ranges::find_if(rts, [&](const json& r) { return r.value("id", "") == c.first; });
+    return rt != rts.end() && !where_it_runs(listed, *rt).empty();
+  });
+  return cannot;
 }
 
 // Said when such an app is installed or opened (stderr, so --json stays one document).
-void say_cannot_run(const toml::table& e) {
-  for (const auto& why : runtimes_that_cannot(e))
-    std::cerr << "paperboat: " << e["label"].value_or(e["name"].value_or(std::string("the app"))) << " opens here, but can't check or simulate yet: " << why << "\n";
+void say_cannot_run(const toml::table& e, const std::vector<std::pair<std::string, std::string>>& cannot) {
+  for (const auto& [id, why] : cannot)
+    std::cerr << "paperboat: " << e["label"].value_or(e["name"].value_or(std::string("the app"))) << " opens here, but can't check or simulate yet, as " << why << "\n";
 }
 
 // The runtimes an app uses, pulled now so its first cell doesn't wait; they would be pulled when needed anyway.
 // One the catalog doesn't offer (none by that name, or enabled = false) is skipped, said so.
-void pull_runtimes(Args& a, const toml::table& e) {
+void pull_runtimes(Args& a, const toml::table& e, const std::vector<std::pair<std::string, std::string>>& cannot) {
   const Catalog catalog = default_catalog();
   if (const auto* rts = e["runtimes"].as_array())
     for (const auto& r : *rts) {
@@ -1568,7 +1596,8 @@ void pull_runtimes(Args& a, const toml::table& e) {
         std::cerr << "paperboat: " << rt << " skipped: this Paperboat doesn't offer it\n";
         continue;
       }
-      if (const Manifest* m = catalog.resolve(rt); m && (m->has_mode("session") || m->has_mode("station")) && m->native_cannot.contains(cannot_system())) continue;  // said once, by say_cannot_run
+      // one that can't run here is said once, by say_cannot_run; a Mac's podman pulls omc's image as Linux's does
+      if (std::ranges::any_of(cannot, [&](const auto& c) { return c.first == catalog.resolve(rt)->id(); })) continue;
       try {
         if (!a.json_out) std::cerr << "pulling " << rt << "…\n";
         daemon(a).call("pull", {{"runtime", rt}});
@@ -1819,8 +1848,9 @@ void reinstall_hosted_by(Args& a, const std::string& app);  // the add-ons of it
 void finish_app_install(Args& a, const std::string& app, const toml::table& e, const std::string& version, const std::string& from) {
   write_marker(app, version, from);
   write_desktop_entry(app, e, !from.empty());
-  pull_runtimes(a, e);
-  say_cannot_run(e);
+  const auto cannot = runtimes_that_cannot(a, e);
+  pull_runtimes(a, e, cannot);
+  say_cannot_run(e, cannot);
   install_waiting(a);  // the kinds it declares may be what packages' add-ons wait for
   sync_pins(a, app);   // the packages that come with it
   if (const auto m = tool_missing(e))  // installed all the same: it opens once that is here
@@ -2189,7 +2219,7 @@ int app_open(Args& a) {
   if (!start && !fs::is_directory(project)) throw say("paperboat.msg.not-a-folder", {{"path", project.string()}}, 2);
   bool fresh = false;
   const json s = open_app(a, app, project, fresh, "", start ? "" : example_at(project));
-  say_cannot_run(registry_entry(app));
+  say_cannot_run(registry_entry(app), runtimes_that_cannot(a, registry_entry(app)));
   if (a.json_out) return print_json(s), 0;
   std::cout << (fresh ? "started " : "running ") << s["id"].get<std::string>() << " on " << (s["project"].get<std::string>().empty() ? "its Start page" : s["project"].get<std::string>()) << " · "
             << s["url"].get<std::string>() << "\n";
@@ -3116,18 +3146,11 @@ int runtime_list(Args& a) {
     for (const auto& m : rt["modes"]) modes += (modes.empty() ? "" : ",") + m.get<std::string>();
     // where a session runs it: the first in the order that can (podman's stopped machine is started for it), not every
     // one that could
-    std::vector<std::string> order;
-    for (const auto& b : r.value("order", json::array())) order.push_back(b.get<std::string>());
-    if (order.empty())
-      for (const auto& [b, s] : rt["backends"].items()) order.push_back(b);
-    for (const auto& b : order) {
-      if (!rt["backends"].contains(b)) continue;
+    if (const std::string b = where_it_runs(r, rt); !b.empty()) {
       const json& s = rt["backends"][b];
-      if (!s.value("usable", false) || (b == "native" && !s.value("ready", false))) continue;  // natively: its tool isn't on PATH
       where = b;
       if (s.value("starts_machine", false)) where += " (starts its machine" + std::string(s.value("ready", false) ? ")" : ", pulls when needed)");
       else if (!s.value("ready", false)) where += " (pulls when needed)";
-      break;
     }
     const auto running = std::ranges::count_if(ps, [&](const json& l) { return l["runtime"] == rt["id"]; });
     rows.push_back({rt["id"], modes, where.empty() ? "-" : where, running ? std::to_string(running) + " running" : ""});

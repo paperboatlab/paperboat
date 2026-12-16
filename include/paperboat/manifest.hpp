@@ -96,7 +96,7 @@ struct Manifest {
   // folders, and natively the program's own default is right (omc's library path, pb#257)
   std::vector<std::string> native_host_env;
   // What to say on a system where the program can't be installed, instead of "install <name> <version>": by system
-  // ("macos", "linux", "windows"), from [native] cannot ({ macos = "OpenModelica can't run on a Mac yet" })
+  // ("macos", "linux", "windows"), from [native] cannot ({ macos = "OpenModelica has no Mac release to install: install podman …" })
   std::map<std::string, std::string> native_cannot;
 
   std::optional<Packages> packages;

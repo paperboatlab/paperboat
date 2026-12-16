@@ -435,7 +435,7 @@ Backend* Manager::pick_backend(const Manifest& m, const std::string& want, const
     if (name == "native" && !b->has_image(m)) {
       details.push_back("native: " + m.native_requires + " is not on PATH");
       if (const auto it = m.native_cannot.find(options_.system); it != m.native_cannot.end()) {
-        cannot = it->second;  // nothing to install on this system ("OpenModelica can't run on a Mac yet")
+        cannot = it->second;  // no release for this system: what to do instead (omc on a Mac)
         continue;
       }
       absent.push_back(m.native_requires);
