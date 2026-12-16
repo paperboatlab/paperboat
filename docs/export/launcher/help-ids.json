@@ -124,6 +124,11 @@
       "title": "{title}: failed"
     },
     {
+      "id": "launcher.msg.index-in-use",
+      "kind": "message",
+      "title": "The index is in use"
+    },
+    {
       "id": "launcher.msg.daemon-silent",
       "kind": "message",
       "title": "paperboatd does not answer"

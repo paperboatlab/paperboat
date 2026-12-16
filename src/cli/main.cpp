@@ -5788,8 +5788,16 @@ std::chrono::milliseconds index_lock_wait() {  // 10 s; the tests' PAPERBOAT_TES
 //   held when this returns), so a read never sees the copy half swapped (pb#367). The swap takes it exclusive, for the
 //   remove and the rename only: within 10 s, else the fetch keeps the copy there and says so. It never waits long for a
 //   read (an install holds one for minutes), nor at all for one of this command's own (flock is per open file).
+// What this command found of each index it refreshed, for `index list`: "offline" (git couldn't reach it, or it isn't tried again
+// yet), "in use" (another command is reading or fetching it); the copy is used in both. An index not here was read as it is (#372).
+std::map<std::string, std::string>& index_found() {
+  static std::map<std::string, std::string> found;
+  return found;
+}
+
 bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>& reading) {
   reading.reset();
+  index_found().erase(s.name);
   if (!git_index(s.source)) return true;
   const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed", lock = dir.string() + ".lock",
                  fetch_lock = dir.string() + ".fetch.lock";
@@ -5811,6 +5819,7 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
   const auto keep = [&](const std::string& why) {
     if (!fs::exists(dir, ec)) throw say("paperboat.msg.index-busy", {{"index", s.name}, {"why", why}}, 2);
     std::cerr << "paperboat: index " << s.name << " is " << why << ": using the copy from " << text(stamp) << "\n";
+    index_found()[s.name] = "in use";
     return false;
   };
   const bool fetched = index_readers()[s.name] > 0 ? keep("in use by this command") : [&] {
@@ -5826,6 +5835,7 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
     if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
       std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
                 << text(failed) << ")\n";
+      index_found()[s.name] = "offline";
       return false;
     }
     const fs::path fresh = dir.string() + ".fetching-" + std::to_string(::getpid());
@@ -5839,6 +5849,7 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
       if (!fs::exists(dir, ec)) throw say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", e.what()}}, 1);
       std::ofstream(failed) << now_utc() << "\n";
       std::cerr << "paperboat: index " << s.name << ": " << (no_git ? "git is missing" : "offline") << ": using the cache from " << text(stamp) << " (" << e.what() << ")\n";
+      index_found()[s.name] = "offline";
       return false;
     }
     try {
@@ -7597,10 +7608,15 @@ void install_waiting(Args& a) { try_waiting(a); }
 int index_list(Args& a) {
   json out = json::array();
   for (const auto& s : index_sources()) {
-    json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}, {"signed", !s.key.empty()}, {"fetched", nullptr}};
+    json row = {{"name", s.name}, {"source", s.source}, {"platform", s.platform}, {"packages", nullptr}, {"error", ""}, {"signed", !s.key.empty()}, {"fetched", nullptr}, {"state", "ok"}};
     try {
       std::shared_ptr<IndexRead> reading;
       refresh_index(s, false, reading);
+      if (const auto found = index_found().find(s.name); found != index_found().end()) row["state"] = found->second;  // its copy is read: offline or in use
+      else if (std::error_code fec; git_index(s.source) && fs::exists(index_dir(s) / ".paperboat-failed", fec) &&
+                                    (!fs::exists(index_dir(s) / ".paperboat-fetched", fec) ||
+                                     fs::last_write_time(index_dir(s) / ".paperboat-failed", fec) > fs::last_write_time(index_dir(s) / ".paperboat-fetched", fec)))
+        row["state"] = "offline";  // the last fetch failed and none has worked since: the copy, though it is under an hour old, is not news
       if (git_index(s.source)) {  // when its copy was fetched (UTC, ISO 8601): the Launcher's "read 2 h ago" (P9, M1)
         std::ifstream in(index_dir(s) / ".paperboat-fetched");
         if (std::string t; std::getline(in, t) && !t.empty()) row["fetched"] = t;
@@ -7613,6 +7629,7 @@ int index_list(Args& a) {
       row["packages"] = n;
     } catch (const std::exception& e) {
       row["error"] = e.what();
+      row["state"] = std::string(e.what()).find("can't be reached") != std::string::npos ? "unreachable" : "unreadable";  // no copy to read
     }
     out.push_back(row);
   }
@@ -7695,10 +7712,13 @@ int index_update(Args& a) {
   for (const auto& s : index_sources())
     if (a.arg(0).empty() || s.name == a.arg(0)) {
       std::shared_ptr<IndexRead> reading;
+      std::error_code have;
+      const bool had = fs::exists(index_dir(s), have);  // a first fetch is "fetched", not "up to date" (#372)
       const bool fetched = refresh_index(s, true, reading);
       all_fetched = all_fetched && fetched;
       read_index(s, "\x01");
-      if (!a.json_out && fetched) std::cout << "index " << s.name << (git_index(s.source) ? " is up to date\n" : " is a folder: read as it is\n");
+      if (!a.json_out && fetched) std::cout << "index " << s.name << (!git_index(s.source) ? " is a folder: read as it is\n" : had ? " is up to date\n"
+                                                                                                                                   : " fetched\n");
     }
   if (a.json_out) print_json({{"updated", all_fetched}});
   return all_fetched ? 0 : 1;  // an update asked for that couldn't fetch says so in its exit code
@@ -7734,7 +7754,7 @@ int package_index_search(Args& a) {
     }
   }
   if (a.json_out) return print_json(out), 0;
-  if (out.empty()) return std::cout << "No package has '" << a.arg(0) << "' · paperboat index list\n", 0;
+  if (out.empty()) return std::cout << (a.arg(0).empty() ? "No index has a package yet" : "No package has '" + a.arg(0) + "'") << " · paperboat index list\n", 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& r : out)
     rows.push_back({r["name"], r["version"], r["index"].get<std::string>() + (r["shadowed"].get<bool>() ? " (shadowed)" : ""), r["description"]});
