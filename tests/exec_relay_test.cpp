@@ -6,11 +6,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -42,14 +45,71 @@ sockaddr_un address(const fs::path& p) {
   return sa;
 }
 
+// What the last connect_to that failed said, for a failure to tell.
+std::string connect_error;
+
 int connect_to(const fs::path& p) {
   const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
   const auto sa = address(p);
   if (::connect(fd, reinterpret_cast<const sockaddr*>(&sa), sizeof sa) != 0) {
+    connect_error = "connect to " + p.string() + ": " + std::strerror(errno);
     ::close(fd);
     return -1;
   }
   return fd;
+}
+
+// The client connections a test holds: those still open when it ends, as when a failed REQUIRE leaves it, are closed, or the
+// stand-in runtime would wait for them for ever.
+struct Held {
+  std::vector<int> fds;
+  int connect(const fs::path& p) {
+    const int fd = connect_to(p);
+    if (fd >= 0) fds.push_back(fd);
+    return fd;
+  }
+  void close(int fd) {
+    ::close(fd);
+    fds.erase(std::remove(fds.begin(), fds.end(), fd), fds.end());
+  }
+  ~Held() {
+    for (const int fd : fds) ::close(fd);
+  }
+};
+
+// What the relay said (its log lines), kept for a failure to show.
+struct Said {
+  std::mutex mutex;
+  std::string text;
+  void add(const std::string& line) {
+    std::lock_guard lock(mutex);
+    text += line + "\n";
+  }
+  std::string get() {
+    std::lock_guard lock(mutex);
+    return text.empty() ? "nothing" : text;
+  }
+};
+
+// What a read of the connection gave within the limit, in words: "end of stream" is the one an end should give.
+std::string read_one(int fd, std::chrono::milliseconds limit = 10s) {
+  pollfd p{fd, POLLIN, 0};
+  const int ready = ::poll(&p, 1, static_cast<int>(limit.count()));
+  if (ready == 0) return "nothing for " + std::to_string(limit.count()) + " ms";
+  if (ready < 0) return std::string("poll: ") + std::strerror(errno);
+  char c;
+  const ssize_t n = ::read(fd, &c, 1);
+  if (n == 0) return "end of stream";
+  if (n < 0) return std::string("read: ") + std::strerror(errno);
+  return std::string("the byte '") + c + "'";
+}
+
+// "" when the bytes that came back are those sent, else where they were not, without printing 50 MB.
+std::string mismatch(const std::string& back, const std::string& sent) {
+  if (back == sent) return "";
+  std::size_t i = 0;
+  while (i < back.size() && i < sent.size() && back[i] == sent[i]) ++i;
+  return "sent " + std::to_string(sent.size()) + " bytes, " + std::to_string(back.size()) + " came back, the first difference at " + std::to_string(i);
 }
 
 // The stand-in runtime: every connection's bytes back to it, on a thread each, until stop.
@@ -68,8 +128,8 @@ struct Echo {
     REQUIRE(::listen(fd, 16) == 0);
     thread = std::thread([this] {
       while (!stop) {
-        pollfd p{fd, POLLIN, 0};
-        if (::poll(&p, 1, 100) <= 0) continue;
+        pollfd ready{fd, POLLIN, 0};
+        if (::poll(&ready, 1, 100) <= 0) continue;
         const int c = ::accept(fd, nullptr, nullptr);
         if (c < 0) continue;
         ++open;
@@ -115,6 +175,15 @@ std::string roundtrip(int fd, const std::string& text) {
   return back;
 }
 
+// Waits for the execs the relay runs and the connections the runtime holds to be these, and says what each had when they
+// weren't. The relay counts an exec once it has spawned it, so right after a reply that is not yet certain.
+void settles(ExecRelay& relay, const Echo& runtime, std::size_t execs, int open, Said& said) {
+  const bool reached = eventually([&] { return relay.connections() == execs && runtime.open == open; });
+  INFO("wanted " << execs << " execs in the relay and " << open << " connections at the runtime; it had " << relay.connections() << " and "
+                 << runtime.open << "; the relay said: " << said.get());
+  REQUIRE(reached);
+}
+
 }  // namespace
 
 TEST_CASE("exec relay: listens once the runtime does, and copies each connection both ways", "[exec-relay]") {
@@ -122,47 +191,65 @@ TEST_CASE("exec relay: listens once the runtime does, and copies each connection
   fs::create_directories(dir);
   const fs::path inner = dir / "inner.sock", outer = dir / "runtime.sock";
   {
-    auto relay = std::make_unique<ExecRelay>(std::vector<std::string>{"env"}, outer, inner.string());
-    std::this_thread::sleep_for(300ms);
+    Said said;
+    auto relay = std::make_unique<ExecRelay>(std::vector<std::string>{"env"}, outer, inner.string(), [&](const std::string& line) { said.add(line); });
+    std::this_thread::sleep_for(300ms);  // a chance to listen too early: nothing to wait for, it must not
     CHECK_FALSE(fs::exists(outer));  // the runtime doesn't listen yet: nor does the relay, so a client keeps retrying
     CHECK_FALSE(relay->listening());
     Echo runtime(inner);
-    REQUIRE(eventually([&] { return relay->listening() && fs::exists(outer); }));
+    Held held;  // after the runtime: closed before it, which waits for its connections to end
+    {
+      const bool up = eventually([&] { return relay->listening() && fs::exists(outer); });
+      INFO("the relay listens: " << relay->listening() << ", its socket is there: " << fs::exists(outer) << "; it said: " << said.get());
+      REQUIRE(up);
+    }
     CHECK((fs::status(outer).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
 
-    const int a = connect_to(outer);
+    const int a = held.connect(outer);
+    INFO(connect_error << "; the relay said: " << said.get());
     REQUIRE(a >= 0);
-    CHECK(roundtrip(a, "hello") == "hello");
+    CHECK(mismatch(roundtrip(a, "hello"), "hello") == "");
     std::string big(50 * 1000 * 1000, 'x');  // a large result, both ways
     big[123] = 'y';
-    CHECK(roundtrip(a, big) == big);
+    CHECK(mismatch(roundtrip(a, big), big) == "");
 
     std::vector<int> many;  // several clients at once, each with its own exec
-    for (int i = 0; i < 8; ++i) many.push_back(connect_to(outer));
-    for (int i = 0; i < 8; ++i) CHECK(roundtrip(many[static_cast<std::size_t>(i)], "c" + std::to_string(i)) == "c" + std::to_string(i));
-    CHECK(relay->connections() == 9);
-    CHECK(runtime.open == 9);
-    for (const int fd : many) ::close(fd);
+    for (int i = 0; i < 8; ++i) {
+      many.push_back(held.connect(outer));
+      INFO(connect_error << "; the relay said: " << said.get());
+      REQUIRE(many.back() >= 0);
+    }
+    for (int i = 0; i < 8; ++i) {
+      const std::string text = "c" + std::to_string(i);
+      CHECK(mismatch(roundtrip(many[static_cast<std::size_t>(i)], text), text) == "");
+    }
+    settles(*relay, runtime, 9, 9, said);
+    for (const int fd : many) held.close(fd);
     // a client that goes: its exec ends, and so does its connection to the runtime
-    CHECK(eventually([&] { return relay->connections() == 1 && runtime.open == 1; }));
+    settles(*relay, runtime, 1, 1, said);
 
     // a client that shuts its sending side: the relay passes that on, the runtime ends the connection, the client reads EOF
-    const int b = connect_to(outer);
-    REQUIRE(eventually([&] { return runtime.open == 2; }));
-    ::close(a);
+    const int b = held.connect(outer);
+    INFO(connect_error << "; the relay said: " << said.get());
+    REQUIRE(b >= 0);
+    CHECK(mismatch(roundtrip(b, "b"), "b") == "");  // its exec is running, not only counted
+    settles(*relay, runtime, 2, 2, said);
+    held.close(a);
     ::shutdown(b, SHUT_WR);
-    char c;
-    CHECK(::read(b, &c, 1) == 0);
-    ::close(b);
-    REQUIRE(eventually([&] { return relay->connections() == 0; }));
+    CHECK(read_one(b) == "end of stream");
+    held.close(b);
+    settles(*relay, runtime, 0, 0, said);
 
-    const int last = connect_to(outer);  // one still open as the relay ends: it reads EOF, and nothing is left
+    const int last = held.connect(outer);  // one still open as the relay ends: it reads EOF, and nothing is left
+    INFO(connect_error << "; the relay said: " << said.get());
     REQUIRE(last >= 0);
-    REQUIRE(eventually([&] { return relay->connections() == 1; }));
-    std::thread reader([&] { CHECK(::read(last, &c, 1) == 0); });
+    CHECK(mismatch(roundtrip(last, "last"), "last") == "");  // its exec is running: the relay ends it with a signal, not before it began
+    std::string ended;
+    std::thread reader([&] { ended = read_one(last); });
     relay.reset();
     reader.join();
-    ::close(last);
+    CHECK(ended == "end of stream");
+    held.close(last);
     CHECK_FALSE(fs::exists(outer));
   }
   fs::remove_all(dir);
