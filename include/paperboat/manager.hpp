@@ -230,7 +230,8 @@ class Manager {
   // Before a lease or a pull: a VM engine first in the order whose machine is stopped is started (engine.starting), one
   // with no machine yet is offered (engine.machine_missing). Outside the manager's lock: a start takes about 10 s.
   void start_machines(const Manifest& m, const std::string& want, const std::string& mode);
-  void refresh(const std::string& name, Backend& b);  // probe again what may have changed (a VM host's engines)
+  // Probe again an engine that may have started or stopped since. Never under the manager's lock: a probe may take 20 s.
+  void refresh(const std::string& name, Backend& b);
   // b.probe(), unless its last probe timed out less than remember_failure ago: then what that probe found
   // fresh: probed whatever (right after a machine's start), the time-out still remembered
   Availability probe_engine(const std::string& name, Backend& b, bool fresh = false);
@@ -310,6 +311,11 @@ class Manager {
   std::set<std::string> making_;                       // engines whose machine is being made (under availability_mutex_)
   // under availability_mutex_: a machine start that failed (when, and its error), a probe that timed out (when)
   std::map<std::string, std::chrono::steady_clock::time_point> start_failed_, probe_timed_out_;
+  struct Refreshed {  // one refresh of an engine at a time, and when its last probe began
+    std::mutex mutex;
+    std::chrono::steady_clock::time_point began;
+  };
+  std::map<std::string, Refreshed> refreshed_;  // one entry per backend from the constructor on: never grows
   std::function<bool(const std::string&)> daemon_alive_;  // reap's, kept for an engine started later (under machine_mutex_)
   std::set<std::string> told_;                         // events said once per daemon (an emulated runtime, packages)
   std::mutex told_mutex_;

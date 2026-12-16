@@ -186,7 +186,7 @@ json to_json(const Lease& l) {
 
 Manager::Manager(Catalog catalog, std::vector<std::unique_ptr<Backend>> backends, ManagerOptions options, EventSink events)
     : catalog_(std::move(catalog)), backends_(std::move(backends)), options_(std::move(options)), events_(std::move(events)) {
-  for (auto& b : backends_) availability_[b->name()];
+  for (auto& b : backends_) availability_[b->name()], refreshed_[b->name()];
   if (options_.probe_later) {
     probed_ = ready_ = false;
     return;
@@ -293,14 +293,19 @@ std::string Manager::start_fix(const std::string& name) const {
 }
 
 void Manager::refresh(const std::string& name, Backend& b) {
-  // On a host whose engines run in a VM, what was probed once goes stale: a machine stopped after use, Colima started
-  // as a lease advised. Probed again before a lease: an engine marked stopped, and one marked
-  // running whose machine isn't.
+  // What was probed once goes stale: docker, Colima or podman started as a lease advised, a machine stopped after use.
+  // Probed again: an engine marked stopped, and, where engines run in a VM, one marked running whose machine isn't.
   // An engine with a machine marked stopped is looked at under machine_mutex_ by start_machines, once for every waiter.
+  const auto asked = Clock::now();
+  if (const Availability a = availability(name); a.ok ? options_.system == "linux" : !a.installed) return;
+  Refreshed& last = refreshed_.at(name);
+  std::lock_guard one(last.mutex);
+  if (last.began >= asked) return;  // another caller's probe, begun after this one asked: its answer is this one's
   const Availability a = availability(name);
   const auto machine = b.machine();
   const bool again = machine ? a.ok && !machine->name.empty() && !machine->running : a.installed && !a.ok;
   if (!again) return;
+  last.began = Clock::now();
   set_availability(name, probe_engine(name, b));
 }
 
@@ -338,10 +343,19 @@ void Manager::start_machines(const Manifest& m, const std::string& want, const s
   if (options_.system != "linux") complete_machine_record();
   std::vector<std::string> order = want.empty() ? options_.backend_order : std::vector<std::string>{want};
   if (want.empty()) std::erase_if(order, [&](const std::string& name) { return !serves(name, m, mode); });
+  // On Linux an engine marked stopped is looked at again only when none runs: a lease waits for no probe otherwise. One
+  // that gave no answer (20 s) is left to runtimes() when the host's own program can run it meanwhile.
+  bool engine_runs = false, natively = false;
+  for (const auto& name : order) {
+    Backend* b = backend_named(name);
+    if (options_.system != "linux" || !b || !b->can_run(m) || !unavailable(name).empty()) continue;
+    if (name == "native") natively = b->has_image(m);
+    else engine_runs = true;
+  }
   for (const auto& name : order) {
     Backend* b = backend_named(name);
     if (!b || !b->can_run(m)) continue;
-    if (name != "native" && options_.system != "linux") refresh(name, *b);
+    if (name != "native" && (options_.system != "linux" || (!engine_runs && !(natively && availability(name).timed_out)))) refresh(name, *b);
     if (unavailable(name).empty()) {  // the first that can run it runs now: nothing to start
       if (name != "native" || b->has_image(m)) return;
       continue;  // natively its program isn't here: the next in the order is started (PAPERBOAT_BACKENDS=native,podman)
@@ -1550,7 +1564,7 @@ json Manager::runtimes() {
   // an engine whose stopped machine a lease would start: it runs the runtime, not the next in the order (a Mac's podman)
   std::map<std::string, bool> starts;
   for (auto& b : backends_) {
-    if (b->name() != "native" && options_.system != "linux") refresh(b->name(), *b);
+    if (b->name() != "native") refresh(b->name(), *b);
     starts[b->name()] = would_start(b->name(), *b);
   }
   json out = json::array();
@@ -1558,7 +1572,8 @@ json Manager::runtimes() {
     json j = to_json(m);
     json on = json::object();
     for (auto& b : backends_) {
-      const bool ok = unavailable(b->name()).empty() && b->can_run(m);
+      // natively it needs the host's own program: without it nothing runs there, and there is nothing to pull
+      const bool ok = unavailable(b->name()).empty() && b->can_run(m) && (b->name() != "native" || b->has_image(m));
       const bool starting = !ok && starts[b->name()] && b->can_run(m);
       const std::string key = b->name() + " " + m.id() + " " + m.image();
       bool ready = false;
