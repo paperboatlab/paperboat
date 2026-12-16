@@ -334,6 +334,16 @@
       "title": "could not reach GitHub for {what}: {error}"
     },
     {
+      "id": "paperboat.msg.github-limit-until",
+      "kind": "message",
+      "title": "could not read {what}: GitHub's limit for this address is used up · asks again at {when}"
+    },
+    {
+      "id": "paperboat.msg.github-offline-until",
+      "kind": "message",
+      "title": "could not read {what}: GitHub is out of reach · tries again at {when}"
+    },
+    {
       "id": "paperboat.msg.github-limit",
       "kind": "message",
       "title": "GitHub's hourly limit for this address is used up"
