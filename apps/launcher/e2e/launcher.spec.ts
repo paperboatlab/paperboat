@@ -2,7 +2,7 @@
 // demo app whose launcher serves its folder over HTTP. Native folder dialogs are answered in the main process.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {connect} from 'node:net';
@@ -411,13 +411,18 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   // here), an add
   await page.locator('.item-row', {hasText: 'julia'}).click();
   await page.getByRole('tab', {name: /Packages/}).click();
-  await expect(page.locator('.pk')).toContainText('No packages yet. Add one from the registry: it is yours, in every folder.');
+  await expect(page.locator('.pk')).toContainText('No packages yet. A package you add works in all your projects.');
   await expect(page.getByRole('button', {name: /Choose a folder/})).toHaveCount(0);
   await page.getByRole('tab', {name: 'registry'}).click();
   await expect(page.locator('.pk-results')).toContainText('DifferentialEquations'); // the shelf
-  await page.getByRole('textbox', {name: 'Search General'}).fill('data');
+  await expect(page.locator('.pk-heading')).toHaveText('Suggested');
+  await expect(page.locator('.pk')).not.toContainText(/General|to start with|name@version|offline/); // no chips under the field
+  await page.getByRole('textbox', {name: 'Search Julia packages'}).fill('data');
   await expect(page.locator('.pk-results')).toContainText('DataStructures');
+  await expect(page.locator('.pk-heading')).toHaveText(/^\d+ packages found$/);
+  await expect(page.locator('.pk-results')).toContainText('For a certain version, type DataFrames@1.6');
   await page.locator('.pk-name', {hasText: 'DataFrames'}).click();
+  await expect(page.locator('.pk-card')).toContainText("from Julia's General registry");
   await expect(page.locator('.pk-card')).toContainText('In-memory tabular data');
   await expect(page.locator('.pk-card')).toContainText('1845 stars');
   await expect(page.locator('.pk-card')).toContainText('topics: data, julia');
@@ -430,6 +435,34 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   // the list comes right under the switch: no text about where packages go or what an add reaches
   await expect(page.locator('.pk')).not.toContainText(/in every folder|reaches the network/);
   await expect(page.locator('.pk > :first-child + .pk-list')).toBeVisible();
+  await expect(page.locator('.pk-log')).toContainText('DataFrames'); // what the add said, without advice for a terminal
+  await expect(page.locator('.pk-log')).not.toContainText('the new form');
+  // nothing matches; then General out of reach and its copy two days old: the sentence under the field, gone once it answers
+  await page.getByRole('tab', {name: 'registry'}).click();
+  const find = page.getByRole('textbox', {name: 'Search Julia packages'});
+  await find.fill('zzz');
+  await expect(page.locator('.pk-results')).toHaveText('No package matches “zzz”.');
+  await expect(page.locator('.pk-notice')).toHaveCount(0);
+  const general = join(home, 'github/repos/JuliaRegistries'),
+    old = new Date(Date.now() - 48 * 3600_000);
+  renameSync(general, `${general}-away`);
+  utimesSync(join(home, 'cache/registries/julia/Registry.toml'), old, old);
+  await find.fill('dataframes');
+  await expect(page.locator('.pk-notice')).toHaveText('You are offline: this is the last copy of the list');
+  await expect(page.locator('.pk-heading')).toHaveText('1 package found');
+  await expect(page.locator('.pk-results')).toContainText('For a certain version, type DataFrames@1.6');
+  await shot('packages-offline');
+  renameSync(`${general}-away`, general);
+  await find.fill('data');
+  await expect(page.locator('.pk-notice')).toHaveCount(0);
+  // a runtime whose registry isn't searched here: a name is typed, and nothing is said to be found
+  await page.locator('.item-row', {hasText: 'python'}).click();
+  await page.getByRole('tab', {name: /Packages/}).click();
+  await page.getByRole('tab', {name: 'registry'}).click();
+  await expect(page.locator('.pk-results')).toBeEmpty();
+  await page.getByRole('textbox', {name: 'Type a package name'}).fill('numpy');
+  await expect(page.locator('.pk-row')).toContainText('numpy');
+  await expect(page.locator('.pk-heading')).toHaveCount(0);
 
   // kernels held as apps hold them (paperboat#60), one in a deep folder, one by a long owner: at the least width and a
   // wide one, at each scale and theme, the Running panel sits inside the page, its title, owners, uptimes and keys whole
@@ -531,8 +564,8 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   // searching and reading General, adding and removing a package
   await page.getByRole('tab', {name: 'registry'}).click();
   slow('package search', 3);
-  await page.getByRole('textbox', {name: 'Search General'}).fill('data');
-  await expect(waiting('searching General…', '.pk-busy').locator('.spinner')).toBeVisible();
+  await page.getByRole('textbox', {name: 'Search Julia packages'}).fill('data');
+  await expect(waiting('searching…', '.pk-busy').locator('.spinner')).toBeVisible();
   slow('package search', null);
   await expect(page.locator('.pk-results')).toContainText('DataStructures');
   slow('package info', 3);
@@ -540,7 +573,7 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   await expect(waiting('reading DataFrames…', '.pk-busy').locator('.spinner')).toBeVisible();
   slow('package info', null);
   await expect(page.locator('.pk-card')).toContainText('In-memory tabular data');
-  await page.getByRole('textbox', {name: 'Search General'}).fill('');
+  await page.getByRole('textbox', {name: 'Search Julia packages'}).fill('');
   slow('package add', 3);
   await page.locator('.pk-row', {hasText: 'Plots'}).getByRole('button', {name: 'Add'}).click();
   await expect(waiting('adding Plots…', '.pk-busy').locator('.spinner')).toBeVisible();

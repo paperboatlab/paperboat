@@ -354,6 +354,11 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
 // else packages add by name. A runtime without [packages] has no Packages tab.
 type Pkgs = {registry: string; source: string; search: boolean; note: string; shelf: RegistryItem[]};
 const packagesOf = (rt: Runtime) => rt.packages as Pkgs | null | undefined;
+/** What the registry's search field says, by the runtime; a registry the CLI doesn't search only takes a name. */
+const SEARCH: Record<string, string> = {julia: 'Julia packages', python: 'Python packages', omc: 'Modelica libraries'};
+/** Where a runtime's packages are from, by a name people know; another runtime's is its registry's own. */
+const FROM: Record<string, string> = {julia: "Julia's General registry", python: 'PyPI', omc: 'the OpenModelica index'};
+const searchWords = (rt: Runtime, p: Pkgs) => (p.search ? `Search ${SEARCH[rt.name] ?? 'packages'}` : 'Type a package name');
 /** `package info julia <name> --json` */
 interface Info {
   name: string;
@@ -391,7 +396,9 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
     const what = `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
     const job = await act(`package ${op} ${rt.name} ${q(pkg)}`, `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`);
-    setOutput([...job.output, String(job.result ?? job.error ?? '')].join('\n').trim());
+    // without the CLI's word on its newer form of the command: no one typed one here
+    const said = job.output.filter(l => !l.startsWith('paperboat: the new form is '));
+    setOutput([...said, String(job.result ?? job.error ?? '')].join('\n').trim());
     setBusy('');
     load();
   };
@@ -404,14 +411,15 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
         const j = await client.run(`package search ${rt.name} ${q}`);
         if (j.state === 'done') {
           const r = j.result as {total: number; results: {name: string}[]; stale: boolean};
-          setOffline(r.stale ? `offline: the last copy of ${reg.registry}` : '');
+          setOffline(r.stale ? 'You are offline: this is the last copy of the list' : '');
           return {results: r.results, total: r.total};
         }
-        setOffline((j.error ?? 'offline').split(' (')[0]);
-        return {results: [typed(q, 'offline: this adds it by name')], total: 1};
+        // no copy of the list here at all: a whole name can still be added
+        setOffline(j.extra?.offline ? "You are offline: type a package's whole name to add it" : (j.error ?? 'failed'));
+        return {results: [typed(q, 'offline: this adds it by name')]};
       }
       const results = [typed(q), ...reg.shelf.filter(i => i.name !== q && `${i.name} ${i.note}`.toLowerCase().includes(q.toLowerCase()))];
-      return {results, total: results.length};
+      return {results}; // the typed name, not looked up: nothing is said to be found
     },
     [client, rt.name],
   ); // not reg: each runtimes poll brings a new copy of the same [packages]
@@ -459,25 +467,27 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
           pkgs && {
             title: 'environment',
             packages: pkgs,
-            empty: 'No packages yet. Add one from the registry: it is yours, in every folder.',
+            empty: 'No packages yet. A package you add works in all your projects.',
             actions: [{label: 'Reload', run: load}],
             remove: name => void change('remove', name),
             info: reg.search ? info : async () => null, // a runtime with no lookup (Python, OpenModelica): what is known, and no more
           }
         }
         registry={{
-          title: reg.registry,
-          source: offline || reg.source || undefined,
+          from: FROM[rt.name] ?? reg.registry,
+          source: reg.source || undefined,
+          placeholder: searchWords(rt, reg),
+          notice: offline || undefined,
           items: reg.shelf,
           search,
           detail: reg.search ? detail : undefined,
           add: name => void change('add', name),
-          itemsLabel: reg.search ? `to start with; or search ${reg.registry}, or type name@version` : 'type a name, or name@version',
+          typeVersion: true,
         }}
       />
       {pkgs && (
         <div className="detail-card-foot">
-          a running kernel loads new ones after a restart
+          Restart a running app or notebook to use a package you just added.
           {reg.note && (
             <>
               <br />
