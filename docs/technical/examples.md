@@ -52,7 +52,7 @@ paperboat example check <folder> --list           # what there is
 paperboat example check <folder> --strict         # a skip fails too: CI, where the tools are installed
 ```
 
-Each check prints `ok`, `FAIL`, `skip` (a program in `requires`, or an app a command names, is missing here) or `pending`. Only `FAIL` fails the run (exit 1). `--json` gives every check's `{example, status, problems}` and the `counts`. Under a folder, `build/` and `node_modules/` are left out.
+Each check prints `ok`, `FAIL`, `skip` (a program in `requires`, or an app a command names, is missing here) or `pending`. Only `FAIL` fails the run (exit 1). `--json` gives every check's `{example, status, problems}` and the `counts`. Under a folder, `legacy/`, `build/` and `node_modules/` are left out.
 
 A folder named by its path is run in place, as a checkout is, and `--update` writes there. An installed or cached example, named by its id or by `--package`, is read-only: its checks run in a scratch copy (a new folder of its own in the temporary folder, made with `mkdtemp`) that is removed afterwards, and `--update` is refused (update the golden files in the package's own source, then release it).
 
