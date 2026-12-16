@@ -18,6 +18,7 @@ const checkout = join(home, 'demo-src'),
 process.env.XDG_DATA_HOME = join(home, 'xdg'); // an installed app's desktop entry lands here, never in the user's
 // What the Launcher runs as the CLI: the real one, with a command held back for as long as a file named for its first
 // two words says (`slow('runtime list', 4)`), so a wait that ends in a moment can be looked at.
+const TABS = {installed: 'environment', add: 'registry'}; // the two lists of a runtime's Packages tab, as they are named
 const held = join(home, 'pb'),
   slowDir = join(home, 'slow');
 const slow = (command: string, seconds: number | null) => {
@@ -413,7 +414,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await page.getByRole('tab', {name: /Packages/}).click();
   await expect(page.locator('.pk')).toContainText('No packages yet. A package you add works in all your projects.');
   await expect(page.getByRole('button', {name: /Choose a folder/})).toHaveCount(0);
-  await page.getByRole('tab', {name: 'registry'}).click();
+  await page.getByRole('tab', {name: TABS.add}).click();
   await expect(page.locator('.pk-results')).toContainText('DifferentialEquations'); // the shelf
   await expect(page.locator('.pk-heading')).toHaveText('Suggested');
   await expect(page.locator('.pk')).not.toContainText(/General|to start with|name@version|offline/); // no chips under the field
@@ -430,15 +431,21 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await shot('packages');
   await page.getByRole('button', {name: 'Add DataFrames'}).click();
   await expect(page.locator('.pk-card')).toContainText('installed');
-  await page.getByRole('tab', {name: 'environment'}).click();
+  await page.getByRole('tab', {name: TABS.installed}).click();
   await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
   // the list comes right under the switch: no text about where packages go or what an add reaches
   await expect(page.locator('.pk')).not.toContainText(/in every folder|reaches the network/);
   await expect(page.locator('.pk > :first-child + .pk-list')).toBeVisible();
   await expect(page.locator('.pk-log')).toContainText('DataFrames'); // what the add said, without advice for a terminal
   await expect(page.locator('.pk-log')).not.toContainText('the new form');
+  // one add is one toast: the package and its version, not the command's end and paperboatd's word of it
+  const said = page.locator('.toast', {hasText: 'DataFrames'});
+  await expect(said).toHaveCount(1);
+  await expect(said).toContainText('DataFrames added');
+  await expect(said).toContainText('1.10.0');
+  await expect(said).not.toContainText(/PACKAGE|julia-package/);
   // nothing matches; then General out of reach and its copy two days old: the sentence under the field, gone once it answers
-  await page.getByRole('tab', {name: 'registry'}).click();
+  await page.getByRole('tab', {name: TABS.add}).click();
   const find = page.getByRole('textbox', {name: 'Search Julia packages'});
   await find.fill('zzz');
   await expect(page.locator('.pk-results')).toHaveText('No package matches “zzz”.');
@@ -458,7 +465,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   // a runtime whose registry isn't searched here: a name is typed, and nothing is said to be found
   await page.locator('.item-row', {hasText: 'python'}).click();
   await page.getByRole('tab', {name: /Packages/}).click();
-  await page.getByRole('tab', {name: 'registry'}).click();
+  await page.getByRole('tab', {name: TABS.add}).click();
   await expect(page.locator('.pk-results')).toBeEmpty();
   await page.getByRole('textbox', {name: 'Type a package name'}).fill('numpy');
   await expect(page.locator('.pk-row')).toContainText('numpy');
@@ -562,7 +569,7 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   slow('package list', null);
   await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
   // searching and reading General, adding and removing a package
-  await page.getByRole('tab', {name: 'registry'}).click();
+  await page.getByRole('tab', {name: TABS.add}).click();
   slow('package search', 3);
   await page.getByRole('textbox', {name: 'Search Julia packages'}).fill('data');
   await expect(waiting('searching…', '.pk-busy').locator('.spinner')).toBeVisible();
@@ -579,7 +586,7 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   await expect(waiting('adding Plots…', '.pk-busy').locator('.spinner')).toBeVisible();
   slow('package add', null);
   await expect(page.locator('.pk-row', {hasText: 'Plots'})).toContainText('added');
-  await page.getByRole('tab', {name: 'environment'}).click();
+  await page.getByRole('tab', {name: TABS.installed}).click();
   slow('package remove', 3);
   await page.getByRole('button', {name: 'Remove Plots'}).click();
   await expect(waiting('removing Plots…', '.pk-busy').locator('.spinner')).toBeVisible();

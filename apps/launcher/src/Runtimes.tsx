@@ -7,8 +7,10 @@ import {PackagePanel, type InstalledPackage, type RegistryDetail, type RegistryI
 import {engineStatuses, MAKE_MACHINE, quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
-import type {Act} from './act.ts';
+import type {Act, Show} from './act.ts';
+import {toast} from './docs.ts';
 import {EngineStatus} from './EngineStatus.tsx';
+import {expectEvent, runtimePackage, settle} from './notes.ts';
 import {runsAs} from './runsAs.ts';
 
 type View = 'running' | 'packages' | 'image' | 'events';
@@ -37,7 +39,7 @@ function useWorking() {
   return {working: (id: string) => working.has(id), work};
 }
 
-export function Runtimes({client, act, want}: {client: Client; act: Act; want?: Goto}) {
+export function Runtimes({client, act, show, want}: {client: Client; act: Act; show: Show; want?: Goto}) {
   const {runtimes, instances, events, errors, jobs} = useStore(client, s => s);
   const list = runtimes?.runtimes ?? [];
   const [pick, setPick] = useState<string>(want?.runtime ?? '');
@@ -180,7 +182,7 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
             <div className="scroll">
               <div className="dbody">
                 {view === 'running' && <Running client={client} act={act} leases={leases} />}
-                {view === 'packages' && packagesOf(rt) && <Packages key={rt.name} client={client} act={act} rt={rt} />}
+                {view === 'packages' && packagesOf(rt) && <Packages key={rt.name} client={client} show={show} rt={rt} />}
                 {view === 'image' && <Image act={act} rt={rt} work={work} working={working} />}
                 {view === 'events' && <Events events={events} />}
               </div>
@@ -375,7 +377,7 @@ interface Info {
 const looked = new Map<string, RegistryDetail | null>();
 // Packages are yours, in every folder (the owner, 2026-12-06: user scope only): one environment per runtime, which
 // every session of it reads after its folder's own (a Julia Project.toml still comes first in its folder).
-function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
+function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime}) {
   const [pkgs, setPkgs] = useState<InstalledPackage[] | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -395,7 +397,13 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
   const change = async (op: 'add' | 'remove', pkg: string) => {
     const what = `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
-    const job = await act(`package ${op} ${rt.name} ${q(pkg)}`, `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`);
+    const line = `package ${op} ${rt.name} ${q(pkg)}`,
+      title = `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
+    // one toast: what paperboatd says changed, in place of the command's own end
+    const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
+    expectEvent(id, runtimePackage(op, title));
+    const job = await client.run(line, {text: true});
+    settle(id, job, show, title);
     // without the CLI's word on its newer form of the command: no one typed one here
     const said = job.output.filter(l => !l.startsWith('paperboat: the new form is '));
     setOutput([...said, String(job.result ?? job.error ?? '')].join('\n').trim());
