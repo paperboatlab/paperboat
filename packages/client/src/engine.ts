@@ -25,7 +25,9 @@ const ENGINE_EVENTS = new Set([
 
 /** Each engine that is starting, failed, missing its machine or having it made, newest events last in `events`. A
  *  backend that says so by its `reason` counts when no event has said otherwise since the Launcher opened (an engine
- *  stopped before it, or one that needs its machine from the start). */
+ *  stopped before it, or one that needs its machine from the start). A backend that is `available` now clears a failed
+ *  or missing state (podman started by hand, the machine made elsewhere); one starting, or whose machine is being made,
+ *  stays shown. */
 export function engineStatuses(
   events: readonly RuntimeEvent[],
   backends: RuntimeList['backends'] = [],
@@ -51,6 +53,8 @@ export function engineStatuses(
     else out.delete(engine);
   }
   for (const b of backends) {
+    const was = out.get(b.name);
+    if (b.available && (was?.kind === 'failed' || was?.kind === 'missing')) out.delete(b.name);
     const reason = b.reason ?? '';
     if (told.has(b.name) || b.available || !b.installed || !reason) continue;
     const size = /downloads ([\d.]+ [KMGT]B) and takes ([\d.]+ [KMGT]B)/.exec(reason);
