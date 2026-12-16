@@ -3,21 +3,27 @@
 import {execFileSync} from 'node:child_process';
 import {accessSync, constants, existsSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {browserLog, examples, expect, knownBug, label, needsMachineToItself, pick, root, shot, test, windowAt, type App} from './lib.ts';
+import {
+  browserLog,
+  examples,
+  expect,
+  knownBug,
+  label,
+  needsMachineToItself,
+  pick,
+  root,
+  shot,
+  test,
+  treeFile,
+  windowAt,
+  type App,
+} from './lib.ts';
 import type {ElectronApplication, Page} from '@playwright/test';
 
 /** The example each app opens, and how a user would try to change it. */
 const EXAMPLE: Record<App, {name: string; id: string; edit: (page: Page) => Promise<void>}> = {
   julix: {name: '01 Numerics', id: 'julix/01-numerics', edit: p => p.getByRole('treeitem', {name: 'main.jl'}).click()},
-  malachite: {
-    name: 'Tank Lab',
-    id: 'malachite/tank-lab',
-    edit: p =>
-      p
-        .getByRole('treeitem', {name: /start-here/})
-        .first()
-        .click(),
-  },
+  malachite: {name: 'Tank Lab', id: 'malachite/tank-lab', edit: async p => (await treeFile(p, 'start-here.md')).click()},
   articula: {name: '01 First-order decay', id: 'modelica/01-decay', edit: p => p.getByRole('treeitem', {name: /Decay/}).first().click()},
   simplicial: {name: '01 Smart Thermostat', id: 'simplicial/01-smart-thermostat-python', edit: async () => {}},
 };

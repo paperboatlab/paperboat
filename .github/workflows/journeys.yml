@@ -53,7 +53,7 @@ permissions:
   contents: read
 
 env:
-  EXAMPLES: b6dde1bcbc33e7d5c5ded21733eea9a2570700d3  # paperboat-examples: the hub, the JulixPlot example and the decay model they open
+  EXAMPLES: 44d86654b82f865609b1f8d5c9b810b1a5c1dcd4  # paperboat-examples: the hub, the JulixPlot example and the decay model they open
 
 jobs:
   plan:

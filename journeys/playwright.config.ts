@@ -14,7 +14,7 @@ export default defineConfig({
   use: {trace: 'retain-on-failure'},
   projects: [
     app('simplicial'),
-    app('julix', 'keys.spec.ts', 'julix.spec.ts'),
+    app('julix', 'keys.spec.ts', 'julix.spec.ts', 'board.spec.ts'),
     app('malachite', 'keys.spec.ts', 'malachite.spec.ts'),
     app('articula', 'keys.spec.ts', 'articula.spec.ts'),
     {name: 'together', testMatch: 'together.spec.ts'},

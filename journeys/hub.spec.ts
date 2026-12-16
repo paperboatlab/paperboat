@@ -98,11 +98,11 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
   if (app() === 'malachite') {
     // step 1: the Files panel starts on the important files (every file in 0.7.2 only, malachite#451 and #476): Important
     // files hides the environment, and turned off (All files) shows it again. Both states, from either start.
-    await expect(page.getByRole('treeitem', {name: /start-here/})).toBeVisible();
+    await expect(await treeFile(page, 'start-here.md')).toBeVisible();
     const environment = page.getByRole('treeitem', {name: 'Project.toml'});
     const was = await importantFilesOnly(page, true);
     await expect(environment).toHaveCount(0);
-    await expect(page.getByRole('treeitem', {name: /start-here/})).toBeVisible();
+    await expect(await treeFile(page, 'start-here.md')).toBeVisible();
     await importantFilesOnly(page, false);
     await expect(environment).toBeVisible();
     await importantFilesOnly(page, was); // as it started
@@ -134,7 +134,7 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
       old: before,
     });
     await expect(banner(mine)).toHaveCount(0);
-    await mine.getByRole('treeitem', {name: /start-here/}).click();
+    await (await treeFile(mine, 'start-here.md')).click();
 
     const grid = mine.locator('.cm-table table, .pm-grid table').first(); // Live's grid, or one mode's (malachite#141)
     const text = (await mine.locator('.note .cm-content, .pm-doc').first().boundingBox())!;
