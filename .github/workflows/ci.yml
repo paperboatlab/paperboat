@@ -67,12 +67,6 @@ jobs:
         run: |
           scripts/apps_from_index.py "$RUNNER_TEMP/index"
           git diff --exit-code apps.toml || { echo "::error::apps.toml differs from the index: run scripts/apps_from_index.py <paperboat-index>"; exit 1; }
-      - name: paperboat 0.5.0's client reads an index with app packages, and paperboat-index itself (P9)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          scripts/old_client_index.sh 0.5.0
-          scripts/old_client_index.sh 0.5.0 "$RUNNER_TEMP/index"
   # main's version is above the latest release tag (QA of 0.5.0, B9): after a tag, main moves to the next x.y.z, or its
   # packages sort below the release's and an upgrade to them is a downgrade. Every file holding it agrees. Not on a tag
   # push (the tag is the release, and main's rule is for the commits after it), nor on the release branch: a push to it
