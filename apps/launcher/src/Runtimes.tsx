@@ -473,7 +473,6 @@ function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime})
         loading={error ? undefined : 'reading the packages'}
         environment={
           pkgs && {
-            title: 'environment',
             packages: pkgs,
             empty: 'No packages yet. A package you add works in all your projects.',
             actions: [{label: 'Reload', run: load}],

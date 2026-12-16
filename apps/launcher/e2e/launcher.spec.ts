@@ -18,7 +18,7 @@ const checkout = join(home, 'demo-src'),
 process.env.XDG_DATA_HOME = join(home, 'xdg'); // an installed app's desktop entry lands here, never in the user's
 // What the Launcher runs as the CLI: the real one, with a command held back for as long as a file named for its first
 // two words says (`slow('runtime list', 4)`), so a wait that ends in a moment can be looked at.
-const TABS = {installed: 'environment', add: 'registry'}; // the two lists of a runtime's Packages tab, as they are named
+const TABS = {installed: 'Installed', add: 'Add packages'}; // the two lists of a runtime's Packages tab, as they are named
 const held = join(home, 'pb'),
   slowDir = join(home, 'slow');
 const slow = (command: string, seconds: number | null) => {
