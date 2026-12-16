@@ -101,6 +101,7 @@ class Service {
   mutable std::mutex mutex_;
   std::map<std::string, Root> roots_;
   int next_root_ = 0;
+  std::string instance_;  // told apart from the roots of an earlier helper: ids carry it
 };
 
 // The kinds registry's files as JSON (api.md 5): GET kinds' entries, in the registry's order.
