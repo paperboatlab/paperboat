@@ -51,7 +51,7 @@ flowchart LR
 | kind | the type of an add-on (`app`, `runtime`, `example`, a Simplicial `toolkit`, …); see `kinds.toml` |
 | index | a folder or git repository of package manifests, where packages are found by name (`indexes.toml`) |
 | pin | a package version that an app brings with it |
-| toolkit | a library of Simplicial blocks, in its own repository (`toolkits.toml`) |
+| toolkit | a library of Simplicial blocks, in its own repository (a package of the package index) |
 | station | a Simplicial project that serves blocks; `paperboat module build` compiles it, `paperboat-station` runs it |
 | hub | a Malachite project; the `hub` commands come from Malachite |
 | home | `<PAPERBOAT_HOME>`, the user's data folder ([docs/technical/architecture.md](docs/technical/architecture.md)) |
@@ -76,7 +76,7 @@ flowchart LR
 | `scripts/` | build, test and CI scripts; CI calls the same ones | [scripts/README.md](scripts/README.md) |
 | `cmake/` | the installed CMake config and the package scripts (rpm and deb) | |
 | `docs/` | the user and technical manuals, a Malachite hub read in Malachite reader (`.malachite/`; help ids in each page's front matter, messages from `export/*/messages.json`), and the protocol specs, which the hub leaves out (`ignore` in `.malachite/hub.toml`): they are read on GitHub; `docs/pbr/` the `.pbr` container's and its kinds' specs, the pbr API's (`api.md`, `paperboat-pbr/0`), the kinds registry (`kinds/`), the manifest's schema and the conformance fixtures (files, edits and API cases) every library and the service are held to | `malachite hub site docs <out> --check` and `scripts/docs-offline.ts` (CI's `docs`); `scripts/pbr-fixtures.py check` (CI's `pbr`) |
-| `apps.toml`, `toolkits.toml`, `kinds.toml`, `indexes.toml` | the registries shipped with the platform ([docs/technical/config.md](docs/technical/config.md)) | `tests/cli_test.cpp` |
+| `apps.toml`, `kinds.toml`, `indexes.toml` | the registries shipped with the platform ([docs/technical/config.md](docs/technical/config.md)) | `tests/cli_test.cpp` |
 
 ## The main modules
 

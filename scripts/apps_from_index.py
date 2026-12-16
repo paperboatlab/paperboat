@@ -3,7 +3,7 @@
 
 The index (github.com/paperboatlab/paperboat-index) is the source of each app it has: its package's newest version (not a
 pre-release) with an `app` add-on, and the app.toml beside that entry (packages/<app>/<version>/app.toml). apps.toml is
-made from it for paperboat 0.6.0, for older clients and as the fallback when no index is cached; it goes in 0.7.0.
+made from it, for older clients and as the fallback when no index is cached; it goes when the index lists the apps.
 Each such app's [[apps]] entry is written from its app.toml (the keys apps.toml knows, `icon` left out) and its package's
 `repo`; it keeps its place, and a new one goes after the others. An app the index hasn't (yet) stays as it is written,
 comments and all, and so does the file's header. Stdlib only.

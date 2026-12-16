@@ -181,12 +181,12 @@ target_link_libraries(paperboat PRIVATE paperboat::runtime paperboat_pbr_service
 # A build tree finds the shipped manifests beside its binaries (catalog_dirs: <exe>/runtimes).
 add_custom_target(paperboat_runtimes ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/runtimes ${CMAKE_CURRENT_BINARY_DIR}/runtimes
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/apps.toml ${CMAKE_CURRENT_SOURCE_DIR}/toolkits.toml ${CMAKE_CURRENT_SOURCE_DIR}/kinds.toml ${CMAKE_CURRENT_SOURCE_DIR}/indexes.toml ${CMAKE_CURRENT_BINARY_DIR}/)
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/apps.toml ${CMAKE_CURRENT_SOURCE_DIR}/kinds.toml ${CMAKE_CURRENT_SOURCE_DIR}/indexes.toml ${CMAKE_CURRENT_BINARY_DIR}/)
 
 # ── install: two components, two packages (cli Requires devel; the Launcher's package Requires cli) ──
 install(TARGETS paperboat paperboatd paperboat-pbr RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
 install(DIRECTORY runtimes/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/runtimes COMPONENT cli)
-install(FILES apps.toml toolkits.toml kinds.toml indexes.toml DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat COMPONENT cli)
+install(FILES apps.toml kinds.toml indexes.toml DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat COMPONENT cli)
 # The terminal UI, when built (npm ci && npm run build -w @paperboat/cli): `paperboat` on a terminal runs it.
 install(FILES apps/cli/dist/main.js DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/cli COMPONENT cli OPTIONAL)
 
