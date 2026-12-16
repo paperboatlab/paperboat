@@ -79,7 +79,23 @@ export interface RuntimeList {
   runtimes: Runtime[];
   errors: string[];
   /** `installed` and not `available`: its program is here, its daemon or machine isn't running. */
-  backends: {name: string; available: boolean; installed?: boolean; detail: string; rootless: boolean; selinux: boolean}[];
+  backends: {
+    name: string;
+    available: boolean;
+    installed?: boolean;
+    detail: string;
+    rootless: boolean;
+    selinux: boolean;
+    /** What it runs in (`podman machine`, `Colima`, `Docker Desktop`; "" on the host itself) and its CPU. */
+    vm?: string;
+    arch?: string;
+    /** Why it can't run now, word for word; "" when it can. */
+    reason?: string;
+    /** false while its `ps` fails. */
+    listed?: boolean;
+    /** The machine paperboatd started, or an earlier paperboatd did. */
+    machine?: {name: string; started_by_paperboatd: boolean; stops_when_idle: boolean};
+  }[];
 }
 
 /** A running instance: a kernel (mode session), a station or an exec. */
