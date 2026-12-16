@@ -1556,8 +1556,9 @@ std::string where_it_runs(const json& listed, const json& rt) {
 
 // Why an app's runtimes can't run on this machine, one line each: a session or station runtime whose manifest says
 // its program can't be had here (`native.cannot`, omc on a Mac), and that no backend of the daemon's can run now (#635).
-// A Mac's podman runs its sessions since paperboat#1, and an omc on PATH runs natively: then nothing is said. With no
-// daemon to ask, the manifest's word is said.
+// A Mac's podman runs its sessions since paperboat#1, and an omc on PATH runs natively: then nothing is said. A podman
+// with no machine yet, or one that didn't start, is said as paperboatd says it. With no daemon to ask, the manifest's
+// word is said.
 std::vector<std::pair<std::string, std::string>> runtimes_that_cannot(Args& a, const toml::table& e) {
   std::vector<std::pair<std::string, std::string>> cannot;  // id, why
   const Catalog catalog = default_catalog();
@@ -1576,6 +1577,15 @@ std::vector<std::pair<std::string, std::string>> runtimes_that_cannot(Args& a, c
     const auto rt = std::ranges::find_if(rts, [&](const json& r) { return r.value("id", "") == c.first; });
     return rt != rts.end() && !where_it_runs(listed, *rt).empty();
   });
+  // podman in the daemon's order is here, but its machine isn't made yet or didn't start: that, with what to run, not
+  // "install podman"
+  for (const auto& name : listed.value("order", json::array()))
+    for (const auto& b : listed.value("backends", json::array()))
+      if (b.value("name", "") == name.get<std::string>() && b.value("installed", false) && !b.value("available", false) && b.value("vm", "") == "podman machine" &&
+          !b.value("reason", "").empty()) {
+        for (auto& c : cannot) c.second = b["reason"].get<std::string>();
+        return cannot;
+      }
   return cannot;
 }
 

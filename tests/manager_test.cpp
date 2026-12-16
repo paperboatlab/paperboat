@@ -689,6 +689,22 @@ TEST_CASE("on a Mac, podman with no machine yet: offered, never made; natively m
   CHECK(mac.podman->machine_starts == 0);
 }
 
+// Before any lease asks for it, backends says what to run (the CLI says it of an app whose runtime nothing here runs,
+// not "install podman" to one who has it); its info alone failed
+TEST_CASE("on a Mac, podman with no machine yet: backends says so with its command before any lease", "[manager]") {
+  MacRig mac(false, true, {}, "macos", [](Fake& podman, Fake&) {
+    podman.installed = true;
+    podman.vm = "podman machine";
+    podman.machine_ = Machine{};
+  });
+  const json b = mac.manager->backends();
+  CHECK(b[0]["name"] == "podman");
+  CHECK(b[0]["installed"] == true);
+  CHECK(b[0]["available"] == false);
+  CHECK(b[0]["reason"] == "podman has no machine yet: run `paperboat runtime machine init` (it downloads 936 MB and takes 11 GB of disk)");
+  CHECK(mac.podman->machine_starts == 0);
+}
+
 TEST_CASE("on a Mac, a stopped Docker Desktop or Colima is never started: natively, saying how to start it", "[manager]") {
   for (const std::string vm : {"Docker Desktop", "Colima"}) {
     MacRig mac(false, true, {}, "macos", [&](Fake& podman, Fake& docker) {

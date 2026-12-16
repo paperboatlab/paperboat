@@ -1803,6 +1803,21 @@ TEST_CASE("an app whose runtime can't run on this system says it can't check or 
   CHECK_THAT(again.stderr_text, !ContainsSubstring("can't check or simulate"));
   CHECK(cli({"session", "stop", json::parse(again.stdout_text)["id"].get<std::string>()}, data).ok());
   CHECK(cli({"daemon", "stop"}, data).ok());
+#ifdef __APPLE__
+  // podman here with no machine yet (a Mac's: its info fails, its machine list is empty): what to run, not the
+  // manifest's "install podman"
+  fs::create_directories(kHome / "podman-bin");
+  std::ofstream(kHome / "podman-bin" / "podman") << "#!/bin/sh\ncase \"$*\" in\n  'machine list --format json') echo '[]' ;;\n"
+                                                    "  *) echo 'Error: unable to connect to Podman socket' >&2; exit 125 ;;\nesac\n";
+  fs::permissions(kHome / "podman-bin" / "podman", fs::perms::owner_all);
+  const auto no_machine = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PAPERBOAT_BACKENDS", "podman,native"}, {"PATH", (kHome / "podman-bin").string() + ":" + path}});
+  INFO(no_machine.stdout_text << no_machine.stderr_text);
+  REQUIRE(no_machine.ok());
+  CHECK_THAT(no_machine.stderr_text, ContainsSubstring("Demo opens here, but can't check or simulate yet, as podman has no machine yet: run `paperboat runtime machine init`"));
+  CHECK_THAT(no_machine.stderr_text, !ContainsSubstring("install podman"));
+  CHECK(cli({"session", "stop", json::parse(no_machine.stdout_text)["id"].get<std::string>()}, data).ok());
+  CHECK(cli({"daemon", "stop"}, data).ok());
+#endif
   fs::remove_all(kHome);
 }
 
