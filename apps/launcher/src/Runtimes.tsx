@@ -458,8 +458,6 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
         environment={
           pkgs && {
             title: 'environment',
-            path: 'yours, in every folder',
-            tags: ['an add reaches the network, for that step only'],
             packages: pkgs,
             empty: 'No packages yet. Add one from the registry: it is yours, in every folder.',
             actions: [{label: 'Reload', run: load}],

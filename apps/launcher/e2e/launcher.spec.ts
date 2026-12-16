@@ -411,8 +411,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   // here), an add
   await page.locator('.item-row', {hasText: 'julia'}).click();
   await page.getByRole('tab', {name: /Packages/}).click();
-  await expect(page.locator('.pk')).toContainText('No packages yet');
-  await expect(page.locator('.pk')).toContainText('yours, in every folder');
+  await expect(page.locator('.pk')).toContainText('No packages yet. Add one from the registry: it is yours, in every folder.');
   await expect(page.getByRole('button', {name: /Choose a folder/})).toHaveCount(0);
   await page.getByRole('tab', {name: 'registry'}).click();
   await expect(page.locator('.pk-results')).toContainText('DifferentialEquations'); // the shelf
@@ -428,6 +427,9 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.locator('.pk-card')).toContainText('installed');
   await page.getByRole('tab', {name: 'environment'}).click();
   await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
+  // the list comes right under the switch: no text about where packages go or what an add reaches
+  await expect(page.locator('.pk')).not.toContainText(/in every folder|reaches the network/);
+  await expect(page.locator('.pk > :first-child + .pk-list')).toBeVisible();
 
   // kernels held as apps hold them (paperboat#60), one in a deep folder, one by a long owner: at the least width and a
   // wide one, at each scale and theme, the Running panel sits inside the page, its title, owners, uptimes and keys whole
