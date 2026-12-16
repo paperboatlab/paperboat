@@ -96,7 +96,7 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
                   </span>
                   <span className="item-row-name">
                     <b>{r.name}</b>
-                    <small>{runsAs(r)}</small>
+                    <small>{runsAs(r, runtimes.order)}</small>
                   </span>
                   {n ? (
                     <Pill state="live" label={`${n} running`} />

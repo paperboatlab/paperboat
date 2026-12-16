@@ -52,3 +52,21 @@ test("an image not pulled yet with the host's program there: a lease pulls it, s
   const native = {usable: true, ready: true, version: '3.9.6'};
   assert.equal(runsAs(python({podman: {usable: true, ready: false}, native})), '3.12 · not pulled');
 });
+
+// paperboatd walks its backend order (runtimes.list's `order`), not engines first (the Launcher's e2e on Linux)
+test('PAPERBOAT_BACKENDS=native: native runs it, whatever engines are here', () => {
+  const backends = {
+    podman: {usable: true, ready: false},
+    docker: {usable: true, ready: true},
+    native: {usable: true, ready: true, version: '1.0'},
+  };
+  assert.equal(runsAs(python(backends), ['native']), '1.0 · native');
+  assert.equal(runtimeTag('python@3.12', [python(backends)], ['native']), 'python 1.0 · native');
+  assert.equal(runsAs(python({podman: {usable: true, ready: true}, native: no}), ['native']), '3.12 · no backend');
+});
+
+test('native before podman: native when the host has the program, else podman', () => {
+  const podman = {usable: true, ready: false, starts_machine: true};
+  assert.equal(runsAs(python({podman, native: {usable: true, ready: true, version: '3.9.6'}}), ['native', 'podman']), '3.9.6 · native');
+  assert.equal(runsAs(python({podman, native: no}), ['native', 'podman']), '3.12 · starts its machine');
+});

@@ -1,26 +1,33 @@
 // What runs a runtime here, in the words of the Runtimes page's row and the app cards (QA on a Mac, 2026-12-15:
 // "python 3.12 · ready" while the host's /usr/bin/python3, 3.9.6, was what ran). Only the backends that run its sessions
-// count (`sessions`: on a Mac a container didn't before paperboat#1): an engine's image's version, ready, its machine to
-// start or not pulled yet; else, natively, the host's own interpreter's version, which paperboatd reads (`version` of the
-// native backend); else what it lacks.
+// count (`sessions`: on a Mac a container didn't before paperboat#1), the first in paperboatd's order that can run it: an
+// engine's image's version, ready, its machine to start or not pulled yet; natively, the host's own interpreter's
+// version, which paperboatd reads (`version` of the native backend); else what it lacks.
 import type {Runtime} from '@paperboat/client/browser';
 
-// paperboatd takes an engine that can run it before native, starting its stopped machine or pulling its image
-// (Manager::pick_backend): native runs only when no engine can (paperboat#715).
-export function runsAs(r: Runtime): string {
-  const on = Object.entries(r.backends ?? {}).filter(([, b]) => b.sessions !== false);
-  const engines = on.filter(([n, b]) => n !== 'native' && b.usable).map(([, b]) => b);
-  if (engines.some(b => b.ready)) return `${r.version} · ready`;
-  if (engines.some(b => b.starts_machine)) return `${r.version} · starts its machine`; // whether its image is there isn't known
-  if (engines.length) return `${r.version} · not pulled`;
-  const native = on.find(([n, b]) => n === 'native' && b.usable && b.ready)?.[1];
-  if (native) return native.version ? `${native.version} · native` : 'native';
+// paperboatd tries the backends in its order (`order` of runtimes.list; Manager::pick_backend) and takes the first that
+// can run it: an engine even with its machine stopped or its image not pulled (paperboat#715), native only with the
+// host's program there. PAPERBOAT_BACKENDS=native leaves native alone in it, whatever engines are here.
+const ORDER = ['podman', 'docker', 'native']; // paperboatd's own, when it doesn't say
+
+export function runsAs(r: Runtime, order: string[] = ORDER): string {
+  for (const name of order) {
+    const b = r.backends?.[name];
+    if (!b || b.sessions === false || !b.usable) continue;
+    if (name === 'native') {
+      if (!b.ready) continue;
+      return b.version ? `${b.version} · native` : 'native';
+    }
+    if (b.ready) return `${r.version} · ready`;
+    if (b.starts_machine) return `${r.version} · starts its machine`; // whether its image is there isn't known
+    return `${r.version} · not pulled`;
+  }
   return `${r.version} · no backend`;
 }
 
 /** An app card's runtime ("python@3.12"): what runs it here, as runsAs says; as the app pins it until paperboatd said. */
-export function runtimeTag(id: string, runtimes?: Runtime[]): string {
+export function runtimeTag(id: string, runtimes?: Runtime[], order?: string[]): string {
   const [name, version] = id.split('@');
   const r = runtimes?.find(x => x.name === name);
-  return r ? `${name} ${runsAs(r)}` : `${name} ${version ?? ''}`.trim();
+  return r ? `${name} ${runsAs(r, order)}` : `${name} ${version ?? ''}`.trim();
 }

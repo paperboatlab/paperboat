@@ -81,6 +81,8 @@ export interface Runtime {
 export interface RuntimeList {
   runtimes: Runtime[];
   errors: string[];
+  /** The backends in the order a lease tries them (PAPERBOAT_BACKENDS; podman, docker, native unless set). */
+  order?: string[];
   /** `installed` and not `available`: its program is here, its daemon or machine isn't running. */
   backends: {
     name: string;
