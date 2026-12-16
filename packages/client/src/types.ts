@@ -72,8 +72,9 @@ export interface Runtime {
   version: string;
   modes: string[];
   /** `version`: what runs there when it isn't the runtime's own (natively, the host's interpreter: "3.9.6");
-   *  `sessions`: false when it doesn't run this runtime's sessions and stations here (a container on a Mac). */
-  backends: Record<string, {usable: boolean; ready: boolean; sessions?: boolean; version?: string}>;
+   *  `sessions`: false when it doesn't run this runtime's sessions and stations here (a container on a Mac);
+   *  `starts_machine`: its machine is stopped, and a lease starts it. */
+  backends: Record<string, {usable: boolean; ready: boolean; sessions?: boolean; version?: string; starts_machine?: boolean}>;
   [key: string]: unknown;
 }
 
