@@ -344,7 +344,7 @@ end
 
 function errdict(e, bt = catch_backtrace())
     e isa LoadError && return errdict(e.error, bt)
-    message = sprint(showerror, e)
+    message = Base.invokelatest(sprint, showerror, e)  # it names the station's functions, newer than the server loop's world
     Dict("type" => string(nameof(typeof(e))), "message" => message * readonly_hint(e, message),
          "traceback" => sprint(Base.show_backtrace, user_backtrace(bt)))
 end
@@ -715,7 +715,7 @@ mutable struct Station
     channel::Any
 end
 
-Station(conn) = Station(conn, Module(:Station), Dict{Int,Any}(), Dict{Int,Tuple{Any,Any}}(), 0, nothing)
+Station(conn, mod::Module = Module(:Station)) = Station(conn, mod, Dict{Int,Any}(), Dict{Int,Tuple{Any,Any}}(), 0, nothing)
 
 function load!(st::Station, path::String)
     full = isabspath(path) ? path : joinpath(get(ENV, "PAPERBOAT_PROJECT", pwd()), path)
@@ -835,9 +835,9 @@ hello(mode) = Dict(
                   vcat(["lint"], mode == "session" ? ["eval", "complete", "variables", "reset"] : ["load", "new", "call", "drop", "shm", "bind"])),
 )
 
-function serve_connection(io, mode::String, session, stop::Threads.Event)
+function serve_connection(io, mode::String, session, stop::Threads.Event, mod::Union{Module,Nothing} = nothing)
     conn = Connection(io, ReentrantLock())
-    station = mode == "station" ? Station(conn) : nothing
+    station = mode != "station" ? nothing : mod === nothing ? Station(conn) : Station(conn, mod)
     send(conn, hello(mode))
     while true
         msg = recv(conn)
@@ -900,7 +900,7 @@ function serve_connection(io, mode::String, session, stop::Threads.Event)
 end
 
 """serve(path, mode): listen on `path` and serve until a client sends `shutdown`. `mod`: the session's
-namespace instead of a new one (the precompile workload's, which must be the package's own)."""
+or the station's namespace instead of a new one (the precompile workload's, which must be the package's own)."""
 function serve(path::String, mode::String; mod::Union{Module,Nothing} = nothing)
     Base.exit_on_sigint(false)
     ispath(path) && rm(path)
@@ -923,7 +923,7 @@ function serve(path::String, mode::String; mod::Union{Module,Nothing} = nothing)
             catch
                 break
             end
-            io_task(() -> serve_connection(sock, mode, session, stop))
+            io_task(() -> serve_connection(sock, mode, session, stop, mod))
         end
     end
     if session !== nothing

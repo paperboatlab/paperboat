@@ -103,7 +103,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   for (const auto& [k, v] : t) {
     static const std::vector<std::string> known = {"name", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
                                                    "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps",
-                                                   "toolkits", "cancel"};
+                                                   "toolkits", "cancel", "precompile"};
     if (std::ranges::find(known, std::string(k.str())) == known.end()) fail(source, std::string(k.str()), "unknown key");
   }
 
@@ -184,6 +184,15 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     for (const auto& name : m.deps_per_system)
       if (name.empty() || name.find_first_of("/\\:,") != std::string::npos || name == "." || name == "..")
         fail(source, "deps.per_system", "\"" + name + "\" is not a folder name directly in the volume");
+  }
+  if (const auto* pre = t.get("precompile")) {
+    if (!pre->is_table()) fail(source, "precompile", "a table: run = [the command that builds the image]");
+    for (const auto& [k, v] : *pre->as_table())
+      if (k.str() != "run") fail(source, "precompile." + std::string(k.str()), "unknown key (run)");
+    m.precompile = strings(pre->as_table()->get("run"), source, "precompile.run");
+    if (m.precompile.empty()) fail(source, "precompile.run", "missing");
+    if (!m.has_mode("exec")) fail(source, "precompile", "runs as an exec lease: modes must have exec");
+    if (!m.mounts_allow("deps") || !m.mounts_allow("lib")) fail(source, "mounts.only", "precompile builds the library's image in the package volume: list deps and lib");
   }
   if (const auto* limits = t["limits"].as_table()) {
     m.limits.memory = str(*limits, "memory", source, false);

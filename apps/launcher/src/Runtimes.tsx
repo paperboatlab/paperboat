@@ -257,7 +257,10 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
                       <td className="mono">{l.mode === 'session' ? 'kernel' : l.mode}</td>
                       <td>
                         <span className={`app-${app}`}>
-                          <Pill state={l.state === 'running' ? 'live' : l.state === 'starting' ? 'working' : 'idle'} label={l.state} />
+                          <Pill
+                            state={l.state === 'running' ? 'live' : l.state === 'starting' || l.state === 'building' ? 'working' : 'idle'}
+                            label={l.state}
+                          />
                         </span>
                       </td>
                       <td className="mono">
@@ -580,6 +583,10 @@ const EVENT: Record<string, [string, 'play' | 'debug-stop' | 'cloud-download' | 
   'runtime.pulled': ['Pulled', 'cloud-download'],
   'runtime.pull_failed': ['Pull failed', 'error'],
   'runtime.reaped': ['Cleaned up', 'trash'],
+  'precompile.started': ['Building the precompiled image of', 'play'],
+  'precompile.done': ['Built the precompiled image of', 'check'],
+  'precompile.failed': ['Could not build the precompiled image of', 'error'],
+  'precompile.skipped': ['Not building the precompiled image of', 'debug-stop'],
   'policy.weakened': ['Allowed', 'shield'],
   'lease.acquired': ['Acquired', 'play'],
   'lease.released': ['Released', 'debug-stop'],

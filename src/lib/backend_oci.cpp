@@ -204,6 +204,8 @@ class OciBackend final : public Backend {
     if (!spec.deps.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_DEPS=" + m.mounts.at("deps")});
     if (!spec.source.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_SOURCE=" + m.mounts.at("source")});
     if (spec.relayed) a.insert(a.end(), {"-e", "PAPERBOAT_TRANSPORTS=uds"});  // no shared memory across the VM
+    if (!spec.precompile_request.empty() && !spec.deps.empty())
+      a.insert(a.end(), {"-e", "PAPERBOAT_PRECOMPILE=" + m.mounts.at("deps") + "/" + spec.precompile_request});
     a.push_back(m.image());
     const std::map<std::string, std::string> vars = {{"ipc", m.mounts.at("ipc")}, {"project", m.mounts.at("project")}, {"deps", m.mounts.at("deps")}, {"work", m.mounts.at("work")}, {"lib", m.mounts.at("lib")}, {"lease", spec.name}};
     const auto argv = spec.mode == "exec" ? spec.command : expand(m.entry.at(spec.mode), vars);
@@ -494,6 +496,8 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
     c << m.limits.cpus;
     a.insert(a.end(), {"--cpus", c.str()});
   }
+  // the least weight: nice only orders the processes of one container. Stopped, it has nothing to end well
+  if (spec.background) a.insert(a.end(), {"--cpu-shares", "2", "--stop-signal", "KILL"});
   if (engine == "podman") {
     // keep-id has crun mount as a subuid, which a FUSE mount without allow_other refuses ("cannot stat
     // self/fd/N: Permission denied"); podman's own mapping runs as the user too, as container root.

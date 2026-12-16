@@ -107,7 +107,7 @@ export interface Lease {
   mode: 'station' | 'session' | 'exec';
   owner: string;
   backend: string;
-  state: 'starting' | 'running' | 'idle' | 'exited' | 'failed';
+  state: 'starting' | 'building' | 'running' | 'idle' | 'exited' | 'failed';
   error: string;
   project: string;
   uptime_s: number;

@@ -20,6 +20,11 @@ arch   = ["amd64", "arm64"]
 session = ["julia", "--startup-file=no", "--threads=1", "{lib}/serve.jl", "{ipc}/runtime.sock", "session"]
 station = ["julia", "--startup-file=no", "--threads=2", "{lib}/serve.jl", "{ipc}/runtime.sock", "station"]
 
+# the runtime's precompiled image, which paperboatd has built in the deps volume when a session or a station finds none
+# (lib/serve.jl). The entries' julia and flags: an image made with others isn't loaded.
+[precompile]
+run = ["julia", "--startup-file=no", "--threads=1", "{lib}/serve.jl", "precompile"]
+
 [env]
 HOME             = "/tmp"
 JULIA_DEPOT_PATH = "/work/deps:/work/shared-deps:"  # a read-only lease: its own, then the shared one

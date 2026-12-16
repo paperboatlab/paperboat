@@ -640,6 +640,13 @@ int main(int argc, char** argv) {
     if (e.value("event", "") == "engine.started") log("started " + e.value("engine", "") + "'s machine " + e.value("machine", "") + ": it stops when paperboatd exits idle");
     if (e.value("event", "") == "engine.start_failed") log(e.value("engine", "") + "'s machine " + e.value("machine", "") + " didn't start: " + e.value("error", ""));
     if (e.value("event", "") == "engine.machine_missing") log(e.value("engine", "") + " has no machine yet: " + e.value("command", ""));
+    if (e.value("event", "").starts_with("precompile.")) {
+      const std::string what = e.value("runtime", "") + "'s precompiled image (" + e.value("backend", "") + ")", event = e.value("event", "");
+      if (event == "precompile.started") log("building " + what);
+      if (event == "precompile.done") log("built " + what + " in " + std::to_string(static_cast<int>(e.value("seconds", 0.0))) + " s");
+      if (event == "precompile.failed") log(what + " wasn't built: " + e.value("error", ""));
+      if (event == "precompile.skipped") log("not building " + what + " now: " + e.value("reason", ""));
+    }
     if (e.value("event", "") == "runtime.reinterrupted")
       log("interrupted " + e.value("lease", "") + " again: request " + e.value("cell", "") + " still runs");
     broadcast(e);

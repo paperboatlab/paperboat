@@ -89,6 +89,11 @@ struct Manifest {
   std::vector<std::string> deps_per_system;
   std::vector<std::string> transports, granularities;
 
+  // [precompile] run: what builds the runtime library's compiled image in a package volume ({lib}, the library's folder),
+  // in the image and natively alike. It ends with 0 only when the image it left there loads. paperboatd runs it as a
+  // lease of its own once a session or a station asks for it (paperboat#661). Empty: the runtime has no such image.
+  std::vector<std::string> precompile;
+
   // The native backend's recipe: a tool on PATH ("julia"), and argv per mode ({runtime} = this file's folder)
   std::string native_requires;
   std::map<std::string, std::vector<std::string>> native_entry;
