@@ -59,15 +59,15 @@ const since = (t: number) => {
 /** A session's page in a window, asked of the CLI every time: never the last poll's url, whose server may be stopping
  *  as its window just closed (pb#99). The CLI reuses a live session, else starts one; main waits out a stop first. */
 export async function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'example'>, title: string) {
-  const job = await client.run(
+  // the window opens as the job ends, not after the lists it re-reads: `app list` may wait on GitHub for a minute (pb#648)
+  return client.run(
     s.example
       ? `example open ${s.example} --no-open`
       : s.project
         ? `app open ${s.app} ${q(s.project)} --no-open`
         : `app open ${s.app} --start --no-open`,
+    {onDone: job => job.state === 'done' && bridge().openWindow((job.result as {url: string}).url, title)},
   );
-  if (job.state === 'done') bridge().openWindow((job.result as {url: string}).url, title);
-  return job;
 }
 
 export function Apps({

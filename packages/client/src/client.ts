@@ -66,9 +66,11 @@ export interface Client {
    * releases are asked of GitHub again (`app list --refresh`: the Launcher on open, and Check for update), else the
    * CLI's list under an hour old is taken, as a poll does. */
   refresh(opts?: {runtimes?: boolean; instances?: boolean; packages?: boolean; check?: boolean}): Promise<void>;
-  /** Run a command line; resolves with the finished job (failed jobs resolve too). `text`: the
-   * result is the CLI's own words (a terminal shows them as they are). */
-  run(line: string, opts?: {text?: boolean}): Promise<Job>;
+  /** Run a command line; resolves with the finished job (failed jobs resolve too), after the lists are read again.
+   * `text`: the result is the CLI's own words (a terminal shows them as they are). `onDone`: called with the finished
+   * job at once, before those lists (`app list` may wait on GitHub for a minute): what must follow the job, such as a
+   * window for the session it started, is not held up by them (pb#648). */
+  run(line: string, opts?: {text?: boolean; onDone?: (job: Job) => void}): Promise<Job>;
   /** A command line's JSON, as a poll asks it: no job, no refresh after. Throws the CLI's error. */
   query(line: string): Promise<unknown>;
   /** Follow paperboatd's events: instances refresh on each. A stream that ends (paperboatd restarted, or dropped it
@@ -138,6 +140,7 @@ export function createClient(t: Transport): Client {
         setJob(id, {state: 'failed', error: (e as Error).message, app, extra, ended: Date.now()});
       }
       const done = state.jobs.find(j => j.id === id)!;
+      opts.onDone?.(done);
       // ponytail: every list after every job; narrow it by command group if it ever shows
       await client.refresh({runtimes: state.runtimes !== null, packages: state.packages !== null});
       return done;
