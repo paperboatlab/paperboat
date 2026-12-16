@@ -41,6 +41,17 @@ export const MESSAGES = msg([
     fix: 'Read the reason; Details (when the toast has it) shows all the CLI said. The Console runs the same line, to try again or change it.',
   },
 
+  {
+    id: 'launcher.msg.index-in-use',
+    level: 'info',
+    from: 'page',
+    title: 'The index is in use',
+    detail: '{why}',
+    params: {why: "the CLI's words: which index, and the copy it kept"},
+    meaning: 'Another command is reading or fetching the index, so the update kept the copy as it was and did not wait for it.',
+    fix: 'Nothing is wrong. Update index again when the other command is done.',
+  },
+
   // ── paperboatd ──
   {
     id: 'launcher.msg.daemon-silent',

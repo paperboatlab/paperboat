@@ -6624,11 +6624,26 @@ TEST_CASE("an index offline: the cache is used and said, an explicit update fail
   auto r = cli({"package", "search", "control", "--json"});
   CHECK(json::parse(r.stdout_text)[0]["version"] == "0.3.0");
   CHECK_THAT(r.stderr_text, ContainsSubstring("control/0.9.0.toml doesn't read"));
+  // an update that finds a copy says it is up to date; one that had none fetched it (#372)
+  r = cli({"index", "update", "faraway"});
+  CHECK_THAT(r.stdout_text, ContainsSubstring("index faraway is up to date"));
+  fs::remove_all(kHome / "cache" / "indexes" / "faraway");
+  r = cli({"index", "update", "faraway"});
+  CHECK_THAT(r.stdout_text, ContainsSubstring("index faraway fetched"));
+  CHECK(json::parse(cli({"index", "list", "--json"}).stdout_text)[0]["state"] == "ok");
 
   fs::remove_all(remote);  // the network is gone
   r = cli({"index", "update", "faraway"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("offline: using the cache from"));
+  // the Launcher names it in words, from the state and the copy's time: never git's stderr
+  const json listed = json::parse(cli({"index", "list", "--json"}).stdout_text);
+  const auto faraway = std::ranges::find_if(listed, [](const json& i) { return i["name"] == "faraway"; });
+  REQUIRE(faraway != listed.end());
+  CHECK((*faraway)["state"] == "offline");
+  CHECK((*faraway)["error"] == "");
+  CHECK((*faraway)["fetched"].is_string());
+  CHECK((*faraway)["packages"] == 1);
   // QA N14: git's words on the line they explain, never a ")" on a line of its own
   CHECK(r.stderr_text.find("\n)") == std::string::npos);
   CHECK(r.stderr_text.find(")\n") != std::string::npos);
@@ -7083,6 +7098,13 @@ TEST_CASE("a refresh never waits for a read: its own command's returns at once, 
   CHECK(lists_control(r));
   CHECK_THAT(r.stderr_text, ContainsSubstring("index held is in use by another command: using the copy from"));
   CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "held" / ".paperboat-failed"));  // in use isn't offline
+  {
+    const json listed = json::parse(cli({"index", "list", "--json"}, {}, short_wait).stdout_text);  // the Launcher's note, not a failure (#372)
+    const auto held = std::ranges::find_if(listed, [](const json& i) { return i["name"] == "held"; });
+    REQUIRE(held != listed.end());
+    CHECK((*held)["state"] == "in use");
+    CHECK((*held)["packages"] == 1);
+  }
   r = cli({"index", "update", "held"}, {}, short_wait);
   CHECK(r.exit_code == 1);  // an update asked for that couldn't fetch says so
   CHECK_THAT(r.stderr_text, ContainsSubstring("in use by another command"));

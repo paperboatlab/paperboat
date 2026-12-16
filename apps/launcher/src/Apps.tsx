@@ -22,24 +22,11 @@ import {bridge} from './bridge.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
 import {appIcon} from './Packages.tsx';
 import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
+import {ago} from './indexes.ts';
 import {updateLabel} from './update.ts';
 import {runtimeTag} from './runsAs.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
-/** "2 h ago", "5 min ago", "just now": when an index was read. */
-export const ago = (iso: string, now = Date.now()) => {
-  const m = Math.floor((now - Date.parse(iso)) / 60000);
-  return Number.isNaN(m)
-    ? ''
-    : m < 1
-      ? 'just now'
-      : m < 60
-        ? `${m} min ago`
-        : m < 48 * 60
-          ? `${Math.floor(m / 60)} h ago`
-          : `${Math.floor(m / 1440)} days ago`;
-};
-
 /** The second part of a card's Package line (M1): what the app brings (its pins), else how many app packages when its
  *  package has more than the app and its examples, else its examples; from a file, the file's name. */
 export function packageMore(a: Pick<App, 'source' | 'packages'>, addons: {kind: string}[] = [], source = ''): string {
