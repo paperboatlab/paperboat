@@ -108,13 +108,20 @@ export function useUpdates({
   );
 
   // installed but not running (the terminal's `paperboat update --install`, dnf upgrade): the CLI on disk is newer
-  const noticeInstalled = useCallback(async () => {
-    const j = await client.run('about');
-    if (j.state !== 'done') return;
-    const about = j.result as {paperboat: string; daemon: {version: string} | null};
-    const needs = restartNeeds(about.paperboat, launcher, about.daemon?.version);
-    if ((needs.launcher || needs.daemon) && offered.current !== about.paperboat) offerRestart({version: about.paperboat, needs});
-  }, [client, launcher, offerRestart]);
+  // `again`: Check for updates asked, so it is said though it was offered before (the first offer goes after ten
+  // seconds); returns whether it offered
+  const noticeInstalled = useCallback(
+    async (again = false) => {
+      const j = await client.run('about');
+      if (j.state !== 'done') return false;
+      const about = j.result as {paperboat: string; daemon: {version: string} | null};
+      const needs = restartNeeds(about.paperboat, launcher, about.daemon?.version);
+      if (!(needs.launcher || needs.daemon) || (!again && offered.current === about.paperboat)) return false;
+      offerRestart({version: about.paperboat, needs});
+      return true;
+    },
+    [client, launcher, offerRestart],
+  );
 
   const install = useCallback(
     async (c: Check) => {
@@ -186,8 +193,11 @@ export function useUpdates({
         offer = checkOffer(c),
         words = checkWords(c, offer);
       if (!offer) {
+        // installed but not running (the terminal's update, dnf upgrade): the CLI on disk is newer than this Launcher,
+        // so "up to date" with the new version beside a bar with the old one would be wrong: offer the restart again
+        if (manual && (await noticeInstalled(true))) return; // it replaces the checking toast: note.current
         if (manual) show({id, ...news(words)});
-        return void noticeInstalled();
+        return void (manual || noticeInstalled());
       }
       if (!manual) {
         if (readStored(ASKED, isString) === offer.version) return;
