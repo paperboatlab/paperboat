@@ -1,5 +1,8 @@
 #pragma once
 // Small text helpers of the CLI's, here so its tests reach them.
+#include <algorithm>
+#include <cctype>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 
@@ -37,6 +40,23 @@ inline std::size_t columns(std::string_view s) {
   std::size_t n = 0;
   for (const char c : s) n += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
   return n;
+}
+
+// "1 package", "2 packages"
+inline std::string count_of(std::size_t n, const std::string& one) { return std::to_string(n) + " " + one + (n == 1 ? "" : "s"); }
+
+// Why git couldn't fetch a repository, in plain words, from what it said (#687: "fatal: …" reached the Launcher's toast).
+// A host that asks for a name says so of a private repository and of one that isn't there (GitHub), and so do these words.
+inline std::string fetch_words(std::string git) {
+  for (auto& c : git) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  const auto has = [&](std::initializer_list<const char*> words) {
+    return std::any_of(words.begin(), words.end(), [&](const char* w) { return git.find(w) != std::string::npos; });
+  };
+  if (has({"could not resolve", "couldn't connect", "could not connect", "failed to connect", "connection refused", "unreachable", "timed out", "connection reset"}))
+    return "its host doesn't answer";
+  if (has({"could not read username", "authentication failed", "permission denied", "error: 40", "not found", "does not exist", "does not appear to be a git repository"}))
+    return "there is no repository there, or it is private";
+  return "git could not read it";
 }
 
 // A tool's error output (tar's, gzip's) inside a message of one line (QA N13): its lines trimmed and joined with "; ",

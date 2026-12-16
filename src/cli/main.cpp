@@ -1026,6 +1026,14 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   return out;
 }
 
+// GitHub not asked, or not answering, with nothing kept to read: its limit or out of reach, and when it is asked again, as
+// github_kept's `stale` says it (null: it answered, with nothing to read).
+Failure github_unanswered(const std::string& what, const json& stale) {
+  if (stale.is_null()) return say("paperboat.msg.github-unreachable", {{"what", what}});
+  return say(stale["reason"] == "limit" ? "paperboat.msg.github-limit-until" : "paperboat.msg.github-offline-until",
+             {{"what", what}, {"when", when_words(stale["retry"].get<std::time_t>())}});
+}
+
 json releases_of(const std::string& repo, std::chrono::seconds max_age, json* stale = nullptr) {
   std::string key = github_slug(repo);
   std::ranges::replace(key, '/', '_');
@@ -1035,10 +1043,12 @@ json releases_of(const std::string& repo, std::chrono::seconds max_age, json* st
 // main's newest commit of `repo` as GitHub gives it ({sha, html_url, commit: {committer: {date}}}), kept and backed off as
 // its releases are (P7 of the channels' QA): GitHub out of reach, the kept one; none kept, a readable error.
 json main_commit(const std::string& repo, std::chrono::seconds max_age = {}, json* stale = nullptr) {
+  json unasked = nullptr;
+  json& late = stale ? *stale : unasked;
   std::string key = github_slug(repo) + "/main";
   std::ranges::replace(key, '/', '_');
-  json c = github_kept(github_slug(repo) + "/commits/main", key, false, max_age, stale);
-  if (!c.is_object()) throw say("paperboat.msg.github-unreachable", {{"what", "main's newest commit of " + github_slug(repo)}});
+  json c = github_kept(github_slug(repo) + "/commits/main", key, false, max_age, &late);
+  if (!c.is_object()) throw github_unanswered("main's newest commit of " + github_slug(repo), late);
   return c;
 }
 
@@ -1077,8 +1087,10 @@ std::vector<json> listed(const json& all) {
 
 // GitHub's releases of `repo` that aren't drafts, as release_json makes them; throws when GitHub can't be reached.
 std::vector<json> releases_list(const std::string& repo, std::chrono::seconds max_age = {}, json* stale = nullptr) {
-  const json all = releases_of(repo, max_age, stale);
-  if (!all.is_array()) throw say("paperboat.msg.github-unreachable", {{"what", "the releases of " + github_slug(repo)}});
+  json unasked = nullptr;
+  json& late = stale ? *stale : unasked;
+  const json all = releases_of(repo, max_age, &late);
+  if (!all.is_array()) throw github_unanswered("the releases of " + github_slug(repo), late);
   return listed(all);
 }
 
@@ -2176,11 +2188,13 @@ int app_update(Args& a) {
   const toml::table e = registry_entry(app);
   const json i = installed(app);
   if (i.is_null()) app_missing(app);
+  json stale = nullptr;  // GitHub didn't answer: the list kept before has nothing newer, which says nothing of today (as update --check, #623)
   // beta and dev: the channel's offer (channel.hpp), the newest of the app's GitHub releases on it when that is newer
   // than this one; its package from an index has only releases
   if (const std::string ch = channel(), repo = e["repo"].value_or(std::string()); ch != "release" && i["from"].get<std::string>().empty() && !repo.empty()) {
-    const auto list = with_build(app, releases_list(repo));
+    const auto list = with_build(app, releases_list(repo, {}, &stale));
     const json rel = release_of(list, channels::offer(ch, i["version"].get<std::string>(), as_releases(list)));
+    if (rel.is_null() && !stale.is_null()) throw github_unanswered("the releases of " + github_slug(repo), stale);
     if (!rel.is_null()) {
       if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
       install_release(app, rel);
@@ -2245,7 +2259,8 @@ int app_update(Args& a) {
     if (a.json_out) return print_json({{"name", app}, {"installed", i}, {"updated", false}}), 0;
     return std::cout << app << " runs your checkout " << i["from"].get<std::string>() << ": update it there\n", 0;
   }
-  const auto list = with_build(app, releases_list(e["repo"].value_or(std::string())));
+  const std::string repo = e["repo"].value_or(std::string());
+  const auto list = with_build(app, releases_list(repo, {}, &stale));
   const json rel = release_of(list, channels::offer(channel(), i["version"].get<std::string>(), as_releases(list)));
   const bool newer = !rel.is_null();
   if (newer) {
@@ -2256,6 +2271,7 @@ int app_update(Args& a) {
     reinstall_hosted_by(a, app);
   }
   sync_pins(a, app);  // a release that changes a pin updates the package
+  if (!newer && !stale.is_null()) throw github_unanswered("the releases of " + github_slug(repo), stale);
   if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", newer}}), 0;
   std::cout << app << " " << installed(app)["version"].get<std::string>() << (newer ? " installed\n" : ": nothing newer on " + channel() + "\n");
   return 0;
@@ -6063,10 +6079,11 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
     } catch (const std::exception& e) {
       fs::remove_all(fresh, ec);  // no copy to fall back on: out of reach, said so (QA N14: index add said "not an index")
       const bool no_git = std::string(e.what()).ends_with(kGitMissing);  // not offline: git isn't here (QA of 0.7.0, P2)
+      const std::string why = "could not fetch " + s.source + ": " + (no_git ? kGitMissing : paperboat::text::fetch_words(e.what()));
       if (no_git) git_found_missing() = true;
-      if (!fs::exists(dir, ec)) throw say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", e.what()}}, 1);
+      if (!fs::exists(dir, ec)) throw say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", why}}, 1);
       std::ofstream(failed) << now_utc() << "\n";
-      std::cerr << "paperboat: index " << s.name << ": " << (no_git ? "git is missing" : "offline") << ": using the cache from " << text(stamp) << " (" << e.what() << ")\n";
+      std::cerr << "paperboat: index " << s.name << ": " << (no_git ? "git is missing" : "offline") << ": using the cache from " << text(stamp) << " (" << why << ")\n";
       index_found()[s.name] = "offline";
       return false;
     }
@@ -6205,8 +6222,7 @@ std::vector<LoadedIndex> load_indexes(bool fetch = true) {
     } catch (const std::exception& e) {
       // once for each index in a command, on one line without git's repeated url: a failed fetch's answer is 250 characters (QA of 0.6.0, N14a)
       static std::set<std::string> said;
-      // git's own "fatal: unable to access '<url>': " repeats the url the message names already
-      const std::string why = paperboat::text::one_line(std::regex_replace(std::string(e.what()), std::regex("fatal: unable to access '[^']*': "), ""));
+      const std::string why = paperboat::text::one_line(e.what());
       if (said.insert(s.name).second) std::cerr << "paperboat: skipping index " << s.name << ": " << why << "\n";
     }
   }
@@ -7863,7 +7879,7 @@ int index_list(Args& a) {
   for (const auto& r : out) {
     const std::string err = r["error"].get<std::string>();
     if (r["packages"].is_null()) errors += (errors.empty() ? "" : "\n") + r["name"].get<std::string>() + ": " + err;
-    rows.push_back({r["name"], r["source"], r["packages"].is_null() ? (err.find("can't be reached") != std::string::npos ? "✗ unreachable" : "✗ unreadable") : std::to_string(r["packages"].get<std::size_t>()),
+    rows.push_back({r["name"], r["source"], r["packages"].is_null() ? (err.find("can't be reached") != std::string::npos ? "✗ unreachable" : "✗ unreadable") : std::to_string(r["packages"].get<std::size_t>()) + (r["state"] == "ok" ? "" : " · " + r["state"].get<std::string>()),
                     r["platform"].get<bool>() ? "the platform's" : "yours"});
   }
   print_table({"INDEX", "FROM", "PACKAGES", ""}, rows);
@@ -8533,6 +8549,18 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
   }
 
   const fs::path dir = paths::home() / "cache" / "updates" / version;
+  // what an update that failed, or was replaced by a newer one, had downloaded goes (#687); a dismissed password keeps its
+  // packages, so that asking again downloads nothing
+  struct Downloads {
+    fs::path dir;
+    bool keep = false;
+    ~Downloads() {
+      std::error_code gone;
+      if (!keep) fs::remove_all(dir, gone);
+    }
+  } downloads{dir};
+  for (std::error_code ec; const auto& d : fs::directory_iterator(dir.parent_path(), ec))
+    if (std::error_code gone; d.path() != dir) fs::remove_all(d.path(), gone);
   fs::create_directories(dir);
   std::vector<fs::path> got;
   for (const auto& f : want) {
@@ -8554,6 +8582,7 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
   const auto [code, said] = run_installer(argv, terminal && sys.kind != "pkg");  // osascript asks in a dialog: its words are read
   switch (update::outcome(sys, code, said)) {
     case update::Outcome::cancelled:
+      downloads.keep = true;
       throw say("paperboat.msg.update-cancelled", {{"version", PAPERBOAT_VERSION}}, 1, {{"cancelled", true}});
     case update::Outcome::failed:
       throw say("paperboat.msg.update-install-failed", {{"installer", argv[0]}, {"code", std::to_string(code)}, {"version", PAPERBOAT_VERSION}, {"said", said.empty() ? "" : ":\n" + said}});
@@ -8562,8 +8591,6 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
     case update::Outcome::installed:
       break;
   }
-  std::error_code ec;
-  fs::remove_all(dir, ec);
   json names = json::array();
   for (const auto& f : want) names.push_back(f.name);
   // paperboatd keeps running the old binary until it restarts, and a restart ends its instances
@@ -8684,7 +8711,7 @@ int paperboat_about(Args& a) {
   std::cout << "paperboat " << PAPERBOAT_VERSION << " (" << channel() << ")\n";
   if (about.contains("daemon_error")) std::cout << "paperboatd can't run here: " << about["daemon_error"].get<std::string>() << "\n";
   else if (about["daemon"].is_null()) std::cout << "paperboatd not running (it starts when needed)\n";
-  else std::cout << "paperboatd " << about["daemon"]["version"].get<std::string>() << ", " << about["daemon"]["runtimes"].get<std::size_t>() << " runtimes"
+  else std::cout << "paperboatd " << about["daemon"]["version"].get<std::string>() << ", " << paperboat::text::count_of(about["daemon"]["runtimes"].get<std::size_t>(), "runtime")
                  << other_version(about["daemon"]["version"]) << "\n";
   std::cout << "apps:";
   for (const auto& x : about["apps"]) std::cout << " " << x["name"].get<std::string>() << " " << (x["from"].get<std::string>().empty() ? x["version"].get<std::string>() : "(checkout)");
@@ -8889,8 +8916,9 @@ int package_status(Args& a) {
   for (const auto& k : kinds) kind_list.push_back({{"kind", k.kind}, {"by", k.by}, {"label", k.label}, {"version", k.version}});
   const json out = {{"packages", packages}, {"loose", loose}, {"waiting", waiting}, {"kinds", kind_list}};
   if (a.json_out) return print_json(out), 0;
-  std::cout << packages.size() << " packages, " << loose.size() << " loose app packages, " << waiting.size() << " waiting · "
-            << kind_list.size() << " kinds\n";
+  using paperboat::text::count_of;
+  std::cout << count_of(packages.size(), "package") << ", " << count_of(loose.size(), "loose app package") << ", " << waiting.size() << " waiting · "
+            << count_of(kind_list.size(), "kind") << "\n";
   return 0;
 }
 

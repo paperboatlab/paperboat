@@ -163,6 +163,16 @@ TEST_CASE("a failure's tail keeps the first ERROR: line the tail cut off (QA of 
   CHECK(tail_with_error(std::string(2000, 'x')) == paperboat::text::tail_of(std::string(2000, 'x')));
 }
 
+// #687: git's "fatal: …" reached the Launcher's toast
+TEST_CASE("why an index couldn't be fetched, in plain words", "[cli]") {
+  using paperboat::text::fetch_words;
+  CHECK(fetch_words("could not fetch https://x.invalid/i: fatal: unable to access 'https://x.invalid/i/': Could not resolve host: x.invalid") == "its host doesn't answer");
+  CHECK(fetch_words("fatal: unable to access 'https://x/i/': Failed to connect to x port 443 after 2 ms: Couldn't connect to server") == "its host doesn't answer");
+  CHECK(fetch_words("fatal: could not read Username for 'https://github.com': terminal prompts disabled") == "there is no repository there, or it is private");
+  CHECK(fetch_words("fatal: repository 'file:///gone' does not exist") == "there is no repository there, or it is private");
+  CHECK(fetch_words("fatal: early EOF") == "git could not read it");
+}
+
 TEST_CASE("module build and module toolkits name --json in their help (QA N1)", "[cli]") {
   for (const char* cmd : {"build", "toolkits"}) {
     const auto r = cli({"module", cmd, "--help"});
@@ -1094,6 +1104,26 @@ TEST_CASE("GitHub's limits are of the address: Retry-After, one ask for all repo
   CHECK(json::parse(r.stdout_text)["msg"] == "paperboat.msg.update-check-limit");
   CHECK_THAT(json::parse(r.stdout_text)["error"].get<std::string>(), ContainsSubstring("limit for this address is used up"));
   CHECK_THAT(json::parse(r.stdout_text)["error"].get<std::string>(), ContainsSubstring("asks again at "));
+  CHECK(asked() == 1);
+
+  // #687: an app's install and update say the limit too, and when: with nothing kept, and with a kept list that has nothing
+  // newer, which says nothing of today ("could not reach GitHub", "nothing newer" before)
+  const fs::path kept_list = kHome / "cache" / "releases" / "x_demo.json";
+  const std::string list_then = [&] { std::ostringstream o; o << std::ifstream(kept_list).rdbuf(); return o.str(); }();
+  fs::create_directories(kHome / "apps" / "demo");
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"1.2.0\"\n";
+  for (const bool kept : {true, false}) {
+    if (!kept) fs::remove(kept_list);
+    r = cli({"app", "update", "demo"}, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("could not read the releases of x/demo: GitHub's limit for this address is used up · asks again at "));
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("nothing newer"));
+  }
+  fs::remove_all(kHome / "apps");
+  r = cli({"app", "install", "demo", "--json"}, data, env);
+  CHECK(json::parse(r.stdout_text)["msg"] == "paperboat.msg.github-limit-until");
+  std::ofstream(kept_list) << list_then;
   CHECK(asked() == 1);
 
   // the limit ends: both ask again, and the back-off goes
@@ -2621,7 +2651,12 @@ TEST_CASE("update --install: asks first, checks the SHA-256, installs the system
   // the Launcher's package comes too when it is installed, and a missing one stops it all; a dnf failure is a failure
   release(good, false);
   CHECK_THAT(update({"--install", "--yes", "--json"}, "0", "rpm aarch64 cli devel").stdout_text, ContainsSubstring("no rpm of paperboat-cli for aarch64"));
+  REQUIRE(update({"--install", "--yes", "--json"}, "126").exit_code == 1);
+  CHECK(fs::exists(cache / cli_rpm));  // a dismissed password: kept, so that asking again downloads nothing
+  fs::create_directories(cache.parent_path() / "98.0.0");  // left by an update to another version
   const auto failed = update({"--install", "--yes", "--json"}, "1");
+  CHECK(!fs::exists(cache));  // the checked packages of a failed one go (#687)
+  CHECK(!fs::exists(cache.parent_path() / "98.0.0"));
   CHECK(failed.exit_code == 1);
   CHECK(!json::parse(failed.stdout_text).contains("cancelled"));
   CHECK_THAT(json::parse(failed.stdout_text)["error"].get<std::string>(), ContainsSubstring("the install failed (pkexec exited 1)"));
@@ -7027,6 +7062,12 @@ TEST_CASE("an index offline: the cache is used and said, an explicit update fail
   r = cli({"index", "update", "faraway"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("offline: using the cache from"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("there is no repository there, or it is private)"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("fatal"));  // git's own words (#687)
+  // plain index list says so beside the count
+  const auto plain = cli({"index", "list"});
+  CHECK_THAT(plain.stdout_text, ContainsSubstring("1 · offline"));
+  CHECK_THAT(plain.stdout_text + plain.stderr_text, !ContainsSubstring("fatal"));
   // the Launcher names it in words, from the state and the copy's time: never git's stderr
   const json listed = json::parse(cli({"index", "list", "--json"}).stdout_text);
   const auto faraway = std::ranges::find_if(listed, [](const json& i) { return i["name"] == "faraway"; });
@@ -7043,6 +7084,7 @@ TEST_CASE("an index offline: the cache is used and said, an explicit update fail
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, StartsWith("paperboat: index faraway2 can't be reached, and no copy of it is here: could not fetch file://"));
   CHECK_THAT(r.stderr_text, !ContainsSubstring("not an index"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("fatal"));
   // the cache is an hour old: the next command tries once, then backs off instead of trying on every command
   const fs::path cache = kHome / "cache" / "indexes" / "faraway";
   fs::last_write_time(cache / ".paperboat-fetched", fs::file_time_type::clock::now() - std::chrono::hours(2));

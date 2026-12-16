@@ -484,6 +484,20 @@ meaning = "GitHub didn't answer, or refused."
 fix = "Check the connection and try again; an hourly limit passes within the hour."
 
 [[message]]
+id = "paperboat.msg.github-limit-until"
+title = "could not read {what}: GitHub's limit for this address is used up · asks again at {when}"
+params = { what = "what was asked for", when = "when GitHub's limit ends, or when Paperboat tries again" }
+meaning = "GitHub refused the question (its hourly limit, or its limit on asks that come too fast), and no earlier answer says what was asked."
+fix = "Try again after that time; GITHUB_TOKEN or `gh auth login` raises the limit."
+
+[[message]]
+id = "paperboat.msg.github-offline-until"
+title = "could not read {what}: GitHub is out of reach · tries again at {when}"
+params = { what = "what was asked for", when = "when Paperboat asks GitHub again" }
+meaning = "GitHub didn't answer, and no earlier answer says what was asked."
+fix = "Check the connection and try again."
+
+[[message]]
 id = "paperboat.msg.github-limit"
 title = "GitHub's hourly limit for this address is used up"
 meaning = "GitHub answers a limited number of questions an hour from one address, and they are used up."
@@ -1779,7 +1793,7 @@ fix = "Tell the index's keepers."
 [[message]]
 id = "paperboat.msg.index-unreachable"
 title = "index {index} can't be reached, and no copy of it is here: {error}"
-params = { index = "the index", error = "why it couldn't be fetched (git's words)" }
+params = { index = "the index", error = "why it couldn't be fetched" }
 meaning = "The index's repository couldn't be fetched (offline, its URL is wrong, or git isn't installed: the error says), and it was never fetched before, so it isn't read. index add adds nothing."
 fix = "Check the URL, that you are online and that git is installed, then try again."
 
