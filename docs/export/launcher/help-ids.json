@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "launcher",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "ids": [
     {
       "id": "launcher.panel.rail",
