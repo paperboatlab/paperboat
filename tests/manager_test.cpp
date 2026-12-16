@@ -3,6 +3,7 @@
 #include "paperboat/sandbox.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <atomic>
@@ -142,6 +143,7 @@ struct Fake final : Backend {
     relayed[s.name] = s.relayed;
     checks[s.name] = s.checks;
     overlays[s.name] = s.overlays;
+    specs[s.name] = s;
     if (on_start) on_start(s);
     ++starts;
     return i;
@@ -199,6 +201,7 @@ struct Fake final : Backend {
   std::map<std::string, bool> relayed;  // what each start was asked for
   std::map<std::string, std::vector<std::string>> checks;
   std::map<std::string, std::vector<LaunchSpec::Overlay>> overlays;
+  std::map<std::string, LaunchSpec> specs;
   std::function<void(const LaunchSpec&)> on_start;
 
   std::string name_;
@@ -241,7 +244,10 @@ struct Rig {
   fs::path state = temp_dir("pb-manager-test-");
   std::chrono::steady_clock::time_point clock = std::chrono::steady_clock::now();  // re-interrupts': moved by the test alone
 
-  explicit Rig(std::chrono::seconds idle = std::chrono::seconds(300), bool podman_ok = true, bool images = true) {
+  std::int64_t wall = 1'800'000'000;  // the time of day, which outlives a paperboatd: moved by the test alone
+
+  explicit Rig(std::chrono::seconds idle = std::chrono::seconds(300), bool podman_ok = true, bool images = true,
+               const std::function<void(ManagerOptions&)>& with = nullptr) {
     Catalog c;
     c.add(manifest("julia"));
     c.add(manifest("loose", false));
@@ -250,6 +256,11 @@ struct Rig {
     sealed.mounts["lib"] = "/opt/pb";
     sealed.mounts_only = {"project", "work"};
     c.add(sealed);
+    Manifest imaged = manifest("imaged");  // as julia: an image of its own, in the volume every project shares
+    imaged.mounts["lib"] = "/opt/pb";
+    imaged.deps_shared = true;
+    imaged.precompile = {"build", "{lib}/serve"};
+    c.add(imaged);
     std::vector<std::unique_ptr<Backend>> b;
     auto p = std::make_unique<Fake>("podman", podman_ok, images);
     auto n = std::make_unique<Fake>("native");
@@ -267,6 +278,9 @@ struct Rig {
     o.reinterrupt_after = std::chrono::milliseconds(50);
     o.reinterrupt_for = std::chrono::milliseconds(400);
     o.now = [this] { return clock; };
+    o.precompile_after = std::chrono::seconds(0);
+    o.wall = [this] { return wall; };
+    if (with) with(o);
     manager = std::make_unique<Manager>(std::move(c), std::move(b), o, [this](const json& e) {
       if (on_event) on_event(e);
       std::lock_guard lock(events_mutex);
@@ -2292,4 +2306,386 @@ TEST_CASE("runtime.cancel: only a holder, the work folder as the runtime sees it
   rig.manager->cancel(n["id"], 1);
   CHECK(rig.native->cancels.back().second == n["work"].get<std::string>());  // natively, the host's folder
   CHECK_THROWS_WITH(rig.manager->cancel("nope", 1), "no lease nope");
+}
+
+// ── a runtime's precompiled image (paperboat#661) ──
+
+namespace {
+
+// Sessions and stations of "imaged", whose runtime asks for an image in its volume, and the builds they bring
+struct Images : Rig {
+  fs::path project = state / "project";
+  explicit Images(const std::function<void(ManagerOptions&)>& with = nullptr) : Rig(std::chrono::seconds(300), true, true, with) {
+    fs::create_directories(project);
+  }
+  json lease(int client = 1, const std::string& mode = "station", bool readonly = false) {
+    AcquireRequest r = req("imaged", mode);
+    r.project = project;
+    r.readonly = readonly;
+    return manager->acquire(r, client);
+  }
+  static fs::path request(const json& lease) { return fs::path(lease["deps"].get<std::string>()) / ".paperboat-precompile-podman"; }
+  static void ask(const json& lease, const std::string& what = "julia 1.11.9 source 1") { std::ofstream(request(lease)) << what; }
+  // the builds under way, as the backend has them
+  std::vector<std::string> builds() {
+    std::lock_guard lock(podman->mu);
+    std::vector<std::string> out;
+    for (const auto& [name, i] : podman->running)
+      if (podman->specs.at(name).background && i.state == "running") out.push_back(name);
+    return out;
+  }
+  void end_build(int code) {
+    const auto name = builds().at(0);
+    {
+      std::lock_guard lock(podman->mu);
+      podman->running[name].state = "exited";
+      podman->running[name].exit_code = code;
+    }
+    manager->tick();
+  }
+  int count(const std::string& event) {
+    std::lock_guard lock(events_mutex);
+    return static_cast<int>(std::ranges::count_if(events, [&](const json& e) { return e["event"] == event; }));
+  }
+  std::string last(const std::string& event, const std::string& key) {
+    std::lock_guard lock(events_mutex);
+    for (auto e = events.rbegin(); e != events.rend(); ++e)
+      if ((*e)["event"] == event) return e->value(key, "");
+    return "";
+  }
+};
+
+}  // namespace
+
+TEST_CASE("an image a runtime asks for is built once, by a lease of paperboatd's own with a lease's sandbox", "[manager][precompile]") {
+  Images rig;
+  const json l = rig.lease();
+  CHECK(rig.podman->specs.begin()->second.precompile_request == ".paperboat-precompile-podman");
+  rig.manager->tick();
+  CHECK(rig.builds().empty());  // it loaded one, or hasn't said: nothing is built on a guess
+  Images::ask(l);
+  rig.manager->tick();
+  REQUIRE(rig.builds().size() == 1);
+  const LaunchSpec& spec = rig.podman->specs.at(rig.builds()[0]);
+  CHECK(spec.mode == "exec");
+  CHECK(spec.command == std::vector<std::string>{"build", "/opt/pb/serve"});
+  CHECK(spec.deps == fs::path(l["deps"].get<std::string>()));
+  CHECK(spec.project.empty());
+  CHECK(spec.policy.weakened().empty());
+  CHECK(spec.precompile_request.empty());
+  const auto flags = isolation_flags(spec, "podman", false);
+  CHECK(std::ranges::find(flags, "--network=none") != flags.end());
+  // a client sees it, and may not end it; it is nobody's work (an update and `daemon stop --if-idle` don't wait for it)
+  std::string id;
+  for (const auto& x : rig.manager->ps())
+    if (x["owner"] == "paperboatd") {
+      id = x["id"];
+      CHECK(x["state"] == "building");
+    }
+  rig.manager->release(id, 1, true);
+  CHECK(rig.builds().size() == 1);
+  CHECK(rig.manager->running() == 1);
+  rig.manager->tick();
+  CHECK(rig.builds().size() == 1);
+
+  rig.end_build(0);
+  CHECK(rig.builds().empty());
+  CHECK(rig.count("precompile.done") == 1);
+  CHECK_FALSE(fs::exists(Images::request(l)));  // answered
+  CHECK(rig.manager->ps().size() == 1);
+  rig.manager->tick();
+  rig.lease(2, "session");
+  rig.manager->tick();
+  CHECK(rig.count("precompile.started") == 1);
+}
+
+TEST_CASE("an image asked for by a station that has ended already is built, with no client left", "[manager][precompile]") {
+  Images rig;
+  const json l = rig.lease();
+  Images::ask(l);
+  SECTION("released with stop, before any tick saw it") { rig.manager->release(l["id"], 1, true); }
+  SECTION("its app closed") {
+    rig.manager->drop_client(1);
+  }
+  CHECK_FALSE(rig.manager->empty());  // paperboatd doesn't exit idle before it is built
+  CHECK(rig.manager->running() == 0);
+  rig.manager->tick();
+  REQUIRE(rig.builds().size() == 1);
+  CHECK_FALSE(rig.manager->empty());
+  rig.end_build(0);
+  for (const auto& x : rig.manager->ps()) CHECK(x["state"] == "idle");  // only the warm station is left
+}
+
+TEST_CASE("a build doesn't start beside the runtime that asked while that starts", "[manager][precompile]") {
+  Images rig(+[](ManagerOptions& o) { o.precompile_after = std::chrono::seconds(10); });
+  const json first = rig.lease();
+  Images::ask(first);
+  rig.manager->tick();
+  CHECK(rig.builds().empty());
+  CHECK_FALSE(rig.manager->empty());
+  SECTION("at once when none runs any more") { rig.manager->release(first["id"], 1, true); }
+  SECTION("10 s later, whatever starts meanwhile") {
+    rig.clock += std::chrono::seconds(9);
+    rig.lease(2, "session");
+    rig.manager->tick();
+    CHECK(rig.builds().empty());
+    rig.clock += std::chrono::seconds(1);
+  }
+  rig.manager->tick();
+  CHECK(rig.builds().size() == 1);
+}
+
+TEST_CASE("several starts at once bring one build, and the rest don't wait for it", "[manager][precompile]") {
+  Images rig;
+  std::vector<std::future<json>> starts;
+  for (int c = 1; c <= 6; ++c) starts.push_back(std::async(std::launch::async, [&, c] { return rig.lease(c, c % 2 ? "session" : "station"); }));
+  for (auto& s : starts) Images::ask(s.get());
+  rig.manager->tick();
+  CHECK(rig.builds().size() == 1);
+  const json during = rig.lease(7, "session");  // starts while it is built, and asks too
+  Images::ask(during);
+  rig.manager->tick();
+  CHECK(rig.builds().size() == 1);
+  rig.end_build(0);
+  rig.manager->tick();
+  CHECK(rig.builds().empty());
+  CHECK(rig.count("precompile.started") == 1);
+}
+
+TEST_CASE("two paperboatds on one volume build its image once", "[manager][precompile]") {
+  Images one;
+  Images two([&](ManagerOptions& o) { o.state = one.state, o.daemon_id = "boot:43"; });
+  const json a = one.lease(), b = two.lease();
+  REQUIRE(a["deps"] == b["deps"]);
+  Images::ask(a);
+  one.manager->tick();
+  two.manager->tick();
+  CHECK(one.builds().size() == 1);
+  CHECK(two.builds().empty());
+  SECTION("the first ends it") {
+    one.end_build(0);
+    two.lease(2, "session");
+    two.manager->tick();
+    CHECK(two.builds().empty());
+  }
+  SECTION("the first is stopped: no failure, and the next start's is the other's") {
+    one.manager->stop_all();
+    one.manager.reset();
+    two.lease(2, "session");
+    two.manager->tick();
+    CHECK(two.builds().size() == 1);
+  }
+  two.manager.reset();
+}
+
+TEST_CASE("paperboatd stopped during a build: it ends too, and the next one starts it again", "[manager][precompile]") {
+  Images rig;
+  const json l = rig.lease();
+  Images::ask(l);
+  rig.manager->tick();
+  REQUIRE(rig.builds().size() == 1);
+  rig.manager->stop_all();
+  CHECK(rig.builds().empty());
+  rig.manager->tick();
+  CHECK(rig.count("precompile.failed") == 0);
+  Images next([&](ManagerOptions& o) { o.state = rig.state; });
+  rig.manager.reset();
+  next.lease();
+  next.manager->tick();
+  CHECK(next.builds().size() == 1);
+  next.manager.reset();
+}
+
+TEST_CASE("a build that fails is tried again after an hour, then once a day, and at once for another Julia", "[manager][precompile]") {
+  Images rig;
+  const auto start = [&](const std::string& what) {  // a session that finds no image, and whether a build came of it
+    const json l = rig.lease(1, "session");
+    Images::ask(l, what);
+    rig.manager->tick();
+    rig.manager->release(l["id"], 1);
+    return rig.builds().size() == 1;
+  };
+  REQUIRE(start("julia 1.11.9 source 1"));
+  SECTION("it exits with an error") {
+    rig.end_build(1);
+    CHECK(rig.last("precompile.failed", "error").find("exited with code 1: log of ") != std::string::npos);
+  }
+  SECTION("it never ends") {
+    rig.clock += std::chrono::seconds(599);
+    rig.manager->tick();
+    CHECK(rig.builds().size() == 1);
+    rig.clock += std::chrono::seconds(1);
+    rig.manager->tick();
+    CHECK(rig.builds().empty());
+    CHECK(rig.last("precompile.failed", "error") == "it ran for more than 600 s");
+  }
+  SECTION("it ends well, and the runtime still doesn't load what it made") { rig.end_build(0); }
+  CHECK(rig.manager->empty());  // nothing is left of it
+  for (int i = 0; i < 3; ++i) CHECK_FALSE(start("julia 1.11.9 source 1"));
+  CHECK(rig.count("precompile.skipped") == 1);  // said once
+  rig.wall += 3599;
+  CHECK_FALSE(start("julia 1.11.9 source 1"));
+  rig.wall += 1;
+  REQUIRE(start("julia 1.11.9 source 1"));
+  rig.end_build(1);
+  rig.wall += 3600;
+  CHECK_FALSE(start("julia 1.11.9 source 1"));
+  REQUIRE(start("julia 1.11.9 source 2"));  // paperboat was updated
+  rig.end_build(0);
+  rig.wall += 24 * 3600;
+  CHECK(start("julia 1.11.9 source 1"));
+}
+
+TEST_CASE("a build that can't start is a failure, one whose engine or container image is gone starts nothing", "[manager][precompile]") {
+  Images rig;
+  Images::ask(rig.lease());
+  SECTION("the start fails") { rig.podman->fail_next = true; }
+  SECTION("the container image is gone: never pulled for this") { rig.podman->images_ = false; }
+  rig.manager->tick();
+  CHECK(rig.builds().empty());
+  CHECK(rig.podman->pulls == 0);
+  CHECK(rig.count("precompile.failed") == 1);
+  CHECK(rig.manager->ps().size() == 1);
+  Images::ask(rig.lease(2, "session"));
+  rig.manager->tick();
+  CHECK(rig.builds().empty());  // not at every start
+}
+
+TEST_CASE("no build starts a podman machine", "[manager][precompile]") {
+  Images rig([](ManagerOptions& o) { o.system = "macos", o.check_folders = false; });
+  rig.podman->machine_ = Machine{"m", true, "t0"};
+  const json l = rig.lease();
+  Images::ask(l);
+  {
+    std::lock_guard lock(rig.podman->mu);
+    rig.podman->machine_->running = false;  // the user stopped it
+    rig.podman->fail_with = "Cannot connect to Podman";
+  }
+  rig.manager->tick();
+  CHECK(rig.podman->machine_starts == 0);
+  CHECK(rig.builds().empty());
+}
+
+TEST_CASE("no image is built on a full disk or in a volume that can't be written", "[manager][precompile]") {
+  SECTION("a full disk") {
+    Images rig([](ManagerOptions& o) { o.precompile_room = std::uintmax_t{1} << 62; });
+    Images::ask(rig.lease());
+    rig.manager->tick();
+    CHECK(rig.builds().empty());
+    CHECK(rig.last("precompile.skipped", "reason").ends_with("is almost full"));
+    CHECK_FALSE(fs::exists(rig.state / "precompile" / "tries.json"));  // no failure: the next start asks again
+  }
+  SECTION("a read-only volume") {
+    if (::geteuid() == 0) SKIP("root writes anywhere");
+    Images rig;
+    const json l = rig.lease();
+    Images::ask(l);
+    const fs::path deps = l["deps"].get<std::string>();
+    fs::permissions(deps, fs::perms::owner_read | fs::perms::owner_exec);
+    rig.manager->tick();
+    fs::permissions(deps, fs::perms::owner_all);
+    CHECK(rig.builds().empty());
+    CHECK(rig.last("precompile.skipped", "reason").ends_with("can't be written"));
+  }
+}
+
+TEST_CASE("only a regular file asks for an image", "[manager][precompile]") {
+  Images rig;
+  const json l = rig.lease();
+  const fs::path request = Images::request(l);
+  SECTION("a fifo: opened, it would hold paperboatd for good") { REQUIRE(::mkfifo(request.c_str(), 0600) == 0); }
+  SECTION("a link, to a file that says something") {
+    std::ofstream(rig.state / "elsewhere") << "julia";
+    fs::create_symlink(rig.state / "elsewhere", request);
+  }
+  SECTION("a folder") { fs::create_directories(request / "x"); }
+  SECTION("an empty file") { std::ofstream(request).flush(); }
+  rig.manager->tick();
+  CHECK(rig.builds().empty());
+  CHECK(rig.count("precompile.started") + rig.count("precompile.failed") == 0);
+}
+
+TEST_CASE("a read-only lease has the image built in the volume it reads, not in its own", "[manager][precompile]") {
+  Images rig;
+  const json l = rig.lease(1, "session", true);
+  const fs::path own = l["deps"].get<std::string>();
+  REQUIRE(own.filename().string().ends_with("-ro"));
+  Images::ask(l);
+  rig.manager->tick();
+  REQUIRE(rig.builds().size() == 1);
+  CHECK(rig.podman->specs.at(rig.builds()[0]).deps == own.parent_path() / "shared");
+  rig.end_build(0);
+  CHECK_FALSE(fs::exists(Images::request(l)));
+}
+
+TEST_CASE("natively a stop ends what the process started too, when that ignores SIGTERM and the process doesn't", "[manager][precompile]") {
+  const Manifest m = manifest("julia");
+  LaunchSpec s;
+  s.manifest = &m;
+  s.mode = "exec";
+  s.name = "pb-stubborn";
+  s.background = GENERATE(false, true);
+  const fs::path dir = temp_dir("pb-stubborn-"), child = dir / "child";
+  s.log = dir / "log.txt";
+  s.command = {"sh", "-c", "sh -c 'trap \"\" TERM; echo $$ > \"$0\"; while :; do sleep 0.1; done' \"$0\" & wait", child.string()};
+  auto native = make_native_backend(dir / "native");
+  native->start(s);
+  int pid = 0;
+  for (int i = 0; i < 100 && pid == 0; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::ifstream(child) >> pid;
+  }
+  REQUIRE(pid > 0);
+  const auto t0 = std::chrono::steady_clock::now();
+  native->stop(s.name);
+  CHECK(::kill(pid, 0) != 0);
+  if (s.background) CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));  // an image's build has nothing to end well
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a background lease has the lowest priority and every limit of another", "[manager][precompile]") {
+  const Manifest m = [] {
+    Manifest x = manifest("imaged");
+    x.limits = {"4g", 2, 512};
+    x.mounts["lib"] = "/opt/pb";
+    return x;
+  }();
+  LaunchSpec s;
+  s.manifest = &m;
+  s.mode = "exec";
+  s.name = "pb-background";
+  s.deps = temp_dir("pb-background-");
+  auto plain = isolation_flags(s, "podman", false), docker = isolation_flags(s, "docker", false);
+  s.background = true;
+  for (auto [flags, engine] : {std::pair{plain, "podman"}, std::pair{docker, "docker"}}) {
+    auto background = isolation_flags(s, engine, false);
+    const auto at = std::ranges::find(background, "--cpu-shares");
+    REQUIRE(at != background.end());
+    CHECK(*std::next(at) == "2");
+    REQUIRE(std::distance(at, background.end()) >= 4);
+    CHECK(std::vector<std::string>(at + 2, at + 4) == std::vector<std::string>{"--stop-signal", "KILL"});  // what is left is cleared by the next
+    background.erase(at, at + 4);
+    CHECK(background == flags);
+  }
+  // natively: nice 19, for the process and what it starts
+  auto native = make_native_backend(s.deps / "native");
+  s.log = s.deps / "log.txt";
+  s.command = {"sh", "-c", "ps -o nice= -p $$; sh -c 'ps -o nice= -p $$'"};
+  native->start(s);
+  std::string out;
+  for (int i = 0; i < 100 && std::ranges::count(out, '\n') < 2; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::ifstream in(s.log);
+    out.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  native->stop(s.name);
+  std::erase(out, ' ');  // ps aligns its columns
+  CHECK(out == "19\n19\n");
+  // where a session asks, as its runtime sees it
+  s.background = false;
+  s.precompile_request = ".paperboat-precompile-x";
+  const auto has = [](const std::vector<std::string>& argv, const std::string& a) { return std::ranges::find(argv, a) != argv.end(); };
+  CHECK(has(native->command(s), "PAPERBOAT_PRECOMPILE=" + (s.deps / s.precompile_request).string()));
+  CHECK(has(make_oci_backend("podman", "/usr/bin/podman")->command(s), "PAPERBOAT_PRECOMPILE=/work/deps/.paperboat-precompile-x"));
+  fs::remove_all(s.deps);
 }

@@ -67,7 +67,7 @@ struct Rig {
   std::unique_ptr<RuntimeClient> rt;
   fs::path project = d.root / "project";
 
-  Rig(const std::string& runtime, const std::string& backend, const std::string& mode, bool readonly = false) {
+  Rig(const std::string& runtime, const std::string& backend, const std::string& mode, bool readonly = false, const std::vector<std::string>& before = {}) {
     fs::create_directories(project);
     std::ofstream(project / "blocks.jl") << R"jl(
 struct Gain
@@ -103,7 +103,17 @@ pb.register("gain", Gain, definition={"inputs": ["u"], "outputs": ["y"]})
     if (backend == "podman-exec") d.env.emplace_back("PAPERBOAT_RUNTIME_TRANSPORT", "exec");
     d.start();
     control = d.client();
-    lease = control->call("acquire", {{"runtime", runtime}, {"mode", mode}, {"backend", backend == "podman-exec" ? "podman" : backend}, {"project", project.string()}, {"readonly", readonly}});
+    const std::string engine = backend == "podman-exec" ? "podman" : backend;
+    if (!before.empty()) {  // a command in the project's package volume, before any runtime starts
+      const json l = control->call("acquire", {{"runtime", runtime}, {"mode", "exec"}, {"backend", engine}, {"project", project.string()}, {"command", before}});
+      REQUIRE(eventually([&] {
+        const json all = control->call("ps");
+        return std::ranges::none_of(all, [&](const json& x) { return x["id"] == l["id"] && x["state"] != "exited"; });
+      },
+                         60s));
+      control->call("release", {{"lease", l["id"]}, {"stop", true}});
+    }
+    lease = control->call("acquire", {{"runtime", runtime}, {"mode", mode}, {"backend", engine}, {"project", project.string()}, {"readonly", readonly}});
     rt = std::make_unique<RuntimeClient>(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
   }
   std::string file(const std::string& runtime) { return runtime == "julia" ? "blocks.jl" : "blocks.py"; }
@@ -686,38 +696,90 @@ pb.register("probe", Probe)
   }
 }
 
-// pb#89: the first session of a project builds the runtime's precompiled image in its package volume, in
-// the background; every session after it loads that and has nothing of the runtime's own to compile.
-TEST_CASE("julia: the runtime loads precompiled from the package volume", "[runtime]") {
+// What the package cache of the Julia runtime holds in a volume (compiled/v1.x/PaperboatRuntime), by file name
+std::vector<std::string> julia_cache(const fs::path& volume) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (const auto& v : fs::directory_iterator(volume / "compiled", ec))
+    for (const auto& f : fs::directory_iterator(v.path() / "PaperboatRuntime", ec)) out.push_back(f.path().filename().string());
+  std::ranges::sort(out);
+  return out;
+}
+// A finished image and nothing else: its .ji and its library
+bool image_only(const fs::path& volume) {
+  const auto files = julia_cache(volume);
+  return files.size() == 2 && std::ranges::none_of(files, [](const std::string& f) { return f.starts_with("jl_") || f.ends_with(".pidfile"); });
+}
+// In a session: whether the runtime was loaded from an image (a package) or included from source
+constexpr const char* kFromImage = "parentmodule(Main.PaperboatRuntime) === Main.PaperboatRuntime";
+
+// pb#89, paperboat#661: the first runtime of a depot runs from source and asks for its precompiled image. paperboatd has
+// it built in the package volume, though the station that asked ended long before, over what a stopped build left there
+// (its pidfile, which held up the next one, and its jl_… files). Every runtime after it loads that and has nothing of
+// its own to compile.
+TEST_CASE("julia: the runtime loads precompiled from the package volume", "[runtime][precompile]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
   if (const auto why = unusable("julia", backend); !why.empty()) SKIP(why);
   INFO("julia on " << backend);
-  Rig rig("julia", backend, "session");
-  const std::string root_module = "parentmodule(Main.PaperboatRuntime) === Main.PaperboatRuntime";  // a package, not an include
-  CHECK(text(rig.rt->request("eval", {{"code", root_module}})) == "false");  // nothing cached yet: from source
-  const std::string version = rig.rt->hello()["runtime"]["version"];
-  const fs::path cache = fs::path(rig.lease["deps"].get<std::string>()) / "compiled" /
-                         ("v" + version.substr(0, version.rfind('.'))) / "PaperboatRuntime";
-  auto built = [&] {
-    std::error_code ec;
-    int done = 0;
-    for (const auto& f : fs::directory_iterator(cache, ec))
-      if (!f.path().filename().string().starts_with("jl_") && (f.path().extension() == ".ji" || f.path().extension() == ".so")) ++done;
-    return done >= 2;
-  };
-  for (int i = 0; i < 1800 && !built(); ++i) std::this_thread::sleep_for(100ms);  // while this session lives
-  REQUIRE(built());
-  std::this_thread::sleep_for(1s);
+  // the stopped build's process: in a container, one of a host that is gone; natively, one of this host's
+  Rig rig("julia", backend, "station", false, {"julia", "--startup-file=no", "-e", R"jl(
+    cache = mkpath(joinpath(DEPOT_PATH[1], "compiled", "v$(VERSION.major).$(VERSION.minor)", "PaperboatRuntime"))
+    write(joinpath(cache, "IP1ug_old.ji.pidfile"), "999999999 $(gethostname())")
+    foreach(f -> touch(joinpath(cache, f)), ["jl_AbCdEf", "jl_GhIjKl"])
+  )jl"});
+  const fs::path volume = rig.lease["deps"].get<std::string>();
+  CHECK(julia_cache(volume).size() == 3);
+  rig.rt->request("load", {{"path", "blocks.jl"}});
   rig.rt.reset();
   rig.control->call("release", {{"lease", rig.lease["id"]}, {"stop", true}});
+  rig.control = rig.d.client();  // the app closed too: no client holds anything
+  REQUIRE(eventually([&] { return rig.d.log().find("built julia@") != std::string::npos; }, 180s));
+  CHECK(image_only(volume));
+  CHECK(rig.control->call("ps").empty());
 
-  const json l = rig.control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", rig.project.string()}});
-  RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
-  CHECK(text(rt.request("eval", {{"code", root_module}})) == "true");
-  CHECK(text(rt.request("eval", {{"code", "v = [1.0, 2.0]; v .* 2"}})) == "2-element Vector{Float64}:\n 2.0\n 4.0");
-  const json vars = rt.request("variables");
-  CHECK(std::ranges::any_of(vars, [](const json& v) { return v["name"] == "v" && v["type"] == "Vector{Float64}" && v["size"] == 2; }));
-  CHECK(rt.request("complete", {{"code", "printl"}, {"pos", 6}})["matches"] == json::array({"println"}));
+  for (const bool readonly : {false, true}) {  // an example reads the image every project's leases share
+    INFO("readonly: " << readonly);
+    const json l = rig.control->call("acquire", {{"runtime", "julia"}, {"mode", "session"}, {"backend", backend}, {"project", rig.project.string()}, {"readonly", readonly}});
+    RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
+    CHECK(text(rt.request("eval", {{"code", kFromImage}})) == "true");
+    CHECK(text(rt.request("eval", {{"code", "v = [1.0, 2.0]; v .* 2"}})) == "2-element Vector{Float64}:\n 2.0\n 4.0");
+    const json vars = rt.request("variables");
+    CHECK(std::ranges::any_of(vars, [](const json& v) { return v["name"] == "v" && v["type"] == "Vector{Float64}" && v["size"] == 2; }));
+    CHECK(rt.request("complete", {{"code", "printl"}, {"pos", 6}})["matches"] == json::array({"println"}));
+  }
+  const std::string log = rig.d.log();
+  CHECK(log.find("building julia@") == log.rfind("building julia@"));  // once
+}
+
+// Another build may be live in the same folder (an older paperboat's runtime, another machine's): its files stay.
+TEST_CASE("julia: a build leaves a live build's files alone", "[runtime][precompile]") {
+  const std::string julia = which(shipped().resolve("julia") ? shipped().resolve("julia")->native_requires : "");
+  if (julia.empty()) SKIP("julia is not available here");
+  const fs::path depot = fs::temp_directory_path() / ("pb-depot-" + std::to_string(::getpid()));
+  const std::string script = (fs::path(PAPERBOAT_RUNTIMES_DIR) / "julia" / "lib" / "serve.jl").string();
+  const std::vector<std::pair<std::string, std::string>> env = {{"JULIA_DEPOT_PATH", depot.string() + ":"}};
+  const auto v = ProcessRunner::run_sync({julia, "--startup-file=no", "-e", "print(VERSION.major, '.', VERSION.minor)"}, {}, env, 60s);
+  const fs::path cache = depot / "compiled" / ("v" + v.stdout_text) / "PaperboatRuntime";
+  fs::create_directories(cache);
+  const fs::path pidfile = cache / "x.ji.pidfile", writing = cache / "jl_AbCdEf";
+  std::ofstream(pidfile) << "7 another-host";
+  std::ofstream(writing).flush();
+  std::atomic<bool> live = true;
+  std::thread other([&] {  // as Base touches its pidfile while it builds
+    while (live) {
+      std::error_code ec;
+      fs::last_write_time(pidfile, fs::file_time_type::clock::now(), ec);
+      std::this_thread::sleep_for(2s);
+    }
+  });
+  const auto build = ProcessRunner::run_sync({julia, "--startup-file=no", script, "precompile"}, {}, env, 180s);
+  live = false;
+  other.join();
+  INFO(build.stderr_text);
+  CHECK(build.ok());
+  CHECK(fs::exists(writing));
+  CHECK(fs::exists(pidfile));
+  fs::remove_all(depot);
 }
 
 // pb#89: variables names each type once and prints no more of a value than its summary shows.

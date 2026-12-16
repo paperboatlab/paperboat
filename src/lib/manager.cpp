@@ -3,6 +3,7 @@
 
 #include "paperboat/paths.hpp"
 #include "paperboat/sandbox.hpp"
+#include "paperboat/sha256.hpp"
 
 #include <algorithm>
 #include <condition_variable>
@@ -16,6 +17,7 @@
 
 #ifndef _WIN32
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -104,6 +106,23 @@ std::string running_cell(const fs::path& ipc) {  // the request a runtime runs, 
   return cell;
 }
 
+// The file in a package volume where a runtime asks for its precompiled image (paperboat#661), then the backend's name
+const std::string kRequest = ".paperboat-precompile-";
+constexpr int kOwnClient = -1;  // paperboatd itself, as the holder of a lease: no client has this id, so none releases it
+
+// The images built before, by what was asked for: {key: {at, times, ok}}; {} when there are none, or the file isn't whole
+json read_tries(const fs::path& file) {
+  json out = json::object();
+  try {
+    const json all = json::parse(read_regular(file));
+    for (const auto& [k, v] : all.items())
+      if (v.is_object() && v.contains("at") && v["at"].is_number_integer() && v.contains("times") && v["times"].is_number_integer() && v.contains("ok") && v["ok"].is_boolean())
+        out[k] = v;
+  } catch (const json::exception&) {
+  }
+  return out;
+}
+
 bool valid_utf8(const std::string& s) {
   for (std::size_t i = 0; i < s.size();) {
     const auto c = static_cast<unsigned char>(s[i]);
@@ -138,7 +157,7 @@ json to_json(const Lease& l) {
           {"mode", l.mode},
           {"owner", l.owner},
           {"backend", l.backend},
-          {"state", l.state},
+          {"state", l.building && l.state == "running" ? "building" : l.state},
           {"error", l.error},
           {"instance", l.instance.name},
           {"project", l.project.string()},
@@ -207,7 +226,11 @@ std::vector<std::string> Manager::settle(const std::function<bool(const std::str
   return reap(daemon_alive);
 }
 
-Manager::~Manager() = default;
+Manager::~Manager() {
+#ifndef _WIN32
+  if (build_ && build_->lock >= 0) ::close(build_->lock);
+#endif
+}
 
 void Manager::emit(Event e) {
   if (events_) events_(e);
@@ -489,7 +512,8 @@ json Manager::acquire(const AcquireRequest& req, int client) { return acquire_on
 json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   wait_ready();  // the backends probed and the dead daemons' instances reaped (probe_later)
   // a stopped podman machine first in the order is started before the lock: about 10 s (the catalog never changes)
-  if (const Manifest* first = catalog_.resolve(req.runtime); first && first->has_mode(req.mode)) start_machines(*first, req.backend, req.mode);
+  const bool building = !req.precompile.empty();  // an image's build: on an engine that is up, or not at all
+  if (const Manifest* first = catalog_.resolve(req.runtime); first && first->has_mode(req.mode) && !building) start_machines(*first, req.backend, req.mode);
   Later later{*this, {}};  // declared first: emits after the lock is let go
   std::unique_lock lock(mutex_);
   const Manifest* m = catalog_.resolve(req.runtime);
@@ -656,11 +680,15 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   const fs::path shared_deps =
       m->deps_shared && !project.empty() && req.readonly && m->mounts_allow("shared_deps") ? volumes / "shared" : fs::path();
   if (m->mounts_allow("deps"))
-    l.deps = user ? user_volume : volumes / (shared ? std::string("shared") : project_hash(project) + (shared_deps.empty() ? "" : "-ro"));
+    l.deps = building ? req.precompile : user ? user_volume
+                                              : volumes / (shared ? std::string("shared") : project_hash(project) + (shared_deps.empty() ? "" : "-ro"));
   // /work/user is the user volume in every lease of a runtime that has one apart (in a user-scope lease too, where it
   // is also the deps): one path names the user's packages everywhere. A shared runtime's is its shared volume.
   const fs::path user_ro = m->deps_shared || !m->mounts_allow("user") ? fs::path() : user_volume;
   l.user = user_ro;
+  l.building = building;
+  // a read-only lease's own volume only asks: the image goes where every project's leases find it, and its own too
+  if (!m->precompile.empty() && req.mode != "exec") l.image_in = shared_deps.empty() ? l.deps : shared_deps;
   l.ipc = options_.ipc.empty() ? l.dir / "ipc" : options_.ipc / l.id;
   l.started = Clock::now();
   l.holders.insert(client);
@@ -694,6 +722,8 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   spec.relayed = backend->relays() && !spec.ipc.empty();
   if (spec.relayed) l.inner_ipc = m->mounts.at("ipc");
   spec.policy = req.policy;
+  spec.background = building;
+  if (!l.image_in.empty()) spec.precompile_request = kRequest + backend->name();
   spec.readonly = req.readonly;
   spec.readonly_paths = readonly_paths;
   if (backend->name() != "native" && options_.system != "linux") {
@@ -731,9 +761,13 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
       fs::create_directories(spec.lib);
       fs::copy(m->lib_dir(), spec.lib, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
       if (ec) throw std::runtime_error("cannot copy " + m->lib_dir().string() + ": " + ec.message());
+      // with their times: Julia before 1.11 tells by them whether an image is of this source
+      for (const auto& f : fs::recursive_directory_iterator(m->lib_dir(), ec))
+        if (f.is_regular_file(ec)) fs::last_write_time(spec.lib / f.path().lexically_relative(m->lib_dir()), f.last_write_time(ec), ec);
       libs_copied_.insert(m->id());
     }
   }
+  if (building) spec.command = expand(m->precompile, {{"lib", backend->name() == "native" ? spec.lib.string() : m->mounts.at("lib")}});
   spec.labels = {{"paperboat.daemon", options_.daemon_id}, {"paperboat.lease", l.id}, {"paperboat.runtime", m->id()}, {"paperboat.mode", req.mode}, {"paperboat.owner", l.owner}, {"paperboat.digest", m->image_digest}};
   l.instance.name = spec.name;
   l.isolation = backend->name() == "native"
@@ -762,6 +796,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
     verified = backend->name() == "native" ? "native" : m->pinned() ? "digest"
                                                                     : "unpinned";
     if (!backend->has_image(*m)) {
+      if (building) throw std::runtime_error(m->id() + "'s image is gone from " + backend->name());
       emit({{"event", "runtime.pulling"}, {"runtime", m->id()}, {"backend", backend->name()}});
       const auto r = backend->pull(*m);
       if (!r.ok()) {  // never run natively behind the user's back: the download failed, and the engine's last line says why
@@ -1100,6 +1135,7 @@ void Manager::stop_lease(Lease& l, const std::string& why) {
     b->stop(l.instance.name);
     if (on_instance) on_instance(l.instance, *b, false);
   }
+  note_request(l);  // a station may end before a tick saw it ask
   std::error_code ec;
   fs::remove_all(l.dir, ec);
   fs::remove_all(l.ipc, ec);
@@ -1156,6 +1192,7 @@ void Manager::tick() {
     std::lock_guard lock(mutex_);
     for (auto it = leases_.begin(); it != leases_.end();) {
       Lease& l = *it->second;
+      if (l.state == "running" || l.state == "idle") note(l);
       if (l.state == "idle" && seconds_since(l.idle_since) >= static_cast<double>(options_.idle_timeout.count())) {
         expired.push_back(std::move(it->second));
         it = leases_.erase(it);
@@ -1247,6 +1284,155 @@ void Manager::tick() {
       if (on_instance) on_instance(e.instance, *b, false);
     }
   }
+  build_images();
+}
+
+// ── the runtimes' precompiled images (paperboat#661) ──
+
+void Manager::note(Lease& l) {
+  // an lstat: a link, a fifo or a folder there asks for nothing, and what it says is read when a build starts
+  std::error_code ec;
+  if (l.image_in.empty() || l.image_asked || l.mode == "exec") return;
+  const fs::path request = l.deps / (kRequest + l.backend);
+  if (!fs::is_regular_file(fs::symlink_status(request, ec))) return;
+  l.image_asked = true;  // once a lease: what can't be built now is asked again by the next
+  if (std::ranges::none_of(wanted_, [&](const Wanted& w) { return w.request == request; }))
+    wanted_.push_back({l.runtime, l.backend, l.image_in, request, options_.now()});
+}
+
+void Manager::note_request(Lease& l) {
+  std::lock_guard lock(mutex_);
+  note(l);
+}
+
+void Manager::build_images() {
+  if (build_) {
+    std::string state, error, log;
+    {
+      std::lock_guard lock(mutex_);
+      const auto it = leases_.find(build_->lease);
+      if (it == leases_.end()) return;  // stopped with every other (stop_all): no failure
+      state = it->second->state, error = it->second->error, log = it->second->last_log;
+    }
+    if (state == "running" && options_.now() - build_->since < options_.precompile_limit) return;
+    if (state == "running") error = "it ran for more than " + std::to_string(options_.precompile_limit.count()) + " s";
+    // what it said: its error's line, else its last (a stack trace follows an error)
+    while (!log.empty() && std::isspace(static_cast<unsigned char>(log.back()))) log.pop_back();
+    const auto said = log.rfind("\nERROR: ");
+    if (const auto from = said != std::string::npos ? said : log.rfind('\n'); from != std::string::npos) log.erase(0, from + 1);
+    log.resize(std::min(log.size(), log.find('\n')));
+    release(build_->lease, kOwnClient, true);
+    finish_build(state == "exited", log.empty() || state == "running" ? error : error + ": " + log);
+  }
+  for (;;) {
+    Wanted w;
+    {
+      std::lock_guard lock(mutex_);
+      if (wanted_.empty()) return;
+      const bool runs = std::ranges::any_of(leases_, [](const auto& l) { return l.second->mode != "exec" && (l.second->state == "starting" || l.second->state == "running"); });
+      if (runs && options_.now() - wanted_.front().asked < options_.precompile_after) return;
+      w = wanted_.front();  // kept until its build holds a lease: empty() says no meanwhile
+    }
+    const bool started = start_build(w);
+    std::lock_guard lock(mutex_);
+    wanted_.erase(wanted_.begin());
+    if (started) return;
+  }
+}
+
+bool Manager::start_build(const Wanted& w) {
+  const auto no = [&](const std::string& why) {
+    bool first;
+    {
+      std::lock_guard tl(told_mutex_);
+      first = told_.insert("precompile " + w.request.string() + " " + why).second;
+    }
+    if (first) emit({{"event", "precompile.skipped"}, {"runtime", w.runtime}, {"backend", w.backend}, {"reason", why}});
+    return false;
+  };
+  const std::string asked = read_regular(w.request, 4096);  // which Julia, flags, CPU and source: only compared
+  if (asked.empty()) return false;
+  std::error_code ec;
+#ifndef _WIN32
+  if (::access(w.depot.c_str(), W_OK) != 0) return no(w.depot.string() + " can't be written");
+#endif
+  if (const auto space = fs::space(w.depot, ec); ec || space.available < options_.precompile_room)
+    return no("the disk of " + w.depot.string() + " is almost full");
+
+  Build b;
+  b.runtime = w.runtime;
+  b.backend = w.backend;
+  b.asked = asked;
+  b.request = w.request;
+  b.key = sha256_hex((w.backend == "native" ? "native " : "container ") + w.depot.string() + "\n" + asked);
+  const fs::path dir = options_.state / "precompile";
+  fs::create_directories(dir, ec);
+#ifndef _WIN32
+  b.lock = ::open((dir / (project_hash(w.depot) + ".lock")).c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (b.lock < 0) return no(dir.string() + " can't be written");
+  if (::flock(b.lock, LOCK_EX | LOCK_NB) != 0) {  // another paperboatd builds in this volume
+    ::close(b.lock);
+    return false;
+  }
+#endif
+  const json tried = read_tries(dir / "tries.json");
+  if (const auto t = tried.find(b.key); t != tried.end()) {
+    const std::int64_t since = options_.wall() - (*t)["at"].get<std::int64_t>();
+    const std::int64_t wait = (*t)["times"].get<int>() > 1 ? 24 * 3600 : options_.precompile_again.count();
+    if (since >= 0 && since < wait) {
+#ifndef _WIN32
+      ::close(b.lock);
+#endif
+      return no((*t)["ok"].get<bool>() ? "the one built last isn't loaded" : "its last build failed");
+    }
+  }
+  b.since = options_.now();
+  build_ = b;
+  const Manifest* m = catalog_.resolve(w.runtime);
+  AcquireRequest r;
+  r.runtime = w.runtime;
+  r.mode = "exec";
+  r.command = m ? m->precompile : std::vector<std::string>{};
+  r.scope = "user";
+  r.backend = w.backend;
+  r.owner = "paperboatd";
+  r.precompile = w.depot;
+  try {
+    build_->lease = acquire_once(r, kOwnClient, true)["id"].get<std::string>();
+  } catch (const NoBackend&) {  // the engine stopped meanwhile: no fault of the build's
+#ifndef _WIN32
+    ::close(b.lock);
+#endif
+    build_.reset();
+    return false;
+  } catch (const std::exception& e) {
+    finish_build(false, e.what());
+    return false;
+  }
+  emit({{"event", "precompile.started"}, {"runtime", w.runtime}, {"backend", w.backend}, {"lease", build_->lease}});
+  return true;
+}
+
+void Manager::finish_build(bool ok, const std::string& why) {
+  const Build b = *build_;
+  build_.reset();
+  const fs::path file = options_.state / "precompile" / "tries.json";
+  json tried = read_tries(file);
+  const std::int64_t now = options_.wall();
+  const int times = tried.contains(b.key) ? tried[b.key]["times"].get<int>() : 0;
+  for (auto it = tried.begin(); it != tried.end();)  // what no runtime asked for in a month is forgotten
+    it = now - (*it)["at"].get<std::int64_t>() > 30 * 24 * 3600 ? tried.erase(it) : std::next(it);
+  tried[b.key] = {{"at", now}, {"times", std::min(times + 1, 1000)}, {"ok", ok}};
+  write_replacing(file, tried.dump() + "\n");
+  // answered: asked again only by a runtime that starts from now on and can't load it
+  std::error_code ec;
+  if (ok && read_regular(b.request, 4096) == b.asked) fs::remove(b.request, ec);
+#ifndef _WIN32
+  if (b.lock >= 0) ::close(b.lock);
+#endif
+  json e = {{"event", ok ? "precompile.done" : "precompile.failed"}, {"runtime", b.runtime}, {"backend", b.backend}, {"seconds", std::chrono::duration<double>(options_.now() - b.since).count()}};
+  if (!ok) e["error"] = why;
+  emit(e);
 }
 
 std::vector<std::string> Manager::reap_engine(Backend& b, const std::function<bool(const std::string&)>& daemon_alive) {
@@ -1304,12 +1490,12 @@ void Manager::stop_all() {
 
 bool Manager::empty() const {
   std::lock_guard lock(mutex_);
-  return leases_.empty();
+  return leases_.empty() && wanted_.empty();  // an image asked for is built before paperboatd exits idle
 }
 
 std::size_t Manager::running() const {
   std::lock_guard lock(mutex_);
-  return static_cast<std::size_t>(std::ranges::count_if(leases_, [](const auto& l) { return l.second->state == "running" || l.second->state == "starting"; }));
+  return static_cast<std::size_t>(std::ranges::count_if(leases_, [](const auto& l) { return !l.second->building && (l.second->state == "running" || l.second->state == "starting"); }));
 }
 
 json Manager::backends() {

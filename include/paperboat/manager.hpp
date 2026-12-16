@@ -16,6 +16,8 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
+#include <ctime>
 #include <functional>
 #include <map>
 #include <memory>
@@ -72,6 +74,9 @@ struct AcquireRequest {
   std::string backend;                  // "" = the manager's preference
   std::string owner;                    // "simplicial", "articula", "cli": shown in ps
   bool allow_unpinned = false;
+  // paperboatd's own, never a client's (paperboat#661): the package volume to build the runtime's precompiled image in.
+  // An exec, user-scope lease of a named backend, which is up already: nothing is started or pulled for it.
+  fs::path precompile;
 };
 
 struct Lease {
@@ -102,6 +107,11 @@ struct Lease {
   // The folder check (paperboat#1): the user's folders the container checked, and the probes written into empty ones
   std::vector<fs::path> checked, probes;
   std::vector<fs::path> check_entries;  // what the check looked for in each, on the host
+  // The runtime's precompiled image (paperboat#661): the volume it is built in when this session or station asks for it
+  // ("": a runtime without one, or an exec lease), and whether it has
+  fs::path image_in;
+  bool image_asked = false;
+  bool building = false;                // paperboatd's own lease that builds one: nobody's work, "building" to clients
 };
 
 nlohmann::json to_json(const Lease& l);
@@ -139,6 +149,14 @@ struct ManagerOptions {
   std::chrono::milliseconds reinterrupt_for{30000};   // how long one interrupt is sent again (a loaded host infers slowly)
   // The clock those two are timed by: tests drive it rather than sleep (pb#241)
   std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now;
+  // The runtimes' precompiled images (paperboat#661), built by tick() once a runtime asked for one
+  // A build starts this long after it was asked for, or as soon as no session or station runs: the one that asked is
+  // starting, and a build beside it would slow it
+  std::chrono::seconds precompile_after{10};
+  std::chrono::seconds precompile_limit{600};      // a build that takes longer is stopped and failed
+  std::uintmax_t precompile_room = 256ull << 20;   // the free space under which none is started
+  std::chrono::seconds precompile_again{3600};     // the same one asked for again: tried after this, then once a day
+  std::function<std::int64_t()> wall = [] { return std::int64_t{std::time(nullptr)}; };  // what outlives a restart is timed by it
   // The daemon listens first: the backends are probed (podman info, docker info: up to 20 s each) by settle(), on a thread
   // of its own, and what needs them waits for it. false: the constructor probes, as a test has it.
   bool probe_later = false;
@@ -193,7 +211,8 @@ class Manager {
   nlohmann::json volumes();             // [{runtime, project, path, exists}]: the package volumes and their projects
   nlohmann::json prune(bool dry_run);   // unused deps volumes, lease folders of dead leases
   bool empty() const;
-  // Leases that hold someone's work: running or starting (a warm one idling, or one that ended, holds nobody's).
+  // Leases that hold someone's work: running or starting (a warm one idling, one that ended or paperboatd's own build of
+  // a runtime's image holds nobody's).
   std::size_t running() const;
 
   // Called with every instance the manager starts or stops: the cleaner keeps this list.
@@ -251,6 +270,18 @@ class Manager {
   std::string unavailable(const std::string& backend);
   // b.list(), saying once when the backend stops or starts answering (backend.unlisted, backend.listed)
   std::optional<std::vector<Instance>> listing(Backend& b);
+  // The runtimes' precompiled images (paperboat#661; tick()'s thread, but for note_request). A runtime that finds none
+  // it can load asks for it in its volume; tick() has it built there, one at a time, by a lease of paperboatd's own.
+  struct Wanted {
+    std::string runtime, backend;
+    fs::path depot, request;  // the volume it goes in, and the file that asks for it (in the lease's own volume)
+    std::chrono::steady_clock::time_point asked;
+  };
+  void note(Lease& l);  // whether a lease's runtime asked; mutex_ held
+  void note_request(Lease& l);
+  void build_images();
+  bool start_build(const Wanted& w);
+  void finish_build(bool ok, const std::string& why);
   void emit(Event e);
   // The events of a section that holds mutex_, emitted once it is let go: the sink can block (a client that stops
   // reading) and must never hold the lock while it does (pb#174). Emits what it has when it goes out of scope.
@@ -299,6 +330,14 @@ class Manager {
   std::condition_variable started_;  // a lease left "starting"
   std::map<std::string, std::unique_ptr<Lease>> leases_;
   std::set<std::string> libs_copied_;
+  std::vector<Wanted> wanted_;  // under mutex_
+  struct Build {
+    std::string lease, runtime, backend, key, asked;
+    fs::path request;
+    std::chrono::steady_clock::time_point since;
+    int lock = -1;  // held while it runs: another paperboatd on the same volume leaves it alone
+  };
+  std::optional<Build> build_;  // tick()'s alone
   struct Interrupted {
     std::string cell;
     std::chrono::steady_clock::time_point until, next;

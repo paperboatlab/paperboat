@@ -10,6 +10,7 @@
 #include <csignal>
 #include <fstream>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <regex>
@@ -18,6 +19,8 @@
 #include <thread>
 
 #ifndef _WIN32
+#include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -56,6 +59,20 @@ bool temp_holds(const fs::path& project) {
   const fs::path r = fs::weakly_canonical(project, ec).lexically_relative(tmp);
   return !r.empty() && *r.begin() != "..";
 }
+
+#ifndef _WIN32
+// In a forked child, before its exec: async-signal-safe only. It runs when nobody else wants the CPU.
+void lowest_priority() {
+  ::setpriority(PRIO_PROCESS, 0, 19);
+#ifdef __linux__
+  // its session is a scheduling group of its own (autogroup), weighed as any other whatever the nice value in it
+  if (const int fd = ::open("/proc/self/autogroup", O_WRONLY | O_CLOEXEC); fd >= 0) {
+    [[maybe_unused]] const auto n = ::write(fd, "19", 2);
+    ::close(fd);
+  }
+#endif
+}
+#endif
 
 class NativeBackend final : public Backend {
  public:
@@ -155,6 +172,7 @@ class NativeBackend final : public Backend {
     if (!spec.project.empty()) a.push_back("PAPERBOAT_PROJECT=" + spec.project.string());
     if (!spec.deps.empty()) a.push_back("PAPERBOAT_DEPS=" + spec.deps.string());
     if (!spec.source.empty()) a.push_back("PAPERBOAT_SOURCE=" + spec.source.string());
+    if (!spec.precompile_request.empty() && !spec.deps.empty()) a.push_back("PAPERBOAT_PRECOMPILE=" + (spec.deps / spec.precompile_request).string());
     if (spec.readonly) {
       a.push_back("PAPERBOAT_READONLY=1");
       if (temp_holds(spec.project) && !spec.work.empty()) a.push_back("TMPDIR=" + spec.work.string());
@@ -179,8 +197,9 @@ class NativeBackend final : public Backend {
     // sandbox-exec on macOS (already in argv). Neither: refused, never run with a writable project.
     std::unique_ptr<ReadOnlyProject> sandbox;
     if (spec.readonly) sandbox = std::make_unique<ReadOnlyProject>(readonly_of(spec), writable_of(spec));
-    const int pid = ProcessRunner::run_detached(argv, spec.work.empty() ? fs::path() : spec.work, {}, spec.log,
-                                                sandbox ? sandbox->in_child() : nullptr);
+    std::function<void()> in_child = sandbox ? sandbox->in_child() : nullptr;
+    if (spec.background) in_child = [then = std::move(in_child)] { lowest_priority(), then ? then() : void(); };
+    const int pid = ProcessRunner::run_detached(argv, spec.work.empty() ? fs::path() : spec.work, {}, spec.log, in_child);
     if (pid <= 0) throw std::runtime_error("could not start " + m.id() + " natively");
     Instance i{"native", spec.name, "running", -1, pid, spec.labels};
     {
@@ -188,6 +207,7 @@ class NativeBackend final : public Backend {
       fs::create_directories(state_);
       std::ofstream(state_ / (spec.name + ".json")) << to_json(i).dump() << "\n";
       logs_[spec.name] = spec.log;
+      if (spec.background) background_.insert(spec.name);
     }
     return i;
 #endif
@@ -197,11 +217,17 @@ class NativeBackend final : public Backend {
 #ifndef _WIN32
     const auto rec = read(name);
     if (rec && rec->pid > 0) {
-      ::kill(-rec->pid, SIGTERM);
-      for (int i = 0; i < 30 && alive(rec->pid); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-      if (alive(rec->pid)) {
+      // what it started too: a Julia that compiles may hang on SIGTERM and outlive the one that waited for it (paperboat#661)
+      const auto any = [&] { return alive(rec->pid) || ::kill(-rec->pid, 0) == 0; };
+      const bool background = [&] {  // it has nothing to end well
+        std::lock_guard lock(mutex_);
+        return background_.erase(name) > 0;
+      }();
+      ::kill(-rec->pid, background ? SIGKILL : SIGTERM);
+      for (int i = 0; i < 30 && any(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      if (any()) {
         ::kill(-rec->pid, SIGKILL);
-        for (int i = 0; i < 20 && alive(rec->pid); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        for (int i = 0; i < 20 && any(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
       }
     }
 #endif
@@ -349,6 +375,7 @@ class NativeBackend final : public Backend {
   std::mutex mutex_;
   std::map<std::string, int> exits_;
   std::map<std::string, fs::path> logs_;
+  std::set<std::string> background_;
 };
 
 }  // namespace

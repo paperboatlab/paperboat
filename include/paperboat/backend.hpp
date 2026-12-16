@@ -73,6 +73,12 @@ struct LaunchSpec {
   // The folder check (paperboat#1): paths in the container that must exist (or be a link) before the entry runs, one per
   // folder of the user's the lease mounts; the container exits 86 when one is missing (a folder its VM doesn't share).
   std::vector<std::string> checks;
+  // paperboatd's own work (a runtime's image, paperboat#661): the same sandbox and limits, the CPU only when nobody else
+  // wants it
+  bool background = false;
+  // A session or a station of a runtime with an image of its own ([precompile]): the file in the deps volume where it
+  // asks for one when it found none that loads ($PAPERBOAT_PRECOMPILE). "": it asks nobody.
+  std::string precompile_request;
   std::map<std::string, std::string> labels;
   fs::path log;                         // native: where output goes
 };

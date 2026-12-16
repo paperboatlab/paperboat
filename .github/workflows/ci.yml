@@ -362,7 +362,7 @@ jobs:
       - run: ctest --test-dir build -L station-host --output-on-failure
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45  # 25 to 29 on main: the container tests alone take 14 (their own limit is 25)
+    timeout-minutes: 48  # about 33 on main: the container tests alone take 17 (their own limit is 28)
     env:
       JOBS: 4  # the runner's cores; scripts default to 2 locally
       CXX: g++-14
@@ -402,7 +402,7 @@ jobs:
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh load "$RUNNER_TEMP/images.tar"
       - name: container tests (rootless podman)
         if: steps.changes.outputs.container != 'false'
-        timeout-minutes: 25  # past its own 20 (container-test.sh), the logs of a hang; this one is for the rest
+        timeout-minutes: 28  # past its own 23 (container-test.sh), the logs of a hang; this one is for the rest
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/container-test.sh -d yes  # each case's time
       - if: steps.changes.outputs.container != 'false' && steps.images.outputs.cache-hit != 'true'
         run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh save "$RUNNER_TEMP/images.tar"

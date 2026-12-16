@@ -669,6 +669,28 @@ TEST_CASE("[packages] user_check: the adds on a scratch copy first", "[manifest]
   CHECK(julia.scripts.at("user_check").find("JULIA_PKG_PRECOMPILE_AUTO") != std::string::npos);  // a resolve: the real add precompiles
 }
 
+TEST_CASE("[precompile]: what builds the runtime's own image, with the entries' program and flags", "[manifest][precompile]") {
+  CHECK(parse_manifest(kMinimal).precompile.empty());
+  CHECK_THROWS_WITH(parse_manifest(std::string(kMinimal) + "[precompile]\n"), ContainsSubstring("precompile.run"));
+  CHECK_THROWS_WITH(parse_manifest(std::string(kMinimal) + "[precompile]\nrun = ['x']\nwhen = 1\n"), ContainsSubstring("precompile.when"));
+  // an image made with other flags isn't loaded: Julia's is made by the julia and the flags its sessions and stations run
+  // with, natively and in the container (the thread count isn't part of an image)
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest& julia = *c.resolve("julia");
+  const auto program = [](const std::vector<std::string>& argv) {
+    std::vector<std::string> out;
+    for (const auto& a : argv) {
+      if (!a.starts_with("--threads=")) out.push_back(a);
+      if (a == "{lib}/serve.jl") break;
+    }
+    return out;
+  };
+  REQUIRE(julia.precompile.size() == 5);
+  for (const auto* entry : {&julia.entry, &julia.native_entry})
+    for (const char* mode : {"session", "station"}) CHECK(program(entry->at(mode)) == program(julia.precompile));
+}
+
 TEST_CASE("[deps] shared: one package volume for every project; off by default", "[manifest]") {
   CHECK_FALSE(parse_manifest(kMinimal).deps_shared);
   CHECK(parse_manifest(std::string(kMinimal) + "[deps]\nshared = true\n").deps_shared);
