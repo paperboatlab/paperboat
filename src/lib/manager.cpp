@@ -464,9 +464,13 @@ Backend* Manager::pick_backend(const Manifest& m, const std::string& want, const
   }
   std::string detail;
   for (const auto& d : details) detail += (detail.empty() ? "" : "; ") + d;
-  if (!cannot.empty() && stopped.empty() && failing.empty() && absent.empty() && refusing.empty() && machines.empty())
-    throw NoBackend(m.name + " " + m.version, cannot, "", detail);
-  if (!cannot.empty()) absent.push_back(m.native_requires);
+  if (!cannot.empty()) {
+    // no release for this system (omc on a Mac): its manifest's word says what to install (#680). An engine that is
+    // here is said as it is, podman's machine first; of the ones that aren't, podman alone, and only beside another
+    std::erase_if(absent, [](const std::string& name) { return name != "podman"; });
+    install_engine = absent.empty() ? "" : "podman (podman.io)";
+    if (stopped.empty() && failing.empty() && refusing.empty() && machines.empty()) throw NoBackend(m.name + " " + m.version, cannot, "", detail);
+  }
   std::vector<std::string> state;
   for (const auto& note : machines) state.push_back(note);
   if (!stopped.empty()) state.push_back(listed(stopped, "and") + (stopped.size() == 1 ? " is" : " are") + " installed but not running");
@@ -485,8 +489,10 @@ Backend* Manager::pick_backend(const Manifest& m, const std::string& want, const
   if (refusing.empty() && !install_native.empty() && !install_engine.empty()) fixes.push_back("install " + install_engine + " or " + install_native);
   else if (!install_engine.empty()) fixes.push_back("install " + install_engine);
   else if (refusing.empty() && !install_native.empty()) fixes.push_back("install " + install_native);
-  if (fixes.empty()) fixes.push_back("install podman (podman.io)");  // the engine Paperboat runs its images in first
-  throw NoBackend(m.name + " " + m.version, listed(state, "and"), fixes.size() == 2 ? fixes[0] + ", or " + fixes[1] : fixes[0], detail);
+  if (fixes.empty() && cannot.empty()) fixes.push_back("install podman (podman.io)");  // the engine Paperboat runs its images in first
+  std::string fix = fixes.empty() ? "" : fixes[0];  // none: podman's machine note says what to run
+  if (fixes.size() == 2) fix += ", or " + fixes[1];
+  throw NoBackend(m.name + " " + m.version, listed(state, "and"), fix, detail);
 }
 
 json Manager::acquire(const AcquireRequest& req, int client) { return acquire_once(req, client, false); }
