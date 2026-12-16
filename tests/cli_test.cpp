@@ -8612,6 +8612,198 @@ TEST_CASE("the fixture index with an app's package reads here: its app listed be
   fs::remove_all(kHome);
 }
 
+// ── an app installed from its GitHub release, once an index lists it (P9 PR 6): adopted by its package, or its package
+// installed in its place; a checkout stays as it was ──
+
+namespace {
+// kHome gone, with any read-only example a failed test left in it
+void wipe_home() {
+  std::error_code ec;
+  for (auto it = fs::recursive_directory_iterator(kHome, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+    if (!fs::is_symlink(it->path())) fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, ec);
+  fs::remove_all(kHome);
+}
+// A data folder whose apps.toml lists `app` by its GitHub repository, as Paperboat's does while no index has it
+fs::path release_apps(const std::string& app, int port) {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"" << app << "\"\nrepo = \"x/" << app << "\"\nlaunch = \"bin/serve\"\nport = " << port << "\n";
+  return data;
+}
+// `app install` of <app> <version> from its GitHub release: its folder, its marker with the version, no record. The
+// release has no app.toml, as those out today have none.
+void release_install(const fs::path& data, const std::string& app, const std::string& version, int port) {
+  const fs::path stage = kHome / "released", top = stage / (app + "-" + version), gh = kHome / "github";
+  fs::remove_all(stage);
+  fs::create_directories(stage);
+  fs::copy(app_release(app, version, port), top, fs::copy_options::recursive);
+  fs::remove(top / "app.toml");
+  std::ofstream(top / "stamp") << "installed from its release\n";  // gone if anything reinstalled it
+  const std::string file = app + "-" + version + ".tar.gz";
+  const fs::path tgz = kHome / "github-assets" / file;
+  fs::create_directories(tgz.parent_path());
+  REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", stage.string(), top.filename().string()}).ok());
+  fs::create_directories(gh / "repos" / "x" / app);
+  std::ofstream(gh / "repos" / "x" / app / "releases") << json{{{"tag_name", "v" + version}, {"html_url", "u"}, {"assets", {{{"name", file}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}}}}}}.dump();
+  const auto r = cli({"app", "install", app}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+}
+// A project folder with a file of the user's, and the app's session on it
+std::string open_project(const fs::path& data, const std::string& app, const fs::path& project) {
+  fs::create_directories(project);
+  if (!fs::exists(project / "mine.txt")) std::ofstream(project / "mine.txt") << "mine\n";
+  const auto r = cli({"app", "open", app, project.string(), "--no-open", "--json"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  return json::parse(r.stdout_text)["id"];
+}
+bool running(const fs::path& data, const std::string& session) {
+  return std::ranges::any_of(json::parse(cli({"session", "list", "--json"}, data).stdout_text), [&](const json& s) { return s["id"] == session; });
+}
+}  // namespace
+
+TEST_CASE("an app installed from its release: at the index's version it is adopted with nothing downloaded; update, uninstall and doctor work", "[cli][app][index-apps]") {
+  wipe_home();
+  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
+  release_install(data, "demoapp", "1.0.0", 30475);
+  CHECK(record("demoapp").is_null());
+  const std::string session = open_project(data, "demoapp", project);
+  const fs::path checkout = app_release("localapp", "0.1.0", 30480);
+  REQUIRE(cli({"app", "install", "localapp", "--from", checkout.string()}, data).ok());
+  app_entry(lab, "demoapp", "1.0.0", 30475);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  fs::remove_all(kWeb);  // nothing may be downloaded: the web is gone
+  fs::remove_all(kHome / "cache" / "sources");
+
+  // doctor says it, and how
+  auto r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 1.0.0 was installed from its GitHub release: package demoapp (index lab) has it"));
+  CHECK(packages_installed().empty());
+
+  r = cli({"package", "doctor", "--fix"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("adopted app demoapp 1.0.0 into package demoapp (index lab): nothing was downloaded"));
+  const auto pk = packages_installed();
+  REQUIRE(pk.size() == 1);
+  CHECK(pk[0]["name"] == "demoapp");
+  CHECK(pk[0]["version"] == "1.0.0");
+  CHECK(pk[0]["source"] == "index:lab demoapp@1.0.0");
+  CHECK(record("demoapp")["owner"] == "demoapp");
+  CHECK(fs::is_regular_file(kHome / "apps" / "demoapp" / "stamp"));  // never reinstalled
+  CHECK(fs::is_regular_file(kHome / "examples" / "demoapp" / "hello" / "example.toml"));  // from the app's own folder
+  // the app's folder stood for its archive in that install only: nothing of it is in the archive cache (review of #468)
+  CHECK((!fs::exists(kHome / "cache" / "sources") || fs::is_empty(kHome / "cache" / "sources")));
+  CHECK(record("localapp").is_null());  // a checkout: yours as it was, never a package's
+  const json list = json::parse(cli({"app", "list", "--json"}, data).stdout_text);
+  CHECK(app_named(list, "demoapp")["source"] == "index");
+  CHECK(app_named(list, "localapp")["source"] == "checkout");
+  CHECK(running(data, session));
+  // again: nothing more to do, though the release it came from has no app.toml to compare (QA of 0.6.0, N4)
+  r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text);
+  CHECK(r.ok());
+
+  // app update: as any package's, not while it runs
+  r = cli({"app", "update", "demoapp"}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demoapp is running"));
+  CHECK(running(data, session));
+  REQUIRE(cli({"app", "stop", "demoapp"}, data).ok());
+  app_entry(lab, "demoapp", "1.1.0", 30475);
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed()[0]["version"] == "1.1.0");
+  CHECK(slurp(project / "mine.txt") == "mine\n");
+  CHECK(running(data, open_project(data, "demoapp", project)));
+  REQUIRE(cli({"app", "stop", "demoapp"}, data).ok());
+
+  // an app.toml that isn't its index's: said
+  std::ofstream(kHome / "apps" / "demoapp" / "app.toml", std::ios::app) << "# changed here\n";
+  r = cli({"package", "doctor"}, data);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp's app.toml isn't the one index lab has for demoapp 1.1.0"));
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
+  CHECK(cli({"app", "uninstall", "localapp"}, data).ok());
+  CHECK(packages_installed().empty());
+  CHECK(record("demoapp").is_null());
+  CHECK(slurp(project / "mine.txt") == "mine\n");
+  wipe_home();
+}
+
+TEST_CASE("an app installed from its release, at a version the index hasn't: said, and app update installs its package; uninstall works as it is", "[cli][app][index-apps]") {
+  wipe_home();
+  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
+  app_entry(lab, "demoapp", "1.0.0", 30475);
+  const auto listed = [&] { REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok()); };
+  const auto unlisted = [&] { REQUIRE(cli({"index", "remove", "lab"}, data).ok()); };
+
+  // uninstalled as it is, before anything records or adopts it
+  release_install(data, "demoapp", "0.9.0", 30475);
+  listed();
+  REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
+  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
+  CHECK(record("demoapp").is_null());
+
+  unlisted();
+  release_install(data, "demoapp", "0.9.0", 30475);
+  const std::string session = open_project(data, "demoapp", project);
+  listed();
+  auto r = cli({"package", "doctor", "--fix"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 0.9.0 is in no index at that version (package demoapp has 1.0.0)"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat app update demoapp installs its package in its place"));  // said once: the fix line has the command
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("0.0): paperboat app update"));
+  CHECK(r.ok());  // an update to have is news, not a problem (QA of 0.6.0, N4)
+  CHECK(record("demoapp")["owner"] == "loose");
+  r = cli({"package", "doctor", "--json"}, data);
+  CHECK(r.ok());
+  CHECK(json::parse(r.stdout_text)["problems"].empty());
+  CHECK_THAT(json::parse(r.stdout_text)["notes"][0]["what"].get<std::string>(), ContainsSubstring("is in no index at that version"));
+  CHECK(packages_installed().empty());
+
+  // not while it runs: it stays as it was
+  r = cli({"app", "update", "demoapp"}, data, web());
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demoapp is running"));
+  CHECK(running(data, session));
+  CHECK(fs::is_regular_file(kHome / "apps" / "demoapp" / "stamp"));
+  REQUIRE(cli({"app", "stop", "demoapp"}, data).ok());
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed()[0]["version"] == "1.0.0");
+  CHECK(record("demoapp")["owner"] == "demoapp");
+  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp" / "stamp"));  // the package's copy took its place
+  CHECK(slurp(project / "mine.txt") == "mine\n");
+  CHECK(running(data, open_project(data, "demoapp", project)));
+  REQUIRE(cli({"app", "stop", "demoapp"}, data).ok());
+  r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text);
+  CHECK(r.ok());
+  REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
+  CHECK(packages_installed().empty());
+
+  // the first package command adopts one too, though it changes nothing of the app's
+  unlisted();
+  release_install(data, "demoapp", "1.0.0", 30475);
+  listed();
+  const fs::path other = package_folder("other", "[[addon]]\nkind = \"zed-kind\"\nname = \"z\"\nsource = { path = \"kits/kit-a\" }\n");  // waits
+  r = cli({"package", "install", "--from", other.string()}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("adopted app demoapp 1.0.0 into package demoapp"));
+  CHECK(record("demoapp")["owner"] == "demoapp");
+  REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
+  REQUIRE(cli({"package", "remove", "other"}, data).ok());
+  CHECK(slurp(project / "mine.txt") == "mine\n");
+  wipe_home();
+}
+
 // A paperboatd that is stopping (it was idle, or an update replaced it) refuses every acquire. The client library, and
 // so the paperboat command, asks the next one itself, on a new connection subscribed again as the old one was. A
 // stand-in paperboatd: its first connection refuses, its second grants.
