@@ -4,7 +4,7 @@
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync, spawn} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {createConnection} from 'node:net';
@@ -15,7 +15,7 @@ const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
 const home = tempHome('pb-goto-');
 const env = {
   ...process.env,
-  PAPERBOAT_BIN: bin,
+  PAPERBOAT_BIN: join(home, 'paperboat'), // the CLI, its `runtime list`s written down
   PAPERBOAT_HOME: home,
   PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
   PAPERBOAT_BACKENDS: 'native',
@@ -32,7 +32,14 @@ const again = (...more: string[]) =>
   );
 const on = (label: string) => expect(page.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-current', 'page');
 
+const listed = () => (existsSync(join(home, 'listed')) ? readFileSync(join(home, 'listed'), 'utf8').split('\n').length - 1 : 0);
+
 test.beforeAll(async () => {
+  writeFileSync(
+    join(home, 'paperboat'),
+    `#!/bin/sh\ncase " $* " in *" runtime list "*) echo x >> '${join(home, 'listed')}';; esac\nexec '${bin}' "$@"\n`,
+  );
+  chmodSync(join(home, 'paperboat'), 0o755);
   app = await electron.launch({args: args('--page', 'runtimes', '--runtime', 'omc'), env});
   page = await app.firstWindow();
 });
@@ -62,6 +69,20 @@ test('a second start takes the running Launcher to its page and runtime', async 
   await on('Runtimes');
   await expect(page.locator('.detail-name')).toContainText('julia');
   expect(app.windows()).toHaveLength(1); // the same window, focused
+});
+
+test('Runtimes reads its list again back from another window, and opened again: an engine started meanwhile shows (#687)', async () => {
+  for (const back of [
+    () => page.evaluate(() => void dispatchEvent(new Event('focus'))),
+    async () => {
+      await page.getByRole('button', {name: 'Apps', exact: true}).click();
+      await page.getByRole('button', {name: 'Runtimes', exact: true}).click();
+    },
+  ]) {
+    const before = listed();
+    await back();
+    await expect.poll(listed).toBeGreaterThan(before);
+  }
 });
 
 test('paperboat example open from a terminal: a window of the running Launcher, through its socket at its known path', async () => {
