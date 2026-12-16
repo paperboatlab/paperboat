@@ -3141,7 +3141,7 @@ std::vector<std::string> run_golden_check(const fs::path& example, const fs::pat
   return kind == "simplicial" ? compare_simplicial(got, want) : compare_results(got, want, check);
 }
 
-// The examples a word names: an example's folder, a folder of them (legacy/, build/ and node_modules/ left out), or an id.
+// The examples a word names: an example's folder, a folder of them (build/ and node_modules/ left out), or an id.
 struct NamedExample {
   std::string name;
   fs::path dir;
@@ -3164,7 +3164,7 @@ std::vector<NamedExample> examples_named(Args& a) {
     } else if (fs::is_directory(p, ec)) {
       for (auto it = fs::recursive_directory_iterator(p, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         const std::string n = it->path().filename().string();
-        if (it->is_directory() && (n == "legacy" || n == "build" || n == "node_modules" || n.starts_with("."))) it.disable_recursion_pending();
+        if (it->is_directory() && (n == "build" || n == "node_modules" || n.starts_with("."))) it.disable_recursion_pending();
         else if (n == "example.toml" && it->is_regular_file()) out.push_back({it->path().parent_path().lexically_relative(p).generic_string(), it->path().parent_path(), true});
       }
     } else {
