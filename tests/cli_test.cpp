@@ -8604,7 +8604,7 @@ TEST_CASE("the fixture index with an app's package reads here: its app listed be
   const auto r = cli({"app", "list", "--json"}, data);
   INFO(r.stderr_text);
   REQUIRE(r.ok());
-  CHECK(r.stderr_text.empty());  // nothing skipped: what 0.5.0 skips (scripts/old_client_index.sh), this one reads
+  CHECK(r.stderr_text.empty());  // nothing skipped: the entry in <version>/ reads too
   CHECK(app_named(json::parse(r.stdout_text), "fixapp")["label"] == "Fix");
   const json found = json::parse(cli({"package", "search", "--json"}, data).stdout_text);
   CHECK(found.size() == 2);
