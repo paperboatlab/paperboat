@@ -2078,15 +2078,11 @@ void drop_put_aside(std::size_t mark) {
   }
 }
 
-struct AppAdoption {
-  std::string what;
-  bool done = false;  // adopted or recorded; else a problem, and `fix` what to do
-  std::string fix;
-  bool note = false;  // news, not a problem (an update to have): doctor says it and still ends 0
+// What doctor says of an app that isn't as its index has it, and `fix` what to do.
+struct AppProblem {
+  std::string what, fix;
 };
-std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix);
-inline bool g_adopting = false;  // adopt_old_apps under way, or held off (app update installing an app's package in its place)
-std::vector<AppAdoption> apps_off_their_index();
+std::vector<AppProblem> apps_off_their_index();
 std::vector<toml::table> load_state();
 void save_state(const std::vector<toml::table>& rows);
 
@@ -2207,40 +2203,6 @@ int app_update(Args& a) {
     std::cout << app << " " << installed(app)["version"].get<std::string>() << (rel.is_null() ? ": nothing newer on " + ch + "\n" : " installed\n");
     return 0;
   }
-  // installed before 0.6.0 and in an index (P9): adopted at its version if its package has it, else its package
-  // installed in its place (the app as it was comes back if that fails)
-  if (app_package(app).empty() && i["from"].get<std::string>().empty())
-    if (const auto x = index_app(app)) {
-      for (const auto& d : adopt_old_apps(a, true))
-        if (d.done) std::cerr << "paperboat: " << d.what << "\n";
-      if (app_package(app).empty()) {
-        if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
-        auto rows = load_state();
-        const auto rec = std::ranges::find_if(rows, [&](const toml::table& r) { return r["kind"].value_or(std::string()) == "app" && r["name"].value_or(std::string()) == app; });
-        std::optional<toml::table> loose;
-        if (rec != rows.end()) loose = *rec, rows.erase(rec), save_state(rows);  // the package's install takes its place
-        Args sub = as_command(a, "package.install", {x->package});
-        g_adopting = true;  // its record is gone on purpose: not recorded again on the way
-        try {
-          StdoutToStderr quiet;
-          const int code = package_install(sub);
-          g_adopting = false;
-          if (code != 0) throw say("paperboat.msg.package-not-installed", {{"package", x->package}}, code);
-        } catch (...) {
-          g_adopting = false;
-          if (loose) {
-            auto back = load_state();
-            back.push_back(*loose);
-            save_state(back);
-          }
-          throw;
-        }
-        reinstall_hosted_by(a, app);
-        if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", true}, {"package", x->package}}), 0;
-        std::cout << app << " " << installed(app)["version"].get<std::string>() << " installed (package " << x->package << ", index " << x->index << ")\n";
-        return 0;
-      }
-    }
   if (const std::string package = app_package(app); !package.empty() && i["from"].get<std::string>().empty()) {  // its package's update (P9)
     const std::string was = i["version"].get<std::string>();
     if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
@@ -2310,7 +2272,7 @@ int app_uninstall(Args& a) {
     }
     drop_pins(a, app);
     remove_app(app);
-    auto rows = load_state();  // its record as a loose app add-on (a checkout, or one from before 0.6.0)
+    auto rows = load_state();  // its record as a loose app add-on (a checkout, or one an earlier paperboat recorded)
     if (std::erase_if(rows, [&](const toml::table& r) { return r["kind"].value_or(std::string()) == "app" && r["name"].value_or(std::string()) == app; }) > 0)
       save_state(rows);
   }
@@ -5127,11 +5089,6 @@ int package_doctor(Args& a) {
     }
   for (const auto& u : cut_short)
     if (!u.value("fixed", false)) problems.push_back(u);
-  json notes = json::array();  // news, not problems: an update to have
-  for (const auto& d : adopt_old_apps(a, fix))  // apps from before 0.6.0 (P9): recorded, adopted by their index package
-    if (d.done) fixed.push_back(d.what);
-    else if (d.note) notes.push_back({{"what", d.what}, {"fix", d.fix}});
-    else problem(d.what, d.fix);
   for (const auto& d : apps_off_their_index()) problem(d.what, d.fix);
   {  // an installed app whose folder isn't there (QA of 0.6.0, N1): a checkout moved or deleted, a link to nothing
     std::error_code aec;
@@ -5404,9 +5361,8 @@ int package_doctor(Args& a) {
     save_state(rows);
   }
   const int code = problems.empty() ? 0 : 1;
-  if (a.json_out) return print_json({{"problems", problems}, {"fixed", fixed}, {"notes", notes}, {"from_hubs", from_hubs}}), code;
+  if (a.json_out) return print_json({{"problems", problems}, {"fixed", fixed}, {"from_hubs", from_hubs}}), code;
   for (const auto& f : fixed) std::cout << f.get<std::string>() << "\n";
-  for (const auto& n : notes) std::cout << "· " << n["what"].get<std::string>() << "\n    " << n["fix"].get<std::string>() << "\n";
   for (const auto& p : problems) std::cout << "✗ " << p["what"].get<std::string>() << "\n    " << p["fix"].get<std::string>() << "\n";
   if (problems.empty() && fixed.empty()) std::cout << "Nothing to fix: every app package is where its record says.\n";
   return code;
@@ -6362,14 +6318,9 @@ std::string in_subdir(const std::string& repo, const std::string& subdir, const 
 // one top folder kept there. The add-on is that folder, or its `subdir`: one download serves every add-on that names
 // the archive (an app and its examples). https only; the tests' PAPERBOAT_TEST_HTTPS=<file:// folder> stands in for
 // the web (https://host/path is <folder>/host/path), and the SHA-256 is checked all the same.
-// sha256 → the folder that stands for that archive in this command only: an app from before 0.6.0 adopted by its
-// package, its examples from its own folder (adopt_old_apps). Never the cache, which holds only checked downloads.
-std::map<std::string, fs::path> g_seeded_archives;
-
 fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   static const std::regex kSha("[0-9a-f]{64}");
   if (!std::regex_match(sha256, kSha)) throw say("paperboat.msg.archive-bad-sha", {{"url", url}}, 2);
-  if (const auto it = g_seeded_archives.find(sha256); it != g_seeded_archives.end()) return it->second;
   const fs::path sources = paths::home() / "cache" / "sources", kept = sources / sha256;
   const auto top = [](const fs::path& dir, std::vector<std::string>* names = nullptr) -> fs::path {
     std::vector<fs::path> in;
@@ -6422,117 +6373,9 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   return t;
 }
 
-// Apps installed before 0.6.0 (P9, pb#261): a marker in <home>/apps/<app>.toml and no record. Each is recorded as a loose
-// `app` add-on (a checkout stays one, yours), and one whose index package has its version is adopted by that package, as
-// toolkits were in P2: the package installs by name at that version with the app already there (its plan adopts it), and
-// its add-ons from the app's own archive (its examples) are taken from the app's folder, handed to that install in place
-// of the archive (never put in the archive cache), so nothing is downloaded or reinstalled. `fix` false: only what it would do, as problems.
-std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
-  std::vector<AppAdoption> out;
-  if (g_adopting) return out;
-  g_adopting = true;
-  struct Done {
-    ~Done() { g_adopting = false; }
-  } done;
-  std::error_code ec;
-  for (const auto& f : fs::directory_iterator(paths::home() / "cache" / "sources", ec))  // a stopped adoption's seed
-    if (const std::string n = f.path().filename().string(); n.starts_with(".adopt-")) {
-      const long pid = std::strtol(n.c_str() + 7, nullptr, 10);
-      if (pid <= 0 || (::kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH)) fs::remove_all(f.path(), ec);
-    }
-  std::vector<std::string> apps;
-  for (const auto& f : fs::directory_iterator(paths::home() / "apps", ec))
-    if (f.path().extension() == ".toml" && !f.path().filename().string().starts_with(".")) apps.push_back(f.path().stem().string());
-  if (apps.empty()) return out;
-  std::ranges::sort(apps);
-  const auto kinds = declared_kinds();
-  const auto h = std::ranges::find_if(kinds, [](const KindHandler& k) { return k.via == "app"; });
-  if (h == kinds.end()) return out;
-  const auto is_app = [&](const std::string& app) {
-    return [&, app](const toml::table& r) {
-      return r["kind"].value_or(std::string()) == h->kind && r["name"].value_or(std::string()) == app && r["project"].value_or(std::string()).empty();
-    };
-  };
-  for (const auto& app : apps) {
-    const json inst = installed(app);
-    if (inst.is_null()) continue;
-    const std::string version = inst["version"].get<std::string>(), from = inst["from"].get<std::string>();
-    if (!from.empty()) continue;  // a checkout: yours, as it was
-    const auto x = index_app(app);
-    if (!x) continue;  // no index has it: it stays as it was installed
-    auto rows = load_state();
-    const auto row = std::ranges::find_if(rows, is_app(app));
-    if (row != rows.end() && (*row)["owner"].value_or(std::string("loose")) != "loose") continue;  // a package's already
-    if (row == rows.end() && fix) {  // recorded as it was installed, so its package can adopt it, or app update replace it
-      toml::table t{{"kind", h->kind}, {"name", app}, {"owner", "loose"}, {"by", h->by}, {"source", "release " + version}, {"added", now_utc()}};
-      if (!version.empty()) t.insert("version", version);
-      rows.push_back(t);
-      save_state(rows);
-    }
-    std::optional<IndexEntry> entry;
-    for (const auto& li : load_indexes(false))
-      if (li.source.name == x->index)
-        for (const auto& e : li.index.entries)
-          if (e.name() == x->package && e.version() == version) entry = e;
-    if (!entry) {
-      out.push_back({"app " + app + " " + version + " is in no index at that version (package " + x->package + " has " + x->version + ")",
-                     false, "paperboat app update " + app + " installs its package in its place", true});
-      continue;
-    }
-    if (!fix) {
-      out.push_back({"app " + app + " " + version + " was installed from its GitHub release: package " + x->package + " (index " + x->index + ") has it", false,
-                     "paperboat package doctor --fix adopts it into its package, with nothing downloaded"});
-      continue;
-    }
-    // the add-ons of its own archive (its examples): from the app's folder, copied to a folder of this command's own
-    // (<home>/cache/sources/.adopt-<pid>, a name the cache never takes) and handed to this install only, in place of
-    // the archive. The cache itself holds only checked downloads (review of #468). A link out of it is refused.
-    fs::path seeded;
-    std::string seeded_sha;
-    const auto own = std::ranges::find_if(entry->manifest.addons, [&](const Addon& y) { return y.kind == h->kind; });
-    if (own != entry->manifest.addons.end() && own->source.type == "url" &&
-        !fs::is_regular_file(paths::home() / "cache" / "sources" / (own->source.sha256 + ".ok"), ec)) {  // checked before: that one
-      seeded = paths::home() / "cache" / "sources" / (".adopt-" + std::to_string(::getpid()));
-      seeded_sha = own->source.sha256;
-      fs::remove_all(seeded, ec);
-      const fs::path top = seeded / (app + "-" + version);
-      fs::create_directories(top, ec);
-      for (const Addon& y : entry->manifest.addons)
-        if (&y != &*own && y.source.type == "url" && y.source.sha256 == own->source.sha256 && !y.source.subdir.empty() &&
-            fs::is_directory(app_dir(app) / y.source.subdir, ec)) {
-          fs::create_directories((top / y.source.subdir).parent_path());
-          fs::copy(app_dir(app) / y.source.subdir, top / y.source.subdir, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
-        }
-      try {
-        refuse_links_out(top, "app");
-      } catch (const Failure& f) {
-        fs::remove_all(seeded, ec);
-        out.push_back({"app " + app + " " + version + " couldn't be adopted into package " + x->package + ": " + f.what(), false, "paperboat app update " + app});
-        continue;
-      }
-      g_seeded_archives[seeded_sha] = top;
-    }
-    const std::string subject = g_subject;
-    Args sub = as_command(a, "package.install", {x->package + "@" + version});
-    sub.opt["--index"] = x->index;
-    try {
-      StdoutToStderr quiet;
-      package_install(sub);
-      auto after = load_state();  // installed from its release, not yours: it goes with its package
-      if (const auto r = std::ranges::find_if(after, is_app(app)); r != after.end() && r->contains("yours")) r->erase("yours"), save_state(after);
-      out.push_back({"adopted app " + app + " " + version + " into package " + x->package + " (index " + x->index + "): nothing was downloaded", true, ""});
-    } catch (const std::exception& e) {
-      out.push_back({"app " + app + " " + version + " couldn't be adopted into package " + x->package + ": " + e.what(), false, "paperboat app update " + app});
-    }
-    if (!seeded.empty()) g_seeded_archives.erase(seeded_sha), fs::remove_all(seeded, ec);
-    g_subject = subject;
-  }
-  return out;
-}
-
 // What doctor says of the apps of index packages (P9): an installed app whose app.toml isn't its index's for its version.
-std::vector<AppAdoption> apps_off_their_index() {
-  std::vector<AppAdoption> out;
+std::vector<AppProblem> apps_off_their_index() {
+  std::vector<AppProblem> out;
   std::vector<LoadedIndex> indexes;
   for (const auto& r : load_all().packages) {
     const std::string src = r["source"].value_or(std::string()), package = r["name"].value_or(std::string()), version = r["version"].value_or(std::string());
@@ -6548,7 +6391,7 @@ std::vector<AppAdoption> apps_off_their_index() {
               if (std::error_code aec; x.kind == "app" && !installed(x.name).is_null() && installed(x.name)["from"].get<std::string>().empty() &&
                                        fs::is_regular_file(app_dir(x.name) / "app.toml", aec) &&
                                        read_file(app_dir(x.name) / "app.toml") != read_file(e.app_toml))
-                out.push_back({"app " + x.name + "'s app.toml isn't the one index " + index + " has for " + package + " " + version, false,
+                out.push_back({"app " + x.name + "'s app.toml isn't the one index " + index + " has for " + package + " " + version,
                                "paperboat package remove " + package + ", then install it again"});
   }
   return out;
@@ -6556,9 +6399,6 @@ std::vector<AppAdoption> apps_off_their_index() {
 
 int package_install(Args& a) {
   if (!a.has("--dry-run")) heal_updates(a, true);
-  if (!a.has("--dry-run"))  // apps from before 0.6.0, on the first package command (P9)
-    for (const auto& d : adopt_old_apps(a, true))
-      if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   if (!a.has("--from") && !a.arg(0).empty()) {  // by name, from the indexes
     std::vector<std::string> chain;
     auto indexes = load_indexes();
@@ -7436,8 +7276,6 @@ void drop_pins(Args& a, const std::string& app, const json& keep) {
 
 int package_remove(Args& a) {
   heal_updates(a, true);
-  for (const auto& d : adopt_old_apps(a, true))  // apps from before 0.6.0, on the first package command (P9)
-    if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   const std::string name = need_arg(a, "package");
   test_hold("remove");
   if (const auto r = package_record(name); r && !pinned_by(*r).empty())
@@ -7566,8 +7404,6 @@ json heal_updates(Args& a, bool fix) {
 int package_update(Args& a) {
   refuse_update_version(a);
   heal_updates(a, true);
-  for (const auto& d : adopt_old_apps(a, true))  // apps from before 0.6.0, on the first package command (P9)
-    if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   std::vector<std::string> names = a.pos;
   {
     const State first = load_all();
