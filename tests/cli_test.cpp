@@ -1262,6 +1262,8 @@ struct OldDaemon {
            "    r = json.loads(line)\n    op = r['op']\n    open(said, 'a').write(json.dumps(r) + '\\n')\n"
            "    if op == 'hello': res = {'protocol': 'paperboat-control/0', 'version': '0.0.1', 'pid': os.getpid()}\n"
            "    elif op == 'ps': res = [lease] if busy else []\n"
+           "    elif op == 'shutdown' and busy and r.get('args', {}).get('if_idle'):\n"
+           "      f.write(json.dumps({'id': r['id'], 'ok': False, 'error': 'a runtime runs'}) + '\\n'); f.flush(); continue\n"
            "    elif op == 'shutdown': os.unlink(path); res = {}\n"
            "    else: f.write(json.dumps({'id': r['id'], 'ok': False, 'error': 'old: no ' + op}) + '\\n'); f.flush(); continue\n"
            "    f.write(json.dumps({'id': r['id'], 'ok': True, 'result': res}) + '\\n'); f.flush()\n"
@@ -1314,7 +1316,6 @@ TEST_CASE("a paperboatd of another version is restarted when nothing runs in it,
     REQUIRE(r.ok());
     CHECK(json::parse(r.stdout_text)[0]["id"] == "l1");  // the old one's
     CHECK_FALSE(old.ended());
-    CHECK_THAT(old.ops(), !ContainsSubstring("shutdown"));
     CHECK(r.stderr_text == "paperboatd 0.0.1 still runs, not " + version.substr(0, version.size() - 1) +
                                " as this paperboat: 1 runtime runs in it; paperboat daemon stop restarts it and ends that runtime\n");
     // daemon status says it too (about asks runtimes.list, which this one lacks)
@@ -1334,7 +1335,6 @@ TEST_CASE("daemon stop --if-idle stops paperboatd only when nothing runs in it",
     CHECK(r.exit_code == 1);
     CHECK(r.stdout_text == "paperboatd 0.0.1 keeps running: 1 runtime runs in it\n");
     CHECK_FALSE(old.ended());
-    CHECK_THAT(old.ops(), !ContainsSubstring("shutdown"));
   }
   fs::remove(kHome / "run" / "control.sock");
   {
@@ -7690,20 +7690,14 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   r = check({"--base", "HEAD~1"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("packages/tk/1.0.0.toml is published"));
-  // moved byte for byte to 1.0.0/paperboat-package.toml, where 0.5.0 never reads it (QA of 0.6.0, NB3): the same entry
+  // and so is a moved one: a published entry stays where it is
   git(idx, {"reset", "-q", "--hard", "HEAD~1"});
   fs::create_directories(idx / "packages" / "tk" / "1.0.0");
   git(idx, {"mv", "packages/tk/1.0.0.toml", "packages/tk/1.0.0/paperboat-package.toml"});
   git(idx, {"commit", "-q", "-m", "move"});
   r = check({"--base", "HEAD~1"});
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.ok());
-  std::ofstream(idx / "packages" / "tk" / "1.0.0" / "paperboat-package.toml", std::ios::app) << "# changed\n";
-  git(idx, {"commit", "-q", "-am", "move and change"});
-  r = check({"--base", "HEAD~2"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("packages/tk/1.0.0.toml is published"));
-  git(idx, {"reset", "-q", "--hard", "HEAD~1"});
   entry(commit);  // and both: one version, one entry
   r = check();
   CHECK(r.exit_code == 1);

@@ -364,10 +364,7 @@ std::size_t stop_paperboatd(Args& a, bool if_idle) {
   try {
     ControlClient c(a.socket(), false);
     pid = c.call("hello")["pid"].get<pid_t>();
-    // one before 0.5.0 stops whatever if_idle says: its ps is asked first; one since refuses the stop itself when a
-    // runtime started meanwhile
-    if (if_idle)
-      if (const auto n = running_in(c.call("ps"))) return n;
+    // paperboatd refuses the stop itself when a runtime runs in it
     try {
       c.call("shutdown", if_idle ? json{{"if_idle", true}} : json::object());
     } catch (const ControlError&) {
@@ -1543,15 +1540,12 @@ std::vector<json> sessions_of(const std::string& app) {
 }
 
 // The Launcher that opens an app's page in a Paperboat window (plans/2026-11-26_11-05_one_file_workflow.md):
-// $PAPERBOAT_LAUNCHER (a program; "browser" for none), paperboat-launcher on PATH, the rpm's own
-// /opt/paperboat-launcher (its /usr/bin link is gone after an update from 0.2.0~beta.12 or older: their %postun
-// removes it), the dmg's app in /Applications or ~/Applications on a Mac, or the dev checkout's apps/launcher beside
-// build/ with its Electron. Empty: the browser.
+// $PAPERBOAT_LAUNCHER (a program; "browser" for none), paperboat-launcher on PATH, the dmg's app in /Applications or
+// ~/Applications on a Mac, or the dev checkout's apps/launcher beside build/ with its Electron. Empty: the browser.
 std::vector<std::string> launcher() {
   if (const char* v = std::getenv("PAPERBOAT_LAUNCHER"); v && *v)
     return std::string(v) == "browser" ? std::vector<std::string>{} : std::vector<std::string>{v};
   if (const auto w = which("paperboat-launcher"); !w.empty()) return {w};
-  if (const fs::path opt = "/opt/paperboat-launcher/paperboat-launcher"; ::access(opt.c_str(), X_OK) == 0) return {opt.string()};
 #ifdef __APPLE__
   std::vector<fs::path> apps = {"/Applications"};
   if (const char* home = std::getenv("HOME"); home && *home) apps.push_back(fs::path(home) / "Applications");

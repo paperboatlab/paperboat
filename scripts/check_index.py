@@ -4,9 +4,8 @@ checks a Paperboat index's CI runs (pb#256)
 
 Each add-on's pinned git source must still be what its tag points at (a tag gone or moved fails: the install
 would be refused). With --base (the index is a git repository, e.g. a PR's base), a packages/<name>/<version>.toml
-that already existed at that revision must be unchanged: a published version is never rewritten, add a new one. It may
-move, byte for byte, to packages/<name>/<version>/paperboat-package.toml, where a Paperboat before 0.6.0 never reads it
-(QA of 0.6.0, NB3); one version has one entry.
+that already existed at that revision must be unchanged: a published version is never rewritten, add a new one; one
+version has one entry.
 With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
 key recorded for it there: a Paperboat without it refuses the index, so the key ships in a release first.
 Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, pb#296) must say its `description` and
@@ -377,18 +376,7 @@ def rewritten(root: Path, base: str) -> list[str]:
     out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--no-renames", base, "HEAD", "--", "packages"],
                          check=True, capture_output=True, text=True).stdout
     changes = [line.split("\t", 1) for line in out.splitlines()]
-    added = {path for status, path in changes if status == "A"}
-
-    def moved(path: str) -> bool:
-        """<version>.toml moved, byte for byte, to <version>/paperboat-package.toml, where 0.5.0 doesn't read it (NB3)"""
-        to = path.removesuffix(".toml") + "/paperboat-package.toml"
-        if not path.endswith(".toml") or to not in added:
-            return False
-        was = subprocess.run(["git", "-C", str(root), "show", f"{base}:{path}"], check=True, capture_output=True).stdout
-        return was == subprocess.run(["git", "-C", str(root), "show", f"HEAD:{to}"], check=True, capture_output=True).stdout
-
-    return [f"{path} is published: add a new version instead of changing it"
-            for status, path in changes if status != "A" and not (status == "D" and moved(path))]
+    return [f"{path} is published: add a new version instead of changing it" for status, path in changes if status != "A"]
 
 
 # One Ed25519 key, its .pub comment allowed (printable, one line) and dropped: as paperboat reads it (kSshEd25519).
