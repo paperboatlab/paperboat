@@ -148,6 +148,7 @@ export function Apps({
                   more={more(a)}
                   channel={channel}
                   runtimes={runtimes?.runtimes}
+                  order={runtimes?.order}
                   picked={want?.app === a.name}
                   onPackage={onPackage}
                   session={sessions.find(s => s.app === a.name)}
@@ -293,6 +294,7 @@ function AppCard({
   more,
   channel,
   runtimes,
+  order,
   session,
   job,
   picked,
@@ -308,6 +310,7 @@ function AppCard({
   more: string;
   channel: string;
   runtimes?: Runtime[];
+  order?: string[];
   session?: Session;
   job?: string;
   picked?: boolean;
@@ -410,7 +413,7 @@ function AppCard({
         <dt>Runtimes</dt>
         <dd>
           {a.runtimes.map(r => (
-            <Tag key={r}>{runtimeTag(r, runtimes)}</Tag>
+            <Tag key={r}>{runtimeTag(r, runtimes, order)}</Tag>
           ))}
         </dd>
       </dl>
