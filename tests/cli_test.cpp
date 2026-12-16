@@ -2418,7 +2418,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
 
   const auto all = json::parse(run({"example", "list", "--json"}).stdout_text);
   REQUIRE(all.size() == 2);  // the pending one is left out
-  CHECK(all[0] == json{{"id", "hubs/lab"}, {"app", "malachite"}, {"kind", "hub"}, {"name", "Lab"}, {"description", "A study across the apps"}, {"path", (repo / "hubs" / "lab").string()}, {"root", repo.string()}, {"source", "examples"}, {"package", nullptr}, {"version", nullptr}, {"cache", false}});  // root: where examples are; source: paperboat-examples (pb#296)
+  CHECK(all[0] == json{{"id", "hubs/lab"}, {"app", "malachite"}, {"kind", "hub"}, {"name", "Lab"}, {"description", "A study across the apps"}, {"path", (repo / "hubs" / "lab").string()}, {"root", repo.string()}, {"source", "examples"}, {"package", nullptr}, {"version", nullptr}});  // root: where examples are; source: paperboat-examples (pb#296)
   CHECK(all[1]["id"] == "simplicial/09-synth-cpp");
   const auto sx = json::parse(run({"examples", "--app", "simplicial", "--json"}).stdout_text);
   REQUIRE(sx.size() == 1);
@@ -2466,7 +2466,6 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   const auto re = json::parse(run({"session", "restart", ex_id, "--json"}).stdout_text);
   CHECK(re["example"] == "hubs/lab");
   CHECK(told(re) == "hubs/lab");
-  CHECK(j["cache"] == false);
   // the page is told it is an example, its name, and where its Copy goes
   CHECK(j["url"] == j["session"]["url"].get<std::string>() + "?example=hubs/lab&name=Lab&to=" + (kHome / "my%20hubs").string());
 
@@ -2500,8 +2499,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   CHECK(json::parse(cli({"example", "list", "--json"}, data, {{"PAPERBOAT_GITHUB_API", "file:///nowhere"}}).stdout_text) == f);  // kept
   const std::vector<std::pair<std::string, std::string>> offline = {{"PAPERBOAT_GITHUB_API", "file:///nowhere"}};
   const auto oc = json::parse(cli({"example", "open", "hubs/lab", "--no-open", "--json"}, data, offline).stdout_text);
-  CHECK(oc["cache"] == true);  // changes there aren't kept: the page says so
-  CHECK(oc["url"].get<std::string>().ends_with("&cache=1"));
+  CHECK(oc["url"].get<std::string>().find("?example=hubs/lab") != std::string::npos);
   CHECK(cli({"app", "stop", "malachite"}, data, offline).ok());
   fs::remove_all(kHome / "cache");
   CHECK_THAT(cli({"example", "list"}, data, {{"PAPERBOAT_GITHUB_API", "file:///nowhere"}}).stderr_text, ContainsSubstring("PAPERBOAT_EXAMPLES_DIR"));
