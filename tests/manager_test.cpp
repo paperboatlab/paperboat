@@ -43,6 +43,7 @@ struct Fake final : Backend {
   std::atomic<int> probes = 0;
   Availability probe() override {
     ++probes;
+    if (while_probing) while_probing();
     if (probe_times_out) {  // podman info got no answer: a machine that hangs
       Availability a;
       a.installed = true;
@@ -57,6 +58,7 @@ struct Fake final : Backend {
   }
   bool installed = false;  // here, but not running (set before the manager probes)
   std::atomic<bool> probe_times_out = false;
+  std::function<void()> while_probing;  // during a probe, before it answers (set before another thread may probe)
   std::string vm, arch;    // what it runs in ("Colima"), its CPU
   std::string image_cpu;   // what image_arch() says
   std::string image_arch(const Manifest&) override { return image_cpu; }
@@ -2298,6 +2300,80 @@ TEST_CASE("a probe that timed out is remembered a while: the leases meanwhile do
   CHECK(colima.docker->probes == 1);   // paperboatd's start only
   CHECK(machine.podman->probes == 1);
   CHECK(machine.manager->backends()[0]["reason"] == "podman's machine podman-machine-default isn't answering: podman info timed out");
+}
+
+// #687: what paperboatd found at its start stood until it was restarted: docker started as the advice says was never noticed.
+TEST_CASE("on Linux an engine started after paperboatd is noticed, and a lease waits for no probe while one runs", "[manager]") {
+  // installed, not running as paperboatd starts; native_here: the host's own program is on PATH
+  const auto rig = [](bool native_here, const std::function<void(Fake&, Fake&)>& engines) {
+    return std::make_unique<MacRig>(false, native_here, Manifest{}, "linux", engines, fs::path{}, /*with_docker=*/true);
+  };
+  const auto docker_of = [](const json& listed) { return listed[1]; };
+
+  SECTION("docker, no podman: the list says it runs, and the next lease uses it") {
+    auto r = rig(false, [](Fake& podman, Fake& docker) { podman.ok_ = false, docker.installed = true; });
+    CHECK_THROWS_WITH(r->manager->acquire(r->req("session"), 1), Catch::Matchers::ContainsSubstring("start docker"));
+    r->manager->runtimes();
+    CHECK(docker_of(r->manager->backends())["available"] == false);
+    r->docker->installed = false;  // started
+    SECTION("listed") {
+      CHECK(r->manager->runtimes()["runtimes"][0]["backends"]["docker"]["usable"] == true);
+      CHECK(docker_of(r->manager->backends())["available"] == true);
+    }
+    SECTION("leased, with no list before") { CHECK(r->manager->acquire(r->req("session"), 1)["backend"] == "docker"); }
+    SECTION("pulled, with no list before") { CHECK_NOTHROW(r->manager->pull("julia", "", nullptr)); }
+  }
+  SECTION("podman that failed, then answers: before the host's own program") {
+    auto r = rig(true, [](Fake& podman, Fake& docker) { podman.installed = true, docker.ok_ = false; });
+    CHECK(r->manager->acquire(r->req("session"), 1)["backend"] == "native");
+    r->podman->installed = false;
+    CHECK(r->manager->acquire(r->req("session"), 2)["backend"] == "podman");
+  }
+  SECTION("an engine runs: a lease probes neither it nor the one that doesn't") {
+    auto r = rig(true, [](Fake& podman, Fake&) { podman.installed = true; });
+    for (int i = 0; i < 3; ++i) CHECK(r->manager->acquire(r->req("session"), i + 1)["backend"] == "docker");
+    CHECK(r->podman->probes == 1);  // paperboatd's start only
+    CHECK(r->docker->probes == 1);
+  }
+  SECTION("one that gives no answer isn't waited for by a lease the host's own program serves") {
+    MacOptions soon([](ManagerOptions& o) { o.remember_failure = std::chrono::seconds(0); });
+    auto r = rig(true, [](Fake& podman, Fake& docker) { podman.probe_times_out = true, docker.ok_ = false; });
+    CHECK(r->manager->acquire(r->req("session"), 1)["backend"] == "native");
+    CHECK(r->podman->probes == 1);
+    r->podman->probe_times_out = false;
+    r->manager->runtimes();  // the list looks
+    CHECK(r->manager->acquire(r->req("session"), 2)["backend"] == "podman");
+  }
+  SECTION("the probe is never under the manager's lock, and those who ask meanwhile share the next") {
+    auto r = rig(false, [](Fake& podman, Fake& docker) { podman.ok_ = false, docker.installed = true; });
+    std::promise<void> probing, go;
+    std::atomic<bool> first = true;
+    r->docker->while_probing = [&, gate = go.get_future().share()] {
+      if (first.exchange(false)) probing.set_value();
+      gate.wait();
+    };
+    std::vector<std::future<void>> asked;
+    const auto ask = [&] { asked.push_back(std::async(std::launch::async, [&] { r->manager->runtimes(); })); };
+    ask();
+    REQUIRE(probing.get_future().wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    auto ps = std::async(std::launch::async, [&] { return r->manager->ps(); });
+    CHECK(ps.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    for (int i = 0; i < 4; ++i) ask();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));  // they wait for the one under way
+    go.set_value();
+    for (auto& a : asked) a.get();
+    CHECK(r->docker->probes <= 1 + 1 + 1);  // the start's, the one under way, and one for all who asked meanwhile
+  }
+}
+
+// #687: "usable" said true for a runtime whose program isn't on PATH, so an app couldn't tell that Julia can't run
+TEST_CASE("natively a runtime is usable only with its program on PATH", "[manager]") {
+  for (const bool here : {true, false}) {
+    MacRig rig(false, here, {}, "linux", [](Fake& podman, Fake&) { podman.ok_ = false; });
+    const json native = rig.manager->runtimes()["runtimes"][0]["backends"]["native"];
+    CHECK(native["usable"] == here);
+    CHECK(native["ready"] == here);
+  }
 }
 
 TEST_CASE("runtime list says a runtime runs in podman when its stopped machine would be started, not natively", "[manager]") {
