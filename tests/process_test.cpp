@@ -353,3 +353,27 @@ TEST_CASE("process: a timed-out command can be sent SIGTERM first, and ends on i
   std::filesystem::remove(said);
 }
 #endif
+
+#ifndef _WIN32
+// What runtime.cancel stops natively: a runtime's process group, those working in a folder, never its leader
+TEST_CASE("process: in_group_under finds a group's processes working in a folder, not its leader") {
+  const std::filesystem::path w = std::filesystem::temp_directory_path() / ("pb-process-group-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(w / "sub");
+  const std::filesystem::path real = std::filesystem::canonical(w);
+  const int leader = ProcessRunner::run_detached(
+      {"sh", "-c", "cd /; (cd \"$0/sub\" && exec sleep 30) & (cd \"$0\" && exec sleep 30) & (exec sleep 30) & wait", real.string()},
+      real, {}, {});
+  REQUIRE(leader > 0);
+  std::vector<int> found;
+  for (int i = 0; i < 50 && found.size() != 2; ++i) {  // the subshells move to their folders as they start
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    found = ProcessRunner::in_group_under(leader, real);
+  }
+  CHECK(found.size() == 2);  // the two in it; not the one in /, nor the shell that leads
+  CHECK(std::ranges::find(found, leader) == found.end());
+  CHECK(ProcessRunner::in_group_under(leader, real, {"sleep"}).empty());  // a runtime's own, by name: never
+  ProcessRunner::kill_pgid(leader, SIGKILL, 500);
+  ::waitpid(leader, nullptr, 0);
+  std::filesystem::remove_all(w);
+}
+#endif

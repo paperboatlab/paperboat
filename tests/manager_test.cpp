@@ -178,6 +178,14 @@ struct Fake final : Backend {
   std::chrono::milliseconds signal_delay{0};
   std::vector<std::pair<std::string, int>> signals;
   std::vector<std::string> remove_command(const Instance& i) const override { return {"rm", i.name}; }
+  std::vector<std::pair<std::string, std::string>> cancels;  // runtime.cancel: each instance and work folder asked
+  std::vector<std::string> kept;  // what the last cancel was told never to stop
+  std::optional<int> cancel(const Instance& i, const std::string& work, const std::vector<std::string>& keep) override {
+    std::lock_guard lock(mu);
+    cancels.emplace_back(i.name, work);
+    kept = keep;
+    return 2;
+  }
   // the exec transport, with this machine as the "container": `env` runs the relay's perl here
   bool relays() const override { return relay; }
   std::vector<std::string> exec_command(const std::string&, const std::vector<std::string>& argv) const override {
@@ -2266,4 +2274,22 @@ TEST_CASE("this computer's boot id is its boot's UUID, which setting the clock d
   CHECK(id.size() == 36);
   CHECK(id.find_first_not_of("0123456789abcdefABCDEF-") == std::string::npos);
   CHECK(paths::boot_id() == id);
+}
+
+TEST_CASE("runtime.cancel: only a holder, the work folder as the runtime sees it, said as an event", "[manager]") {
+  Rig rig;
+  const json l = rig.manager->acquire(rig.req("julia", "session"), 1);
+  CHECK_THROWS_WITH(rig.manager->cancel(l["id"], 2), ContainsSubstring("only a client holding lease"));
+  CHECK(rig.podman->cancels.empty());
+  CHECK(rig.manager->cancel(l["id"], 1) == json{{"lease", l["id"]}, {"stopped", 2}});
+  REQUIRE(rig.podman->cancels.size() == 1);
+  CHECK(rig.podman->cancels[0] == std::pair<std::string, std::string>{l["instance"].get<std::string>(), "/work/out"});  // its mount, in the container
+  CHECK(rig.saw("runtime.cancelled"));
+  CHECK(rig.podman->kept.empty());  // julia names none of its own
+  auto native = rig.req("julia", "session");
+  native.backend = "native";
+  const json n = rig.manager->acquire(native, 1);
+  rig.manager->cancel(n["id"], 1);
+  CHECK(rig.native->cancels.back().second == n["work"].get<std::string>());  // natively, the host's folder
+  CHECK_THROWS_WITH(rig.manager->cancel("nope", 1), "no lease nope");
 }

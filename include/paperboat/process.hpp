@@ -81,6 +81,11 @@ class ProcessRunner {
 
   // Terminate each of them: `sig`, then SIGKILL to those still alive after timeout_ms. True when all are gone.
   static bool kill_started_with(std::string_view entry, int sig = 15 /*SIGTERM*/, int timeout_ms = 1500);
+
+  // This user's processes in process group `pgid`, but its leader, whose working folder is `folder` or one in it: what a
+  // runtime started for a run (a compiler, a simulator), not the runtime itself. Empty on Windows.
+  // `keep`: names (as the process table has them) never listed.
+  static std::vector<int> in_group_under(int pgid, const std::filesystem::path& folder, const std::vector<std::string>& keep = {});
 };
 
 #ifdef _WIN32

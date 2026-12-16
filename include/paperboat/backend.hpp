@@ -120,6 +120,14 @@ class Backend {
   virtual std::vector<std::string> exec_command(const std::string& /*instance*/, const std::vector<std::string>& /*argv*/) const {
     return {};
   }
+  // runtime.cancel (paperboat#1): SIGTERM to what the runtime started for a run, the processes whose working folder is
+  // `work` (as the instance sees it) or one in it: never the runtime itself, a container's init or a relay. How many
+  // were sent it; nullopt when the backend can't say.
+  // `keep`: names of the runtime's own processes, never stopped (Manifest::cancel_keep).
+  virtual std::optional<int> cancel(const Instance& /*instance*/, const std::string& /*work*/,
+                                    const std::vector<std::string>& /*keep*/) {
+    return std::nullopt;
+  }
   // The image's CPU as the engine has it ("amd64"); "" when unknown. Compared with Availability::arch: emulated or not.
   virtual std::string image_arch(const Manifest&) { return ""; }
 
