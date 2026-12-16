@@ -44,11 +44,6 @@
       "title": "no {what} named {name}"
     },
     {
-      "id": "paperboat.msg.project-gone",
-      "kind": "message",
-      "title": "--project is gone: packages are installed for you, in every folder (a folder's own Julia Project.toml still comes first in it). Instead: {instead}"
-    },
-    {
       "id": "paperboat.msg.missing-file",
       "kind": "message",
       "title": "{file} is missing from this installation"
@@ -614,16 +609,6 @@
       "title": "{runtime} has no user scope (no [packages] user_start in its runtime.toml), so its packages can't be installed: packages are installed for you, in every folder"
     },
     {
-      "id": "paperboat.msg.no-project-folder",
-      "kind": "message",
-      "title": "no project folder {path}"
-    },
-    {
-      "id": "paperboat.msg.project-folder-only",
-      "kind": "message",
-      "title": "a folder installs for every folder only: leave out --project"
-    },
-    {
       "id": "paperboat.msg.bad-package-spec",
       "kind": "message",
       "title": "which name? {name} can't be a package's"
@@ -816,7 +801,7 @@
     {
       "id": "paperboat.msg.addon-not-added",
       "kind": "message",
-      "title": "no {kind} {name}{where} was added · paperboat addon list"
+      "title": "no {kind} {name} was added · paperboat addon list"
     },
     {
       "id": "paperboat.msg.addon-from-package",
@@ -1167,11 +1152,6 @@
       "id": "paperboat.msg.tags-unread",
       "kind": "message",
       "title": "could not read the tags of {url}: {error}"
-    },
-    {
-      "id": "paperboat.msg.addons-projects",
-      "kind": "message",
-      "title": "{package}'s app packages are in more than one project: paperboat package doctor --fix installs them for you first"
     },
     {
       "id": "paperboat.msg.index-gone",

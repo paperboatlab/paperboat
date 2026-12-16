@@ -101,17 +101,6 @@
       "fix": "Check the name; the command's list (paperboat app list, runtime list, …) shows the names."
     },
     {
-      "id": "paperboat.msg.project-gone",
-      "level": "error",
-      "from": "server",
-      "title": "--project is gone: packages are installed for you, in every folder (a folder's own Julia Project.toml still comes first in it). Instead: {instead}",
-      "params": {
-        "instead": "the same command without --project"
-      },
-      "meaning": "Packages are installed for you, in every folder, so --project no longer does anything.",
-      "fix": "Run the command it gives, without --project."
-    },
-    {
       "id": "paperboat.msg.missing-file",
       "level": "error",
       "from": "server",
@@ -1406,25 +1395,6 @@
       "fix": "Use a runtime that takes packages (paperboat runtime list)."
     },
     {
-      "id": "paperboat.msg.no-project-folder",
-      "level": "error",
-      "from": "server",
-      "title": "no project folder {path}",
-      "params": {
-        "path": "the folder given"
-      },
-      "meaning": "The folder given to --project isn't there.",
-      "fix": "Check the path."
-    },
-    {
-      "id": "paperboat.msg.project-folder-only",
-      "level": "error",
-      "from": "server",
-      "title": "a folder installs for every folder only: leave out --project",
-      "meaning": "A package from a folder is installed for you, in every folder.",
-      "fix": "Run the command again without --project."
-    },
-    {
       "id": "paperboat.msg.bad-package-spec",
       "level": "error",
       "from": "server",
@@ -1863,11 +1833,10 @@
       "id": "paperboat.msg.addon-not-added",
       "level": "error",
       "from": "server",
-      "title": "no {kind} {name}{where} was added · paperboat addon list",
+      "title": "no {kind} {name} was added · paperboat addon list",
       "params": {
         "kind": "the app package kind",
-        "name": "the app package",
-        "where": "the folder, when one was given"
+        "name": "the app package"
       },
       "meaning": "No app package of that kind and name is installed.",
       "fix": "Check with paperboat addon list."
@@ -2712,17 +2681,6 @@
       },
       "meaning": "Updating a package from a repository reads its tags, which couldn't be read.",
       "fix": "Check the connection and the URL."
-    },
-    {
-      "id": "paperboat.msg.addons-projects",
-      "level": "error",
-      "from": "server",
-      "title": "{package}'s app packages are in more than one project: paperboat package doctor --fix installs them for you first",
-      "params": {
-        "package": "the package"
-      },
-      "meaning": "The package's app packages were installed per folder, from before packages were yours in every folder.",
-      "fix": "Run the command it gives, then update."
     },
     {
       "id": "paperboat.msg.index-gone",

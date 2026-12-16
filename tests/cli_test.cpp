@@ -1262,6 +1262,8 @@ struct OldDaemon {
            "    r = json.loads(line)\n    op = r['op']\n    open(said, 'a').write(json.dumps(r) + '\\n')\n"
            "    if op == 'hello': res = {'protocol': 'paperboat-control/0', 'version': '0.0.1', 'pid': os.getpid()}\n"
            "    elif op == 'ps': res = [lease] if busy else []\n"
+           "    elif op == 'shutdown' and busy and r.get('args', {}).get('if_idle'):\n"
+           "      f.write(json.dumps({'id': r['id'], 'ok': False, 'error': 'a runtime runs'}) + '\\n'); f.flush(); continue\n"
            "    elif op == 'shutdown': os.unlink(path); res = {}\n"
            "    else: f.write(json.dumps({'id': r['id'], 'ok': False, 'error': 'old: no ' + op}) + '\\n'); f.flush(); continue\n"
            "    f.write(json.dumps({'id': r['id'], 'ok': True, 'result': res}) + '\\n'); f.flush()\n"
@@ -1314,7 +1316,6 @@ TEST_CASE("a paperboatd of another version is restarted when nothing runs in it,
     REQUIRE(r.ok());
     CHECK(json::parse(r.stdout_text)[0]["id"] == "l1");  // the old one's
     CHECK_FALSE(old.ended());
-    CHECK_THAT(old.ops(), !ContainsSubstring("shutdown"));
     CHECK(r.stderr_text == "paperboatd 0.0.1 still runs, not " + version.substr(0, version.size() - 1) +
                                " as this paperboat: 1 runtime runs in it; paperboat daemon stop restarts it and ends that runtime\n");
     // daemon status says it too (about asks runtimes.list, which this one lacks)
@@ -1334,7 +1335,6 @@ TEST_CASE("daemon stop --if-idle stops paperboatd only when nothing runs in it",
     CHECK(r.exit_code == 1);
     CHECK(r.stdout_text == "paperboatd 0.0.1 keeps running: 1 runtime runs in it\n");
     CHECK_FALSE(old.ended());
-    CHECK_THAT(old.ops(), !ContainsSubstring("shutdown"));
   }
   fs::remove(kHome / "run" / "control.sock");
   {
@@ -2418,7 +2418,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
 
   const auto all = json::parse(run({"example", "list", "--json"}).stdout_text);
   REQUIRE(all.size() == 2);  // the pending one is left out
-  CHECK(all[0] == json{{"id", "hubs/lab"}, {"app", "malachite"}, {"kind", "hub"}, {"name", "Lab"}, {"description", "A study across the apps"}, {"path", (repo / "hubs" / "lab").string()}, {"root", repo.string()}, {"source", "examples"}, {"package", nullptr}, {"version", nullptr}, {"cache", false}});  // root: where examples are; source: paperboat-examples (pb#296)
+  CHECK(all[0] == json{{"id", "hubs/lab"}, {"app", "malachite"}, {"kind", "hub"}, {"name", "Lab"}, {"description", "A study across the apps"}, {"path", (repo / "hubs" / "lab").string()}, {"root", repo.string()}, {"source", "examples"}, {"package", nullptr}, {"version", nullptr}});  // root: where examples are; source: paperboat-examples (pb#296)
   CHECK(all[1]["id"] == "simplicial/09-synth-cpp");
   const auto sx = json::parse(run({"examples", "--app", "simplicial", "--json"}).stdout_text);
   REQUIRE(sx.size() == 1);
@@ -2466,7 +2466,6 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   const auto re = json::parse(run({"session", "restart", ex_id, "--json"}).stdout_text);
   CHECK(re["example"] == "hubs/lab");
   CHECK(told(re) == "hubs/lab");
-  CHECK(j["cache"] == false);
   // the page is told it is an example, its name, and where its Copy goes
   CHECK(j["url"] == j["session"]["url"].get<std::string>() + "?example=hubs/lab&name=Lab&to=" + (kHome / "my%20hubs").string());
 
@@ -2500,8 +2499,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   CHECK(json::parse(cli({"example", "list", "--json"}, data, {{"PAPERBOAT_GITHUB_API", "file:///nowhere"}}).stdout_text) == f);  // kept
   const std::vector<std::pair<std::string, std::string>> offline = {{"PAPERBOAT_GITHUB_API", "file:///nowhere"}};
   const auto oc = json::parse(cli({"example", "open", "hubs/lab", "--no-open", "--json"}, data, offline).stdout_text);
-  CHECK(oc["cache"] == true);  // changes there aren't kept: the page says so
-  CHECK(oc["url"].get<std::string>().ends_with("&cache=1"));
+  CHECK(oc["url"].get<std::string>().find("?example=hubs/lab") != std::string::npos);
   CHECK(cli({"app", "stop", "malachite"}, data, offline).ok());
   fs::remove_all(kHome / "cache");
   CHECK_THAT(cli({"example", "list"}, data, {{"PAPERBOAT_GITHUB_API", "file:///nowhere"}}).stderr_text, ContainsSubstring("PAPERBOAT_EXAMPLES_DIR"));
@@ -3126,34 +3124,8 @@ TEST_CASE("package doctor: kinds two apps declare, a bad addons.toml, a record n
   REQUIRE(cli({"addon", "remove", "runtime", "handmade"}).ok());
 }
 
-// User scope only (the owner, 2026-12-06): a package installs for you, in every folder, or not at all. --project is
-// refused wherever it was taken, with the command to type instead; `package folders` is gone.
-TEST_CASE("--project is refused with the command to type instead; package folders is gone", "[cli][addon]") {
-  const std::string dir = (kHome / "proj").string();
-  const std::vector<std::pair<std::vector<std::string>, std::string>> cases = {
-      {{"package", "add", "julia", "Plots", "--project", dir}, "paperboat package add julia Plots"},
-      {{"package", "remove", "julia", "Plots", "--project", dir}, "paperboat package remove julia Plots"},
-      {{"package", "list", "julia", "--project", dir}, "paperboat package list julia"},
-      {{"package", "install", "optimization", "--project", dir, "--dry-run"}, "paperboat package install optimization --dry-run"},
-      {{"package", "update", "--project", dir}, "paperboat package update"},
-      {{"addon", "add", "julia-package", "Plots", "--project", dir}, "paperboat addon add julia-package Plots"},
-      {{"addon", "remove", "julia-package", "Plots", "--project", dir}, "paperboat addon remove julia-package Plots"},
-      {{"addon", "list", "--project", dir}, "paperboat addon list"},
-  };
-  for (const auto& [args, instead] : cases) {
-    const auto r = cli(args);
-    INFO(r.stderr_text);
-    CHECK(r.exit_code == 2);
-    CHECK_THAT(r.stderr_text, ContainsSubstring("for you, in every folder"));
-    CHECK_THAT(r.stderr_text, ContainsSubstring(instead + "\n"));
-  }
-  const auto j = cli({"addon", "add", "julia-package", "Plots", "--project", dir, "--json"});
-  CHECK(j.exit_code == 2);
-  CHECK(json::parse(j.stdout_text)["instead"] == "paperboat addon add julia-package Plots --json");
-  // a word with a space in it comes back quoted, to paste as it is (review of #306)
-  const auto spaced = cli({"package", "install", "--from", (kHome / "my pkg").string(), "--project", dir});
-  CHECK(spaced.exit_code == 2);
-  CHECK_THAT(spaced.stderr_text, ContainsSubstring("paperboat package install --from '" + (kHome / "my pkg").string() + "'\n"));
+// User scope only (the owner, 2026-12-06): a package installs for you, in every folder, or not at all.
+TEST_CASE("package folders is gone", "[cli][addon]") {
   CHECK(cli({"package", "folders"}).exit_code != 0);
   CHECK_THAT(cli({"help"}).stdout_text, !ContainsSubstring("--project"));
   CHECK_THAT(cli({"help"}).stdout_text, !ContainsSubstring("package folders"));
@@ -3930,7 +3902,6 @@ TEST_CASE("a runtime's kind goes to the user scope, once for every folder (pb#25
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
   CHECK_THAT(r.stderr_text, ContainsSubstring("every folder"));
-  CHECK(record("Foo")["project"] == "");
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
@@ -3941,7 +3912,6 @@ TEST_CASE("a runtime's kind goes to the user scope, once for every folder (pb#25
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat addon add demo-lib Baz"));
-  CHECK(record("Baz")["project"] == "");
   REQUIRE(cli({"package", "remove", "libsrt", "Baz"}, {}, kNative).ok());
   CHECK(addons("demo-lib").empty());
 
@@ -3953,7 +3923,6 @@ TEST_CASE("a runtime's kind goes to the user scope, once for every folder (pb#25
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
   CHECK(record("Foo")["owner"] == "lib-bits");
-  CHECK(record("Foo")["project"] == "");
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
   REQUIRE(cli({"package", "remove", "lib-bits"}, {}, kNative).ok());
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
@@ -4141,74 +4110,6 @@ TEST_CASE("for every folder, the adds are checked on a scratch copy first; a con
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
-}
-
-// What a folder had from before user scope only (the owner, 2026-12-06) stays there and keeps working; doctor says
-// so, and --fix installs each for you, through the check, and drops the folder's record. One that can't go in stays.
-TEST_CASE("package doctor: a per-folder install from before is said; --fix installs it for you", "[cli][package-install]") {
-  leftover_demo();  // what a test before it can leave (pb#395)
-  fs::remove_all(kHome);  // doctor reads the whole home: this test starts from an empty one
-  libs_runtime(true, kNative);
-  const fs::path project = kHome / "proj-old";
-  fs::create_directories(project);
-  fs::create_directories(kHome / "packages");
-  std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)  // after the runtime's own record
-      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'Old'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << project.string() << "'\n"
-      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'BadOld'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << project.string() << "'\n"
-      // added from a URL (review of #306): it goes in for you from that URL again, never by its bare name
-      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'Tiny'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'https://example.org/me/Tiny.git'\nproject = '" << project.string() << "'\n"
-      // one whose folder is gone
-      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'BadGone'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << (kHome / "gone dir").string() << "'\n";
-  auto r = cli({"package", "doctor", "--json"}, {}, kNative);
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.exit_code == 1);
-  std::string all;
-  const json said = json::parse(r.stdout_text);  // kept: a range over a temporary's member dangles
-  for (const auto& p : said["problems"]) all += p["what"].get<std::string>() + " / " + p["fix"].get<std::string>() + "\n";
-  CHECK_THAT(all, ContainsSubstring("demo-lib Old is installed in " + project.string() + " only"));
-  CHECK_THAT(all, ContainsSubstring("paperboat package doctor --fix installs it for you"));
-  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());  // nothing done yet
-
-  r = cli({"package", "doctor", "--fix", "--json"}, {}, kNative);
-  INFO(r.stdout_text << r.stderr_text);
-  const json j = json::parse(r.stdout_text);
-  CHECK(r.exit_code == 1);  // BadOld and BadGone can't go in
-  REQUIRE(j["fixed"].size() == 2);
-  CHECK_THAT(j["fixed"].dump(), ContainsSubstring("installed demo-lib Old for you"));
-  CHECK_THAT(j["fixed"].dump(), ContainsSubstring("installed demo-lib Tiny for you"));
-  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Old", "Tiny"});
-  CHECK(record("Old")["project"] == "");
-  CHECK(record("Tiny")["project"] == "");
-  CHECK(record("Tiny")["source"] == "https://example.org/me/Tiny.git");  // from its URL (add_url), not General by name
-  CHECK(addons("demo-lib").size() == 4);  // Old and Tiny for you; BadOld and BadGone still the folders', as they were
-  CHECK(record("BadOld")["project"] == project.string());
-  all.clear();
-  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + " / " + p["fix"].get<std::string>() + "\n";
-  CHECK_THAT(all, ContainsSubstring("Unsatisfiable requirements detected for BadOld"));
-  // the way out it gives: remove it from that folder (its copy, if the folder is still there, and its record)
-  const std::string out = "paperboat addon remove demo-lib BadOld --project " + project.string();
-  CHECK_THAT(all, ContainsSubstring(out));
-  CHECK_THAT(all, ContainsSubstring("paperboat addon remove demo-lib BadGone --project '" + (kHome / "gone dir").string() + "'"));
-  r = cli({"addon", "remove", "demo-lib", "BadOld", "--project", project.string()}, {}, kNative);
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.ok());
-  r = cli({"addon", "remove", "demo-lib", "BadGone", "--project", (kHome / "gone dir").string()}, {}, kNative);
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.ok());
-  CHECK_THAT(r.stderr_text, ContainsSubstring("is gone"));
-  CHECK(record("BadOld").is_null());
-  CHECK(record("BadGone").is_null());
-  // only for a record from before: --project is still refused for anything else
-  CHECK(cli({"addon", "remove", "demo-lib", "Old", "--project", project.string()}, {}, kNative).exit_code == 2);
-  r = cli({"package", "doctor"}, {}, kNative);
-  INFO(r.stdout_text);
-  CHECK(r.exit_code == 0);
-
-  REQUIRE(cli({"addon", "remove", "demo-lib", "Old"}, {}, kNative).ok());
-  REQUIRE(cli({"addon", "remove", "demo-lib", "Tiny"}, {}, kNative).ok());
-  CHECK(cli({"daemon", "stop"}).ok());
-  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
-  CHECK(addons("demo-lib").empty());
 }
 
 TEST_CASE("an add-on waiting for its kind installs when an app that takes it is installed", "[cli][package-install]") {
@@ -6279,28 +6180,6 @@ TEST_CASE("a git add-on is installed from its kept copy, never fetched again, wh
   remove_app("demo");
 }
 
-TEST_CASE("package update keeps a package's project add-ons in their project", "[cli][package-install]") {
-  const fs::path dir = package_folder("upproj", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.4\" }\n");
-  const fs::path project = kHome / "proj";
-  fs::create_directories(project);
-  // recorded as installed in the project (a runtime's install needs paperboatd; the record is what update reads)
-  {
-    fs::create_directories(kHome / "packages");
-    std::ofstream(kHome / "packages" / "installed.toml")
-        << "[[package]]\nname = 'upproj'\nversion = '1.0.0'\nsource = '" << dir.string() << "'\ninstalled = '2026-12-05T00:00:00Z'\n"
-        << "\n[[addon]]\nkind = 'julia-package'\nname = 'Example'\nowner = 'upproj'\nowners = ['upproj']\nby = 'runtime julia'\nsource = 'General Example@0.5.4'\n"
-           "project = '"
-        << project.string() << "'\n";
-  }
-  set_version(dir, "upproj", "1.1.0", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.5\" }\n");
-  const auto plan_free = cli({"package", "update", "upproj", "--dry-run", "--json"});
-  INFO(plan_free.stderr_text);
-  // without --project, the recorded project is used: the add-on is planned into it, never skipped
-  CHECK_THAT(plan_free.stdout_text + plan_free.stderr_text, ContainsSubstring(project.string()));
-  CHECK_THAT(plan_free.stdout_text, !ContainsSubstring("\"skipped\""));
-  fs::remove(kHome / "packages" / "installed.toml");
-}
-
 // ── review of pb#279: a licence never written raw, no half-made folder, the longest ending wins ──
 
 TEST_CASE("package make: a licence that isn't one is refused, two files of one name leave nothing, the longest ending wins", "[cli][package-install]") {
@@ -7690,20 +7569,14 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   r = check({"--base", "HEAD~1"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("packages/tk/1.0.0.toml is published"));
-  // moved byte for byte to 1.0.0/paperboat-package.toml, where 0.5.0 never reads it (QA of 0.6.0, NB3): the same entry
+  // and so is a moved one: a published entry stays where it is
   git(idx, {"reset", "-q", "--hard", "HEAD~1"});
   fs::create_directories(idx / "packages" / "tk" / "1.0.0");
   git(idx, {"mv", "packages/tk/1.0.0.toml", "packages/tk/1.0.0/paperboat-package.toml"});
   git(idx, {"commit", "-q", "-m", "move"});
   r = check({"--base", "HEAD~1"});
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.ok());
-  std::ofstream(idx / "packages" / "tk" / "1.0.0" / "paperboat-package.toml", std::ios::app) << "# changed\n";
-  git(idx, {"commit", "-q", "-am", "move and change"});
-  r = check({"--base", "HEAD~2"});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("packages/tk/1.0.0.toml is published"));
-  git(idx, {"reset", "-q", "--hard", "HEAD~1"});
   entry(commit);  // and both: one version, one entry
   r = check();
   CHECK(r.exit_code == 1);
@@ -8729,7 +8602,7 @@ TEST_CASE("the fixture index with an app's package reads here: its app listed be
   const auto r = cli({"app", "list", "--json"}, data);
   INFO(r.stderr_text);
   REQUIRE(r.ok());
-  CHECK(r.stderr_text.empty());  // nothing skipped: what 0.5.0 skips (scripts/old_client_index.sh), this one reads
+  CHECK(r.stderr_text.empty());  // nothing skipped: the entry in <version>/ reads too
   CHECK(app_named(json::parse(r.stdout_text), "fixapp")["label"] == "Fix");
   const json found = json::parse(cli({"package", "search", "--json"}, data).stdout_text);
   CHECK(found.size() == 2);
@@ -8737,132 +8610,6 @@ TEST_CASE("the fixture index with an app's package reads here: its app listed be
   for (const auto& p : found)
     if (p["name"] == "fixkit") CHECK(p["version"] == "0.2.0");
   fs::remove_all(kHome);
-}
-
-// ── apps installed before 0.6.0 (P9 PR 6): adopted by their index package, nothing downloaded; a checkout stays as it was ──
-
-namespace {
-// kHome gone, with any read-only example a failed test left in it
-void wipe_home() {
-  std::error_code ec;
-  for (auto it = fs::recursive_directory_iterator(kHome, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
-    if (!fs::is_symlink(it->path())) fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, ec);
-  fs::remove_all(kHome);
-}
-// An app as 0.5.0 installed it from its GitHub release: its folder (no link), its marker with the version, no record
-void old_install(const std::string& app, const std::string& version, int port) {
-  const fs::path made = kHome / "rel" / (app + "-" + version);  // the one app_entry published, if it did
-  const fs::path rel = fs::exists(made) ? made : app_release(app, version, port);
-  fs::create_directories(kHome / "apps");
-  fs::copy(rel, kHome / "apps" / app, fs::copy_options::recursive);
-  std::ofstream(kHome / "apps" / app / "stamp") << "installed by 0.5.0\n";  // gone if anything reinstalled it
-  std::ofstream(kHome / "apps" / (app + ".toml")) << "version = \"" << version << "\"\n";
-}
-}  // namespace
-
-TEST_CASE("apps from before 0.6.0: package doctor --fix adopts each into its index package, nothing downloaded; a checkout stays as it was", "[cli][app][index-apps]") {
-  wipe_home();
-  const fs::path data = no_apps(), lab = index_folder("lab");
-  app_entry(lab, "demoapp", "1.0.0", 30475);
-  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
-  old_install("demoapp", "1.0.0", 30475);
-  const fs::path checkout = app_release("localapp", "0.1.0", 30480);
-  REQUIRE(cli({"app", "install", "localapp", "--from", checkout.string()}, data).ok());
-  fs::remove_all(kWeb);  // nothing may be downloaded: the web is gone
-  fs::remove_all(kHome / "cache" / "sources");
-
-  // doctor says it, and how
-  auto r = cli({"package", "doctor"}, data);
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.exit_code == 1);
-  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 1.0.0 was installed from its GitHub release: package demoapp (index lab) has it"));
-  CHECK(packages_installed().empty());
-
-  r = cli({"package", "doctor", "--fix"}, data, web());
-  INFO(r.stdout_text << r.stderr_text);
-  REQUIRE(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("adopted app demoapp 1.0.0 into package demoapp (index lab): nothing was downloaded"));
-  const auto pk = packages_installed();
-  REQUIRE(pk.size() == 1);
-  CHECK(pk[0]["name"] == "demoapp");
-  CHECK(pk[0]["version"] == "1.0.0");
-  CHECK(pk[0]["source"] == "index:lab demoapp@1.0.0");
-  CHECK(record("demoapp")["owner"] == "demoapp");
-  CHECK(fs::is_regular_file(kHome / "apps" / "demoapp" / "stamp"));  // never reinstalled
-  CHECK(fs::is_regular_file(kHome / "examples" / "demoapp" / "hello" / "example.toml"));  // from the app's own folder
-  // the app's folder stood for its archive in that install only: nothing of it is in the archive cache (review of #468)
-  CHECK((!fs::exists(kHome / "cache" / "sources") || fs::is_empty(kHome / "cache" / "sources")));
-  CHECK(record("localapp").is_null());  // a checkout: yours as it was, never a package's
-  const json list = json::parse(cli({"app", "list", "--json"}, data).stdout_text);
-  CHECK(app_named(list, "demoapp")["source"] == "index");
-  CHECK(app_named(list, "localapp")["source"] == "checkout");
-  // again: nothing more to do
-  r = cli({"package", "doctor"}, data);
-  INFO(r.stdout_text);
-  CHECK(r.ok());
-
-  // an app.toml that isn't its index's: said
-  std::ofstream(kHome / "apps" / "demoapp" / "app.toml", std::ios::app) << "# changed here\n";
-  r = cli({"package", "doctor"}, data);
-  CHECK(r.exit_code == 1);
-  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp's app.toml isn't the one index lab has for demoapp 1.0.0"));
-  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
-  CHECK(cli({"app", "uninstall", "localapp"}, data).ok());
-
-  // QA of 0.6.0, N4: a release from before app.toml has none; adopted, it is no app.toml "that isn't the index's",
-  // which no update or reinstall of that version could mend
-  old_install("demoapp", "1.0.0", 30475);
-  fs::remove(kHome / "apps" / "demoapp" / "app.toml");
-  r = cli({"package", "doctor", "--fix"}, data, web());
-  INFO(r.stdout_text << r.stderr_text);
-  REQUIRE(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("adopted app demoapp 1.0.0"));
-  r = cli({"package", "doctor"}, data);
-  INFO(r.stdout_text);
-  CHECK(r.ok());
-  CHECK_THAT(r.stdout_text, !ContainsSubstring("isn't the one index"));
-  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
-  wipe_home();
-}
-
-TEST_CASE("apps from before 0.6.0: the first package command adopts them; one at a version the index hasn't is said, and app update installs its package", "[cli][app][index-apps]") {
-  wipe_home();
-  const fs::path data = no_apps(), lab = index_folder("lab");
-  app_entry(lab, "demoapp", "1.0.0", 30475);
-  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
-  old_install("demoapp", "1.0.0", 30475);
-  // a package command that changes nothing of the app's adopts it on the way
-  const fs::path other = package_folder("other", "[[addon]]\nkind = \"zed-kind\"\nname = \"z\"\nsource = { path = \"kits/kit-a\" }\n");  // waits
-  auto r = cli({"package", "install", "--from", other.string()}, data, web());
-  INFO(r.stdout_text << r.stderr_text);
-  REQUIRE(r.ok());
-  CHECK_THAT(r.stderr_text, ContainsSubstring("adopted app demoapp 1.0.0 into package demoapp"));
-  CHECK(record("demoapp")["owner"] == "demoapp");
-  REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
-  REQUIRE(cli({"package", "remove", "other"}, data).ok());
-
-  // at a version the index hasn't: recorded loose, said; app update installs its package in its place
-  old_install("demoapp", "0.9.0", 30475);
-  r = cli({"package", "doctor", "--fix"}, data, web());
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 0.9.0 is in no index at that version (package demoapp has 1.0.0)"));
-  CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat app update demoapp installs its package in its place"));  // said once: the fix line has the command
-  CHECK_THAT(r.stdout_text, !ContainsSubstring("0.0): paperboat app update"));
-  CHECK(r.ok());  // an update to have is news, not a problem (QA of 0.6.0, N4)
-  CHECK(record("demoapp")["owner"] == "loose");
-  r = cli({"package", "doctor", "--json"}, data);
-  CHECK(r.ok());
-  CHECK(json::parse(r.stdout_text)["problems"].empty());
-  CHECK_THAT(json::parse(r.stdout_text)["notes"][0]["what"].get<std::string>(), ContainsSubstring("is in no index at that version"));
-  CHECK(packages_installed().empty());
-  r = cli({"app", "update", "demoapp"}, data, web());
-  INFO(r.stdout_text << r.stderr_text);
-  REQUIRE(r.ok());
-  CHECK(packages_installed()[0]["version"] == "1.0.0");
-  CHECK(record("demoapp")["owner"] == "demoapp");
-  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp" / "stamp"));  // the package's copy took its place
-  REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
-  wipe_home();
 }
 
 // A paperboatd that is stopping (it was idle, or an update replaced it) refuses every acquire. The client library, and
