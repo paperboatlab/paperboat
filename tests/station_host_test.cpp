@@ -27,6 +27,12 @@
 #include <variant>
 #include <vector>
 
+#include <arpa/inet.h>
+#include <csignal>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include "module_page.hpp"
 #include "paperboat/process.hpp"
 #include "wasm_bytes.hpp"
@@ -112,18 +118,43 @@ struct Client {
   }
 };
 
+// A port nothing listens on now, as the system gives one: a fixed one (47600 + the PID's remainder) could be another
+// test's, a leftover host's or another program's, and the host then never listened on it (#650)
+int free_port() {
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  REQUIRE(fd >= 0);
+  sockaddr_in at{};
+  at.sin_family = AF_INET;
+  at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t size = sizeof at;
+  const bool bound = ::bind(fd, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0 && ::getsockname(fd, reinterpret_cast<sockaddr*>(&at), &size) == 0;
+  const int port = ntohs(at.sin_port);
+  ::close(fd);
+  REQUIRE(bound);
+  return port;
+}
+
+// What the host said, for a failure to show: its log
+std::string log_of(const fs::path& log) {
+  std::ifstream in(log);
+  std::stringstream text;
+  text << in.rdbuf();
+  return text.str().empty() ? "(it said nothing)" : text.str();
+}
+
 // A station host on a port of its own, stopped by its PID when the test ends
 struct Live {
   int pid = -1;
   int port = 0;
+  fs::path log;
   Live(const fs::path& module, const fs::path& descriptor, std::vector<std::pair<std::string, std::string>> more = {}) {
-    static int next = 47600 + static_cast<int>(::getpid() % 200);
-    port = next++;
+    port = free_port();
+    log = home() / ("host-" + std::to_string(port) + ".log");
     auto e = env();
     e.insert(e.end(), more.begin(), more.end());
     pid = ProcessRunner::run_detached({kHost.string(), "--module", module.string(), "--descriptor", descriptor.string(), "--port",
                                        std::to_string(port)},
-                                      {}, e, home() / ("host-" + std::to_string(port) + ".log"));
+                                      {}, e, log);
     REQUIRE(pid > 0);
   }
   ~Live() {
@@ -131,7 +162,7 @@ struct Live {
   }
   // A client connected once the host listens
   std::unique_ptr<Client> connect() {
-    for (int i = 0; i < 100; ++i) {
+    for (int i = 0; i < 150; ++i) {  // 30 s: a busy runner compiles the module first
       auto c = std::make_unique<Client>(port);
       c->ws.start();
       {
@@ -140,7 +171,8 @@ struct Live {
       }
       c->ws.stop();
     }
-    FAIL("paperboat-station never listened on " << port);
+    FAIL("paperboat-station never listened on " << port << (::kill(pid, 0) == 0 ? " (still running)" : " (it has ended)") << ", and said:\n"
+                                                << log_of(log));
     return nullptr;
   }
 };
