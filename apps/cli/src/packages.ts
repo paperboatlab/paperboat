@@ -363,7 +363,7 @@ export function packagesLines(v: PackagesView, s: PackageStatus | null, w: numbe
 
 export const PACKAGES_KEYS: [string, string][] = [
   ['↑ ↓', 'choose'],
-  ['Tab  Shift+Tab', 'the next tab, the one before'],
+  ['Tab  Shift Tab', 'the next tab, the one before'],
   ['/', 'search the indexes (Available)'],
   ['i', 'install the chosen package'],
   ['u', 'update it (not one that comes with an app)'],

@@ -64,12 +64,12 @@ const KEYS: Line[] = [
   ['/', 'the commands (the registry)'],
   ['Tab  →', 'take the suggestion'],
   ['↑ ↓', 'choose in the menu; history on an empty menu'],
-  ['Ctrl+R', 'search the history (again: older; Enter runs, Tab edits)'],
+  ['Ctrl R', 'search the history (again: older; Enter runs, Tab edits)'],
   ['Enter', 'run (or fill in the chosen command)'],
   ['Esc', 'clear the line; stop following events'],
-  ['Ctrl+A E U K W', 'start, end, cut before, cut after, cut a word'],
-  ['Ctrl+L', 'clear the transcript'],
-  ['Ctrl+C twice', 'quit'],
+  ['Ctrl A E U K W', 'start, end, cut before, cut after, cut a word'],
+  ['Ctrl L', 'clear the transcript'],
+  ['Ctrl C twice', 'quit'],
 ].map(([k, d]) => [seg(k.padEnd(18), C.fg, true), seg(d, C.mu)]);
 
 /** Values for each argument the usages name. */
