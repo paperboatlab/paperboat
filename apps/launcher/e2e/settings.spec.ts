@@ -62,6 +62,23 @@ test('Settings › General is the kit pane: theme, size, other apps; a change la
   await page.keyboard.press('Escape');
 });
 
+test('a dialog open, Alt 1 to 6 leaves the page behind it as it was; closed, they choose the page', async () => {
+  const on = (label: string) =>
+    expect(page.getByRole('button', {name: label, exact: true, includeHidden: true})).toHaveAttribute('aria-current', 'page');
+  await on('Apps');
+  await page.keyboard.press('ControlOrMeta+Comma');
+  const settings = page.getByRole('dialog', {name: 'Settings'});
+  await expect(settings).toBeVisible();
+  await page.keyboard.press('Alt+2');
+  await on('Apps');
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await on('Apps');
+  await page.keyboard.press('Alt+2');
+  await on('Packages');
+  await page.keyboard.press('Alt+1');
+});
+
 test('a change made elsewhere (another app, a hand edit) shows at once', async () => {
   const s = read();
   writeFileSync(`${file}.other`, JSON.stringify({...s, theme: 'light', rev: s.rev + 1}));
