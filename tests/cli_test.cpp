@@ -3126,34 +3126,8 @@ TEST_CASE("package doctor: kinds two apps declare, a bad addons.toml, a record n
   REQUIRE(cli({"addon", "remove", "runtime", "handmade"}).ok());
 }
 
-// User scope only (the owner, 2026-12-06): a package installs for you, in every folder, or not at all. --project is
-// refused wherever it was taken, with the command to type instead; `package folders` is gone.
-TEST_CASE("--project is refused with the command to type instead; package folders is gone", "[cli][addon]") {
-  const std::string dir = (kHome / "proj").string();
-  const std::vector<std::pair<std::vector<std::string>, std::string>> cases = {
-      {{"package", "add", "julia", "Plots", "--project", dir}, "paperboat package add julia Plots"},
-      {{"package", "remove", "julia", "Plots", "--project", dir}, "paperboat package remove julia Plots"},
-      {{"package", "list", "julia", "--project", dir}, "paperboat package list julia"},
-      {{"package", "install", "optimization", "--project", dir, "--dry-run"}, "paperboat package install optimization --dry-run"},
-      {{"package", "update", "--project", dir}, "paperboat package update"},
-      {{"addon", "add", "julia-package", "Plots", "--project", dir}, "paperboat addon add julia-package Plots"},
-      {{"addon", "remove", "julia-package", "Plots", "--project", dir}, "paperboat addon remove julia-package Plots"},
-      {{"addon", "list", "--project", dir}, "paperboat addon list"},
-  };
-  for (const auto& [args, instead] : cases) {
-    const auto r = cli(args);
-    INFO(r.stderr_text);
-    CHECK(r.exit_code == 2);
-    CHECK_THAT(r.stderr_text, ContainsSubstring("for you, in every folder"));
-    CHECK_THAT(r.stderr_text, ContainsSubstring(instead + "\n"));
-  }
-  const auto j = cli({"addon", "add", "julia-package", "Plots", "--project", dir, "--json"});
-  CHECK(j.exit_code == 2);
-  CHECK(json::parse(j.stdout_text)["instead"] == "paperboat addon add julia-package Plots --json");
-  // a word with a space in it comes back quoted, to paste as it is (review of #306)
-  const auto spaced = cli({"package", "install", "--from", (kHome / "my pkg").string(), "--project", dir});
-  CHECK(spaced.exit_code == 2);
-  CHECK_THAT(spaced.stderr_text, ContainsSubstring("paperboat package install --from '" + (kHome / "my pkg").string() + "'\n"));
+// User scope only (the owner, 2026-12-06): a package installs for you, in every folder, or not at all.
+TEST_CASE("package folders is gone", "[cli][addon]") {
   CHECK(cli({"package", "folders"}).exit_code != 0);
   CHECK_THAT(cli({"help"}).stdout_text, !ContainsSubstring("--project"));
   CHECK_THAT(cli({"help"}).stdout_text, !ContainsSubstring("package folders"));
@@ -3930,7 +3904,6 @@ TEST_CASE("a runtime's kind goes to the user scope, once for every folder (pb#25
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
   CHECK_THAT(r.stderr_text, ContainsSubstring("every folder"));
-  CHECK(record("Foo")["project"] == "");
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
@@ -3941,7 +3914,6 @@ TEST_CASE("a runtime's kind goes to the user scope, once for every folder (pb#25
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat addon add demo-lib Baz"));
-  CHECK(record("Baz")["project"] == "");
   REQUIRE(cli({"package", "remove", "libsrt", "Baz"}, {}, kNative).ok());
   CHECK(addons("demo-lib").empty());
 
@@ -3953,7 +3925,6 @@ TEST_CASE("a runtime's kind goes to the user scope, once for every folder (pb#25
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
   CHECK(record("Foo")["owner"] == "lib-bits");
-  CHECK(record("Foo")["project"] == "");
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});
   REQUIRE(cli({"package", "remove", "lib-bits"}, {}, kNative).ok());
   CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());
@@ -4141,74 +4112,6 @@ TEST_CASE("for every folder, the adds are checked on a scratch copy first; a con
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
-}
-
-// What a folder had from before user scope only (the owner, 2026-12-06) stays there and keeps working; doctor says
-// so, and --fix installs each for you, through the check, and drops the folder's record. One that can't go in stays.
-TEST_CASE("package doctor: a per-folder install from before is said; --fix installs it for you", "[cli][package-install]") {
-  leftover_demo();  // what a test before it can leave (pb#395)
-  fs::remove_all(kHome);  // doctor reads the whole home: this test starts from an empty one
-  libs_runtime(true, kNative);
-  const fs::path project = kHome / "proj-old";
-  fs::create_directories(project);
-  fs::create_directories(kHome / "packages");
-  std::ofstream(kHome / "packages" / "installed.toml", std::ios::app)  // after the runtime's own record
-      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'Old'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << project.string() << "'\n"
-      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'BadOld'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << project.string() << "'\n"
-      // added from a URL (review of #306): it goes in for you from that URL again, never by its bare name
-      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'Tiny'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'https://example.org/me/Tiny.git'\nproject = '" << project.string() << "'\n"
-      // one whose folder is gone
-      << "\n[[addon]]\nkind = 'demo-lib'\nname = 'BadGone'\nowner = 'loose'\nby = 'runtime libsrt'\nsource = 'added by name'\nproject = '" << (kHome / "gone dir").string() << "'\n";
-  auto r = cli({"package", "doctor", "--json"}, {}, kNative);
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.exit_code == 1);
-  std::string all;
-  const json said = json::parse(r.stdout_text);  // kept: a range over a temporary's member dangles
-  for (const auto& p : said["problems"]) all += p["what"].get<std::string>() + " / " + p["fix"].get<std::string>() + "\n";
-  CHECK_THAT(all, ContainsSubstring("demo-lib Old is installed in " + project.string() + " only"));
-  CHECK_THAT(all, ContainsSubstring("paperboat package doctor --fix installs it for you"));
-  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text).empty());  // nothing done yet
-
-  r = cli({"package", "doctor", "--fix", "--json"}, {}, kNative);
-  INFO(r.stdout_text << r.stderr_text);
-  const json j = json::parse(r.stdout_text);
-  CHECK(r.exit_code == 1);  // BadOld and BadGone can't go in
-  REQUIRE(j["fixed"].size() == 2);
-  CHECK_THAT(j["fixed"].dump(), ContainsSubstring("installed demo-lib Old for you"));
-  CHECK_THAT(j["fixed"].dump(), ContainsSubstring("installed demo-lib Tiny for you"));
-  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Old", "Tiny"});
-  CHECK(record("Old")["project"] == "");
-  CHECK(record("Tiny")["project"] == "");
-  CHECK(record("Tiny")["source"] == "https://example.org/me/Tiny.git");  // from its URL (add_url), not General by name
-  CHECK(addons("demo-lib").size() == 4);  // Old and Tiny for you; BadOld and BadGone still the folders', as they were
-  CHECK(record("BadOld")["project"] == project.string());
-  all.clear();
-  for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + " / " + p["fix"].get<std::string>() + "\n";
-  CHECK_THAT(all, ContainsSubstring("Unsatisfiable requirements detected for BadOld"));
-  // the way out it gives: remove it from that folder (its copy, if the folder is still there, and its record)
-  const std::string out = "paperboat addon remove demo-lib BadOld --project " + project.string();
-  CHECK_THAT(all, ContainsSubstring(out));
-  CHECK_THAT(all, ContainsSubstring("paperboat addon remove demo-lib BadGone --project '" + (kHome / "gone dir").string() + "'"));
-  r = cli({"addon", "remove", "demo-lib", "BadOld", "--project", project.string()}, {}, kNative);
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.ok());
-  r = cli({"addon", "remove", "demo-lib", "BadGone", "--project", (kHome / "gone dir").string()}, {}, kNative);
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.ok());
-  CHECK_THAT(r.stderr_text, ContainsSubstring("is gone"));
-  CHECK(record("BadOld").is_null());
-  CHECK(record("BadGone").is_null());
-  // only for a record from before: --project is still refused for anything else
-  CHECK(cli({"addon", "remove", "demo-lib", "Old", "--project", project.string()}, {}, kNative).exit_code == 2);
-  r = cli({"package", "doctor"}, {}, kNative);
-  INFO(r.stdout_text);
-  CHECK(r.exit_code == 0);
-
-  REQUIRE(cli({"addon", "remove", "demo-lib", "Old"}, {}, kNative).ok());
-  REQUIRE(cli({"addon", "remove", "demo-lib", "Tiny"}, {}, kNative).ok());
-  CHECK(cli({"daemon", "stop"}).ok());
-  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
-  CHECK(addons("demo-lib").empty());
 }
 
 TEST_CASE("an add-on waiting for its kind installs when an app that takes it is installed", "[cli][package-install]") {
@@ -6277,28 +6180,6 @@ TEST_CASE("a git add-on is installed from its kept copy, never fetched again, wh
   CHECK(record("far")["commit"] == "0123456789abcdef0123456789abcdef01234567");
   REQUIRE(cli({"package", "remove", "offline"}).ok());
   remove_app("demo");
-}
-
-TEST_CASE("package update keeps a package's project add-ons in their project", "[cli][package-install]") {
-  const fs::path dir = package_folder("upproj", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.4\" }\n");
-  const fs::path project = kHome / "proj";
-  fs::create_directories(project);
-  // recorded as installed in the project (a runtime's install needs paperboatd; the record is what update reads)
-  {
-    fs::create_directories(kHome / "packages");
-    std::ofstream(kHome / "packages" / "installed.toml")
-        << "[[package]]\nname = 'upproj'\nversion = '1.0.0'\nsource = '" << dir.string() << "'\ninstalled = '2026-12-05T00:00:00Z'\n"
-        << "\n[[addon]]\nkind = 'julia-package'\nname = 'Example'\nowner = 'upproj'\nowners = ['upproj']\nby = 'runtime julia'\nsource = 'General Example@0.5.4'\n"
-           "project = '"
-        << project.string() << "'\n";
-  }
-  set_version(dir, "upproj", "1.1.0", "[[addon]]\nkind = \"julia-package\"\nname = \"Example\"\nsource = { registry = \"General\", version = \"0.5.5\" }\n");
-  const auto plan_free = cli({"package", "update", "upproj", "--dry-run", "--json"});
-  INFO(plan_free.stderr_text);
-  // without --project, the recorded project is used: the add-on is planned into it, never skipped
-  CHECK_THAT(plan_free.stdout_text + plan_free.stderr_text, ContainsSubstring(project.string()));
-  CHECK_THAT(plan_free.stdout_text, !ContainsSubstring("\"skipped\""));
-  fs::remove(kHome / "packages" / "installed.toml");
 }
 
 // ── review of pb#279: a licence never written raw, no half-made folder, the longest ending wins ──

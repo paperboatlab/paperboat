@@ -66,13 +66,6 @@ meaning = "Nothing of that kind has the name."
 fix = "Check the name; the command's list (paperboat app list, runtime list, …) shows the names."
 
 [[message]]
-id = "paperboat.msg.project-gone"
-title = "--project is gone: packages are installed for you, in every folder (a folder's own Julia Project.toml still comes first in it). Instead: {instead}"
-params = { instead = "the same command without --project" }
-meaning = "Packages are installed for you, in every folder, so --project no longer does anything."
-fix = "Run the command it gives, without --project."
-
-[[message]]
 id = "paperboat.msg.missing-file"
 title = "{file} is missing from this installation"
 params = { file = "the registry file" }
@@ -875,19 +868,6 @@ meaning = "Packages are installed for you, in every folder, and this runtime has
 fix = "Use a runtime that takes packages (paperboat runtime list)."
 
 [[message]]
-id = "paperboat.msg.no-project-folder"
-title = "no project folder {path}"
-params = { path = "the folder given" }
-meaning = "The folder given to --project isn't there."
-fix = "Check the path."
-
-[[message]]
-id = "paperboat.msg.project-folder-only"
-title = "a folder installs for every folder only: leave out --project"
-meaning = "A package from a folder is installed for you, in every folder."
-fix = "Run the command again without --project."
-
-[[message]]
 id = "paperboat.msg.bad-package-spec"
 title = "which name? {name} can't be a package's"
 params = { name = "what was given" }
@@ -1155,8 +1135,8 @@ fix = "Read what it said, and try again."
 
 [[message]]
 id = "paperboat.msg.addon-not-added"
-title = "no {kind} {name}{where} was added · paperboat addon list"
-params = { kind = "the app package kind", name = "the app package", where = "the folder, when one was given" }
+title = "no {kind} {name} was added · paperboat addon list"
+params = { kind = "the app package kind", name = "the app package" }
 meaning = "No app package of that kind and name is installed."
 fix = "Check with paperboat addon list."
 
@@ -1655,13 +1635,6 @@ title = "could not read the tags of {url}: {error}"
 params = { url = "the repository", error = "what git said" }
 meaning = "Updating a package from a repository reads its tags, which couldn't be read."
 fix = "Check the connection and the URL."
-
-[[message]]
-id = "paperboat.msg.addons-projects"
-title = "{package}'s app packages are in more than one project: paperboat package doctor --fix installs them for you first"
-params = { package = "the package" }
-meaning = "The package's app packages were installed per folder, from before packages were yours in every folder."
-fix = "Run the command it gives, then update."
 
 [[message]]
 id = "paperboat.msg.index-gone"
