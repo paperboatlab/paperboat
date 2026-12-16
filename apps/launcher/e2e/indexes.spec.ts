@@ -75,7 +75,7 @@ test('the index read: its packages, no note', async () => {
   await page.getByRole('button', {name: 'Packages'}).click();
   await page.getByRole('tab', {name: /Available/}).click();
   await expect(page.locator('.pp-row', {hasText: 'control'})).toHaveCount(1);
-  await expect(page.locator('.foot')).toContainText('faraway · 1 packages');
+  await expect(page.locator('.foot')).toContainText('faraway · 1 package');
   await expect(page.locator('.pp-index')).toHaveCount(0);
 });
 
@@ -85,7 +85,12 @@ test('offline after an update that could not reach it: the copy and when, in wor
   await expect(page.locator('.pp-index')).toContainText("Offline: faraway's index is shown from the copy read");
   await expect(page.locator('.foot')).toContainText('faraway · offline, the copy read');
   await expect(page.locator('.pp-row', {hasText: 'control'})).toHaveCount(1); // the copy's packages are still listed
-  for (const where of ['.pp-index', '.foot']) await expect(page.locator(where)).not.toContainText(/fatal|unable to access|could not fetch/);
+  // the toast says it as the page does, git's own words behind Details (pb#687)
+  const toast = page.locator('.toast').last();
+  await expect(toast).toContainText("Offline: faraway's index is shown from the copy read");
+  await expect(toast.getByRole('button', {name: 'Details'})).toBeVisible();
+  for (const where of ['.pp-index', '.foot', '.toast'])
+    await expect(page.locator(where)).not.toContainText(/fatal|unable to access|could not fetch/);
   await shoot('packages-index-offline');
 });
 

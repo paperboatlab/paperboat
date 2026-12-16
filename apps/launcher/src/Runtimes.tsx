@@ -44,6 +44,14 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
   // `paperboat launcher --page runtimes --runtime <name>` (an app's Manage runtimes…): that runtime, each time it asks
   useEffect(() => void (want?.runtime && setPick(want.runtime)), [want]);
   const [view, setView] = useState<View>('running');
+  // an engine started since the list was read (as its advice says) shows when the page is opened, and back from a terminal
+  const listed = runtimes !== null;
+  useEffect(() => {
+    const again = () => void client.refresh({runtimes: true});
+    if (listed) again(); // else the Launcher's first read is under way
+    addEventListener('focus', again);
+    return () => removeEventListener('focus', again);
+  }, [client]);
   const rt = list.find(r => r.name === pick) ?? list[0];
   const leases = rt ? instances.filter(l => l.runtime.startsWith(rt.name + '@')) : [];
   const {working, work} = useWorking();

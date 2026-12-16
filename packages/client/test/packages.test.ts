@@ -96,6 +96,11 @@ test('an event in words: what changed, how many app packages, where it started',
     'ERROR: Could not find a version that satisfies the requirement six==9 (from versions: none)',
   );
   assert.equal(refusalReason('checking plots…\npaperboat: plots is needed by tools; nothing was changed'), 'plots is needed by tools');
+  // a refusal that says nothing of what was changed: still after its progress lines (pb#687)
+  assert.equal(
+    refusalReason('checking https://example.invalid/kit.git…\npaperboat: kit needs a paperboat-package.toml at its root\n'),
+    'kit needs a paperboat-package.toml at its root',
+  );
   assert.equal(packageNote({...failed, command: 'package update'})!.title, "robotics-lab can't be updated");
   assert.equal(packageNote({...failed, command: 'package remove'})!.title, "robotics-lab can't be removed");
   assert.equal(packageNote({event: 'runtime.started'}), null);

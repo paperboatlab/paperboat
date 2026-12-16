@@ -89,17 +89,21 @@ export const isPackageEvent = (e: RuntimeEvent): e is PackagesChanged | Packages
 export const fromWords = (from: string, label: (app: string) => string | undefined = () => undefined) =>
   from === 'launcher' ? 'the Launcher' : from === 'terminal' || !from || from.startsWith('tui:') ? 'the terminal' : (label(from) ?? from);
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+/** "1 app", "2 apps". */
+export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** Why a command was refused, in the resolver's own words: the lines after the CLI's "…; nothing was changed:" (the
  *  check's CONFLICT lines), else its one line, without that ending. Short: the whole of it is the note's Details.
- *  `why` may be a job's whole output (the TUI's): the CLI's progress lines before its refusal are skipped (pb#323). */
+ *  `why` may be a job's whole output (the TUI's): the CLI's progress lines before its refusal are skipped (pb#323), also
+ *  before one that doesn't say nothing was changed: its last `paperboat: ` line (pb#687). */
 export function refusalReason(why: string): string {
-  let lines = why
+  const said = why
     .split('\n')
-    .map(l => l.trim().replace(/^paperboat: /, ''))
+    .map(l => l.trim())
     .filter(Boolean);
-  const at = lines.findIndex(l => /nothing was changed[:.]?$/.test(l));
+  let lines = said.map(l => l.replace(/^paperboat: /, ''));
+  const refused = lines.findIndex(l => /nothing was changed[:.]?$/.test(l));
+  const at = refused >= 0 ? refused : said.findLastIndex(l => l.startsWith('paperboat: '));
   if (at > 0) lines = lines.slice(at);
   if (!lines.length) return '';
   const own = lines[0].endsWith(':') && lines.length > 1 ? lines.slice(1, 3) : [lines[0]];

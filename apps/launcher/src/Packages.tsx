@@ -29,7 +29,9 @@ import {
 } from '@paperboatlab/ui/packages';
 import {
   CliError,
+  plural,
   quoteWord as q,
+  refusalReason,
   type App,
   type Client,
   type Job,
@@ -43,9 +45,9 @@ import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {MakeDialog} from './Make.tsx';
 import type {Goto} from '../electron/bridge.ts';
-import {availableEmpty, indexFoot, indexInUse, indexSentence, type IndexRow} from './indexes.ts';
-import {expectEvent, settle, type Word} from './notes.ts';
-import {HELP, toast} from './docs.ts';
+import {availableEmpty, indexFoot, indexInUse, indexSentence, updateFailed, type IndexRow} from './indexes.ts';
+import {detailsAction, expectEvent, settle} from './notes.ts';
+import {HELP, cliHelp, toast} from './docs.ts';
 
 type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
 
@@ -109,48 +111,62 @@ export function Packages({
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [from, setFrom] = useState(false); // the Install from Git or disk… dialog
   const [making, setMaking] = useState(false); // the Make a package… dialog
-  const readIndex = () => {
+  const readIndex = async (): Promise<IndexRow[]> => {
     setReading(true);
-    void Promise.allSettled([
+    let rows: IndexRow[] = [];
+    await Promise.allSettled([
       client.query('package search').then(
         j => setIndex(j as IndexPackage[]),
         () => setIndex([]),
       ),
       client.query('index list').then(
-        j => setIndexes(j as IndexRow[]),
+        j => setIndexes((rows = j as IndexRow[])),
         () => {},
       ),
-    ]).then(() => setReading(false));
+    ]);
+    setReading(false);
+    return rows;
   };
   useEffect(() => {
     void client.refresh({packages: true});
-    readIndex();
+    void readIndex();
   }, [client]);
   // Available is read again each time it is opened: an index fetched meanwhile, or one that was offline, shows as it is now
   const opened = useRef(false);
   useEffect(() => {
-    if (tab === 'available' && opened.current) readIndex();
+    if (tab === 'available' && opened.current) void readIndex();
     opened.current = opened.current || tab === 'available';
   }, [tab]);
 
   // a line run for a package: its row shows the step, a toast works until paperboatd's event says how it ended
-  const run = async (line: string, title: string, name = '', step = 'checking it fits with what you have…', word?: Word) => {
+  const run = async (line: string, title: string, name = '', step = 'checking it fits with what you have…') => {
     if (name) setBusy(b => ({...b, [name]: step}));
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
-    expectEvent(id, word);
+    expectEvent(id);
     const job = await client.run(line, {text: true});
     if (name) setBusy(({[name]: _, ...b}) => b);
     settle(id, job, show, title);
     return job;
   };
 
-  // Update index: an index another command has is kept as it was, said as a note; any other end is the job's own words
-  const updated: Word = ({title, detail, failed, why}) =>
-    failed && indexInUse(why)
-      ? toast('launcher.msg.index-in-use', {why: detail})
-      : failed
-        ? toast('launcher.msg.command-failed', {title, error: detail})
-        : toast('launcher.msg.command-done', {title, said: detail || 'done'});
+  // Update index: an index another command has is kept as it was, said as a note; one that can't be reached, in the page's words
+  const updateIndex = async () => {
+    const title = 'Updating the indexes',
+      line = 'index update';
+    const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
+    const job = await client.run(line, {text: true});
+    const rows = await readIndex();
+    const why = job.error ?? '';
+    if (job.state !== 'failed') show({id, ...toast('launcher.msg.command-done', {title, said: String(job.result ?? '').trim() || 'done'})});
+    else if (indexInUse(why)) show({id, ...toast('launcher.msg.index-in-use', {why: refusalReason(why)}), ...cliHelp(job)});
+    else
+      show({
+        id,
+        ...toast('launcher.msg.command-failed', {title, error: updateFailed(why, rows)}),
+        ...cliHelp(job),
+        actions: why ? detailsAction({title, text: why}) : undefined,
+      });
+  };
 
   const items = useMemo(() => installedItems(status, index, busy, apps), [status, index, busy, apps]);
   const installed = new Set(items.map(p => p.name));
@@ -209,7 +225,7 @@ export function Packages({
             <Key
               icon="cloud-download"
               disabled={!updates.length}
-              onClick={() => void run('package update', `Updating ${updates.length} packages`)}
+              onClick={() => void run('package update', `Updating ${plural(updates.length, 'package')}`)}
             >
               Update all ({updates.length})
             </Key>
@@ -281,11 +297,7 @@ export function Packages({
         </div>
         <div className="foot">
           <span>{reading && !indexes.length ? 'reading the indexes…' : indexes.map(i => indexFoot(i)).join(' · ') || 'no index'}</span>
-          <Key
-            size="sm"
-            icon="cloud-download"
-            onClick={() => void run('index update', 'Updating the indexes', '', undefined, updated).then(readIndex)}
-          >
+          <Key size="sm" icon="cloud-download" onClick={() => void updateIndex()}>
             Update index
           </Key>
         </div>

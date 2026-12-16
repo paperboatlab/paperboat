@@ -14,6 +14,7 @@ import {
   findCommand,
   ghost as ghostOf,
   packageNote,
+  plural,
   quoteWord as q,
   remember,
   searchHistory,
@@ -32,7 +33,7 @@ import {Lines} from './Lines.tsx';
 import {markLines} from './mark.ts';
 import {accent, C, FRAME_MS, spinner} from './theme.ts';
 import {jobLines, JSON_VIEWS, help} from './views.ts';
-import {chosen, installedRows, openView, packagesLines, TABS, type PackagesView} from './packages.ts';
+import {chosen, exampleOf, installedRows, openView, packagesLines, TABS, type PackagesView} from './packages.ts';
 
 export interface About {
   paperboat: string;
@@ -52,7 +53,14 @@ export function banner(about: About | null, cwd: string, w: number): Line[] {
   const text: Line[] = [
     [seg('Paperboat', C.fg, true), seg(` ${about?.paperboat ?? ''}`)],
     [seg(`${about?.channel ?? 'release'} channel · ${tilde(cwd)}`, C.mu)],
-    [seg(about?.daemon ? `paperboatd ${about.daemon.version} · ${about.daemon.runtimes} runtimes` : 'paperboatd starts when needed', C.mu)],
+    [
+      seg(
+        about?.daemon
+          ? `paperboatd ${about.daemon.version} · ${plural(about.daemon.runtimes, 'runtime')}`
+          : 'paperboatd starts when needed',
+        C.mu,
+      ),
+    ],
     [],
     [seg('/ for commands · Tab completes · ↑ history · ? keys', C.mu)],
   ];
@@ -287,11 +295,11 @@ export function App({
     const s = client.getState().packages;
     const r = chosen(v, s);
     const installed = Boolean(r && installedRows(s, []).some(x => x.name === r.name));
-    const example = r && (r.status?.addons.find(a => a.kind === 'example')?.name ?? r.entry?.addons?.find(a => a.kind === 'example')?.name);
+    const example = exampleOf(r);
     if (v.searching) {
       if (key.escape) return patchView({searching: false, query: '', pick: 0});
       if (key.return || key.upArrow || key.downArrow) return patchView({searching: false});
-      if (key.backspace || key.delete) return patchView({query: v.query.slice(0, -1), pick: 0});
+      if (key.backspace) return patchView({query: v.query.slice(0, -1), pick: 0});
       if (input && !key.ctrl && !key.meta) return patchView({query: v.query + input, pick: 0});
       return;
     }
@@ -422,7 +430,8 @@ export function App({
       set({search: null, line: {text: '', cursor: 0}});
       return void exec(hit);
     }
-    if (key.backspace || key.delete) return set({search: {...s, query: s.query.slice(0, -1), n: 0}});
+    if (key.delete) return; // the cursor is at the end: nothing after it to delete
+    if (key.backspace) return set({search: {...s, query: s.query.slice(0, -1), n: 0}});
     if (input && !key.ctrl && !key.meta && !key.tab) return set({search: {...s, query: s.query + input, n: 0}});
     // Tab, an arrow or any other key: take the line to edit it.
     set({search: null, line: {text: hit || s.before.text, cursor: (hit || s.before.text).length}});
@@ -438,7 +447,7 @@ export function App({
         [seg('  '), seg(spinner(frame, glyphs) + ' ', C.p), seg(out ?? 'working…', C.mu)],
       ];
     }),
-    ...(events ? [...indent(eventLines(state, w - 2, 'following · esc stops')), []] : []),
+    ...(events ? [...indent(eventLines(state, w - 2, 'following · Esc stops')), []] : []),
   ];
   const before = text.slice(0, line.cursor);
   const at = text[line.cursor] ?? ghost[0] ?? ' ';
@@ -484,7 +493,7 @@ export function App({
     seg(` · ${about?.channel ?? 'release'} ${about?.paperboat ?? ''} · ${tilde(cwd)}`, C.mu),
     seg('   '),
     seg(
-      search ? 'ctrl-r older · enter runs · tab edits · esc cancels' : quitting ? 'ctrl-c again quits' : '? keys · ctrl-c twice quits',
+      search ? 'Ctrl R older · Enter runs · Tab edits · Esc cancels' : quitting ? 'Ctrl C again quits' : '? keys · Ctrl C twice quits',
       quitting || search ? C.fg : C.ln,
     ),
   ];
