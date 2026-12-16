@@ -1567,7 +1567,7 @@ std::vector<std::pair<std::string, std::string>> runtimes_that_cannot(Args& a, c
       if (const Manifest* m = catalog.resolve(r.value_or(std::string())); m && (m->has_mode("session") || m->has_mode("station")))
         if (const auto it = m->native_cannot.find(cannot_system()); it != m->native_cannot.end()) cannot.emplace_back(m->id(), it->second);
   if (cannot.empty()) return {};
-  json listed;
+  json listed = json::object();  // none to ask: the manifest's word
   try {
     listed = daemon(a).call("runtimes.list");
   } catch (const std::exception&) {

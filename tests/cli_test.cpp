@@ -1792,6 +1792,12 @@ TEST_CASE("an app whose runtime can't run on this system says it can't check or 
   CHECK_THAT(open.stderr_text, ContainsSubstring(said));
   CHECK(cli({"session", "stop", json::parse(open.stdout_text)["id"].get<std::string>()}, data).ok());
   CHECK(cli({"daemon", "stop"}, data).ok());
+  // no paperboatd to ask (its folder can't be made): the manifest's word is said, and the install ends well
+  std::ofstream(kHome / "not-a-folder") << "";
+  const auto no_daemon = cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PATH", path}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "not-a-folder" / "run").string()}});
+  INFO(no_daemon.stdout_text << no_daemon.stderr_text);
+  CHECK(no_daemon.ok());
+  CHECK_THAT(no_daemon.stderr_text, ContainsSubstring(said));
   // an omc on PATH (the pre-release's, linked): a paperboatd started with it runs omc natively, and nothing is said
   fs::create_directories(kHome / "omc-bin");
   std::ofstream(kHome / "omc-bin" / "omc") << "#!/bin/sh\nexit 0\n";
