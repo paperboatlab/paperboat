@@ -150,6 +150,19 @@ TEST_CASE("a failure's tail starts at a line (QA N2)", "[cli]") {
   CHECK(tail_of(std::string(2000, 'x')) == std::string(1500, 'x'));  // no line break: its last 1500 characters
 }
 
+TEST_CASE("a failure's tail keeps the first ERROR: line the tail cut off (QA of 0.6.0, NB7)", "[cli]") {
+  using paperboat::text::tail_with_error;
+  CHECK(tail_with_error("short\nERROR: it\n") == "short\nERROR: it\n");  // nothing cut: as it is
+  std::string trace = "ERROR: Pkg could not remove Plots: the reason\n";
+  for (int i = 0; i < 100; ++i) trace += "  [" + std::to_string(i) + "] frame at /depot/packages/Pkg/path/to/file.jl:1\n";
+  const std::string kept = tail_with_error(trace);
+  CHECK(kept.starts_with("ERROR: Pkg could not remove Plots: the reason\n…\n"));
+  CHECK(trace.ends_with(kept.substr(kept.find("…\n") + 4)));
+  CHECK(kept.size() < 1700);
+  // no ERROR: line, or one the tail still has: the tail alone
+  CHECK(tail_with_error(std::string(2000, 'x')) == paperboat::text::tail_of(std::string(2000, 'x')));
+}
+
 TEST_CASE("module build and module toolkits name --json in their help (QA N1)", "[cli]") {
   for (const char* cmd : {"build", "toolkits"}) {
     const auto r = cli({"module", cmd, "--help"});
@@ -530,6 +543,34 @@ TEST_CASE("app.toml: an installed app's own app.toml wins over its apps.toml ent
   fs::remove_all(kHome);
 }
 
+// QA of 0.6.0, N1a: with the folder of a linked app gone, app list failed on it; it lists it and leaves the rest to doctor
+TEST_CASE("app list: an app whose checkout is gone is listed, with its version, not refused", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path src = app_folder("qfile", 47258, "", "qfile-go");
+  REQUIRE(cli({"app", "install", "qfile", "--from", src.string()}, data).ok());
+  fs::remove_all(src);
+  const auto r = cli({"app", "list"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("qfile"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("no app named"));
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "qfile").is_object());
+  CHECK(cli({"app", "uninstall", "qfile"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+// QA of 0.6.0, N1a: the arrow of an update (→, three bytes) is one column in a table
+TEST_CASE("a table pads by the columns a text takes, not its bytes", "[cli]") {
+  using paperboat::text::columns;
+  CHECK(columns("1.0.0") == 5);
+  CHECK(columns("1.0.0 → 1.1.0") == 13);
+  CHECK(columns("✗ unreachable") == 13);
+  CHECK(columns("") == 0);
+}
+
 TEST_CASE("app.toml: a local app that clashes with an installed app is refused, the clash named", "[cli]") {
   const fs::path data = kHome / "data";
   fs::create_directories(data);
@@ -643,6 +684,32 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
   }
   std::ofstream(good / "app.toml") << "name = \"good\"\nlabel = ";
   CHECK(cli({"app", "check", good.string()}).exit_code == 1);  // not TOML: said, never a crash
+  fs::remove_all(kHome);
+}
+
+// QA of 0.6.0, N12: a typo in `uses` passed, and the app never heard packages.changed for the kind it meant
+TEST_CASE("app check: a kind in uses that nothing declares is a problem, one that something does is not", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  // another app, not installed here, hosts `template`: the registry (apps.toml, the indexes' copies) knows its kinds
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"other\"\nrepo = \"x/other\"\nlaunch = \"bin/serve\"\nport = 47230\nhosts = [\"template\"]\n";
+  const auto check = [&](const std::string& uses) {
+    const fs::path dir = app_folder("usesapp", 47257, "uses = " + uses + "\n", "usesapp-go");
+    return cli({"app", "check", dir.string(), "--json"}, data);
+  };
+  for (const char* known : {"[\"julia-package\"]", "[\"example\"]", "[\"template\"]", "[\"julia-package\", \"template\"]"}) {
+    const auto r = check(known);
+    INFO(known << "\n"
+               << r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+  }
+  const auto bad = check("[\"julia-pakage\", \"julia-package\"]");
+  INFO(bad.stdout_text << bad.stderr_text);
+  const json j = json::parse(bad.stdout_text);
+  const std::string said = j["problems"].dump() + j["warnings"].dump();
+  CHECK_THAT(said, ContainsSubstring("uses has 'julia-pakage', a kind no runtime, app or index declares"));
+  CHECK_THAT(said, !ContainsSubstring("'julia-package'"));
+  CHECK(j["problems"].empty() != j["warnings"].empty());  // a problem, or, with no index read, a warning: never both, never neither
   fs::remove_all(kHome);
 }
 
@@ -1743,6 +1810,37 @@ TEST_CASE("an app whose newest release has no archive for this machine is not of
     CHECK(built[0]["no_build"] == json::array());
     CHECK_THAT(cli({"app", "list"}, data, online).stdout_text, ContainsSubstring("available"));
   }
+  fs::remove_all(kHome);
+}
+
+// QA of 0.6.0, NB6: a word an app adds says to install it only while that app isn't installed; installed, it is a
+// group word like paperboat's own (#642).
+TEST_CASE("a word of an installed app's commands is no install hint", "[cli]") {
+  const fs::path data = kHome / "data", app = kHome / "apps" / "demo";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\ncommands = [\"hub\"]\n";
+  auto r = cli({"hub"}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app install demo` adds it"));  // not installed: as before
+  r = cli({"hub", "nonsense"}, data);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app install demo` adds it"));
+
+  fs::create_directories(app / "bin");
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"1.0.0\"\nfrom = \"\"\n";
+  std::ofstream(app / "commands.toml") << "cli = \"bin/demo\"\n[[command]]\nid = \"demo.hub-list\"\nname = \"hub list\"\ndesc = \"List hubs\"\ngroup = \"Hubs\"\n"
+                                          "[[command]]\nid = \"demo.hub-open\"\nname = \"hub open\"\nargs = \"<hub>\"\ndesc = \"Open a hub\"\ngroup = \"Hubs\"\n";
+  std::ofstream(app / "bin" / "demo") << "#!/bin/sh\necho \"demo got: $*\"\n";
+  fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
+  r = cli({"hub"}, data);  // the commands that follow it
+  INFO(r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("hub list"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("hub open <hub>"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("install"));
+  r = cli({"hub", "nonsense"}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'hub nonsense' · hub has list, open"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("install"));
   fs::remove_all(kHome);
 }
 
@@ -3061,7 +3159,8 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
       // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in, and
       // what the folder held
       "make = ['.lib']\nadd_path = 'ls \"$PAPERBOAT_SOURCE\" > \"$L/folder-{name}\"; '\n"
-      "remove = 'rm -f \"$L/{name}\"; '\n"
+      // a .trace-<name> beside it: Julia's way to fail, the error line first and sixty frames after it (QA of 0.6.0, NB7)
+      "remove = 'if [ -e \"$L/.trace-{name}\" ]; then echo \"ERROR: Pkg could not remove {name}: the reason\"; i=0; while [ $i -lt 60 ]; do echo \"  [$i] frame_$i at /depot/packages/Pkg/path/to/a/file.jl:$i\"; i=$((i+1)); done; exit 1; fi; rm -f \"$L/{name}\"; '\n"
       "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
                       // a remove that names the version it was given, so a test sees which one went
                       << (versioned ? "remove_version = 'rm \"$L/{name}\"; echo {version} > \"$L/removed-{name}-{version}\"; '\n" : "");
@@ -3080,6 +3179,21 @@ json kind_row(const std::string& kind) {
   for (const auto& k : json::parse(cli({"addon", "kinds", "--json"}).stdout_text))
     if (k["kind"] == kind) return k;
   return json();
+}
+
+// the Make a package dialog's "It becomes": a runtime's kind is what it is, the runtime kept apart (#371)
+TEST_CASE("addon kinds: a runtime's kind says what it is, its runtime is in by", "[cli][package]") {
+  const json julia = kind_row("julia-package");
+  REQUIRE(julia.is_object());
+  CHECK(julia["label"] == "Julia package");
+  CHECK_THAT(julia["by"].get<std::string>(), ContainsSubstring("julia"));
+  CHECK_THAT(julia["by"].get<std::string>(), !ContainsSubstring("Julia package"));
+  CHECK(kind_row("python-package")["label"] == "Python package");
+  CHECK(kind_row("modelica-library")["label"] == "Modelica library");
+  // where it goes is still said where an add-on is placed: the runtime, with its version
+  const auto plan = cli({"package", "install", "--from", package_folder("jl", "[[addon]]\nkind = \"julia-package\"\nname = \"Crayons\"\nsource = { registry = \"General\", version = \"4.2.0\" }\n").string(), "--dry-run"});
+  INFO(plan.stdout_text << plan.stderr_text);
+  CHECK_THAT(plan.stdout_text, ContainsSubstring("runtime"));
 }
 
 // A made package (paperboat#259): a runtime's add-on from a path installs through its [packages] add_path, by the add-on's
@@ -3490,6 +3604,37 @@ TEST_CASE("a runtime's kind without user scope: its add-on is skipped, never fai
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("libsrt has no user scope"));
   CHECK_THAT(r.stderr_text, !ContainsSubstring("--project"));
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
+// QA of 0.6.0, NB7: a package never added said a cut-off trace; a remove that fails keeps its error line.
+TEST_CASE("package remove <runtime> <name>: one never added is said so; a failing remove keeps its error line (NB7)", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  REQUIRE(cli({"addon", "add", "demo-lib", "Foo"}, {}, kNative).ok());
+  auto r = cli({"package", "remove", "libsrt", "Plots"}, {}, kNative);
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no demo-lib Plots was added"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("frame_"));
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});  // nothing else went
+  // a name the runtime has, though no record names it (added before records): still removed
+  std::ofstream(kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs" / "Loose");
+  INFO(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text);
+  r = cli({"package", "remove", "libsrt", "Loose"}, {}, kNative);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  // a remove that fails: the error line leads the log, the frames follow
+  REQUIRE(cli({"addon", "add", "demo-lib", "TraceMe"}, {}, kNative).ok());
+  std::ofstream(kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs" / ".trace-TraceMe");
+  r = cli({"package", "remove", "libsrt", "TraceMe"}, {}, kNative);
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("ERROR: Pkg could not remove TraceMe: the reason"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("frame_59"));
+  fs::remove(kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs" / ".trace-TraceMe");
+  REQUIRE(cli({"addon", "remove", "demo-lib", "TraceMe"}, {}, kNative).ok());
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
 
@@ -7947,6 +8092,10 @@ TEST_CASE("apps through the index: listed before install, installed, updated and
   r = cli({"app", "uninstall", "demoapp"}, data);
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
+  // said once (QA of 0.6.0, N1a: "removed demoapp" came from the package's remove too, on stderr)
+  const std::string said = r.stdout_text + r.stderr_text;
+  CHECK(said.find("removed demoapp") != std::string::npos);
+  CHECK(said.find("removed demoapp") == said.rfind("removed demoapp"));
   CHECK(packages_installed().empty());
   CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
   CHECK_FALSE(fs::exists(kHome / "examples" / "demoapp"));
@@ -8161,6 +8310,17 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
     CHECK(r.exit_code == 1);
     CHECK_THAT(out_of(r), ContainsSubstring("packages/otherapp/1.0.0.toml: app otherapp: otherapp-1.0.0/app.toml: " + said));
   }
+  // QA of 0.6.0, N12: a kind it uses that nothing declares is a typo that hears nothing, ever; the platform's and the
+  // runtimes' kinds are known
+  app_entry(idx, "otherapp", "1.0.0", 30476, "uses = [\"julia-pakage\"]\n");
+  r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("packages/otherapp/1.0.0/app.toml: uses has 'julia-pakage', a kind no runtime, app or index declares"));
+  app_entry(idx, "otherapp", "1.0.0", 30476, "uses = [\"julia-package\", \"example\"]\n");
+  r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.ok());
   // and without a paperboat to run, it says so rather than pass
   r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string()}, {}, web(), std::chrono::seconds(60));
   CHECK(r.exit_code == 1);
@@ -8397,7 +8557,9 @@ TEST_CASE("apps from before 0.6.0: the first package command adopts them; one at
   old_install("demoapp", "0.9.0", 30475);
   r = cli({"package", "doctor", "--fix"}, data, web());
   INFO(r.stdout_text << r.stderr_text);
-  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 0.9.0 is in no index at that version (package demoapp has 1.0.0): paperboat app update demoapp"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 0.9.0 is in no index at that version (package demoapp has 1.0.0)"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat app update demoapp installs its package in its place"));  // said once: the fix line has the command
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("0.0): paperboat app update"));
   CHECK(r.ok());  // an update to have is news, not a problem (QA of 0.6.0, N4)
   CHECK(record("demoapp")["owner"] == "loose");
   r = cli({"package", "doctor", "--json"}, data);

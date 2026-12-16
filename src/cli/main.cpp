@@ -208,15 +208,17 @@ Failure say(std::string_view id, said::Values values = {}, int code = 1, json ex
 
 void print_json(const json& j) { std::cout << j.dump(2) << "\n"; }
 
+std::size_t columns_of(const std::string& s) { return paperboat::text::columns(s); }
+
 // A plain table: columns padded to their widest cell.
 void print_table(const std::vector<std::string>& head, const std::vector<std::vector<std::string>>& rows) {
   std::vector<std::size_t> w(head.size());
-  for (std::size_t i = 0; i < head.size(); ++i) w[i] = head[i].size();
+  for (std::size_t i = 0; i < head.size(); ++i) w[i] = columns_of(head[i]);
   for (const auto& r : rows)
-    for (std::size_t i = 0; i < r.size() && i < w.size(); ++i) w[i] = std::max(w[i], r[i].size());
+    for (std::size_t i = 0; i < r.size() && i < w.size(); ++i) w[i] = std::max(w[i], columns_of(r[i]));
   auto line = [&](const std::vector<std::string>& r) {
     for (std::size_t i = 0; i < r.size(); ++i)
-      std::cout << (i ? "  " : "") << (i + 1 < r.size() ? std::string(r[i]).append(w[i] - r[i].size(), ' ') : r[i]);
+      std::cout << (i ? "  " : "") << (i + 1 < r.size() ? std::string(r[i]).append(w[i] - columns_of(r[i]), ' ') : r[i]);
     std::cout << "\n";
   };
   line(head);
@@ -309,6 +311,8 @@ Failure unknown_command(const std::vector<std::string>& pos) {
         for (const auto& c : *cmds)
           if (c.value_or(std::string()) == w) {
             const std::string app = e["name"].value_or(std::string());
+            // an installed app has its commands: the words that follow this one, not an install it has (QA of 0.6.0, NB6)
+            if (!installed(app).is_null()) break;
             // its newest release has no archive for this machine, by the releases already kept: the install would fail (#636)
             if (no_build_here(e)) return say("paperboat.msg.no-command-no-build", {{"command", w}, {"app", app}, {"platform", host_platform()}}, 2, {{"app", app}});
             return say("paperboat.msg.no-command-install-app", {{"command", w}, {"app", app}}, 2, {{"app", app}});
@@ -784,7 +788,17 @@ std::vector<toml::table> app_entries() {
     try {
       out.push_back(registry_entry(n));
     } catch (const Failure& f) {
-      if (auto listed = listed_entry(n)) out.push_back(*listed);
+      if (auto listed = listed_entry(n)) {
+        out.push_back(*listed);
+      } else if (const json inst = installed(n); !inst.is_null() && !inst["from"].get<std::string>().empty() && !fs::exists(app_dir(n), ec)) {
+        // a linked checkout that is gone (moved or deleted): listed as it is, and doctor says what is wrong with it
+        toml::table gone;
+        gone.insert("name", n);
+        gone.insert("label", n);
+        gone.insert("description", "");
+        out.push_back(gone);
+        continue;
+      }
       std::cerr << "paperboat: " << f.what() << "\n";
     }
   }
@@ -1731,8 +1745,9 @@ int app_list(Args& a) {
                                                                  : x["available"] == false ? "not on " + channel()
                                                                  : no_build                ? "no build"
                                                                                            : "available";
-    std::string ver = i.is_null() ? (x["available"].is_string() ? x["available"].get<std::string>() : "") : !i["from"].get<std::string>().empty() ? "checkout"
-                                                                                                                                                  : i["version"].get<std::string>();
+    std::string ver = i.is_null()                                                                        ? (x["available"].is_string() ? x["available"].get<std::string>() : "")
+                      : i["version"].get<std::string>().empty() && !i["from"].get<std::string>().empty() ? "checkout"
+                                                                                                         : i["version"].get<std::string>();
     if (!i.is_null() && i["from"].get<std::string>().empty() && x["available"].is_string() && compare_versions(x["available"].get<std::string>(), ver) > 0)
       ver += " → " + x["available"].get<std::string>();
     rows.push_back({x["name"], state, ver, from(x)});
@@ -2139,7 +2154,11 @@ int app_uninstall(Args& a) {
     if (const std::string package = app_package(app); !package.empty()) {  // the app is its package's: the package goes (P9)
       if (installed(app).is_null()) continue;  // gone with another app's package already
       Args sub = as_command(a, "package.remove", {package});
-      StdoutToStderr quiet;
+      std::ostringstream removed;  // package remove's own "removed <app>": this command says it once, below
+      struct Quiet {
+        std::streambuf* old;
+        ~Quiet() { std::cout.rdbuf(old); }
+      } quiet{std::cout.rdbuf(removed.rdbuf())};
       if (const int code = package_remove(sub); code != 0) return code;
       continue;
     }
@@ -2197,6 +2216,11 @@ int app_open(Args& a) {
 }
 
 // An app's folder against the app.toml format (P9): what its CI runs, and what `app install --from` refuses on.
+// The add-on kinds anything here declares (QA of 0.6.0, N12): the platform's (kinds.toml), the runtimes' packages, the
+// installed apps', the folder's own addons.toml, and the `hosts` of every app the registry and the indexes' copies know:
+// an app can use a kind another app, that isn't installed here, declares.
+std::set<std::string> known_kinds(const fs::path& folder);
+
 int app_check(Args& a) {
   const fs::path folder = fs::absolute(a.arg(0).empty() ? fs::current_path() : fs::path(a.arg(0))).lexically_normal();
   const fs::path file = folder / "app.toml";
@@ -2212,8 +2236,21 @@ int app_check(Args& a) {
     problems.push_back(file.string() + ": " + std::string(e.description()));
   }
   const std::string name = t["name"].value_or(std::string());
-  if (a.json_out) return print_json({{"folder", folder.string()}, {"name", name}, {"ok", problems.empty()}, {"problems", problems}}), problems.empty() ? 0 : 1;
+  // a kind it uses that nobody declares: a typo (`julia-pakage`) hears nothing, ever. With no index read, only what is
+  // here counts, so the kind may be an index app's: a warning then
+  std::vector<std::string> warnings;
+  if (const auto* u = t["uses"].as_array(); u && problems.empty()) {
+    const auto known = known_kinds(folder);
+    for (const auto& x : *u)
+      if (const auto k = x.value<std::string>(); k && !known.contains(*k)) {
+        const std::string why = file.string() + ": uses has '" + *k + "', a kind no runtime, app or index declares";
+        if (no_index_read()) warnings.push_back(why + " (no index could be read, so an index app's kinds are not counted)");
+        else problems.push_back(why);
+      }
+  }
+  if (a.json_out) return print_json({{"folder", folder.string()}, {"name", name}, {"ok", problems.empty()}, {"problems", problems}, {"warnings", warnings}}), problems.empty() ? 0 : 1;
   for (const auto& p : problems) std::cout << p << "\n";
+  for (const auto& w : warnings) std::cout << "warning: " << w << "\n";
   if (problems.empty()) std::cout << file.string() << ": " << name << " is a good app.toml\n";
   return problems.empty() ? 0 : 1;
 }
@@ -3714,7 +3751,7 @@ int packages(Args& a, const std::string& op) {
   if (path) args["source"] = fs::canonical(a.arg(1)).string();
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
-  if (code != 0) throw say("paperboat.msg.command-failed", {{"command", a.cmd->name}, {"code", std::to_string(code)}, {"log", tail_of(out)}});
+  if (code != 0) throw say("paperboat.msg.command-failed", {{"command", a.cmd->name}, {"code", std::to_string(code)}, {"log", paperboat::text::tail_with_error(out)}});
   json pkgs = json::array(), told = json::object();
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
@@ -3849,6 +3886,8 @@ json fetch_julia_package(const std::string& name, const std::string& uuid, const
 
 struct KindHandler {
   std::string kind, label, by, version;
+  std::string where;  // a runtime's kind: where it goes ("julia 1.11.9 runtime"); its label says what it is ("Julia package")
+  const std::string& goes() const { return where.empty() ? label : where; }
   std::string scope = "user";  // user: one install for every folder; none: a runtime with no user scope, which can't take it
   std::string after;           // what the user does for it to take effect
   std::string runtime;         // a runtime's kind: that runtime, whose [packages] scripts add to a project
@@ -3907,7 +3946,11 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
   for (const Manifest& m : catalog.all())  // one entry per runtime: its newest manifest
     if (m.packages && !m.packages->kind.empty() && catalog.resolve(m.name) == &m) {
       KindHandler k;
-      k.kind = m.packages->kind, k.label = m.name + " " + m.version + " runtime", k.by = "runtime " + m.name, k.version = m.version;
+      k.kind = m.packages->kind, k.where = m.name + " " + m.version + " runtime", k.by = "runtime " + m.name, k.version = m.version;
+      // what it is, in the kind's own words ("julia-package" is a "Julia package"), the runtime kept apart in `by` (#371)
+      k.label = k.kind;
+      std::ranges::replace(k.label, '-', ' ');
+      if (!k.label.empty()) k.label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(k.label[0])));
       k.scope = m.packages->user() ? "user" : "none", k.runtime = m.name;  // user: @paperboat and the like (pb#257)
       k.make = m.packages->make;  // the files it takes into a made package (paperboat#259): its runtime.toml says
       add(std::move(k));
@@ -4022,7 +4065,7 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
                                                                                                                                    : "a repository's subdir") +
                                " isn't installed: " + by[0]->runtime + " takes no folder (no [packages] add_path); add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
-    else state = "install", why = "→ " + by[0]->label;
+    else state = "install", why = "→ " + by[0]->goes();
     if (state == "install") {
       const std::string where = by[0]->runtime.empty() ? "" : project;
       for (const auto& r : rows)
@@ -4040,7 +4083,7 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
               !have.empty()) {
             // --replace (QA of P8, B4: Articula 0.3.0 added Modelica 4.1.0 loose, and the index's MSL 4.0.0 was refused):
             // yours goes and the package's version takes its place, in one install; a failed install puts yours back
-            state = "replace", why = "replaces your " + a.name + " " + have + " with " + a.source.version + " → " + by[0]->label;
+            state = "replace", why = "replaces your " + a.name + " " + have + " with " + a.source.version + " → " + by[0]->goes();
           } else if (a.source.type == "registry" && !a.source.version.empty() && in_way && have != a.source.version) {
             std::string from, remove;
             for (std::size_t k = 0; k < others.size(); ++k) {
@@ -4099,6 +4142,26 @@ int package_manifest_info(Args& a) {
 // ── loose add-ons (pb#254): `paperboat addon` sends one add-on to the one that declares its kind, with no package
 // around it, and records it in <home>/packages/installed.toml, the one record of what packages and loose add-ons put
 // where (owner: a package's name, or "loose"). ──
+
+std::set<std::string> known_kinds(const fs::path& folder) {
+  std::set<std::string> out;
+  try {
+    for (const auto& k : declared_kinds()) out.insert(k.kind);
+  } catch (const std::exception&) {  // a registry that can't be read: what else is here
+  }
+  std::error_code ec;
+  if (fs::is_regular_file(folder / "addons.toml", ec)) try {
+      for (const auto& h : entries(toml::parse_file((folder / "addons.toml").string()), "handles"))
+        if (const auto k = h["kind"].value<std::string>()) out.insert(*k);
+    } catch (const std::exception&) {
+    }
+  try {
+    for (const auto& e : app_entries())
+      for (const auto& k : app_hosts(e)) out.insert(k);
+  } catch (const std::exception&) {
+  }
+  return out;
+}
 
 const KindHandler& the_handler(const std::vector<KindHandler>& kinds, const std::string& kind) {
   std::vector<const KindHandler*> by;
@@ -4696,7 +4759,7 @@ int addon_add(Args& a) {
   if (runtime_added) install_waiting(a);  // a runtime may declare the kind an add-on waits for
   if (h.via == "app" || !h.runtime.empty()) return 0;  // app install, or the runtime's [packages], said what it did
   if (a.json_out) return print_json(addon_json(row)), 0;
-  std::cout << "added " << kind << " " << name << " → " << h.label << (h.after.empty() ? "" : " · " + h.after) << "\n";
+  std::cout << "added " << kind << " " << name << " → " << h.goes() << (h.after.empty() ? "" : " · " + h.after) << "\n";
   return 0;
 }
 
@@ -4755,9 +4818,12 @@ int addon_list(Args& a) {
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No app packages yet · paperboat addon add <kind> <folder|git url>\n", 0;
   std::vector<std::vector<std::string>> rows;
-  for (const auto& r : out)
-    rows.push_back({r["kind"], r["name"], r["owner"], r["by"],
-                    r["source"].get<std::string>() + (r["project"].get<std::string>().empty() ? "" : " (" + r["project"].get<std::string>() + ")")});
+  for (const auto& r : out) {
+    // an app from a .pbpkg is recorded as <file>.pbpkg/app: the file's name says where it came from
+    std::string source = r["source"].get<std::string>();
+    if (const auto pkg = source.find(".pbpkg/"); pkg != std::string::npos) source = fs::path(source.substr(0, pkg + 6)).filename().string();
+    rows.push_back({r["kind"], r["name"], r["owner"], r["by"], source + (r["project"].get<std::string>().empty() ? "" : " (" + r["project"].get<std::string>() + ")")});
+  }
   print_table({"KIND", "NAME", "OWNER", "BY", "FROM"}, rows);
   return 0;
 }
@@ -5210,6 +5276,29 @@ int package_doctor(Args& a) {
 // `package add|remove <runtime> <name>`: the old form of `addon add|remove <kind> …` (pb#254). It still works, says the
 // new form, and records what it adds.
 int package_remove(Args& a);
+
+// Whether the runtime's own list of packages (the user scope's) has `name`. A list that can't be read says yes: the
+// remove is then tried, as it always was.
+bool runtime_has(const Args& a, const std::string& runtime, const std::string& name) {
+  Args l = a;
+  l.pos = {runtime};
+  l.json_out = true;
+  l.opt.erase("--dry-run");
+  std::ostringstream captured;
+  auto* const out = std::cout.rdbuf(captured.rdbuf());
+  try {
+    packages(l, "list");
+    std::cout.rdbuf(out);
+    const json listed = json::parse(captured.str());
+    for (const auto& p : listed.at("packages"))
+      if (p.value("name", std::string()) == name) return true;
+    return false;
+  } catch (...) {
+    std::cout.rdbuf(out);
+    return true;
+  }
+}
+
 int package_old_form(Args& a, const std::string& op) {
   if (op == "remove" && a.pos.size() == 1) return package_remove(a);  // `package remove <package>`
   const std::string runtime = a.arg(0);
@@ -5226,11 +5315,17 @@ int package_old_form(Args& a, const std::string& op) {
   const Manifest m = with_packages(runtime);
   const std::string kind = m.packages->kind;
   if (kind.empty()) return packages(a, op);
-  std::cerr << "paperboat: the new form is `paperboat addon " << op << " " << kind << " " << a.arg(1) << "`\n";
   if (op == "remove") {
     const auto rows = load_state();
-    if (std::ranges::none_of(rows, [&](const toml::table& r) { return same_addon(r, kind, a.arg(1), ""); })) return packages(a, op);  // added before records
+    if (std::ranges::none_of(rows, [&](const toml::table& r) { return same_addon(r, kind, a.arg(1), ""); })) {
+      // added before records, or never: the runtime's own list says which, so a name it doesn't have is said plainly
+      // and not left to the remove script's trace (QA of 0.6.0, NB7)
+      if (!a.has("--project") && !runtime_has(a, runtime, spec(a.arg(1)).first))
+        throw say("paperboat.msg.addon-not-added", {{"kind", kind}, {"name", spec(a.arg(1)).first}, {"where", ""}}, 2);
+      return packages(a, op);
+    }
   }
+  std::cerr << "paperboat: the new form is `paperboat addon " << op << " " << kind << " " << a.arg(1) << "`\n";
   a.pos = {kind, a.arg(1)};
   return op == "add" ? addon_add(a) : addon_remove(a);
 }
@@ -5985,7 +6080,11 @@ std::vector<LoadedIndex> load_indexes(bool fetch = true) {
       for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
       out.push_back({s, std::move(i), reading});
     } catch (const std::exception& e) {
-      std::cerr << "paperboat: skipping index " << s.name << ": " << e.what() << "\n";
+      // once for each index in a command, on one line without git's repeated url: a failed fetch's answer is 250 characters (QA of 0.6.0, N14a)
+      static std::set<std::string> said;
+      // git's own "fatal: unable to access '<url>': " repeats the url the message names already
+      const std::string why = paperboat::text::one_line(std::regex_replace(std::string(e.what()), std::regex("fatal: unable to access '[^']*': "), ""));
+      if (said.insert(s.name).second) std::cerr << "paperboat: skipping index " << s.name << ": " << why << "\n";
     }
   }
   if (std::getenv("PAPERBOAT_TEST_REFRESH_AFTER_LOAD"))  // the tests' forced refresh while this command still reads them
@@ -6237,7 +6336,7 @@ std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
         for (const auto& e : li.index.entries)
           if (e.name() == x->package && e.version() == version) entry = e;
     if (!entry) {
-      out.push_back({"app " + app + " " + version + " is in no index at that version (package " + x->package + " has " + x->version + "): paperboat app update " + app,
+      out.push_back({"app " + app + " " + version + " is in no index at that version (package " + x->package + " has " + x->version + ")",
                      false, "paperboat app update " + app + " installs its package in its place", true});
       continue;
     }
@@ -7589,11 +7688,11 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
           if (!pin.empty()) x.insert_or_assign("commit", pin);
         }
       save_all(now);
-      if (loud) std::cerr << "installed the waiting app package " << kind << " " << name << " of package " << owner << " → " << h.label << "\n";
-      out.push_back({kind, name, owner, h.label, ""});
+      if (loud) std::cerr << "installed the waiting app package " << kind << " " << name << " of package " << owner << " → " << h.goes() << "\n";
+      out.push_back({kind, name, owner, h.goes(), ""});
     } catch (const std::exception& e) {
       if (loud) std::cerr << "paperboat: the waiting app package " << kind << " " << name << " of package " << owner << " still waits: " << e.what() << "\n";
-      out.push_back({kind, name, owner, h.label, e.what()});
+      out.push_back({kind, name, owner, h.goes(), e.what()});
       State now = load_all();  // why, kept on its record: doctor says it
       for (auto& x : now.addons)
         if (same_addon(x, kind, name, "") && x["state"].value_or(std::string()) == "pending")
