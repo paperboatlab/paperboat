@@ -150,6 +150,19 @@ TEST_CASE("a failure's tail starts at a line (QA N2)", "[cli]") {
   CHECK(tail_of(std::string(2000, 'x')) == std::string(1500, 'x'));  // no line break: its last 1500 characters
 }
 
+TEST_CASE("a failure's tail keeps the first ERROR: line the tail cut off (QA of 0.6.0, NB7)", "[cli]") {
+  using paperboat::text::tail_with_error;
+  CHECK(tail_with_error("short\nERROR: it\n") == "short\nERROR: it\n");  // nothing cut: as it is
+  std::string trace = "ERROR: Pkg could not remove Plots: the reason\n";
+  for (int i = 0; i < 100; ++i) trace += "  [" + std::to_string(i) + "] frame at /depot/packages/Pkg/path/to/file.jl:1\n";
+  const std::string kept = tail_with_error(trace);
+  CHECK(kept.starts_with("ERROR: Pkg could not remove Plots: the reason\n…\n"));
+  CHECK(trace.ends_with(kept.substr(kept.find("…\n") + 4)));
+  CHECK(kept.size() < 1700);
+  // no ERROR: line, or one the tail still has: the tail alone
+  CHECK(tail_with_error(std::string(2000, 'x')) == paperboat::text::tail_of(std::string(2000, 'x')));
+}
+
 TEST_CASE("module build and module toolkits name --json in their help (QA N1)", "[cli]") {
   for (const char* cmd : {"build", "toolkits"}) {
     const auto r = cli({"module", cmd, "--help"});
@@ -530,6 +543,34 @@ TEST_CASE("app.toml: an installed app's own app.toml wins over its apps.toml ent
   fs::remove_all(kHome);
 }
 
+// QA of 0.6.0, N1a: with the folder of a linked app gone, app list failed on it; it lists it and leaves the rest to doctor
+TEST_CASE("app list: an app whose checkout is gone is listed, with its version, not refused", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path src = app_folder("qfile", 47258, "", "qfile-go");
+  REQUIRE(cli({"app", "install", "qfile", "--from", src.string()}, data).ok());
+  fs::remove_all(src);
+  const auto r = cli({"app", "list"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("qfile"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("no app named"));
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "qfile").is_object());
+  CHECK(cli({"app", "uninstall", "qfile"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+// QA of 0.6.0, N1a: the arrow of an update (→, three bytes) is one column in a table
+TEST_CASE("a table pads by the columns a text takes, not its bytes", "[cli]") {
+  using paperboat::text::columns;
+  CHECK(columns("1.0.0") == 5);
+  CHECK(columns("1.0.0 → 1.1.0") == 13);
+  CHECK(columns("✗ unreachable") == 13);
+  CHECK(columns("") == 0);
+}
+
 TEST_CASE("app.toml: a local app that clashes with an installed app is refused, the clash named", "[cli]") {
   const fs::path data = kHome / "data";
   fs::create_directories(data);
@@ -643,6 +684,32 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
   }
   std::ofstream(good / "app.toml") << "name = \"good\"\nlabel = ";
   CHECK(cli({"app", "check", good.string()}).exit_code == 1);  // not TOML: said, never a crash
+  fs::remove_all(kHome);
+}
+
+// QA of 0.6.0, N12: a typo in `uses` passed, and the app never heard packages.changed for the kind it meant
+TEST_CASE("app check: a kind in uses that nothing declares is a problem, one that something does is not", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  // another app, not installed here, hosts `template`: the registry (apps.toml, the indexes' copies) knows its kinds
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"other\"\nrepo = \"x/other\"\nlaunch = \"bin/serve\"\nport = 47230\nhosts = [\"template\"]\n";
+  const auto check = [&](const std::string& uses) {
+    const fs::path dir = app_folder("usesapp", 47257, "uses = " + uses + "\n", "usesapp-go");
+    return cli({"app", "check", dir.string(), "--json"}, data);
+  };
+  for (const char* known : {"[\"julia-package\"]", "[\"example\"]", "[\"template\"]", "[\"julia-package\", \"template\"]"}) {
+    const auto r = check(known);
+    INFO(known << "\n"
+               << r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+  }
+  const auto bad = check("[\"julia-pakage\", \"julia-package\"]");
+  INFO(bad.stdout_text << bad.stderr_text);
+  const json j = json::parse(bad.stdout_text);
+  const std::string said = j["problems"].dump() + j["warnings"].dump();
+  CHECK_THAT(said, ContainsSubstring("uses has 'julia-pakage', a kind no runtime, app or index declares"));
+  CHECK_THAT(said, !ContainsSubstring("'julia-package'"));
+  CHECK(j["problems"].empty() != j["warnings"].empty());  // a problem, or, with no index read, a warning: never both, never neither
   fs::remove_all(kHome);
 }
 
@@ -824,9 +891,12 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   CHECK(list()["stale"] == a["stale"]);
   CHECK((fs::last_write_time(ask) == asked));  // one bool: Catch can't print a file time on macOS
 
-  // toolkit info: its releases through the same back-off, nothing else asked then; an API not named for the token
-  // gets none
+  // toolkit info: its releases through the same back-off, nothing else asked then: the limit is of the address, so the toolkit's
+  // repository isn't asked while it stands; an API not named for the token gets none
   const std::vector<std::pair<std::string, std::string>> other{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47411"}, {"GH_TOKEN", "t0ken"}};
+  CHECK(cli({"toolkit", "info", "control", "--json"}, {}, other).exit_code == 1);
+  CHECK(seen().size() == 3);
+  fs::remove(kHome / "cache" / "releases" / ".github.ask");  // the address's limit forgotten: the toolkit's own repository is asked, and with no token
   CHECK(cli({"toolkit", "info", "control", "--json"}, {}, other).exit_code == 1);
   REQUIRE(seen().size() == 4);
   CHECK(seen()[3]["authorization"].is_null());
@@ -934,13 +1004,141 @@ TEST_CASE("app list --refresh asks GitHub again: a new release shows, a 304 keep
   CHECK(seen().size() == 4);  // the limit marker was kept: nothing asked
   // the limit ends: --refresh asks again
   std::ofstream(mode) << "";
-  json marker = json::parse(std::ifstream(kHome / "cache" / "releases" / "x_demo.ask"));
-  marker["retry"] = std::time(nullptr) - 1;
-  std::ofstream(kHome / "cache" / "releases" / "x_demo.ask") << marker.dump();
+  for (const char* f : {"x_demo.ask", ".github.ask"}) {  // the limit's end, for the repository and for the address
+    json marker = json::parse(std::ifstream(kHome / "cache" / "releases" / f));
+    marker["retry"] = std::time(nullptr) - 1;
+    std::ofstream(kHome / "cache" / "releases" / f) << marker.dump();
+  }
   publish({"v1.4.0", "v1.3.0", "v1.2.0"});
   a = list(true, env);
   CHECK(a["available"] == "1.4.0");
   CHECK(a["stale"].is_null());
+  fs::remove_all(kHome);
+}
+
+// GitHub's limits and what it answers, all of the address and not of one repository (#625 R1-R4, #623): a secondary limit
+// (403 with asks left and a Retry-After) is a limit, until then; the first repository to meet a limit keeps it for the others, so
+// fifty cost one ask; an answer of the wrong shape is no list, never a raw JSON exception; and the check for updates says it
+// couldn't ask, why and when, instead of "up to date" from a list kept before.
+TEST_CASE("GitHub's limits are of the address: Retry-After, one ask for all repositories, a wrong shape, and Check for updates says it could not ask", "[cli]") {
+  const fs::path data = kHome / "data", stub = kHome / "github-limits.py", asks = kHome / "asks-limits", mode = kHome / "mode-limits";
+  fs::remove_all(kHome / "cache");
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\n[[apps]]\nname = \"other\"\nrepo = \"x/other\"\n[[apps]]\nname = \"third\"\nrepo = \"x/third\"\n";
+  // the mode file: nothing (answers), `retry-after <s>` (403 with asks left), `shape` (200, a list of numbers), `types` (200, releases whose members are of the wrong type)
+  std::ofstream(stub) << "import http.server, json, socketserver, sys\n" NO_LOOKUP_SERVER
+                         "class H(http.server.BaseHTTPRequestHandler):\n"
+                         "  def do_GET(self):\n"
+                         "    open(sys.argv[2], 'a').write(self.path + '\\n')\n"
+                         "    mode = open(sys.argv[3]).read().split()\n"
+                         "    if mode[:1] == ['retry-after']:\n"
+                         "      self.send_response(403); self.send_header('X-RateLimit-Remaining', '41'); self.send_header('Retry-After', mode[1]); self.end_headers(); return\n"
+                         "    body = {'shape': [1, 2], 'types': [{'tag_name': 5, 'prerelease': 'no', 'assets': 'x'}, {'tag_name': 'v1.2.0', 'assets': [7, {'name': 3}]}]}.get(mode[0] if mode else '', [{'tag_name': 'v1.2.0'}])\n"
+                         "    body = json.dumps(body).encode()\n"
+                         "    self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
+                         "  def log_message(self, *a): pass\n"
+                         "NoLookupServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n";
+  std::ofstream(mode) << "";
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", stub.string(), "47417", asks.string(), mode.string()})};
+  const std::vector<std::pair<std::string, std::string>> env{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47417"}};
+  for (int i = 0; i < 50 && ProcessRunner::run_sync({"curl", "-s", "http://127.0.0.1:47417/"}).exit_code == 7; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const auto asked = [&] {
+    std::size_t n = 0;
+    std::ifstream in(asks);
+    for (std::string l; std::getline(in, l);) ++n;
+    return n;
+  };
+  const auto list = [&](bool refresh) {
+    std::vector<std::string> argv{"app", "list", "--json"};
+    if (refresh) argv.push_back("--refresh");
+    const auto r = cli(argv, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    CHECK_THAT(r.stderr_text, !ContainsSubstring("json.exception"));
+    return json::parse(r.stdout_text);
+  };
+  fs::remove(asks);
+  const std::time_t now = std::time(nullptr);
+
+  // answering: each repository asked once
+  auto l = list(true);
+  CHECK(l[0]["available"] == "1.2.0");
+  CHECK(asked() == 3);
+
+  // a secondary limit: the Retry-After is when it asks again (never under a minute), and the other repositories are not asked
+  fs::remove(asks);
+  std::ofstream(mode) << "retry-after 5";
+  l = list(true);
+  CHECK(asked() == 1);
+  CHECK(l[0]["stale"]["reason"] == "limit");
+  CHECK(l[2]["stale"]["reason"] == "limit");  // the third, never asked: the address is at its limit
+  const std::time_t retry = l[0]["stale"]["retry"].get<std::time_t>();
+  CHECK(retry >= now + 60);
+  CHECK(retry <= std::time(nullptr) + 62);
+  CHECK(l[0]["available"] == "1.2.0");  // the list kept
+  l = list(true);
+  CHECK(asked() == 1);  // --refresh waits for the limit too
+  // a poll after it still says so: it doesn't take the kept list for an answer (#623)
+  l = list(false);
+  CHECK(asked() == 1);
+  CHECK(l[1]["stale"]["reason"] == "limit");
+  CHECK(l[1]["stale"]["retry"] == retry);
+
+  // Check for updates says it couldn't ask, why and when, never "up to date" from a list kept before
+  auto r = cli({"update", "--check", "--json"}, {}, env);
+  CHECK(r.exit_code == 1);
+  CHECK(json::parse(r.stdout_text)["msg"] == "paperboat.msg.update-check-limit");
+  CHECK_THAT(json::parse(r.stdout_text)["error"].get<std::string>(), ContainsSubstring("limit for this address is used up"));
+  CHECK_THAT(json::parse(r.stdout_text)["error"].get<std::string>(), ContainsSubstring("asks again at "));
+  CHECK(asked() == 1);
+
+  // the limit ends: both ask again, and the back-off goes
+  fs::remove_all(kHome / "cache" / "releases" / ".github.ask");
+  for (const auto& f : fs::directory_iterator(kHome / "cache" / "releases"))
+    if (f.path().extension() == ".ask") fs::remove(f.path());
+  std::ofstream(mode) << "";
+  fs::remove(asks);
+  l = list(true);
+  CHECK(l[0]["stale"].is_null());
+  CHECK(asked() == 3);
+  r = cli({"update", "--check", "--json"}, {}, env);
+  CHECK(r.exit_code == 0);
+  CHECK(json::parse(r.stdout_text).contains("update"));
+
+  // out of reach: said, with when; the first repository's miss is everyone's, so a hanging GitHub costs one wait and not fifteen seconds each
+  const std::vector<std::pair<std::string, std::string>> gone{{"PAPERBOAT_GITHUB_API", "file:///nowhere"}};
+  for (const auto& f : fs::directory_iterator(kHome / "cache" / "releases")) fs::remove(f.path());
+  r = cli({"update", "--check", "--json"}, {}, gone);
+  CHECK(r.exit_code == 1);
+  CHECK(json::parse(r.stdout_text)["msg"] == "paperboat.msg.update-check-offline");
+  CHECK(fs::exists(kHome / "cache" / "releases" / ".github.ask"));
+  l = json::parse(cli({"app", "list", "--json"}, data, gone).stdout_text);
+  CHECK(l[1]["stale"]["reason"] == "offline");
+  CHECK(!fs::exists(kHome / "cache" / "releases" / "x_other.ask"));  // never asked for itself: the address was out of reach
+
+  // a wrong shape is no list, and no raw exception: a list of numbers is not kept; releases whose members have other types are read as far as they go
+  for (const auto& f : fs::directory_iterator(kHome / "cache" / "releases")) fs::remove(f.path());
+  std::ofstream(mode) << "shape";
+  l = list(true);
+  CHECK(l[0]["available"].is_null());
+  CHECK(!fs::exists(kHome / "cache" / "releases" / "x_demo.json"));
+  for (const auto& f : fs::directory_iterator(kHome / "cache" / "releases")) fs::remove(f.path());
+  std::ofstream(mode) << "types";
+  l = list(true);
+  CHECK(l[0]["available"] == "1.2.0");
+
+  // the back-off is of the API it was found at: another one's (a stand-in's, or GitHub's) is none of this one's
+  for (const auto& f : fs::directory_iterator(kHome / "cache" / "releases")) fs::remove(f.path());
+  std::ofstream(kHome / "cache" / "releases" / ".github.ask") << json{{"retry", now + 3600}, {"limit", true}, {"api", "file:///elsewhere"}}.dump();
+  std::ofstream(mode) << "";
+  fs::remove(asks);
+  l = list(true);
+  CHECK(l[0]["stale"].is_null());
+  CHECK(asked() == 3);
   fs::remove_all(kHome);
 }
 
@@ -1667,7 +1865,7 @@ TEST_CASE("app install from a release takes the archive for this machine, never 
     CHECK_THAT(built_for(), ContainsSubstring("linux-x86_64"));
     const auto r = install("darwin-arm64");
     CHECK(r.exit_code == 1);
-    CHECK_THAT(r.stderr_text, ContainsSubstring("demo 1.0.0 has no demo-1.0.0-darwin-arm64.tar.gz"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("demo 1.0.0 has no build for macOS on Apple silicon"));
     CHECK_FALSE(fs::exists(kHome / "apps" / "demo"));
     CHECK_FALSE(fs::exists(kHome / "apps" / "demo.toml"));
   }
@@ -1679,7 +1877,7 @@ TEST_CASE("app install from a release takes the archive for this machine, never 
     CHECK_THAT(built_for(), ContainsSubstring("linux-x86_64"));
     const auto r = install("linux-arm64");
     CHECK(r.exit_code == 1);
-    CHECK_THAT(r.stderr_text, ContainsSubstring("demo 1.0.0 has no demo-1.0.0-linux-arm64.tar.gz"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("demo 1.0.0 has no build for Linux on ARM"));
   }
   SECTION("this machine's archive before the plain name, when a release has both") {
     publish(json::array({plain, mac}));
@@ -1716,11 +1914,11 @@ TEST_CASE("an app whose newest release has no archive for this machine is not of
     fs::remove_all(gh);                                 // GitHub is gone: what follows reads only what is kept
     const auto word = cli({"demoword"}, data, mac);
     CHECK(word.exit_code == 2);
-    CHECK_THAT(word.stderr_text, ContainsSubstring("no command 'demoword' · demo adds it, and has no release for darwin-arm64 yet"));
+    CHECK_THAT(word.stderr_text, ContainsSubstring("no command 'demoword' · demo adds it, and has no release for macOS on Apple silicon yet"));
     CHECK_THAT(word.stderr_text, !ContainsSubstring("app install"));
     const auto open = cli({"app", "open", "demo"}, data, mac);
     CHECK(open.exit_code == 2);
-    CHECK_THAT(open.stderr_text, ContainsSubstring("demo is not installed · demo has no release for darwin-arm64 yet"));
+    CHECK_THAT(open.stderr_text, ContainsSubstring("demo is not installed · demo has no release for macOS on Apple silicon yet"));
     CHECK_THAT(open.stderr_text, !ContainsSubstring("app install"));
     // the same list on a machine it has an archive for: the install is offered as before
     CHECK_THAT(cli({"demoword"}, data, {{"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}}).stderr_text, ContainsSubstring(words_install));
@@ -1730,11 +1928,12 @@ TEST_CASE("an app whose newest release has no archive for this machine is not of
     publish(linux_only);
     const auto table = cli({"app", "list"}, data, online);
     CHECK_THAT(table.stdout_text, ContainsSubstring("no build"));
-    CHECK_THAT(table.stdout_text, ContainsSubstring("demo has no release for darwin-arm64 yet"));
+    CHECK_THAT(table.stdout_text, ContainsSubstring("demo has no release for macOS on Apple silicon yet"));
     const auto j = json::parse(cli({"app", "list", "--json"}, data, online).stdout_text);
     REQUIRE(j.size() == 1);
     CHECK(j[0]["no_build"] == json::array({"1.0.0"}));
     CHECK(j[0]["platform"] == "darwin-arm64");
+    CHECK(j[0]["platform_name"] == "macOS on Apple silicon");
     CHECK(j[0]["available"] == "1.0.0");  // what the Launcher's card holds against no_build: no Install, no Update
     const auto here = json::parse(cli({"app", "list", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}, {"PAPERBOAT_GITHUB_API", "file://" + gh.string()}}).stdout_text);
     CHECK(here[0]["no_build"] == json::array());  // linux-x86_64 has its archive
@@ -1743,6 +1942,111 @@ TEST_CASE("an app whose newest release has no archive for this machine is not of
     CHECK(built[0]["no_build"] == json::array());
     CHECK_THAT(cli({"app", "list"}, data, online).stdout_text, ContainsSubstring("available"));
   }
+  fs::remove_all(kHome);
+}
+
+// QA of 0.6.0, NB6: a word an app adds says to install it only while that app isn't installed; installed, it is a
+// group word like paperboat's own (#642).
+TEST_CASE("a word of an installed app's commands is no install hint", "[cli]") {
+  const fs::path data = kHome / "data", app = kHome / "apps" / "demo";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\ncommands = [\"hub\"]\n";
+  auto r = cli({"hub"}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app install demo` adds it"));  // not installed: as before
+  r = cli({"hub", "nonsense"}, data);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app install demo` adds it"));
+
+  fs::create_directories(app / "bin");
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"1.0.0\"\nfrom = \"\"\n";
+  std::ofstream(app / "commands.toml") << "cli = \"bin/demo\"\n[[command]]\nid = \"demo.hub-list\"\nname = \"hub list\"\ndesc = \"List hubs\"\ngroup = \"Hubs\"\n"
+                                          "[[command]]\nid = \"demo.hub-open\"\nname = \"hub open\"\nargs = \"<hub>\"\ndesc = \"Open a hub\"\ngroup = \"Hubs\"\n";
+  std::ofstream(app / "bin" / "demo") << "#!/bin/sh\necho \"demo got: $*\"\n";
+  fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
+  r = cli({"hub"}, data);  // the commands that follow it
+  INFO(r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("hub list"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("hub open <hub>"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("install"));
+  r = cli({"hub", "nonsense"}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'hub nonsense' · hub has list, open"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("install"));
+  fs::remove_all(kHome);
+}
+
+// #624: a newer release with no archive for this computer is not the one offered: app list, app install and app update take the
+// newest release that has a build here, and a refusal says there is no build for this computer in its words. #625 A3: an
+// installed app newer than the channel's newest (a nightly) isn't replaced by it unasked. A2: a failed download leaves no
+// file of its own in <home>/apps.
+TEST_CASE("the newest release with a build for this computer is the one offered, installed and updated to; a download that fails leaves nothing", "[cli]") {
+  const fs::path data = kHome / "data", gh = kHome / "github", rel = kHome / "release";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\n";
+  const auto archive = [&](const std::string& version, const std::string& platform) {
+    const fs::path top = rel / ("demo-" + version), tgz = rel / ("demo-" + version + "-" + platform + ".tar.gz");
+    fs::create_directories(top / "bin");
+    std::ofstream(top / "bin" / "serve") << "#!/bin/sh\n";
+    REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", rel.string(), "demo-" + version}).ok());
+    return json{{"name", tgz.filename().string()}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", 1}};
+  };
+  const auto publish = [&](const json& releases) {
+    fs::create_directories(gh / "repos" / "x" / "demo");
+    std::ofstream(gh / "repos" / "x" / "demo" / "releases") << releases.dump();
+  };
+  const std::vector<std::pair<std::string, std::string>> mac{{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}};
+  const auto release = [](const std::string& version, const json& assets) { return json{{"tag_name", "v" + version}, {"name", version}, {"html_url", "u/" + version}, {"assets", assets}}; };
+  // 1.1.0 is built for Linux only; 1.0.0 for both
+  publish(json::array({release("1.1.0", json::array({archive("1.1.0", "linux-x86_64")})), release("1.0.0", json::array({archive("1.0.0", "linux-x86_64"), archive("1.0.0", "darwin-arm64")}))}));
+
+  const auto j = json::parse(cli({"app", "list", "--json"}, data, mac).stdout_text);
+  CHECK(j[0]["available"] == "1.0.0");  // not 1.1.0, which has nothing for this Mac
+  CHECK(j[0]["newest"]["release"] == "1.0.0");
+  CHECK(j[0]["no_build"] == json::array({"1.1.0"}));
+  auto r = cli({"app", "install", "demo"}, data, mac);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed demo 1.0.0"));
+  r = cli({"app", "update", "demo"}, data, mac);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demo 1.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("nothing newer"));  // 1.1.0 has no build here: no update
+  CHECK(json::parse(cli({"app", "list", "--json"}, data, mac).stdout_text)[0]["available"] == "1.0.0");
+  // a release that has a build for no system this computer is: said in words, not as a file's name
+  fs::remove_all(kHome / "apps");
+  fs::remove_all(kHome / "cache");
+  publish(json::array({release("1.1.0", json::array({archive("1.1.0", "linux-x86_64")}))}));
+  r = cli({"app", "install", "demo"}, data, mac);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo 1.1.0 has no build for macOS on Apple silicon"));
+
+  // an installed nightly, newer than every release: install says so and keeps it; naming the version replaces it
+  fs::remove_all(kHome / "apps");
+  fs::remove_all(kHome / "cache");
+  publish(json::array({release("1.0.0", json::array({archive("1.0.0", "darwin-arm64")}))}));
+  fs::create_directories(kHome / "apps" / "demo" / "bin");
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"1.1.1-nightly.202612130215.g1a2b3c4\"\n";
+  r = cli({"app", "install", "demo"}, data, mac);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo 1.1.1-nightly.202612130215.g1a2b3c4 is installed, newer than 1.0.0"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app install demo@1.0.0"));
+  CHECK_THAT(json::parse(cli({"app", "list", "--json"}, data, mac).stdout_text)[0]["installed"]["version"].get<std::string>(), ContainsSubstring("nightly"));
+  r = cli({"app", "install", "demo@1.0.0"}, data, mac);
+  CHECK(r.ok());
+  CHECK(json::parse(cli({"app", "list", "--json"}, data, mac).stdout_text)[0]["installed"]["version"] == "1.0.0");
+
+  // a download that fails, here a file that is not there: nothing of its own is left in <home>/apps
+  fs::remove_all(kHome / "apps");
+  fs::remove_all(kHome / "cache");
+  publish(json::array({release("1.0.0", json::array({json{{"name", "demo-1.0.0-darwin-arm64.tar.gz"}, {"browser_download_url", "file://" + (rel / "nowhere.tar.gz").string()}, {"digest", "sha256:" + std::string(64, '0')}, {"size", 1}}}))}));
+  r = cli({"app", "install", "demo"}, data, mac);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("download"));
+  std::vector<std::string> left;
+  for (const auto& f : fs::directory_iterator(kHome / "apps")) left.push_back(f.path().filename().string());
+  CHECK(left == std::vector<std::string>{});
   fs::remove_all(kHome);
 }
 
@@ -1763,7 +2067,9 @@ TEST_CASE("a group word alone, or with --help, lists the group's commands", "[cl
   CHECK(cli({"nonsense", "--help"}).exit_code == 2);
 }
 
-// #635: Articula installs and opens on a Mac, but omc can't run there: it says so, and why, once at each.
+// #635: Articula installs and opens on a Mac, but omc can't run there: it says so, and why, once at each. Only when
+// nothing here can run it: a Mac's podman runs omc since paperboat#1, and so does OpenModelica's Mac pre-release with its
+// omc on PATH; then nothing is said, and its install pulls it as any other.
 TEST_CASE("an app whose runtime can't run on this system says it can't check or simulate", "[cli]") {
   const fs::path data = kHome / "data", gh = kHome / "github", rel = kHome / "release", tgz = rel / "demo-1.0.0-darwin-arm64.tar.gz";
   fs::remove_all(kHome);
@@ -1776,17 +2082,52 @@ TEST_CASE("an app whose runtime can't run on this system says it can't check or 
   REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", rel.string(), "demo-1.0.0"}).ok());
   fs::create_directories(gh / "repos" / "x" / "demo");
   std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"}, {"assets", {{{"name", "demo-1.0.0-darwin-arm64.tar.gz"}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", 1}}}}}}.dump();
-  const std::string said = "Demo opens here, but can't check or simulate yet: OpenModelica can't run on a Mac yet";
-  const auto install = cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}});
+  const std::string said = "Demo opens here, but can't check or simulate yet, as OpenModelica has no Mac release to install: install podman (podman.io), or OpenModelica's Mac pre-release";
+  // natively only (no engine of the runner's), and no omc on the runner's PATH
+  const std::string path = std::getenv("PATH") ? std::getenv("PATH") : "/usr/bin:/bin";
+  const auto install = cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PAPERBOAT_BACKENDS", "native"}, {"PATH", path}});
   INFO(install.stdout_text << install.stderr_text);
   REQUIRE(install.ok());
   CHECK_THAT(install.stderr_text, ContainsSubstring(said));
   CHECK_THAT(install.stderr_text, !ContainsSubstring("it is pulled when first used"));
-  const auto open = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}});
+  const auto open = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PATH", path}});
   INFO(open.stdout_text << open.stderr_text);
   REQUIRE(open.ok());
   CHECK_THAT(open.stderr_text, ContainsSubstring(said));
   CHECK(cli({"session", "stop", json::parse(open.stdout_text)["id"].get<std::string>()}, data).ok());
+  CHECK(cli({"daemon", "stop"}, data).ok());
+  // no paperboatd to ask (its folder can't be made): the manifest's word is said, and the install ends well
+  std::ofstream(kHome / "not-a-folder") << "";
+  const auto no_daemon = cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PATH", path}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "not-a-folder" / "run").string()}});
+  INFO(no_daemon.stdout_text << no_daemon.stderr_text);
+  CHECK(no_daemon.ok());
+  CHECK_THAT(no_daemon.stderr_text, ContainsSubstring(said));
+  // an omc on PATH (the pre-release's, linked): a paperboatd started with it runs omc natively, and nothing is said
+  fs::create_directories(kHome / "omc-bin");
+  std::ofstream(kHome / "omc-bin" / "omc") << "#!/bin/sh\nexit 0\n";
+  fs::permissions(kHome / "omc-bin" / "omc", fs::perms::owner_all);
+  const std::string with_omc = (kHome / "omc-bin").string() + ":" + path;
+  const auto again = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PAPERBOAT_BACKENDS", "native"}, {"PATH", with_omc}});
+  INFO(again.stdout_text << again.stderr_text);
+  REQUIRE(again.ok());
+  CHECK_THAT(again.stderr_text, !ContainsSubstring("can't check or simulate"));
+  CHECK(cli({"session", "stop", json::parse(again.stdout_text)["id"].get<std::string>()}, data).ok());
+  CHECK(cli({"daemon", "stop"}, data).ok());
+#ifdef __APPLE__
+  // podman here with no machine yet (a Mac's: its info fails, its machine list is empty): what to run, not the
+  // manifest's "install podman"
+  fs::create_directories(kHome / "podman-bin");
+  std::ofstream(kHome / "podman-bin" / "podman") << "#!/bin/sh\ncase \"$*\" in\n  'machine list --format json') echo '[]' ;;\n"
+                                                    "  *) echo 'Error: unable to connect to Podman socket' >&2; exit 125 ;;\nesac\n";
+  fs::permissions(kHome / "podman-bin" / "podman", fs::perms::owner_all);
+  const auto no_machine = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PAPERBOAT_BACKENDS", "podman,native"}, {"PATH", (kHome / "podman-bin").string() + ":" + path}});
+  INFO(no_machine.stdout_text << no_machine.stderr_text);
+  REQUIRE(no_machine.ok());
+  CHECK_THAT(no_machine.stderr_text, ContainsSubstring("Demo opens here, but can't check or simulate yet, as podman has no machine yet: run `paperboat runtime machine init`"));
+  CHECK_THAT(no_machine.stderr_text, !ContainsSubstring("install podman"));
+  CHECK(cli({"session", "stop", json::parse(no_machine.stdout_text)["id"].get<std::string>()}, data).ok());
+  CHECK(cli({"daemon", "stop"}, data).ok());
+#endif
   fs::remove_all(kHome);
 }
 
@@ -1927,13 +2268,16 @@ TEST_CASE("update --check follows the selected channel; on dev it names main's n
   const auto refused = cli({"update", "--install", "--yes"}, {}, env);
   CHECK(refused.exit_code == 2);
   CHECK_THAT(refused.stderr_text, !ContainsSubstring("update your checkout"));
-  // main's commit is kept as the releases are: offline, the kept one; nothing kept, words, not curl's (P7 of the QA)
+  // GitHub out of reach: kept or not, no answer is no "up to date": it says it couldn't check, and when it tries again; words, not
+  // curl's (P7 of the QA, #623)
   fs::remove(repo / "commits" / "main");
-  CHECK(check("dev")["newest"]["commit"] == sha);
+  const auto kept = cli({"update", "--check", "--json"}, {}, env);
+  CHECK(kept.exit_code == 1);
+  CHECK(json::parse(kept.stdout_text)["msg"] == "paperboat.msg.update-check-offline");
   fs::remove_all(kHome / "cache");
   const auto offline = cli({"update", "--check"}, {}, env);
   CHECK(offline.exit_code != 0);
-  CHECK_THAT(offline.stderr_text, ContainsSubstring("could not reach GitHub for main's newest commit of paperboatlab/paperboat"));
+  CHECK_THAT(offline.stderr_text, ContainsSubstring("could not check for updates: GitHub is out of reach · tries again at "));
   CHECK_THAT(offline.stderr_text, !ContainsSubstring("curl"));
   fs::remove_all(kHome);
 }
@@ -3061,7 +3405,8 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
       // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in, and
       // what the folder held
       "make = ['.lib']\nadd_path = 'ls \"$PAPERBOAT_SOURCE\" > \"$L/folder-{name}\"; '\n"
-      "remove = 'rm -f \"$L/{name}\"; '\n"
+      // a .trace-<name> beside it: Julia's way to fail, the error line first and sixty frames after it (QA of 0.6.0, NB7)
+      "remove = 'if [ -e \"$L/.trace-{name}\" ]; then echo \"ERROR: Pkg could not remove {name}: the reason\"; i=0; while [ $i -lt 60 ]; do echo \"  [$i] frame_$i at /depot/packages/Pkg/path/to/a/file.jl:$i\"; i=$((i+1)); done; exit 1; fi; rm -f \"$L/{name}\"; '\n"
       "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n"
                       // a remove that names the version it was given, so a test sees which one went
                       << (versioned ? "remove_version = 'rm \"$L/{name}\"; echo {version} > \"$L/removed-{name}-{version}\"; '\n" : "");
@@ -3080,6 +3425,21 @@ json kind_row(const std::string& kind) {
   for (const auto& k : json::parse(cli({"addon", "kinds", "--json"}).stdout_text))
     if (k["kind"] == kind) return k;
   return json();
+}
+
+// the Make a package dialog's "It becomes": a runtime's kind is what it is, the runtime kept apart (#371)
+TEST_CASE("addon kinds: a runtime's kind says what it is, its runtime is in by", "[cli][package]") {
+  const json julia = kind_row("julia-package");
+  REQUIRE(julia.is_object());
+  CHECK(julia["label"] == "Julia package");
+  CHECK_THAT(julia["by"].get<std::string>(), ContainsSubstring("julia"));
+  CHECK_THAT(julia["by"].get<std::string>(), !ContainsSubstring("Julia package"));
+  CHECK(kind_row("python-package")["label"] == "Python package");
+  CHECK(kind_row("modelica-library")["label"] == "Modelica library");
+  // where it goes is still said where an add-on is placed: the runtime, with its version
+  const auto plan = cli({"package", "install", "--from", package_folder("jl", "[[addon]]\nkind = \"julia-package\"\nname = \"Crayons\"\nsource = { registry = \"General\", version = \"4.2.0\" }\n").string(), "--dry-run"});
+  INFO(plan.stdout_text << plan.stderr_text);
+  CHECK_THAT(plan.stdout_text, ContainsSubstring("runtime"));
 }
 
 // A made package (paperboat#259): a runtime's add-on from a path installs through its [packages] add_path, by the add-on's
@@ -3490,6 +3850,37 @@ TEST_CASE("a runtime's kind without user scope: its add-on is skipped, never fai
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("libsrt has no user scope"));
   CHECK_THAT(r.stderr_text, !ContainsSubstring("--project"));
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
+// QA of 0.6.0, NB7: a package never added said a cut-off trace; a remove that fails keeps its error line.
+TEST_CASE("package remove <runtime> <name>: one never added is said so; a failing remove keeps its error line (NB7)", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  REQUIRE(cli({"addon", "add", "demo-lib", "Foo"}, {}, kNative).ok());
+  auto r = cli({"package", "remove", "libsrt", "Plots"}, {}, kNative);
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no demo-lib Plots was added"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("frame_"));
+  CHECK(names_in(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text) == std::vector<std::string>{"Foo"});  // nothing else went
+  // a name the runtime has, though no record names it (added before records): still removed
+  std::ofstream(kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs" / "Loose");
+  INFO(cli({"package", "list", "libsrt", "--json"}, {}, kNative).stdout_text);
+  r = cli({"package", "remove", "libsrt", "Loose"}, {}, kNative);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  // a remove that fails: the error line leads the log, the frames follow
+  REQUIRE(cli({"addon", "add", "demo-lib", "TraceMe"}, {}, kNative).ok());
+  std::ofstream(kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs" / ".trace-TraceMe");
+  r = cli({"package", "remove", "libsrt", "TraceMe"}, {}, kNative);
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("ERROR: Pkg could not remove TraceMe: the reason"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("frame_59"));
+  fs::remove(kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs" / ".trace-TraceMe");
+  REQUIRE(cli({"addon", "remove", "demo-lib", "TraceMe"}, {}, kNative).ok());
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
 
@@ -7947,6 +8338,10 @@ TEST_CASE("apps through the index: listed before install, installed, updated and
   r = cli({"app", "uninstall", "demoapp"}, data);
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
+  // said once (QA of 0.6.0, N1a: "removed demoapp" came from the package's remove too, on stderr)
+  const std::string said = r.stdout_text + r.stderr_text;
+  CHECK(said.find("removed demoapp") != std::string::npos);
+  CHECK(said.find("removed demoapp") == said.rfind("removed demoapp"));
   CHECK(packages_installed().empty());
   CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
   CHECK_FALSE(fs::exists(kHome / "examples" / "demoapp"));
@@ -8161,6 +8556,17 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
     CHECK(r.exit_code == 1);
     CHECK_THAT(out_of(r), ContainsSubstring("packages/otherapp/1.0.0.toml: app otherapp: otherapp-1.0.0/app.toml: " + said));
   }
+  // QA of 0.6.0, N12: a kind it uses that nothing declares is a typo that hears nothing, ever; the platform's and the
+  // runtimes' kinds are known
+  app_entry(idx, "otherapp", "1.0.0", 30476, "uses = [\"julia-pakage\"]\n");
+  r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("packages/otherapp/1.0.0/app.toml: uses has 'julia-pakage', a kind no runtime, app or index declares"));
+  app_entry(idx, "otherapp", "1.0.0", 30476, "uses = [\"julia-package\", \"example\"]\n");
+  r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.ok());
   // and without a paperboat to run, it says so rather than pass
   r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string()}, {}, web(), std::chrono::seconds(60));
   CHECK(r.exit_code == 1);
@@ -8397,7 +8803,9 @@ TEST_CASE("apps from before 0.6.0: the first package command adopts them; one at
   old_install("demoapp", "0.9.0", 30475);
   r = cli({"package", "doctor", "--fix"}, data, web());
   INFO(r.stdout_text << r.stderr_text);
-  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 0.9.0 is in no index at that version (package demoapp has 1.0.0): paperboat app update demoapp"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 0.9.0 is in no index at that version (package demoapp has 1.0.0)"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat app update demoapp installs its package in its place"));  // said once: the fix line has the command
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("0.0): paperboat app update"));
   CHECK(r.ok());  // an update to have is news, not a problem (QA of 0.6.0, N4)
   CHECK(record("demoapp")["owner"] == "loose");
   r = cli({"package", "doctor", "--json"}, data);

@@ -23,7 +23,7 @@ import {HELP, cliHelp, toast} from './docs.ts';
 import {appIcon} from './Packages.tsx';
 import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
 import {ago} from './indexes.ts';
-import {updateLabel} from './update.ts';
+import {lateWords, updateLabel} from './update.ts';
 import {runtimeTag} from './runsAs.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
@@ -95,7 +95,7 @@ export function Apps({
   };
   const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
   const working = (app: string) => jobs.find(j => j.state === 'running' && j.line.split(' ').includes(app));
-  const limited = apps.find(a => a.stale?.reason === 'limit')?.stale;
+  const late = lateWords(apps.find(a => a.stale)?.stale);
   const installed = apps.filter(a => a.installed).length,
     absent = apps.filter(a => !a.installed && a.available === false).length;
   const inIndex = apps.filter(a => !a.installed && a.source === 'index').length,
@@ -134,9 +134,7 @@ export function Apps({
             {available ? ` · ${available} available` : ''}
             {oldest ? ` · ${oldest.name} read ${ago(oldest.fetched!)}` : ''}
             {absent ? ` · ${absent} with no release yet` : ''}
-            {limited
-              ? ` · GitHub limit reached, retrying at ${new Date(limited.retry * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`
-              : ''}
+            {late ? ` · ${late}` : ''}
           </span>
         </div>
         <div className="scroll">
@@ -337,7 +335,7 @@ function AppCard({
   const absent = !a.installed && available === false; // no release of any kind yet: greyed, a checkout still installs
   // its newest has no archive for this computer: no Install that can succeed, a checkout still installs (#637)
   const noBuild = !a.installed && typeof available === 'string' && hasNoBuild(a.no_build, {version: available});
-  const platform = a.platform ?? 'this computer';
+  const platform = a.platform_name ?? a.platform ?? 'this computer';
   const items: MenuEntry[] = [
     {id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom},
   ];

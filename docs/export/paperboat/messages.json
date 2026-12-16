@@ -35,7 +35,7 @@
       "params": {
         "command": "the word typed",
         "app": "the app whose command it is",
-        "platform": "this machine's system and processor, as in an archive's name"
+        "platform": "this computer's system and processor, in words (macOS on Apple silicon)"
       },
       "meaning": "The command is an app's own, that app isn't installed, and the app's newest release (on your update channel) has no archive for this machine, so installing it would fail.",
       "fix": "Wait for a release of the app for this system; paperboat app list says which apps can be installed here."
@@ -384,7 +384,7 @@
       "title": "{app} is not installed · {app} has no release for {platform} yet",
       "params": {
         "app": "the app",
-        "platform": "this machine's system and processor, as in an archive's name"
+        "platform": "this computer's system and processor, in words (macOS on Apple silicon)"
       },
       "meaning": "The app is in the registry but not installed, and its newest release (on your update channel) has no archive for this machine, so installing it would fail.",
       "fix": "Wait for a release of the app for this system; paperboat app list says which apps can be installed here."
@@ -426,17 +426,31 @@
       "fix": "Leave out the version for the newest, or check the app's releases."
     },
     {
+      "id": "paperboat.msg.app-install-older",
+      "level": "error",
+      "from": "server",
+      "title": "{app} {have} is installed, newer than {version}, the newest on {channel} · paperboat app install {app}@{version} installs {version} anyway",
+      "params": {
+        "app": "the app",
+        "have": "the installed version",
+        "version": "the newest release on the update channel",
+        "channel": "the update channel"
+      },
+      "meaning": "The app installed is newer than every release on your update channel (a nightly, on the release channel), so installing the channel's newest would replace it with an older one.",
+      "fix": "Keep it, or name the version to install over it."
+    },
+    {
       "id": "paperboat.msg.release-no-asset",
       "level": "error",
       "from": "server",
-      "title": "{app} {version} has no {asset} ({url})",
+      "title": "{app} {version} has no build for {platform} ({url})",
       "params": {
         "app": "the app",
         "version": "the release",
-        "asset": "the file for this system",
+        "platform": "this computer, in words (macOS on Apple silicon)",
         "url": "the release's page"
       },
-      "meaning": "The app's release has no file for this system.",
+      "meaning": "The app's release has no file for this computer's system and processor.",
       "fix": "Try a later release; the release's page lists what it has."
     },
     {
@@ -782,6 +796,28 @@
       "title": "GitHub's hourly limit for this address is used up",
       "meaning": "GitHub answers a limited number of questions an hour from one address, and they are used up.",
       "fix": "Try again within the hour; GITHUB_TOKEN raises the limit."
+    },
+    {
+      "id": "paperboat.msg.update-check-limit",
+      "level": "error",
+      "from": "server",
+      "title": "could not check for updates: GitHub's limit for this address is used up · asks again at {when}",
+      "params": {
+        "when": "when GitHub's limit ends, or when Paperboat tries again"
+      },
+      "meaning": "GitHub refused the question about Paperboat's newest release (its hourly limit, or its limit on asks that come too fast), so nothing says whether Paperboat is up to date.",
+      "fix": "Check again after that time; GITHUB_TOKEN or `gh auth login` raises the limit."
+    },
+    {
+      "id": "paperboat.msg.update-check-offline",
+      "level": "error",
+      "from": "server",
+      "title": "could not check for updates: GitHub is out of reach · tries again at {when}",
+      "params": {
+        "when": "when Paperboat asks GitHub again"
+      },
+      "meaning": "GitHub didn't answer the question about Paperboat's newest release, so nothing says whether Paperboat is up to date.",
+      "fix": "Check the connection and check again."
     },
     {
       "id": "paperboat.msg.github-out-of-reach",

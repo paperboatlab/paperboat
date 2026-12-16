@@ -91,3 +91,11 @@ export function endsWords(instances: Lease[], sessions: Session[]): string[] {
   });
 }
 export const running = (instances: Lease[]) => instances.filter(alive).length;
+
+/** What the Apps page says when GitHub didn't answer the last ask (`app list`'s `stale`): the limit, or no network; and when the
+ *  CLI asks again. The releases shown are the last it read. */
+export const lateWords = (stale: {reason: 'limit' | 'offline'; retry: number} | null | undefined): string => {
+  if (!stale) return '';
+  const at = new Date(stale.retry * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  return stale.reason === 'limit' ? `GitHub limit reached, retrying at ${at}` : `GitHub out of reach, retrying at ${at}`;
+};

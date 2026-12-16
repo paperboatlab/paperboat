@@ -254,6 +254,11 @@ std::string listed(const std::vector<std::string>& names, const std::string& las
   return out;
 }
 
+// An engine with machines (podman's on a Mac) that has none yet: what to run, offered, never done behind the user's back
+std::string no_machine_note(const std::string& name) {
+  return name + " has no machine yet: run `paperboat runtime machine init` (it downloads 936 MB and takes 11 GB of disk)";
+}
+
 }  // namespace
 
 std::string this_system() {
@@ -363,7 +368,7 @@ void Manager::start_machines(const Manifest& m, const std::string& want, const s
     if (machine->name.empty()) {  // offered, never made behind the user's back: a 936 MB download and 11 GB of disk
       {
         std::lock_guard lock(availability_mutex_);
-        engine_notes_[name] = name + " has no machine yet: run `paperboat runtime machine init` (it downloads 936 MB and takes 11 GB of disk)";
+        engine_notes_[name] = no_machine_note(name);
       }
       emit({{"event", "engine.machine_missing"}, {"engine", name}, {"download", "936 MB"}, {"disk", "11 GB"}, {"command", "paperboat runtime machine init"}});
       continue;
@@ -458,7 +463,7 @@ Backend* Manager::pick_backend(const Manifest& m, const std::string& want, const
     if (name == "native" && !b->has_image(m)) {
       details.push_back("native: " + m.native_requires + " is not on PATH");
       if (const auto it = m.native_cannot.find(options_.system); it != m.native_cannot.end()) {
-        cannot = it->second;  // nothing to install on this system ("OpenModelica can't run on a Mac yet")
+        cannot = it->second;  // no release for this system: what to do instead (omc on a Mac)
         continue;
       }
       absent.push_back(m.native_requires);
@@ -1507,6 +1512,11 @@ json Manager::backends() {
   for (auto& b : backends_) {
     const Availability a = availability(b->name());
     const std::string no = unavailable(b->name());
+    // podman installed on a Mac with no machine yet: said so, with its command, before a lease first asks for it (its
+    // info only fails); asked before the lock, as podman answers
+    bool no_machine = false;
+    if (!no.empty() && a.installed && options_.system != "linux")
+      if (const auto machine = b->machine(); machine && machine->name.empty()) no_machine = true;
     std::lock_guard lock(unlisted_mutex_);
     json row = {{"name", b->name()}, {"available", no.empty()}, {"installed", no.empty() || a.ok || a.installed}, {"detail", no.empty() ? a.detail : no}, {"rootless", a.rootless}, {"selinux", a.selinux}, {"listed", !unlisted_.contains(b->name())}};
     // engine health (paperboat#1): what it runs in, its CPU, and why it can't run now, word for word
@@ -1515,7 +1525,8 @@ json Manager::backends() {
     {
       std::lock_guard alock(availability_mutex_);
       const auto note = engine_notes_.find(b->name());
-      row["reason"] = note != engine_notes_.end() ? note->second : no.empty() ? ""
+      row["reason"] = note != engine_notes_.end() ? note->second : no_machine ? no_machine_note(b->name())
+                                                               : no.empty()   ? ""
                                                                               : a.reason;
     }
     out.push_back(std::move(row));

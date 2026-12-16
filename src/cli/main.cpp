@@ -208,15 +208,17 @@ Failure say(std::string_view id, said::Values values = {}, int code = 1, json ex
 
 void print_json(const json& j) { std::cout << j.dump(2) << "\n"; }
 
+std::size_t columns_of(const std::string& s) { return paperboat::text::columns(s); }
+
 // A plain table: columns padded to their widest cell.
 void print_table(const std::vector<std::string>& head, const std::vector<std::vector<std::string>>& rows) {
   std::vector<std::size_t> w(head.size());
-  for (std::size_t i = 0; i < head.size(); ++i) w[i] = head[i].size();
+  for (std::size_t i = 0; i < head.size(); ++i) w[i] = columns_of(head[i]);
   for (const auto& r : rows)
-    for (std::size_t i = 0; i < r.size() && i < w.size(); ++i) w[i] = std::max(w[i], r[i].size());
+    for (std::size_t i = 0; i < r.size() && i < w.size(); ++i) w[i] = std::max(w[i], columns_of(r[i]));
   auto line = [&](const std::vector<std::string>& r) {
     for (std::size_t i = 0; i < r.size(); ++i)
-      std::cout << (i ? "  " : "") << (i + 1 < r.size() ? std::string(r[i]).append(w[i] - r[i].size(), ' ') : r[i]);
+      std::cout << (i ? "  " : "") << (i + 1 < r.size() ? std::string(r[i]).append(w[i] - columns_of(r[i]), ' ') : r[i]);
     std::cout << "\n";
   };
   line(head);
@@ -299,6 +301,7 @@ int run_app_command(const Command& c, const std::vector<std::string>& raw) {
 
 std::vector<toml::table> app_entries();
 bool no_build_here(const toml::table& e);
+std::string platform_words();
 
 // A word no command has: if an app in the registry adds it (apps.toml `commands`), say which to install.
 Failure unknown_command(const std::vector<std::string>& pos) {
@@ -309,8 +312,10 @@ Failure unknown_command(const std::vector<std::string>& pos) {
         for (const auto& c : *cmds)
           if (c.value_or(std::string()) == w) {
             const std::string app = e["name"].value_or(std::string());
+            // an installed app has its commands: the words that follow this one, not an install it has (QA of 0.6.0, NB6)
+            if (!installed(app).is_null()) break;
             // its newest release has no archive for this machine, by the releases already kept: the install would fail (#636)
-            if (no_build_here(e)) return say("paperboat.msg.no-command-no-build", {{"command", w}, {"app", app}, {"platform", host_platform()}}, 2, {{"app", app}});
+            if (no_build_here(e)) return say("paperboat.msg.no-command-no-build", {{"command", w}, {"app", app}, {"platform", platform_words()}}, 2, {{"app", app}});
             return say("paperboat.msg.no-command-install-app", {{"command", w}, {"app", app}}, 2, {{"app", app}});
           }
     }
@@ -784,7 +789,17 @@ std::vector<toml::table> app_entries() {
     try {
       out.push_back(registry_entry(n));
     } catch (const Failure& f) {
-      if (auto listed = listed_entry(n)) out.push_back(*listed);
+      if (auto listed = listed_entry(n)) {
+        out.push_back(*listed);
+      } else if (const json inst = installed(n); !inst.is_null() && !inst["from"].get<std::string>().empty() && !fs::exists(app_dir(n), ec)) {
+        // a linked checkout that is gone (moved or deleted): listed as it is, and doctor says what is wrong with it
+        toml::table gone;
+        gone.insert("name", n);
+        gone.insert("label", n);
+        gone.insert("description", "");
+        out.push_back(gone);
+        continue;
+      }
       std::cerr << "paperboat: " << f.what() << "\n";
     }
   }
@@ -883,6 +898,17 @@ std::string github_get(const std::string& path, const std::string& accept = "app
   return r.stdout_text;
 }
 
+// A time of today as the clock shows it ("14:05"), of another day with its date ("Dec 17 14:05").
+std::string when_words(std::time_t t) {
+  std::tm local{}, today{};
+  const std::time_t now = std::time(nullptr);
+  ::localtime_r(&t, &local);
+  ::localtime_r(&now, &today);
+  char out[32];
+  std::strftime(out, sizeof out, local.tm_yday == today.tm_yday && local.tm_year == today.tm_year ? "%H:%M" : "%b %e %H:%M", &local);
+  return out;
+}
+
 // GitHub's releases of `repo` (a GitHub URL or owner/name), kept in <home>/cache/releases: `app list` asks on every
 // Launcher poll, so it takes what is younger than `max_age` (0: always ask). The kept file's time is when GitHub last
 // answered: a 304 to its ETag renews it (with a token, a 304 doesn't count against GitHub's limit; without one it does), a failed ask never touches it (#104) but waits
@@ -905,29 +931,50 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   };
   const auto at = fs::last_write_time(kept, ec);
   const bool have = !ec;
-  if (have && max_age.count() > 0 && fs::file_time_type::clock::now() - at < max_age) return read(kept);
-  json ask = read(ask_file);  // a torn or hand-edited one is no state at all
-  if (!ask.is_object() || (ask.contains("etag") && !ask["etag"].is_string()) || (ask.contains("retry") && !ask["retry"].is_number_integer()) ||
-      (ask.contains("limit") && !ask["limit"].is_boolean()))
-    ask = json::object();
+  const auto sane = [](json a) {  // a torn or hand-edited one is no state at all
+    if (!a.is_object() || (a.contains("etag") && !a["etag"].is_string()) || (a.contains("retry") && !a["retry"].is_number_integer()) ||
+        (a.contains("limit") && !a["limit"].is_boolean()))
+      return json::object();
+    return a;
+  };
+  json ask = sane(read(ask_file));
+  // GitHub's limit, and GitHub out of reach, are of the address, not of one repository: the first repository to find
+  // either keeps it for all of them (<releases>/.github.ask), so fifty repositories cost one ask, not fifty (#625 R2, R3)
+  // (of the API asked: a stand-in's, or GitHub's, so another API's back-off is none of this one's)
+  const fs::path all_file = kept.parent_path() / ".github.ask";
+  const char* api_env = std::getenv("PAPERBOAT_GITHUB_API");
+  const std::string api = api_env && *api_env ? api_env : "https://api.github.com";
+  json all = sane(read(all_file));
+  if (all.value("api", std::string()) != api) all = json::object();
+  static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't asked for 15 s each
   const std::time_t now = std::time(nullptr);
-  const auto failed = [&](bool limit, std::time_t retry, bool asked = true) {
+  const auto failed = [&](bool limit, std::time_t retry, bool asked = true, bool everyone = true) {
     if (asked) ask["retry"] = retry, ask["limit"] = limit, put(ask_file, ask);  // backing off, nothing new to keep
+    if (asked && everyone) put(all_file, json{{"retry", retry}, {"limit", limit}, {"api", api}});
     if (stale) *stale = {{"reason", limit ? "limit" : "offline"}, {"retry", retry}};
     return have ? read(kept) : json(nullptr);
   };
+  const auto backing = [&](const json& b) { return b.value("retry", std::time_t{0}) > now && (max_age.count() > 0 || b.value("limit", false)); };
+  // fresh enough: taken as it is, and still said to be late while a back-off stands, so a poll doesn't undo what a refused check said (#623)
+  if (have && max_age.count() > 0 && fs::file_time_type::clock::now() - at < max_age) {
+    if (stale)
+      for (const json* b : std::initializer_list<const json*>{&ask, &all})
+        if (b->value("retry", std::time_t{0}) > now) *stale = {{"reason", b->value("limit", false) ? "limit" : "offline"}, {"retry", (*b)["retry"]}};
+    return read(kept);
+  }
   // backing off: a poll doesn't ask again, nor does --refresh while GitHub's limit is known to be hit (it asks again when the limit ends)
-  if (ask.value("retry", std::time_t{0}) > now && (max_age.count() > 0 || ask.value("limit", false)))
-    return failed(ask.value("limit", false), ask["retry"].get<std::time_t>(), false);
+  for (const json* b : std::initializer_list<const json*>{&ask, &all})
+    if (backing(*b)) return failed(b->value("limit", false), (*b)["retry"].get<std::time_t>(), false);
+  if (down) return failed(false, now + 300, false);
 
   auto curl = github_curl(path, "application/vnd.github+json");
   if (have && ask.contains("etag")) curl.insert(curl.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
   curl.insert(curl.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
   const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::seconds(20));
-  if (!r.ok()) return failed(false, now + 300);
+  if (!r.ok()) return down = true, failed(false, now + 300);
   std::string body = r.stdout_text, etag;
   int status = 200;  // a file:// answer has headers but no status line
-  long remaining = -1, reset = 0;
+  long remaining = -1, reset = 0, retry_after = 0;
   for (bool first = true; first || body.starts_with("HTTP/"); first = false) {
     const auto end = body.find("\r\n\r\n");
     if (end == std::string::npos) break;
@@ -948,23 +995,34 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
       if (name == "etag") etag = value;
       else if (name == "x-ratelimit-remaining") remaining = std::atol(value.c_str());
       else if (name == "x-ratelimit-reset") reset = std::atol(value.c_str());
+      else if (name == "retry-after") retry_after = std::atol(value.c_str());  // seconds; a date (HTTP's other form) reads as 0
     }
   }
   if (status == 304 && have) {
     fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);
     ask.erase("retry");
     put(ask_file, ask);
+    fs::remove(all_file, ec);  // GitHub answered
     return read(kept);
   }
-  if ((status == 403 || status == 429) && remaining == 0) return failed(true, reset > now ? std::min<std::time_t>(reset, now + 3600) : now + 300);
+  // GitHub's limit: the hourly one (none left, until `reset`) or its secondary one (a 403 with asks left and a Retry-After, or a 429),
+  // each said as it says: ask again then, never sooner than a minute, never later than the hour (#625 R1)
+  if ((status == 403 || status == 429) && (remaining == 0 || retry_after > 0 || status == 429)) {
+    const std::time_t again = retry_after > 0 ? now + std::clamp<long>(retry_after, 60, 3600) : reset > now ? std::min<std::time_t>(reset, now + 3600)
+                                                                                                            : now + 300;
+    return failed(true, again);
+  }
   json out = nullptr;
   if (status == 200) try {
       out = json::parse(body);
     } catch (...) {}
-  if ((array ? !out.is_array() : !out.is_object()) && status != 404) return failed(false, now + 300);
+  // what is kept is of the shape the callers read: a list of releases is a list of objects (#625 R4)
+  const bool shaped = array ? out.is_array() && std::ranges::all_of(out, [](const json& x) { return x.is_object(); }) : out.is_object();
+  if (!shaped && status != 404) return failed(false, now + 300, true, false);
   put(kept, out);  // a 404 is kept too ("null"): the repo has no releases
   ask = etag.empty() ? json::object() : json{{"etag", etag}};
   put(ask_file, ask);
+  fs::remove(all_file, ec);  // GitHub answered
   return out;
 }
 
@@ -976,36 +1034,44 @@ json releases_of(const std::string& repo, std::chrono::seconds max_age, json* st
 
 // main's newest commit of `repo` as GitHub gives it ({sha, html_url, commit: {committer: {date}}}), kept and backed off as
 // its releases are (P7 of the channels' QA): GitHub out of reach, the kept one; none kept, a readable error.
-json main_commit(const std::string& repo, std::chrono::seconds max_age = {}) {
+json main_commit(const std::string& repo, std::chrono::seconds max_age = {}, json* stale = nullptr) {
   std::string key = github_slug(repo) + "/main";
   std::ranges::replace(key, '/', '_');
-  json c = github_kept(github_slug(repo) + "/commits/main", key, false, max_age, nullptr);
+  json c = github_kept(github_slug(repo) + "/commits/main", key, false, max_age, stale);
   if (!c.is_object()) throw say("paperboat.msg.github-unreachable", {{"what", "main's newest commit of " + github_slug(repo)}});
   return c;
 }
 
+// A member of GitHub's answer as the type the CLI reads, whatever the answer holds: a wrong shape is no member (`json::value` throws
+// type_error.302 on it, which reached the user as it was, #625 R4).
+std::string text_of(const json& j, const char* key) { return j.is_object() && j.contains(key) && j[key].is_string() ? j[key].get<std::string>() : std::string(); }
+bool flag_of(const json& j, const char* key) { return j.is_object() && j.contains(key) && j[key].is_boolean() && j[key].get<bool>(); }
+
 // A GitHub release as the CLI uses it: {version, tag, prerelease, url, assets: {name: download url}, files: [{name,
 // url, digest, size}]}. A nightly's tag is always `nightly`: its version is its name's (channel.hpp).
 json release_json(const json& rel) {
-  std::string tag = rel.value("tag_name", std::string()), version = tag;
+  std::string tag = text_of(rel, "tag_name"), version = tag;
   if (version.starts_with('v')) version.erase(0, 1);
   if (tag == "nightly") {
-    version = rel.value("name", std::string());
+    version = text_of(rel, "name");
     if (version.starts_with('v')) version.erase(0, 1);
   }
   json assets = json::object(), files = json::array();
-  for (const auto& x : rel.value("assets", json::array())) {
-    assets[x.value("name", "")] = x.value("browser_download_url", "");
-    files.push_back({{"name", x.value("name", "")}, {"url", x.value("browser_download_url", "")}, {"digest", x.contains("digest") && x["digest"].is_string() ? x["digest"] : json("")}, {"size", x.contains("size") && x["size"].is_number() ? x["size"] : json(0)}});
-  }
-  return {{"version", version}, {"tag", tag}, {"prerelease", rel.value("prerelease", false)}, {"url", rel.value("html_url", std::string())}, {"assets", assets}, {"files", files}};
+  if (rel.is_object() && rel.contains("assets") && rel["assets"].is_array())
+    for (const auto& x : rel["assets"]) {
+      if (!x.is_object()) continue;
+      assets[text_of(x, "name")] = text_of(x, "browser_download_url");
+      files.push_back({{"name", text_of(x, "name")}, {"url", text_of(x, "browser_download_url")}, {"digest", x.contains("digest") && x["digest"].is_string() ? x["digest"] : json("")}, {"size", x.contains("size") && x["size"].is_number() ? x["size"] : json(0)}});
+    }
+  return {{"version", version}, {"tag", tag}, {"prerelease", flag_of(rel, "prerelease")}, {"url", text_of(rel, "html_url")}, {"assets", assets}, {"files", files}};
 }
 
 // GitHub's releases as release_json makes them, drafts left out.
 std::vector<json> listed(const json& all) {
   std::vector<json> out;
-  for (const auto& rel : all)
-    if (!rel.value("draft", false)) out.push_back(release_json(rel));
+  if (all.is_array())
+    for (const auto& rel : all)
+      if (rel.is_object() && !flag_of(rel, "draft")) out.push_back(release_json(rel));
   return out;
 }
 
@@ -1093,15 +1159,35 @@ bool has_archive(const std::string& app, const json& rel, const std::string& pla
   return find_archive(files, app, rel["version"].get<std::string>(), platform) != files.end();
 }
 
-// Whether this registry app's newest release on the user's channel has no archive for this machine, by the release list
+// This computer in the words a person has for it, as the refusals say it: "macOS on Apple silicon", not `darwin-arm64`, the
+// name of an archive (#624). A system it has no words for is said as it is.
+std::string platform_words(const std::string& platform) {
+  static const std::map<std::string, std::string> names = {{"darwin-arm64", "macOS on Apple silicon"}, {"darwin-x86_64", "macOS on Intel"}, {"linux-x86_64", "Linux on x86-64"}, {"linux-arm64", "Linux on ARM"}, {"linux-aarch64", "Linux on ARM"}, {"windows-x86_64", "Windows on x86-64"}};
+  const auto it = names.find(platform);
+  return it == names.end() ? platform : it->second;
+}
+std::string platform_words() { return platform_words(host_platform()); }
+
+// The releases among `list` that have an archive of `app` for this machine, which `app install` and `app update` choose from:
+// the newest release with a build, not a newer one with none (#624). Every release when none has one, so what is said is
+// that there is no build for this computer, not that there is no release.
+std::vector<json> with_build(const std::string& app, const std::vector<json>& list) {
+  std::vector<json> out;
+  for (const auto& r : list)
+    if (has_archive(app, r, host_platform())) out.push_back(r);
+  return out.empty() ? list : out;
+}
+
+// Whether no release of this registry app on the user's channel has an archive for this machine, by the release list
 // already kept: no request to GitHub, so false when none is kept or the app has no release (today's words then). An
 // app from an index installs from its package, not from a release.
 bool no_build_here(const toml::table& e) {
   const std::string app = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
   if (repo.empty() || (index_app(app) && channel() == "release")) return false;
-  const auto list = kept_releases(repo);
-  if (!list) return false;
-  const json rel = release_of(*list, channels::newest(channel(), as_releases(*list)));
+  const auto kept = kept_releases(repo);
+  if (!kept) return false;
+  const auto list = with_build(app, *kept);
+  const json rel = release_of(list, channels::newest(channel(), as_releases(list)));
   return !rel.is_null() && !has_archive(app, rel, host_platform());
 }
 
@@ -1113,7 +1199,7 @@ bool no_build_here(const toml::table& e) {
     no_build = no_build_here(registry_entry(app));
   } catch (const std::exception&) {
   }
-  if (no_build) throw say("paperboat.msg.app-no-build", {{"app", app}, {"platform", host_platform()}}, 2);
+  if (no_build) throw say("paperboat.msg.app-no-build", {{"app", app}, {"platform", platform_words()}}, 2);
   throw say("paperboat.msg.app-not-installed", {{"app", app}}, 2);
 }
 
@@ -1538,28 +1624,66 @@ std::string cannot_system() {
   return os == "darwin" ? "macos" : os;
 }
 
-// Why an app's runtimes can't run on this machine at all, one line each: a session or station runtime whose manifest
-// says it cannot here (`native.cannot`) has no container to fall back on, as a Mac's containers don't serve sessions
-// (Manager::serves). The app installs and opens, but nothing in it can check or simulate (#635).
-std::vector<std::string> runtimes_that_cannot(const toml::table& e) {
-  std::vector<std::string> why;
+// Where the daemon runs a runtime's sessions, of runtimes.list: the first backend of its order that can (podman's
+// stopped machine is started for it; natively only with its program on PATH), "" when none can.
+std::string where_it_runs(const json& listed, const json& rt) {
+  std::vector<std::string> order;
+  for (const auto& b : listed.value("order", json::array())) order.push_back(b.get<std::string>());
+  if (order.empty())
+    for (const auto& [b, s] : rt["backends"].items()) order.push_back(b);
+  for (const auto& b : order) {
+    if (!rt["backends"].contains(b)) continue;
+    const json& s = rt["backends"][b];
+    if (!s.value("usable", false) || (b == "native" && !s.value("ready", false))) continue;  // natively: its tool isn't on PATH
+    return b;
+  }
+  return "";
+}
+
+// Why an app's runtimes can't run on this machine, one line each: a session or station runtime whose manifest says
+// its program can't be had here (`native.cannot`, omc on a Mac), and that no backend of the daemon's can run now (#635).
+// A Mac's podman runs its sessions since paperboat#1, and an omc on PATH runs natively: then nothing is said. A podman
+// with no machine yet, or one that didn't start, is said as paperboatd says it. With no daemon to ask, the manifest's
+// word is said.
+std::vector<std::pair<std::string, std::string>> runtimes_that_cannot(Args& a, const toml::table& e) {
+  std::vector<std::pair<std::string, std::string>> cannot;  // id, why
   const Catalog catalog = default_catalog();
   if (const auto* rts = e["runtimes"].as_array())
     for (const auto& r : *rts)
       if (const Manifest* m = catalog.resolve(r.value_or(std::string())); m && (m->has_mode("session") || m->has_mode("station")))
-        if (const auto it = m->native_cannot.find(cannot_system()); it != m->native_cannot.end()) why.push_back(it->second);
-  return why;
+        if (const auto it = m->native_cannot.find(cannot_system()); it != m->native_cannot.end()) cannot.emplace_back(m->id(), it->second);
+  if (cannot.empty()) return {};
+  json listed = json::object();  // none to ask: the manifest's word
+  try {
+    listed = daemon(a).call("runtimes.list");
+  } catch (const std::exception&) {
+  }
+  const json rts = listed.value("runtimes", json::array());
+  std::erase_if(cannot, [&](const auto& c) {
+    const auto rt = std::ranges::find_if(rts, [&](const json& r) { return r.value("id", "") == c.first; });
+    return rt != rts.end() && !where_it_runs(listed, *rt).empty();
+  });
+  // podman in the daemon's order is here, but its machine isn't made yet or didn't start: that, with what to run, not
+  // "install podman"
+  for (const auto& name : listed.value("order", json::array()))
+    for (const auto& b : listed.value("backends", json::array()))
+      if (b.value("name", "") == name.get<std::string>() && b.value("installed", false) && !b.value("available", false) && b.value("vm", "") == "podman machine" &&
+          !b.value("reason", "").empty()) {
+        for (auto& c : cannot) c.second = b["reason"].get<std::string>();
+        return cannot;
+      }
+  return cannot;
 }
 
 // Said when such an app is installed or opened (stderr, so --json stays one document).
-void say_cannot_run(const toml::table& e) {
-  for (const auto& why : runtimes_that_cannot(e))
-    std::cerr << "paperboat: " << e["label"].value_or(e["name"].value_or(std::string("the app"))) << " opens here, but can't check or simulate yet: " << why << "\n";
+void say_cannot_run(const toml::table& e, const std::vector<std::pair<std::string, std::string>>& cannot) {
+  for (const auto& [id, why] : cannot)
+    std::cerr << "paperboat: " << e["label"].value_or(e["name"].value_or(std::string("the app"))) << " opens here, but can't check or simulate yet, as " << why << "\n";
 }
 
 // The runtimes an app uses, pulled now so its first cell doesn't wait; they would be pulled when needed anyway.
 // One the catalog doesn't offer (none by that name, or enabled = false) is skipped, said so.
-void pull_runtimes(Args& a, const toml::table& e) {
+void pull_runtimes(Args& a, const toml::table& e, const std::vector<std::pair<std::string, std::string>>& cannot) {
   const Catalog catalog = default_catalog();
   if (const auto* rts = e["runtimes"].as_array())
     for (const auto& r : *rts) {
@@ -1568,7 +1692,8 @@ void pull_runtimes(Args& a, const toml::table& e) {
         std::cerr << "paperboat: " << rt << " skipped: this Paperboat doesn't offer it\n";
         continue;
       }
-      if (const Manifest* m = catalog.resolve(rt); m && (m->has_mode("session") || m->has_mode("station")) && m->native_cannot.contains(cannot_system())) continue;  // said once, by say_cannot_run
+      // one that can't run here is said once, by say_cannot_run; a Mac's podman pulls omc's image as Linux's does
+      if (std::ranges::any_of(cannot, [&](const auto& c) { return c.first == catalog.resolve(rt)->id(); })) continue;
       try {
         if (!a.json_out) std::cerr << "pulling " << rt << "…\n";
         daemon(a).call("pull", {{"runtime", rt}});
@@ -1595,12 +1720,21 @@ void install_release(const std::string& app, const json& rel) {
   const auto files = release_files(rel);
   std::string asset = app + "-" + version + "-" + platform + ".tar.gz";
   const auto it = find_archive(files, app, version, platform);
-  if (it == files.end()) throw say("paperboat.msg.release-no-asset", {{"app", app}, {"version", version}, {"asset", asset}, {"url", rel["url"].get<std::string>()}});
+  if (it == files.end()) throw say("paperboat.msg.release-no-asset", {{"app", app}, {"version", version}, {"platform", platform_words()}, {"url", rel["url"].get<std::string>()}});
   asset = it->name;
   const std::string sha = update::expected_sha256(*it, release_sums(files, {*it}));
   if (sha.empty()) throw say("paperboat.msg.release-no-sha", {{"asset", asset}, {"url", rel["url"].get<std::string>()}});
   const fs::path tgz = paths::home() / "apps" / ("." + asset), fresh = paths::home() / "apps" / ("." + app + ".new");
   std::error_code ec;
+  // whatever way it ends, a failed or cut download leaves neither the archive nor the folder it was to unpack in (#625 A2)
+  const struct Leftovers {
+    fs::path archive, folder;
+    ~Leftovers() {
+      std::error_code gone;
+      fs::remove(archive, gone);
+      fs::remove_all(folder, gone);
+    }
+  } leftovers{tgz, fresh};
   fs::remove_all(fresh, ec);
   fs::create_directories(fresh);
   if (!ProcessRunner::run_sync(release_curl({"-o", tgz.string(), it->url}), {}, {}, std::chrono::minutes(10)).ok())
@@ -1683,7 +1817,7 @@ int app_list(Args& a) {
     try {
       if (!repo.empty()) {
         const auto list = releases_list(repo, max_age, &stale);
-        newest = newest_by_channel(list);
+        newest = newest_by_channel(with_build(name, list));  // a newer release with no build for this machine isn't the newest here (#624)
         for (const auto& r : list)
           if (!has_archive(name, r, host_platform())) no_build.push_back(r["version"]);
         available = newest[ch].is_null() ? json(false) : newest[ch];
@@ -1704,7 +1838,7 @@ int app_list(Args& a) {
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"platform", host_platform()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -1719,7 +1853,7 @@ int app_list(Args& a) {
     if (source == "file" || source == "folder") return "from a " + source + " · unverified";
     if (source == "release") return "a GitHub release";
     if (i.is_null() && x["available"].is_string() && std::ranges::find(x["no_build"], x["available"]) != x["no_build"].end())
-      return x["name"].get<std::string>() + " has no release for " + x["platform"].get<std::string>() + " yet";
+      return x["name"].get<std::string>() + " has no release for " + x["platform_name"].get<std::string>() + " yet";
     return "GitHub releases";
   };
   std::vector<std::vector<std::string>> rows;
@@ -1731,8 +1865,9 @@ int app_list(Args& a) {
                                                                  : x["available"] == false ? "not on " + channel()
                                                                  : no_build                ? "no build"
                                                                                            : "available";
-    std::string ver = i.is_null() ? (x["available"].is_string() ? x["available"].get<std::string>() : "") : !i["from"].get<std::string>().empty() ? "checkout"
-                                                                                                                                                  : i["version"].get<std::string>();
+    std::string ver = i.is_null()                                                                        ? (x["available"].is_string() ? x["available"].get<std::string>() : "")
+                      : i["version"].get<std::string>().empty() && !i["from"].get<std::string>().empty() ? "checkout"
+                                                                                                         : i["version"].get<std::string>();
     if (!i.is_null() && i["from"].get<std::string>().empty() && x["available"].is_string() && compare_versions(x["available"].get<std::string>(), ver) > 0)
       ver += " → " + x["available"].get<std::string>();
     rows.push_back({x["name"], state, ver, from(x)});
@@ -1819,8 +1954,9 @@ void reinstall_hosted_by(Args& a, const std::string& app);  // the add-ons of it
 void finish_app_install(Args& a, const std::string& app, const toml::table& e, const std::string& version, const std::string& from) {
   write_marker(app, version, from);
   write_desktop_entry(app, e, !from.empty());
-  pull_runtimes(a, e);
-  say_cannot_run(e);
+  const auto cannot = runtimes_that_cannot(a, e);
+  pull_runtimes(a, e, cannot);
+  say_cannot_run(e, cannot);
   install_waiting(a);  // the kinds it declares may be what packages' add-ons wait for
   sync_pins(a, app);   // the packages that come with it
   if (const auto m = tool_missing(e))  // installed all the same: it opens once that is here
@@ -2004,10 +2140,19 @@ int app_install(Args& a) {
     fs::create_directory_symlink(dir, app_dir(app));
     from = dir.string();
   } else {
-    const json rel = want.empty() ? newest_to_install(e["repo"].value_or(std::string())) : newest_release(e["repo"].value_or(std::string()), want);
+    json rel = nullptr;
+    if (want.empty()) {
+      const auto list = with_build(app, releases_list(e["repo"].value_or(std::string())));
+      rel = release_of(list, channels::newest(channel(), as_releases(list)));
+    } else {
+      rel = newest_release(e["repo"].value_or(std::string()), want);
+    }
     if (rel.is_null())
       throw want.empty() ? say("paperboat.msg.no-release-yet", {{"app", app}}, 2)
                          : say("paperboat.msg.no-release", {{"version", want}, {"app", app}}, 2);
+    // an installed one that is newer than what the channel has (a nightly, on a release channel) isn't replaced by it unasked: `app install <app>@<version>` does
+    if (const json have = installed(app); want.empty() && !have.is_null() && have["from"].get<std::string>().empty() && compare_versions(rel["version"].get<std::string>(), have["version"].get<std::string>()) < 0)
+      throw say("paperboat.msg.app-install-older", {{"app", app}, {"have", have["version"]}, {"version", rel["version"]}, {"channel", channel()}}, 2);
     install_release(app, rel);
     version = rel["version"].get<std::string>();
   }
@@ -2034,7 +2179,7 @@ int app_update(Args& a) {
   // beta and dev: the channel's offer (channel.hpp), the newest of the app's GitHub releases on it when that is newer
   // than this one; its package from an index has only releases
   if (const std::string ch = channel(), repo = e["repo"].value_or(std::string()); ch != "release" && i["from"].get<std::string>().empty() && !repo.empty()) {
-    const auto list = releases_list(repo);
+    const auto list = with_build(app, releases_list(repo));
     const json rel = release_of(list, channels::offer(ch, i["version"].get<std::string>(), as_releases(list)));
     if (!rel.is_null()) {
       if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
@@ -2100,7 +2245,7 @@ int app_update(Args& a) {
     if (a.json_out) return print_json({{"name", app}, {"installed", i}, {"updated", false}}), 0;
     return std::cout << app << " runs your checkout " << i["from"].get<std::string>() << ": update it there\n", 0;
   }
-  const auto list = releases_list(e["repo"].value_or(std::string()));
+  const auto list = with_build(app, releases_list(e["repo"].value_or(std::string())));
   const json rel = release_of(list, channels::offer(channel(), i["version"].get<std::string>(), as_releases(list)));
   const bool newer = !rel.is_null();
   if (newer) {
@@ -2139,7 +2284,11 @@ int app_uninstall(Args& a) {
     if (const std::string package = app_package(app); !package.empty()) {  // the app is its package's: the package goes (P9)
       if (installed(app).is_null()) continue;  // gone with another app's package already
       Args sub = as_command(a, "package.remove", {package});
-      StdoutToStderr quiet;
+      std::ostringstream removed;  // package remove's own "removed <app>": this command says it once, below
+      struct Quiet {
+        std::streambuf* old;
+        ~Quiet() { std::cout.rdbuf(old); }
+      } quiet{std::cout.rdbuf(removed.rdbuf())};
       if (const int code = package_remove(sub); code != 0) return code;
       continue;
     }
@@ -2189,7 +2338,7 @@ int app_open(Args& a) {
   if (!start && !fs::is_directory(project)) throw say("paperboat.msg.not-a-folder", {{"path", project.string()}}, 2);
   bool fresh = false;
   const json s = open_app(a, app, project, fresh, "", start ? "" : example_at(project));
-  say_cannot_run(registry_entry(app));
+  say_cannot_run(registry_entry(app), runtimes_that_cannot(a, registry_entry(app)));
   if (a.json_out) return print_json(s), 0;
   std::cout << (fresh ? "started " : "running ") << s["id"].get<std::string>() << " on " << (s["project"].get<std::string>().empty() ? "its Start page" : s["project"].get<std::string>()) << " · "
             << s["url"].get<std::string>() << "\n";
@@ -2197,6 +2346,11 @@ int app_open(Args& a) {
 }
 
 // An app's folder against the app.toml format (P9): what its CI runs, and what `app install --from` refuses on.
+// The add-on kinds anything here declares (QA of 0.6.0, N12): the platform's (kinds.toml), the runtimes' packages, the
+// installed apps', the folder's own addons.toml, and the `hosts` of every app the registry and the indexes' copies know:
+// an app can use a kind another app, that isn't installed here, declares.
+std::set<std::string> known_kinds(const fs::path& folder);
+
 int app_check(Args& a) {
   const fs::path folder = fs::absolute(a.arg(0).empty() ? fs::current_path() : fs::path(a.arg(0))).lexically_normal();
   const fs::path file = folder / "app.toml";
@@ -2212,8 +2366,21 @@ int app_check(Args& a) {
     problems.push_back(file.string() + ": " + std::string(e.description()));
   }
   const std::string name = t["name"].value_or(std::string());
-  if (a.json_out) return print_json({{"folder", folder.string()}, {"name", name}, {"ok", problems.empty()}, {"problems", problems}}), problems.empty() ? 0 : 1;
+  // a kind it uses that nobody declares: a typo (`julia-pakage`) hears nothing, ever. With no index read, only what is
+  // here counts, so the kind may be an index app's: a warning then
+  std::vector<std::string> warnings;
+  if (const auto* u = t["uses"].as_array(); u && problems.empty()) {
+    const auto known = known_kinds(folder);
+    for (const auto& x : *u)
+      if (const auto k = x.value<std::string>(); k && !known.contains(*k)) {
+        const std::string why = file.string() + ": uses has '" + *k + "', a kind no runtime, app or index declares";
+        if (no_index_read()) warnings.push_back(why + " (no index could be read, so an index app's kinds are not counted)");
+        else problems.push_back(why);
+      }
+  }
+  if (a.json_out) return print_json({{"folder", folder.string()}, {"name", name}, {"ok", problems.empty()}, {"problems", problems}, {"warnings", warnings}}), problems.empty() ? 0 : 1;
   for (const auto& p : problems) std::cout << p << "\n";
+  for (const auto& w : warnings) std::cout << "warning: " << w << "\n";
   if (problems.empty()) std::cout << file.string() << ": " << name << " is a good app.toml\n";
   return problems.empty() ? 0 : 1;
 }
@@ -3116,18 +3283,11 @@ int runtime_list(Args& a) {
     for (const auto& m : rt["modes"]) modes += (modes.empty() ? "" : ",") + m.get<std::string>();
     // where a session runs it: the first in the order that can (podman's stopped machine is started for it), not every
     // one that could
-    std::vector<std::string> order;
-    for (const auto& b : r.value("order", json::array())) order.push_back(b.get<std::string>());
-    if (order.empty())
-      for (const auto& [b, s] : rt["backends"].items()) order.push_back(b);
-    for (const auto& b : order) {
-      if (!rt["backends"].contains(b)) continue;
+    if (const std::string b = where_it_runs(r, rt); !b.empty()) {
       const json& s = rt["backends"][b];
-      if (!s.value("usable", false) || (b == "native" && !s.value("ready", false))) continue;  // natively: its tool isn't on PATH
       where = b;
       if (s.value("starts_machine", false)) where += " (starts its machine" + std::string(s.value("ready", false) ? ")" : ", pulls when needed)");
       else if (!s.value("ready", false)) where += " (pulls when needed)";
-      break;
     }
     const auto running = std::ranges::count_if(ps, [&](const json& l) { return l["runtime"] == rt["id"]; });
     rows.push_back({rt["id"], modes, where.empty() ? "-" : where, running ? std::to_string(running) + " running" : ""});
@@ -3714,7 +3874,7 @@ int packages(Args& a, const std::string& op) {
   if (path) args["source"] = fs::canonical(a.arg(1)).string();
   if (a.has("--backend")) args["backend"] = a.get("--backend");
   const auto [code, out] = run_in(a, args);
-  if (code != 0) throw say("paperboat.msg.command-failed", {{"command", a.cmd->name}, {"code", std::to_string(code)}, {"log", tail_of(out)}});
+  if (code != 0) throw say("paperboat.msg.command-failed", {{"command", a.cmd->name}, {"code", std::to_string(code)}, {"log", paperboat::text::tail_with_error(out)}});
   json pkgs = json::array(), told = json::object();
   std::istringstream in(out);
   for (std::string line; std::getline(in, line);)
@@ -3849,6 +4009,8 @@ json fetch_julia_package(const std::string& name, const std::string& uuid, const
 
 struct KindHandler {
   std::string kind, label, by, version;
+  std::string where;  // a runtime's kind: where it goes ("julia 1.11.9 runtime"); its label says what it is ("Julia package")
+  const std::string& goes() const { return where.empty() ? label : where; }
   std::string scope = "user";  // user: one install for every folder; none: a runtime with no user scope, which can't take it
   std::string after;           // what the user does for it to take effect
   std::string runtime;         // a runtime's kind: that runtime, whose [packages] scripts add to a project
@@ -3907,7 +4069,11 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
   for (const Manifest& m : catalog.all())  // one entry per runtime: its newest manifest
     if (m.packages && !m.packages->kind.empty() && catalog.resolve(m.name) == &m) {
       KindHandler k;
-      k.kind = m.packages->kind, k.label = m.name + " " + m.version + " runtime", k.by = "runtime " + m.name, k.version = m.version;
+      k.kind = m.packages->kind, k.where = m.name + " " + m.version + " runtime", k.by = "runtime " + m.name, k.version = m.version;
+      // what it is, in the kind's own words ("julia-package" is a "Julia package"), the runtime kept apart in `by` (#371)
+      k.label = k.kind;
+      std::ranges::replace(k.label, '-', ' ');
+      if (!k.label.empty()) k.label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(k.label[0])));
       k.scope = m.packages->user() ? "user" : "none", k.runtime = m.name;  // user: @paperboat and the like (pb#257)
       k.make = m.packages->make;  // the files it takes into a made package (paperboat#259): its runtime.toml says
       add(std::move(k));
@@ -4022,7 +4188,7 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
                                                                                                                                    : "a repository's subdir") +
                                " isn't installed: " + by[0]->runtime + " takes no folder (no [packages] add_path); add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
-    else state = "install", why = "→ " + by[0]->label;
+    else state = "install", why = "→ " + by[0]->goes();
     if (state == "install") {
       const std::string where = by[0]->runtime.empty() ? "" : project;
       for (const auto& r : rows)
@@ -4040,7 +4206,7 @@ json package_plan(const PackageManifest& p, const std::string& project = "", con
               !have.empty()) {
             // --replace (QA of P8, B4: Articula 0.3.0 added Modelica 4.1.0 loose, and the index's MSL 4.0.0 was refused):
             // yours goes and the package's version takes its place, in one install; a failed install puts yours back
-            state = "replace", why = "replaces your " + a.name + " " + have + " with " + a.source.version + " → " + by[0]->label;
+            state = "replace", why = "replaces your " + a.name + " " + have + " with " + a.source.version + " → " + by[0]->goes();
           } else if (a.source.type == "registry" && !a.source.version.empty() && in_way && have != a.source.version) {
             std::string from, remove;
             for (std::size_t k = 0; k < others.size(); ++k) {
@@ -4099,6 +4265,26 @@ int package_manifest_info(Args& a) {
 // ── loose add-ons (pb#254): `paperboat addon` sends one add-on to the one that declares its kind, with no package
 // around it, and records it in <home>/packages/installed.toml, the one record of what packages and loose add-ons put
 // where (owner: a package's name, or "loose"). ──
+
+std::set<std::string> known_kinds(const fs::path& folder) {
+  std::set<std::string> out;
+  try {
+    for (const auto& k : declared_kinds()) out.insert(k.kind);
+  } catch (const std::exception&) {  // a registry that can't be read: what else is here
+  }
+  std::error_code ec;
+  if (fs::is_regular_file(folder / "addons.toml", ec)) try {
+      for (const auto& h : entries(toml::parse_file((folder / "addons.toml").string()), "handles"))
+        if (const auto k = h["kind"].value<std::string>()) out.insert(*k);
+    } catch (const std::exception&) {
+    }
+  try {
+    for (const auto& e : app_entries())
+      for (const auto& k : app_hosts(e)) out.insert(k);
+  } catch (const std::exception&) {
+  }
+  return out;
+}
 
 const KindHandler& the_handler(const std::vector<KindHandler>& kinds, const std::string& kind) {
   std::vector<const KindHandler*> by;
@@ -4696,7 +4882,7 @@ int addon_add(Args& a) {
   if (runtime_added) install_waiting(a);  // a runtime may declare the kind an add-on waits for
   if (h.via == "app" || !h.runtime.empty()) return 0;  // app install, or the runtime's [packages], said what it did
   if (a.json_out) return print_json(addon_json(row)), 0;
-  std::cout << "added " << kind << " " << name << " → " << h.label << (h.after.empty() ? "" : " · " + h.after) << "\n";
+  std::cout << "added " << kind << " " << name << " → " << h.goes() << (h.after.empty() ? "" : " · " + h.after) << "\n";
   return 0;
 }
 
@@ -4755,9 +4941,12 @@ int addon_list(Args& a) {
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No app packages yet · paperboat addon add <kind> <folder|git url>\n", 0;
   std::vector<std::vector<std::string>> rows;
-  for (const auto& r : out)
-    rows.push_back({r["kind"], r["name"], r["owner"], r["by"],
-                    r["source"].get<std::string>() + (r["project"].get<std::string>().empty() ? "" : " (" + r["project"].get<std::string>() + ")")});
+  for (const auto& r : out) {
+    // an app from a .pbpkg is recorded as <file>.pbpkg/app: the file's name says where it came from
+    std::string source = r["source"].get<std::string>();
+    if (const auto pkg = source.find(".pbpkg/"); pkg != std::string::npos) source = fs::path(source.substr(0, pkg + 6)).filename().string();
+    rows.push_back({r["kind"], r["name"], r["owner"], r["by"], source + (r["project"].get<std::string>().empty() ? "" : " (" + r["project"].get<std::string>() + ")")});
+  }
   print_table({"KIND", "NAME", "OWNER", "BY", "FROM"}, rows);
   return 0;
 }
@@ -5210,6 +5399,29 @@ int package_doctor(Args& a) {
 // `package add|remove <runtime> <name>`: the old form of `addon add|remove <kind> …` (pb#254). It still works, says the
 // new form, and records what it adds.
 int package_remove(Args& a);
+
+// Whether the runtime's own list of packages (the user scope's) has `name`. A list that can't be read says yes: the
+// remove is then tried, as it always was.
+bool runtime_has(const Args& a, const std::string& runtime, const std::string& name) {
+  Args l = a;
+  l.pos = {runtime};
+  l.json_out = true;
+  l.opt.erase("--dry-run");
+  std::ostringstream captured;
+  auto* const out = std::cout.rdbuf(captured.rdbuf());
+  try {
+    packages(l, "list");
+    std::cout.rdbuf(out);
+    const json listed = json::parse(captured.str());
+    for (const auto& p : listed.at("packages"))
+      if (p.value("name", std::string()) == name) return true;
+    return false;
+  } catch (...) {
+    std::cout.rdbuf(out);
+    return true;
+  }
+}
+
 int package_old_form(Args& a, const std::string& op) {
   if (op == "remove" && a.pos.size() == 1) return package_remove(a);  // `package remove <package>`
   const std::string runtime = a.arg(0);
@@ -5226,11 +5438,17 @@ int package_old_form(Args& a, const std::string& op) {
   const Manifest m = with_packages(runtime);
   const std::string kind = m.packages->kind;
   if (kind.empty()) return packages(a, op);
-  std::cerr << "paperboat: the new form is `paperboat addon " << op << " " << kind << " " << a.arg(1) << "`\n";
   if (op == "remove") {
     const auto rows = load_state();
-    if (std::ranges::none_of(rows, [&](const toml::table& r) { return same_addon(r, kind, a.arg(1), ""); })) return packages(a, op);  // added before records
+    if (std::ranges::none_of(rows, [&](const toml::table& r) { return same_addon(r, kind, a.arg(1), ""); })) {
+      // added before records, or never: the runtime's own list says which, so a name it doesn't have is said plainly
+      // and not left to the remove script's trace (QA of 0.6.0, NB7)
+      if (!a.has("--project") && !runtime_has(a, runtime, spec(a.arg(1)).first))
+        throw say("paperboat.msg.addon-not-added", {{"kind", kind}, {"name", spec(a.arg(1)).first}, {"where", ""}}, 2);
+      return packages(a, op);
+    }
   }
+  std::cerr << "paperboat: the new form is `paperboat addon " << op << " " << kind << " " << a.arg(1) << "`\n";
   a.pos = {kind, a.arg(1)};
   return op == "add" ? addon_add(a) : addon_remove(a);
 }
@@ -5985,7 +6203,11 @@ std::vector<LoadedIndex> load_indexes(bool fetch = true) {
       for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
       out.push_back({s, std::move(i), reading});
     } catch (const std::exception& e) {
-      std::cerr << "paperboat: skipping index " << s.name << ": " << e.what() << "\n";
+      // once for each index in a command, on one line without git's repeated url: a failed fetch's answer is 250 characters (QA of 0.6.0, N14a)
+      static std::set<std::string> said;
+      // git's own "fatal: unable to access '<url>': " repeats the url the message names already
+      const std::string why = paperboat::text::one_line(std::regex_replace(std::string(e.what()), std::regex("fatal: unable to access '[^']*': "), ""));
+      if (said.insert(s.name).second) std::cerr << "paperboat: skipping index " << s.name << ": " << why << "\n";
     }
   }
   if (std::getenv("PAPERBOAT_TEST_REFRESH_AFTER_LOAD"))  // the tests' forced refresh while this command still reads them
@@ -6237,7 +6459,7 @@ std::vector<AppAdoption> adopt_old_apps(Args& a, bool fix) {
         for (const auto& e : li.index.entries)
           if (e.name() == x->package && e.version() == version) entry = e;
     if (!entry) {
-      out.push_back({"app " + app + " " + version + " is in no index at that version (package " + x->package + " has " + x->version + "): paperboat app update " + app,
+      out.push_back({"app " + app + " " + version + " is in no index at that version (package " + x->package + " has " + x->version + ")",
                      false, "paperboat app update " + app + " installs its package in its place", true});
       continue;
     }
@@ -7589,11 +7811,11 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
           if (!pin.empty()) x.insert_or_assign("commit", pin);
         }
       save_all(now);
-      if (loud) std::cerr << "installed the waiting app package " << kind << " " << name << " of package " << owner << " → " << h.label << "\n";
-      out.push_back({kind, name, owner, h.label, ""});
+      if (loud) std::cerr << "installed the waiting app package " << kind << " " << name << " of package " << owner << " → " << h.goes() << "\n";
+      out.push_back({kind, name, owner, h.goes(), ""});
     } catch (const std::exception& e) {
       if (loud) std::cerr << "paperboat: the waiting app package " << kind << " " << name << " of package " << owner << " still waits: " << e.what() << "\n";
-      out.push_back({kind, name, owner, h.label, e.what()});
+      out.push_back({kind, name, owner, h.goes(), e.what()});
       State now = load_all();  // why, kept on its record: doctor says it
       for (auto& x : now.addons)
         if (same_addon(x, kind, name, "") && x["state"].value_or(std::string()) == "pending")
@@ -8368,25 +8590,34 @@ int paperboat_update(Args& a) {
   // which Update opens on GitHub. main holds the next version, so it is newer than every release and beta: offered when
   // this build isn't of it, and, from a build whose commit isn't known (a package from before 0.8.0 recorded none),
   // only when a release or beta is newer than this one (main is newer still); never on every check (P2 of the QA)
-  json newest = nullptr, by_channel = json::object();
+  json newest = nullptr, by_channel = json::object(), stale = nullptr;
   bool behind = false;
-  if (ch == "dev") {
-    const json c = main_commit("paperboatlab/paperboat");
-    const std::string sha = c.value("sha", std::string()), mine = paperboat_commit();
-    newest = {{"version", "main " + sha.substr(0, 7)}, {"commit", sha}, {"url", c.value("html_url", std::string())}, {"date", c.contains("commit") ? c["commit"]["committer"].value("date", std::string()) : std::string()}};
-    if (!mine.empty()) behind = !sha.empty() && sha != mine;
-    else {
-      const auto list = releases_list("paperboatlab/paperboat");
+  // GitHub didn't answer (its limit, or no network), so what was kept says nothing of today: no "up to date" from it. It says
+  // it couldn't ask, why, and when it asks again (#623)
+  const auto unanswered = [&] { return say(stale["reason"] == "limit" ? "paperboat.msg.update-check-limit" : "paperboat.msg.update-check-offline", {{"when", when_words(stale["retry"].get<std::time_t>())}}); };
+  try {
+    if (ch == "dev") {
+      const json c = main_commit("paperboatlab/paperboat", {}, &stale);
+      const std::string sha = text_of(c, "sha"), mine = paperboat_commit();
+      newest = {{"version", "main " + sha.substr(0, 7)}, {"commit", sha}, {"url", text_of(c, "html_url")}, {"date", c.contains("commit") ? text_of(c["commit"].contains("committer") ? c["commit"]["committer"] : json(), "date") : std::string()}};
+      if (!mine.empty()) behind = !sha.empty() && sha != mine;
+      else {
+        const auto list = releases_list("paperboatlab/paperboat", {}, &stale);
+        by_channel = newest_by_channel(list);
+        behind = !sha.empty() && channels::offer("dev", PAPERBOAT_VERSION, as_releases(list)).has_value();
+      }
+      by_channel["dev"] = newest;
+    } else {
+      const auto list = releases_list("paperboatlab/paperboat", {}, &stale);
+      newest = release_of(list, channels::newest(ch, as_releases(list)));
+      behind = channels::offer(ch, PAPERBOAT_VERSION, as_releases(list)).has_value();
       by_channel = newest_by_channel(list);
-      behind = !sha.empty() && channels::offer("dev", PAPERBOAT_VERSION, as_releases(list)).has_value();
     }
-    by_channel["dev"] = newest;
-  } else {
-    const auto list = releases_list("paperboatlab/paperboat");
-    newest = release_of(list, channels::newest(ch, as_releases(list)));
-    behind = channels::offer(ch, PAPERBOAT_VERSION, as_releases(list)).has_value();
-    by_channel = newest_by_channel(list);
+  } catch (const Failure&) {  // nothing kept to read, and GitHub not asked: the same words
+    if (!stale.is_null()) throw unanswered();
+    throw;
   }
+  if (!stale.is_null()) throw unanswered();
   json out = {{"channel", ch}, {"current", PAPERBOAT_VERSION}, {"commit", paperboat_commit()}, {"newest", newest}, {"channels", by_channel}, {"update", behind}};
   if (behind && ch != "dev") {  // whether --install can install it here: a package of ours is (a build from source can't)
     const update::System sys = this_system();
