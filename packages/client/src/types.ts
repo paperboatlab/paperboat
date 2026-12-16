@@ -36,6 +36,8 @@ export interface App {
   no_build?: string[];
   /** This machine, as in an archive's name (`darwin-arm64`). */
   platform?: string;
+  /** This computer in words (`macOS on Apple silicon`), as the refusals say it. */
+  platform_name?: string;
   /** GitHub didn't answer, so `available` is the kept copy: its hourly limit is used up, or it is out of reach; asked again at `retry` (Unix time). */
   stale?: {reason: 'limit' | 'offline'; retry: number} | null;
   /** The packages that come with it, as its app.toml pins them (`{julixplot: "0.2.0"}`). */

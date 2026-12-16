@@ -184,9 +184,14 @@
       "title": "no release {version} of {app}"
     },
     {
+      "id": "paperboat.msg.app-install-older",
+      "kind": "message",
+      "title": "{app} {have} is installed, newer than {version}, the newest on {channel} · paperboat app install {app}@{version} installs {version} anyway"
+    },
+    {
       "id": "paperboat.msg.release-no-asset",
       "kind": "message",
-      "title": "{app} {version} has no {asset} ({url})"
+      "title": "{app} {version} has no build for {platform} ({url})"
     },
     {
       "id": "paperboat.msg.release-no-sha",
@@ -332,6 +337,16 @@
       "id": "paperboat.msg.github-limit",
       "kind": "message",
       "title": "GitHub's hourly limit for this address is used up"
+    },
+    {
+      "id": "paperboat.msg.update-check-limit",
+      "kind": "message",
+      "title": "could not check for updates: GitHub's limit for this address is used up · asks again at {when}"
+    },
+    {
+      "id": "paperboat.msg.update-check-offline",
+      "kind": "message",
+      "title": "could not check for updates: GitHub is out of reach · tries again at {when}"
     },
     {
       "id": "paperboat.msg.github-out-of-reach",
