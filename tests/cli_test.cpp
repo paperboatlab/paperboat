@@ -2067,7 +2067,9 @@ TEST_CASE("a group word alone, or with --help, lists the group's commands", "[cl
   CHECK(cli({"nonsense", "--help"}).exit_code == 2);
 }
 
-// #635: Articula installs and opens on a Mac, but omc can't run there: it says so, and why, once at each.
+// #635: Articula installs and opens on a Mac, but omc can't run there: it says so, and why, once at each. Only when
+// nothing here can run it: a Mac's podman runs omc since paperboat#1, and so does OpenModelica's Mac pre-release with its
+// omc on PATH; then nothing is said, and its install pulls it as any other.
 TEST_CASE("an app whose runtime can't run on this system says it can't check or simulate", "[cli]") {
   const fs::path data = kHome / "data", gh = kHome / "github", rel = kHome / "release", tgz = rel / "demo-1.0.0-darwin-arm64.tar.gz";
   fs::remove_all(kHome);
@@ -2080,17 +2082,52 @@ TEST_CASE("an app whose runtime can't run on this system says it can't check or 
   REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", rel.string(), "demo-1.0.0"}).ok());
   fs::create_directories(gh / "repos" / "x" / "demo");
   std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"}, {"assets", {{{"name", "demo-1.0.0-darwin-arm64.tar.gz"}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", 1}}}}}}.dump();
-  const std::string said = "Demo opens here, but can't check or simulate yet: OpenModelica can't run on a Mac yet";
-  const auto install = cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}});
+  const std::string said = "Demo opens here, but can't check or simulate yet, as OpenModelica has no Mac release to install: install podman (podman.io), or OpenModelica's Mac pre-release";
+  // natively only (no engine of the runner's), and no omc on the runner's PATH
+  const std::string path = std::getenv("PATH") ? std::getenv("PATH") : "/usr/bin:/bin";
+  const auto install = cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PAPERBOAT_BACKENDS", "native"}, {"PATH", path}});
   INFO(install.stdout_text << install.stderr_text);
   REQUIRE(install.ok());
   CHECK_THAT(install.stderr_text, ContainsSubstring(said));
   CHECK_THAT(install.stderr_text, !ContainsSubstring("it is pulled when first used"));
-  const auto open = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}});
+  const auto open = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PATH", path}});
   INFO(open.stdout_text << open.stderr_text);
   REQUIRE(open.ok());
   CHECK_THAT(open.stderr_text, ContainsSubstring(said));
   CHECK(cli({"session", "stop", json::parse(open.stdout_text)["id"].get<std::string>()}, data).ok());
+  CHECK(cli({"daemon", "stop"}, data).ok());
+  // no paperboatd to ask (its folder can't be made): the manifest's word is said, and the install ends well
+  std::ofstream(kHome / "not-a-folder") << "";
+  const auto no_daemon = cli({"app", "install", "demo"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PATH", path}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "not-a-folder" / "run").string()}});
+  INFO(no_daemon.stdout_text << no_daemon.stderr_text);
+  CHECK(no_daemon.ok());
+  CHECK_THAT(no_daemon.stderr_text, ContainsSubstring(said));
+  // an omc on PATH (the pre-release's, linked): a paperboatd started with it runs omc natively, and nothing is said
+  fs::create_directories(kHome / "omc-bin");
+  std::ofstream(kHome / "omc-bin" / "omc") << "#!/bin/sh\nexit 0\n";
+  fs::permissions(kHome / "omc-bin" / "omc", fs::perms::owner_all);
+  const std::string with_omc = (kHome / "omc-bin").string() + ":" + path;
+  const auto again = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PAPERBOAT_BACKENDS", "native"}, {"PATH", with_omc}});
+  INFO(again.stdout_text << again.stderr_text);
+  REQUIRE(again.ok());
+  CHECK_THAT(again.stderr_text, !ContainsSubstring("can't check or simulate"));
+  CHECK(cli({"session", "stop", json::parse(again.stdout_text)["id"].get<std::string>()}, data).ok());
+  CHECK(cli({"daemon", "stop"}, data).ok());
+#ifdef __APPLE__
+  // podman here with no machine yet (a Mac's: its info fails, its machine list is empty): what to run, not the
+  // manifest's "install podman"
+  fs::create_directories(kHome / "podman-bin");
+  std::ofstream(kHome / "podman-bin" / "podman") << "#!/bin/sh\ncase \"$*\" in\n  'machine list --format json') echo '[]' ;;\n"
+                                                    "  *) echo 'Error: unable to connect to Podman socket' >&2; exit 125 ;;\nesac\n";
+  fs::permissions(kHome / "podman-bin" / "podman", fs::perms::owner_all);
+  const auto no_machine = cli({"app", "open", "demo", (kHome / "folder").string(), "--no-open", "--json"}, data, {{"PAPERBOAT_TEST_PLATFORM", "darwin-arm64"}, {"PAPERBOAT_BACKENDS", "podman,native"}, {"PATH", (kHome / "podman-bin").string() + ":" + path}});
+  INFO(no_machine.stdout_text << no_machine.stderr_text);
+  REQUIRE(no_machine.ok());
+  CHECK_THAT(no_machine.stderr_text, ContainsSubstring("Demo opens here, but can't check or simulate yet, as podman has no machine yet: run `paperboat runtime machine init`"));
+  CHECK_THAT(no_machine.stderr_text, !ContainsSubstring("install podman"));
+  CHECK(cli({"session", "stop", json::parse(no_machine.stdout_text)["id"].get<std::string>()}, data).ok());
+  CHECK(cli({"daemon", "stop"}, data).ok());
+#endif
   fs::remove_all(kHome);
 }
 

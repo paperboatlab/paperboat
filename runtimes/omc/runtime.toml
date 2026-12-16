@@ -56,7 +56,8 @@ list           = '''[ -d "$L" ] && for d in "$L"/*/; do [ -d "$d" ] || continue;
 
 [native]
 requires = "omc"
-cannot   = { macos = "OpenModelica can't run on a Mac yet" }  # no official macOS build to install (paperboat#563)
+# no official macOS release to install (paperboat#563): what to do instead, said when no backend can run it
+cannot   = { macos = "OpenModelica has no Mac release to install: install podman (podman.io), or OpenModelica's Mac pre-release (openmodelica.org/download/download-mac) and Xcode's command line tools (xcode-select --install), and link OMEdit.app/Contents/MacOS/omc into /usr/local/bin" }
 host_env = ["OPENMODELICALIBRARY"]  # natively omc's own path: ~/.openmodelica/libraries is the user's already
 # --native: refused where other users could reach omc's TCP port (serve.pl)
 entry.session = ["perl", "{lib}/serve.pl", "{ipc}/runtime.sock", "--native"]
