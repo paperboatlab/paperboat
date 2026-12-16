@@ -17,6 +17,7 @@ const home = tempHome('pb-update-');
 const rel = join(home, 'release'),
   said = join(home, 'stub-said'),
   exitFile = join(home, 'stub-exit'),
+  newer = join(home, 'newer'),
   project = join(home, 'lab');
 const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), XDG_DATA_HOME: join(home, 'xdg')};
 test.describe.configure({mode: 'serial'});
@@ -72,11 +73,17 @@ test.beforeAll(async () => {
   // exits with what stub-exit says (126: the password dialog dismissed)
   writeFileSync(join(home, 'stub'), `#!/bin/sh\necho "$1 $6 $7 $9 \${11}" >> ${said}\nexit $(cat ${exitFile} 2>/dev/null || echo 0)\n`);
   chmodSync(join(home, 'stub'), 0o755);
+  // the CLI, saying it is 99.0.1 once `newer` is there: an update installed from a terminal while the Launcher runs
+  writeFileSync(
+    join(home, 'paperboat'),
+    `#!/bin/sh\ncase " $* " in *" about "*) [ -f '${newer}' ] && { '${bin}' "$@" | sed -E 's/("paperboat": *")[^"]*/\\199.0.1/'; exit; };; esac\nexec '${bin}' "$@"\n`,
+  );
+  chmodSync(join(home, 'paperboat'), 0o755);
   app = await electron.launch({
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
     env: {
       ...env,
-      PAPERBOAT_BIN: bin,
+      PAPERBOAT_BIN: join(home, 'paperboat'),
       PAPERBOAT_BACKENDS: 'native',
       PAPERBOAT_GITHUB_API: `file://${join(home, 'github')}`,
       PAPERBOAT_UPDATE_SYSTEM: 'rpm x86_64 cli devel launcher',
@@ -236,7 +243,12 @@ test('update now, installed: the restart says what it ends, then restarts paperb
   const ask = page.getByRole('dialog', {name: 'Restart for Paperboat 99.0.0'});
   await expect(ask).toContainText('paperboatd still runs the version before');
   await expect(ask).toContainText(`demo 1.0 for demo on ${project}`);
-  await shot('restart');
+  await expect(ask.getByRole('button', {name: 'Cancel'})).toBeFocused(); // Enter ends nothing (pb#687)
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
+    await page.waitForTimeout(600); // the theme's transition, for the picture
+    await shot(`restart-${theme}`);
+  }
   await ask.getByRole('button', {name: 'Cancel'}).click();
   await expect(ask).toHaveCount(0);
   expect(await app.evaluate(() => (globalThis as {relaunched?: boolean}).relaunched ?? false)).toBe(false);
@@ -250,4 +262,23 @@ test('update now, installed: the restart says what it ends, then restarts paperb
   await expect
     .poll(() => JSON.parse(execFileSync(bin, ['runtime', 'ps', '--json'], {env: {...env, PAPERBOAT_BACKENDS: 'native'}}).toString()).length)
     .toBe(0);
+});
+
+test('a check GitHub does not answer: why, said once, and a restart that waits offered beside it', async () => {
+  await toast().getByRole('button', {name: 'Dismiss'}).click(); // the restart of the test before, which stays: nothing relaunched
+  await expect(page.locator('.toast')).toHaveCount(0);
+  rmSync(join(home, 'github'), {recursive: true});
+  writeFileSync(newer, '');
+  await page.getByRole('button', {name: 'Check for updates'}).click();
+  const failed = page.locator('.toast', {hasText: 'Could not check for updates'});
+  await expect(failed).toContainText('GitHub is out of reach');
+  expect((await failed.innerText()).match(/could not check for updates/gi)).toHaveLength(1);
+  const waits = page.locator('.toast', {hasText: 'Paperboat 99.0.1 is installed'});
+  await expect(waits.getByRole('button', {name: 'Restart'})).toBeVisible();
+  await expect(failed).toBeVisible();
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
+    await page.waitForTimeout(600); // the toasts' and the theme's transitions, for the picture
+    await shot(`failed-${theme}`);
+  }
 });

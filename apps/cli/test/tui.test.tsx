@@ -117,9 +117,11 @@ test('the TUI: a failure, then history', async () => {
 test('the TUI: history from earlier runs, Ctrl+R search, new lines kept', async () => {
   const kept: string[] = [];
   const {lastFrame, stdin, t, unmount} = await tui(['/app open malachite', '/apps', '/session list'], l => kept.push(l));
+  assert.match(await until(lastFrame, /\? keys/), /\? keys · Ctrl C twice quits/); // the keys as the registry writes them (pb#687)
   stdin.write('\x12'); // Ctrl+R
   for (const ch of 'mal') stdin.write(ch);
   assert.match(await until(lastFrame, /search mal/), /search mal .*\/app open malachite/);
+  assert.match(lastFrame()!, /Ctrl R older · Enter runs · Tab edits · Esc cancels/);
   stdin.write('\x12'); // older: none, stays on the only match
   for (const ch of 'xyz') stdin.write(ch);
   assert.match(await until(lastFrame, /no match/), /search malxyz .*no match/);
@@ -293,6 +295,7 @@ test('/packages: the tabs, installed by you and what comes with an app, its keys
   assert.match(f, /installed by you[\s\S]*control +0\.3\.0 +→ 0\.3\.1/);
   assert.match(f, /julixplot +0\.4\.1 +with Julix/);
   assert.match(f, /u update +r remove/); // control, chosen first
+  assert.doesNotMatch(f, /open example|copy example/); // it has none (pb#687)
   // what it brings the apps: app packages, under the app with the owner's names (a kind not in his list keeps its words)
   assert.match(f, /App packages/);
   assert.match(f, /\[S\] toolkits {2,}control {2,}0\.3\.0/);
@@ -324,6 +327,11 @@ test('/packages: Available searched, an install refused on the line above the ke
   let f = await until(lastFrame, /\/ lqr/);
   // its description has it, before control, whose add-on provides it
   assert.match(f, /robotics-lab +0\.5\.0\s+│[\s\S]*control +0\.3\.1 +installed/);
+  stdin.write('\x1b[3~'); // Delete: nothing after the cursor; Backspace takes the last letter (pb#687)
+  stdin.write('x');
+  await until(lastFrame, /\/ lqrx/);
+  stdin.write('\x7f');
+  await until(lastFrame, /\/ lqr(?!x)/);
   stdin.write('\r'); // done searching: the keys act on the chosen row
   f = await until(lastFrame, /i install +o install and open example/);
   assert.match(f, /Examples +not installed yet/);
@@ -408,7 +416,7 @@ test('paperboatd started after the TUI (by /app open, another terminal): followe
 test('the keys are written as the registry writes them, Ctrl R and Shift Tab, never with a plus (pb#625 K1)', async () => {
   const {lastFrame, stdin, unmount} = await tui();
   stdin.write('?');
-  const f = await until(lastFrame, /Ctrl C twice/);
+  const f = await until(lastFrame, /Ctrl R +search the history/);
   assert.match(f, /Ctrl R +search the history/);
   assert.match(f, /Ctrl A E U K W +start, end/);
   assert.doesNotMatch(f, /(Ctrl|Shift|Alt)\+/);

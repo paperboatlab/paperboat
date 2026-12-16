@@ -121,16 +121,20 @@ const goesTo = (a: PackageAddonStatus) => {
   return a.goes_to ? `${kindWords(a.kind)} · ${a.goes_to.label}` : `${kindWords(a.kind)} · waiting`;
 };
 
-/** The keys line: what the chosen row takes on this tab. */
+/** The first example the row's package has, by name. */
+export const exampleOf = (r: Row | undefined) =>
+  r && (r.status?.addons.find(a => a.kind === 'example')?.name ?? r.entry?.addons?.find(a => a.kind === 'example')?.name);
+
+/** The keys line: what the chosen row takes on this tab; the example keys only where there is one (pb#687). */
 export function keysOf(v: PackagesView, r: Row | undefined, installed: boolean): string {
   if (v.searching) return 'type to search  Enter done  Esc clear';
   const pkg = !r
     ? ''
     : !installed
-      ? 'i install  o install and open example  '
+      ? `i install  ${exampleOf(r) ? 'o install and open example  ' : ''}`
       : r.with
         ? 'u, r: not for a package that comes with an app  '
-        : `${r.update ? 'u update  ' : ''}r remove  o open example  c copy example  `;
+        : `${r.update ? 'u update  ' : ''}r remove  ${exampleOf(r) ? 'o open example  c copy example  ' : ''}`;
   const tab = v.tab === 'developer' ? 'f repair  ' : '';
   return `↑↓ choose  Tab next tab  / search  ${pkg}${tab}${v.refusal ? 'd details  ' : ''}? keys  Esc back to the prompt`;
 }

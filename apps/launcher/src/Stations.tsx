@@ -3,7 +3,7 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {AskDialog, Dialog, Key, Pill, Segmented, Tag} from '@paperboatlab/ui';
-import {quoteWord as q, type Client} from '@paperboat/client/browser';
+import {plural, quoteWord as q, type Client} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act} from './act.ts';
 import {reopen} from './Apps.tsx';
@@ -65,7 +65,7 @@ export function Stations({client, act}: {client: Client; act: Act}) {
     <div className="main">
       <section className="panel" aria-label="Stations">
         <div className="phead">
-          <span className="count">{list ? `${list.length} stations` : ''}</span>
+          <span className="count">{list ? plural(list.length, 'station') : ''}</span>
         </div>
         <div className="list-keys">
           <Key size="sm" icon="add" onClick={() => setAsk('new')}>

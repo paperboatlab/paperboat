@@ -10,6 +10,7 @@ import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {
   CHECK_EVERY_MS,
+  checkError,
   checkOffer,
   checkWords,
   cliBehind,
@@ -159,7 +160,8 @@ export function useUpdates({
   const behind = useRef('');
   const updateCli = useCallback(async () => {
     const job = await client.run('update --check');
-    if (job.state === 'failed') return void show({...toast('launcher.msg.update-check-failed', {error: job.error ?? ''}), ...cliHelp(job)});
+    if (job.state === 'failed')
+      return void show({...toast('launcher.msg.update-check-failed', {error: checkError(job.error)}), ...cliHelp(job)});
     const c = job.result as Check;
     if (checkOffer(c) && c.installable) void install(c);
     else
@@ -187,8 +189,13 @@ export function useUpdates({
       const id = manual ? (note.current = show({id: again, ...toast('launcher.msg.update-checking'), state: 'working'})) : undefined;
       if (again !== undefined) offerNote.current = undefined;
       const job = await client.run('update --check');
-      if (job.state === 'failed')
-        return void (manual && show({id, ...toast('launcher.msg.update-check-failed', {error: job.error ?? ''}), ...cliHelp(job)}));
+      if (job.state === 'failed') {
+        if (!manual) return;
+        show({id, ...toast('launcher.msg.update-check-failed', {error: checkError(job.error)}), ...cliHelp(job)});
+        // a restart that waits needs no network: offered beside the failure, in a toast of its own (pb#687)
+        note.current = undefined;
+        return void (await noticeInstalled(true));
+      }
       const c = job.result as Check,
         offer = checkOffer(c),
         words = checkWords(c, offer);
@@ -260,6 +267,7 @@ export function useUpdates({
     <Dialog
       help={HELP.restart}
       title={`Restart for Paperboat ${ask.version}`}
+      focus=".dialog-actions > :last-child" // Cancel: Enter ends nothing and changes nothing
       onClose={() => setAsk(null)}
       actions={
         <>

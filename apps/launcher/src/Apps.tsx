@@ -7,6 +7,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {AppMark, Dialog, Icon, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
 import {
+  plural,
   quoteWord as q,
   type App,
   type Client,
@@ -33,7 +34,7 @@ export function packageMore(a: Pick<App, 'source' | 'packages'>, addons: {kind: 
   if (a.source === 'file' && source) return source.split('/').pop() ?? '';
   const pins = Object.keys(a.packages ?? {});
   if (pins.length) return `brings ${pins.join(', ')}`;
-  if (addons.some(x => x.kind !== 'app' && x.kind !== 'example')) return `${addons.length} app packages`;
+  if (addons.some(x => x.kind !== 'app' && x.kind !== 'example')) return plural(addons.length, 'app package');
   const n = addons.filter(x => x.kind === 'example').length;
   return n ? `${n} example${n === 1 ? '' : 's'}` : '';
 }
@@ -130,7 +131,7 @@ export function Apps({
       <section className="panel page" aria-label="Apps">
         <div className="phead">
           <span className="count">
-            {apps.length} apps · {installed} installed{inIndex ? ` · ${inIndex} in the index` : ''}
+            {plural(apps.length, 'app')} · {installed} installed{inIndex ? ` · ${inIndex} in the index` : ''}
             {available ? ` · ${available} available` : ''}
             {oldest ? ` · ${oldest.name} read ${ago(oldest.fetched!)}` : ''}
             {absent ? ` · ${absent} with no release yet` : ''}

@@ -61,6 +61,9 @@ export function progressWords(line: string): string | null {
   return null;
 }
 
+/** Why the check failed, without the CLI's "could not check for updates: ", which is the toast's title already (pb#687). */
+export const checkError = (error = '') => error.replace(/^(paperboat: )?could not check for updates: /i, '');
+
 /** What a restart restarts once `cli` is the version on disk: the Launcher when it runs an older one, paperboatd
  *  when it does. A checkout's Launcher is 0.2.0-dev, as its CLI: never older than a 0.2.0 beta. */
 export function restartNeeds(cli: string, launcher: string, daemon?: string | null) {
