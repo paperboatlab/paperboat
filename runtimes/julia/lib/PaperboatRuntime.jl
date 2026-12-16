@@ -813,8 +813,6 @@ function fast_loop(st::Station, mem::Vector{UInt8}, slot::Int, capacity::Int, se
     end
 end
 
-# On the default pool, so domain code never blocks the event loop on thread 1.
-ondefault(f) = fetch(Threads.@spawn :default f())
 # a station request: on the default pool, with its connection for log()
 onstation(f, conn) = fetch(Threads.@spawn :default task_local_storage(f, :paperboat_conn, conn))
 
