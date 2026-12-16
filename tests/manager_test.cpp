@@ -2774,8 +2774,11 @@ TEST_CASE("natively a stop ends what the process started too, when that ignores 
   REQUIRE(pid > 0);
   const auto t0 = std::chrono::steady_clock::now();
   native->stop(s.name);
+  const auto took = std::chrono::steady_clock::now() - t0;
+  // killed, its pid stays until init has reaped it: left alone it would run on, so a wait can't hide a stop that missed it
+  for (int i = 0; i < 100 && ::kill(pid, 0) == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
   CHECK(::kill(pid, 0) != 0);
-  if (s.background) CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));  // an image's build has nothing to end well
+  if (s.background) CHECK(took < std::chrono::seconds(2));  // an image's build has nothing to end well
   fs::remove_all(dir);
 }
 
