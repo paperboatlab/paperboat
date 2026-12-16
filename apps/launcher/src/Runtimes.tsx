@@ -7,8 +7,10 @@ import {PackagePanel, type InstalledPackage, type RegistryDetail, type RegistryI
 import {engineStatuses, MAKE_MACHINE, quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
-import type {Act} from './act.ts';
+import type {Act, Show} from './act.ts';
+import {toast} from './docs.ts';
 import {EngineStatus} from './EngineStatus.tsx';
+import {expectEvent, runtimePackage, settle} from './notes.ts';
 import {runsAs} from './runsAs.ts';
 
 type View = 'running' | 'packages' | 'image' | 'events';
@@ -37,7 +39,7 @@ function useWorking() {
   return {working: (id: string) => working.has(id), work};
 }
 
-export function Runtimes({client, act, want}: {client: Client; act: Act; want?: Goto}) {
+export function Runtimes({client, act, show, want}: {client: Client; act: Act; show: Show; want?: Goto}) {
   const {runtimes, instances, events, errors, jobs} = useStore(client, s => s);
   const list = runtimes?.runtimes ?? [];
   const [pick, setPick] = useState<string>(want?.runtime ?? '');
@@ -180,7 +182,7 @@ export function Runtimes({client, act, want}: {client: Client; act: Act; want?: 
             <div className="scroll">
               <div className="dbody">
                 {view === 'running' && <Running client={client} act={act} leases={leases} />}
-                {view === 'packages' && packagesOf(rt) && <Packages key={rt.name} client={client} act={act} rt={rt} />}
+                {view === 'packages' && packagesOf(rt) && <Packages key={rt.name} client={client} show={show} rt={rt} />}
                 {view === 'image' && <Image act={act} rt={rt} work={work} working={working} />}
                 {view === 'events' && <Events events={events} />}
               </div>
@@ -354,6 +356,11 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
 // else packages add by name. A runtime without [packages] has no Packages tab.
 type Pkgs = {registry: string; source: string; search: boolean; note: string; shelf: RegistryItem[]};
 const packagesOf = (rt: Runtime) => rt.packages as Pkgs | null | undefined;
+/** What the registry's search field says, by the runtime; a registry the CLI doesn't search only takes a name. */
+const SEARCH: Record<string, string> = {julia: 'Julia packages', python: 'Python packages', omc: 'Modelica libraries'};
+/** Where a runtime's packages are from, by a name people know; another runtime's is its registry's own. */
+const FROM: Record<string, string> = {julia: "Julia's General registry", python: 'PyPI', omc: 'the OpenModelica index'};
+const searchWords = (rt: Runtime, p: Pkgs) => (p.search ? `Search ${SEARCH[rt.name] ?? 'packages'}` : 'Type a package name');
 /** `package info julia <name> --json` */
 interface Info {
   name: string;
@@ -370,7 +377,7 @@ interface Info {
 const looked = new Map<string, RegistryDetail | null>();
 // Packages are yours, in every folder (the owner, 2026-12-06: user scope only): one environment per runtime, which
 // every session of it reads after its folder's own (a Julia Project.toml still comes first in its folder).
-function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
+function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime}) {
   const [pkgs, setPkgs] = useState<InstalledPackage[] | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -390,8 +397,16 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
   const change = async (op: 'add' | 'remove', pkg: string) => {
     const what = `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
-    const job = await act(`package ${op} ${rt.name} ${q(pkg)}`, `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`);
-    setOutput([...job.output, String(job.result ?? job.error ?? '')].join('\n').trim());
+    const line = `package ${op} ${rt.name} ${q(pkg)}`,
+      title = `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
+    // one toast: what paperboatd says changed, in place of the command's own end
+    const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
+    expectEvent(id, runtimePackage(op, title));
+    const job = await client.run(line, {text: true});
+    settle(id, job, show, title);
+    // without the CLI's word on its newer form of the command: no one typed one here
+    const said = job.output.filter(l => !l.startsWith('paperboat: the new form is '));
+    setOutput([...said, String(job.result ?? job.error ?? '')].join('\n').trim());
     setBusy('');
     load();
   };
@@ -404,14 +419,15 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
         const j = await client.run(`package search ${rt.name} ${q}`);
         if (j.state === 'done') {
           const r = j.result as {total: number; results: {name: string}[]; stale: boolean};
-          setOffline(r.stale ? `offline: the last copy of ${reg.registry}` : '');
+          setOffline(r.stale ? 'You are offline: this is the last copy of the list' : '');
           return {results: r.results, total: r.total};
         }
-        setOffline((j.error ?? 'offline').split(' (')[0]);
-        return {results: [typed(q, 'offline: this adds it by name')], total: 1};
+        // no copy of the list here at all: a whole name can still be added
+        setOffline(j.extra?.offline ? "You are offline: type a package's whole name to add it" : (j.error ?? 'failed'));
+        return {results: [typed(q, 'offline: this adds it by name')]};
       }
       const results = [typed(q), ...reg.shelf.filter(i => i.name !== q && `${i.name} ${i.note}`.toLowerCase().includes(q.toLowerCase()))];
-      return {results, total: results.length};
+      return {results}; // the typed name, not looked up: nothing is said to be found
     },
     [client, rt.name],
   ); // not reg: each runtimes poll brings a new copy of the same [packages]
@@ -457,27 +473,28 @@ function Packages({client, act, rt}: {client: Client; act: Act; rt: Runtime}) {
         loading={error ? undefined : 'reading the packages'}
         environment={
           pkgs && {
-            title: 'environment',
             packages: pkgs,
-            empty: 'No packages yet. Add one from the registry: it is yours, in every folder.',
+            empty: 'No packages yet. A package you add works in all your projects.',
             actions: [{label: 'Reload', run: load}],
             remove: name => void change('remove', name),
             info: reg.search ? info : async () => null, // a runtime with no lookup (Python, OpenModelica): what is known, and no more
           }
         }
         registry={{
-          title: reg.registry,
-          source: offline || reg.source || undefined,
+          from: FROM[rt.name] ?? reg.registry,
+          source: reg.source || undefined,
+          placeholder: searchWords(rt, reg),
+          notice: offline || undefined,
           items: reg.shelf,
           search,
           detail: reg.search ? detail : undefined,
           add: name => void change('add', name),
-          itemsLabel: reg.search ? `to start with; or search ${reg.registry}, or type name@version` : 'type a name, or name@version',
+          typeVersion: true,
         }}
       />
       {pkgs && (
         <div className="detail-card-foot">
-          a running kernel loads new ones after a restart
+          Restart a running app or notebook to use a package you just added.
           {reg.note && (
             <>
               <br />

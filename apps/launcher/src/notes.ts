@@ -3,15 +3,28 @@
 // the event's words when the event comes back (from = launcher), a refusal included. A refusal says the resolver's
 // words, and its Details open the whole of what the CLI said.
 
-import {packageNote, refusalReason, type Job, type RuntimeEvent} from '@paperboat/client/browser';
+import {packageNote, refusalReason, type Job, type PackagesChanged, type RuntimeEvent} from '@paperboat/client/browser';
 import type {Show} from './act.ts';
 import {cliHelp, toast} from './docs.ts';
 
 /** How a job words its own end, in place of the event's words (Make: "mytools 0.1.0 made"): the event's note, or
- *  the job's own words when no event came; `failed` when it was refused. */
-export type Word = (end: {title: string; detail: string; failed: boolean; why: string}) => Parameters<Show>[0];
+ *  the job's own words when no event came; `failed` when it was refused, `version` what the event says it added or removed. */
+export type Word = (end: {title: string; detail: string; failed: boolean; why: string; version?: string}) => Parameters<Show>[0];
 type Wait = {id: number; word?: Word};
 const pending: Wait[] = []; // working toasts waiting for their event, oldest first
+
+/** A runtime's package added or removed from its Packages tab, in one toast: "DataFrames added", its version under it. */
+export const runtimePackage =
+  (op: 'add' | 'remove', title: string): Word =>
+  end =>
+    end.failed
+      ? {
+          ...toast('launcher.msg.command-failed', {title, error: end.detail}),
+          actions: end.why ? detailsAction({title, text: end.why}) : undefined,
+        }
+      : end.version
+        ? toast('launcher.msg.command-done', {title: end.title, said: end.version})
+        : toast('launcher.msg.command-done', {title: `${title.replace(/^\w+ /, '')} ${op === 'add' ? 'added' : 'removed'}`, said: 'done'});
 
 export const expectEvent = (id: number, word?: Word) => void pending.push({id, word});
 
@@ -57,8 +70,14 @@ export function noteEvent(e: RuntimeEvent, show: Show, label?: (app: string) => 
   if (!note) return;
   const wait = e.from === 'launcher' ? pending.shift() : undefined,
     id = wait?.id;
-  if (wait?.word)
-    return void show({...wait.word({title: note.title, detail: note.detail ?? '', failed: !!note.failed, why: note.why ?? ''}), id});
+  if (wait?.word) {
+    const changed = e.event === 'packages.changed' ? (e as PackagesChanged) : undefined;
+    const version = (changed?.added[0] ?? changed?.removed[0])?.version;
+    return void show({
+      ...wait.word({title: note.title, detail: note.detail ?? '', failed: !!note.failed, why: note.why ?? '', version}),
+      id,
+    });
+  }
   show({
     id,
     ...toast(note.failed ? 'launcher.msg.packages-refused' : 'launcher.msg.packages-changed', {title: note.title, detail: note.detail}),

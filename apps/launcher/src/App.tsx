@@ -314,7 +314,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
               onApp={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
             />
           )}
-          {page === 'runtimes' && <Runtimes client={client} act={act} want={want} />}
+          {page === 'runtimes' && <Runtimes client={client} act={act} show={show} want={want} />}
           {page === 'hubs' && hubs && <Hubs client={client} act={act} show={show} />}
           {page === 'console' && <Console client={client} line={line} onLine={setLine} />}
         </main>
