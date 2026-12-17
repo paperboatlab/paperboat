@@ -108,7 +108,7 @@
       "params": {
         "file": "the registry file"
       },
-      "meaning": "A file Paperboat ships beside the binary (apps.toml, toolkits.toml, …) isn't there.",
+      "meaning": "A file Paperboat ships beside the binary (apps.toml, kinds.toml, …) isn't there.",
       "fix": "Install Paperboat again; in a checkout, build it again (the build copies them)."
     },
     {

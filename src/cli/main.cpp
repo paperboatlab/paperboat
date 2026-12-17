@@ -744,6 +744,10 @@ const std::vector<IndexApp>& index_apps(bool fetch = false);
 bool no_index_read();
 // Whether an index's fetch found git not installed: said in place of "offline" (QA of 0.7.0, P2).
 bool& git_found_missing();
+// Said when no index could be read (app list, toolkit list): why, and what is shown all the same.
+void say_no_index(const char* shown) {
+  std::cerr << "paperboat: no index could be read (" << (git_found_missing() ? "git is not installed" : "offline, or never fetched") << "): " << shown << "\n";
+}
 std::string app_package(const std::string& app);
 std::optional<toml::table> package_record(const std::string& name);
 bool index_signed(const std::string& index);  // a key is recorded for it
@@ -1805,9 +1809,7 @@ int app_list(Args& a) {
   const auto running = sessions();
   std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
   index_apps(true);  // the indexes refreshed first, as package install does: each app's newest version is its index's
-  if (no_index_read())
-    std::cerr << "paperboat: no index could be read (" << (git_found_missing() ? "git is not installed" : "offline, or never fetched")
-              << "): only the apps installed and this Paperboat's own list are shown\n";
+  if (no_index_read()) say_no_index("only the apps installed and this Paperboat's own list are shown");
   for (const auto& e : app_entries()) {
     const std::string name = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
     const json inst = installed(name), origin = app_origin(name, inst);
@@ -2449,38 +2451,44 @@ int session_stop(Args& a) {
   return 0;
 }
 
-json index_toolkits(bool fetch = true);
+// Also says whether indexes are configured and none could be read.
+json index_toolkits(bool fetch = true, bool* none_read = nullptr);
+
+// The toolkits Simplicial's `toolkit install` put in <home>/toolkits/<name>; .build and the other hidden folders are
+// Simplicial's own.
+std::vector<std::string> installed_toolkits() {
+  std::vector<std::string> names;
+  std::error_code ec;
+  for (const auto& d : fs::directory_iterator(paths::home() / "toolkits", ec))
+    if (const std::string n = d.path().filename().string(); !n.starts_with(".") && d.is_directory(ec)) names.push_back(n);
+  std::ranges::sort(names);
+  return names;
+}
+
+// The base toolkit is built into Simplicial, so no index has it; listed all the same (Simplicial 0.8.0 takes only a list
+// that isn't empty).
+json base_toolkit() {
+  return {{"name", "base"}, {"kind", "base"}, {"repo", "https://github.com/paperboatlab/simplicial.git"}, {"description", "The eight packages every station can use: base, signal, math, board, step, string, group and list. Built into Simplicial (engine/toolkit/src)."}, {"needs", json::array()}, {"blocks", json::array()}, {"commits", json::object()}};
+}
 
 int toolkit_list(Args& a) {
-  // base is built into Simplicial; the others are plugins Simplicial's `toolkit install` puts in <home>/toolkits/<name>
+  // base, then the indexes' toolkit packages (pb#256): the plugins Simplicial's `toolkit install` puts in
+  // <home>/toolkits/<name>. Simplicial reads this JSON, and takes only entries with their commits.
   const bool simplicial = !installed("simplicial").is_null();
-  json out = json::array();
-  // the index's toolkit packages (pb#256) over toolkits.toml's, which is kept for one release; Simplicial reads this JSON
-  json from_index = index_toolkits();
-  const auto strings = [](const toml::node_view<const toml::node>& n) {
-    json v = json::array();
-    if (const auto* arr = n.as_array())
-      for (const auto& x : *arr) v.push_back(x.value_or(std::string()));
-    return v;
-  };
-  const auto add = [&](json t) {
+  bool none_read = false;
+  json listed = index_toolkits(true, &none_read);
+  listed.erase("base");
+  if (none_read) {  // what is installed, as app list does
+    say_no_index("only the toolkits installed are listed");
+    for (const auto& n : installed_toolkits())
+      listed[n] = {{"name", n}, {"kind", "optional"}, {"repo", ""}, {"description", ""}, {"needs", json::array()}, {"blocks", json::array()}, {"commits", json::object()}};
+  }
+  json out = json::array({base_toolkit()});
+  for (const auto& [name, t] : listed.items()) out.push_back(t);
+  for (auto& t : out) {
     std::error_code ec;
     t["installed"] = simplicial && (t["kind"] == "base" || fs::is_directory(paths::home() / "toolkits" / t["name"].get<std::string>(), ec));
-    out.push_back(std::move(t));
-  };
-  for (const auto& e : entries(load_toml("toolkits.toml"), "toolkits")) {
-    const std::string name = e["name"].value_or(std::string());
-    if (from_index.contains(name)) {
-      add(from_index[name]);
-      from_index.erase(name);
-      continue;
-    }
-    json commits = json::object();
-    if (const auto* c = e["commits"].as_table())
-      for (const auto& [tag, sha] : *c) commits[std::string(tag.str())] = sha.value_or(std::string());
-    add({{"name", name}, {"kind", e["kind"].value_or(std::string())}, {"repo", e["repo"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"needs", strings(e["needs"])}, {"blocks", strings(e["blocks"])}, {"commits", commits}});
   }
-  for (auto& [name, t] : from_index.items()) add(t);
   if (a.json_out) return print_json(out), 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& x : out) rows.push_back({x["name"], x["kind"], x["installed"].get<bool>() ? "installed" : "available", x["description"]});
@@ -2493,8 +2501,8 @@ int toolkit_list(Args& a) {
 // each: src/<package>/<block>/<block>.cpp, and the types a package's blocks.toml defines), the README as GitHub
 // renders it, and the newest release on the channel. base is Simplicial's engine/toolkit. Cached an hour in
 // <home>/cache/toolkits; offline, the last copy (stale) or an error.
-json fetch_toolkit(const toml::table& e) {
-  const std::string name = e["name"].value_or(std::string()), kind = e["kind"].value_or(std::string()), repo = e["repo"].value_or(std::string());
+json fetch_toolkit(const json& e) {
+  const std::string name = e["name"], kind = e["kind"], repo = e["repo"];
   const std::string slug = github_slug(repo), dir = kind == "base" ? "engine/toolkit" : "engine/toolkit/" + name, root = dir + "/src/";
   const std::string readme_path = kind == "base" ? "engine/toolkit/README.md" : "README.md";
   // the releases first, through their cache and back-off: GitHub not answering them, none of the rest is asked
@@ -2528,10 +2536,10 @@ json fetch_toolkit(const toml::table& e) {
 
 int toolkit_info(Args& a) {
   const std::string name = need_arg(a, "toolkit");
-  toml::table entry;
-  for (auto& e : entries(load_toml("toolkits.toml"), "toolkits"))
-    if (e["name"].value_or(std::string()) == name) entry = e;
-  if (entry.empty()) throw say("paperboat.msg.no-toolkit", {{"toolkit", name}}, 2);
+  bool none_read = false;
+  const json entry = name == "base" ? base_toolkit() : index_toolkits(true, &none_read).value(name, json());
+  if (none_read) say_no_index("only base is known");
+  if (entry.is_null()) throw say("paperboat.msg.no-toolkit", {{"toolkit", name}}, 2);
   const fs::path cache = paths::home() / "cache" / "toolkits" / (name + ".json");
   json t;
   std::error_code ec;
@@ -3426,29 +3434,20 @@ StationToolkits station_toolkits(const fs::path& station) {
   for (const auto& [k, v] : carried) result.carried += (result.carried.empty() ? "" : ", ") + k;
   std::vector<std::string> todo, other;
   for (const auto& n : named) (carried.contains(n) ? todo : other).push_back(n);
-  // A name the image doesn't carry: an optional toolkit (missing) if toolkits.toml or an index says so, else built in.
-  // Read only then, and the indexes only as their copies here: Simplicial asks at every Start, which never waits on a fetch.
+  // A name the image doesn't carry: an optional toolkit (missing) if an index lists it, else built in (a block's `use`)
+  // or, named by the station, a typo. The indexes only as their copies here: Simplicial asks at every Start, which never
+  // waits on a fetch. With no copy to read, an installed or named toolkit counts as missing, never as a typo.
   if (!other.empty()) {
-    std::map<std::string, bool> known;  // toolkits.toml's: name -> optional
-    try {
-      for (const auto& e : entries(load_toml("toolkits.toml"), "toolkits"))
-        known[e["name"].value_or(std::string())] = e["kind"].value_or(std::string()) == "optional";
-    } catch (const Failure&) {}  // no toolkits.toml in this installation: the indexes'
-    json index;  // read once, if toolkits.toml doesn't know a name
+    bool none_read = false;
+    const json index = index_toolkits(false, &none_read);
+    const std::vector<std::string> here = none_read ? installed_toolkits() : std::vector<std::string>{};
     for (const auto& n : other) {
-      bool optional = false;
-      if (const auto k = known.find(n); k != known.end()) optional = k->second;
-      else {
-        if (index.is_null()) index = index_toolkits(false);
-        optional = index.contains(n);
-      }
-      if (optional) result.missing.push_back(n);
-      else if (std::ranges::find(declared, n) != declared.end()) {
+      const bool by_name = std::ranges::find(declared, n) != declared.end();
+      if (index.contains(n) || (none_read && (by_name || std::ranges::find(here, n) != here.end()))) result.missing.push_back(n);
+      else if (by_name) {
         std::set<std::string> all = {"base"};
         for (const auto& [k, v] : carried) all.insert(k);
-        for (const auto& [k, v] : known) all.insert(k);
-        if (index.is_object())
-          for (const auto& [k, v] : index.items()) all.insert(k);
+        for (const auto& [k, v] : index.items()) all.insert(k);
         std::string list;
         for (const auto& k : all) list += (list.empty() ? "" : ", ") + k;
         throw say("paperboat.msg.unknown-toolkit", {{"station", station.filename().string()}, {"toolkit", n}, {"known", list}}, 2);
@@ -6886,11 +6885,12 @@ std::vector<json> index_examples() {
   return out;
 }
 
-// Each package of the indexes with a toolkit add-on, as toolkits.toml lists it (pb#256): the newest version's repo,
+// Each package of the indexes with a toolkit add-on, as toolkit list shows it (pb#256): the newest version's repo,
 // description, dependencies (needs) and provides (blocks), and every version's tag and commit. A name is its owner's.
-json index_toolkits(bool fetch) {
+json index_toolkits(bool fetch, bool* none_read) {
   json out = json::object();
   const auto indexes = load_indexes(fetch);
+  if (none_read) *none_read = indexes.empty() && !index_sources().empty();
   for (const auto& li : indexes) {
     std::vector<const PackageManifest*> kits;
     for (const auto& e : li.index.entries)
@@ -8588,14 +8588,8 @@ int paperboat_about(Args& a) {
   }
   for (const auto& e : app_entries())
     if (json i = installed(e["name"].value_or(std::string())); !i.is_null()) about["apps"].push_back({{"name", e["name"].value_or(std::string())}, {"version", i["version"]}, {"from", i["from"]}});
-  // the toolkits Simplicial's `toolkit install` put in <home>/toolkits/<name>, each with the version its install wrote
-  // (.paperboat-toolkit.json; none from a checkout); .build and the other hidden folders are Simplicial's own
-  std::error_code ec;
-  std::vector<std::string> names;
-  for (const auto& d : fs::directory_iterator(paths::home() / "toolkits", ec))
-    if (const std::string n = d.path().filename().string(); !n.starts_with(".") && d.is_directory(ec)) names.push_back(n);
-  std::ranges::sort(names);
-  for (const auto& n : names) {
+  // the installed toolkits, each with the version its install wrote (.paperboat-toolkit.json; none from a checkout)
+  for (const auto& n : installed_toolkits()) {
     std::string version;
     try {
       std::ifstream in(paths::home() / "toolkits" / n / ".paperboat-toolkit.json");

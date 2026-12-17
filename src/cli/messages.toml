@@ -69,7 +69,7 @@ fix = "Check the name; the command's list (paperboat app list, runtime list, …
 id = "paperboat.msg.missing-file"
 title = "{file} is missing from this installation"
 params = { file = "the registry file" }
-meaning = "A file Paperboat ships beside the binary (apps.toml, toolkits.toml, …) isn't there."
+meaning = "A file Paperboat ships beside the binary (apps.toml, kinds.toml, …) isn't there."
 fix = "Install Paperboat again; in a checkout, build it again (the build copies them)."
 
 [[message]]

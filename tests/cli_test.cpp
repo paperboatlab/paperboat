@@ -82,6 +82,21 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
   return r;
 }
 
+// An index with a toolkit package of each name, as paperboatlab's has its toolkits, and `data`'s indexes.toml naming it.
+void toolkit_index(const fs::path& data, std::initializer_list<std::string> names) {
+  const fs::path idx = data / "toolkit-index";
+  for (const std::string& n : names) {
+    fs::create_directories(idx / "packages" / n);
+    const std::string repo = "https://github.com/paperboatlab/simplicial-toolkit-" + n + ".git";
+    std::ofstream(idx / "packages" / n / "1.0.0.toml")
+        << "paperboat-package = 1\n[package]\nname = \"" << n << "\"\nversion = \"1.0.0\"\ndescription = \"" << n << "\"\nrepo = \"" << repo
+        << "\"\n[[addon]]\nkind = \"toolkit\"\nname = \"" << n << "\"\nsource = { git = \"" << repo << "\", tag = \"v1.0.0\", commit = \""
+        << std::string(40, '1') << "\" }\nprovides = [\"" << n << "_block\"]\n";
+  }
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"kits\"\n";
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"kits\"\nsource = \"" << idx.generic_string() << "\"\n";
+}
+
 }  // namespace
 
 TEST_CASE("help lists every command of the registry", "[cli]") {
@@ -226,11 +241,9 @@ TEST_CASE("module toolkits: the optional toolkits a station's module links, as t
                                      << a << "\" }\n"
                                              "control = { version = \"0.3.0\", sources = \""
                                      << b << "\", needs = [\"optimization\"] }\n";
-  const fs::path data = kHome / "data";  // toolkits.toml's registry, which knows meshop; no index
+  const fs::path data = kHome / "data";  // an index that knows control and meshop
   fs::create_directories(data);
-  std::ofstream(data / "indexes.toml") << "";
-  std::ofstream(data / "toolkits.toml") << "[[toolkits]]\nname = \"base\"\nkind = \"base\"\n[[toolkits]]\nname = \"control\"\nkind = \"optional\"\n"
-                                           "[[toolkits]]\nname = \"meshop\"\nkind = \"optional\"\n";
+  toolkit_index(data, {"control", "meshop"});
   const auto station = [&](const std::string& name, const std::string& station_toml, const std::string& descriptor, const std::string& reqs = "") {
     const fs::path d = kHome / name;
     fs::create_directories(d);
@@ -262,8 +275,15 @@ TEST_CASE("module toolkits: the optional toolkits a station's module links, as t
   CHECK(r.ok());
   CHECK_THAT(r.stderr_text, !ContainsSubstring("index"));
   CHECK_FALSE(fs::exists(kHome / "cache" / "indexes" / "far"));
-  std::ofstream(data / "indexes.toml") << "";
-  // a toolkit the registry has and the image doesn't carry: missing (Simplicial starts it natively), and no module
+  // and with no copy to read a name can't be checked: one the station names, or an installed one, is missing, never a typo
+  fs::create_directories(kHome / "toolkits" / "handkit");
+  r = cli({"module", "toolkits", station("unread", "toolkits = [\"nosuchkit\"]\n", "import = [\"handkit\", \"math\"]\n"), "--json"}, data);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["missing"] == json::array({"handkit", "nosuchkit"}));
+  fs::remove_all(kHome / "toolkits");
+  toolkit_index(data, {"control", "meshop"});
+  // a toolkit the index has and the image doesn't carry: missing (Simplicial starts it natively), and no module
   r = cli({"module", "toolkits", station("mesher", "", "import = [\"meshop\", \"control\"]\n"), "--json"}, data);
   REQUIRE(r.ok());
   CHECK(json::parse(r.stdout_text)["missing"] == json::array({"meshop"}));
@@ -274,7 +294,7 @@ TEST_CASE("module toolkits: the optional toolkits a station's module links, as t
   r = cli({"module", "build", (kHome / "mesher").string()}, data);
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("needs the meshop toolkit"));
-  // a name no registry, index or image knows, in station.toml or toolkit_requirements.toml: refused, with the names known,
+  // a name no index or image knows, in station.toml or toolkit_requirements.toml: refused, with the names known,
   // never built without it (pb#392's QA, B7)
   for (const auto& [name, toml, reqs] : {std::tuple{std::string("unknown-kit"), std::string("toolkits = [\"nosuchkit\"]\n"), std::string()},
                                          std::tuple{std::string("unknown-req"), std::string(), std::string("toolkits = [\"nosuchkit\"]\n")}}) {
@@ -771,7 +791,7 @@ TEST_CASE("app check: an app adds to a word of paperboat's own only for a kind i
   fs::remove_all(kHome);
 }
 
-TEST_CASE("the registries: the apps, the five toolkits", "[cli]") {
+TEST_CASE("the registries: the apps, and the base toolkit", "[cli]") {
   const auto apps = json::parse(cli({"apps", "--json"}).stdout_text);
   REQUIRE(apps.size() >= 3);
   CHECK(apps[0]["name"] == "malachite");
@@ -792,9 +812,10 @@ TEST_CASE("the registries: the apps, the five toolkits", "[cli]") {
   for (const auto& a : apps)  // no app owns a .pbr: every app views it, and it opens in the app that wrote it
     CHECK(a["views"] == json::array({"pbr"}));
   const auto t = json::parse(cli({"toolkits", "--json"}).stdout_text);
-  REQUIRE(t.size() == 5);
-  for (const auto& k : t)  // the base toolkit is built into Simplicial; the optional ones are their own repositories
-    CHECK_THAT(k["repo"].get<std::string>(), ContainsSubstring(k["kind"] == "base" ? "/simplicial.git" : "/simplicial-toolkit-"));
+  REQUIRE(t.size() == 1);  // no index here: the base toolkit, built into Simplicial; the others are the indexes'
+  CHECK(t[0]["name"] == "base");
+  CHECK_THAT(t[0]["repo"].get<std::string>(), ContainsSubstring("/simplicial.git"));
+  CHECK(t[0]["commits"] == json::object());  // Simplicial 0.8.0 takes a list only with these
 }
 
 // GitHub is a folder here: curl reads file:// URLs and drops their query.
@@ -809,8 +830,11 @@ TEST_CASE("toolkit info reads the repository, caches it, and says when it can't"
   put(r / "readme", "<h1>control</h1>");
   put(r / "releases", R"([{"tag_name": "v0.2.0", "html_url": "u"}, {"tag_name": "v0.3.0-beta.1", "prerelease": true}])");
   const std::pair<std::string, std::string> api{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, gone{"PAPERBOAT_GITHUB_API", "file:///nowhere"};
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  toolkit_index(data, {"control"});
 
-  const auto t = json::parse(cli({"toolkit", "info", "control", "--json"}, {}, {api}).stdout_text);
+  const auto t = json::parse(cli({"toolkit", "info", "control", "--json"}, data, {api}).stdout_text);
   CHECK(t["version"] == "0.3.0");
   CHECK(t["licence"] == "GPL-3.0");
   CHECK(t["blocks"] == json{"control/lqr", "control/pi", "control/pid"});
@@ -818,15 +842,20 @@ TEST_CASE("toolkit info reads the repository, caches it, and says when it can't"
   CHECK(t["readme"] == "<h1>control</h1>");
   CHECK(t["url"] == "https://github.com/paperboatlab/simplicial-toolkit-control");
   CHECK(t["stale"] == false);
-  CHECK(json::parse(cli({"toolkit", "info", "control", "--json"}, {}, {gone}).stdout_text) == t);  // fresh in the cache
-  CHECK(json::parse(cli({"toolkit", "info", "control", "--refresh", "--json"}, {}, {gone}).stdout_text)["stale"] == true);
+  CHECK(json::parse(cli({"toolkit", "info", "control", "--json"}, data, {gone}).stdout_text) == t);  // fresh in the cache
+  CHECK(json::parse(cli({"toolkit", "info", "control", "--refresh", "--json"}, data, {gone}).stdout_text)["stale"] == true);
   put(r / "git" / "trees" / "HEAD", json{{"tree", json::array()}}.dump());  // no blocks: a bad read, the last copy stays
-  CHECK(json::parse(cli({"toolkit", "info", "control", "--refresh", "--json"}, {}, {api}).stdout_text)["blocks"].size() == 3);
+  CHECK(json::parse(cli({"toolkit", "info", "control", "--refresh", "--json"}, data, {api}).stdout_text)["blocks"].size() == 3);
   fs::remove_all(kHome / "cache");
-  const auto off = cli({"toolkit", "info", "control"}, {}, {gone});
+  const auto off = cli({"toolkit", "info", "control"}, data, {gone});
   CHECK(off.exit_code == 1);
   CHECK_THAT(off.stderr_text, ContainsSubstring("toolkit list has its description"));
-  CHECK(cli({"toolkit", "info", "frobnicate"}).exit_code == 2);
+  CHECK(cli({"toolkit", "info", "frobnicate"}, data).exit_code == 2);
+  // no index ever fetched: said, and only base is known
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"far\"\nsource = \"file://" << (kHome / "no-such-index").string() << "\"\n";
+  const auto none = cli({"toolkit", "info", "control"}, data, {gone});
+  CHECK(none.exit_code == 2);
+  CHECK_THAT(none.stderr_text, ContainsSubstring("no index could be read (offline, or never fetched): only base is known"));
   fs::remove_all(gh);
 }
 
@@ -904,13 +933,14 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   // toolkit info: its releases through the same back-off, nothing else asked then: the limit is of the address, so the toolkit's
   // repository isn't asked while it stands; an API not named for the token gets none
   const std::vector<std::pair<std::string, std::string>> other{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47411"}, {"GH_TOKEN", "t0ken"}};
-  CHECK(cli({"toolkit", "info", "control", "--json"}, {}, other).exit_code == 1);
+  toolkit_index(data, {"control"});
+  CHECK(cli({"toolkit", "info", "control", "--json"}, data, other).exit_code == 1);
   CHECK(seen().size() == 3);
   fs::remove(kHome / "cache" / "releases" / ".github.ask");  // the address's limit forgotten: the toolkit's own repository is asked, and with no token
-  CHECK(cli({"toolkit", "info", "control", "--json"}, {}, other).exit_code == 1);
+  CHECK(cli({"toolkit", "info", "control", "--json"}, data, other).exit_code == 1);
   REQUIRE(seen().size() == 4);
   CHECK(seen()[3]["authorization"].is_null());
-  CHECK(cli({"toolkit", "info", "control", "--json"}, {}, other).exit_code == 1);
+  CHECK(cli({"toolkit", "info", "control", "--json"}, data, other).exit_code == 1);
   CHECK(seen().size() == 4);
   fs::remove_all(kHome);
 }
@@ -6834,45 +6864,6 @@ TEST_CASE("package install <name>: a dependency it installed is removed again wh
   remove_app("demo");
 }
 
-TEST_CASE("every toolkit in toolkits.toml becomes a free package in an index (pb#256)", "[cli][index]") {
-  const fs::path out = kHome / "generated-index";
-  fs::remove_all(out);
-  const auto gen = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/index_from_toolkits.py",
-                                            std::string(PAPERBOAT_SOURCE_DIR) + "/toolkits.toml", out.string(), "--name", "generated"},
-                                           {}, {}, std::chrono::seconds(30));
-  INFO(gen.stderr_text);
-  REQUIRE(gen.ok());
-  const toml::table reg = toml::parse_file(std::string(PAPERBOAT_SOURCE_DIR) + "/toolkits.toml");
-  int pinned = 0;
-  for (const auto& node : *reg["toolkits"].as_array()) {
-    const auto& t = *node.as_table();
-    if (t["kind"].value_or(std::string()) == "base") continue;  // built into Simplicial, never a package
-    const std::string name = t["name"].value_or(std::string());
-    if (const auto* commits = t["commits"].as_table())
-      for (const auto& [tag, commit] : *commits) {
-        ++pinned;
-        const fs::path entry = out / "packages" / name / (std::string(tag.str()).substr(1) + ".toml");
-        INFO(entry.string());
-        CHECK(fs::exists(entry));
-      }
-  }
-  CHECK(pinned > 5);
-  CHECK_FALSE(fs::exists(out / "packages" / "base"));
-  REQUIRE(cli({"index", "add", "generated", out.string()}).ok());  // every entry reads and checks
-  auto j = json::parse(cli({"package", "search", "control", "--json"}).stdout_text);
-  REQUIRE(j.size() == 1);
-  CHECK(j[0]["version"] == "0.3.0");
-  CHECK(j[0]["paid"] == false);
-  j = json::parse(cli({"package", "provides", "toolkit", "kalman", "--json"}).stdout_text);
-  REQUIRE(j.size() == 1);
-  CHECK(j[0]["name"] == "control");
-  const toml::table control = toml::parse_file((out / "packages" / "control" / "0.3.0.toml").string());
-  CHECK(control["dependencies"]["optimization"].value_or(std::string()) == "*");  // toolkits.toml's needs
-  CHECK(control["addon"][0]["source"]["commit"].value_or(std::string()) == "2683bf8346f6ea38716ce2775d3378432722e779");
-  CHECK(control["addon"][0]["source"]["tag"].value_or(std::string()) == "v0.3.0");
-  REQUIRE(cli({"index", "remove", "generated"}).ok());
-}
-
 // QA of 0.7.0, P2 and N14a: with no git, every command said its index "can't be reached" with nothing after the colon,
 // and index list put the whole error in its PACKAGES column.
 TEST_CASE("an index with no git on PATH: said as git missing, not offline; index list says it once, short", "[cli][index]") {
@@ -7614,36 +7605,7 @@ TEST_CASE("the platform reads paperboatlab's index on GitHub (pb#256)", "[cli][i
   CHECK(std::regex_match((*first)["key"].value_or(std::string()), std::regex("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}")));
 }
 
-TEST_CASE("toolkits.toml made from the index is toolkits.toml: index_from_toolkits.py, then toolkits_from_index.py (pb#256)", "[cli][index]") {
-  const fs::path idx = kHome / "roundtrip", reg = kHome / "roundtrip-toolkits.toml";
-  fs::remove_all(idx);
-  fs::create_directories(kHome);
-  const std::string src = std::string(PAPERBOAT_SOURCE_DIR) + "/toolkits.toml";
-  fs::copy_file(src, reg, fs::copy_options::overwrite_existing);
-  const auto py = [](std::vector<std::string> a) { return ProcessRunner::run_sync(a, {}, {}, std::chrono::seconds(30)); };
-  REQUIRE(py({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/index_from_toolkits.py", src, idx.string()}).ok());
-  std::ofstream(reg) << "# header\n\n[[toolkits]]\nname = \"base\"\nkind = \"base\"\nrepo = \"r\"\ndescription = \"d\"\n";  // the optional ones come back
-  const auto r = py({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/toolkits_from_index.py", idx.string(), reg.string()});
-  INFO(r.stderr_text);
-  REQUIRE(r.ok());
-  const auto a = toml::parse_file(src), b = toml::parse_file(reg.string());
-  const auto* ka = a["toolkits"].as_array();
-  const auto* kb = b["toolkits"].as_array();
-  REQUIRE(kb->size() == ka->size());
-  for (size_t i = 1; i < ka->size(); ++i) {  // optional ones; their order, sorted by name when new
-    const auto& x = *ka->get(i)->as_table();
-    const toml::table* y = nullptr;
-    for (const auto& n : *kb)
-      if ((*n.as_table())["name"] == x["name"]) y = n.as_table();
-    REQUIRE(y);
-    std::ostringstream sx, sy;
-    sx << x;
-    sy << *y;
-    CHECK(sx.str() == sy.str());
-  }
-}
-
-TEST_CASE("toolkit list: the index's toolkit packages over toolkits.toml, with needs, blocks and pins: what Simplicial reads (pb#256)", "[cli][index]") {
+TEST_CASE("toolkit list: base, then the indexes' toolkit packages, with needs, blocks and pins: what Simplicial reads (pb#256)", "[cli][index]") {
   const fs::path idx = kHome / "kit-index";
   fs::remove_all(idx);
   fs::create_directories(idx / "packages" / "control");
@@ -7665,16 +7627,35 @@ TEST_CASE("toolkit list: the index's toolkit packages over toolkits.toml, with n
   cli({"index", "remove", "kits"});
   std::map<std::string, json> by;
   for (const auto& k : t) by[k["name"]] = k;
-  REQUIRE(t.size() == 6);
-  CHECK(t[0]["name"] == "base");  // toolkits.toml's order, the index's new ones after
-  CHECK(t[5]["name"] == "newkit");
+  REQUIRE(t.size() == 3);
+  CHECK(t[0]["name"] == "base");  // then the indexes' by name
+  CHECK(t[2]["name"] == "newkit");
   CHECK(by["control"]["description"] == "control 9.0.0");
   CHECK(by["control"]["blocks"] == json{"pid", "lqr"});
   CHECK(by["control"]["needs"] == json{"optimization"});
   CHECK(by["control"]["commits"] == json{{"v8.0.0", std::string(40, '8')}, {"v9.0.0", std::string(40, '9')}});
   CHECK(by["newkit"]["kind"] == "optional");
-  CHECK(by["opencv"]["commits"].size() > 0);  // not in this index: toolkits.toml's, pins and all
-  CHECK(by["opencv"]["blocks"].size() > 0);
+  CHECK(std::ranges::all_of(t, [](const json& k) { return k.contains("commits"); }));
+}
+
+TEST_CASE("toolkit list: with no index ever fetched, base and the toolkits installed, and it says why", "[cli][index]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"far\"\nsource = \"file://" << (kHome / "no-such-index").string() << "\"\n";
+  fs::create_directories(kHome / "toolkits" / "handkit");
+  fs::create_directories(kHome / "toolkits" / ".build");  // Simplicial's build folder: not a toolkit
+  const auto r = cli({"toolkit", "list", "--json"}, data);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no index could be read (offline, or never fetched): only the toolkits installed are listed"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("skipping index far: "));  // why the fetch failed
+  const auto t = json::parse(r.stdout_text);
+  REQUIRE(t.size() == 2);
+  CHECK(t[0]["name"] == "base");
+  CHECK(t[1]["name"] == "handkit");
+  CHECK(t[1]["commits"] == json::object());
+  fs::remove_all(kHome / "toolkits");
+  fs::remove_all(data);
 }
 
 // ── packages.changed and packages.failed (pb#258): the CLI tells a running paperboatd after each transaction ──
