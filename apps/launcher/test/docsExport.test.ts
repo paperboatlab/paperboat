@@ -195,10 +195,15 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
   for (const m of MESSAGES) assert.ok(ids.includes(m.id), m.id);
   for (const k of ['kit.msg.package-made', 'kit.msg.copied']) assert.ok(ids.includes(k), k);
   const keys = JSON.parse(fs.readFileSync(path.join(out, 'keys.json'), 'utf8')).keys as {keys: string; does?: string; menu: string}[];
-  // the kit's Screenshot and annotate, once, in the Launcher menu (docsExport adds it, paperboat-ui#281)
+  // the kit's Screenshot and annotate, once, in the Launcher menu (docsExport adds it, paperboat-ui#281), with no key
+  const commands = JSON.parse(fs.readFileSync(path.join(out, 'commands.json'), 'utf8')).commands as {
+    id: string;
+    menu: string[];
+    keys: string[];
+  }[];
   assert.deepEqual(
-    keys.filter(k => k.keys === 'Alt S').map(k => k.menu),
-    ['Launcher'],
+    commands.filter(c => c.id === 'screenshot.annotate').map(c => [c.menu, c.keys]),
+    [[['Launcher'], []]],
   );
   assert.match(keys.find(k => k.keys === 'F1')?.does ?? '', /On a page or dialog: its page in the Interface reference/);
   assert.ok(

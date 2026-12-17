@@ -25,7 +25,7 @@ import {APP, INTERFACE} from './src/docs.ts';
 import {MESSAGES} from './src/messages.ts';
 import pkg from './package.json';
 export const files = docsExport({app: APP, version: pkg.version, commands: KEYS(ALL_PAGES), menus: MENUS, ids: [...INTERFACE],
-  messages: [...MESSAGES], kitMessages: KIT_MESSAGES, kitCommands: {menu: 'launcher', group: 's'},  // Alt S in the Launcher menu, as App.tsx has it
+  messages: [...MESSAGES], kitMessages: KIT_MESSAGES, kitCommands: {menu: 'launcher', group: 's'},  // in the Launcher menu, as App.tsx has it
   pages: {launcher: 'Launcher', editor: false}});  // no code editor: no Editor page
 `;
 

@@ -75,15 +75,6 @@
       "label": "Console",
       "menu": "Pages",
       "where": "window"
-    },
-    {
-      "keys": "Alt S",
-      "mac": "Option S",
-      "command": "screenshot.annotate",
-      "label": "Screenshot and annotate…",
-      "menu": "Launcher",
-      "where": "window",
-      "from": "kit"
     }
   ]
 }

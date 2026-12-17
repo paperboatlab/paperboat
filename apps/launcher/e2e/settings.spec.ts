@@ -55,9 +55,9 @@ test('an old localStorage theme moves into settings.json once', async () => {
 test('Settings › General is the kit pane: theme, size, other apps; a change lands in settings.json', async () => {
   await page.keyboard.press('ControlOrMeta+Comma');
   const settings = page.getByRole('dialog', {name: 'Settings'});
-  for (const label of ['Interface scale', "Open other apps' files", 'Keep the previous app running'])
+  for (const label of ['Interface scale', 'Where the other app opens', 'Keep the previous app running'])
     await expect(settings).toContainText(label);
-  await settings.getByRole('radio', {name: 'New window'}).click();
+  await settings.getByRole('radio', {name: 'In a new window'}).click();
   await expect.poll(() => read().open).toBe('window');
   await page.keyboard.press('Escape');
 });
@@ -93,10 +93,10 @@ test('a write that gets no answer in 10 s (its lock held) is killed: the page sh
   await new Promise(r => setTimeout(r, 300));
   await page.keyboard.press('ControlOrMeta+Comma');
   const settings = page.getByRole('dialog', {name: 'Settings'});
-  await settings.getByRole('radio', {name: 'Morph in this window'}).click(); // the file says window
-  await expect(settings.getByRole('radio', {name: 'Morph in this window'})).toBeChecked();
+  await settings.getByRole('radio', {name: 'In this window'}).click(); // the file says window
+  await expect(settings.getByRole('radio', {name: 'In this window'})).toBeChecked();
   // past 10 s and the kit's 15 s: failed, back to what the file holds
-  await expect(settings.getByRole('radio', {name: 'New window'})).toBeChecked({timeout: 20_000});
+  await expect(settings.getByRole('radio', {name: 'In a new window'})).toBeChecked({timeout: 20_000});
   await new Promise(r => holder.on('exit', r)); // the lock let go: the killed write never comes after
   await new Promise(r => setTimeout(r, 1500));
   expect(read().open).toBe('window');

@@ -1,4 +1,4 @@
-// Which getDisplayMedia request the Launcher grants (Screenshot and annotate, the kit's Alt S): only a page's own
+// Which getDisplayMedia request the Launcher grants (Screenshot and annotate, the kit's): only a page's own
 // window, never another window or the screen. Electron captures the whole webContents a granted frame is in, so an
 // <iframe> must never be granted (it would capture the page that embeds it): only a main frame whose page is the
 // Launcher's own (file:) or an app's local page. No electron import, so the test reads it.

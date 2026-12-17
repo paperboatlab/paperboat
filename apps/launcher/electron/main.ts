@@ -561,7 +561,7 @@ else {
     w.focus();
   });
   app.whenReady().then(() => {
-    // Screenshot and annotate (the kit's, Alt S): a page's getDisplayMedia shares its own window, without a picker;
+    // Screenshot and annotate (the kit's): a page's getDisplayMedia shares its own window, without a picker;
     // never another window, the screen, or an iframe's embedder (displayMedia.ts). null refuses
     session.defaultSession.setDisplayMediaRequestHandler((request, grant) => {
       const frame = displayMediaGrant(request.frame);
