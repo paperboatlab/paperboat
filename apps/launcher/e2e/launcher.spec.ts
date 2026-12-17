@@ -867,8 +867,10 @@ test('help: F1 in the rail, a page or a dialog opens its page in the Interface r
 
 // QA of 0.6.0, N5 and N9: the Launcher grants its own window without a picker (displayMedia.ts), so its capture dialog
 // says so, never "Your browser asks first"; Capture has the focus, so Enter captures instead of closing it
-test('Screenshot (Alt S): only this window, no browser prompt; Enter is Capture', async () => {
-  await page.keyboard.press('Alt+s');
+test('Screenshot and annotate, from Ctrl K: only this window, no browser prompt; Enter is Capture', async () => {
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('combobox').fill('screenshot and annotate');
+  await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', {name: 'Screenshot'});
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Only this window is captured');
