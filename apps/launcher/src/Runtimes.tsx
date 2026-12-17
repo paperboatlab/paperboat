@@ -12,6 +12,7 @@ import {toast} from './docs.ts';
 import {EngineStatus} from './EngineStatus.tsx';
 import {expectEvent, runtimePackage, settle} from './notes.ts';
 import {runsAs} from './runsAs.ts';
+import {lateWords} from './update.ts';
 
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
@@ -373,6 +374,7 @@ interface Info {
   stars: number | null;
   topics: string[];
 }
+type Late = Parameters<typeof lateWords>[0]; // `package search`'s `stale`, as `app list`'s
 /** What the registry said of an installed package this session: its card, or null for "no such package". */
 const looked = new Map<string, RegistryDetail | null>();
 // Packages are yours, in every folder (the owner, 2026-12-06: user scope only): one environment per runtime, which
@@ -382,7 +384,7 @@ function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime})
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [output, setOutput] = useState('');
-  const [offline, setOffline] = useState('');
+  const [late, setLate] = useState(''); // why the search shows the last copy, or none
   const reg = packagesOf(rt)!;
   const load = () => {
     setPkgs(null);
@@ -418,13 +420,14 @@ function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime})
       if (reg.search && /^[\w.+-]+$/.test(q)) {
         const j = await client.run(`package search ${rt.name} ${q}`);
         if (j.state === 'done') {
-          const r = j.result as {total: number; results: {name: string}[]; stale: boolean};
-          setOffline(r.stale ? 'You are offline: this is the last copy of the list' : '');
+          const r = j.result as {total: number; results: {name: string}[]; stale: Late};
+          setLate(r.stale ? `${lateWords(r.stale)}: this is the last copy of the list` : '');
           return {results: r.results, total: r.total};
         }
         // no copy of the list here at all: a whole name can still be added
-        setOffline(j.extra?.offline ? "You are offline: type a package's whole name to add it" : (j.error ?? 'failed'));
-        return {results: [typed(q, 'offline: this adds it by name')]};
+        const why = lateWords(j.extra?.stale as Late);
+        setLate(why ? `${why}: type a package's whole name to add it` : (j.error ?? 'failed'));
+        return {results: [typed(q, 'not looked up: this adds it by name')]};
       }
       const results = [typed(q), ...reg.shelf.filter(i => i.name !== q && `${i.name} ${i.note}`.toLowerCase().includes(q.toLowerCase()))];
       return {results}; // the typed name, not looked up: nothing is said to be found
@@ -484,7 +487,7 @@ function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime})
           from: FROM[rt.name] ?? reg.registry,
           source: reg.source || undefined,
           placeholder: searchWords(rt, reg),
-          notice: offline || undefined,
+          notice: late || undefined,
           items: reg.shelf,
           search,
           detail: reg.search ? detail : undefined,

@@ -636,7 +636,12 @@
     {
       "id": "paperboat.msg.registry-offline",
       "kind": "message",
-      "title": "offline: the General registry can't be reached ({error}); paperboat package add julia <name> still adds by name"
+      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat package add julia <name> still adds by name"
+    },
+    {
+      "id": "paperboat.msg.registry-limit",
+      "kind": "message",
+      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat package add julia <name> still adds by name"
     },
     {
       "id": "paperboat.msg.registry-empty",

@@ -889,16 +889,6 @@ std::vector<std::string> github_curl(const std::string& path, const std::string&
   return curl;
 }
 
-std::string github_get(const std::string& path, const std::string& accept = "application/vnd.github+json") {
-  auto curl = github_curl(path, accept);
-  curl[1] = "-fsSL";
-  const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::seconds(20));
-  std::string why = r.stderr_text.substr(0, r.stderr_text.find('\n'));
-  if (why.find("403") != std::string::npos) why = "GitHub's hourly limit for this address is used up";
-  if (!r.ok()) throw why.empty() ? say("paperboat.msg.github-unreachable", {{"what", path}}) : say("paperboat.msg.github-unreachable-why", {{"what", path}, {"error", why}});
-  return r.stdout_text;
-}
-
 // A time of today as the clock shows it ("14:05"), of another day with its date ("Dec 17 14:05").
 std::string when_words(std::time_t t) {
   std::tm local{}, today{};
@@ -910,6 +900,94 @@ std::string when_words(std::time_t t) {
   return out;
 }
 
+// ── GitHub's back-off: a marker file says when to ask again, and why. Of one thing asked (<key>.ask, github_kept's), or of
+// the address (<releases>/.github.ask).
+
+json read_json(const fs::path& f) {
+  try {
+    return json::parse(std::ifstream(f));
+  } catch (...) { return nullptr; }
+}
+
+// Written beside it and renamed over it: another paperboat reading it at that moment (the Launcher polls app list from
+// two places) reads the old one or the new one, never an empty one it would take for no back-off.
+void put_json(const fs::path& f, const json& j) {
+  std::error_code ec;
+  fs::create_directories(f.parent_path(), ec);
+  const fs::path tmp = f.parent_path() / ("." + f.filename().string() + "." + std::to_string(::getpid()));
+  std::ofstream(tmp) << j.dump();
+  fs::rename(tmp, f, ec);
+  if (ec) fs::remove(tmp, ec);
+}
+
+json sane_marker(json a) {  // a torn or hand-edited one is no state at all
+  if (!a.is_object() || (a.contains("etag") && !a["etag"].is_string()) || (a.contains("retry") && !a["retry"].is_number_integer()) ||
+      (a.contains("limit") && !a["limit"].is_boolean()))
+    return json::object();
+  return a;
+}
+
+fs::path address_marker() { return paths::home() / "cache" / "releases" / ".github.ask"; }
+
+std::string github_api() {
+  const char* env = std::getenv("PAPERBOAT_GITHUB_API");
+  return env && *env ? env : "https://api.github.com";
+}
+
+// The address's back-off, of the API asked: a stand-in's, or GitHub's, so another API's is none of this one's.
+json address_back_off() {
+  json all = sane_marker(read_json(address_marker()));
+  return all.value("api", std::string()) == github_api() ? all : json::object();
+}
+
+// One ask of GitHub: what it answered. `ran`: curl got an answer. `again`: GitHub's limit, asked again then.
+struct GithubAnswer {
+  bool ran = false;
+  int status = 200;  // a file:// answer has headers but no status line
+  std::string body, etag;
+  std::time_t again = 0;
+};
+
+GithubAnswer github_ask(std::vector<std::string> curl) {
+  const std::time_t now = std::time(nullptr);
+  curl.insert(curl.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
+  const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::seconds(20));
+  GithubAnswer a;
+  if (!r.ok()) return a;
+  a.ran = true;
+  a.body = r.stdout_text;
+  long remaining = -1, reset = 0, retry_after = 0;
+  for (bool first = true; first || a.body.starts_with("HTTP/"); first = false) {
+    const auto end = a.body.find("\r\n\r\n");
+    if (end == std::string::npos) break;
+    std::istringstream head(a.body.substr(0, end));
+    a.body.erase(0, end + 4);
+    a.etag.clear();
+    for (std::string l; std::getline(head, l);) {
+      if (!l.empty() && l.back() == '\r') l.pop_back();
+      if (l.starts_with("HTTP/")) {
+        a.status = std::atoi(l.c_str() + l.find(' '));
+        continue;
+      }
+      const auto colon = l.find(':');
+      if (colon == std::string::npos) continue;
+      const auto v = l.find_first_not_of(' ', colon + 1);  // `X-Foo:` has no value
+      std::string name = l.substr(0, colon), value = v == std::string::npos ? "" : l.substr(v);
+      std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::tolower(c); });
+      if (name == "etag") a.etag = value;
+      else if (name == "x-ratelimit-remaining") remaining = std::atol(value.c_str());
+      else if (name == "x-ratelimit-reset") reset = std::atol(value.c_str());
+      else if (name == "retry-after") retry_after = std::atol(value.c_str());  // seconds; a date (HTTP's other form) reads as 0
+    }
+  }
+  // GitHub's limit: the hourly one (none left, until `reset`) or its secondary one (a 403 with asks left and a Retry-After, or a 429),
+  // each said as it says: ask again then, never sooner than a minute, never later than the hour (#625 R1)
+  if ((a.status == 403 || a.status == 429) && (remaining == 0 || retry_after > 0 || a.status == 429))
+    a.again = retry_after > 0 ? now + std::clamp<long>(retry_after, 60, 3600) : reset > now ? std::min<std::time_t>(reset, now + 3600)
+                                                                                            : now + 300;
+  return a;
+}
+
 // GitHub's releases of `repo` (a GitHub URL or owner/name), kept in <home>/cache/releases: `app list` asks on every
 // Launcher poll, so it takes what is younger than `max_age` (0: always ask). The kept file's time is when GitHub last
 // answered: a 304 to its ETag renews it (with a token, a 304 doesn't count against GitHub's limit; without one it does), a failed ask never touches it (#104) but waits
@@ -919,41 +997,22 @@ std::string when_words(std::time_t t) {
 // `array` says is not kept (a 404 is, as null). main's newest commit is kept the same way (main_commit).
 json github_kept(const std::string& path, const std::string& key, bool array, std::chrono::seconds max_age, json* stale) {
   const fs::path kept = paths::home() / "cache" / "releases" / (key + ".json"), ask_file = kept.parent_path() / (key + ".ask");
-  const auto read = [](const fs::path& f) -> json { try { return json::parse(std::ifstream(f)); } catch (...) { return nullptr; } };
   std::error_code ec;
-  // written beside it and renamed over it: another paperboat reading it at that moment (the Launcher polls app list from
-  // two places) reads the old one or the new one, never an empty one it would take for no back-off
-  const auto put = [&](const fs::path& f, const json& j) {
-    fs::create_directories(f.parent_path(), ec);
-    const fs::path tmp = f.parent_path() / ("." + f.filename().string() + "." + std::to_string(::getpid()));
-    std::ofstream(tmp) << j.dump();
-    fs::rename(tmp, f, ec);
-    if (ec) fs::remove(tmp, ec);
-  };
   const auto at = fs::last_write_time(kept, ec);
   const bool have = !ec;
-  const auto sane = [](json a) {  // a torn or hand-edited one is no state at all
-    if (!a.is_object() || (a.contains("etag") && !a["etag"].is_string()) || (a.contains("retry") && !a["retry"].is_number_integer()) ||
-        (a.contains("limit") && !a["limit"].is_boolean()))
-      return json::object();
-    return a;
-  };
-  json ask = sane(read(ask_file));
+  json ask = sane_marker(read_json(ask_file));
   // GitHub's limit, and GitHub out of reach, are of the address, not of one repository: the first repository to find
-  // either keeps it for all of them (<releases>/.github.ask), so fifty repositories cost one ask, not fifty (#625 R2, R3)
-  // (of the API asked: a stand-in's, or GitHub's, so another API's back-off is none of this one's)
-  const fs::path all_file = kept.parent_path() / ".github.ask";
-  const char* api_env = std::getenv("PAPERBOAT_GITHUB_API");
-  const std::string api = api_env && *api_env ? api_env : "https://api.github.com";
-  json all = sane(read(all_file));
-  if (all.value("api", std::string()) != api) all = json::object();
+  // either keeps it for all of them, so fifty repositories cost one ask, not fifty (#625 R2, R3)
+  const fs::path all_file = address_marker();
+  const std::string api = github_api();
+  json all = address_back_off();
   static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't asked for 15 s each
   const std::time_t now = std::time(nullptr);
   const auto failed = [&](bool limit, std::time_t retry, bool asked = true, bool everyone = true) {
-    if (asked) ask["retry"] = retry, ask["limit"] = limit, put(ask_file, ask);  // backing off, nothing new to keep
-    if (asked && everyone) put(all_file, json{{"retry", retry}, {"limit", limit}, {"api", api}});
+    if (asked) ask["retry"] = retry, ask["limit"] = limit, put_json(ask_file, ask);  // backing off, nothing new to keep
+    if (asked && everyone) put_json(all_file, json{{"retry", retry}, {"limit", limit}, {"api", api}});
     if (stale) *stale = {{"reason", limit ? "limit" : "offline"}, {"retry", retry}};
-    return have ? read(kept) : json(nullptr);
+    return have ? read_json(kept) : json(nullptr);
   };
   const auto backing = [&](const json& b) { return b.value("retry", std::time_t{0}) > now && (max_age.count() > 0 || b.value("limit", false)); };
   // fresh enough: taken as it is, and still said to be late while a back-off stands, so a poll doesn't undo what a refused check said (#623)
@@ -961,7 +1020,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
     if (stale)
       for (const json* b : std::initializer_list<const json*>{&ask, &all})
         if (b->value("retry", std::time_t{0}) > now) *stale = {{"reason", b->value("limit", false) ? "limit" : "offline"}, {"retry", (*b)["retry"]}};
-    return read(kept);
+    return read_json(kept);
   }
   // backing off: a poll doesn't ask again, nor does --refresh while GitHub's limit is known to be hit (it asks again when the limit ends)
   for (const json* b : std::initializer_list<const json*>{&ask, &all})
@@ -970,59 +1029,27 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
 
   auto curl = github_curl(path, "application/vnd.github+json");
   if (have && ask.contains("etag")) curl.insert(curl.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
-  curl.insert(curl.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
-  const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::seconds(20));
-  if (!r.ok()) return down = true, failed(false, now + 300);
-  std::string body = r.stdout_text, etag;
-  int status = 200;  // a file:// answer has headers but no status line
-  long remaining = -1, reset = 0, retry_after = 0;
-  for (bool first = true; first || body.starts_with("HTTP/"); first = false) {
-    const auto end = body.find("\r\n\r\n");
-    if (end == std::string::npos) break;
-    std::istringstream head(body.substr(0, end));
-    body.erase(0, end + 4);
-    etag.clear();
-    for (std::string l; std::getline(head, l);) {
-      if (!l.empty() && l.back() == '\r') l.pop_back();
-      if (l.starts_with("HTTP/")) {
-        status = std::atoi(l.c_str() + l.find(' '));
-        continue;
-      }
-      const auto colon = l.find(':');
-      if (colon == std::string::npos) continue;
-      const auto v = l.find_first_not_of(' ', colon + 1);  // `X-Foo:` has no value
-      std::string name = l.substr(0, colon), value = v == std::string::npos ? "" : l.substr(v);
-      std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::tolower(c); });
-      if (name == "etag") etag = value;
-      else if (name == "x-ratelimit-remaining") remaining = std::atol(value.c_str());
-      else if (name == "x-ratelimit-reset") reset = std::atol(value.c_str());
-      else if (name == "retry-after") retry_after = std::atol(value.c_str());  // seconds; a date (HTTP's other form) reads as 0
-    }
-  }
+  const GithubAnswer r = github_ask(curl);
+  if (!r.ran) return down = true, failed(false, now + 300);
+  const int status = r.status;
   if (status == 304 && have) {
     fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);
     ask.erase("retry");
-    put(ask_file, ask);
+    put_json(ask_file, ask);
     fs::remove(all_file, ec);  // GitHub answered
-    return read(kept);
+    return read_json(kept);
   }
-  // GitHub's limit: the hourly one (none left, until `reset`) or its secondary one (a 403 with asks left and a Retry-After, or a 429),
-  // each said as it says: ask again then, never sooner than a minute, never later than the hour (#625 R1)
-  if ((status == 403 || status == 429) && (remaining == 0 || retry_after > 0 || status == 429)) {
-    const std::time_t again = retry_after > 0 ? now + std::clamp<long>(retry_after, 60, 3600) : reset > now ? std::min<std::time_t>(reset, now + 3600)
-                                                                                                            : now + 300;
-    return failed(true, again);
-  }
+  if (r.again) return failed(true, r.again);
   json out = nullptr;
   if (status == 200) try {
-      out = json::parse(body);
+      out = json::parse(r.body);
     } catch (...) {}
   // what is kept is of the shape the callers read: a list of releases is a list of objects (#625 R4)
   const bool shaped = array ? out.is_array() && std::ranges::all_of(out, [](const json& x) { return x.is_object(); }) : out.is_object();
   if (!shaped && status != 404) return failed(false, now + 300, true, false);
-  put(kept, out);  // a 404 is kept too ("null"): the repo has no releases
-  ask = etag.empty() ? json::object() : json{{"etag", etag}};
-  put(ask_file, ask);
+  put_json(kept, out);  // a 404 is kept too ("null"): the repo has no releases
+  ask = r.etag.empty() ? json::object() : json{{"etag", r.etag}};
+  put_json(ask_file, ask);
   fs::remove(all_file, ec);  // GitHub answered
   return out;
 }
@@ -1032,7 +1059,39 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
 Failure github_unanswered(const std::string& what, const json& stale) {
   if (stale.is_null()) return say("paperboat.msg.github-unreachable", {{"what", what}});
   return say(stale["reason"] == "limit" ? "paperboat.msg.github-limit-until" : "paperboat.msg.github-offline-until",
-             {{"what", what}, {"when", when_words(stale["retry"].get<std::time_t>())}});
+             {{"what", what}, {"when", when_words(stale["retry"].get<std::time_t>())}}, 1, {{"stale", stale}});
+}
+
+// What of `repos/<path>` github_kept doesn't keep. A failure for GitHub's limit, or for GitHub out of reach, carries
+// `stale`; both are kept for the address, and until then not asked again: the limit never, out of reach only on a `poll`
+// (a command without --refresh).
+std::string github_get(const std::string& path, const std::string& accept = "application/vnd.github+json", bool poll = false) {
+  const json all = address_back_off();
+  if (const std::time_t retry = all.value("retry", std::time_t{0}); retry > std::time(nullptr) && (poll || all.value("limit", false)))
+    throw github_unanswered(path, {{"reason", all.value("limit", false) ? "limit" : "offline"}, {"retry", retry}});
+  const GithubAnswer r = github_ask(github_curl(path, accept));
+  if (!r.ran || r.again) {
+    const bool limit = r.again != 0;
+    const std::time_t retry = limit ? r.again : std::time(nullptr) + 300;
+    put_json(address_marker(), {{"retry", retry}, {"limit", limit}, {"api", github_api()}});
+    throw github_unanswered(path, {{"reason", limit ? "limit" : "offline"}, {"retry", retry}});
+  }
+  if (r.status >= 400) throw say("paperboat.msg.github-unreachable-why", {{"what", path}, {"error", "HTTP " + std::to_string(r.status)}});
+  std::error_code ec;
+  fs::remove(address_marker(), ec);  // GitHub answered
+  return r.body;
+}
+
+// The `stale` of a failure to get something from GitHub: its own; else (an answer that can't be read) as out of reach.
+json stale_of(const std::exception& e) {
+  if (const auto* f = dynamic_cast<const Failure*>(&e); f && f->extra.contains("stale")) return f->extra["stale"];
+  return {{"reason", "offline"}, {"retry", std::time(nullptr) + 300}};
+}
+
+// What the terminal says of `stale`, after what is shown in its place.
+std::string stale_words(const json& stale) {
+  return (stale["reason"] == "limit" ? "GitHub's limit for this address is used up · asks again at " : "GitHub is out of reach · tries again at ") +
+         when_words(stale["retry"].get<std::time_t>());
 }
 
 json releases_of(const std::string& repo, std::chrono::seconds max_age, json* stale = nullptr) {
@@ -2500,7 +2559,7 @@ int toolkit_list(Args& a) {
 // A toolkit's details from its repository: its manifest's version, the licence GitHub detects, the blocks (one folder
 // each: src/<package>/<block>/<block>.cpp, and the types a package's blocks.toml defines), the README as GitHub
 // renders it, and the newest release on the channel. base is Simplicial's engine/toolkit. Cached an hour in
-// <home>/cache/toolkits; offline, the last copy (stale) or an error.
+// <home>/cache/toolkits; GitHub at its limit or out of reach, the last copy (`stale`) or an error.
 json fetch_toolkit(const json& e) {
   const std::string name = e["name"], kind = e["kind"], repo = e["repo"];
   const std::string slug = github_slug(repo), dir = kind == "base" ? "engine/toolkit" : "engine/toolkit/" + name, root = dir + "/src/";
@@ -2508,7 +2567,7 @@ json fetch_toolkit(const json& e) {
   // the releases first, through their cache and back-off: GitHub not answering them, none of the rest is asked
   json stale = nullptr;
   const json release = newest_to_install(repo, std::chrono::hours(1), &stale);
-  if (!stale.is_null()) throw say(stale["reason"] == "limit" ? "paperboat.msg.github-limit" : "paperboat.msg.github-out-of-reach");
+  if (!stale.is_null()) throw say(stale["reason"] == "limit" ? "paperboat.msg.github-limit" : "paperboat.msg.github-out-of-reach", {}, 1, {{"stale", stale}});
   std::vector<std::string> blocks;
   const json tree = json::parse(github_get(slug + "/git/trees/HEAD?recursive=1"));
   for (const auto& f : tree["tree"]) {
@@ -2531,7 +2590,7 @@ json fetch_toolkit(const json& e) {
   std::string version = release.is_null() ? "" : release["version"].get<std::string>();
   if (kind != "base") version = toml::parse(github_get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
   const std::string url = "https://github.com/" + slug;
-  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version}, {"licence", json::parse(github_get(slug + "/license"))["license"].value("spdx_id", "")}, {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}}, {"blocks", blocks}, {"readme", github_get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")}, {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", false}};
+  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version}, {"licence", json::parse(github_get(slug + "/license"))["license"].value("spdx_id", "")}, {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}}, {"blocks", blocks}, {"readme", github_get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")}, {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", nullptr}};
 }
 
 int toolkit_info(Args& a) {
@@ -2554,14 +2613,16 @@ int toolkit_info(Args& a) {
       std::ofstream(cache) << t.dump();
     } catch (const std::exception& e) {
       if (!t.is_object()) throw say("paperboat.msg.toolkit-unread", {{"toolkit", name}, {"error", e.what()}});
-      t["stale"] = true;
+      t["stale"] = stale_of(e);
     }
+  else
+    t["stale"] = nullptr;
   if (a.json_out) return print_json(t), 0;
   const json& rel = t["release"];
   const std::string version = t["version"];
   std::cout << name << (version.empty() ? "" : " " + version) << " · " << t["licence"].get<std::string>() << " · "
             << (rel.is_null() ? "no release on " + t["channel"].get<std::string>() : "newest on " + t["channel"].get<std::string>() + ": " + rel["version"].get<std::string>())
-            << (t["stale"].get<bool>() ? " (offline: the last copy)" : "") << "\n"
+            << (t["stale"].is_null() ? "" : " (the last copy: " + stale_words(t["stale"]) + ")") << "\n"
             << t["url"].get<std::string>() << "\n\n"
             << t["blocks"].size() << " blocks:";
   for (const auto& b : t["blocks"]) std::cout << " " << b.get<std::string>();
@@ -3911,7 +3972,8 @@ int packages(Args& a, const std::string& op) {
 
 // ── the Julia General registry: the names from its Registry.toml, a package's versions and repository from its
 // folder (Versions.toml, Package.toml), the repository's description, stars and topics from GitHub. Each is kept a
-// day in <home>/cache/registries/julia (--refresh); offline, the last copy marked stale, else an error that says so.
+// day in <home>/cache/registries/julia (--refresh); GitHub at its limit or out of reach, the last copy and `stale`, else
+// an error that says which.
 
 const std::string kGeneral = "JuliaRegistries/General";
 const std::string kRaw = "application/vnd.github.raw";
@@ -3922,28 +3984,32 @@ std::string read_file(const fs::path& f) {
   return s.str();
 }
 
-// `file` younger than a day: its text; else what fetch() gives, kept; fetch() failing: the kept text, stale.
-std::pair<std::string, bool> kept_a_day(const fs::path& file, bool refresh, const std::function<std::string()>& fetch) {
+// `file` younger than a day: its text; else what fetch() gives, kept; fetch() failing: the kept text, and `stale` why.
+std::pair<std::string, json> kept_a_day(const fs::path& file, bool refresh, const std::function<std::string()>& fetch) {
   std::error_code ec;
   const auto at = fs::last_write_time(file, ec);
-  if (!ec && !refresh && fs::file_time_type::clock::now() - at < std::chrono::hours(24)) return {read_file(file), false};
+  if (!ec && !refresh && fs::file_time_type::clock::now() - at < std::chrono::hours(24)) return {read_file(file), nullptr};
   try {
     std::string text = fetch();
     fs::create_directories(file.parent_path());
     std::ofstream(file) << text;
-    return {text, false};
+    return {text, nullptr};
   } catch (const std::exception& e) {
-    if (ec) throw say("paperboat.msg.registry-offline", {{"error", e.what()}}, 1, {{"offline", true}});
-    return {read_file(file), true};
+    const json stale = stale_of(e);
+    if (!ec) return {read_file(file), stale};
+    const auto* f = dynamic_cast<const Failure*>(&e);
+    if (!f || !f->extra.contains("stale")) throw;  // GitHub answered: its own words
+    throw say(stale["reason"] == "limit" ? "paperboat.msg.registry-limit" : "paperboat.msg.registry-offline",
+              {{"when", when_words(stale["retry"].get<std::time_t>())}}, 1, {{"stale", stale}});
   }
 }
 
 fs::path registry_cache() { return paths::home() / "cache" / "registries" / "julia"; }
 
-// {name: {uuid, path}} of General; `stale` when it is the last copy.
-std::map<std::string, std::pair<std::string, std::string>> general(bool refresh, bool& stale) {
-  const auto [text, old] = kept_a_day(registry_cache() / "Registry.toml", refresh, [] {
-    std::string t = github_get(kGeneral + "/contents/Registry.toml", kRaw);
+// {name: {uuid, path}} of General; `stale` why when it is the last copy, else null.
+std::map<std::string, std::pair<std::string, std::string>> general(bool refresh, json& stale) {
+  const auto [text, old] = kept_a_day(registry_cache() / "Registry.toml", refresh, [refresh] {
+    std::string t = github_get(kGeneral + "/contents/Registry.toml", kRaw, !refresh);
     if (!toml::parse(t)["packages"].is_table()) throw say("paperboat.msg.registry-empty");  // a bad read is never kept
     return t;
   });
@@ -3966,7 +4032,7 @@ int package_search(Args& a) {
   julia_only(need_arg(a, "runtime"));
   const std::string q = a.arg(1), needle = lower(q);
   if (needle.empty()) throw say("paperboat.msg.search-what", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
-  bool stale = false;
+  json stale;
   std::vector<std::tuple<bool, std::size_t, std::string, std::string>> hits;  // (not a prefix, length, name, uuid)
   for (const auto& [name, e] : general(a.has("--refresh"), stale))
     if (const auto at = lower(name).find(needle); at != std::string::npos) hits.emplace_back(at != 0, name.size(), name, e.first);
@@ -3975,15 +4041,15 @@ int package_search(Args& a) {
   for (std::size_t i = 0; i < hits.size() && i < 50; ++i) results.push_back({{"name", std::get<2>(hits[i])}, {"uuid", std::get<3>(hits[i])}});
   const json out = {{"runtime", "julia"}, {"registry", "General"}, {"query", q}, {"total", hits.size()}, {"results", results}, {"stale", stale}};
   if (a.json_out) return print_json(out), 0;
-  if (stale) std::cout << "(offline: the last copy of General)\n";
+  if (!stale.is_null()) std::cout << "(the last copy of General: " << stale_words(stale) << ")\n";
   for (const auto& r : results) std::cout << r["name"].get<std::string>() << "\n";
   if (hits.size() > 50) std::cout << "… " << hits.size() - 50 << " more; narrow the search\n";
   return 0;
 }
 
-json fetch_julia_package(const std::string& name, const std::string& uuid, const std::string& path) {
+json fetch_julia_package(const std::string& name, const std::string& uuid, const std::string& path, bool poll) {
   const std::string dir = kGeneral + "/contents/" + path + "/";
-  const toml::table pkg = toml::parse(github_get(dir + "Package.toml", kRaw)), vers = toml::parse(github_get(dir + "Versions.toml", kRaw));
+  const toml::table pkg = toml::parse(github_get(dir + "Package.toml", kRaw, poll)), vers = toml::parse(github_get(dir + "Versions.toml", kRaw, poll));
   std::vector<std::string> versions;
   for (const auto& [v, t] : vers)
     if (!t.as_table() || !(*t.as_table())["yanked"].value_or(false)) versions.emplace_back(v.str());
@@ -3992,7 +4058,7 @@ json fetch_julia_package(const std::string& name, const std::string& uuid, const
   std::string url = repo.ends_with(".git") ? repo.substr(0, repo.size() - 4) : repo;
   json out = {{"runtime", "julia"}, {"name", name}, {"uuid", uuid}, {"repo", repo}, {"url", url}, {"latest", versions.empty() ? "" : versions[0]}, {"versions", std::vector(versions.begin(), versions.begin() + static_cast<long>(std::min<std::size_t>(versions.size(), 10)))}, {"version_count", versions.size()}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}, {"fetched", std::time(nullptr)}};
   if (repo.find("github.com/") != std::string::npos) try {
-      const json gh = json::parse(github_get(github_slug(url)));
+      const json gh = json::parse(github_get(github_slug(url), "application/vnd.github+json", poll));
       if (gh["description"].is_string()) out["description"] = gh["description"];
       out["stars"] = gh.value("stargazers_count", 0);
       if (gh["topics"].is_array()) out["topics"] = gh["topics"];
@@ -8174,7 +8240,7 @@ int package_info(Args& a) {
   julia_only(need_arg(a, "runtime"));
   const std::string want = a.arg(1);
   if (want.empty()) throw say("paperboat.msg.which", {{"what", "package"}, {"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
-  bool stale = false;
+  json stale;
   const auto reg = general(false, stale);
   auto it = reg.find(want);
   if (it == reg.end()) it = std::ranges::find_if(reg, [&](const auto& e) { return lower(e.first) == lower(want); });
@@ -8185,12 +8251,12 @@ int package_info(Args& a) {
   try {
     p = json::parse(read_file(file));
   } catch (...) {}
-  const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&] { return fetch_julia_package(name, e.first, e.second).dump(); });
+  const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&] { return fetch_julia_package(name, e.first, e.second, !a.has("--refresh")).dump(); });
   p = json::parse(text);
-  p["stale"] = old || stale;
+  p["stale"] = old.is_null() ? stale : old;
   if (a.json_out) return print_json(p), 0;
   std::cout << name << " " << p["latest"].get<std::string>() << (p["stars"].is_number() ? " · " + std::to_string(p["stars"].get<long>()) + " stars" : "")
-            << (p["stale"].get<bool>() ? " (offline: the last copy)" : "") << "\n"
+            << (p["stale"].is_null() ? "" : " (the last copy: " + stale_words(p["stale"]) + ")") << "\n"
             << p["url"].get<std::string>() << "\n";
   if (!p["description"].get<std::string>().empty()) std::cout << "\n"
                                                               << p["description"].get<std::string>() << "\n";

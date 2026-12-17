@@ -1456,12 +1456,23 @@
       "id": "paperboat.msg.registry-offline",
       "level": "error",
       "from": "server",
-      "title": "offline: the General registry can't be reached ({error}); paperboat package add julia <name> still adds by name",
+      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat package add julia <name> still adds by name",
       "params": {
-        "error": "why"
+        "when": "when Paperboat asks GitHub again"
       },
-      "meaning": "Searching Julia's packages reads the General registry, which couldn't be fetched.",
-      "fix": "Check the connection; adding a package by its name still works."
+      "meaning": "Searching Julia's packages reads the General registry from GitHub, which didn't answer.",
+      "fix": "Check the connection and search again; adding a package by its name still works."
+    },
+    {
+      "id": "paperboat.msg.registry-limit",
+      "level": "error",
+      "from": "server",
+      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat package add julia <name> still adds by name",
+      "params": {
+        "when": "when GitHub's limit ends, or when Paperboat tries again"
+      },
+      "meaning": "Searching Julia's packages reads the General registry from GitHub, which refused the question (its hourly limit, or its limit on asks that come too fast).",
+      "fix": "Search again after that time; GITHUB_TOKEN or `gh auth login` raises the limit. Adding a package by its name still works."
     },
     {
       "id": "paperboat.msg.registry-empty",
