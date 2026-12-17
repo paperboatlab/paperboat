@@ -455,12 +455,25 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   renameSync(general, `${general}-away`);
   utimesSync(join(home, 'cache/registries/julia/Registry.toml'), old, old);
   await find.fill('dataframes');
-  await expect(page.locator('.pk-notice')).toHaveText('You are offline: this is the last copy of the list');
+  await expect(page.locator('.pk-notice')).toHaveText(/^GitHub out of reach, retrying at .+: this is the last copy of the list$/);
   await expect(page.locator('.pk-heading')).toHaveText('1 package found');
   await expect(page.locator('.pk-results')).toContainText('For a certain version, type DataFrames@1.6');
   await shot('packages-offline');
   renameSync(`${general}-away`, general);
+  const backOff = join(home, 'cache/releases/.github.ask');
+  // GitHub at its limit (paperboat#701): said as that, not as offline, and not asked until it ends
+  const retry = Math.floor(Date.now() / 1000) + 1800;
+  writeFileSync(backOff, JSON.stringify({retry, limit: true, api: `file://${join(home, 'github')}`}));
   await find.fill('data');
+  await expect(page.locator('.pk-notice')).toHaveText(/^GitHub limit reached, retrying at .+: this is the last copy of the list$/);
+  await shot('packages-limit');
+  const copy = join(home, 'cache/registries/julia/Registry.toml');
+  rmSync(copy); // no copy at all: the same two things apart
+  await find.fill('dat');
+  await expect(page.locator('.pk-notice')).toHaveText(/^GitHub limit reached, retrying at .+: type a package's whole name to add it$/);
+  await expect(page.locator('.pk-row')).toContainText('not looked up: this adds it by name');
+  rmSync(backOff); // the limit's end
+  await find.fill('datafr');
   await expect(page.locator('.pk-notice')).toHaveCount(0);
   // a runtime whose registry isn't searched here: a name is typed, and nothing is said to be found
   await page.locator('.item-row', {hasText: 'python'}).click();

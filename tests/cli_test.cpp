@@ -841,9 +841,9 @@ TEST_CASE("toolkit info reads the repository, caches it, and says when it can't"
   CHECK(t["release"]["version"] == "0.2.0");  // the release channel skips the beta
   CHECK(t["readme"] == "<h1>control</h1>");
   CHECK(t["url"] == "https://github.com/paperboatlab/simplicial-toolkit-control");
-  CHECK(t["stale"] == false);
+  CHECK(t["stale"].is_null());
   CHECK(json::parse(cli({"toolkit", "info", "control", "--json"}, data, {gone}).stdout_text) == t);  // fresh in the cache
-  CHECK(json::parse(cli({"toolkit", "info", "control", "--refresh", "--json"}, data, {gone}).stdout_text)["stale"] == true);
+  CHECK(json::parse(cli({"toolkit", "info", "control", "--refresh", "--json"}, data, {gone}).stdout_text)["stale"]["reason"] == "offline");
   put(r / "git" / "trees" / "HEAD", json{{"tree", json::array()}}.dump());  // no blocks: a bad read, the last copy stays
   CHECK(json::parse(cli({"toolkit", "info", "control", "--refresh", "--json"}, data, {api}).stdout_text)["blocks"].size() == 3);
   fs::remove_all(kHome / "cache");
@@ -1222,7 +1222,7 @@ TEST_CASE("package search and info read Julia's General registry, cache it, and 
   CHECK(s["results"][0]["name"] == "DataFrames");  // names that start with it first, the shorter first
   CHECK(s["results"][1]["name"] == "DataStructures");
   CHECK(s["results"][2]["name"] == "MyData");
-  CHECK(s["stale"] == false);
+  CHECK(s["stale"].is_null());
   const auto p = json::parse(cli({"package", "info", "julia", "dataframes", "--json"}, {}, {api}).stdout_text);
   CHECK(p["name"] == "DataFrames");
   CHECK(p["latest"] == "1.10.0");  // numeric order; a yanked version never counts
@@ -1231,9 +1231,15 @@ TEST_CASE("package search and info read Julia's General registry, cache it, and 
   CHECK(p["description"] == "In-memory tabular data");
   CHECK(p["stars"] == 1845);
   CHECK(p["topics"] == json{"data", "julia"});
-  CHECK(p["stale"] == false);
+  CHECK(p["stale"].is_null());
   CHECK(json::parse(cli({"package", "info", "julia", "DataFrames", "--json"}, {}, {gone}).stdout_text) == p);  // a day in the cache
-  CHECK(json::parse(cli({"package", "search", "julia", "plot", "--refresh", "--json"}, {}, {gone}).stdout_text)["stale"] == true);
+  // out of reach: the last copy, why, and when GitHub is asked again (paperboat#701)
+  const std::time_t now = std::time(nullptr);
+  const auto late = json::parse(cli({"package", "search", "julia", "plot", "--refresh", "--json"}, {}, {gone}).stdout_text)["stale"];
+  CHECK(late["reason"] == "offline");
+  CHECK(late["retry"].get<std::time_t>() >= now + 300);
+  CHECK_THAT(cli({"package", "search", "julia", "plot", "--refresh"}, {}, {gone}).stdout_text,
+             ContainsSubstring("(the last copy of General: GitHub is out of reach · tries again at "));
   CHECK(cli({"package", "info", "julia", "Frobnicate"}, {}, {api}).exit_code == 2);
   CHECK(cli({"package", "search", "python", "numpy"}).exit_code == 2);  // the others add by name
   // which runtimes have packages: those whose runtime.toml has [packages]
@@ -1243,9 +1249,73 @@ TEST_CASE("package search and info read Julia's General registry, cache it, and 
   fs::remove_all(kHome / "cache");
   const auto off = cli({"package", "search", "julia", "data", "--json"}, {}, {gone});
   CHECK(off.exit_code == 1);
-  CHECK(json::parse(off.stdout_text)["offline"] == true);
-  CHECK_THAT(json::parse(off.stdout_text)["error"].get<std::string>(), ContainsSubstring("still adds by name"));
+  const auto said = json::parse(off.stdout_text);
+  CHECK(said["msg"] == "paperboat.msg.registry-offline");
+  CHECK(said["stale"]["reason"] == "offline");
+  CHECK_THAT(said["error"].get<std::string>(), ContainsSubstring("could not read the General registry: GitHub is out of reach · tries again at "));
+  CHECK_THAT(said["error"].get<std::string>(), ContainsSubstring("still adds by name"));
   fs::remove_all(gh);
+  fs::remove_all(kHome / "cache");
+}
+
+// GitHub at its limit is not "offline" (paperboat#701). A stand-in that has no answers left: the search says so, with
+// when it asks again, with no copy of General and with an old one, and doesn't ask again until then.
+TEST_CASE("package search and info say GitHub's limit apart from offline", "[cli]") {
+  const fs::path stub = kHome / "github-registry-limit.py", asks = kHome / "asks-registry", cache = kHome / "cache" / "registries" / "julia";
+  const std::time_t reset = std::time(nullptr) + 1800;
+  fs::remove_all(kHome / "cache");
+  fs::create_directories(kHome);
+  fs::remove(asks);
+  std::ofstream(stub) << "import http.server, socketserver, sys\n" NO_LOOKUP_SERVER
+                         "class H(http.server.BaseHTTPRequestHandler):\n"
+                         "  def do_GET(self):\n"
+                         "    open(sys.argv[2], 'a').write(self.path + '\\n')\n"
+                         "    self.send_response(403); self.send_header('X-RateLimit-Remaining', '0'); self.send_header('X-RateLimit-Reset', sys.argv[3]); self.end_headers()\n"
+                         "  def log_message(self, *a): pass\n"
+                         "NoLookupServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n";
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", stub.string(), "47419", asks.string(), std::to_string(reset)})};
+  for (int i = 0; i < 50 && ProcessRunner::run_sync({"curl", "-s", "http://127.0.0.1:47419/"}).exit_code == 7; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  fs::remove(asks);
+  const std::vector<std::pair<std::string, std::string>> env{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:47419"}};
+  const auto asked = [&] {
+    std::size_t n = 0;
+    std::ifstream in(asks);
+    for (std::string l; std::getline(in, l);) ++n;
+    return n;
+  };
+  const json limit{{"reason", "limit"}, {"retry", reset}};
+
+  auto r = cli({"package", "search", "julia", "data", "--json"}, {}, env);  // no copy at all
+  CHECK(r.exit_code == 1);
+  CHECK(json::parse(r.stdout_text)["msg"] == "paperboat.msg.registry-limit");
+  CHECK(json::parse(r.stdout_text)["stale"] == limit);
+  CHECK_THAT(json::parse(r.stdout_text)["error"].get<std::string>(),
+             ContainsSubstring("could not read the General registry: GitHub's limit for this address is used up · asks again at "));
+  CHECK(asked() == 1);
+
+  fs::create_directories(cache);
+  std::ofstream(cache / "Registry.toml") << "[packages]\na93c6f00-e57d-5684-b7b6-d8193f3e46c0 = { name = \"DataFrames\", path = \"D/DataFrames\" }\n";
+  fs::last_write_time(cache / "Registry.toml", fs::file_time_type::clock::now() - std::chrono::hours(48));  // a day old: asked for again
+  r = cli({"package", "search", "julia", "data", "--json"}, {}, env);
+  REQUIRE(r.exit_code == 0);
+  CHECK(json::parse(r.stdout_text)["total"] == 1);
+  CHECK(json::parse(r.stdout_text)["stale"] == limit);
+  r = cli({"package", "search", "julia", "data", "--refresh"}, {}, env);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("(the last copy of General: GitHub's limit for this address is used up · asks again at "));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("offline"));
+
+  fs::create_directories(cache / "packages");
+  std::ofstream(cache / "packages" / "DataFrames.json")
+      << json{{"name", "DataFrames"}, {"latest", "1.10.0"}, {"url", "u"}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}}.dump();
+  r = cli({"package", "info", "julia", "DataFrames", "--json"}, {}, env);  // its copy under a day old; General's is the old one
+  REQUIRE(r.exit_code == 0);
+  CHECK(json::parse(r.stdout_text)["stale"] == limit);
+  CHECK(asked() == 1);  // the limit is kept for the address: nothing is asked until it ends, --refresh or not
+  fs::remove_all(kHome / "cache");
 }
 
 // `daemon stop` asks paperboatd to stop, then waits for it to be gone. On macOS paperboatd stopped only when another
