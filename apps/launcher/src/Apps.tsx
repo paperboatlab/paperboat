@@ -2,7 +2,7 @@
 // Open runs `app open <app> --start --no-open` and shows the app's page in a window of its own.
 // Apps as packages (P9, pb#261; mockup M1): the apps of the indexes and those installed (`app list`), each card saying
 // where its app came from (its index, signed or not; your checkout; a file) and its package, which opens on the
-// Packages page. An app the kit has no mark for shows its own icon, else the Paperboat mark (the kit's AppMark).
+// Packages page. An app the kit has no mark for shows its own icon, with a generic fallback (the kit's AppMark).
 
 import {useEffect, useRef, useState} from 'react';
 import {AppMark, Dialog, Icon, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';

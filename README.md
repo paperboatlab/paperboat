@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/banner-dark.webp">
-    <img src=".github/readme/banner-light.webp" width="248" alt="Paperboat">
+    <img src=".github/readme/banner-light.webp" width="288" height="77" alt="Paperboat">
   </picture>
 </h1>
 

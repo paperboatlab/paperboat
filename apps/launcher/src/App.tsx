@@ -5,14 +5,15 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   About,
-  AppMark,
   AppSettings,
   Dialog,
   DocsScope,
   HelpScope,
   GeneralSettings,
+  Icon,
   Key,
   Notifications,
+  PaperboatLogo,
   Pill,
   Rail,
   Search,
@@ -206,7 +207,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         icon: 'question',
         run: openDocs,
       },
-      {id: 'about', label: 'About Paperboat', group: 'Paperboat', icon: 'info', run: openAbout},
+      {id: 'about', label: 'About Paperboat', group: 'Paperboat', icon: 'mark-paperboat', run: openAbout},
       ...shot.commands.map(
         (c): SearchItem => ({
           id: c.id,
@@ -249,21 +250,26 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
     <DocsScope docs={docsAt()}>
       <div className="win frame">
         <header className="bar">
-          <span className="lk">
-            <AppMark app="paperboat" size={26} idle label="Paperboat" />
-            <span className="wm">Paperboat</span>
+          <span className="launcher-logo">
+            <PaperboatLogo />
+            <Icon name="mark-paperboat" className="launcher-logo-small" label="Paperboat" />
           </span>
-          <span className="wt">Launcher</span>
           <span className="bend">
             {page === 'apps' && (
               <>
                 {about && (
-                  <span className="tag">
+                  <span className="tag launcher-version">
                     paperboat {about.paperboat} · {about.channel}
                   </span>
                 )}
-                <Key icon="cloud-download" onClick={checkUpdates}>
-                  Check for updates
+                <Key
+                  className="launcher-update"
+                  icon="cloud-download"
+                  title="Check for updates"
+                  aria-label="Check for updates"
+                  onClick={checkUpdates}
+                >
+                  <span>Check for updates</span>
                 </Key>
               </>
             )}
@@ -286,7 +292,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
             {id: 'search', label: 'Commands', icon: 'search', keys: 'Ctrl K'},
             {id: 'settings', label: 'Settings', icon: 'a-settings', keys: 'Ctrl ,'},
             {id: 'help', label: 'Help', icon: 'question', keys: 'F1'},
-            {id: 'about', label: 'About', icon: 'info'},
+            {id: 'about', label: 'About', icon: 'mark-paperboat'},
           ]}
           onFoot={id =>
             id === 'about' ? openAbout() : id === 'help' ? openDocs() : id === 'settings' ? setSettings('general') : setSearch(true)

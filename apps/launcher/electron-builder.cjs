@@ -1,7 +1,7 @@
 // The Launcher's packages (pb#9): `npm run package -w @paperboat/launcher` → release/: rpm and deb x86_64 on
 // Linux, a dmg for Apple silicon on macOS. The desktop entry is linux/paperboat-launcher.desktop (electron-builder writes
 // Exec itself: /opt/paperboat-launcher/paperboat-launcher, linked as /usr/bin/paperboat-launcher), the icon
-// the kit's Paperboat mark (the build copies it to dist/renderer/marks). Everything runs from the bundled
+// the kit's sized Paperboat tiles (the build copies them to dist/renderer/marks). Everything runs from the bundled
 // dist/, so the package carries no node_modules.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,7 +28,7 @@ module.exports = {
   electronVersion: require('electron/package.json').version, // the installed one (package.json has a range)
   copyright: 'Copyright © Paperboat Lab (GPL-3.0-only)',
   directories: {output: 'release'},
-  files: ['dist/**/*', '!**/*.map', 'package.json'],
+  files: ['dist/**/*', '!**/*.map', '!**/icon.icns', 'package.json'],
   extraResources: [{from: '../../LICENSE', to: 'LICENSE'}],
   linux: {
     target: [
@@ -40,7 +40,7 @@ module.exports = {
     category: entry.Categories.replace(/;$/, ''),
     description: Comment,
     desktop: {entry},
-    icon: 'dist/renderer/marks/paperboat/icon.png',
+    icon: 'dist/renderer/marks/paperboat/desktop',
     maintainer: 'Paperboat Lab',
     artifactName: `paperboat-launcher-\${version}-${release}.\${arch}.\${ext}`,
   },
@@ -48,7 +48,7 @@ module.exports = {
     target: [{target: 'dmg', arch: 'arm64'}],
     category: 'public.app-category.developer-tools',
     minimumSystemVersion: '14.0', // the CLI's CMAKE_OSX_DEPLOYMENT_TARGET (package.yml): the Launcher can't run without it (pb#641)
-    icon: 'dist/renderer/marks/paperboat/icon.png',
+    icon: 'dist/renderer/marks/paperboat/icon.icns',
     identity: '-',
     hardenedRuntime: false, // ad hoc: Apple silicon runs signed code only; no Developer ID yet
     artifactName: 'paperboat-launcher-${version}-${arch}.${ext}',

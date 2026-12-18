@@ -20,7 +20,8 @@ fs.writeFileSync(
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:">
 <title>Paperboat Launcher</title>
-<link rel="icon" href="marks/paperboat/rest.webp">
+<link rel="icon" type="image/svg+xml" sizes="16x16" href="marks/paperboat/favicon-16.svg">
+<link rel="icon" type="image/svg+xml" sizes="24x24" href="marks/paperboat/favicon-24.svg">
 <link rel="stylesheet" href="main.css">
 </head>
 <body><div id="root"></div><script type="module" src="main.js"></script></body>
