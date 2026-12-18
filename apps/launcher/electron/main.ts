@@ -6,7 +6,18 @@
 // that page. A results file (`paperboat-launcher x.pbr`, the desktop's Open with) opens in the app that wrote it
 // (results.ts). No logic of its own.
 
-import {app, BrowserWindow, dialog, ipcMain, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents} from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeImage,
+  session,
+  shell,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from 'electron';
 import {spawn} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, openAsBlob, readFileSync, rmSync, watch} from 'node:fs';
 import {createServer} from 'node:net';
@@ -61,10 +72,18 @@ const samePage = (home: string, url: string) =>
   home.startsWith('http') ? new URL(url).origin === new URL(home).origin : fileOf(url) === home;
 
 const appOf = (title: string) => title.split(/[\s·]/)[0].toLowerCase();
-// a window's icon: its app's mark (the kit's marks/<app>/icon.png, copied with the page), else Paperboat's
-const iconFor = (title: string) => {
-  const own = join(__dirname, 'renderer', 'marks', appOf(title), 'icon.png');
-  return existsSync(own) ? own : join(__dirname, 'renderer', 'marks', 'paperboat', 'icon.png');
+const marks = join(__dirname, 'renderer', 'marks');
+// Use the separate desktop drawings at 1× and 2× for the Launcher window.
+const iconFor = (name: string) => {
+  if (name === 'paperboat') {
+    const desktop = join(marks, 'paperboat', 'desktop');
+    const icon = nativeImage.createEmpty();
+    icon.addRepresentation({scaleFactor: 1, buffer: readFileSync(join(desktop, '32x32.png'))});
+    icon.addRepresentation({scaleFactor: 2, buffer: readFileSync(join(desktop, '64x64.png'))});
+    return icon;
+  }
+  const own = join(marks, name, 'icon.png');
+  return existsSync(own) ? own : join(marks, 'generic.png');
 };
 
 // Linux: GNOME on Wayland takes a window's icon and dock place from the desktop entry its app id names. Chromium
@@ -183,7 +202,7 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
   if (entry) process.env.CHROME_DESKTOP = entry;
   const w = new BrowserWindow({
     title: opts.title,
-    icon: iconFor(opts.app ? opts.title : 'paperboat'),
+    icon: iconFor(opts.app ? appOf(opts.title) : 'paperboat'),
     width: 1440,
     height: 900,
     minWidth: MIN_WIDTH,
