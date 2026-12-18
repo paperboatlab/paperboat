@@ -151,9 +151,24 @@ test('My Hub: knobs.jl run in Julix shows drive and tone_hz in Simplicial with n
   await shot(page, info);
 });
 
-// Morph mode (paperboat-ui#116): a file another app opens (apps.toml `opens`) turns the window into that app; with
-// Settings › General › Open other apps' files: New window, it opens in a window of its own as before.
-test('a .md clicked in Julix turns the window into Malachite; New window opens a second window', async ({open, launcher}, info) => {
+// These two journeys exercise direct launches. Set the click policy before Julix starts,
+// after the worker's launcher fixture has reset the private profile.
+const direct = test.extend({
+  open: async ({open}, use) => {
+    const settings = join(env.PAPERBOAT_HOME, 'settings.json');
+    const was = existsSync(settings) ? readFileSync(settings, 'utf8') : null;
+    const original = was === null ? {version: 1} : JSON.parse(was);
+    try {
+      writeFileSync(settings, JSON.stringify({...original, otherFiles: 'app', open: 'morph'}));
+      await use(open);
+    } finally {
+      if (was === null) rmSync(settings, {force: true});
+      else writeFileSync(settings, was);
+    }
+  },
+});
+
+direct('a .md clicked in Julix turns the window into Malachite; New window opens a second window', async ({open, launcher}, info) => {
   test.setTimeout(300_000);
   const lab = join(root, 'work', 'morph');
   mkdirSync(join(lab, '.malachite'), {recursive: true});
@@ -174,28 +189,22 @@ test('a .md clicked in Julix turns the window into Malachite; New window opens a
   await julix.close();
   await stopAll();
 
-  // New window: today's way, a window of its own. settings.json as it was after, pass or fail
-  const settings = join(env.PAPERBOAT_HOME, 'settings.json'),
-    was = existsSync(settings) ? readFileSync(settings, 'utf8') : null;
-  writeFileSync(settings, JSON.stringify({...(was ? JSON.parse(was) : {version: 1}), open: 'window'}));
-  try {
-    const second = await openFolder(launcher, await open('julix'), lab);
-    const old = new Set(launcher.windows()),
-      since = browserLog().length;
-    await second.getByRole('treeitem', {name: /^step\.md/}).click();
-    const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+\/\?open=step\.md/, {since, title: 'Malachite', timeout: 60_000, old});
-    expect(second.url()).not.toMatch(/open=step\.md/); // Julix stays in its window
-    await shot(page, info, 'new-window');
-  } finally {
-    if (was === null) rmSync(settings, {force: true});
-    else writeFileSync(settings, was);
-  }
+  // Keep the direct click policy and change only the window choice.
+  const settings = join(env.PAPERBOAT_HOME, 'settings.json');
+  writeFileSync(settings, JSON.stringify({...JSON.parse(readFileSync(settings, 'utf8')), open: 'window'}));
+  const second = await openFolder(launcher, await open('julix'), lab);
+  const old = new Set(launcher.windows()),
+    since = browserLog().length;
+  await second.getByRole('treeitem', {name: /^step\.md/}).click();
+  const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+\/\?open=step\.md/, {since, title: 'Malachite', timeout: 60_000, old});
+  expect(second.url()).not.toMatch(/open=step\.md/); // Julix stays in its window
+  await shot(page, info, 'new-window');
 });
 
 // The hub's files and the way back (paperboat-ui#129): Julix opens a .psf, the window becomes Simplicial (morph mode);
 // the well's Files key opens the hub tree over the bay (Simplicial has no Files panel); Alt Left goes back to Julix
 // through the morph; Switch app… (Alt A) lists Simplicial, still running on the folder, and takes the window there again.
-test('Julix → Simplicial by a .psf, the hub tree, Alt Left back to Julix, Alt A to Simplicial again', async ({open, launcher}, info) => {
+direct('Julix → Simplicial by a .psf, the hub tree, Alt Left back to Julix, Alt A to Simplicial again', async ({open, launcher}, info) => {
   test.setTimeout(300_000);
   needsMachineToItself();
   const lab = join(root, 'work', 'hub-files');
