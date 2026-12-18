@@ -196,11 +196,21 @@ test("the kit's faces: the interface in Schibsted Grotesk, code in IBM Plex Mono
   expect(faces.loaded).toEqual([1, 1]);
 });
 
-test("the wordmark and an app's name are Funnel Display (the logo); the window's title and a card's head the body face (paperboat-ui#239)", async () => {
+test('the header loads the bundled wordmark and app cards use the kit typefaces (paperboat-ui#239)', async () => {
+  await expect(page).toHaveTitle('Paperboat Launcher');
+  const logo = page.locator('.win > .bar .launcher-logo img');
+  await expect(logo).toBeVisible();
+  await expect(logo).toHaveAttribute('alt', 'Paperboat');
+  await expect(logo).toHaveAttribute('src', /\/marks\/paperboat\/horizontal\.svg$/);
+  await logo.evaluate((img: HTMLImageElement) => img.decode());
+  await expect(logo).toHaveCSS('height', '20px');
+  const svg = readFileSync(join(here, '../dist/renderer/marks/paperboat/horizontal.svg'), 'utf8');
+  expect(svg).toContain('font-family:"Paperboat Wordmark";font-weight:600;src:url(data:font/woff2');
+  expect(svg).toContain('>paperboat</text>');
+
   await expect(page.locator('.acard .an').first()).toBeVisible();
-  const face = (s: string) => page.evaluate(s => getComputedStyle(document.querySelector(s)!).fontFamily, s);
-  for (const s of ['.win > .bar .wm', '.acard .an']) expect(await face(s)).toMatch(/^"?Funnel Display"?,/);
-  for (const s of ['.wt', '.detail-card-head b']) expect(await face(s)).toMatch(/^"?Schibsted Grotesk"?,/);
+  await expect(page.locator('.acard .an').first()).toHaveCSS('font-family', /^"?Funnel Display"?,/);
+  await expect(page.locator('.detail-card-head b').first()).toHaveCSS('font-family', /^"?Schibsted Grotesk"?,/);
   expect(
     await page.evaluate(async () => [
       (await document.fonts.load('400 22px "Funnel Display"')).length,
@@ -964,7 +974,7 @@ test('window keys: the bar is the title bar, its keys act on the window', async 
   await expect(keys.getByRole('button', {name: 'Restore'})).toBeVisible();
   await keys.getByRole('button', {name: 'Restore'}).click();
   await expect(keys.getByRole('button', {name: 'Maximize'})).toBeVisible();
-  await page.locator('.frame > .bar .wt').dblclick();
+  await page.locator('.frame > .bar .launcher-logo').dblclick();
   expect(await app.evaluate(() => (globalThis as {asked?: string[]}).asked)).toEqual(['maximize', 'unmaximize', 'maximize']);
 });
 
