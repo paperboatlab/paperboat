@@ -1,7 +1,7 @@
 // The Apps page over apps as packages (P9, pb#261; mockup M1) on Electron against the real CLI (build/paperboat): an
 // index of its own with two apps' packages, one installed from it (its archive from a folder standing in for https),
 // one not, and an app linked from a checkout. Each card says where its app came from; an app the kit has no mark for
-// shows its own icon, or the Paperboat mark; a card's package opens on the Packages page, where the app packages are
+// shows its own icon, or the generic Apps icon; a card's package opens on the Packages page, where the app packages are
 // first (Your apps) and one opens on the Apps page again.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
@@ -112,7 +112,7 @@ test.afterAll(async () => {
   removeHome(home);
 });
 
-test('each card says where its app came from; an app the kit has no mark for shows its own icon, else the Paperboat mark', async () => {
+test('cards name their source and show their own or a generic app icon', async () => {
   const patio = page.locator('.acard.app-patio'),
     tidal = page.locator('.acard.app-tidal'),
     mine = page.locator('.acard.app-mine');
@@ -124,13 +124,13 @@ test('each card says where its app came from; an app the kit has no mark for sho
   await expect(patio.locator('img.app-mark')).toHaveAttribute('src', /\/apps\/patio\/icon\.png\?v=0\.1\.0$/);
   await expect(patio.locator('img.app-mark')).toHaveClass(/\bown\b/);
   await expect(patio.getByRole('button', {name: /^Update/})).toHaveCount(0); // 0.1.0 is the index's newest (QA of 0.6.0, N6)
-  // in the index, not installed: Install, the index's version, and the Paperboat mark (no icon before install)
+  // in the index, not installed: Install, the index's version, and the generic app icon
   await expect(tidal).toContainText('in the index');
   await expect(tidal.locator('.af')).toContainText('lab · unsigned');
   await expect(tidal.locator('.af')).toContainText('tidal 0.2.0');
   await expect(tidal.locator('.af .more')).toHaveText('· 1 example'); // from the index, before install
   await expect(tidal.getByRole('button', {name: 'Install'})).toBeVisible();
-  await expect(tidal.locator('img.app-mark')).toHaveAttribute('src', /marks\/paperboat\/rest\.webp$/);
+  await expect(tidal.locator('.app-mark.still').getByRole('img', {name: 'Tidal'})).toBeVisible();
   // a checkout: yours, no package, no Update; it changes with your git
   await expect(mine.locator('.af')).toContainText('your checkout');
   await expect(mine.locator('.af')).toContainText('~/src/mine'.replace('~', home.replace(/^\/(home|Users)\/[^/]+/, '~')));
