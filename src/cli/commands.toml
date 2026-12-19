@@ -434,6 +434,13 @@ desc = "Versions of Paperboat, the daemon, apps and toolkits"
 group = "Paperboat"
 
 [[command]]
+id = "paperboat.share"
+name = "share"
+args = "<hub folder>"
+desc = "Serve a shared hub on loopback with one sign-in for its apps"
+group = "Paperboat"
+
+[[command]]
 id = "paperboat.help"
 name = "help"
 args = "[<command>]"

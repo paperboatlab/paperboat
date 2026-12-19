@@ -1,0 +1,104 @@
+// One loopback listener per shared hub. Backends have dedicated private ports and
+// must reject a direct browser request before we send them any participant data.
+import {spawn, type ChildProcess} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {once} from 'node:events';
+import {realpathSync} from 'node:fs';
+import net from 'node:net';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {pathToFileURL} from 'node:url';
+import {gateway} from './gateway.ts';
+
+const host = '127.0.0.1';
+async function freePort() {
+  const listener = net.createServer().listen(0, host);
+  await once(listener, 'listening');
+  const address = listener.address() as net.AddressInfo;
+  listener.close();
+  await once(listener, 'close');
+  return address.port;
+}
+const children = new Set<ChildProcess>();
+let stopping = false;
+function stop(status: number) {
+  if (stopping) return;
+  stopping = true;
+  for (const child of children) child.kill();
+  const timer = setTimeout(() => {
+    for (const child of children) child.kill('SIGKILL');
+    process.exit(status);
+  }, 2000);
+  if (!children.size) process.exit(status);
+  for (const child of children)
+    child.once('exit', () => {
+      if (!children.size) {
+        clearTimeout(timer);
+        process.exit(status);
+      }
+    });
+}
+process.once('SIGTERM', () => stop(0));
+process.once('SIGINT', () => stop(0));
+async function start() {
+  const root = realpathSync(process.argv[2]);
+  const apps = join(process.env.PAPERBOAT_HOME!, 'apps');
+  const mal = join(apps, 'malachite'),
+    simp = join(apps, 'simplicial');
+  const moduleAt = (name: string) => import(pathToFileURL(join(mal, 'server', name + '.ts')).href);
+  const {peek} = await moduleAt('hub');
+  const {ensureCode, readCode, spoken, codeFile} = await moduleAt('shareCode');
+  const hub = peek(root);
+  if (!hub?.id || !hub.name) throw Error('Choose a registered hub folder.');
+  const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
+  const token = randomBytes(32).toString('hex');
+  const ports = {malachite: await freePort(), simplicial: await freePort()},
+    station = await freePort();
+  const origin = 'http://' + host + ':' + port;
+  const server = gateway([{id: hub.id, name: hub.name, token, ports, station, readCode: () => readCode(root)}], origin);
+  function run(program: string, args: string[], backend: boolean) {
+    const child = spawn(program, args, {
+      cwd: root,
+      env: {
+        ...process.env,
+        PAPERBOAT_ROOT: simp,
+        PAPERBOAT_NO_SCRATCHPAD: '1',
+        PAPERBOAT_STATION_TOKEN: backend ? undefined : token,
+        PAPERBOAT_GATEWAY_TOKEN: backend ? token : undefined,
+      },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    children.add(child);
+    child.on('error', () => {
+      children.delete(child);
+      console.error('Could not start', program);
+      stop(1);
+    });
+    child.once('exit', () => {
+      children.delete(child);
+      if (!stopping) stop(1);
+    });
+  }
+  run(process.execPath, [join(mal, 'server/main.ts'), root, '--port', String(ports.malachite)], true);
+  run(join(simp, 'bin/simplicial-engine'), ['web', 'start', '--host', host, '--port', String(ports.simplicial), '--folder', root], true);
+  run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
+  for (const address of [...Object.values(ports), station]) {
+    for (let i = 0; ; i++) {
+      const reply = await fetch('http://' + host + ':' + address + '/', {redirect: 'manual', signal: AbortSignal.timeout(1000)}).catch(
+        () => null,
+      );
+      if (reply?.status === 403) break;
+      if (reply || i >= 100) throw Error('Both installed apps must support shared hub sign-in.');
+      await delay(100);
+    }
+  }
+  const code = ensureCode(root);
+  server.listen(port, host);
+  await once(server, 'listening');
+  console.log('Shared hub', origin + '/h/' + hub.id + '/');
+  console.log('Developer code', process.stdout.isTTY ? spoken(code) : 'in ' + codeFile(root));
+}
+start().catch(e => {
+  console.error('paperboat share:', e.message);
+  stop(1);
+});
