@@ -243,23 +243,24 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     }
     function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
       const {s} = lookup(req);
-      if (
-        !s ||
-        !hub.station ||
-        req.url !== base + '/simplicial/ws/station/' + hub.station ||
-        req.headers.upgrade?.toLowerCase() !== 'websocket'
-      )
-        return socket.destroy();
+      if (!s || req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket') return socket.destroy();
+      // The window already has an authenticated event stream. Malachite checks it
+      // against this session before accepting the upgrade or delivering edits.
+      const mount = base + '/malachite';
+      const edit = req.url?.startsWith(mount + '/') ? req.url.slice(mount.length) : '';
+      const note = /^\/api\/live\/socket\?window=[\w-]{8,64}$/.test(edit);
+      if (!note && (!hub.station || req.url !== base + '/simplicial/ws/station/' + hub.station)) return socket.destroy();
       const request = http.request({
         host,
-        port: hub.station,
-        path: '/',
+        port: note ? hub.ports.malachite : hub.station,
+        path: note ? edit : '/',
         headers: {
           ...pick(req.headers, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
           Connection: 'Upgrade',
           Upgrade: 'websocket',
-          'X-Paperboat-Station-Token': hub.token,
-          Origin: 'http://127.0.0.1:' + hub.station,
+          ...(note
+            ? {'X-Paperboat-Gateway': hub.token, 'X-Paperboat-Hub-Id': hub.id, 'X-Paperboat-Session-Id': s.id}
+            : {'X-Paperboat-Station-Token': hub.token, Origin: 'http://127.0.0.1:' + hub.station}),
         },
       });
       const stop = () => {
