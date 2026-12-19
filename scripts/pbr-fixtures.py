@@ -616,6 +616,49 @@ def check_api(errors):
     return n
 
 
+def check_results(where, files, manifest, errors):
+    """Results 1.1 checks (results.md): labels match shape, events.csv signal cells name a declared signal,
+    and kind_version is at least 1.1 when any 1.1 feature is used."""
+    if manifest.get('kind') != 'results':
+        return
+    kv = manifest.get('kind_version', '')
+    m = re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', kv)
+    if not m:
+        return
+    ver = (int(m.group(1)), int(m.group(2)))
+    if ver[0] != 1:
+        return
+    section = manifest.get('results')
+    if not isinstance(section, dict):
+        return
+    signals = [s for s in section.get('signal', []) if isinstance(s, dict)]
+    signal_ids = {s['id'] for s in signals if isinstance(s.get('id'), str)}
+    uses_1_1 = []
+    for i, s in enumerate(signals):
+        if 'start_date' in s:
+            uses_1_1.append(f'results.signal[{i}].start_date')
+        if 'labels' in s:
+            uses_1_1.append(f'results.signal[{i}].labels')
+            shape = s.get('shape')
+            if isinstance(shape, list) and all(isinstance(d, int) and not isinstance(d, bool) and d >= 1 for d in shape):
+                if len(s['labels']) != math.prod(shape):
+                    errors.append(f'{where}: results.signal[{i}] has {len(s["labels"])} labels for shape {shape}')
+    if 'events.csv' in files and manifest.get('state') == 'complete':
+        try:
+            rows = parse_csv(files['events.csv'].decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            rows = []
+        if rows and 'signal' in rows[0]:
+            uses_1_1.append('events.csv signal column')
+            col = rows[0].index('signal')
+            for r_idx, row in enumerate(rows[1:], 2):
+                sig = row[col] if col < len(row) else None
+                if sig is not None and sig not in signal_ids:
+                    errors.append(f'{where}: events.csv:{r_idx} names signal {sig!r}, not in results.signal')
+    if uses_1_1 and ver < (1, 1):
+        errors.append(f'{where}: uses {", ".join(uses_1_1)} with kind_version {kv}, needs at least 1.1')
+
+
 def cmd_check(_):
     import jsonschema  # noqa: PLC0415: only check needs it
 
@@ -634,6 +677,7 @@ def cmd_check(_):
         check_parts(case, form, manifest, errors)
         if manifest is not None:
             check_edits(f'{os.path.relpath(case, ROOT)}/{form}', files, manifest, errors)
+            check_results(f'{os.path.relpath(case, ROOT)}/{form}', files, manifest, errors)
             if '/write/' in case.replace(os.sep, '/'):
                 check_listed(f'{os.path.relpath(case, ROOT)}/{form}', files, manifest, errors)
         if form == 'folder':

@@ -33,7 +33,7 @@ bool contains(const std::vector<std::string>& v, const std::string& k) {
 
 }  // namespace
 
-// What a reader of results 1.0 doesn't know (results.md, "Newer files"): keys, table kinds, signal types and columns
+// What a reader of results 1.1 doesn't know (results.md, "Newer files"): keys, table kinds, signal types and columns
 // no signal names.
 std::vector<std::string> results_unknown(const Container& c) {
   std::vector<std::string> found;
@@ -254,7 +254,7 @@ std::optional<double> double_cell(const Cell& c) {
 std::vector<Event> Results::events() const {
   std::vector<Event> out;
   each_row(container, "events.csv", [&](auto cell) {
-    out.push_back({double_cell(cell("t")), cell("kind"), cell("name"), cell("value"), cell("note")});
+    out.push_back({double_cell(cell("t")), cell("kind"), cell("name"), cell("value"), cell("note"), cell("signal")});
   });
   return out;
 }
@@ -378,6 +378,12 @@ std::string now_utc() {
   return b;
 }
 
+bool uses_results_1_1(const Value& manifest) {
+  for (const Value* s : items(manifest, "signal"))
+    if (s->contains("start_date") || s->contains("labels")) return true;
+  return false;
+}
+
 }  // namespace
 
 void ResultsWriter::TableRows::append(const std::vector<Datum>& row) {
@@ -397,9 +403,10 @@ void ResultsWriter::TableRows::append(const std::vector<Datum>& row) {
 }
 
 ResultsWriter::ResultsWriter(const std::filesystem::path& target, Value manifest, std::size_t copy_limit)
-    : manifest_(std::move(manifest)), copy_limit_(copy_limit) {
+    : manifest_(std::move(manifest)), caller_kind_version_(manifest_.contains("kind_version")), copy_limit_(copy_limit) {
   manifest_.set("kind", "results");
-  if (!manifest_.contains("kind_version")) manifest_.set("kind_version", std::string(kResultsVersion));
+  if (!caller_kind_version_)
+    manifest_.set("kind_version", uses_results_1_1(manifest_) ? std::string(kResultsVersion) : std::string("1.0"));
   if (!manifest_.contains("created")) manifest_.set("created", Value::datetime(now_utc()));
   if (!manifest_.contains("origin")) {
     Value origin;
@@ -540,10 +547,17 @@ void ResultsWriter::add(const std::string& path, std::string_view data, const st
 }
 
 void ResultsWriter::events(const std::vector<Event>& rows) {
+  const bool has_signal = std::any_of(rows.begin(), rows.end(), [](const Event& e) { return e.signal.has_value(); });
+  if (has_signal && !caller_kind_version_) manifest_.set("kind_version", std::string(kResultsVersion));
   auto& f = w_->append("events.csv", "text/csv", "events");
-  f << format_row(Row(kEventsHeader.begin(), kEventsHeader.end()));
-  for (const auto& e : rows)
-    f << format_row({e.t ? Cell(format_double(*e.t)) : Cell(), e.kind, e.name, e.value, e.note});
+  Row header(kEventsHeader.begin(), kEventsHeader.end());
+  if (has_signal) header.emplace_back("signal");
+  f << format_row(header);
+  for (const auto& e : rows) {
+    Row row = {e.t ? Cell(format_double(*e.t)) : Cell(), e.kind, e.name, e.value, e.note};
+    if (has_signal) row.push_back(e.signal);
+    f << format_row(row);
+  }
 }
 
 void ResultsWriter::parameters(const std::vector<Parameter>& rows) {
@@ -577,6 +591,7 @@ void ResultsWriter::log(const std::vector<LogLine>& rows) {
 
 void ResultsWriter::close(Form form) {
   for (const auto& [id, rows] : tables_) table_entry(id).set("rows", rows->rows());
+  if (!caller_kind_version_ && uses_results_1_1(manifest_)) manifest_.set("kind_version", std::string(kResultsVersion));
   w_->manifest = manifest_;
   w_->close(form);
 }
@@ -727,7 +742,14 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
     if (!t.kept) gone.insert(t.part);
     else if (!t.drop.empty() || range) anew.insert(t.part);
   }
-  if (range && c.parts.contains("events.csv")) anew.insert("events.csv");
+  if (c.parts.contains("events.csv")) {
+    if (range) {
+      anew.insert("events.csv");
+    } else if (!dropped.empty()) {
+      const auto header = c.csv("events.csv").header();
+      if (column_of(header, "signal") < header.size()) anew.insert("events.csv");
+    }
+  }
   if (!subset.drop_parameters.empty() && c.parts.contains("parameters.csv")) anew.insert("parameters.csv");
 
   Writer w(target, manifest, c.kind_spec);
@@ -790,14 +812,18 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
       Rows rows = c.csv("events.csv");
       const auto& header = rows.header();
       out << format_row(Row(header.begin(), header.end()));
-      const std::size_t ti = column_of(header, "t"), ki = column_of(header, "kind");
+      const std::size_t ti = column_of(header, "t"), ki = column_of(header, "kind"), si = column_of(header, "signal");
       Row row;
       while (rows.next(row)) {
-        // the run's stop stays wherever it falls: it says how the run ended
-        const bool stop = ki < row.size() && row[ki] && *row[ki] == "stop";
-        const bool timed = ti < row.size() && row[ti];
-        const auto x = time_of(row, ti);
-        if (stop || !timed || (x && *x >= range->first && *x <= range->second)) out << format_row(row);
+        if (si < row.size() && row[si] && dropped.contains(*row[si])) continue;
+        if (range) {
+          // the run's stop stays wherever it falls: it says how the run ended
+          const bool stop = ki < row.size() && row[ki] && *row[ki] == "stop";
+          const bool timed = ti < row.size() && row[ti];
+          const auto x = time_of(row, ti);
+          if (!(stop || !timed || (x && *x >= range->first && *x <= range->second))) continue;
+        }
+        out << format_row(row);
       }
     }
     if (anew.contains("parameters.csv")) {

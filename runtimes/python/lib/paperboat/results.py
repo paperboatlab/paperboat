@@ -26,7 +26,7 @@ import platform
 
 from . import pbr
 
-KIND_VERSION = '1.0'
+KIND_VERSION = '1.1'
 TABLE_KINDS = {'variable', 'fixed', 'changes'}
 TYPES = {'f64', 'i64', 'bool', 'text'}
 PRIMARY_ROLES = {'flow', 'model', 'script', 'cell'}
@@ -42,7 +42,7 @@ KEYS = {
     ('results', 'solver'): ['name', 'rtol', 'atol', 'dt', 'max_step'],
     ('results', 'table'): ['id', 'part', 'kind', 'unit', 'dt', 'rows'],
     ('results', 'signal'): ['id', 'table', 'name', 'unit', 'display_unit', 'path', 'description', 'type',
-                            'interpolation', 'shape', 'tolerance'],
+                            'interpolation', 'shape', 'labels', 'start_date', 'tolerance'],
     ('results', 'signal', 'tolerance'): ['rtol', 'atol'],
     ('results', 'view'): ['name', 'mode', 'signals', 'x', 'y', 'cursors', 'display_units', 'hidden'],
 }
@@ -67,7 +67,7 @@ def _items(m, key):
 
 
 def _unknown(c):
-    """What a reader of results 1.0 doesn't know (results.md, "Newer files"): keys, table kinds, signal types and
+    """What a reader of results 1.1 doesn't know (results.md, "Newer files"): keys, table kinds, signal types and
     columns no signal names."""
     found = []
     section = c.manifest.get('results', {})
@@ -359,6 +359,10 @@ class TableRows:
         self._f.flush()
 
 
+def _uses_1_1(m):
+    return any('start_date' in s or 'labels' in s for s in _items(m, 'signal') if isinstance(s, dict))
+
+
 class ResultsWriter:
     """Writes a results file (results.md). `manifest` is what the caller gives: the container's keys and [results]
     with its tables and signals, without what the writer adds (each table's `part` and `rows`, a copied source's
@@ -369,7 +373,10 @@ class ResultsWriter:
 
     def __init__(self, target, manifest=None, copy_limit=COPY_LIMIT):
         m = copy.deepcopy(manifest or {})
-        m['kind'], m['kind_version'] = 'results', m.get('kind_version', KIND_VERSION)
+        self._caller_kind_version = 'kind_version' in m
+        m['kind'] = 'results'
+        if not self._caller_kind_version:
+            m['kind_version'] = KIND_VERSION if _uses_1_1(m) else '1.0'
         m.setdefault('created', datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0))
         m.setdefault('origin', default_origin())
         section = m.setdefault('results', {})
@@ -472,8 +479,12 @@ class ResultsWriter:
             f.write(pbr.format_row([cell(h, row.get(h)) for h in header]))
 
     def events(self, rows):
-        """events.csv: rows of t, kind, name, value, note."""
-        self._part('events.csv', 'events', EVENTS_HEADER, rows,
+        """events.csv: rows of t, kind, name, value, note, and optional signal (1.1)."""
+        has_signal = any(row.get('signal') is not None for row in rows)
+        if has_signal and not self._caller_kind_version:
+            self.manifest['kind_version'] = KIND_VERSION
+        header = EVENTS_HEADER + (['signal'] if has_signal else [])
+        self._part('events.csv', 'events', header, rows,
                    lambda h, v: _cell(v, 'f64') if h == 't' else None if v is None else str(v))
 
     def parameters(self, rows):
@@ -505,6 +516,8 @@ class ResultsWriter:
     def close(self, form='zip'):
         for table_id, rows in self._tables.items():
             rows.entry['rows'] = rows.rows
+        if not self._caller_kind_version and _uses_1_1(self.manifest):
+            self.manifest['kind_version'] = KIND_VERSION
         self._w.manifest = self.manifest
         self._w.close(form)
 

@@ -673,6 +673,8 @@ TEST_CASE("pbr service: every read fixture through the service gives what the li
           for (std::size_t i = 0; i < lib.size(); ++i) {
             if (lib[i].t) CHECK(ev["rows"][i]["t"].is_number() == std::isfinite(*lib[i].t));
             CHECK(ev["rows"][i]["name"] == (lib[i].name ? json(*lib[i].name) : json(nullptr)));
+            if (ev["rows"][i].contains("signal"))
+              CHECK(ev["rows"][i]["signal"] == (lib[i].signal ? json(*lib[i].signal) : json(nullptr)));
           }
         }
         if (c.has("parameters.csv")) {

@@ -170,6 +170,39 @@ n = { deep = [1, 2] }
         with self.assertRaises(pbr.PbrError):
             pbr.dump_manifest({'kind': 'x', 'n': 1 << 64})
 
+    def test_results_1_1_series(self):
+        plain = self.path('plain.pbr')
+        results.save(plain, {'t': [0.0, 1.0], 'x': [1.0, 2.0]}, MANIFEST,
+                     events=[{'t': 0.5, 'kind': 'mode', 'name': 'a'}])
+        r0 = results.load(plain)
+        self.assertEqual(r0.manifest['kind_version'], '1.0')
+        self.assertEqual(r0.events, [{'t': 0.5, 'kind': 'mode', 'name': 'a', 'value': None, 'note': None}])
+
+        series_path = self.path('series.pbr')
+        m = dict(MANIFEST, results={
+            'table': [{'id': 'main', 'kind': 'fixed', 'dt': 0.5}],
+            'signal': [
+                {'id': 'pos', 'table': 'main', 'unit': 'm', 'shape': [2], 'labels': ['x', 'y']},
+                {'id': 'temp', 'table': 'main', 'unit': 'K',
+                 'start_date': datetime.datetime(2026, 12, 14, 9, 0, 0, tzinfo=datetime.timezone.utc)},
+            ],
+        })
+        results.save(series_path, {'t': [0.0, 0.5], 'pos[1]': [0.0, 1.0], 'pos[2]': [2.0, 3.0], 'temp': [293.15, 294.5]},
+                     m, events=[
+                         {'t': 0.5, 'kind': 'crossing', 'name': 'peak', 'signal': 'temp'},
+                         {'t': 1.0, 'kind': 'stop', 'name': 'stop', 'signal': None},
+                     ])
+        r1 = results.load(series_path)
+        self.assertEqual(r1.manifest['kind_version'], '1.1')
+        self.assertEqual(r1.unknown, [])
+        self.assertEqual(r1.signals['pos']['labels'], ['x', 'y'])
+        self.assertEqual(r1.signals['temp']['start_date'],
+                         datetime.datetime(2026, 12, 14, 9, 0, 0, tzinfo=datetime.timezone.utc))
+        self.assertEqual(r1.events, [
+            {'t': 0.5, 'kind': 'crossing', 'name': 'peak', 'value': None, 'note': None, 'signal': 'temp'},
+            {'t': 1.0, 'kind': 'stop', 'name': 'stop', 'value': None, 'note': None, 'signal': None},
+        ])
+
     def test_to_pandas(self):
         try:
             import pandas  # noqa: F401
