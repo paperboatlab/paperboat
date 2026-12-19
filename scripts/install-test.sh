@@ -113,8 +113,7 @@ step version sh -c "$pb --version | grep -Fx 'paperboat $version'"
 step daemon daemon_cycle
 step 'channel beta' $pb channel beta
 for app in simplicial malachite articula julix; do
-  if [ "$app$(uname)" = simplicialDarwin ]; then results+=("app install simplicial|skip: no macOS release (install.md)")
-  else step "app install $app" $pb app install "$app"; fi
+  step "app install $app" $pb app install "$app"
 done
 step 'example open' example_open
 if [ "$(uname)" = Darwin ]; then step 'launcher starts' launcher_starts
