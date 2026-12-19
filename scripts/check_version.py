@@ -2,7 +2,7 @@
 """usage: scripts/check_version.py : main's version is above the latest release tag, and every file holding it agrees
 
 The version lives in CMakeLists.txt (`project(paperboat VERSION x.y.z)`; main builds it as x.y.z-dev, a tag sets the
-rest), apps/cli/package.json, apps/launcher/package.json and their entries in package-lock.json. After a release is
+rest), apps/cli/package.json, apps/launcher/package.json, apps/share/package.json and their entries in package-lock.json. After a release is
 tagged, main moves to the next x.y.z: until it does, main's builds (x.y.z-0.dev) sort below the release, and dnf or apt
 take an upgrade to them for a downgrade (QA of 0.5.0, B9). Needs the tags (actions/checkout's fetch-depth: 0).
 Exits 1 and says what to change.
@@ -38,10 +38,10 @@ def held() -> dict[str, str]:
     cmake = (ROOT / "CMakeLists.txt").read_text()
     m = re.search(r"^project\(paperboat VERSION ([0-9.]+)", cmake, re.M)
     out["CMakeLists.txt"] = m[1] if m else "(none)"
-    for app in ("cli", "launcher"):
+    for app in ("cli", "launcher", "share"):
         out[f"apps/{app}/package.json"] = json.loads((ROOT / "apps" / app / "package.json").read_text())["version"]
     lock = json.loads((ROOT / "package-lock.json").read_text())["packages"]
-    for app in ("cli", "launcher"):
+    for app in ("cli", "launcher", "share"):
         out[f"package-lock.json apps/{app}"] = lock[f"apps/{app}"]["version"]
     return out
 
@@ -67,7 +67,7 @@ def main() -> int:
     main_version = f"{version}-dev"  # CMakeLists' PAPERBOAT_PRERELEASE off a tag
     if key(main_version) <= key(latest):
         print(f"check_version.py: main is {main_version}, not above the latest tag v{latest}: its packages would sort below the "
-              f"release's. Move main to the next version (CMakeLists.txt, apps/cli and apps/launcher package.json, npm install "
+              f"release's. Move main to the next version (CMakeLists.txt, apps/cli, apps/launcher and apps/share package.json, npm install "
               f"--package-lock-only).", file=sys.stderr)
         return 1
     print(f"main is {main_version}, above the latest tag v{latest}")

@@ -8775,6 +8775,23 @@ bool group_help(const std::string& w, bool json_out) {
   return true;
 }
 
+int share_hub(Args& a) {
+  if (a.pos.size() != 1 || a.json_out) {
+    std::cerr << "usage: paperboat share <hub folder>\n";
+    return 2;
+  }
+  const auto prefix = paths::exe_dir().parent_path();
+  for (const auto& script : {prefix / "share/paperboat/share/main.mjs", prefix / "apps/share/dist/main.mjs"}) {
+    if (!fs::is_regular_file(script)) continue;
+    ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
+    ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
+    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), static_cast<char*>(nullptr));
+    break;
+  }
+  std::cerr << "paperboat: sharing needs the shared hub server and Node 22.18 or later\n";
+  return 1;
+}
+
 // The terminal UI (apps/cli, bundled to share/paperboat/cli/main.js; dist/main.js in a checkout's
 // build): exec node on it with PAPERBOAT_BIN set. Returns only when it can't run: then the help.
 void launch_tui() {
@@ -8994,7 +9011,7 @@ int with_report(Args& a, const Handler& run) {
 
 const std::map<std::string, Handler>& handlers() {
   static const std::map<std::string, Handler> h = {
-      {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update}, {"app.uninstall", app_uninstall}, {"app.check", app_check}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs}, {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info}, {"example.list", example_list}, {"example.search", example_search}, {"example.check", example_check}, {"example.open", example_open}, {"example.copy", example_copy}, {"runtime.list", runtime_list}, {"module.build", module_build}, {"module.toolkits", module_toolkits}, {"runtime.pull", runtime_pull}, {"runtime.machine", runtime_machine}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats}, {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune}, {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }}, {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }}, {"package.doctor", package_doctor}, {"package.status", package_status}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack}, {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"package.check", package_check}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list}, {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon}, {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}, {"pbr.inspect", pbr_command}, {"pbr.check", pbr_command}, {"pbr.kinds", pbr_command}};
+      {"paperboat.share", share_hub}, {"app.list", app_list}, {"app.open", app_open}, {"app.install", app_install}, {"app.update", app_update}, {"app.uninstall", app_uninstall}, {"app.check", app_check}, {"app.stop", app_stop}, {"session.list", session_list}, {"session.logs", session_logs}, {"session.restart", session_restart}, {"session.stop", session_stop}, {"toolkit.list", toolkit_list}, {"toolkit.info", toolkit_info}, {"example.list", example_list}, {"example.search", example_search}, {"example.check", example_check}, {"example.open", example_open}, {"example.copy", example_copy}, {"runtime.list", runtime_list}, {"module.build", module_build}, {"module.toolkits", module_toolkits}, {"runtime.pull", runtime_pull}, {"runtime.machine", runtime_machine}, {"runtime.ps", runtime_ps}, {"runtime.stats", runtime_stats}, {"runtime.logs", runtime_logs}, {"runtime.interrupt", runtime_interrupt}, {"runtime.prune", runtime_prune}, {"runtime.events", runtime_events}, {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }}, {"package.add", [](Args& a) { return package_old_form(a, "add"); }}, {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }}, {"package.doctor", package_doctor}, {"package.status", package_status}, {"package.new", package_new}, {"package.make", package_make}, {"package.update", package_update}, {"package.pack", package_pack}, {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }}, {"package.provides", package_provides}, {"package.check", package_check}, {"index.list", index_list}, {"index.add", index_add}, {"index.remove", index_remove}, {"index.update", index_update}, {"package.info", package_info}, {"package.install", package_install}, {"addon.kinds", addon_kinds}, {"addon.add", addon_add}, {"addon.remove", addon_remove}, {"addon.list", addon_list}, {"paperboat.update", paperboat_update}, {"paperboat.channel", paperboat_channel}, {"paperboat.settings", paperboat_settings}, {"paperboat.daemon", paperboat_daemon}, {"paperboat.launcher", paperboat_launcher}, {"paperboat.about", paperboat_about}, {"paperboat.help", paperboat_help}, {"pbr.inspect", pbr_command}, {"pbr.check", pbr_command}, {"pbr.kinds", pbr_command}};
   return h;
 }
 

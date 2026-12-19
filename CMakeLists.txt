@@ -189,6 +189,7 @@ install(DIRECTORY runtimes/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/runti
 install(FILES apps.toml kinds.toml indexes.toml DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat COMPONENT cli)
 # The terminal UI, when built (npm ci && npm run build -w @paperboat/cli): `paperboat` on a terminal runs it.
 install(FILES apps/cli/dist/main.js DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/cli COMPONENT cli OPTIONAL)
+install(DIRECTORY apps/share/dist/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/share COMPONENT cli OPTIONAL)
 
 include(CMakePackageConfigHelpers)
 set(PAPERBOAT_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/paperboat)
