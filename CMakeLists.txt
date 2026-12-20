@@ -113,8 +113,18 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   endif()
   set(PAPERBOAT_NO_INSTALLED_TOOLKITS ON)  # this machine's toolkits never go into the host
   find_package(Paperboat 0.2 CONFIG REQUIRED)
+endif()
+
+# The .pbr container and its results kind (src/pbr, include/paperboat/pbr; paperboat::pbr in paperboat-devel), its
+# kinds from the registry in docs/pbr/kinds.
+add_subdirectory(src/pbr)
+
+if(PAPERBOAT_SIMPLICIAL_SDK)
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
+  # Use the PBR header that matches the library imported by Simplicial's SDK.
+  target_compile_definitions(paperboat-station PRIVATE
+    PAPERBOAT_PBR_RESULTS_HEADER="${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/results.hpp")
   install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
   # What it links in, with their licences beside it: Wasmtime (Apache-2.0 WITH LLVM-exception), and Simplicial's SDK
   # (GPL-3.0-only) with its own (SUNDIALS, Boost.Math, pocketfft, IXWebSocket; scripts/station_host_sdk.sh)
@@ -125,11 +135,6 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   install(DIRECTORY ${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_DATADIR}/doc/paperboat/ DESTINATION ${PAPERBOAT_STATION_DOCDIR}/simplicial
           COMPONENT cli)
 endif()
-
-# The .pbr container and its results kind (src/pbr, include/paperboat/pbr; paperboat::pbr in paperboat-devel), its
-# kinds from the registry in docs/pbr/kinds. After the station host's find_package: Simplicial's SDK of before the move
-# carries a paperboat::pbr of its own, which paperboat-station keeps.
-add_subdirectory(src/pbr)
 
 # The pbr service (src/pbrd, docs/pbr/api.md): its routes as a library, which `paperboat pbr …` also calls when no
 # service runs, and paperboat-pbr, the helper paperboatd starts that serves them on pbr.sock. HTTP/1.1 is cpp-httplib's

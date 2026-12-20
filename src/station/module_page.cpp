@@ -2,6 +2,7 @@
 #include "module_page.hpp"
 
 #include <paperboat/core/sample.hpp>
+#include PAPERBOAT_PBR_RESULTS_HEADER
 #include <paperboat/system.h>
 
 #include <wasi.h>
@@ -12,11 +13,13 @@
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -160,6 +163,50 @@ class Instance {
   int32_t page() const { return page_; }
   bool broken() const { return broken_; }
 
+  bool has_page_data() {
+    return has_function("pb_page_data") && has_function("pb_page_data_discard");
+  }
+
+  void page_data(const std::string& node, const std::vector<double>& times, const std::vector<double>& values,
+                 uint32_t rows, uint32_t columns, int32_t interpolation) {
+    if (rows == 0 || columns == 0 || rows > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+        columns > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) || rows != times.size() ||
+        static_cast<std::size_t>(rows) > std::numeric_limits<std::size_t>::max() / columns ||
+        values.size() != static_cast<std::size_t>(rows) * columns)
+      throw std::runtime_error("the station's module input has invalid dimensions");
+    std::vector<int32_t> allocated;
+    struct Release {
+      Instance& instance;
+      std::vector<int32_t>& addresses;
+      ~Release() {
+        for (const int32_t address : addresses) {
+          try {
+            instance.free(address);
+          } catch (...) {
+            // A trapped module is replaced before another run; its store owns these allocations meanwhile.
+          }
+        }
+      }
+    } release{*this, allocated};
+    const auto put_bytes = [&](const void* bytes, size_t count) {
+      const int32_t address = put(std::string_view(static_cast<const char*>(bytes), count));
+      if (address) allocated.push_back(address);
+      return address;
+    };
+    const int32_t name = put(node);
+    if (name) allocated.push_back(name);
+    const int32_t t = put_bytes(times.data(), times.size() * sizeof(double));
+    const int32_t v = put_bytes(values.data(), values.size() * sizeof(double));
+    const int32_t status = i32("pb_page_data", {I(page_), I(name), I(static_cast<int32_t>(node.size())), I(t), I(v),
+                                                I(static_cast<int32_t>(rows)), I(static_cast<int32_t>(columns)),
+                                                I(interpolation)});
+    if (status != PB_OK) throw std::runtime_error("pb_page_data: " + error());
+  }
+
+  void discard_page_data() {
+    if (i32("pb_page_data_discard", {I(page_)}) != PB_OK) throw std::runtime_error("pb_page_data_discard: " + error());
+  }
+
   // A pb_page_* call whose answer is text, parsed. Throws Trapped, or std::runtime_error with pb_error for a refusal.
   json answer(const char* name, std::initializer_list<std::string_view> texts, std::initializer_list<wasmtime_val_t> after = {}) {
     std::vector<int32_t> placed;
@@ -236,6 +283,11 @@ class Instance {
     if (n == 0) return std::nullopt;
     return result;
   }
+  bool has_function(const char* name) {
+    wasmtime_extern_t function;
+    return wasmtime_instance_export_get(cx_, &instance_, name, std::strlen(name), &function) &&
+           function.kind == WASMTIME_EXTERN_FUNC;
+  }
   std::optional<wasmtime_val_t> call(const char* name, std::initializer_list<wasmtime_val_t> args) {
     return call(name, std::span<const wasmtime_val_t>(args.begin(), args.size()));
   }
@@ -250,6 +302,8 @@ class Instance {
   // Text into the module's memory (pb_alloc): its address there, 0 for none.
   int32_t put(std::string_view t) {
     if (t.empty()) return 0;
+    if (t.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max()))
+      throw std::runtime_error("the station's module input is too large");
     const int32_t at = i32("pb_alloc", {I(static_cast<int32_t>(t.size()))});
     if (at == 0) throw std::runtime_error("the station's module has no memory left for " + std::to_string(t.size()) + " bytes");
     bounds(at, t.size());
@@ -423,6 +477,114 @@ void say_failed(const core::Emit& emit, const std::string& id, const std::string
   emit({{"type", "run.finished"}, {"run", id}, {"status", "failed"}, {"error", why}});
 }
 
+struct PageSeriesData {
+  std::string node, file, signal;
+  std::vector<double> times, values;
+  uint32_t rows = 0, columns = 0;
+  int32_t interpolation = PB_TABLE_LINEAR;
+};
+
+bool under(const fs::path& path, const fs::path& root) {
+  const fs::path relative = path.lexically_relative(root);
+  return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+}
+
+fs::path series_file(const fs::path& base, const std::string& file, const std::string& node, const std::string& signal) {
+  const fs::path requested(file);
+  if (requested.empty() || requested.is_absolute())
+    throw std::runtime_error("From series " + node + ": file '" + file + "' for signal '" + signal + "' must be a relative path");
+  std::error_code ec;
+  const fs::path root = fs::canonical(base, ec);
+  if (ec || !fs::is_directory(root, ec))
+    throw std::runtime_error("From series " + node + ": cannot open file '" + file + "' for signal '" + signal + "': its project folder is unavailable");
+  const fs::path path = fs::canonical(root / requested, ec);
+  if (ec || (!fs::is_regular_file(path, ec) && !fs::is_directory(path, ec)))
+    throw std::runtime_error("From series " + node + ": cannot read file '" + file + "' for signal '" + signal + "'");
+  if (!under(path, root))
+    throw std::runtime_error("From series " + node + ": file '" + file + "' for signal '" + signal + "' leaves its project folder");
+  return path;
+}
+
+double series_value(const pbr::Datum& value, const std::string& file, const std::string& signal, std::size_t row) {
+  if (const auto* x = std::get_if<double>(&value)) return *x;
+  if (const auto* x = std::get_if<std::int64_t>(&value)) {
+    constexpr int64_t kLargestExactInteger = INT64_C(9007199254740992);
+    if (*x < -kLargestExactInteger || *x > kLargestExactInteger)
+      throw std::runtime_error("file '" + file + "' signal '" + signal + "' row " + std::to_string(row) +
+                               " has an integer that cannot be represented exactly by the station ABI");
+    return static_cast<double>(*x);
+  }
+  if (const auto* x = std::get_if<bool>(&value)) return *x ? 1.0 : 0.0;
+  throw std::runtime_error("file '" + file + "' signal '" + signal + "' row " + std::to_string(row) +
+                           " has a missing or non-numeric value");
+}
+
+PageSeriesData read_page_series(const fs::path& path, std::string node, std::string file, std::string signal) {
+  PageSeriesData out;
+  out.node = std::move(node);
+  out.file = std::move(file);
+  out.signal = std::move(signal);
+  try {
+    const pbr::Results results = pbr::Results::open(path);
+    const pbr::Value* entry = results.signal(out.signal);
+    if (!entry) throw std::runtime_error("no signal '" + out.signal + "'");
+    const pbr::Series series = results.series(out.signal);
+    if (series.t.empty() || series.value.empty()) throw std::runtime_error("signal '" + out.signal + "' has no samples");
+    const std::size_t width = series.value.front().size();
+    if (width == 0 || width > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()) ||
+        series.t.size() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max()))
+      throw std::runtime_error("signal '" + out.signal + "' has dimensions the station ABI cannot represent");
+    if (series.value.size() != series.t.size()) throw std::runtime_error("signal '" + out.signal + "' has inconsistent row counts");
+    if (series.t.size() > std::numeric_limits<std::size_t>::max() / width)
+      throw std::runtime_error("signal '" + out.signal + "' is too large for the station ABI");
+    out.rows = static_cast<uint32_t>(series.t.size());
+    out.columns = static_cast<uint32_t>(width);
+    out.times = series.t;
+    out.values.reserve(series.t.size() * width);
+    for (std::size_t row = 0; row < series.value.size(); ++row) {
+      if (series.value[row].size() != width) throw std::runtime_error("signal '" + out.signal + "' has inconsistent row widths");
+      for (const pbr::Datum& value : series.value[row]) out.values.push_back(series_value(value, out.file, out.signal, row));
+    }
+    const std::string interpolation = entry->string_or("interpolation", "linear");
+    if (interpolation == "linear") out.interpolation = PB_TABLE_LINEAR;
+    else if (interpolation == "hold" || interpolation == "zoh") out.interpolation = PB_TABLE_HOLD;
+    else throw std::runtime_error("signal '" + out.signal + "' has unsupported interpolation '" + interpolation + "'");
+  } catch (const std::exception& e) {
+    const std::string detail = e.what();
+    if (detail.find("From series ") == 0) throw;
+    throw std::runtime_error("From series " + out.node + ": file '" + out.file + "', signal '" + out.signal + "': " + detail);
+  }
+  return out;
+}
+
+std::vector<PageSeriesData> series_inputs(const json& graph, const fs::path& descriptor_dir, const fs::path& initial_flow) {
+  if (!graph.is_object()) return {};
+  fs::path base = descriptor_dir;
+  if (const auto it = graph.find("flow_dir"); it != graph.end() && it->is_string() && !it->get<std::string>().empty()) {
+    base = it->get<std::string>();
+    if (!base.is_absolute()) throw std::runtime_error("the saved flow folder is not an absolute path");
+  } else if (!initial_flow.empty()) {
+    base = initial_flow.parent_path();
+  }
+  std::vector<PageSeriesData> out;
+  for (const auto& node : graph.value("nodes", json::array())) {
+    if (!node.is_object() || node.value("commented", false)) continue;
+    const std::string id = node.value("id", "");
+    const std::string type = node.value("type", "");
+    const json params = node.value("params", json::object());
+    if (!params.is_object()) continue;
+    const auto file = params.find("file"), signal = params.find("signal");
+    const bool named_source = type == "from_series" || type == "base/from_series";
+    if (!named_source && (file == params.end() || signal == params.end())) continue;
+    if (file == params.end() || !file->is_string() || signal == params.end() || !signal->is_string())
+      throw std::runtime_error("From series " + id + ": file and signal must both be text values");
+    const std::string file_name = file->get<std::string>(), signal_name = signal->get<std::string>();
+    const fs::path path = series_file(base, file_name, id, signal_name);
+    out.push_back(read_page_series(path, id, file_name, signal_name));
+  }
+  return out;
+}
+
 class ModulePage final : public core::Page {
  public:
   ModulePage(const StationModule& m, const core::PageStart& start) : module_(m), start_(start), ui_(std::make_unique<Instance>(m, start)) {
@@ -498,14 +660,42 @@ class ModulePage final : public core::Page {
     }
     RunHooks hooks{.emit = emit, .records = records, .live = live, .stop = stop};
     int32_t status = PB_E_FAILED;
+    bool staged = false;
+    const auto discard = [&] {
+      if (!staged || !runner_ || runner_->broken()) return;
+      runner_->discard_page_data();
+      staged = false;
+    };
     try {
+      {
+        const std::vector<PageSeriesData> inputs = series_inputs(graph, module_.dir, this->initial_flow);
+        if (!inputs.empty() && !runner_->has_page_data())
+          throw std::runtime_error(
+              "this station module cannot run a From series block: it lacks the optional ABI 3 "
+              "pb_page_data and pb_page_data_discard exports; rebuild the module with series page inputs");
+        for (const PageSeriesData& input : inputs) {
+          runner_->page_data(input.node, input.times, input.values, input.rows, input.columns, input.interpolation);
+          staged = true;
+        }
+      }
       status = runner_->run(hooks, id, graph.dump(), station.is_null() ? "" : station.dump(), variables.is_null() ? "" : variables.dump(),
                             settings.is_null() ? "" : settings.dump(), live.paced);
+      // The ABI consumes the batch at pb_page_run entry. This also handles a host-side pre-call failure because an
+      // empty discard is harmless and keeps the page clean if the ABI implementation changes.
+      discard();
     } catch (const Trapped& e) {
+      try {
+        discard();
+      } catch (...) {
+      }
       // the module stopped mid-run: its run said nothing more, so the host says how it ended
       say_failed(emit, id, hooks.out_of_memory ? out_of_memory() : std::string("the station's module stopped: ") + e.what());
       return "failed";
     } catch (const std::exception& e) {
+      try {
+        discard();
+      } catch (...) {
+      }
       say_failed(emit, id, e.what());
       return "failed";
     }
