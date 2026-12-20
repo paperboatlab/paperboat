@@ -48,6 +48,7 @@ async function start(t: import('node:test').TestContext, lifetime?: number, moun
   let lookup: Parameters<Julix['bind']>[0] = () => undefined;
   const julix: Julix | undefined = mount
     ? {
+        files: ['one.jl'],
         port: await backend(),
         token: 'x'.repeat(64),
         bind: fn => {
@@ -213,4 +214,35 @@ test('Julix sessions and upgrades belong to their hub and are revoked together',
   await upgrade(base + path);
   assert.equal(upgrades.length, 1);
   assert.equal((await fetch(base + '/julix/access', {headers})).status, 401);
+});
+
+test('hub switches and presence use one identity, the mounted apps and the same grants', async t => {
+  const {base, origin, login} = await start(t, undefined, true);
+  const a = await login(),
+    b = await login();
+  const post = async (cookie: string, app: string, path: string, window = crypto.randomUUID()) =>
+    fetch(base + '/auth/workspace', {
+      method: 'POST',
+      headers: {cookie, origin},
+      body: new URLSearchParams({app, path, window}),
+    });
+  assert.equal((await post('', 'julix', 'one.jl')).status, 401);
+  assert.equal((await post(a, 'unknown', 'one.jl')).status, 400);
+  const window = crypto.randomUUID();
+  await post(a, 'malachite', 'note.md', window);
+  type Result = {apps: {name: string}[]; scripts: string[]; people: {document?: string; actor: string; state: string}[]};
+  const one = (await (await post(b, 'julix', 'one.jl')).json()) as Result;
+  assert.deepEqual(one.apps.map(a => a.name).sort(), ['julix', 'malachite', 'simplicial']);
+  assert.deepEqual(one.scripts, ['one.jl']);
+  assert.equal(one.people[0].document, 'note.md');
+  await post(a, 'julix', 'one.jl', window);
+  await post(a, 'julix', 'one.jl');
+  const two = (await (await post(b, 'julix', 'one.jl')).json()) as Result;
+  assert.equal(two.people.length, 1);
+  assert.equal(two.people[0].actor, one.people[0].actor);
+  assert.equal(two.people[0].state, 'here');
+  await post(a, 'julix', 'other.jl', window);
+  assert.ok(!(await (await post(b, 'simplicial', 'a.psf')).text()).includes('other.jl'));
+  await fetch(base + '/auth/sign-out', {method: 'POST', headers: {origin, cookie: a}, redirect: 'manual'});
+  assert.deepEqual(((await (await post(b, 'julix', 'one.jl')).json()) as Result).people, []);
 });

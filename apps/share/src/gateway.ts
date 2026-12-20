@@ -3,6 +3,7 @@ import type {Duplex} from 'node:stream';
 import {randomBytes, timingSafeEqual, createHash} from 'node:crypto';
 import {sendSignInPage} from '@paperboatlab/ui/sign-in-server';
 
+import {people} from '@paperboatlab/collab/presence';
 import type {Julix} from './julix.ts';
 
 type App = 'malachite' | 'simplicial';
@@ -21,6 +22,7 @@ type Session = {
   actor: string;
   name: string;
   color: number;
+  windows: Map<string, {path: string | null; seen: number}>;
   expires: number;
   code: Buffer;
   close: Set<() => void>;
@@ -72,6 +74,44 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       login = base + '/auth/sign-in',
       cookie = 'pb_' + hub.id;
     const sessions = new Map<string, Session>();
+    const apps = [
+      {name: 'malachite', label: 'Malachite', opens: ['md']},
+      {name: 'simplicial', label: 'Simplicial', opens: ['psf', 'pst']},
+      ...(hub.julix ? [{name: 'julix', label: 'Julix', opens: ['jl']}] : []),
+    ];
+    const scripts = hub.julix?.files.filter(file => file.toLowerCase().endsWith('.jl')) ?? [];
+    // The hub code identifies a person across apps. Each tab contributes its
+    // current location. Never accept identity, grants or launch URLs from it.
+    function workspace(s: Session, data: URLSearchParams) {
+      const id = data.get('window') ?? '';
+      const app = data.get('app') ?? '';
+      if (!apps.some(a => a.name === app) || !/^[a-f0-9-]{36}$/.test(id)) return;
+      const path = data.get('path') || null;
+      const now = Date.now();
+      const alive = 12000;
+      const retain = alive + 120000;
+      const visible = (p: string) => {
+        if (p.startsWith('/') || p.includes('\\') || p.split('/').some(part => !part || part.startsWith('.'))) return false;
+        if (/\.jl$/i.test(p)) return scripts.includes(p);
+        return true;
+      };
+      for (const peer of sessions.values()) for (const [key, w] of peer.windows) if (now - w.seen > retain) peer.windows.delete(key);
+      if (data.has('leave')) s.windows.delete(id);
+      else {
+        if (!s.windows.has(id) && s.windows.size >= 100) return;
+        s.windows.set(id, {path: path && visible(path) ? path : null, seen: now});
+      }
+      const colors = new Map<string, number>();
+      const participants = [];
+      for (const peer of sessions.values()) {
+        colors.set(peer.actor, peer.color);
+        const live = [...peer.windows.values()].filter(w => now - w.seen <= alive);
+        for (const w of live.length ? live : peer.windows.values())
+          participants.push({actor: peer.actor, name: peer.name, documents: [w.path], online: !!live.length, lostAt: w.seen + alive});
+      }
+      const others = people({actor: s.actor, document: path}, participants, visible);
+      return {id: hub.id, name: hub.name, apps, scripts, people: others.map(p => ({...p, color: colors.get(p.actor)}))};
+    }
     const intents = new Map<string, {url: string; until: number}>();
     let color = 0,
       failures = 0,
@@ -171,6 +211,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           actor: random(),
           name,
           color: 1 + (color++ % 5),
+          windows: new Map(),
           expires: Date.now() + lifetime,
           code: current,
           close: new Set(),
@@ -192,6 +233,15 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           next,
           encrypted: expected.protocol === 'https:',
         });
+      }
+      if (url.pathname === base + '/auth/workspace') {
+        if (req.method !== 'POST') return deny(res, 405);
+        const data = await form(req);
+        if (lookup(req).s !== s) return deny(res, 401);
+        const reply = data && workspace(s, data);
+        if (!reply) return deny(res, 400);
+        res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(reply));
+        return;
       }
       if (url.pathname === base + '/auth/session' && read) {
         res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({actor: s.actor, name: s.name, color: s.color}));
