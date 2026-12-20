@@ -3152,6 +3152,118 @@
       },
       "meaning": "A prebuilt plugin was downloaded and checked, but could not be moved into paperboat's cache.",
       "fix": "Check that the paperboat home is writable and has free space, then install again."
+    },
+    {
+      "id": "paperboat.msg.component-offer-one",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} is in package {package} {version}; it brings {contents}. Install the whole package? [Y/n]",
+      "params": {
+        "kind": "the add-on kind",
+        "name": "the component",
+        "package": "the Paperboat package",
+        "version": "the package version",
+        "contents": "every add-on and dependency it brings"
+      },
+      "meaning": "A component the user is installing on its own belongs to this package, which is the unit of install.",
+      "fix": "Choose yes to install its package, or no to keep the single component."
+    },
+    {
+      "id": "paperboat.msg.component-offer-many",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} is in these packages:\n{choices}\nChoose one to install, or n for just {kind} {name} [n]",
+      "params": {
+        "kind": "the add-on kind",
+        "name": "the component",
+        "choices": "the numbered packages, their versions and contents"
+      },
+      "meaning": "More than one package contains this component, so the user must choose one or keep the component alone.",
+      "fix": "Enter a package number, or n to install only the component."
+    },
+    {
+      "id": "paperboat.msg.component-offer-no-terminal",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes for one package, or --only.",
+      "params": {
+        "kind": "the add-on kind",
+        "name": "the component",
+        "packages": "the packages containing it"
+      },
+      "meaning": "The component is part of one or more packages, but this command has no terminal in which to choose one.",
+      "fix": "Run it at a terminal to choose, install a package by name, or use --only to keep just the component."
+    },
+    {
+      "id": "paperboat.msg.component-already-in-package",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} is already in installed package(s) {packages}; nothing more was installed.",
+      "params": {
+        "kind": "the add-on kind",
+        "name": "the component",
+        "packages": "the installed packages that own it"
+      },
+      "meaning": "The component already belongs to an installed package, so installing it separately would remove its package ownership.",
+      "fix": "Nothing to do: update or remove the package that owns it."
+    },
+    {
+      "id": "paperboat.msg.component-offer-ambiguous",
+      "level": "error",
+      "from": "server",
+      "title": "more than one package has {kind} {name}; choose one at a terminal, or use --only to install just the component",
+      "params": {
+        "kind": "the add-on kind",
+        "name": "the component"
+      },
+      "meaning": "--yes cannot select one of several packages without silently choosing for the user.",
+      "fix": "Run the command at a terminal to choose a package, or use --only."
+    },
+    {
+      "id": "paperboat.msg.component-offer-input-ended",
+      "level": "error",
+      "from": "server",
+      "title": "no answer for the {kind} {name} package offer",
+      "params": {
+        "kind": "the add-on kind",
+        "name": "the component"
+      },
+      "meaning": "The package offer's input ended before the user answered.",
+      "fix": "Run the command again in a terminal and choose a package, or use --only."
+    },
+    {
+      "id": "paperboat.msg.component-offer-bad-choice",
+      "level": "error",
+      "from": "server",
+      "title": "'{answer}' isn't a choice for the package offer",
+      "params": {
+        "answer": "the answer typed"
+      },
+      "meaning": "The answer wasn't yes, no, or one of the package numbers shown.",
+      "fix": "Run the command again and choose one of the displayed answers."
+    },
+    {
+      "id": "paperboat.msg.component-offer-name",
+      "level": "error",
+      "from": "server",
+      "title": "'{source}' isn't a component name for a package offer",
+      "params": {
+        "source": "the value given to package offer"
+      },
+      "meaning": "The read-only package offer lookup needs a component name, optionally followed by a version range.",
+      "fix": "Run paperboat package offer <kind> <name>[@<version>] --json."
+    },
+    {
+      "id": "paperboat.msg.component-offer-none",
+      "level": "error",
+      "from": "server",
+      "title": "no Paperboat package contains {kind} {name}",
+      "params": {
+        "kind": "the add-on kind",
+        "name": "the component"
+      },
+      "meaning": "None of the trusted indexes has a package with this component and version.",
+      "fix": "Install the component on its own, or check its name and version."
     }
   ]
 }

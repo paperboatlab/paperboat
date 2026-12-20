@@ -1362,6 +1362,51 @@
       "id": "paperboat.msg.plugin-not-kept",
       "kind": "message",
       "title": "cannot keep {file} in {folder}: {error}"
+    },
+    {
+      "id": "paperboat.msg.component-offer-one",
+      "kind": "message",
+      "title": "{kind} {name} is in package {package} {version}; it brings {contents}. Install the whole package? [Y/n]"
+    },
+    {
+      "id": "paperboat.msg.component-offer-many",
+      "kind": "message",
+      "title": "{kind} {name} is in these packages:\n{choices}\nChoose one to install, or n for just {kind} {name} [n]"
+    },
+    {
+      "id": "paperboat.msg.component-offer-no-terminal",
+      "kind": "message",
+      "title": "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes for one package, or --only."
+    },
+    {
+      "id": "paperboat.msg.component-already-in-package",
+      "kind": "message",
+      "title": "{kind} {name} is already in installed package(s) {packages}; nothing more was installed."
+    },
+    {
+      "id": "paperboat.msg.component-offer-ambiguous",
+      "kind": "message",
+      "title": "more than one package has {kind} {name}; choose one at a terminal, or use --only to install just the component"
+    },
+    {
+      "id": "paperboat.msg.component-offer-input-ended",
+      "kind": "message",
+      "title": "no answer for the {kind} {name} package offer"
+    },
+    {
+      "id": "paperboat.msg.component-offer-bad-choice",
+      "kind": "message",
+      "title": "'{answer}' isn't a choice for the package offer"
+    },
+    {
+      "id": "paperboat.msg.component-offer-name",
+      "kind": "message",
+      "title": "'{source}' isn't a component name for a package offer"
+    },
+    {
+      "id": "paperboat.msg.component-offer-none",
+      "kind": "message",
+      "title": "no Paperboat package contains {kind} {name}"
     }
   ]
 }
