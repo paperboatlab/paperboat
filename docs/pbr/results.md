@@ -1,4 +1,4 @@
-# The results kind, version 1.0
+# The results kind, version 1.1
 
 One results file for every app: a run from Simplicial, an Articula simulation and a Julia or Python
 script all write it; Julix opens it as variables, Malachite shows it in a note, and every app plots it
@@ -7,6 +7,12 @@ with the kit's `ResultsPlot`. It is the `results` kind of the [Paperboat contain
 Approved by the owner on 2026-12-09 (paperboat#500). Everything the container says (the two forms,
 paths, encodings, the manifest's common sections, the CSV dialect, the number spelling, what is kept
 on rewrite, the stale rule) holds; this page is only what the results kind adds.
+
+**1.1** (owner, 2026-12-14; paperboat#597) adds what a standalone or recorded time series needs: a
+signal's optional `start_date` and `labels`, and `events.csv`'s optional `signal` column for per-signal
+events. Nothing 1.0 means is changed: a 1.0 file is a valid 1.1 file, and a writer writes the **lowest**
+`kind_version` that has everything the file uses (`"1.0"` when no signal has `start_date` or `labels`
+and `events.csv` has no `signal` column, `"1.1"` when any of them is used).
 
 ## On disk
 
@@ -17,7 +23,7 @@ runs/motor-step.pbr          a Paperboat container, kind "results"
 │   ├── main.csv             one table per time base: t, then its signals
 │   ├── ctrl.csv             a second rate (a discrete controller at 1 ms)
 │   └── modes.csv            discrete changes: a row only when a value changes
-├── events.csv               t, kind, name, value, note
+├── events.csv               t, kind, name, value, note (and optional signal in 1.1)
 ├── parameters.csv           kind, name, value, type, unit, path, description
 ├── log.csv                  wall, t, level, source, text (container.md 4.5)
 └── sources/                 copies of what made the run, plain text (container.md 4.1)
@@ -36,8 +42,8 @@ Every part is text: **a results file never carries a binary part**; a binary fil
 
 ## What manifest.toml holds for results
 
-The container's common sections (`kind = "results"`, `kind_version = "1.0"`), then the `[results]`
-section, its keys in this order:
+The container's common sections (`kind = "results"`, `kind_version = "1.0"` or `"1.1"`, the lowest
+that has everything the file uses), then the `[results]` section, its keys in this order:
 
 ```toml
 [results]
@@ -80,6 +86,8 @@ description = "The rotor's speed"       # optional
 type = "f64"                            # f64 | i64 | bool | text; default f64
 interpolation = "linear"                # linear | hold | none; default linear
 shape = [3]                             # optional: a vector or a matrix (below)
+labels = ["x", "v", "a"]                # optional (1.1): element names of a vector or matrix, row-major
+start_date = 2026-12-14T09:00:00Z       # optional (1.1): RFC 3339 UTC time that t counts from
 tolerance = { atol = 1e-9 }             # optional, with reference
 
 [[results.view]]                        # optional, any number: the first is what a viewer shows first
@@ -118,7 +126,13 @@ The CSV dialect, the headers, the number spelling and missing values are the con
 - **Vectors and matrices.** A signal with `shape` has one column per element, its id and the
   element's 1-based index in brackets: `pos[1]`, `pos[2]`, `pos[3]` for `shape = [3]`; a matrix
   row-major, `R[1,1]`, `R[1,2]`, `R[2,1]`, `R[2,2]` for `[2, 2]` (quoted in the header: it holds a
-  comma). A signal's id holds no bracket.
+  comma). A signal's id holds no bracket. In 1.1, a signal with `shape` MAY also carry `labels`: an
+  array of non-empty element names in the same row-major order, one per element (its length equals the
+  product of `shape`). The CSV column headers stay `id[1]`, `id[1,2]`, … so 1.0 readers read the
+  signal unchanged; when `labels` is absent, elements are named by their column ids.
+- **Calendar start (1.1).** A signal MAY carry `start_date`: an RFC 3339 UTC date-time
+  (container.md 2.7) that the signal's `t` counts from (in its table's time unit, seconds by default).
+  When absent, times are relative only.
 - **Interpolation.** `linear` between samples; `hold` keeps a value until the next (a discrete signal,
   drawn as stairs); `none` is samples only. A `changes` table's signals are `hold`.
 - **Events** at the same `t` write two rows, the left limit then the right (as OpenModelica does).
@@ -129,10 +143,14 @@ The CSV dialect, the headers, the number spelling and missing values are the con
 
 ### events.csv
 
-`t,kind,name,value,note`: one row per event, in time order, for the viewer's markers. `t` a double;
-`kind` one of `crossing` (a zero crossing), `when` (a `when` clause or a sampled clock), `mode` (a
-mode switch), `stop` (the run's end or a stop block), or a later kind a reader shows by its name;
-`name` what fired (`ball.hit`); `value` text, optional (the new mode); `note` text, optional.
+`t,kind,name,value,note` (or `t,kind,name,value,note,signal` in 1.1 when any event belongs to a
+signal): one row per event, in time order, for the viewer's markers. `t` a double; `kind` one of
+`crossing` (a zero crossing), `when` (a `when` clause or a sampled clock), `mode` (a mode switch),
+`stop` (the run's end or a stop block), or a later kind a reader shows by its name; `name` what fired
+(`ball.hit`); `value` text, optional (the new mode); `note` text, optional; `signal` (1.1) optional,
+the `id` of the `[[results.signal]]` the event belongs to, or empty (missing) for a run-wide event.
+When no event belongs to a specific signal, a writer omits the `signal` column so a plain 1.0 file
+stays 1.0.
 
 ### parameters.csv
 
@@ -167,15 +185,16 @@ never copied (owner, 2026-12-09).
 - **Large runs:** the format keeps every row it is given, no thinning. A reader reads row by row,
   never the whole file at once; a viewer thins for the screen, never the data.
 - **Newer files:** a `kind_version` minor may add a key, a part, a column, a signal `type` or a table
-  `kind`. A 1.0 reader reads a table of a kind it doesn't know as any table (its `t` is still a time
+  `kind`. An older reader reads a table of a kind it doesn't know as any table (its `t` is still a time
   base), skips a signal whose `type` it doesn't know, and keeps every column no signal names; it
   counts them all in its "not shown" line.
 
 ## Edits (container 1.1)
 
 The container's edit mark (container.md 2.8, 5.7) is what keeps a results file honest when its data is edited.
-This kind adds what the mark means for tables, signals and parameters. Results stays `kind_version = "1.0"`: it
-adds no key to `[results]`; a results file with marks is `version = "1.1"` in the container.
+This kind adds what the mark means for tables, signals and parameters. Edits alone keep `kind_version` as it
+was (`"1.0"` when the file uses no 1.1 results key): edits add no key to `[results]`; a results file with
+marks is `version = "1.1"` in the container.
 
 **Which edits are data.** Parts whose role is `table`, `events` or `parameters` are data (`data_roles` in
 [kinds/results.toml](kinds/results.toml)); so are a signal added or removed and a signal's `unit` changed. A
@@ -243,7 +262,9 @@ small when the edits since changed little (`write/undo-whole`). At most one `res
 **A subset** (a new file from a file: some signals, a time range, with the parameters or without) is made like this:
 every table with a kept signal is kept with `t` and the kept signals' columns in their order, and its rows with
 `from <= t <= to` (all rows without a range); a table with none is left out with its part; `rows` is the new count.
-`events.csv` keeps its rows in the range, `parameters.csv` stays unless the subset says without, and `log.csv`,
+`events.csv` keeps its rows in the range (and when it has a `signal` column, leaves out per-signal events whose
+`signal` is not among the kept signals; run-wide events with no `signal` stay), `parameters.csv` stays unless the
+subset says without, and `log.csv`,
 `sources/`, `[[source]]`, `[[component]]`, `[[seed]]` and the rest stay as they are. A view keeps the kept signals
 in `signals`, `hidden` and `display_units`, and goes if none is left. The mark is `what = "subset"`, `spans` the
 range for each table kept (none without a range), the source's marks are kept without their `undo` (container.md 5.7),
@@ -274,3 +295,16 @@ another run. `paperboat pbr check` gives an edited file a note, not an error.
 - The undo records `cells`, `rows`, `delete`, `column` and `drop`, how the "more than half" rule counts and that
   it keeps a table whole once (paperboat#593), and the compact row lists.
 - A subset's rows (`from <= t <= to`), tables, parameters and views.
+
+## Settled in paperboat#597
+
+- Results 1.1 adds `[[results.signal]]`'s `labels` and `start_date`, and `events.csv`'s optional `signal`
+  column. A writer writes the lowest `kind_version` that has everything the file uses (`"1.0"` without them,
+  `"1.1"` with any of them).
+- In a canonical manifest, `labels` and `start_date` follow `shape` and precede `tolerance`.
+- `labels` requires `shape`, holds one non-empty string per element in row-major order, and leaves CSV column
+  headers unchanged (`id[1]`, `id[1,2]`, …).
+- `start_date` is an RFC 3339 UTC timestamp (container.md 2.7).
+- `events.csv` adds `signal` as a 6th column (`t,kind,name,value,note,signal`) only when at least one event
+  belongs to a signal; run-wide events leave the cell empty; a subset drops per-signal events of dropped
+  signals.

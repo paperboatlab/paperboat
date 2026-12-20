@@ -21,7 +21,7 @@
           "kinds": [
             {
               "kind": "results",
-              "kind_version": "1.0",
+              "kind_version": "1.1",
               "label": "Paperboat results",
               "served": true
             }

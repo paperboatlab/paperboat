@@ -2,7 +2,7 @@
 # kit (api.md, "The kinds registry"). An app or a package adds a kind with its own file, found from its manifest.
 # Every key is listed in kind.schema.json, which CI checks this file against.
 kind = "results"
-kind_version = "1.0"
+kind_version = "1.1"
 label = "Paperboat results"        # what Files, the Launcher and the Edited chip's popover call the kind
 extension = "pbr"                  # the file name's ending
 icon = "file-results"              # an icon of the hub's files/rebrand/icons.toml
@@ -25,6 +25,6 @@ results = ["model", "guaranteed", "reference", "tolerance", "run", "solver", "ta
 "results.solver" = ["name", "rtol", "atol", "dt", "max_step"]
 "results.table" = ["id", "part", "kind", "unit", "dt", "rows"]
 "results.signal" = ["id", "table", "name", "unit", "display_unit", "path", "description", "type", "interpolation",
-                    "shape", "tolerance"]
+                    "shape", "labels", "start_date", "tolerance"]
 "results.signal.tolerance" = ["rtol", "atol"]
 "results.view" = ["name", "mode", "signals", "x", "y", "cursors", "display_units", "hidden"]

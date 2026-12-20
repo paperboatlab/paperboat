@@ -31,13 +31,6 @@ const std::set<std::string>& container_roles() {
   return roles;
 }
 
-namespace {
-
-std::string u8(const fs::path& p) {
-  const auto s = p.generic_u8string();
-  return {s.begin(), s.end()};
-}
-
 std::pair<int, int> major_minor(const Value* v, const std::string& what) {
   const std::string text = v && v->is_string() ? v->as_string() : std::string();
   const auto dot = text.find('.');
@@ -48,6 +41,13 @@ std::pair<int, int> major_minor(const Value* v, const std::string& what) {
       !digits(std::string_view(text).substr(dot + 1)))
     throw Refused("not-container", what + " is \"" + text + "\", not \"major.minor\"");
   return {std::atoi(text.substr(0, dot).c_str()), std::atoi(text.substr(dot + 1).c_str())};
+}
+
+namespace {
+
+std::string u8(const fs::path& p) {
+  const auto s = p.generic_u8string();
+  return {s.begin(), s.end()};
 }
 
 // A stopped container's text part: its bytes up to the last \n, the rest held back until it is known to be whole.

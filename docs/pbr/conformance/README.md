@@ -86,12 +86,12 @@ A NaN read from a file compares equal to any NaN; every NaN a fixture writes is 
 - `manifest`: every key of the manifest, the unknown ones too, as values.
 - `parts`: every file but the manifest: `listed` (in `[[part]]`), `hash` (`ok`, `wrong`, or `unchecked`
   for a part not listed or a `writing` container).
-- `unknown`: what a reader of container 1.1 and results 1.0 doesn't know, kept and counted in its "not
+- `unknown`: what a reader of container 1.1 and results 1.1 doesn't know, kept and counted in its "not
   shown" line: `key <dotted path>` (the outermost unknown key; `results.signal[0].quality` for a key in
   the first signal), `part <path>` (a role the kind doesn't know), `table <id>` (a table kind),
   `signal <id>` (a signal type, skipped), `column <table>/<id>` (a column no signal names). An
   extension is never unknown.
-- `tables`, `events`, `parameters`, `log` (results): each table's columns as a reader of results 1.0
+- `tables`, `events`, `parameters`, `log` (results): each table's columns as a reader of results 1.1
   decodes them (`t` and every signal of a known type, a vector's or matrix's element columns by their
   ids); the other parts' rows as objects by column, `t` as bits, `value` as its cell's text, every
   other cell as text.
@@ -111,13 +111,13 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
   (`extra`: keys the kind adds to the part). The writer adds the rest: the versions, `state =
   "complete"`, and each part's `bytes` and `sha256`, in path order.
 - **A results writer** (`minimal`, `two-rates`, `changes`, `events`, `numbers`, `types`, `blanks`,
-  `made-of`): `manifest` is what the caller gives (no `format`, `kind`, versions, `state`, `[[part]]`;
-  no `part` or `rows` in a table; no `sha256`, `bytes` or `copied` for a copied source); `sources` the
-  copied sources (`{path, copied, text}`); `tables` each table's columns by id, `t` first, in the
-  column order to write; `events`, `parameters`, `log` the rows. The writer adds the parts
+  `made-of`, `series`): `manifest` is what the caller gives (no `format`, `kind`, versions, `state`,
+  `[[part]]`; no `part` or `rows` in a table; no `sha256`, `bytes` or `copied` for a copied source);
+  `sources` the copied sources (`{path, copied, text}`); `tables` each table's columns by id, `t` first,
+  in the column order to write; `events`, `parameters`, `log` the rows. The writer adds the parts
   (`tables/<id>.csv`, `events.csv`, `parameters.csv`, `log.csv`, the copies), each table's `part` and
   `rows`, and each copied source's `sha256`, `bytes` and `copied`.
-- **A rewrite** (`rewrite`): `source/` and `source.pbr` are a results 1.1 file; `input.json` says
+- **A rewrite** (`rewrite`): `source/` and `source.pbr` are a results 1.2 file; `input.json` says
   what changes (`title`, and `add_view`, one view appended). Every unknown key, part and column comes
   out as it went in.
 - **An edit** (`edit-data`, `edit-whole`, `edit-twice`, `edit-meta`, `undo`, `undo-whole`, `subset`): `source/` and `source.pbr` are the file
@@ -169,10 +169,11 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 | `read/results/blanks` | a signal that starts late: missing only before its first sample |
 | `read/results/made-of` | sources (a flow, a station's text files, its module not copied), components, seeds (one past i64), the environment, `parameters.csv`, `log.csv`, two views, a title and a multi-line description, an extension |
 | `read/results/crashed` | the folder form, `writing`, `running`, a last row cut short |
-| `read/results/newer-minor` | results 1.1: an unknown key, part, table kind, column and signal type, an extension: read, kept, counted |
+| `read/results/series` | results 1.1: a held series with per-signal events (`events.csv`'s `signal` column, plus a run-wide event), a vector with `labels`, and a signal with `start_date` |
+| `read/results/newer-minor` | results 1.2: an unknown key, part, table kind, column and signal type, an extension: read, kept, counted |
 | `read/container/edited` | container 1.1: a data mark and a meta mark, in force, the undo part and its fragment: shows as Edited |
 | `read/container/undone` | the edit and its undo: the first mark is not in force, the undo can be undone (a redo), not Edited, the table's hash is the original's |
-| `write/*` | as above; `rewrite` keeps every unknown key and part of a 1.1 file |
+| `write/*` | as above; `series` writes results 1.1; `rewrite` keeps every unknown key and part of a 1.2 file |
 | `write/edit-data` | `set`, `clear` and `delete_rows` on one table (5 of its 12 cells, so the replaced values are kept); the mark, its spans, `edits/1.ndjson` and the manifest fragment |
 | `write/edit-whole` | an edit that replaces 7 of 12 cells: more than half, so the table is kept whole, the first time, in `edits/1/tables/main.csv` |
 | `write/edit-twice` | a second large edit of that table (11 of 12 cells): no second copy, `edits/2.ndjson` keeps the replaced values only, with compact row lists |

@@ -19,7 +19,7 @@
 
 namespace paperboat::pbr {
 
-inline constexpr std::string_view kResultsVersion = "1.0";  // the results kind's spec this library writes
+inline constexpr std::string_view kResultsVersion = "1.1";  // the newest results kind spec this library writes
 inline constexpr std::size_t kCopyLimit = std::size_t{8} << 20;  // the plain-text sources copied in, in all (4.1)
 
 // A table's cell as a value: missing, f64, i64, bool or text.
@@ -43,7 +43,7 @@ struct Series {
 // events.csv, parameters.csv and log.csv's rows. Read, every cell is its text but t; a missing cell is nullopt.
 struct Event {
   std::optional<double> t = {};
-  std::optional<std::string> kind = {}, name = {}, value = {}, note = {};
+  std::optional<std::string> kind = {}, name = {}, value = {}, note = {}, signal = {};
 };
 struct Parameter {
   std::optional<std::string> kind = {}, name = {};
@@ -146,7 +146,10 @@ class ResultsWriter {
   Value& table_entry(const std::string& id);
   std::vector<std::string> column_types(const std::string& table_id, const std::vector<std::string>& ids,
                                         const std::vector<Column>* columns);
+  void set_version();
   Value manifest_;
+  bool caller_kind_version_ = false;
+  bool event_signals_ = false;
   std::size_t copy_limit_, copied_ = 0;
   std::unique_ptr<Writer> w_;
   std::map<std::string, std::unique_ptr<TableRows>> tables_;

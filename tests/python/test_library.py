@@ -170,6 +170,103 @@ n = { deep = [1, 2] }
         with self.assertRaises(pbr.PbrError):
             pbr.dump_manifest({'kind': 'x', 'n': 1 << 64})
 
+    def test_event_generators(self):
+        rows = [{'t': 0.0, 'kind': 'mode', 'name': 'start'},
+                {'t': 0.5, 'kind': 'when', 'name': 'step', 'signal': 'x'},
+                {'t': 1.0, 'kind': 'stop', 'name': 'stop'}]
+        for events, version in [(rows, '1.1'), (rows[:1], '1.0'), ([], '1.0')]:
+            with self.subTest(events=events):
+                path = self.path(f'events-{len(events)}.pbr')
+                results.save(path, {'t': [0.0, 1.0], 'x': [1.0, 2.0]}, MANIFEST, events=(e for e in events))
+                r = results.load(path)
+                self.assertEqual(r.manifest['kind_version'], version)
+                defaults = {'value': None, 'note': None}
+                if version == '1.1':
+                    defaults['signal'] = None
+                self.assertEqual(r.events, [defaults | e for e in events])
+                with pbr.open(path) as container:
+                    header = b't,kind,name,value,note' + (b',signal' if version == '1.1' else b'')
+                    self.assertEqual(container.read('events.csv').splitlines()[0], header)
+
+        def reused_row():
+            row = {}
+            for event in rows:
+                row.clear()
+                row.update(event)
+                yield row
+
+        path = self.path('reused.pbr')
+        results.save(path, {'t': [0.0, 1.0], 'x': [1.0, 2.0]}, MANIFEST, events=reused_row())
+        self.assertEqual([e['name'] for e in results.load(path).events], ['start', 'step', 'stop'])
+
+    def test_version_while_writing(self):
+        path = self.path('events.pbr')
+        writer = results.ResultsWriter(path, MANIFEST)
+        writer.table('main', {'t': [0.0], 'x': [2.0]})
+        writer.events(iter([{'t': 0.0, 'kind': 'mode', 'name': 'start', 'signal': 'x'}]))
+        with pbr.open(self.path('.events.pbr.writing')) as container:
+            self.assertEqual(container.kind_version, '1.1')
+        writer.close()
+
+        writer = results.ResultsWriter(path, dict(MANIFEST, kind_version='1.0'))
+        writer.table('main', {'t': [0.0], 'x': [2.0]})
+        writer.manifest['results']['signal'][0]['start_date'] = MANIFEST['created']
+        try:
+            with self.assertRaisesRegex(pbr.PbrError, 'kind_version'):
+                writer.close()
+        finally:
+            writer.abort()
+
+    def test_explicit_results_version(self):
+        m = dict(MANIFEST, kind_version='1.0')
+        for attrs in [{'shape': [1], 'labels': ['a']}, {'start_date': MANIFEST['created']}]:
+            with self.subTest(attrs=attrs), self.assertRaisesRegex(pbr.PbrError, 'kind_version'):
+                results.ResultsWriter(self.path('bad.pbr'), dict(m, results={
+                    'signal': [dict(attrs, id='x', table='main')]}))
+        path = self.path('events.pbr')
+        tables = {'t': [0.0], 'x': [2.0]}
+        event = {'t': 0.0, 'kind': 'mode', 'name': 'start', 'signal': 'x'}
+        with self.assertRaisesRegex(pbr.PbrError, 'kind_version'):
+            results.save(path, tables, m, events=iter([event]))
+        self.assertFalse(os.path.exists(path))
+        results.save(path, tables, m, events=iter([]))
+        self.assertEqual(results.load(path).manifest['kind_version'], '1.0')
+        results.save(path, tables, dict(m, kind_version='1.1'), events=iter([event]))
+        self.assertEqual(results.load(path).events, [dict(event, value=None, note=None)])
+
+    def test_results_1_1_series(self):
+        plain = self.path('plain.pbr')
+        results.save(plain, {'t': [0.0, 1.0], 'x': [1.0, 2.0]}, MANIFEST,
+                     events=[{'t': 0.5, 'kind': 'mode', 'name': 'a'}])
+        r0 = results.load(plain)
+        self.assertEqual(r0.manifest['kind_version'], '1.0')
+        self.assertEqual(r0.events, [{'t': 0.5, 'kind': 'mode', 'name': 'a', 'value': None, 'note': None}])
+
+        series_path = self.path('series.pbr')
+        m = dict(MANIFEST, results={
+            'table': [{'id': 'main', 'kind': 'fixed', 'dt': 0.5}],
+            'signal': [
+                {'id': 'pos', 'table': 'main', 'unit': 'm', 'shape': [2], 'labels': ['x', 'y']},
+                {'id': 'temp', 'table': 'main', 'unit': 'K',
+                 'start_date': datetime.datetime(2026, 12, 14, 9, 0, 0, tzinfo=datetime.timezone.utc)},
+            ],
+        })
+        results.save(series_path, {'t': [0.0, 0.5], 'pos[1]': [0.0, 1.0], 'pos[2]': [2.0, 3.0], 'temp': [293.15, 294.5]},
+                     m, events=[
+                         {'t': 0.5, 'kind': 'crossing', 'name': 'peak', 'signal': 'temp'},
+                         {'t': 1.0, 'kind': 'stop', 'name': 'stop', 'signal': None},
+                     ])
+        r1 = results.load(series_path)
+        self.assertEqual(r1.manifest['kind_version'], '1.1')
+        self.assertEqual(r1.unknown, [])
+        self.assertEqual(r1.signals['pos']['labels'], ['x', 'y'])
+        self.assertEqual(r1.signals['temp']['start_date'],
+                         datetime.datetime(2026, 12, 14, 9, 0, 0, tzinfo=datetime.timezone.utc))
+        self.assertEqual(r1.events, [
+            {'t': 0.5, 'kind': 'crossing', 'name': 'peak', 'value': None, 'note': None, 'signal': 'temp'},
+            {'t': 1.0, 'kind': 'stop', 'name': 'stop', 'value': None, 'note': None, 'signal': None},
+        ])
+
     def test_to_pandas(self):
         try:
             import pandas  # noqa: F401

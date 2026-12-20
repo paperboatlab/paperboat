@@ -253,12 +253,20 @@ void check_read(const fs::path& path, const json& expected, const ojson& ordered
       for (const auto& c : got) same_cells(c.values, json(columns[c.id]), table_id + "/" + c.id);
     }
   json events = json::array(), parameters = json::array(), log = json::array();
-  for (const auto& e : r.events())
-    events.push_back({{"t", opt_bits(e.t)},
-                      {"kind", opt(e.kind)},
-                      {"name", opt(e.name)},
-                      {"value", opt(e.value)},
-                      {"note", opt(e.note)}});
+  bool events_signal = false;
+  if (r.container.has("events.csv")) {
+    const auto header = r.container.csv("events.csv").header();
+    events_signal = std::find(header.begin(), header.end(), "signal") != header.end();
+  }
+  for (const auto& e : r.events()) {
+    json row = {{"t", opt_bits(e.t)},
+                {"kind", opt(e.kind)},
+                {"name", opt(e.name)},
+                {"value", opt(e.value)},
+                {"note", opt(e.note)}};
+    if (events_signal) row["signal"] = opt(e.signal);
+    events.push_back(std::move(row));
+  }
   for (const auto& p : r.parameters())
     parameters.push_back({{"kind", opt(p.kind)},
                           {"name", opt(p.name)},
@@ -341,8 +349,8 @@ void write_case(const fs::path& c, const fs::path& out, pbr::Form form) {
   if (given.contains("events")) {
     std::vector<pbr::Event> rows;
     for (const auto& e : given["events"])
-      rows.push_back(
-          {opt_double(e, "t"), opt_text(e, "kind"), opt_text(e, "name"), opt_text(e, "value"), opt_text(e, "note")});
+      rows.push_back({opt_double(e, "t"), opt_text(e, "kind"), opt_text(e, "name"), opt_text(e, "value"),
+                      opt_text(e, "note"), opt_text(e, "signal")});
     w.events(rows);
   }
   if (given.contains("parameters")) {
@@ -656,8 +664,8 @@ TEST_CASE("pbr: some of a results file, its signals and its time, the rest kept 
 
 namespace {
 
-// The results kind as the library held it in code before the kinds registry (simplicial engine/pbr at bf8b1fd): the
-// registry's file must give the same, so every manifest is written byte for byte as before.
+// The results kind as the library held it in code before the kinds registry (1.0, simplicial engine/pbr at bf8b1fd):
+// every 1.0 fixture's manifest must still write byte for byte as before.
 const std::map<pbr::KeyPath, std::vector<std::string>> kResultsKeysBefore = {
     {{"results"}, {"model", "guaranteed", "reference", "tolerance", "run", "solver", "table", "signal", "view"}},
     {{"results", "tolerance"}, {"rtol", "atol"}},
@@ -671,17 +679,31 @@ const std::map<pbr::KeyPath, std::vector<std::string>> kResultsKeysBefore = {
     {{"results", "view"}, {"name", "mode", "signals", "x", "y", "cursors", "display_units", "hidden"}},
 };
 
+// Results 1.1 (paperboat#597): adds labels and start_date to [[results.signal]].
+const std::map<pbr::KeyPath, std::vector<std::string>> kResultsKeys11 = {
+    {{"results"}, {"model", "guaranteed", "reference", "tolerance", "run", "solver", "table", "signal", "view"}},
+    {{"results", "tolerance"}, {"rtol", "atol"}},
+    {{"results", "run"}, {"id", "status", "started", "finished", "start", "stop"}},
+    {{"results", "solver"}, {"name", "rtol", "atol", "dt", "max_step"}},
+    {{"results", "table"}, {"id", "part", "kind", "unit", "dt", "rows"}},
+    {{"results", "signal"},
+     {"id", "table", "name", "unit", "display_unit", "path", "description", "type", "interpolation", "shape", "labels",
+      "start_date", "tolerance"}},
+    {{"results", "signal", "tolerance"}, {"rtol", "atol"}},
+    {{"results", "view"}, {"name", "mode", "signals", "x", "y", "cursors", "display_units", "hidden"}},
+};
+
 }  // namespace
 
-TEST_CASE("pbr: the results kind comes from the kinds registry, as the library held it before", "[pbr][kinds]") {
+TEST_CASE("pbr: the results kind comes from the kinds registry, as results 1.1", "[pbr][kinds]") {
   const pbr::Kind* k = pbr::find_kind("results");
   REQUIRE(k);
   CHECK(k->name == "results");
   CHECK(k->major == 1);
-  CHECK(k->minor == 0);
+  CHECK(k->minor == 1);
   CHECK(k->roles == std::set<std::string>{"table", "events", "parameters"});
   CHECK(k->primary_roles == std::set<std::string>{"flow", "model", "script", "cell"});
-  CHECK(k->keys == kResultsKeysBefore);
+  CHECK(k->keys == kResultsKeys11);
   CHECK(k->inline_keys == std::set<std::string>{"tolerance"});
   CHECK(k->unknown);
   CHECK(pbr::find_kind("station") == nullptr);  // listed in the registry by its own plan, not yet here
@@ -694,7 +716,7 @@ TEST_CASE("pbr: the results kind comes from the kinds registry, as the library h
   CHECK(on_disk.inline_keys == k->inline_keys);
 }
 
-TEST_CASE("pbr: every fixture's manifest is written byte for byte as with the library's table before", "[pbr][kinds]") {
+TEST_CASE("pbr: every 1.0 fixture's manifest is written byte for byte as with the 1.0 table before", "[pbr][kinds]") {
   pbr::Kind before = *pbr::find_kind("results");
   before.keys = kResultsKeysBefore;
   before.inline_keys = {"tolerance"};
@@ -709,12 +731,129 @@ TEST_CASE("pbr: every fixture's manifest is written byte for byte as with the li
       } catch (const pbr::Error&) {
         continue;  // a case a reader refuses
       }
-      if (m.string_or("kind") != "results") continue;
+      if (m.string_or("kind") != "results" || m.string_or("kind_version") != "1.0") continue;
       INFO(group << "/" << name);
       CHECK(pbr::dump_manifest(m, pbr::find_kind("results")) == pbr::dump_manifest(m, &before));
       ++n;
     }
   CHECK(n > 20);
+}
+
+TEST_CASE("pbr: event columns and signal keys must agree with the declared results version", "[pbr]") {
+  TempDir tmp;
+  const auto target = tmp.path / "events.pbr";
+  pbr::Value m;
+  m.set("kind_version", "1.0");
+  const std::vector<pbr::Event> events = {{.t = 0.0, .kind = "mode", .name = "start", .signal = "x"}};
+
+  SECTION("an explicit 1.0 cannot include a signal column") {
+    pbr::ResultsWriter w(target, m);
+    w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+    CHECK_THROWS_WITH(w.events(events), Catch::Matchers::ContainsSubstring("kind_version"));
+    w.abort();
+    CHECK_FALSE(fs::exists(target));
+  }
+  SECTION("an explicit 1.0 cannot include labels or a start date") {
+    for (const auto& attrs : {"shape = [1]\nlabels = [\"a\"]", "start_date = 2026-12-14T09:00:00Z"}) {
+      m.set("results", pbr::parse_manifest(std::string("[[signal]]\nid = \"x\"\ntable = \"main\"\n") + attrs));
+      CHECK_THROWS_WITH(pbr::ResultsWriter(target, m), Catch::Matchers::ContainsSubstring("kind_version"));
+    }
+  }
+  SECTION("signal metadata added after opening the writer is checked at close") {
+    pbr::ResultsWriter w(target, m);
+    w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+    w.manifest().find("results")->find("signal")->items().front().set("start_date", pbr::Value::datetime("2026-12-14T09:00:00Z"));
+    CHECK_THROWS_WITH(w.close(), Catch::Matchers::ContainsSubstring("kind_version"));
+    w.abort();
+  }
+  SECTION("an empty event list stays 1.0") {
+    pbr::ResultsWriter w(target, m);
+    w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+    w.events({});
+    w.close();
+    const auto r = pbr::Results::open(target);
+    CHECK(r.container.kind_version == "1.0");
+    CHECK(r.container.read("events.csv") == "t,kind,name,value,note\n");
+    CHECK(r.events().empty());
+  }
+  SECTION("a signal event alone selects 1.1 or agrees with an explicit 1.1") {
+    SECTION("implicit") { m = pbr::Value{}; }
+    SECTION("explicit") { m.set("kind_version", "1.1"); }
+    pbr::ResultsWriter w(target, m);
+    w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+    w.events(events);
+    CHECK(pbr::Results::open(tmp.path / ".events.pbr.writing").container.kind_version == "1.1");
+    w.close();
+    const auto r = pbr::Results::open(target);
+    CHECK(r.container.kind_version == "1.1");
+    CHECK(r.container.read("events.csv") == "t,kind,name,value,note,signal\n0,mode,start,,,x\n");
+  }
+}
+
+TEST_CASE("pbr: results 1.1 lowest kind_version, canonical signal key order and subset per-signal events", "[pbr]") {
+  TempDir tmp;
+
+  // plain 1.0 stays kind_version 1.0 and omits events.csv's signal column
+  {
+    const fs::path f = tmp.path / "plain.pbr";
+    pbr::Value m;
+    m.set("created", pbr::Value::datetime("2026-12-14T09:00:00Z"));
+    pbr::ResultsWriter w(f, m);
+    w.table("main", {{"t", {0.0, 1.0}}, {"x", {1.0, 2.0}}});
+    w.events({{.t = 0.5, .kind = "mode", .name = "a"}});
+    w.close();
+    const auto r = pbr::Results::open(f);
+    CHECK(r.container.kind_version == "1.0");
+    CHECK(r.container.csv("events.csv").header() == std::vector<std::string>{"t", "kind", "name", "value", "note"});
+  }
+
+  // 1.1 features (start_date, labels, per-signal events) raise kind_version to 1.1, keep canonical key order,
+  // and subset drops per-signal events of dropped signals while keeping run-wide events
+  const fs::path f11 = tmp.path / "series.pbr";
+  {
+    pbr::Value m;
+    m.set("created", pbr::Value::datetime("2026-12-14T09:00:00Z"));
+    pbr::Value sig1;
+    sig1.set("id", "pos");
+    sig1.set("table", "main");
+    sig1.set("tolerance", [] {
+      pbr::Value t;
+      t.set("atol", 1e-9);
+      return t;
+    }());
+    sig1.set("start_date", pbr::Value::datetime("2026-12-14T09:00:00Z"));
+    sig1.set("labels", pbr::Value::array({pbr::Value("x"), pbr::Value("y")}));
+    sig1.set("shape", pbr::Value::array({pbr::Value(std::int64_t{2})}));
+    pbr::Value sig2;
+    sig2.set("id", "u");
+    sig2.set("table", "main");
+    pbr::Value res;
+    res.set("signal", pbr::Value::array({sig1, sig2}));
+    m.set("results", res);
+
+    pbr::ResultsWriter w(f11, m);
+    w.table("main", {{"t", {0.0, 1.0}}, {"pos[1]", {0.0, 1.0}}, {"pos[2]", {2.0, 3.0}}, {"u", {0.0, 5.0}}});
+    w.events({{.t = 0.25, .kind = "mode", .name = "step", .signal = std::string("u")},
+              {.t = 0.5, .kind = "crossing", .name = "hit", .signal = std::string("pos")},
+              {.t = 1.0, .kind = "stop", .name = "stop"}});
+    w.close();
+  }
+  const auto r11 = pbr::Results::open(f11);
+  CHECK(r11.container.kind_version == "1.1");
+  CHECK(r11.unknown().empty());
+  const std::string mtext = r11.container.read("manifest.toml");
+  CHECK(mtext.find("shape = [2]\nlabels = [\"x\", \"y\"]\nstart_date = 2026-12-14T09:00:00Z\ntolerance = { atol = 1e-9 }\n") !=
+        std::string::npos);
+
+  const fs::path sub = tmp.path / "sub.pbr";
+  pbr::subset_results(f11, sub, {.signals = std::vector<std::string>{"pos"}});
+  const auto rs = pbr::Results::open(sub);
+  const auto ev = rs.events();
+  REQUIRE(ev.size() == 2);
+  CHECK(ev[0].name == "hit");
+  CHECK(ev[0].signal == "pos");
+  CHECK(ev[1].name == "stop");
+  CHECK(!ev[1].signal.has_value());
 }
 
 TEST_CASE("pbr: a kind's file that breaks its shape is refused", "[pbr][kinds]") {
