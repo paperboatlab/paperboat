@@ -3,6 +3,8 @@ import type {Duplex} from 'node:stream';
 import {randomBytes, timingSafeEqual, createHash} from 'node:crypto';
 import {sendSignInPage} from '@paperboatlab/ui/sign-in-server';
 
+import type {Julix} from './julix.ts';
+
 type App = 'malachite' | 'simplicial';
 export type Hub = {
   id: string;
@@ -11,6 +13,7 @@ export type Hub = {
   ports: Record<App, number>;
   // Only an explicitly provisioned station for this hub can be proxied.
   station?: number;
+  julix?: Julix;
   readCode: () => string | null;
 };
 type Session = {
@@ -54,7 +57,11 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
   const ports = new Set<number>();
   for (const hub of hubs) {
     if (!/^[a-zA-Z0-9_-]+$/.test(hub.id) || contexts.has(hub.id) || hub.token.length < 32 || !hub.name) throw Error('Invalid hub');
-    for (const port of [...Object.values(hub.ports), ...(hub.station === undefined ? [] : [hub.station])]) {
+    for (const port of [
+      ...Object.values(hub.ports),
+      ...(hub.julix ? [hub.julix.port] : []),
+      ...(hub.station === undefined ? [] : [hub.station]),
+    ]) {
       if (!Number.isInteger(port) || port < 1 || port > 65535 || ports.has(port)) throw Error('Expected distinct local ports');
       ports.add(port);
     }
@@ -103,6 +110,13 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       for (const [key, s] of sessions) if (s.expires <= now || !current || !timingSafeEqual(current, s.code)) revoke(key, s);
       for (const [key, i] of intents) if (i.until <= now) intents.delete(key);
     }
+    // The same lookup guards the private listener and each queued Julia request at dispatch.
+    hub.julix?.bind(id => {
+      sweep();
+      for (const s of sessions.values()) {
+        if (s.id === id) return {session: s.id, actor: s.actor, name: s.name, color: s.color};
+      }
+    });
     function lookup(req: IncomingMessage) {
       sweep();
       const key =
@@ -184,10 +198,12 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         return;
       }
       if ([base, base + '/', login].includes(url.pathname)) return redirect(res, base + '/malachite/');
-      const match = /^\/(malachite|simplicial)(\/.*)?$/.exec(url.pathname.slice(base.length));
+      const match = /^\/(malachite|simplicial|julix)(\/.*)?$/.exec(url.pathname.slice(base.length));
       if (!match) return deny(res, 404);
-      const app = match[1] as App,
+      const app = match[1] as App | 'julix',
         mount = base + '/' + app;
+      const port = app === 'julix' ? hub.julix?.port : hub.ports[app];
+      if (!port) return deny(res, 404);
       if (!match[2]) return redirect(res, mount + '/' + url.search);
       const path = match[2];
       if (path.startsWith('//') || decodeURIComponent(path).startsWith('/_paperboat/')) return deny(res);
@@ -212,7 +228,11 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         'X-Paperboat-Person-Name': encodeURIComponent(s.name),
         'X-Paperboat-Person-Color': String(s.color),
       });
-      const upstream = http.request({host, port: hub.ports[app], method: req.method, path: path + url.search, headers}, r => {
+      if (app === 'julix') {
+        headers['X-Paperboat-Gateway'] = hub.julix!.token;
+        headers.Origin = 'http://' + host + ':' + port;
+      }
+      const upstream = http.request({host, port, method: req.method, path: path + url.search, headers}, r => {
         res.writeHead(
           r.statusCode ?? 502,
           pick(r.headers, [
@@ -249,17 +269,20 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       const mount = base + '/malachite';
       const edit = req.url?.startsWith(mount + '/') ? req.url.slice(mount.length) : '';
       const note = /^\/api\/live\/socket\?window=[\w-]{8,64}$/.test(edit);
-      if (!note && (!hub.station || req.url !== base + '/simplicial/ws/station/' + hub.station)) return socket.destroy();
+      const script = hub.julix && req.url?.startsWith(base + '/julix/') ? req.url.slice((base + '/julix').length) : '';
+      const julix = /^\/socket\?window=[a-f0-9-]{36}$/.test(script) ? hub.julix : undefined;
+      if (!note && !julix && (!hub.station || req.url !== base + '/simplicial/ws/station/' + hub.station)) return socket.destroy();
       const request = http.request({
         host,
-        port: note ? hub.ports.malachite : hub.station,
-        path: note ? edit : '/',
+        port: note ? hub.ports.malachite : (julix?.port ?? hub.station),
+        path: note ? edit : julix ? script : '/',
         headers: {
           ...pick(req.headers, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
           Connection: 'Upgrade',
           Upgrade: 'websocket',
-          ...(note
-            ? {'X-Paperboat-Gateway': hub.token, 'X-Paperboat-Hub-Id': hub.id, 'X-Paperboat-Session-Id': s.id}
+          ...(julix ? {Origin: 'http://' + host + ':' + julix.port} : {}),
+          ...(note || julix
+            ? {'X-Paperboat-Gateway': julix?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id, 'X-Paperboat-Session-Id': s.id}
             : {'X-Paperboat-Station-Token': hub.token, Origin: 'http://127.0.0.1:' + hub.station}),
         },
       });

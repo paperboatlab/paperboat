@@ -8,6 +8,7 @@ import net from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
+import {grantFor, startJulix, type Julix} from './julix.ts';
 import {gateway} from './gateway.ts';
 
 const host = '127.0.0.1';
@@ -20,10 +21,12 @@ async function freePort() {
   return address.port;
 }
 const children = new Set<ChildProcess>();
+let julix: Julix | undefined;
 let stopping = false;
 function stop(status: number) {
   if (stopping) return;
   stopping = true;
+  julix?.close();
   for (const child of children) child.kill();
   const timer = setTimeout(() => {
     for (const child of children) child.kill('SIGKILL');
@@ -46,16 +49,35 @@ async function start() {
   const mal = join(apps, 'malachite'),
     simp = join(apps, 'simplicial');
   const moduleAt = (name: string) => import(pathToFileURL(join(mal, 'server', name + '.ts')).href);
-  const {peek} = await moduleAt('hub');
+  const {peek, exampleAbove} = await moduleAt('hub');
   const {ensureCode, readCode, spoken, codeFile} = await moduleAt('shareCode');
   const hub = peek(root);
   if (!hub?.id || !hub.name) throw Error('Choose a registered hub folder.');
+  const grant = grantFor(process.env.PAPERBOAT_SHARE_JULIX, root, hub.id);
+  delete process.env.PAPERBOAT_SHARE_JULIX;
+  if (grant) {
+    if (exampleAbove(root)) throw Error('Cannot share a read-only example in Julix.');
+    julix = await startJulix(apps, root, hub.id, grant);
+  }
   const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
   const token = randomBytes(32).toString('hex');
   const ports = {malachite: await freePort(), simplicial: await freePort()},
     station = await freePort();
   const origin = 'http://' + host + ':' + port;
-  const server = gateway([{id: hub.id, name: hub.name, token, ports, station, readCode: () => readCode(root)}], origin);
+  const server = gateway(
+    [
+      {
+        id: hub.id,
+        name: hub.name,
+        token,
+        ports,
+        station,
+        julix,
+        readCode: () => (julix && peek(root)?.id !== hub.id ? null : readCode(root)),
+      },
+    ],
+    origin,
+  );
   function run(program: string, args: string[], backend: boolean) {
     const child = spawn(program, args, {
       cwd: root,
