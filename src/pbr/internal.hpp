@@ -11,6 +11,8 @@ namespace paperboat::pbr {
 const std::map<KeyPath, std::vector<std::string>>& container_keys();
 const std::set<std::string>& container_roles();  // source, log, extension
 
+std::pair<int, int> major_minor(const Value* v, const std::string& what);
+
 const Kind& results_kind();  // the registry's results kind (kinds.cpp)
 std::vector<std::string> results_unknown(const Container& c);  // what a reader of results 1.0 doesn't know (results.cpp)
 

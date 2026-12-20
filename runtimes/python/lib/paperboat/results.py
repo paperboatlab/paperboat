@@ -374,9 +374,9 @@ class ResultsWriter:
     def __init__(self, target, manifest=None, copy_limit=COPY_LIMIT):
         m = copy.deepcopy(manifest or {})
         self._caller_kind_version = 'kind_version' in m
+        self._event_signals = False
         m['kind'] = 'results'
-        if not self._caller_kind_version:
-            m['kind_version'] = KIND_VERSION if _uses_1_1(m) else '1.0'
+        self._set_version(m)
         m.setdefault('created', datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0))
         m.setdefault('origin', default_origin())
         section = m.setdefault('results', {})
@@ -386,6 +386,13 @@ class ResultsWriter:
         self.manifest, self.copy_limit, self._copied = m, copy_limit, 0
         self._tables = {}
         self._w = pbr.Writer(target, m, RESULTS)
+
+    def _set_version(self, manifest):
+        needs_1_1 = self._event_signals or _uses_1_1(manifest)
+        if not self._caller_kind_version:
+            manifest['kind_version'] = KIND_VERSION if needs_1_1 else '1.0'
+        elif needs_1_1 and pbr._major_minor(manifest.get('kind_version'), 'kind_version') < (1, 1):
+            raise pbr.PbrError('signal labels, start_date or per-signal events require kind_version >= 1.1')
 
     def _table_entry(self, table_id):
         for t in self.manifest['results']['table']:
@@ -480,10 +487,15 @@ class ResultsWriter:
 
     def events(self, rows):
         """events.csv: rows of t, kind, name, value, note, and optional signal (1.1)."""
-        has_signal = any(row.get('signal') is not None for row in rows)
-        if has_signal and not self._caller_kind_version:
-            self.manifest['kind_version'] = KIND_VERSION
-        header = EVENTS_HEADER + (['signal'] if has_signal else [])
+        # A generator can only be read once. Replay the prefix consumed to choose the header.
+        probe, rows = itertools.tee(map(dict, rows))  # Snapshot generators that reuse a row dictionary.
+        self._event_signals = any(row.get('signal') is not None for row in probe)
+        del probe
+        self._set_version(self.manifest)
+        if self._event_signals:
+            self._w.manifest = self.manifest
+            self._w.write_manifest()  # A stopped run must declare 1.1 before the signal column appears.
+        header = EVENTS_HEADER + (['signal'] if self._event_signals else [])
         self._part('events.csv', 'events', header, rows,
                    lambda h, v: _cell(v, 'f64') if h == 't' else None if v is None else str(v))
 
@@ -516,8 +528,7 @@ class ResultsWriter:
     def close(self, form='zip'):
         for table_id, rows in self._tables.items():
             rows.entry['rows'] = rows.rows
-        if not self._caller_kind_version and _uses_1_1(self.manifest):
-            self.manifest['kind_version'] = KIND_VERSION
+        self._set_version(self.manifest)
         self._w.manifest = self.manifest
         self._w.close(form)
 

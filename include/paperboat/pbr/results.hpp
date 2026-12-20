@@ -146,8 +146,10 @@ class ResultsWriter {
   Value& table_entry(const std::string& id);
   std::vector<std::string> column_types(const std::string& table_id, const std::vector<std::string>& ids,
                                         const std::vector<Column>* columns);
+  void set_version();
   Value manifest_;
   bool caller_kind_version_ = false;
+  bool event_signals_ = false;
   std::size_t copy_limit_, copied_ = 0;
   std::unique_ptr<Writer> w_;
   std::map<std::string, std::unique_ptr<TableRows>> tables_;

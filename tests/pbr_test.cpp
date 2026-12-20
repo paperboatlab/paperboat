@@ -739,6 +739,57 @@ TEST_CASE("pbr: every 1.0 fixture's manifest is written byte for byte as with th
   CHECK(n > 20);
 }
 
+TEST_CASE("pbr: event columns and signal keys must agree with the declared results version", "[pbr]") {
+  TempDir tmp;
+  const auto target = tmp.path / "events.pbr";
+  pbr::Value m;
+  m.set("kind_version", "1.0");
+  const std::vector<pbr::Event> events = {{.t = 0.0, .kind = "mode", .name = "start", .signal = "x"}};
+
+  SECTION("an explicit 1.0 cannot include a signal column") {
+    pbr::ResultsWriter w(target, m);
+    w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+    CHECK_THROWS_WITH(w.events(events), Catch::Matchers::ContainsSubstring("kind_version"));
+    w.abort();
+    CHECK_FALSE(fs::exists(target));
+  }
+  SECTION("an explicit 1.0 cannot include labels or a start date") {
+    for (const auto& attrs : {"shape = [1]\nlabels = [\"a\"]", "start_date = 2026-12-14T09:00:00Z"}) {
+      m.set("results", pbr::parse_manifest(std::string("[[signal]]\nid = \"x\"\ntable = \"main\"\n") + attrs));
+      CHECK_THROWS_WITH(pbr::ResultsWriter(target, m), Catch::Matchers::ContainsSubstring("kind_version"));
+    }
+  }
+  SECTION("signal metadata added after opening the writer is checked at close") {
+    pbr::ResultsWriter w(target, m);
+    w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+    w.manifest().find("results")->find("signal")->items().front().set("start_date", pbr::Value::datetime("2026-12-14T09:00:00Z"));
+    CHECK_THROWS_WITH(w.close(), Catch::Matchers::ContainsSubstring("kind_version"));
+    w.abort();
+  }
+  SECTION("an empty event list stays 1.0") {
+    pbr::ResultsWriter w(target, m);
+    w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+    w.events({});
+    w.close();
+    const auto r = pbr::Results::open(target);
+    CHECK(r.container.kind_version == "1.0");
+    CHECK(r.container.read("events.csv") == "t,kind,name,value,note\n");
+    CHECK(r.events().empty());
+  }
+  SECTION("a signal event alone selects 1.1 or agrees with an explicit 1.1") {
+    SECTION("implicit") { m = pbr::Value{}; }
+    SECTION("explicit") { m.set("kind_version", "1.1"); }
+    pbr::ResultsWriter w(target, m);
+    w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+    w.events(events);
+    CHECK(pbr::Results::open(tmp.path / ".events.pbr.writing").container.kind_version == "1.1");
+    w.close();
+    const auto r = pbr::Results::open(target);
+    CHECK(r.container.kind_version == "1.1");
+    CHECK(r.container.read("events.csv") == "t,kind,name,value,note,signal\n0,mode,start,,,x\n");
+  }
+}
+
 TEST_CASE("pbr: results 1.1 lowest kind_version, canonical signal key order and subset per-signal events", "[pbr]") {
   TempDir tmp;
 

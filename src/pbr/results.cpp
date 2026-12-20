@@ -402,11 +402,18 @@ void ResultsWriter::TableRows::append(const std::vector<Datum>& row) {
   ++rows_;
 }
 
+void ResultsWriter::set_version() {
+  const bool needs_1_1 = event_signals_ || uses_results_1_1(manifest_);
+  if (!caller_kind_version_)
+    manifest_.set("kind_version", needs_1_1 ? std::string(kResultsVersion) : std::string("1.0"));
+  else if (needs_1_1 && major_minor(manifest_.find("kind_version"), "kind_version") < std::pair{1, 1})
+    throw Error("signal labels, start_date or per-signal events require kind_version >= 1.1");
+}
+
 ResultsWriter::ResultsWriter(const std::filesystem::path& target, Value manifest, std::size_t copy_limit)
     : manifest_(std::move(manifest)), caller_kind_version_(manifest_.contains("kind_version")), copy_limit_(copy_limit) {
   manifest_.set("kind", "results");
-  if (!caller_kind_version_)
-    manifest_.set("kind_version", uses_results_1_1(manifest_) ? std::string(kResultsVersion) : std::string("1.0"));
+  set_version();
   if (!manifest_.contains("created")) manifest_.set("created", Value::datetime(now_utc()));
   if (!manifest_.contains("origin")) {
     Value origin;
@@ -547,15 +554,19 @@ void ResultsWriter::add(const std::string& path, std::string_view data, const st
 }
 
 void ResultsWriter::events(const std::vector<Event>& rows) {
-  const bool has_signal = std::any_of(rows.begin(), rows.end(), [](const Event& e) { return e.signal.has_value(); });
-  if (has_signal && !caller_kind_version_) manifest_.set("kind_version", std::string(kResultsVersion));
+  event_signals_ = std::any_of(rows.begin(), rows.end(), [](const Event& e) { return e.signal.has_value(); });
+  set_version();
+  if (event_signals_) {
+    w_->manifest = manifest_;
+    w_->write_manifest();  // A stopped run must declare 1.1 before the signal column appears.
+  }
   auto& f = w_->append("events.csv", "text/csv", "events");
   Row header(kEventsHeader.begin(), kEventsHeader.end());
-  if (has_signal) header.emplace_back("signal");
+  if (event_signals_) header.emplace_back("signal");
   f << format_row(header);
   for (const auto& e : rows) {
     Row row = {e.t ? Cell(format_double(*e.t)) : Cell(), e.kind, e.name, e.value, e.note};
-    if (has_signal) row.push_back(e.signal);
+    if (event_signals_) row.push_back(e.signal);
     f << format_row(row);
   }
 }
@@ -591,7 +602,7 @@ void ResultsWriter::log(const std::vector<LogLine>& rows) {
 
 void ResultsWriter::close(Form form) {
   for (const auto& [id, rows] : tables_) table_entry(id).set("rows", rows->rows());
-  if (!caller_kind_version_ && uses_results_1_1(manifest_)) manifest_.set("kind_version", std::string(kResultsVersion));
+  set_version();
   w_->manifest = manifest_;
   w_->close(form);
 }
