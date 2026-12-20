@@ -8,6 +8,7 @@ import {gateway} from '../src/gateway.ts';
 async function start(t: import('node:test').TestContext, lifetime?: number) {
   const host = '127.0.0.1';
   const revoked: string[] = [];
+  const upgrades: http.IncomingMessage[] = [];
   async function backend() {
     const server = http
       .createServer((req, res) => {
@@ -23,6 +24,11 @@ async function start(t: import('node:test').TestContext, lifetime?: number) {
         res.end(JSON.stringify(req.headers));
       })
       .listen(0, host);
+    server.on('upgrade', (req, socket) => {
+      upgrades.push(req);
+      socket.on('error', () => socket.destroy());
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    });
     await once(server, 'listening');
     t.after(() => {
       server.closeAllConnections();
@@ -68,7 +74,7 @@ async function start(t: import('node:test').TestContext, lifetime?: number) {
     assert.equal(reply.headers.get('location'), '/h/a/simplicial/?open=Private.psf');
     return reply.headers.get('set-cookie')!.split(';')[0];
   };
-  return {origin, base, login, post, a, revoked};
+  return {origin, base, login, post, a, revoked, upgrades};
 }
 test('a private return link and a single authenticated identity in both apps', async t => {
   const {base, origin, login, post} = await start(t);
@@ -86,6 +92,41 @@ test('a private return link and a single authenticated identity in both apps', a
   assert.equal((await fetch(base + '/auth/sign-out', {method: 'POST', headers: {cookie, origin: 'https://other.invalid'}})).status, 403);
   assert.equal((await post('/auth/sign-out', new URLSearchParams(), cookie)).status, 303);
   for (const app of ['malachite', 'simplicial']) assert.equal((await fetch(base + '/' + app + '/', {headers})).status, 401);
+});
+test('only an authenticated same-origin note socket reaches the designated hub', async t => {
+  const {origin, base, login, post, a, upgrades} = await start(t);
+  const cookie = await login();
+  const path = '/malachite/api/live/socket?window=page1234';
+  const tryUpgrade = (url: string, from = origin, session = cookie) =>
+    new Promise<void>(resolve => {
+      const req = http.get(url, {
+        headers: {cookie: session, origin: from, connection: 'Upgrade', upgrade: 'websocket', 'x-paperboat-session-id': 'forged'},
+      });
+      req
+        .once('error', () => resolve())
+        .once('response', res => {
+          res.resume();
+          resolve();
+        });
+    });
+  await tryUpgrade(base + path, 'https://other.invalid');
+  await tryUpgrade(base + path, origin, '');
+  await tryUpgrade(origin + '/h/b' + path);
+  await tryUpgrade(base + path + '&other=1');
+  await tryUpgrade(base + '/malachite/_paperboat/revoke');
+  assert.equal(upgrades.length, 0);
+  await tryUpgrade(base + path);
+  assert.equal(upgrades.length, 1);
+  const [{url, headers}] = upgrades;
+  assert.equal(url, '/api/live/socket?window=page1234');
+  assert.equal(headers.host, '127.0.0.1:' + a.ports.malachite);
+  assert.equal(headers['x-paperboat-gateway'], a.token);
+  assert.equal(headers['x-paperboat-hub-id'], a.id);
+  assert.ok(headers['x-paperboat-session-id'] && headers['x-paperboat-session-id'] !== 'forged');
+  assert.equal(headers.cookie, undefined);
+  await post('/auth/sign-out', new URLSearchParams(), cookie);
+  await tryUpgrade(base + path);
+  assert.equal(upgrades.length, 1);
 });
 test('rotation closes active streams and notifies both backends', async t => {
   const {base, a, login, revoked} = await start(t);
