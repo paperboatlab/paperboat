@@ -286,7 +286,7 @@ def apps(root: Path, paperboat: str | None = None) -> list[str]:
                     newest[pkg] = ver, tomllib.loads(beside.read_text())
                 except tomllib.TOMLDecodeError as err:
                     bad.append(f"{shown} doesn't read: {err}")
-    ports, opens, words, hosts = {}, {}, {}, {}
+    ports, opens, words, hosts, primary = {}, {}, {}, {}, {}
     for pkg in sorted(newest):
         ver, t = newest[pkg]
         app, at = t.get("name", pkg), f"packages/{pkg}/{ver}/app.toml"
@@ -309,6 +309,21 @@ def apps(root: Path, paperboat: str | None = None) -> list[str]:
             if k in hosts:
                 bad.append(f"{at}: the add-on kind {k} is hosted by both {hosts[k]} and {app}: one app hosts a kind")
             hosts.setdefault(k, app)
+        # Actions may name another app's file types, and may combine file types and places such as @hub or @station.
+        # Primary handlers apply to file types only; the places don't own a file's default action.
+        for action in t.get("actions", []):
+            if not isinstance(action, dict) or action.get("primary") is not True:
+                continue
+            types = action.get("types", [])
+            if not isinstance(types, list):
+                continue  # paperboat app check reports the malformed declaration
+            for ext in types:
+                if not isinstance(ext, str) or ext.startswith("@"):
+                    continue
+                if ext in primary and primary[ext] != app:
+                    bad.append(f"{at}: .{ext} has primary actions in both {primary[ext]} and {app}")
+                else:
+                    primary[ext] = app
     # a kind an app uses that nobody declares hears no packages.changed, ever: a typo (QA of 0.6.0, N12). Known: the
     # platform's and the runtimes' (paperboat's own), and what the index's apps host
     if paperboat and any(newest[pkg][1].get("uses") for pkg in newest):

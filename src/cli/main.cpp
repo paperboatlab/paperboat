@@ -542,12 +542,206 @@ std::vector<std::string> app_words(const toml::table& e) {
   return out;
 }
 
+bool app_extension(std::string_view ext) {
+  return !ext.empty() && std::ranges::all_of(ext, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); });
+}
+
+std::vector<std::string> app_action_problems(const toml::table& t, const std::string& file) {
+  std::vector<std::string> out;
+  const auto bad = [&](const std::string& key, const std::string& what) { out.push_back(file + ": " + key + " " + what); };
+  std::set<std::string> opened;
+  if (const auto* opens = t["opens"].as_array())
+    for (const auto& x : *opens)
+      if (const auto ext = x.value<std::string>()) opened.insert(*ext);
+
+  if (const auto* types = t["types"].as_table()) {
+    for (const auto& [key, node] : *types) {
+      const std::string ext(key.str()), path = "types." + ext;
+      const auto* type = node.as_table();
+      if (!app_extension(ext)) bad(path, "isn't a file extension: lower case letters and digits, without a dot");
+      if (!opened.contains(ext)) bad(path, "names a type the app doesn't open");
+      if (!type) {
+        bad(path, "must be a table");
+        continue;
+      }
+      for (const auto& [field, value] : *type) {
+        const std::string field_name(field.str());
+        if (field_name != "label" && field_name != "icon" && field_name != "new") bad(path + "." + field_name, "is unknown");
+        else if (!value.is_string() || value.value<std::string>()->empty()) bad(path + "." + field_name, "must be a string, not empty");
+      }
+      if (!type->contains("label")) bad(path + ".label", "is missing");
+    }
+  } else if (t["types"]) {
+    bad("types", "must be a table of file types");
+  }
+
+  const auto* actions = t["actions"].as_array();
+  if (!actions && t["actions"]) {
+    bad("actions", "must be a list of tables");
+    return out;
+  }
+  if (!actions) return out;
+
+  const std::set<std::string> allowed_keys = {"id", "label", "icon", "types", "run", "cli", "key", "where", "primary"};
+  const std::set<std::string> allowed_places = {"@hub", "@station"};
+  const std::set<std::string> allowed_where = {"menu", "search", "card", "notch"};
+  const std::set<std::string> allowed_placeholders = {"file", "hub", "port"};
+  std::set<std::string> ids;
+  std::map<std::string, std::size_t> primary_at;
+  const auto commands = app_words(t);
+  for (std::size_t i = 0; i < actions->size(); ++i) {
+    const std::string path = "actions[" + std::to_string(i) + "]";
+    const auto* action = (*actions)[i].as_table();
+    if (!action) {
+      bad(path, "must be a table");
+      continue;
+    }
+    for (const auto& [key, _] : *action)
+      if (!allowed_keys.contains(std::string(key.str()))) bad(path + "." + std::string(key.str()), "is unknown");
+
+    if (const auto* n = action->get("id")) {
+      const auto id = n->value<std::string>();
+      if (!id || !std::regex_match(*id, std::regex("[a-z][a-z0-9-]*"))) bad(path + ".id", "must be lower case letters, digits and -, a letter first");
+      else if (!ids.insert(*id).second) bad(path + ".id", "duplicates action " + *id);
+    } else bad(path + ".id", "is missing");
+
+    for (const std::string key : {"label", "icon", "key"}) {
+      if (key != "label" && !action->contains(key)) continue;
+      const auto* n = action->get(key);
+      if (!n) bad(path + "." + key, "is missing");
+      else if (!n->is_string() || n->value<std::string>()->empty()) bad(path + "." + key, "must be a string, not empty");
+    }
+
+    std::vector<std::string> types;
+    if (const auto* list = action->get("types"); !list || !list->as_array()) bad(path + ".types", "must be a list of file types or places");
+    else {
+      std::set<std::string> unique;
+      for (const auto& item : *list->as_array()) {
+        const auto value = item.value<std::string>();
+        if (!value) {
+          bad(path + ".types", "has a value that isn't a string");
+          continue;
+        }
+        if (value->starts_with('@')) {
+          if (!allowed_places.contains(*value)) bad(path + ".types", "has unknown place '" + *value + "' (use @hub or @station)");
+        } else if (!app_extension(*value)) bad(path + ".types", "has '" + *value + "', not a file extension: lower case letters and digits, without a dot");
+        if (!unique.insert(*value).second) bad(path + ".types", "repeats '" + *value + "'");
+        types.push_back(*value);
+      }
+      if (list->as_array()->empty()) bad(path + ".types", "must name at least one file type or place");
+    }
+
+    const auto run = action->get("run") ? action->get("run")->value<std::string>() : std::nullopt;
+    if (!run) bad(path + ".run", action->contains("run") ? "must be a string" : "is missing");
+    else if (*run != "page" && *run != "cli") bad(path + ".run", "must be page or cli");
+
+    if (const auto* cli = action->get("cli")) {
+      const auto command = cli->value<std::string>();
+      if (!command || command->empty()) bad(path + ".cli", "must be a string, not empty");
+      else {
+        if (!run || *run != "cli") bad(path + ".cli", "is only allowed when run is cli");
+        const auto cli_words = words(*command);
+        if (cli_words.empty()) bad(path + ".cli", "must start with one of the app's commands");
+        else if (std::ranges::find(commands, cli_words.front()) == commands.end())
+          bad(path + ".cli", "starts with '" + cli_words.front() + "', which isn't one of the app's commands");
+        std::size_t cursor = 0;
+        while (cursor < command->size()) {
+          const auto open = command->find('{', cursor), close = command->find('}', cursor);
+          if (open == std::string::npos && close == std::string::npos) break;
+          if (open == std::string::npos || (close != std::string::npos && close < open)) {
+            bad(path + ".cli", "has an invalid placeholder");
+            break;
+          }
+          const auto end = command->find('}', open + 1);
+          if (end == std::string::npos || (command->find('{', open + 1) != std::string::npos && command->find('{', open + 1) < end)) {
+            bad(path + ".cli", "has an invalid placeholder");
+            break;
+          }
+          const std::string placeholder = command->substr(open + 1, end - open - 1);
+          if (!allowed_placeholders.contains(placeholder)) bad(path + ".cli", "has unsupported placeholder {" + placeholder + "}");
+          cursor = end + 1;
+        }
+      }
+    } else if (run && *run == "cli") bad(path + ".cli", "is required when run is cli");
+
+    if (const auto* where = action->get("where")) {
+      if (!where->as_array()) bad(path + ".where", "must be a list of menu, search, card or notch");
+      else {
+        std::set<std::string> seen;
+        for (const auto& item : *where->as_array()) {
+          const auto value = item.value<std::string>();
+          if (!value || !allowed_where.contains(*value)) bad(path + ".where", "has an unknown place '" + (value ? *value : std::string("?")) + "' (use menu, search, card or notch)");
+          else if (!seen.insert(*value).second) bad(path + ".where", "repeats '" + *value + "'");
+        }
+      }
+    }
+    bool primary = false;
+    if (const auto* value = action->get("primary")) {
+      if (const auto flag = value->value<bool>()) primary = *flag;
+      else bad(path + ".primary", "must be true or false");
+    }
+    if (primary)
+      for (const auto& type : types)
+        if (!type.starts_with('@')) {
+          const auto [it, fresh] = primary_at.emplace(type, i);
+          if (!fresh) bad(path + ".primary", "conflicts with actions[" + std::to_string(it->second) + "] for ." + type);
+        }
+  }
+  return out;
+}
+
+json app_types_json(const toml::table& e) {
+  json out = json::object();
+  if (const auto* types = e["types"].as_table())
+    for (const auto& [key, node] : *types) {
+      json value = json::object();
+      if (const auto* type = node.as_table())
+        for (const auto& [field, v] : *type)
+          if (const auto text = v.value<std::string>(); text && (field.str() == "label" || field.str() == "icon" || field.str() == "new"))
+            value[std::string(field.str())] = *text;
+      out[std::string(key.str())] = std::move(value);
+    }
+  return out;
+}
+
+json app_actions_json(const toml::table& e) {
+  json out = json::array();
+  const std::string app = e["name"].value_or(std::string());
+  if (const auto* actions = e["actions"].as_array())
+    for (const auto& node : *actions)
+      if (const auto* action = node.as_table()) {
+        json value = json::object();
+        if (const auto id = (*action)["id"].value<std::string>()) {
+          value["id"] = *id;
+          value["name"] = app + "." + *id;
+        }
+        for (const std::string key : {"label", "icon", "run", "cli", "key"})
+          if (const auto text = (*action)[key].value<std::string>()) value[key] = *text;
+        if (const auto* types = (*action)["types"].as_array()) {
+          json list = json::array();
+          for (const auto& item : *types)
+            if (const auto text = item.value<std::string>()) list.push_back(*text);
+          value["types"] = std::move(list);
+        }
+        if (const auto* where = (*action)["where"].as_array()) {
+          json list = json::array();
+          for (const auto& item : *where)
+            if (const auto text = item.value<std::string>()) list.push_back(*text);
+          value["where"] = std::move(list);
+        }
+        if (const auto primary = (*action)["primary"].value<bool>()) value["primary"] = *primary;
+        out.push_back(std::move(value));
+      }
+  return out;
+}
+
 // ── an app's own manifest, app.toml at the top of its folder (P9, pb#261) ──
 // It says what the app is, as its apps.toml entry did: an installed app's own app.toml wins over that entry, and an app
 // with one needs none. It has no version and no repo: the version is its package's, and so is where it comes from.
 
 const std::vector<std::string_view> kAppKeys = {"name", "label", "description", "launch", "port", "icon",
-                                                "runtimes", "commands", "opens", "views", "uses", "packages", "hosts", "needs"};
+                                                "runtimes", "commands", "opens", "views", "uses", "packages", "hosts", "needs",
+                                                "types", "actions"};
 
 // The programs an app's server runs from this computer rather than from a runtime (its `needs`, QA of 0.6.0, N15): each
 // on PATH at its version or newer. app install says when one is missing, app open refuses to start without it, and both
@@ -702,6 +896,7 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
       out.emplace_back(f.what());
     }
   }
+  for (const auto& problem : app_action_problems(t, file)) out.push_back(problem);
   return out;
 }
 
@@ -1899,13 +2094,15 @@ int app_list(Args& a) {
     }
     json rts = json::array();
     const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e), views = app_views(e);
+    if (const auto problems = app_action_problems(e, entry_of(e)); !problems.empty()) throw Failure(problems.front(), 2);
+    const json types = app_types_json(e), actions = app_actions_json(e);
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
     // the file types it owns (paperboat-ui#116): each in one app's only
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"types", types}, {"actions", actions}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;

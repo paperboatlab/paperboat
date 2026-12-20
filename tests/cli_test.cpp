@@ -526,6 +526,8 @@ TEST_CASE("app.toml: an app no apps.toml lists installs from its folder, opens, 
   CHECK(app["label"] == "patio app");
   CHECK(app["description"] == "One of yours");
   CHECK(app["opens"] == json::array({"rosbag"}));
+  CHECK(app["types"] == json::object());
+  CHECK(app["actions"] == json::array());
   CHECK(app["uses"] == json::array({"julia-package"}));
   CHECK(app["installed"]["from"] == fs::canonical(src).string());
   CHECK(app["available"].is_null());  // no repo: nothing to ask GitHub
@@ -559,6 +561,7 @@ TEST_CASE("app.toml: an installed app's own app.toml wins over its apps.toml ent
   std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Old\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47251\nopens = [\"old\"]\n";
   json before = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demo");
   CHECK(before["label"] == "Old");
+  CHECK(before["actions"] == json::array());
   const fs::path src = app_folder("demo", 47252, "opens = [\"new\"]\n[packages]\n");
   REQUIRE(cli({"app", "install", "demo", "--from", src.string()}, data).ok());
   const json after = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demo");
@@ -714,6 +717,61 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
   }
   std::ofstream(good / "app.toml") << "name = \"good\"\nlabel = ";
   CHECK(cli({"app", "check", good.string()}).exit_code == 1);  // not TOML: said, never a crash
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("app actions: app check validates declarations and app list reads them without running commands", "[cli][app]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"registryapp\"\nlabel = \"Registry app\"\nopens = [\"txt\"]\n"
+                                    << "[apps.types.txt]\nlabel = \"Text file\"\nnew = \"Text file\"\n"
+                                    << "[[apps.actions]]\nid = \"inspect\"\nlabel = \"Inspect\"\ntypes = [\"txt\", \"mo\", \"@hub\"]\nrun = \"page\"\n";
+  const json registry = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "registryapp");
+  CHECK(registry["types"] == json{{"txt", {{"label", "Text file"}, {"new", "Text file"}}}});
+  CHECK(registry["actions"][0]["name"] == "registryapp.inspect");
+
+  const std::string valid =
+      "opens = [\"mo\"]\n"
+      "[types.mo]\nlabel = \"Modelica model\"\nicon = \"file-code\"\nnew = \"Modelica model (.mo)\"\n"
+      "[[actions]]\nid = \"open\"\nlabel = \"Open in Good\"\nicon = \"link-external\"\n"
+      "types = [\"mo\", \"psf\", \"@hub\"]\nrun = \"page\"\nwhere = [\"menu\", \"search\"]\nprimary = true\n"
+      "[[actions]]\nid = \"run\"\nlabel = \"Run file\"\ntypes = [\"mo\", \"@station\"]\n"
+      "run = \"cli\"\ncli = \"good-go run {file} {hub} {port}\"\n";
+  const fs::path good = app_folder("good", 47258, valid, "good-go");
+  const auto checked = cli({"app", "check", good.string(), "--json"}, data);
+  INFO(checked.stdout_text << checked.stderr_text);
+  REQUIRE(checked.ok());
+
+  const auto bad = [&](const std::string& extra, const std::string& expected) {
+    std::ofstream(good / "app.toml") << "name = \"good\"\nlabel = \"good app\"\nlaunch = \"bin/serve\"\nport = 47258\ncommands = [\"good-go\"]\n"
+                                     << extra;
+    const auto result = cli({"app", "check", good.string(), "--json"}, data);
+    INFO(extra << result.stdout_text << result.stderr_text);
+    CHECK(result.exit_code == 1);
+    const json body = json::parse(result.stdout_text);
+    CHECK(body["ok"] == false);
+    REQUIRE(body["problems"].size() == 1);
+    CHECK(body["problems"][0] == (good / "app.toml").string() + ": " + expected);
+  };
+  bad("opens = [\"mo\"]\n[types.psf]\nlabel = \"Flow\"\n", "types.psf names a type the app doesn't open");
+  bad("[[actions]]\nid = \"same\"\nlabel = \"One\"\ntypes = [\"mo\"]\nrun = \"page\"\n[[actions]]\nid = \"same\"\nlabel = \"Two\"\ntypes = [\"mo\"]\nrun = \"page\"\n", "actions[1].id duplicates action same");
+  bad("[[actions]]\nid = \"open\"\nlabel = \"Open\"\ntypes = [\"@project\"]\nrun = \"page\"\n", "actions[0].types has unknown place '@project' (use @hub or @station)");
+  bad("[[actions]]\nid = \"open\"\nlabel = \"Open\"\ntypes = [\"mo\"]\nrun = \"page\"\nwhere = [\"toolbar\"]\n", "actions[0].where has an unknown place 'toolbar' (use menu, search, card or notch)");
+  bad("[[actions]]\nid = \"open\"\nlabel = \"Open\"\ntypes = [\"mo\"]\nrun = \"page\"\nextra = true\n", "actions[0].extra is unknown");
+  bad("[[actions]]\nid = \"run\"\nlabel = \"Run\"\ntypes = [\"mo\"]\nrun = \"cli\"\ncli = \"good-go run {workspace}\"\n", "actions[0].cli has unsupported placeholder {workspace}");
+  bad("[[actions]]\nid = \"run\"\nlabel = \"Run\"\ntypes = [\"mo\"]\nrun = \"cli\"\ncli = \"paperboat run {file}\"\n", "actions[0].cli starts with 'paperboat', which isn't one of the app's commands");
+  bad("[[actions]]\nid = \"one\"\nlabel = \"One\"\ntypes = [\"mo\"]\nrun = \"page\"\nprimary = true\n[[actions]]\nid = \"two\"\nlabel = \"Two\"\ntypes = [\"mo\"]\nrun = \"page\"\nprimary = true\n", "actions[1].primary conflicts with actions[0] for .mo");
+
+  std::ofstream(good / "app.toml") << "name = \"good\"\nlabel = \"good app\"\nlaunch = \"bin/serve\"\nport = 47258\ncommands = [\"good-go\"]\n"
+                                   << valid;
+  REQUIRE(cli({"app", "install", "good", "--from", good.string()}, data).ok());
+  const json listed = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "good");
+  CHECK(listed["types"] == json{{"mo", {{"label", "Modelica model"}, {"icon", "file-code"}, {"new", "Modelica model (.mo)"}}}});
+  CHECK(listed["actions"] == json::array({json{{"id", "open"}, {"name", "good.open"}, {"label", "Open in Good"}, {"icon", "link-external"}, {"types", {"mo", "psf", "@hub"}}, {"run", "page"}, {"where", {"menu", "search"}}, {"primary", true}},
+                                          json{{"id", "run"}, {"name", "good.run"}, {"label", "Run file"}, {"types", {"mo", "@station"}}, {"run", "cli"}, {"cli", "good-go run {file} {hub} {port}"}}}));
+  CHECK(listed["actions"][1]["cli"] == "good-go run {file} {hub} {port}");
+  CHECK_FALSE(fs::exists(kHome / "action-ran"));
   fs::remove_all(kHome);
 }
 
@@ -8216,9 +8274,8 @@ namespace {
 // `words`: its commands and opens lines, else its own (<app>-word, <app>x)
 void app_entry(const fs::path& index, const std::string& app, const std::string& version, int port, const std::string& words = "") {
   const fs::path rel = app_release(app, version, port);
-  std::ofstream(rel / "app.toml", std::ios::app) << "description = \"An app from the index\"\n"
-                                                 << (words.empty() ? "commands = [\"" + app + "-word\"]\nopens = [\"" + app + "x\"]\n" : words)
-                                                 << "icon = \"icon.png\"\n";
+  std::ofstream(rel / "app.toml", std::ios::app) << "description = \"An app from the index\"\nicon = \"icon.png\"\n"
+                                                 << (words.empty() ? "commands = [\"" + app + "-word\"]\nopens = [\"" + app + "x\"]\n" : words);
   std::ofstream(rel / "icon.png") << "png";
   const std::string file = app + "-" + version + ".tar.gz", sha = publish(file, kHome / "rel", {app + "-" + version});
   fs::create_directories(index / "packages" / app);
@@ -8242,7 +8299,26 @@ fs::path no_apps() {  // a data folder whose apps.toml lists none: every app her
 TEST_CASE("apps through the index: listed before install, installed, updated and uninstalled as their package", "[cli][app][index-apps]") {
   fs::remove_all(kHome);
   const fs::path data = no_apps(), lab = index_folder("lab");
-  app_entry(lab, "demoapp", "1.0.0", 47270);
+  app_entry(lab, "demoapp", "1.0.0", 47270, R"(commands = ["demoapp-word"]
+opens = ["demoappx"]
+[types.demoappx]
+label = "Demo file"
+icon = "file-code"
+new = "Demo file"
+[[actions]]
+id = "open"
+label = "Open in Demo"
+types = ["demoappx", "otherappx", "@hub"]
+run = "page"
+where = ["menu", "search"]
+primary = true
+[[actions]]
+id = "run"
+label = "Run file"
+types = ["demoappx", "@station"]
+run = "cli"
+cli = "demoapp-word run {file} {hub} {port}"
+)");
   REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
 
   // before install: what the index's app.toml says, and where it comes from
@@ -8255,6 +8331,10 @@ TEST_CASE("apps through the index: listed before install, installed, updated and
   CHECK(app["index"] == "lab");
   CHECK(app["available"] == "1.0.0");
   CHECK(app["opens"] == json::array({"demoappx"}));
+  CHECK(app["types"] == json{{"demoappx", {{"label", "Demo file"}, {"icon", "file-code"}, {"new", "Demo file"}}}});
+  const json index_actions = json::array({json{{"id", "open"}, {"name", "demoapp.open"}, {"label", "Open in Demo"}, {"types", {"demoappx", "otherappx", "@hub"}}, {"run", "page"}, {"where", {"menu", "search"}}, {"primary", true}},
+                                          json{{"id", "run"}, {"name", "demoapp.run"}, {"label", "Run file"}, {"types", {"demoappx", "@station"}}, {"run", "cli"}, {"cli", "demoapp-word run {file} {hub} {port}"}}});
+  CHECK(app["actions"] == index_actions);
   CHECK(app["icon"].is_null());  // not installed: the Launcher shows its own mark
   // the terminal's table says where it comes from, as the Launcher's From line does (M1)
   auto table = cli({"app", "list"}, data).stdout_text;
@@ -8280,6 +8360,7 @@ TEST_CASE("apps through the index: listed before install, installed, updated and
   CHECK(app["installed"]["version"] == "1.0.0");
   CHECK(app["package"] == "demoapp");
   CHECK(app["source"] == "index");
+  CHECK(app["actions"] == index_actions);
   CHECK(app["icon"] == (kHome / "apps" / "demoapp" / "icon.png").string());
   table = cli({"app", "list"}, data).stdout_text;
   CHECK_THAT(table, ContainsSubstring("lab · unsigned"));
@@ -8533,6 +8614,27 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
   r = check_index(idx);
   INFO(out_of(r));
   CHECK(r.ok());
+
+  // Actions may cross file ownership and mix extensions with places. Distinct file types may each have a primary.
+  app_entry(idx, "demoapp", "1.0.0", 30475,
+            "commands = [\"demoapp-word\"]\nopens = [\"demoappx\"]\n"
+            "[[actions]]\nid = \"inspect\"\nlabel = \"Inspect\"\ntypes = [\"demoappx\", \"otherappx\", \"@hub\"]\nrun = \"page\"\n"
+            "[[actions]]\nid = \"open\"\nlabel = \"Open\"\ntypes = [\"demoappx\"]\nrun = \"page\"\nprimary = true\n");
+  app_entry(idx, "otherapp", "1.0.0", 30476,
+            "commands = [\"otherapp-word\"]\nopens = [\"otherappx\"]\n"
+            "[[actions]]\nid = \"open\"\nlabel = \"Open\"\ntypes = [\"otherappx\", \"@station\"]\nrun = \"page\"\nprimary = true\n");
+  r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.ok());
+
+  // Two apps cannot both claim the primary action for an extension, including when one action names another app's type.
+  app_entry(idx, "demoapp", "1.0.0", 30475,
+            "commands = [\"demoapp-word\"]\nopens = [\"demoappx\"]\n"
+            "[[actions]]\nid = \"export\"\nlabel = \"Export\"\ntypes = [\"otherappx\", \"@hub\"]\nrun = \"page\"\nprimary = true\n");
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK(out_of(r) == "packages/otherapp/1.0.0/app.toml: .otherappx has primary actions in both demoapp and otherapp\n");
+
   // and without a paperboat to run, it says so rather than pass
   r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string()}, {}, web(), std::chrono::seconds(60));
   CHECK(r.exit_code == 1);
