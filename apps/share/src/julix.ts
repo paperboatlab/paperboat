@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 
 type Person = {session: string; actor: string; name: string; color: number};
 type Lookup = (session: string) => Person | undefined;
-export type Julix = {port: number; token: string; bind: (lookup: Lookup) => void; close: () => void};
+export type Julix = {files: string[]; port: number; token: string; bind: (lookup: Lookup) => void; close: () => void};
 
 // A grant is supplied by the host for this launch only, never by a hub file or the browser.
 // Execution gives every participant access to the entire Julia workspace, beyond the edit list.
@@ -45,6 +45,7 @@ export async function startJulix(apps: string, root: string, hub: string, grant:
     throw Error('Installed Julix must require shared hub sign-in.');
   }
   return {
+    files: grant.files,
     port: backend.port,
     token,
     bind: fn => {
