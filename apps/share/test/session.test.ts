@@ -4,8 +4,9 @@ import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {gateway} from '../src/gateway.ts';
+import {grantFor, type Julix} from '../src/julix.ts';
 
-async function start(t: import('node:test').TestContext, lifetime?: number) {
+async function start(t: import('node:test').TestContext, lifetime?: number, mount = false) {
   const host = '127.0.0.1';
   const revoked: string[] = [];
   const upgrades: http.IncomingMessage[] = [];
@@ -44,7 +45,18 @@ async function start(t: import('node:test').TestContext, lifetime?: number) {
     ports: {malachite: await backend(), simplicial: await backend()},
     readCode: () => code,
   });
-  const a = await make('a'),
+  let lookup: Parameters<Julix['bind']>[0] = () => undefined;
+  const julix: Julix | undefined = mount
+    ? {
+        port: await backend(),
+        token: 'x'.repeat(64),
+        bind: fn => {
+          lookup = fn;
+        },
+        close() {},
+      }
+    : undefined;
+  const a = {...(await make('a')), julix},
     b = await make('b');
   const probe = http.createServer().listen(0, host);
   await once(probe, 'listening');
@@ -74,12 +86,13 @@ async function start(t: import('node:test').TestContext, lifetime?: number) {
     assert.equal(reply.headers.get('location'), '/h/a/simplicial/?open=Private.psf');
     return reply.headers.get('set-cookie')!.split(';')[0];
   };
-  return {origin, base, login, post, a, revoked, upgrades};
+  return {origin, base, login, post, a, revoked, upgrades, lookup};
 }
 test('a private return link and a single authenticated identity in both apps', async t => {
   const {base, origin, login, post} = await start(t);
   const cookie = await login();
   const headers = {cookie, 'x-paperboat-person-id': 'forged', 'x-paperboat-gateway': 'wrong'};
+  assert.equal((await fetch(base + '/julix/', {headers})).status, 404);
   const first = (await (await fetch(base + '/malachite/', {headers})).json()) as Record<string, string>;
   const second = (await (await fetch(base + '/simplicial/', {headers})).json()) as Record<string, string>;
   for (const key of ['person-id', 'person-color', 'session-id', 'person-name'])
@@ -150,4 +163,54 @@ test('a wrong code grants no session and never echoes the code', async t => {
   assert.equal(r.status, 401);
   assert.equal(r.headers.has('set-cookie'), false);
   assert.doesNotMatch(await r.text(), /WRONGSECRET|outside.invalid/);
+});
+
+test('only an exact launcher grant enables Julix and execution is separate', () => {
+  const grant = {root: '/hub', hub: 'a', files: ['one.jl']};
+  const parse = (overrides: object) => grantFor(JSON.stringify({...grant, ...overrides}), '/hub', 'a');
+  assert.equal(grantFor(undefined, '/hub', 'a'), undefined);
+  assert.deepEqual(parse({}), {files: grant.files, execute: false});
+  assert.deepEqual(parse({execute: 'full-workspace'}), {files: grant.files, execute: true});
+  for (const change of [{root: '/other'}, {hub: 'b'}, {files: []}, {files: [42]}, {execute: true}, {execute: 'yes'}, {role: 'owner'}])
+    assert.throws(() => parse(change));
+});
+
+test('Julix sessions and upgrades belong to their hub and are revoked together', async t => {
+  const {base, origin, login, post, a, upgrades, lookup} = await start(t, undefined, true);
+  const cookie = await login();
+  const headers = {cookie, 'x-paperboat-session-id': 'forged', 'x-paperboat-gateway': 'forged'};
+  const actual = (await (await fetch(base + '/julix/access', {headers})).json()) as Record<string, string>;
+  assert.equal(actual.cookie, undefined);
+  assert.equal(actual['x-paperboat-gateway'], a.julix?.token);
+  assert.equal(actual.origin, 'http://127.0.0.1:' + a.julix?.port);
+  const id = actual['x-paperboat-session-id'];
+  assert.equal(lookup('forged'), undefined);
+  assert.equal(lookup(id)?.name, 'Ada');
+  const path = '/julix/socket?window=' + crypto.randomUUID();
+  const upgrade = (url: string, from = origin) =>
+    new Promise<void>(resolve => {
+      http
+        .get(url, {headers: {...headers, origin: from, connection: 'Upgrade', upgrade: 'websocket'}})
+        .once('error', () => resolve())
+        .once('response', res => {
+          res.resume();
+          resolve();
+        });
+    });
+  await upgrade(base + path, 'https://other.invalid');
+  await upgrade(origin + '/h/b' + path);
+  await upgrade(base + path + '&extra=1');
+  assert.equal(upgrades.length, 0);
+  await upgrade(base + path);
+  assert.equal(upgrades.length, 1);
+  assert.equal(upgrades[0].headers['x-paperboat-session-id'], id);
+  assert.equal(upgrades[0].headers['x-paperboat-gateway'], a.julix?.token);
+  assert.equal(upgrades[0].headers.origin, actual.origin);
+  const stream = await fetch(base + '/julix/events', {headers, signal: AbortSignal.timeout(5000)});
+  await post('/auth/sign-out', new URLSearchParams(), cookie);
+  await assert.rejects(stream.text(), /terminated|closed/);
+  assert.equal(lookup(id), undefined);
+  await upgrade(base + path);
+  assert.equal(upgrades.length, 1);
+  assert.equal((await fetch(base + '/julix/access', {headers})).status, 401);
 });
