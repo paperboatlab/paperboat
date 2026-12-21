@@ -47,8 +47,10 @@ interface Shown extends HubInfo {
   ignore: string;
   schema: number;
   inheritUser?: boolean;
-  holds: {notes: number; runs: number; models: number; media?: number; others?: number; files: number; bytes: number};
-  fileTypes?: HubFileTypeCounts;
+  /** The totals line: .md files, runs, .mo, .psf and .pst files, files and bytes. */
+  holds: {notes: number; runs: number; models: number; files: number; bytes: number};
+  /** The five categories of the pie: not the same counts as the totals line. */
+  fileTypes: HubFileTypeCounts;
   recent?: HubRecentChange[];
 }
 
@@ -71,19 +73,6 @@ const st = (h: HubInfo) => {
 };
 const KEEP = {'90d': '90 days', '1y': '1 year', always: 'always'};
 const selectionKey = (s: Selection | null): string => (!s ? '' : s.kind === 'local' ? `local:${s.id}` : `remote:${s.url}`);
-
-function fileTypesOf(shown: Shown): HubFileTypeCounts {
-  if (shown.fileTypes) return shown.fileTypes;
-  const known = shown.holds.notes + shown.holds.models + shown.holds.runs + (shown.holds.media ?? 0);
-  const others = shown.holds.others ?? Math.max(0, shown.holds.files - known);
-  return {
-    notes: shown.holds.notes,
-    models: shown.holds.models,
-    runs: shown.holds.runs,
-    media: shown.holds.media ?? 0,
-    others,
-  };
-}
 
 export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
   const {
@@ -629,7 +618,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                       </dl>
                     </div>
                     <HubOverview
-                      counts={fileTypesOf(shown)}
+                      counts={shown.fileTypes}
                       recent={shown.recent ?? []}
                       state={overviewError ? 'unavailable' : 'ready'}
                       error={overviewError || undefined}

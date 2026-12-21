@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -165,23 +166,38 @@ test('readHubOverviewFallback categorizes 5 file types per #732/#591 and omits r
     overview.holds.files,
   );
   assert.equal(overview.holds.files, 10);
-  assert.equal(overview.holds.runs, 2); // runs/r1 and nested/runs/r2: result.pbr is in the Runs slice, in no runs folder
+  assert.equal(overview.holds.runs, 1); // runs/r1: the runs straight under runs/ at the root; the Runs slice has 3 files, nested/runs/r2 and result.pbr too
   assert.equal(overview.recent.length, 10);
   assert.ok(overview.recent.every(r => Boolean(r.category && r.modifiedAt)));
   assert.ok(!JSON.stringify(overview).includes(hub));
 });
 
 // tests/data/hub-overview.json: one small hub and what its overview says, kept equal by the CLI's `hub show` (tests/cli_test.cpp),
-// this fallback and Malachite's overview. The tree is built under a new folder: `size` bytes of x or `text`, dated `mtime`.
+// this fallback and Malachite's overview. It says how the tree is built and what is asked in its `about`.
+type Row = {path: string; category: string; modifiedAt: string | {fromNowSeconds: number}; size: number};
 type OverviewFixture = {
   hub: {toml: string};
-  files: {path: string; size?: number; text?: string; mtime: string}[];
+  files: {
+    path: string;
+    size?: number;
+    text?: string;
+    mtime?: string;
+    mtimeFromNowSeconds?: number;
+    mtimeSeconds?: number;
+    fallbackMtime?: string;
+  }[];
+  bulk: {dir: string; count: number; ext: string; size: number; mtime: string; stepSeconds: number}[];
   links: {path: string; to: string}[];
   folders: string[];
   unreadable: string[];
-  farFuture: {path: string; size: number; mtimeSeconds: number}[];
-  limit: number;
-  expected: {files: number; bytes: number; runs: number; fileTypes: Record<string, number>; recent: Record<string, unknown>[]};
+  limits: {ask: number | null; rows: number}[];
+  expected: {
+    files: number;
+    bytes: number;
+    holds: Record<string, number>;
+    fileTypes: Record<string, number>;
+    recent: Row[];
+  };
 };
 const overviewFixture = JSON.parse(
   readFileSync(new URL('../../../tests/data/hub-overview.json', import.meta.url), 'utf8'),
@@ -190,27 +206,35 @@ const overviewFixture = JSON.parse(
 function buildFixtureHub(t: import('node:test').TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'pb-overview-'));
   t.after(() => {
-    for (const folder of overviewFixture.unreadable) chmodSync(join(dir, folder), 0o755);
+    for (const folder of overviewFixture.unreadable) if (existsSync(join(dir, folder))) chmodSync(join(dir, folder), 0o755);
     rmSync(dir, {recursive: true, force: true});
   });
   mkdirSync(join(dir, HUB_META_DIR), {recursive: true});
   writeFileSync(join(dir, HUB_META_DIR, HUB_TOML_NAME), overviewFixture.hub.toml);
+  const start = Math.floor(Date.now() / 1000); // the clock's start, whole seconds
   const put = (path: string, text: string, seconds: number) => {
     mkdirSync(join(dir, path, '..'), {recursive: true});
     writeFileSync(join(dir, path), text);
     utimesSync(join(dir, path), seconds, seconds);
   };
-  for (const f of overviewFixture.files) put(f.path, f.text ?? 'x'.repeat(f.size ?? 0), Date.parse(f.mtime) / 1000);
-  for (const f of overviewFixture.farFuture) {
-    put(f.path, 'x'.repeat(f.size), 0);
-    // a file system that keeps a date past 9999 makes the file one to skip; one that can't has no such file
-    try {
-      utimesSync(join(dir, f.path), f.mtimeSeconds, f.mtimeSeconds);
-      if (statSync(join(dir, f.path)).mtimeMs < 253402300800000) rmSync(join(dir, f.path));
-    } catch {
-      rmSync(join(dir, f.path));
+  for (const f of overviewFixture.files) {
+    const text = f.text ?? 'x'.repeat(f.size ?? 0);
+    if (f.mtimeSeconds !== undefined) {
+      // a time past what a Date holds, when the file system keeps it; else the fallback, which is no date a list shows either
+      put(f.path, text, Date.parse(f.fallbackMtime ?? '') / 1000);
+      try {
+        utimesSync(join(dir, f.path), f.mtimeSeconds, f.mtimeSeconds);
+        if (statSync(join(dir, f.path)).mtimeMs !== f.mtimeSeconds * 1000) throw Error('kept as something else');
+      } catch {
+        utimesSync(join(dir, f.path), Date.parse(f.fallbackMtime ?? '') / 1000, Date.parse(f.fallbackMtime ?? '') / 1000);
+      }
+    } else {
+      put(f.path, text, f.mtime !== undefined ? Date.parse(f.mtime) / 1000 : start + (f.mtimeFromNowSeconds ?? 0));
     }
   }
+  for (const b of overviewFixture.bulk)
+    for (let i = 0; i < b.count; i++)
+      put(`${b.dir}/f${String(i).padStart(3, '0')}.${b.ext}`, 'x'.repeat(b.size), Date.parse(b.mtime) / 1000 + i * b.stepSeconds);
   for (const folder of overviewFixture.folders) mkdirSync(join(dir, folder), {recursive: true});
   for (const link of overviewFixture.links) symlinkSync(link.to, join(dir, link.path));
   for (const folder of overviewFixture.unreadable) {
@@ -221,20 +245,31 @@ function buildFixtureHub(t: import('node:test').TestContext) {
       rmSync(join(dir, folder), {recursive: true});
     } catch {}
   }
-  return dir;
+  return {dir, start};
 }
 
+// what `recent` says of a row: a modifiedAt from the clock's start is that plus its seconds
+const resolved = (rows: Row[], start: number) =>
+  rows.map(r => ({
+    ...r,
+    modifiedAt: typeof r.modifiedAt === 'string' ? r.modifiedAt : new Date((start + r.modifiedAt.fromNowSeconds) * 1000).toISOString(),
+  }));
+
 test('readHubOverviewFallback gives the overview of tests/data/hub-overview.json', t => {
-  const hub = buildFixtureHub(t);
-  const overview = readHubOverviewFallback(hub, {recentLimit: overviewFixture.limit});
+  const {dir, start} = buildFixtureHub(t);
   const want = overviewFixture.expected;
+  const overview = readHubOverviewFallback(dir);
   assert.equal(overview.holds.files, want.files);
   assert.equal(overview.holds.bytes, want.bytes);
-  assert.equal(overview.holds.runs, want.runs); // the runs, not the files of the Runs slice
+  assert.deepEqual(overview.holds, want.holds); // the totals line only: no category repeated in it
   assert.deepEqual(overview.fileTypes, want.fileTypes);
-  assert.deepEqual(overview.holds, {...want.fileTypes, runs: want.runs, files: want.files, bytes: want.bytes});
-  assert.deepEqual(overview.recent, want.recent);
-  assert.ok(!JSON.stringify(overview).includes(hub));
+  assert.deepEqual(overview.recent, resolved(want.recent, start));
+  assert.ok(!JSON.stringify(overview).includes(dir));
+  for (const {ask, rows} of overviewFixture.limits) {
+    const some = readHubOverviewFallback(dir, ask === null ? {} : {recentLimit: ask}).recent;
+    assert.equal(some.length, rows, `limit ${ask}`);
+    assert.deepEqual(some.slice(0, 20), resolved(want.recent, start).slice(0, rows), `limit ${ask}`);
+  }
 });
 
 test('readHubOverviewFallback has no cap on the files it counts', t => {

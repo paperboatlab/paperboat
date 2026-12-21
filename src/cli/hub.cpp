@@ -79,13 +79,17 @@ std::string iso_utc_from_time(std::time_t t) {
   return buf;
 }
 
-// A date a file can show: 0001-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z (what an ISO time of four digits holds, and
-// what a JavaScript Date writes). A file outside it has a broken clock and is left out of the overview.
-constexpr std::int64_t kMinMs = -62135596800000LL, kMaxMs = 253402300799999LL;
+// What a JavaScript Date holds, in milliseconds either way from 1970: a time beyond it is no date (Malachite's overview, which
+// this one answers as).
+constexpr std::int64_t kDateMaxMs = 8640000000000000LL;
+// A file dated more than this ahead of the clock says nothing about when it changed (a clock set wrong, an archive made with
+// future times): it is counted, never listed as recent. Up to an hour ahead is clock skew between computers sharing a hub.
+constexpr std::int64_t kFutureMs = 3600LL * 1000;
 
 std::int64_t floor_div(std::int64_t a, std::int64_t b) { return a / b - ((a % b != 0) && ((a < 0) != (b < 0))); }
 
-// `ms` since 1970 as 2026-12-21T09:30:00.250Z, whole milliseconds, rounded down; no locale, no time zone, years under 1000 padded.
+// `ms` since 1970 as JavaScript's Date#toISOString writes it: 2026-12-21T09:30:00.250Z, and +275760-09-13T00:00:00.000Z or
+// -000001-01-01T00:00:00.000Z outside the years 0 to 9999. No locale, no time zone.
 std::string iso_utc_from_ms(std::int64_t ms) {
   const std::int64_t secs = floor_div(ms, 1000), days = floor_div(secs, 86400), in_day = secs - days * 86400;
   // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
@@ -95,12 +99,25 @@ std::string iso_utc_from_ms(std::int64_t ms) {
   const std::int64_t year = yoe + era * 400 + (month <= 2);
   std::ostringstream out;
   const auto two = [&](std::int64_t v) -> std::ostream& { return out << std::setw(2) << std::setfill('0') << v; };
-  out << std::setw(4) << std::setfill('0') << year << '-';
+  if (year >= 0 && year <= 9999) out << std::setw(4) << std::setfill('0') << year;
+  else out << (year < 0 ? '-' : '+') << std::setw(6) << std::setfill('0') << (year < 0 ? -year : year);
+  out << '-';
   two(month) << '-';
   two(day) << 'T';
   two(in_day / 3600) << ':';
   two(in_day / 60 % 60) << ':';
   two(in_day % 60) << '.' << std::setw(3) << std::setfill('0') << ms - secs * 1000 << 'Z';
+  return out.str();
+}
+
+// 1536 as 1.5 KiB
+std::string size_label(std::uint64_t bytes) {
+  const char* units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+  double v = static_cast<double>(bytes);
+  int u = 0;
+  while (v >= 1024 && u < 4) v /= 1024, ++u;
+  std::ostringstream out;
+  out << std::fixed << std::setprecision(u ? 1 : 0) << v << " " << units[u];
   return out.str();
 }
 
@@ -426,14 +443,21 @@ struct HubInfo {
 // the fixture tests/data/hub-overview.json holds all three to. A file counts once, when it is a regular file (a link, to a
 // file or a folder, is never followed and never counted) and none of these leaves it out:
 //   - a name that starts with a dot (the .paperboat/ folder, with the hub's history and trash, .git, .DS_Store), node_modules,
-//     or ends with .tmp (as typed: a write in progress; .TMP is an ordinary file)
+//     or ends with .tmp (as typed: a write in progress; .TMP is an ordinary file), and a folder called deps (at any depth)
 //   - the hub's `ignore`, and what it treats as minor: Malachite's NOT_IMPORTANT list, and the goldens of a root example.toml
-//   - a folder it can't read (the files in it are not seen), a file it can't stat, a file whose date no ISO time holds
+//   - a folder it can't read (the files in it are not seen), a file it can't stat
+// A file whose date is no date, or lies more than an hour ahead of the clock, is counted, and never listed as recent.
 struct VisibleFile {
   std::string rel;
   std::string category;
   std::uint64_t size = 0;
-  std::int64_t mtime_ms = 0;  // since 1970, rounded down to the millisecond
+  std::int64_t mtime_sec = 0, mtime_nsec = 0;  // as stat has it: nsec 0 to 999999999 after sec, which may be before 1970
+  bool dated = false;                          // a date a recent list can show
+  // as a JavaScript Date reads mtimeMs: whole milliseconds, a fraction cut off towards 1970
+  std::int64_t ms() const {
+    const std::int64_t ms = mtime_sec * 1000 + mtime_nsec / 1000000;
+    return ms < 0 && mtime_nsec % 1000000 != 0 ? ms + 1 : ms;
+  }
 };
 
 // Hub::NOT_IMPORTANT of Malachite's server/hub.ts, word for word: the settings, and what a build or a platform writes.
@@ -451,20 +475,16 @@ std::string example_goldens(const fs::path& root) {
   return out;
 }
 
-// Runs the hub holds: each distinct entry (a folder, or a single .pbr file) straight inside a folder called runs, at any depth.
+// The run a file is in, as the totals line always counted them: the folder (or single file) straight under runs/ at the root.
 std::string run_of(const std::string& rel) {
-  std::size_t start = 0;
-  for (std::size_t slash; (slash = rel.find('/', start)) != std::string::npos; start = slash + 1) {
-    if (to_lower(rel.substr(start, slash - start)) != "runs") continue;
-    const std::size_t next = rel.find('/', slash + 1);
-    return rel.substr(0, next == std::string::npos ? rel.size() : next);
-  }
-  return "";
+  if (!rel.starts_with("runs/")) return "";
+  return rel.substr(5, rel.find('/', 5) == std::string::npos ? std::string::npos : rel.find('/', 5) - 5);
 }
 
 std::vector<VisibleFile> scan_visible_files(const fs::path& root, const std::string& ignore_patterns, bool* ok = nullptr) {
   const auto ignored = compile_ignore(ignore_patterns);
   const auto minor = compile_ignore(std::string(kNotImportant) + example_goldens(root));
+  const std::int64_t latest = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() + kFutureMs;
   std::vector<VisibleFile> out;
   std::error_code ec;
   if (!fs::is_directory(root, ec)) {
@@ -485,6 +505,7 @@ std::vector<VisibleFile> scan_visible_files(const fs::path& root, const std::str
       if (::lstat(it->path().c_str(), &st) != 0) continue;
       const bool is_dir = S_ISDIR(st.st_mode);
       if (!is_dir && !S_ISREG(st.st_mode)) continue;  // a link, a socket, a pipe: not a person's file
+      if (is_dir && name == "deps") continue;         // a dependency folder, at any depth
       // the folders above it were looked at on the way down: the path itself is all there is to ask
       if (match_one(ignored, rel, is_dir) || match_one(minor, rel, is_dir)) continue;
       if (is_dir) {
@@ -496,9 +517,10 @@ std::vector<VisibleFile> scan_visible_files(const fs::path& root, const std::str
 #else
       const timespec& at = st.st_mtim;
 #endif
-      const std::int64_t ms = static_cast<std::int64_t>(at.tv_sec) * 1000 + at.tv_nsec / 1000000;  // tv_nsec is 0 to 999999999
-      if (ms < kMinMs || ms > kMaxMs) continue;
-      out.push_back({rel, classify_category(rel), static_cast<std::uint64_t>(st.st_size), ms});
+      VisibleFile f{rel, classify_category(rel), static_cast<std::uint64_t>(st.st_size), static_cast<std::int64_t>(at.tv_sec), static_cast<std::int64_t>(at.tv_nsec), false};
+      // no date a Date holds (and no overflow below it), or past an hour from now: counted, not listed
+      f.dated = f.mtime_sec >= -kDateMaxMs / 1000 && f.mtime_sec <= kDateMaxMs / 1000 && f.ms() <= latest;
+      out.push_back(std::move(f));
     }
   };
   walk(walk, root, "");
@@ -820,7 +842,10 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
   if (!ok) throw HubError("hub folder is unavailable: " + canon.string(), 2);
 
   OverviewStats stats;
-  std::set<std::string> runs;  // each run once: its folder, or its single file
+  std::set<std::string> runs;  // each run once: the folder (or single file) straight under runs/
+  std::size_t md = 0, mo = 0;  // the totals line's own counts: the .md files and the .mo, .psf and .pst files, by name as typed
+  const auto ends = [](const std::string& s, const char* tail) { return s.ends_with(tail); };
+  std::vector<const VisibleFile*> dated;
   for (const auto& f : files) {
     ++stats.files;
     stats.bytes += f.size;
@@ -829,23 +854,27 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
     else if (f.category == "runs") ++stats.runs;
     else if (f.category == "media") ++stats.media;
     else ++stats.others;
+    md += ends(f.rel, ".md");
+    mo += ends(f.rel, ".mo") || ends(f.rel, ".psf") || ends(f.rel, ".pst");
     if (const std::string run = run_of(f.rel); !run.empty()) runs.insert(run);
+    if (f.dated) dated.push_back(&f);
   }
 
   // the newest first, one row a file; the same instant by path, in byte order
-  std::ranges::sort(files, [](const VisibleFile& a, const VisibleFile& b) {
-    if (a.mtime_ms != b.mtime_ms) return a.mtime_ms > b.mtime_ms;
-    return a.rel < b.rel;
+  std::ranges::sort(dated, [](const VisibleFile* a, const VisibleFile* b) {
+    if (a->mtime_sec != b->mtime_sec) return a->mtime_sec > b->mtime_sec;
+    if (a->mtime_nsec != b->mtime_nsec) return a->mtime_nsec > b->mtime_nsec;
+    return a->rel < b->rel;
   });
 
   json recent = json::array();
-  const std::size_t take = std::min(limit, files.size());
+  const std::size_t take = std::min(limit, dated.size());
   for (std::size_t i = 0; i < take; ++i) {
     recent.push_back({
-        {"path", files[i].rel},
-        {"category", files[i].category},
-        {"modifiedAt", iso_utc_from_ms(files[i].mtime_ms)},
-        {"size", files[i].size},
+        {"path", dated[i]->rel},
+        {"category", dated[i]->category},
+        {"modifiedAt", iso_utc_from_ms(dated[i]->ms())},
+        {"size", dated[i]->size},
     });
   }
 
@@ -859,13 +888,12 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
       {"schema", cfg->schema},
       {"inheritUser", cfg->inherit_user},
       {"place", place_of(canon.string())},
-      // holds.runs is the number of runs, as before the five categories: fileTypes.runs is the number of files in the Runs slice
+      // the totals line, as it always was: .md files, the runs straight under runs/ (a run of 30 files is one run), the .mo, .psf and
+      // .pst files, and the overview's own files and bytes. The five categories are fileTypes, and are not repeated here.
       {"holds", {
-                    {"notes", stats.notes},
-                    {"models", stats.models},
+                    {"notes", md},
                     {"runs", runs.size()},
-                    {"media", stats.media},
-                    {"others", stats.others},
+                    {"models", mo},
                     {"files", stats.files},
                     {"bytes", stats.bytes},
                 }},
@@ -920,9 +948,9 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     std::size_t limit = 20;
     if (!limit_str.empty()) {
       try {
-        limit = std::clamp<std::size_t>(std::stoul(limit_str), 1, 100);
+        limit = static_cast<std::size_t>(std::clamp<long long>(std::stoll(limit_str), 1, 100));
       } catch (const std::exception&) {
-        throw HubError("--limit must be a number between 1 and 100", 2);
+        throw HubError("--limit must be a number: at most 100 files are listed", 2);
       }
     }
     json out = compute_overview(h.path, limit);
@@ -936,9 +964,9 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     }
     const auto& holds = out["holds"];
     std::cout << h.name << "   " << place_label(h.place) << " · " << h.shown << "\n"
-              << "holds       " << holds["notes"].get<std::size_t>() << " notes · " << holds["models"].get<std::size_t>() << " models · "
-              << holds["runs"].get<std::size_t>() << " runs · " << holds["media"].get<std::size_t>() << " media · "
-              << holds["others"].get<std::size_t>() << " others · " << holds["files"].get<std::size_t>() << " files\n"
+              << "holds       " << holds["notes"].get<std::size_t>() << " notes · " << holds["runs"].get<std::size_t>() << " runs · "
+              << holds["models"].get<std::size_t>() << " models · " << holds["files"].get<std::size_t>() << " files · "
+              << size_label(holds["bytes"].get<std::uint64_t>()) << "\n"
               << "made        " << out["created"].get<std::string>().substr(0, 10) << " by " << out["author"].get<std::string>()
               << " · hub format " << out["schema"].get<int>() << "\n";
     return 0;

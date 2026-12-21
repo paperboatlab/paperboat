@@ -74,7 +74,9 @@ bool is_conflict_copy(const std::string& filename);
 // Read-only overview scan (`paperboat hub show <hub> --json`).
 // Never writes hub.toml, .gitignore, or any file in the hub. What it counts, and in what order the recent files come, is one
 // rule for the desktop, the shared session and Malachite: tests/data/hub-overview.json holds each of them to it.
-// `fileTypes.runs` is the files in the Runs slice; `holds.runs` is the runs (each folder or .pbr file straight in a runs/).
+// `fileTypes` counts the files of each of the five categories; `holds` is the totals line from before them: .md files, the runs
+// (each folder, or single file, straight under runs/), .mo, .psf and .pst files, files and bytes. `recent` lists the files with
+// a date a Date holds, up to an hour ahead of the clock; the others are counted, never listed.
 json compute_overview(const fs::path& root, std::size_t recent_limit = 20);
 
 // Dispatch `paperboat hub <verb> ...`. Returns process exit code.

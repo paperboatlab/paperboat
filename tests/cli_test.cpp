@@ -6064,10 +6064,26 @@ TEST_CASE("an installed app adds verbs under paperboat's own hub word: hub site,
   fs::remove_all(kHome);
   fs::create_directories(data);
   std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"malachite\"\nrepo = \"x/malachite\"\nlaunch = \"bin/serve\"\nport = 47221\ncommands = []\n";
+  // Malachite 0.14's commands.toml, verbatim (malachite#603 at bde8e74)
   const std::string three =
-      "[[command]]\nid = \"hub.site\"\nname = \"hub site\"\nargs = \"<hub> <folder> [--check]\"\ndesc = \"Export a hub as a site\"\ngroup = \"Hubs\"\n"
-      "[[command]]\nid = \"hub.trust\"\nname = \"hub trust\"\nargs = \"<hub>\"\ndesc = \"Trust a hub\"\ngroup = \"Hubs\"\n"
-      "[[command]]\nid = \"hub.untrust\"\nname = \"hub untrust\"\nargs = \"<hub>\"\ndesc = \"Trust a hub no more\"\ngroup = \"Hubs\"\n";
+      "[[command]]\n"
+      "id = \"hub.site\"\n"
+      "name = \"hub site\"\n"
+      "args = \"<hub> <folder> [--check] [--json] [--guides <file>] [--unreleased] [--version <v>] [--site <url>] [--search <url>]\"\n"
+      "desc = \"Export a hub (a known one, or any folder) as a site: a folder of pages any static server shows; --check fails on broken links and contents; --guides and --unreleased say where pb: links to other guides go; --version, --unreleased, --site and --search say what a docs build is\"\n"
+      "group = \"Hubs\"\n"
+      "[[command]]\n"
+      "id = \"hub.trust\"\n"
+      "name = \"hub trust\"\n"
+      "args = \"<hub>\"\n"
+      "desc = \"Trust a hub: its own packages install when it opens, without asking\"\n"
+      "group = \"Hubs\"\n"
+      "[[command]]\n"
+      "id = \"hub.untrust\"\n"
+      "name = \"hub untrust\"\n"
+      "args = \"<hub>\"\n"
+      "desc = \"Trust a hub no more: its own packages ask before they install\"\n"
+      "group = \"Hubs\"\n";
   const std::string old_ones =
       "[[command]]\nid = \"hub.list\"\nname = \"hub list\"\nalias = [\"hubs\"]\ndesc = \"Malachite's own list\"\ngroup = \"Hubs\"\n"
       "[[command]]\nid = \"hub.show\"\nname = \"hub show\"\nargs = \"<hub>\"\ndesc = \"Malachite's own show\"\ngroup = \"Hubs\"\n";
@@ -6261,7 +6277,7 @@ TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-o
                           ft["media"].get<std::size_t>() + ft["others"].get<std::size_t>();
   CHECK(sum == ov["holds"]["files"].get<std::size_t>());
   CHECK(ov["holds"]["files"] == 13);
-  CHECK(ov["holds"]["runs"] == 2);  // runs/r1 and sub/runs/r2: the runs, not the 3 files of the Runs slice (result.pbr is in no runs/)
+  CHECK(ov["holds"]["runs"] == 1);  // runs/r1, the one straight under runs/ at the root: not the 3 files of the Runs slice
   CHECK(ov["recent"].size() == 5);  // --limit 5 honored
 
   // Rename, config get/set, list
@@ -6286,7 +6302,7 @@ TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-o
 }
 
 // tests/data/hub-overview.json: one small hub and its overview, kept equal by this command, @paperboat/client's fallback
-// (packages/client/test/hub.test.ts) and Malachite's overview. The tree is built here: `size` bytes of x or `text`, dated `mtime`.
+// (packages/client/test/hub.test.ts) and Malachite's overview. The fixture says how the tree is built and what is asked, in its `about`.
 TEST_CASE("hub show: the overview of tests/data/hub-overview.json", "[cli][hub-cli]") {
   std::ifstream in(PAPERBOAT_SOURCE_DIR "/tests/data/hub-overview.json");
   const json fx = json::parse(in);
@@ -6294,6 +6310,7 @@ TEST_CASE("hub show: the overview of tests/data/hub-overview.json", "[cli][hub-c
   fs::remove_all(hub);
   fs::create_directories(hub / ".paperboat");
   std::ofstream(hub / ".paperboat" / "hub.toml") << fx["hub"]["toml"].get<std::string>();
+  const long long start = static_cast<long long>(std::time(nullptr));  // the clock's start, whole seconds
   const auto set_time = [](const fs::path& file, long long sec, long nsec) {
     const timespec at[2] = {{static_cast<time_t>(sec), nsec}, {static_cast<time_t>(sec), nsec}};
     return ::utimensat(AT_FDCWD, file.c_str(), at, 0) == 0;
@@ -6302,21 +6319,38 @@ TEST_CASE("hub show: the overview of tests/data/hub-overview.json", "[cli][hub-c
     fs::create_directories((hub / rel).parent_path());
     std::ofstream(hub / rel, std::ios::binary) << text;
   };
-  for (const auto& f : fx["files"]) {
-    const std::string rel = f["path"], at = f["mtime"];  // 2026-12-21T09:30:00.250Z
+  // 2026-11-21T09:30:00.250Z as seconds and nanoseconds since 1970
+  const auto parse = [](const std::string& at) {
     std::tm tm{};
     int ms = 0;
     REQUIRE(std::sscanf(at.c_str(), "%d-%d-%dT%d:%d:%d.%dZ", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec, &ms) == 7);
     tm.tm_year -= 1900, tm.tm_mon -= 1;
-    put(rel, f.contains("text") ? f["text"].get<std::string>() : std::string(f["size"].get<std::size_t>(), 'x'));
-    REQUIRE(set_time(hub / rel, ::timegm(&tm), ms * 1000000L));
-  }
-  for (const auto& f : fx["farFuture"]) {  // a file system that keeps a date past 9999 makes the file one to skip; one that can't has no such file
+    return std::pair<long long, long>{::timegm(&tm), ms * 1000000L};
+  };
+  for (const auto& f : fx["files"]) {
     const std::string rel = f["path"];
-    put(rel, std::string(f["size"].get<std::size_t>(), 'x'));
-    struct stat st{};
-    if (!set_time(hub / rel, f["mtimeSeconds"].get<long long>(), 0) || ::stat((hub / rel).c_str(), &st) != 0 || st.st_mtime < 253402300800LL)
-      fs::remove(hub / rel);
+    put(rel, f.contains("text") ? f["text"].get<std::string>() : std::string(f["size"].get<std::size_t>(), 'x'));
+    if (f.contains("mtimeSeconds")) {  // a time past what a Date holds, when the file system keeps it; else the fallback, which is no date a list shows either
+      const auto [sec, nsec] = parse(f["fallbackMtime"]);
+      struct stat st{};
+      if (!set_time(hub / rel, f["mtimeSeconds"].get<long long>(), 0) || ::stat((hub / rel).c_str(), &st) != 0 || st.st_mtime != f["mtimeSeconds"].get<long long>())
+        REQUIRE(set_time(hub / rel, sec, nsec));
+    } else if (f.contains("mtimeFromNowSeconds")) {
+      REQUIRE(set_time(hub / rel, start + f["mtimeFromNowSeconds"].get<long long>(), 0));
+    } else {
+      const auto [sec, nsec] = parse(f["mtime"]);
+      REQUIRE(set_time(hub / rel, sec, nsec));
+    }
+  }
+  for (const auto& b : fx["bulk"]) {
+    const auto [sec, nsec] = parse(b["mtime"]);
+    for (int i = 0; i < b["count"].get<int>(); ++i) {
+      char name[16];
+      std::snprintf(name, sizeof(name), "f%03d", i);
+      const std::string rel = b["dir"].get<std::string>() + "/" + name + "." + b["ext"].get<std::string>();
+      put(rel, std::string(b["size"].get<std::size_t>(), 'x'));
+      REQUIRE(set_time(hub / rel, sec + i * b["stepSeconds"].get<long long>(), nsec));
+    }
   }
   for (const auto& folder : fx["folders"]) fs::create_directories(hub / folder.get<std::string>());
   for (const auto& link : fx["links"]) fs::create_symlink(link["to"].get<std::string>(), hub / link["path"].get<std::string>());
@@ -6332,17 +6366,42 @@ TEST_CASE("hub show: the overview of tests/data/hub-overview.json", "[cli][hub-c
     }
   }
 
-  const auto r = cli({"hub", "show", hub.string(), "--limit", std::to_string(fx["limit"].get<int>()), "--json"});
-  for (const auto& dir : shut) fs::permissions(dir, fs::perms::owner_all);
+  // a modifiedAt of {fromNowSeconds} is the clock's start plus that
+  const auto iso = [](long long sec) {
+    char text[32];
+    const std::time_t t = static_cast<std::time_t>(sec);
+    std::tm tm{};
+    ::gmtime_r(&t, &tm);
+    std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%S.000Z", &tm);
+    return std::string(text);
+  };
+  json want_recent = fx["expected"]["recent"];
+  for (auto& row : want_recent)
+    if (row["modifiedAt"].is_object()) row["modifiedAt"] = iso(start + row["modifiedAt"]["fromNowSeconds"].get<long long>());
+  const auto show = [&](const json& ask) {
+    std::vector<std::string> args = {"hub", "show", hub.string(), "--json"};
+    if (!ask.is_null()) args.insert(args.end(), {"--limit", std::to_string(ask.get<int>())});
+    return cli(args);
+  };
+
+  const auto r = show(nullptr);
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   const json got = json::parse(r.stdout_text), &want = fx["expected"];
   CHECK(got["holds"]["files"] == want["files"]);
   CHECK(got["holds"]["bytes"] == want["bytes"]);
-  CHECK(got["holds"]["runs"] == want["runs"]);  // the runs, not the files of the Runs slice
+  CHECK(got["holds"] == want["holds"]);  // the totals line only: no category repeated in it
   CHECK(got["fileTypes"] == want["fileTypes"]);
-  for (const char* k : {"notes", "models", "media", "others"}) CHECK(got["holds"][k] == want["fileTypes"][k]);
-  CHECK(got["recent"] == want["recent"]);
+  CHECK(got["recent"] == want_recent);
+  for (const auto& limit : fx["limits"]) {
+    const auto some = show(limit["ask"]);
+    REQUIRE(some.ok());
+    const json rows = json::parse(some.stdout_text)["recent"];
+    INFO("limit " << limit["ask"].dump());
+    CHECK(rows.size() == limit["rows"].get<std::size_t>());
+    for (std::size_t i = 0; i < rows.size() && i < want_recent.size(); ++i) CHECK(rows[i] == want_recent[i]);
+  }
+  for (const auto& dir : shut) fs::permissions(dir, fs::perms::owner_all);
   fs::remove_all(hub);
 }
 

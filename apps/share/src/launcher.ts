@@ -197,7 +197,7 @@ export function createLauncherService(
           schema: 3,
           inheritUser: true,
         },
-        holds: {notes: 0, models: 0, runs: 0, media: 0, others: 0, files: 0, bytes: 0},
+        holds: {notes: 0, models: 0, runs: 0, files: 0, bytes: 0},
         fileTypes: {notes: 0, models: 0, runs: 0, media: 0, others: 0},
         recent: [],
       } satisfies HubOverview);

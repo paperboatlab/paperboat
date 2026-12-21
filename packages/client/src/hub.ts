@@ -73,7 +73,8 @@ export interface HubRecentChange {
 
 export interface HubOverview {
   hub: HubMetadata;
-  holds: {notes: number; models: number; runs: number; media: number; others: number; files: number; bytes: number};
+  /** The totals line: .md files, runs (each folder straight under runs/), .mo, .psf and .pst files, files and bytes. */
+  holds: {notes: number; runs: number; models: number; files: number; bytes: number};
   fileTypes: HubFileTypes;
   recent: HubRecentChange[];
 }

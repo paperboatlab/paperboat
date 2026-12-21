@@ -396,36 +396,40 @@ function exampleGoldens(root: string): string {
   return [...text.matchAll(/^\s*golden\s*=\s*"([^"]+)"/gm)].map(m => ` /${m[1]}`).join('');
 }
 
-/** The run a file belongs to: its folder, or itself when it is the single .pbr, straight inside a folder called runs, at any depth. */
+/** The run a file is in, as the totals line always counted them: the folder (or single file) straight under runs/ at the root. */
 function runOf(rel: string): string | undefined {
-  const parts = rel.split('/');
-  const at = parts.findIndex((part, i) => i < parts.length - 1 && part.toLowerCase() === 'runs');
-  return at < 0 || at + 1 >= parts.length ? undefined : parts.slice(0, at + 2).join('/');
+  return rel.startsWith('runs/') ? rel.split('/')[1] : undefined;
 }
 
-// A date a file can show: 0001-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z, what an ISO time of four digits holds.
-const MIN_MS = -62135596800000;
-const MAX_MS = 253402300799999;
+// What a JavaScript Date holds, in milliseconds either way from 1970; a file dated more than an hour ahead of the clock says
+// nothing about when it changed (a clock set wrong, an archive made with future times). Either is counted, never listed as recent.
+const DATE_MAX = 8.64e15;
+const FUTURE_MS = 60 * 60 * 1000;
 
 /**
  * Read-only hub overview, for a hub the CLI can't read (`paperboat hub show` is the first choice): one rule with the CLI's
- * (src/cli/hub.cpp) and Malachite's overview route, and tests/data/hub-overview.json holds the three to it. A file counts once,
- * when it is a regular file (a link is never followed or counted) and none of these leaves it out: a name that starts with a
- * dot (.paperboat/ with the history and the trash, .git, .DS_Store), node_modules, or a name ending .tmp as typed; the hub's
- * `ignore`; what the hub treats as minor (NOT_IMPORTANT, the goldens of a root example.toml); a folder it can't read; a file
- * it can't stat or whose date no ISO time holds. No file count cap, no host path in the answer.
+ * (src/cli/hub.cpp) and Malachite's overview (server/overview.ts), and tests/data/hub-overview.json holds the three to it. A
+ * file counts once, when it is a regular file (a link is never followed or counted) and none of these leaves it out: a name that
+ * starts with a dot (.paperboat/ with the history and the trash, .git, .DS_Store), node_modules, or a name ending .tmp as typed;
+ * a folder called deps; the hub's `ignore`; what the hub treats as minor (NOT_IMPORTANT, the goldens of a root example.toml);
+ * a folder it can't read; a file it can't stat. A file whose date is no date, or lies more than an hour ahead, is counted and
+ * never listed. No file count cap, no host path in the answer.
  */
-export function readHubOverviewFallback(hubRoot: string, opts: {recentLimit?: number} = {}): HubOverview {
+export function readHubOverviewFallback(hubRoot: string, opts: {recentLimit?: number; now?: number} = {}): HubOverview {
   const checked = resolveHubRoot(hubRoot);
   if (!checked.ok) throw new Error(`Not a valid hub (${checked.reason})`);
   const {root, meta} = checked;
   const ignored = hubIgnoreTest(meta.ignore, false);
   const minor = hubIgnoreTest(NOT_IMPORTANT + exampleGoldens(root), false);
-  const recentLimit = Math.min(100, Math.max(1, Math.trunc(opts.recentLimit ?? 20)));
+  const limit = Number.isFinite(opts.recentLimit) ? Math.min(100, Math.max(1, Math.trunc(opts.recentLimit as number))) : 20;
+  const latest = (opts.now ?? Date.now()) + FUTURE_MS;
 
   const fileTypes: HubFileTypes = {notes: 0, models: 0, runs: 0, media: 0, others: 0};
-  const seen: {path: string; category: HubFileCategory; ms: number; size: number}[] = [];
+  const listed: {path: string; category: HubFileCategory; mtime: number; size: number}[] = [];
   const runs = new Set<string>();
+  let files = 0;
+  let notes = 0;
+  let models = 0;
   let bytes = 0;
 
   const walk = (dir: string, relDir: string) => {
@@ -441,7 +445,7 @@ export function readHubOverviewFallback(hubRoot: string, opts: {recentLimit?: nu
       const rel = relDir ? `${relDir}/${name}` : name;
       const isDir = entry.isDirectory();
       if (!isDir && !entry.isFile()) continue; // a link, a socket, a pipe: not a person's file
-      if (ignored(rel, isDir) || minor(rel, isDir)) continue;
+      if ((isDir && name === 'deps') || ignored(rel, isDir) || minor(rel, isDir)) continue;
       if (isDir) {
         walk(join(dir, name), rel);
         continue;
@@ -452,27 +456,32 @@ export function readHubOverviewFallback(hubRoot: string, opts: {recentLimit?: nu
       } catch {
         continue;
       }
-      const ms = Math.floor(st.mtimeMs);
-      if (!st.isFile() || !Number.isFinite(ms) || ms < MIN_MS || ms > MAX_MS) continue;
+      if (!st.isFile()) continue;
       const category = classifyHubFileCategory(rel);
-      fileTypes[category]++;
+      files++;
       bytes += st.size;
-      seen.push({path: rel, category, ms, size: st.size});
+      fileTypes[category]++;
+      if (rel.endsWith('.md')) notes++;
+      if (/\.(mo|psf|pst)$/.test(rel)) models++;
       const run = runOf(rel);
-      if (run) runs.add(run);
+      if (run !== undefined) runs.add(run);
+      const mtime = st.mtimeMs;
+      if (Number.isFinite(mtime) && Math.abs(mtime) <= DATE_MAX && mtime <= latest)
+        listed.push({path: rel, category, mtime, size: st.size});
     }
   };
   walk(root, '');
   // the newest first, one row a file; the same instant by path, in code unit order
-  seen.sort((a, b) => b.ms - a.ms || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const recent: HubRecentChange[] = seen
-    .slice(0, recentLimit)
-    .map(({path, category, ms, size}) => ({path, category, modifiedAt: new Date(ms).toISOString(), size}));
+  listed.sort((a, b) => (a.mtime !== b.mtime ? b.mtime - a.mtime : a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const recent: HubRecentChange[] = listed
+    .slice(0, limit)
+    .map(({path, category, mtime, size}) => ({path, category, modifiedAt: new Date(mtime).toISOString(), size}));
 
   return {
     hub: meta,
-    // holds.runs is the number of runs, as before the five categories: fileTypes.runs is the number of files in the Runs slice
-    holds: {...fileTypes, runs: runs.size, files: seen.length, bytes},
+    // the totals line, as it always was: .md files, the runs straight under runs/ (a run of 30 files is one run), the .mo, .psf and
+    // .pst files, and the overview's own files and bytes. The five categories are fileTypes, and are not repeated here.
+    holds: {notes, runs: runs.size, models, files, bytes},
     fileTypes,
     recent,
   };
