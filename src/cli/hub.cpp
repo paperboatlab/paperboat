@@ -21,6 +21,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -191,8 +192,32 @@ std::string glob_to_regex(const std::string& pat) {
 struct IgnoreRule {
   bool negated = false;
   bool dir_only = false;
-  std::regex re;
+  bool anchored = false;  // the pattern has a / (not the one that ends it): it names a path from the root
+  bool simple = false;    // no **: a glob of * and ?, matched without a regex (a hub holds many files; std::regex is slow)
+  std::string glob;       // simple: the pattern, as it is
+  std::regex re;          // otherwise: the pattern as a regex, as Malachite's ignoreTest makes it
 };
+
+// All of `s` is matched by `glob`, where `*` is any run of characters but a / and `?` one character but a /.
+bool wild(const std::string& glob, std::string_view s) {
+  std::size_t g = 0, i = 0, star = std::string::npos, mark = 0;
+  while (i < s.size()) {
+    const bool more = g < glob.size();
+    if (more && glob[g] == '*') {
+      star = g++;
+      mark = i;
+    } else if (more && (glob[g] == '?' ? s[i] != '/' : glob[g] == s[i])) {
+      ++g, ++i;
+    } else if (star != std::string::npos && s[mark] != '/') {
+      g = star + 1;
+      i = ++mark;
+    } else {
+      return false;
+    }
+  }
+  while (g < glob.size() && glob[g] == '*') ++g;
+  return g == glob.size();
+}
 
 std::vector<IgnoreRule> compile_ignore(const std::string& patterns) {
   std::vector<IgnoreRule> rules;
@@ -209,29 +234,37 @@ std::vector<IgnoreRule> compile_ignore(const std::string& patterns) {
       while (tok.ends_with('/')) tok.pop_back();
     }
     if (tok.empty()) continue;
-    const bool anchored = tok.find('/') != std::string::npos;
+    r.anchored = tok.find('/') != std::string::npos;
     if (tok.starts_with('/')) tok.erase(0, 1);
-    const std::string body = glob_to_regex(tok);
-    r.re = std::regex(anchored ? "^" + body + "$" : "^(?:.*/)?" + body + "$");
+    r.simple = tok.find("**") == std::string::npos;
+    if (r.simple) r.glob = tok;
+    else r.re = std::regex(r.anchored ? "^" + glob_to_regex(tok) + "$" : "^(?:.*/)?" + glob_to_regex(tok) + "$");
     rules.push_back(std::move(r));
   }
   return rules;
 }
 
+// The rules' word on one path, as Git says it: the last rule that matches wins, and `!` takes the path back.
+bool match_one(const std::vector<IgnoreRule>& rules, const std::string& path, bool dir) {
+  bool ignored = false;
+  for (const auto& r : rules) {
+    if (r.dir_only && !dir) continue;
+    // a pattern with no / names a file or folder anywhere: its last name; one with a / names the path from the root
+    const bool hit = !r.simple    ? std::regex_search(path, r.re)
+                     : r.anchored ? wild(r.glob, path)
+                                  : wild(r.glob, std::string_view(path).substr(path.rfind('/') == std::string::npos ? 0 : path.rfind('/') + 1));
+    if (hit) ignored = !r.negated;
+  }
+  return ignored;
+}
+
+// A path is ignored when a folder above it is, or it is.
 bool match_ignore_rules(const std::vector<IgnoreRule>& rules, const std::string& rel, bool is_dir) {
   if (rules.empty()) return false;
-  const auto match_one = [&](const std::string& path, bool dir) {
-    bool ignored = false;
-    for (const auto& r : rules) {
-      if (r.dir_only && !dir) continue;
-      if (std::regex_search(path, r.re)) ignored = !r.negated;
-    }
-    return ignored;
-  };
   for (std::size_t slash = rel.find('/'); slash != std::string::npos; slash = rel.find('/', slash + 1)) {
-    if (match_one(rel.substr(0, slash), true)) return true;
+    if (match_one(rules, rel.substr(0, slash), true)) return true;
   }
-  return match_one(rel, is_dir);
+  return match_one(rules, rel, is_dir);
 }
 
 // ── hub.toml read / write ──
@@ -452,7 +485,8 @@ std::vector<VisibleFile> scan_visible_files(const fs::path& root, const std::str
       if (::lstat(it->path().c_str(), &st) != 0) continue;
       const bool is_dir = S_ISDIR(st.st_mode);
       if (!is_dir && !S_ISREG(st.st_mode)) continue;  // a link, a socket, a pipe: not a person's file
-      if (match_ignore_rules(ignored, rel, is_dir) || match_ignore_rules(minor, rel, is_dir)) continue;
+      // the folders above it were looked at on the way down: the path itself is all there is to ask
+      if (match_one(ignored, rel, is_dir) || match_one(minor, rel, is_dir)) continue;
       if (is_dir) {
         self(self, it->path(), rel);
         continue;

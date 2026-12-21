@@ -333,8 +333,9 @@ export function classifyHubFileCategory(posixRel: string): HubFileCategory {
  * A hub's `ignore` as a test of one hub-relative path, with Git's meaning: `dir/` only a folder, a pattern with a `/` anchored
  * at the root, else any name at any depth; `*` and `?` within a name, `**` across; `!` takes a path back in, but not one under
  * an ignored folder. Malachite's `ignoreTest` (server/hub.ts) and the CLI's `hub.cpp` say the same, case as typed.
+ * `above: false` asks about the path alone, for a walk that has looked at every folder above it on the way down.
  */
-export function hubIgnoreTest(patterns: string): (rel: string, dir?: boolean) => boolean {
+export function hubIgnoreTest(patterns: string, above = true): (rel: string, dir?: boolean) => boolean {
   const rules = patterns
     .split(/\s+/)
     .filter(p => p && !p.startsWith('#'))
@@ -371,8 +372,10 @@ export function hubIgnoreTest(patterns: string): (rel: string, dir?: boolean) =>
   };
   return (rel, dir = false) => {
     if (!rules.length) return false;
-    const parts = rel.split('/');
-    for (let i = 1; i < parts.length; i++) if (one(parts.slice(0, i).join('/'), true)) return true;
+    if (above) {
+      const parts = rel.split('/');
+      for (let i = 1; i < parts.length; i++) if (one(parts.slice(0, i).join('/'), true)) return true;
+    }
     return one(rel, dir);
   };
 }
@@ -416,8 +419,8 @@ export function readHubOverviewFallback(hubRoot: string, opts: {recentLimit?: nu
   const checked = resolveHubRoot(hubRoot);
   if (!checked.ok) throw new Error(`Not a valid hub (${checked.reason})`);
   const {root, meta} = checked;
-  const ignored = hubIgnoreTest(meta.ignore);
-  const minor = hubIgnoreTest(NOT_IMPORTANT + exampleGoldens(root));
+  const ignored = hubIgnoreTest(meta.ignore, false);
+  const minor = hubIgnoreTest(NOT_IMPORTANT + exampleGoldens(root), false);
   const recentLimit = Math.min(100, Math.max(1, Math.trunc(opts.recentLimit ?? 20)));
 
   const fileTypes: HubFileTypes = {notes: 0, models: 0, runs: 0, media: 0, others: 0};

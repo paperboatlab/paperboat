@@ -9,7 +9,7 @@
     "recent: the newest first, one row a file with its path, category, modifiedAt (UTC, to the millisecond, rounded down) and size; files with the same time go by path, in code unit order; at most limit rows."
   ],
   "hub": {
-    "toml": "id = \"h_furuta\"\nname = \"Furuta Lab\"\nauthor = \"Mara\"\ncreated = \"2026-11-02T09:00:00Z\"\nkeep = \"1y\"\nignore = \"scratch/ *.old\"\nschema = 3\n"
+    "toml": "id = \"h_furuta\"\nname = \"Furuta Lab\"\nauthor = \"Mara\"\ncreated = \"2026-11-02T09:00:00Z\"\nkeep = \"1y\"\nignore = \"scratch/ *.old /lab/scratch-?? data/**/cache/\"\nschema = 3\n"
   },
   "files": [
     {
@@ -123,6 +123,16 @@
       "mtime": "2026-11-30T09:00:00.000Z"
     },
     {
+      "path": "lab/scratch-1/b.md",
+      "size": 25,
+      "mtime": "2026-12-04T09:00:00.000Z"
+    },
+    {
+      "path": "data/cache.csv",
+      "size": 30,
+      "mtime": "2026-12-03T09:00:00.000Z"
+    },
+    {
       "path": "scratch/old.md",
       "size": 40,
       "mtime": "2026-12-21T09:00:00.000Z"
@@ -231,6 +241,16 @@
       "path": "private/secret.md",
       "size": 40,
       "mtime": "2026-12-21T09:21:00.000Z"
+    },
+    {
+      "path": "lab/scratch-01/a.md",
+      "size": 40,
+      "mtime": "2026-12-21T09:22:00.000Z"
+    },
+    {
+      "path": "data/x/y/cache/z.csv",
+      "size": 40,
+      "mtime": "2026-12-21T09:23:00.000Z"
     }
   ],
   "links": [
@@ -258,15 +278,15 @@
   ],
   "limit": 20,
   "expected": {
-    "files": 22,
-    "bytes": 102948,
+    "files": 24,
+    "bytes": 103003,
     "runs": 3,
     "fileTypes": {
-      "notes": 5,
+      "notes": 6,
       "models": 4,
       "runs": 5,
       "media": 3,
-      "others": 5
+      "others": 6
     },
     "recent": [
       {
