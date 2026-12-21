@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(paperboat VERSION 0.12.0 LANGUAGES CXX)
+project(paperboat VERSION 0.11.1 LANGUAGES CXX)
 set(PAPERBOAT_PRERELEASE "dev" CACHE STRING "After the -: dev on main; a tag sets it (beta.1 for v0.2.0-beta.1, empty for v0.2.0)")
 set(PAPERBOAT_VERSION "${PROJECT_VERSION}")
 if(PAPERBOAT_PRERELEASE)
@@ -17,7 +17,12 @@ option(PAPERBOAT_BUILD_TESTS "Build the Catch2 tests" ${PROJECT_IS_TOP_LEVEL})
 # paperboat-station (pb#301) builds against Simplicial's native SDK, static (PAPERBOAT_SIMPLICIAL_SDK, its install
 # prefix), with Wasmtime's C API (PAPERBOAT_WASMTIME). The SDK's prefix comes first, so this build takes its nlohmann_json.
 set(PAPERBOAT_SIMPLICIAL_SDK "" CACHE PATH "Simplicial's SDK, native and static (its install prefix): builds paperboat-station")
+set(PAPERBOAT_TOML_VERSION "3.5.1" CACHE STRING "Toml++ version used by Paperboat")
+set(PAPERBOAT_SIMPLICIAL_TOML_VERSION "" CACHE STRING "Toml++ version used to build the Simplicial SDK")
 if(PAPERBOAT_SIMPLICIAL_SDK)
+  if(NOT PAPERBOAT_SIMPLICIAL_TOML_VERSION OR NOT PAPERBOAT_TOML_VERSION STREQUAL PAPERBOAT_SIMPLICIAL_TOML_VERSION)
+    message(FATAL_ERROR "paperboat-station requires Paperboat and the Simplicial SDK to use the same Toml++ version")
+  endif()
   list(PREPEND CMAKE_PREFIX_PATH ${PAPERBOAT_SIMPLICIAL_SDK})
 endif()
 
@@ -31,10 +36,19 @@ FetchContent_Declare(nlohmann_json
   DOWNLOAD_NAME json.tar.xz
   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
   FIND_PACKAGE_ARGS 3.11)
+if(PAPERBOAT_TOML_VERSION STREQUAL "3.5.1")
+  set(PAPERBOAT_TOML_URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz)
+  set(PAPERBOAT_TOML_SHA256 4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b)
+elseif(PAPERBOAT_TOML_VERSION STREQUAL "3.4.0")
+  set(PAPERBOAT_TOML_URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.4.0.tar.gz)
+  set(PAPERBOAT_TOML_SHA256 8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155)
+else()
+  message(FATAL_ERROR "Unsupported Toml++ version: ${PAPERBOAT_TOML_VERSION}")
+endif()
 FetchContent_Declare(tomlplusplus
-  URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz
-  URL_HASH SHA256=4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
-  FIND_PACKAGE_ARGS 3.5)
+  URL ${PAPERBOAT_TOML_URL}
+  URL_HASH SHA256=${PAPERBOAT_TOML_SHA256}
+  FIND_PACKAGE_ARGS ${PAPERBOAT_TOML_VERSION} EXACT)
 FetchContent_MakeAvailable(nlohmann_json tomlplusplus)
 
 add_library(paperboat_warnings INTERFACE)
