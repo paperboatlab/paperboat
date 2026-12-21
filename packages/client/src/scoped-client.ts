@@ -116,7 +116,7 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
       setStatus({connectivity: 'unavailable', authRequired: false, error: msg});
       throw new CliError(`remote hub unreachable: ${msg}`, 1, {connectivity: 'unavailable'});
     }
-    if (res.status === 401 || res.status === 403) {
+    if (res.status === 401) {
       setStatus({connectivity: 'unavailable', authRequired: true, error: 'sign-in required'});
       throw new CliError('sign-in required for remote hub', res.status, {authRequired: true});
     }
@@ -146,8 +146,17 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
       aborted(signal);
       if (scope.kind === 'remote') {
         const key = `${argv[0] ?? ''} ${argv[1] ?? ''}`;
-        if (key === 'help ') return remoteJson('/console/commands', {}, signal);
-        if (argv[0] === 'help' && argv.length === 1) return remoteJson('/console/commands', {}, signal);
+        if (key === 'help ' || (argv[0] === 'help' && argv.length === 1))
+          return remoteJson('/console/commands', {}, signal).then(r =>
+            Array.isArray(r)
+              ? r.map(c => ({
+                  ...(c as Record<string, unknown>),
+                  app: typeof (c as {app?: unknown}).app === 'string' ? (c as {app: string}).app : '',
+                  alias: Array.isArray((c as {alias?: unknown}).alias) ? (c as {alias: string[]}).alias : [],
+                  tui: Boolean((c as {tui?: unknown}).tui),
+                }))
+              : r,
+          );
         if (key === 'app list') return remoteJson('/apps', {}, signal).then(r => (r as {apps?: unknown[]}).apps ?? r);
         if (key === 'session list') return remoteJson('/apps', {}, signal).then(r => (r as {sessions?: unknown[]}).sessions ?? []);
         if (key === 'runtime list') return remoteJson('/runtimes', {}, signal).then(r => (r as {catalog?: unknown}).catalog ?? r);
@@ -210,7 +219,7 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
           signal,
           headers: {accept: 'application/json'},
         });
-        if (res.status === 401 || res.status === 403) {
+        if (res.status === 401) {
           const next: ScopedStatus = {connectivity: 'unavailable', authRequired: true};
           setStatus(next);
           return next;

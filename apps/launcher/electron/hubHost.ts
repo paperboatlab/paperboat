@@ -216,7 +216,16 @@ export function createHubStateStore(filePath: string) {
     return entry;
   }
 
-  return {read, setActive, saveRemoteHub};
+  function removeRemoteHub(idOrUrl: string): HubState {
+    const cur = read();
+    const matchesRemote = (h: {id: string; url: string}) => h.id === idOrUrl || h.url === idOrUrl;
+    const remoteHubs = cur.remoteHubs.filter(h => !matchesRemote(h));
+    const recent = cur.recent.filter(r => r.kind !== 'remote' || !matchesRemote(r));
+    const active = cur.active.kind === 'remote' && matchesRemote(cur.active.hub) ? {kind: 'none' as const} : cur.active;
+    return write({active, remoteHubs, recent});
+  }
+
+  return {read, setActive, saveRemoteHub, removeRemoteHub};
 }
 
 /** Parse `--page <page> [--runtime <name>] [--hubs]` from CLI args. Rejects `--page hubs`. */

@@ -1,6 +1,5 @@
-// The Launcher (agent-docs/rebrand/apps/launcher): the bar, the rail (Apps, Stations when an app adds
-// them, Packages, Runtimes, Hubs when Malachite adds them, Console), the pages, Ctrl+K over the whole registry. A view of
-// @paperboat/client: every key runs a command line, the CLI's own words.
+// The Launcher (agent-docs/rebrand/apps/launcher): the bar (with centered Hub pill), the rail (Apps, Stations,
+// Packages, Runtimes, Console), the Hub Manager modal dialog, and Ctrl+K over the whole registry.
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
@@ -36,7 +35,7 @@ import {
   type Credit,
   type SearchItem,
 } from '@paperboatlab/ui';
-import type {Client} from '@paperboat/client/browser';
+import {HubButton} from '@paperboatlab/ui/hub';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
 import {makeAct} from './act.ts';
@@ -49,6 +48,7 @@ import {useScreenshot} from '@paperboatlab/ui/annotate';
 import {settingsIO} from './bridge.ts';
 import {Console} from './Console.tsx';
 import {Hubs} from './Hubs.tsx';
+import {toKitHub, toRecentHubItems, useHubScope} from './hubScope.tsx';
 import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
 import {Packages} from './Packages.tsx';
@@ -64,16 +64,21 @@ const OWN: Credit[] = [
   ['Node.js', 'running the CLI, inside Electron', 'MIT', 'https://nodejs.org'],
 ];
 
-type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'hubs' | 'console';
-const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'hubs', 'console'].includes(v as string);
+type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'console';
+const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'console'].includes(v as string);
 // Packages took Toolkits' place (pb#258): an old `--page toolkits` lands there
 const pageOf = (v: string | undefined) => (v === 'toolkits' ? 'packages' : v);
-// `paperboat launcher --page <page> [--runtime <name>]`: the query of a new window (electron/main.ts)
+// `paperboat launcher --page <page> [--runtime <name>] [--hubs]`: the query of a new window (electron/main.ts)
 const query = new URLSearchParams(location.search);
-const first: Goto = {page: pageOf(query.get('page') ?? 'apps')!, runtime: query.get('runtime') ?? undefined};
+const first: Goto = {
+  page: pageOf(query.get('page') ?? 'apps')!,
+  runtime: query.get('runtime') ?? undefined,
+  hubs: query.get('hubs') === '1' || undefined,
+};
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
-export function App({client, settings: loaded}: {client: Client; settings: LoadedSettings}) {
+export function App({settings: loaded}: {settings: LoadedSettings}) {
+  const {scope, scopeKey, recentHubs, client, localClient, connectivity, localHubMissing, connectRecent} = useHubScope();
   const state = useStore(client, s => s);
   // every app's settings ($PAPERBOAT_HOME/settings.json through the kit's schema), live: a change anywhere shows here
   const [shared, set] = useSettings(settingsIO, loaded);
@@ -83,6 +88,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const [wide, setWide] = useState(() => readStored('paperboat.launcher.rail.wide', isBool) ?? false);
   const [page, setPage] = useState<Page>(isPage(first.page) ? first.page : 'apps');
   const [want, setWant] = useState<Goto>(first); // the runtime Runtimes opens on, from the same command line
+  const [hubManagerOpen, setHubManagerOpen] = useState(() => Boolean(first.hubs));
   const [search, setSearch] = useState(false);
   const [line, setLine] = useState<string | null>(null); // a command for the Console to fill in
   const [about, setAbout] = useState<{paperboat: string; channel: string; daemon: {version: string} | null} | null>(null);
@@ -91,9 +97,23 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const notes = useToasts();
   const {toasts, show, dismiss} = notes;
   const act = useMemo(() => makeAct(client, show), [client, show]);
+  const localAct = useMemo(() => makeAct(localClient, show), [localClient, show]);
   useEffect(() => writeStored('paperboat.launcher.rail.wide', wide), [wide]);
 
   useEffect(() => {
+    if (scope.kind === 'none') return;
+    void localClient.refresh({runtimes: true});
+    const stop = localClient.watch();
+    return () => stop();
+  }, [localClient, scope.kind]);
+
+  useEffect(() => {
+    if (scope.kind === 'remote') {
+      if (connectivity !== 'available') return;
+      void client.refresh({runtimes: true});
+      const t = setInterval(() => void client.refresh({instances: true}), 30_000);
+      return () => clearInterval(t);
+    }
     // the cards at once from what was kept, then the apps' releases asked of GitHub again: a release since the last ask shows (pb#599)
     void client.refresh({runtimes: true}).then(() => client.refresh({check: true}));
     const stop = client.watch();
@@ -101,9 +121,11 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
     // the lists are read again now and then besides (pb#172)
     const t = setInterval(() => void client.refresh({instances: true}), 30_000);
     return () => (stop(), clearInterval(t));
-  }, [client]);
-  // paperboatd: a failure when it stops answering, the same toast turns done when it answers again
-  const daemon = state.errors.runtimes ?? state.errors.instances;
+  }, [client, scope.kind, connectivity]);
+
+  // paperboatd: a failure when it stops answering, the same toast turns done when it answers again (local/none only, not missing hub)
+  const daemon =
+    scope.kind === 'remote' || (scope.kind === 'local' && localHubMissing) ? undefined : (state.errors.runtimes ?? state.errors.instances);
   const daemonNote = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (daemon) daemonNote.current = show({id: daemonNote.current, ...toast('launcher.msg.daemon-silent', {error: daemon})});
@@ -112,16 +134,17 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
       daemonNote.current = undefined;
     }
   }, [daemon, show]);
+
   const loadAbout = useCallback(
-    () => void client.run('about').then(j => j.state === 'done' && setAbout(j.result as typeof about)),
-    [client],
+    () => void localClient.run('about').then(j => j.state === 'done' && setAbout(j.result as typeof about)),
+    [localClient],
   );
   useEffect(loadAbout, [loadAbout]);
   const shownNow = useRef(toasts);
   shownNow.current = toasts;
   const shown = useCallback((id: number) => shownNow.current.some(t => t.id === id), []);
   const updates = useUpdates({
-    client,
+    client: localClient,
     show,
     launcher: PAPERBOAT_VERSION,
     auto,
@@ -130,6 +153,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
     shown,
     onAbout: loadAbout,
   });
+
   // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
   const seen = useRef(new WeakSet<object>());
   const [details, setDetails] = useState<Details | null>(null); // a refusal's whole words, from its toast's Details
@@ -137,14 +161,16 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   useEffect(() => {
     for (const e of state.events)
       if (!seen.current.has(e)) seen.current.add(e), noteEvent(e, show, a => state.apps.find(x => x.name === a)?.label);
-  }, [state.events, show]);
+  }, [state.events, show, state.apps]);
+
   // what the main process says: a results file it couldn't open (electron/results.ts)
   useEffect(() => bridge().onSay((id, values) => void show(toast(id as MessageId, values))), [show]);
-  // a second `paperboat launcher --page …`: the running Launcher goes there
+  // a second `paperboat launcher --page …` or `--hubs`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);
   useEffect(
     () =>
       bridge().onGoto(to => {
+        if (to.hubs) setHubManagerOpen(true);
         if (!to.page) return;
         const p = pageOf(to.page);
         if (isPage(p)) setPage(p), setWant(to);
@@ -152,14 +178,16 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
     [],
   );
 
-  const stations = state.commands.some(c => c.group === 'Stations');
-  const hubs = state.commands.some(c => c.group === 'Hubs'); // no Malachite, no hub
+  const stations = scope.kind !== 'none' || state.commands.some(c => c.group === 'Stations');
+  useEffect(() => {
+    if (page === 'stations' && !stations) setPage('apps');
+  }, [page, stations]);
+
   const base: RailItem[] = [
     {id: 'apps', label: 'Apps', icon: 'a-apps', count: state.sessions.length ? 'live' : undefined},
     ...(stations ? [{id: 'stations', label: 'Stations', icon: 'a-stations'} as RailItem] : []),
     {id: 'packages', label: 'Packages', icon: 'a-toolkits'},
     {id: 'runtimes', label: 'Runtimes', icon: 'a-runtimes', count: state.instances.length || undefined},
-    ...(hubs ? [{id: 'hubs', label: 'Hubs', icon: 'mark-malachite'} as RailItem] : []),
     {id: 'console', label: 'Console', icon: 'a-console'},
   ];
   const pages = base.map((p, i) => ({...p, keys: `Alt ${i + 1}`}));
@@ -167,8 +195,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   const openAbout = () => (loadAbout(), setAboutOpen(true));
   const openDocs = () => bridge().openDocs(about?.paperboat ?? PAPERBOAT_VERSION);
 
-  // Screenshot and annotate (the kit's, in Ctrl K): the window to the clipboard or annotated; no folder to save into. It
-  // never asks: main grants this window its own capture with no picker (displayMedia.ts), and the dialog says so
+  // Screenshot and annotate (the kit's, in Ctrl K): the window to the clipboard or annotated; no folder to save into.
   const shot = useScreenshot({app: 'paperboat', menu: 'launcher', group: 's', notify: notes.show, asks: false});
   useShortcuts(shot.commands);
 
@@ -183,6 +210,13 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         icon: p.icon,
         run: () => setPage(p.id as Page),
       })),
+      {
+        id: 'go:hubs',
+        label: 'Hubs (connect or manage)',
+        group: 'Pages',
+        icon: 'hub',
+        run: () => setHubManagerOpen(true),
+      },
       ...state.commands
         .filter(c => !c.tui)
         .map(
@@ -236,7 +270,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
         // the docs' page of the page or dialog with the focus, else the manual
         e.preventDefault();
         f1(openDocs);
-      } else if (e.altKey && /^[1-6]$/.test(e.key) && pages[+e.key - 1]) {
+      } else if (e.altKey && /^[1-5]$/.test(e.key) && pages[+e.key - 1]) {
         if (dialogOpen()) return; // the page waits behind it, as the kit's own keys do
         e.preventDefault();
         setPage(pages[+e.key - 1].id as Page);
@@ -250,11 +284,27 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   return (
     <DocsScope docs={docsAt()}>
       <div className="win frame">
-        <header className="bar">
+        <header className="bar launcher-bar">
           <span className="launcher-logo">
             <PaperboatLogo />
             <Icon name="mark-paperboat" className="launcher-logo-small" label="Paperboat" />
           </span>
+          <div className="launcher-hub-slot">
+            <HubButton
+              hub={toKitHub(scope, connectivity, localHubMissing)}
+              recentHubs={toRecentHubItems(recentHubs)}
+              managerOpen={hubManagerOpen}
+              expanded={hubManagerOpen}
+              className={scope.kind === 'local' && localHubMissing ? 'is-missing' : undefined}
+              onClick={() => setHubManagerOpen(o => !o)}
+              onSelectRecent={item => {
+                const entry = recentHubs.find(r =>
+                  r.kind === 'local' ? `local:${r.id}:${r.path}` === item.id : `remote:${r.url}` === item.id,
+                );
+                if (entry) void connectRecent(entry);
+              }}
+            />
+          </div>
           <span className="bend">
             {page === 'apps' && (
               <>
@@ -300,7 +350,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
           }
         />
 
-        <main className="pages" data-help={HELP[page]}>
+        <main className="pages" key={scopeKey} data-help={HELP[page]}>
           {page === 'apps' && (
             <Apps
               client={client}
@@ -309,9 +359,10 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
               want={want}
               channel={about?.channel ?? ''}
               onPackage={name => (setPage('packages'), setWant({page: 'packages', package: name}))}
+              onOpenHubs={() => setHubManagerOpen(true)}
             />
           )}
-          {page === 'stations' && <Stations client={client} act={act} />}
+          {page === 'stations' && stations && <Stations client={client} act={act} show={show} onOpenHubs={() => setHubManagerOpen(true)} />}
           {page === 'packages' && (
             <Packages
               client={client}
@@ -319,12 +370,20 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
               act={act}
               want={want}
               onApp={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
+              onOpenHubs={() => setHubManagerOpen(true)}
             />
           )}
-          {page === 'runtimes' && <Runtimes client={client} act={act} show={show} want={want} />}
-          {page === 'hubs' && hubs && <Hubs client={client} act={act} show={show} />}
-          {page === 'console' && <Console client={client} line={line} onLine={setLine} />}
+          {page === 'runtimes' && <Runtimes client={client} act={act} show={show} want={want} onOpenHubs={() => setHubManagerOpen(true)} />}
+          {page === 'console' && <Console client={client} line={line} onLine={setLine} onOpenHubs={() => setHubManagerOpen(true)} />}
         </main>
+
+        {hubManagerOpen && (
+          <HelpScope id={HELP.hubs}>
+            <Dialog help={HELP.hubs} title="Hubs" className="tall hubs-dialog" onClose={() => setHubManagerOpen(false)}>
+              <Hubs show={show} onClose={() => setHubManagerOpen(false)} />
+            </Dialog>
+          </HelpScope>
+        )}
 
         {search && (
           <HelpScope id={HELP.search}>
@@ -382,7 +441,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
                               {value: 'beta', label: 'Beta'},
                               {value: 'dev', label: 'Dev'},
                             ]}
-                            onChange={ch => void act(`channel ${ch}`, `Channel ${ch}`, {quiet: true}).then(loadAbout)}
+                            onChange={ch => void localAct(`channel ${ch}`, `Channel ${ch}`, {quiet: true}).then(loadAbout)}
                           />
                         </SettingRow>
                         <SettingRow

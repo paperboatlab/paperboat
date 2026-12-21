@@ -44,6 +44,7 @@ export interface Bridge {
   hubStateGet(): Promise<unknown>;
   hubStateSetActive(scope: unknown): Promise<unknown>;
   hubRemoteSave(input: {url: string; name?: string}): Promise<unknown>;
+  hubRemoteRemove(idOrUrl: string): Promise<unknown>;
   /** Authenticated HTTP request inside the remote hub's isolated Electron session partition. */
   hubRemoteFetch(
     hubId: string,
@@ -55,6 +56,7 @@ export interface Bridge {
   /** File-wise custom `.pst` station discovery and management inside a local hub. */
   hubStationsList(hubPath: string): Promise<unknown>;
   hubStationCreate(hubPath: string, relPath: string, content?: string): Promise<unknown>;
+  hubStationRename(hubPath: string, oldRelPath: string, newRelPath: string): Promise<unknown>;
   hubStationDelete(hubPath: string, relPath: string): Promise<{ok: boolean}>;
   /** Read-only local hub overview fallback (5-category fileTypes + recent modifications). */
   hubOverview(hubPath: string): Promise<unknown>;

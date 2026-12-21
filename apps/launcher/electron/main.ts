@@ -34,6 +34,7 @@ import {
   parseRemoteHubUrl,
   readHubOverviewFallback,
   remoteHubPartition,
+  renameHubPstFile,
 } from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import {pbrHead} from '@paperboatlab/ui/pbr';
@@ -54,6 +55,19 @@ const onPath = (process.env.PATH ?? '').split(delimiter).some(d => d && existsSy
 const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/paperboat') ? '/usr/local/bin/paperboat' : 'paperboat');
 // what the CLI tells paperboatd a package change came from (pb#258): the bell says "from the Launcher"
 const t = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher'});
+const scopedCliTransports = new Map<string, ReturnType<typeof cliTransport>>();
+function transportForActiveHub() {
+  const active = hubStateStore().read().active;
+  if (active.kind !== 'local') return t;
+  const checked = validateOpenHubFolder(active.hub.path);
+  if (!checked.ok) return t;
+  let cached = scopedCliTransports.get(checked.path);
+  if (!cached) {
+    cached = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher', PAPERBOAT_ACTIVE_HUB: checked.path});
+    scopedCliTransports.set(checked.path, cached);
+  }
+  return cached;
+}
 // each page's streams, by its webContents and the stream's id there: a reload starts the page's ids again at 1, so what
 // the page it replaced followed stops then, never to feed the new page twice (QA of 0.6.0, N9: three toasts a change)
 const streams = new Map<string, () => void>();
@@ -473,7 +487,7 @@ ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): 
   const app = await opening(argv);
   if (app) await stopping.get(app);
   try {
-    return {ok: true, value: await t.call(argv, line => e.sender.send('pb:line', id, line), json)};
+    return {ok: true, value: await transportForActiveHub().call(argv, line => e.sender.send('pb:line', id, line), json)};
   } catch (err) {
     const c = err instanceof CliError ? err : null;
     return {ok: false, error: (err as Error).message, code: c?.code ?? 1, extra: c?.extra ?? {}};
@@ -518,6 +532,29 @@ ipcMain.handle('app:open-folder', async (e, hubPath: unknown): Promise<OpenFolde
 ipcMain.handle('hub:state:get', e => (launcherOnly(e), hubStateStore().read()));
 ipcMain.handle('hub:state:set-active', (e, scope: unknown) => (launcherOnly(e), hubStateStore().setActive(scope)));
 ipcMain.handle('hub:remote:save', (e, input: {url: string; name?: string}) => (launcherOnly(e), hubStateStore().saveRemoteHub(input)));
+ipcMain.handle('hub:remote:remove', (e, idOrUrl: unknown) => {
+  launcherOnly(e);
+  if (typeof idOrUrl !== 'string' || !idOrUrl) throw new Error('Invalid remote hub identifier');
+  return hubStateStore().removeRemoteHub(idOrUrl);
+});
+const remoteOriginPartitions = new Set<string>();
+function remotePartitionFor(hub: {id: string; url: string}) {
+  const partName = remoteHubPartition(hub.id);
+  const part = session.fromPartition(partName);
+  const hubOrigin = new URL(hub.url).origin;
+  const key = `${partName}:${hubOrigin}`;
+  if (!remoteOriginPartitions.has(key)) {
+    remoteOriginPartitions.add(key);
+    part.webRequest.onBeforeSendHeaders({urls: [`${hubOrigin}/h/*`]}, (details, callback) => {
+      if (details.method !== 'GET' && details.method !== 'HEAD' && !details.requestHeaders.Origin && !details.requestHeaders.origin) {
+        details.requestHeaders.Origin = hubOrigin;
+      }
+      callback({requestHeaders: details.requestHeaders});
+    });
+  }
+  return {part, hubOrigin};
+}
+
 ipcMain.handle(
   'hub:remote:fetch',
   async (
@@ -532,11 +569,16 @@ ipcMain.handle(
     if (!matched || !matchSavedRemoteHub(url, [matched])) {
       return {ok: false, status: 403, body: '', error: 'URL is not on a saved remote hub.'};
     }
-    const part = session.fromPartition(remoteHubPartition(matched.id));
+    const {part, hubOrigin} = remotePartitionFor(matched);
+    const method = init?.method ?? 'GET';
+    const headers: Record<string, string> = {...init?.headers};
+    if (method !== 'GET' && method !== 'HEAD' && !headers.origin && !headers.Origin) {
+      headers.origin = hubOrigin;
+    }
     try {
       const res = await part.fetch(url, {
-        method: init?.method ?? 'GET',
-        headers: init?.headers,
+        method,
+        headers,
         body: init?.body,
         credentials: 'include',
         signal: AbortSignal.timeout(15_000),
@@ -588,6 +630,13 @@ ipcMain.handle('hub:stations:create', (e, hubPath: unknown, relPath: unknown, co
   if (!checked.ok) throw new Error(checked.message);
   if (typeof relPath !== 'string') throw new Error('Invalid station path');
   return createHubPstFile(checked.path, relPath, typeof content === 'string' ? content : '');
+});
+ipcMain.handle('hub:stations:rename', (e, hubPath: unknown, oldRelPath: unknown, newRelPath: unknown) => {
+  launcherOnly(e);
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) throw new Error(checked.message);
+  if (typeof oldRelPath !== 'string' || typeof newRelPath !== 'string') throw new Error('Invalid station path');
+  return renameHubPstFile(checked.path, oldRelPath, newRelPath);
 });
 ipcMain.handle('hub:stations:delete', (e, hubPath: unknown, relPath: unknown) => {
   launcherOnly(e);

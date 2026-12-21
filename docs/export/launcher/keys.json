@@ -63,14 +63,6 @@
     {
       "keys": "Alt 5",
       "mac": "Option 5",
-      "command": "go:Hubs",
-      "label": "Hubs",
-      "menu": "Pages",
-      "where": "window"
-    },
-    {
-      "keys": "Alt 6",
-      "mac": "Option 6",
       "command": "go:Console",
       "label": "Console",
       "menu": "Pages",

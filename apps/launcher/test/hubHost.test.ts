@@ -62,6 +62,16 @@ test('createHubStateStore persists remote hubs, active scope, and caps recent hu
   assert.equal(final.active.kind, 'local');
   assert.equal(final.recent.length, 6);
   assert.equal(final.remoteHubs.length, 1);
+
+  store.setActive({kind: 'remote', hub: saved});
+  assert.equal(store.read().active.kind, 'remote');
+  const afterForget = store.removeRemoteHub(saved.url);
+  assert.equal(afterForget.remoteHubs.length, 0);
+  assert.equal(afterForget.active.kind, 'none');
+  assert.equal(
+    afterForget.recent.some(r => r.kind === 'remote' && r.url === saved.url),
+    false,
+  );
 });
 
 test('parseGotoArgs accepts --hubs and rejects --page hubs', () => {

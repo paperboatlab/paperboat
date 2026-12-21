@@ -276,7 +276,7 @@ export function createLauncherService(
     },
 
     async consoleCommands() {
-      return DEFAULT_REMOTE_COMMANDS;
+      return DEFAULT_REMOTE_COMMANDS.map(c => ({...c, app: '', alias: [] as string[], tui: false}));
     },
 
     async consoleExec(body: unknown) {

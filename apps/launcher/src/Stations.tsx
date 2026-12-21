@@ -1,59 +1,89 @@
-// Stations: the station projects Simplicial can run (its commands.toml adds the Stations group), from
-// `station list`: built-in and installed (the examples open from each app's Ctrl+K, pb#72). Every key is one of its commands (run, check, build, pack).
+// Stations: built-in and example/package stations, plus either machine-user stations (`none`)
+// or file-wise custom `.pst` stations inside the active hub (`local` and `remote`).
 
-import {useCallback, useEffect, useState} from 'react';
-import {AskDialog, Dialog, Key, Pill, Segmented, Tag} from '@paperboatlab/ui';
-import {plural, quoteWord as q, type Client} from '@paperboat/client/browser';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {AskDialog, Dialog, formatBytes, Icon, Key, Pill, Segmented, Tag} from '@paperboatlab/ui';
+import {plural, quoteWord as q, type Client, type ScopedStation, type StationKind} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
-import type {Act} from './act.ts';
+import type {Act, Show} from './act.ts';
 import {reopen} from './Apps.tsx';
 import {bridge} from './bridge.ts';
-import {HELP} from './docs.ts';
+import {HELP, toast} from './docs.ts';
+import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {RemoteGate} from './RemoteGate.tsx';
 
-/** `station list --json` */
-interface Station {
-  name: string;
-  description: string;
-  dir: string;
-  language: string;
-  port: number;
-  source: 'builtin' | 'installed';
-}
 type Lang = 'cpp' | 'python' | 'julia';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
-const SHORT: Record<string, string> = {cpp: 'c++', python: 'py', julia: 'jl'};
-const LANG: Record<string, string> = {cpp: 'C++', python: 'Python', julia: 'Julia'};
-const GROUPS: [Station['source'], string][] = [
+const SHORT: Record<string, string> = {cpp: 'c++', python: 'py', julia: 'jl', pst: 'pst'};
+const LANG: Record<string, string> = {cpp: 'C++', python: 'Python', julia: 'Julia', pst: 'Simplicial .pst'};
+
+const USER_GROUPS: [StationKind, string][] = [
   ['builtin', 'Built-in'],
-  ['installed', 'Installed'],
+  ['custom-pst', 'Installed'],
+  ['example', 'Examples'],
+  ['package', 'Packages'],
 ];
 
-export function Stations({client, act}: {client: Client; act: Act}) {
-  const {sessions, jobs} = useStore(client, s => s);
-  const [list, setList] = useState<Station[] | null>(null);
+const HUB_GROUPS: [StationKind[], string][] = [
+  [['builtin'], 'Built-in'],
+  [['example', 'package'], 'Examples & packages'],
+  [['custom-pst'], 'Hub stations (.pst)'],
+];
+
+export function Stations({client, act, show, onOpenHubs}: {client: Client; act: Act; show: Show; onOpenHubs?: () => void}) {
+  const {scope, scopeKey, scopeEpoch, scopedClient, connectivity, localHubMissing} = useHubScope();
+  const isRemote = scope.kind === 'remote';
+  const hubActive = scope.kind !== 'none';
+  const epochRef = useRef(scopeEpoch);
+  epochRef.current = scopeEpoch;
+  const reqIdRef = useRef(0);
+
+  const {sessions, jobs, apps, commands} = useStore(client, s => s);
+  const hasStationCli = commands.some(c => c.group === 'Stations');
+  const simplicialApp = apps.find(a => a.name === 'simplicial' && a.installed);
+
+  const [list, setList] = useState<ScopedStation[] | null>(null);
   const [error, setError] = useState('');
   const [pick, setPick] = useState('');
-  const [ask, setAsk] = useState<'new' | 'uninstall' | null>(null);
-  const load = useCallback(
-    () =>
-      void client
-        .run('station list')
-        .then(j => (j.state === 'done' ? (setList(j.result as Station[]), setError('')) : setError(j.error ?? 'failed'))),
-    [client],
-  );
-  useEffect(load, [load]);
-  const run = (line: string, title: string) => act(line, title).then(j => (load(), j));
-  // live: Simplicial open on its folder, or a `run` from here still serving it
-  const session = (x: Station) => sessions.find(s => s.project === x.dir);
-  const serving = (x: Station) => jobs.some(j => j.state === 'running' && j.line === `run ${x.name}`);
-  const st = list?.find(x => x.name === pick) ?? list?.[0];
+  const [ask, setAsk] = useState<'new' | 'rename' | 'uninstall' | null>(null);
 
-  async function pack(x: Station) {
+  const load = useCallback(() => {
+    if (isRemote && connectivity !== 'available') return;
+    const myEpoch = scopeEpoch;
+    const myReq = ++reqIdRef.current;
+    const ac = new AbortController();
+    void scopedClient.listStations(ac.signal).then(
+      rows => {
+        if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
+        setList(rows);
+        setError('');
+      },
+      err => {
+        if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
+        setError(err instanceof Error ? err.message : 'failed');
+      },
+    );
+    return () => ac.abort();
+  }, [scopedClient, scopeKey, scopeEpoch, isRemote, connectivity]);
+
+  useEffect(() => load(), [load]);
+
+  if (isRemote && connectivity !== 'available') {
+    return <RemoteGate pageLabel="Stations" onOpenHubs={onOpenHubs} />;
+  }
+
+  const run = (line: string, title: string) => act(line, title).then(j => (load(), j));
+  const session = (x: ScopedStation) => sessions.find(s => s.project === x.path);
+  const serving = (x: ScopedStation) => jobs.some(j => j.state === 'running' && j.line === `run ${x.name}`);
+  const st = list?.find(x => (x.relPath ?? x.name) === pick || x.name === pick) ?? list?.[0];
+
+  async function pack(x: ScopedStation) {
     const folder = await bridge().pickFolder(`Where to write ${x.name}.pst`);
     if (folder) void act(`pack ${x.name} --out ${q(`${folder}/${x.name}.pst`)}`, `Packing ${x.name}`);
   }
-  async function create(name: string, lang: Lang) {
+
+  async function createMachineStation(name: string, lang: Lang) {
     const folder = await bridge().pickFolder(`Where to make ${name}`);
     if (!folder) return;
     const dir = `${folder}/${name}`;
@@ -61,57 +91,175 @@ export function Stations({client, act}: {client: Client; act: Act}) {
     if (j.state === 'done') bridge().reveal(dir);
   }
 
+  async function createHubPst(relInput: string) {
+    if (scope.kind !== 'local') return;
+    const clean = relInput.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    const relPath = clean.toLowerCase().endsWith('.pst') ? clean : `${clean}.pst`;
+    try {
+      const created = (await bridge().hubStationCreate(scope.hub.path, relPath, '')) as {name: string; relPath: string};
+      show({...toast('launcher.msg.station-created', {station: created.name, path: created.relPath})});
+      setPick(created.relPath);
+      load();
+    } catch (e) {
+      show({
+        ...toast('launcher.msg.station-file-failed', {action: `Create ${relPath}`, error: e instanceof Error ? e.message : String(e)}),
+      });
+    }
+  }
+
+  async function renameHubPst(target: ScopedStation, nextInput: string) {
+    if (scope.kind !== 'local' || !target.relPath) return;
+    const clean = nextInput.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    const nextRel = clean.toLowerCase().endsWith('.pst') ? clean : `${clean}.pst`;
+    try {
+      const renamed = (await bridge().hubStationRename(scope.hub.path, target.relPath, nextRel)) as {name: string; relPath: string};
+      show({...toast('launcher.msg.station-renamed', {station: renamed.name, path: renamed.relPath})});
+      setPick(renamed.relPath);
+      load();
+    } catch (e) {
+      show({
+        ...toast('launcher.msg.station-file-failed', {
+          action: `Rename ${target.relPath}`,
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      });
+    }
+  }
+
+  async function deleteHubPst(target: ScopedStation) {
+    if (scope.kind !== 'local' || !target.relPath) return;
+    try {
+      await bridge().hubStationDelete(scope.hub.path, target.relPath);
+      show({...toast('launcher.msg.station-deleted', {station: target.name, path: target.relPath})});
+      setPick('');
+      load();
+    } catch (e) {
+      show({
+        ...toast('launcher.msg.station-file-failed', {
+          action: `Delete ${target.relPath}`,
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      });
+    }
+  }
+
+  async function openInSimplicial(target: ScopedStation) {
+    if (isRemote) {
+      if (!simplicialApp?.launchUrl) {
+        show({
+          ...toast('launcher.msg.remote-open-failed', {
+            app: 'Simplicial',
+            error: 'Simplicial is not mounted on this remote hub',
+          }),
+        });
+        return;
+      }
+      const base = new URL(simplicialApp.launchUrl, new URL(scope.hub.url).origin).href;
+      const openUrl = `${base}?open=${encodeURIComponent(target.relPath ?? target.path)}`;
+      bridge().openWindow(openUrl, `Simplicial · ${target.name}`);
+      return;
+    }
+    const existing = session(target);
+    if (existing) {
+      await reopen(client, existing, 'Simplicial');
+      return;
+    }
+    const folder = target.kind === 'custom-pst' && scope.kind === 'local' ? scope.hub.path : target.path;
+    await reopen(client, {app: 'simplicial', project: folder}, `Simplicial · ${target.name}`);
+  }
+
+  const rowKey = (x: ScopedStation) => x.relPath ?? `${x.kind}:${x.name}`;
+  const isCustomHubPst = (x: ScopedStation) => hubActive && x.kind === 'custom-pst';
+
+  const renderRow = (x: ScopedStation) => (
+    <div
+      key={rowKey(x)}
+      className="item-row"
+      role="option"
+      aria-selected={x === st}
+      tabIndex={0}
+      onClick={() => setPick(x.relPath ?? x.name)}
+      onKeyDown={e => e.key === 'Enter' && setPick(x.relPath ?? x.name)}
+    >
+      <span className="item-mark">{SHORT[x.language] ?? x.language}</span>
+      <span className="item-row-name">
+        <b>{x.name}</b>
+        <small>{x.relPath ?? x.description}</small>
+      </span>
+      {session(x) || serving(x) ? (
+        <span className="app-simplicial">
+          <Pill state="live" label="live" />
+        </span>
+      ) : (
+        <span />
+      )}
+    </div>
+  );
+
   return (
     <div className="main">
       <section className="panel" aria-label="Stations">
         <div className="phead">
+          {scope.kind !== 'none' && (
+            <Tag>
+              <Icon name="hub" />
+              {scope.hub.name} · {scope.kind === 'local' ? 'local' : remoteHostLabel(scope.hub.url)}
+            </Tag>
+          )}
           <span className="count">{list ? plural(list.length, 'station') : ''}</span>
         </div>
         <div className="list-keys">
-          <Key size="sm" icon="add" onClick={() => setAsk('new')}>
+          <Key
+            size="sm"
+            icon="add"
+            disabled={isRemote || (scope.kind === 'local' && localHubMissing)}
+            title={
+              isRemote
+                ? 'Custom .pst stations are read-only on a remote hub'
+                : scope.kind === 'local' && localHubMissing
+                  ? 'Hub folder not found'
+                  : undefined
+            }
+            onClick={() => setAsk('new')}
+          >
             New station…
           </Key>
         </div>
         <div className="scroll">
           <div className="item-list" role="listbox" aria-label="Stations">
             {error && <p className="empty-note bad">{error}</p>}
-            {GROUPS.map(([source, label]) => {
-              const rows = list?.filter(x => x.source === source) ?? [];
-              return (
-                rows.length > 0 && (
-                  <div key={source} role="group" aria-label={label}>
-                    <div className="item-group">{label}</div>
-                    {rows.map(x => (
-                      <div
-                        key={x.name}
-                        className="item-row"
-                        role="option"
-                        aria-selected={x === st}
-                        tabIndex={0}
-                        onClick={() => setPick(x.name)}
-                        onKeyDown={e => e.key === 'Enter' && setPick(x.name)}
-                      >
-                        <span className="item-mark">{SHORT[x.language] ?? x.language}</span>
-                        <span className="item-row-name">
-                          <b>{x.name}</b>
-                          <small>{x.description}</small>
-                        </span>
-                        {session(x) || serving(x) ? (
-                          <span className="app-simplicial">
-                            <Pill state="live" label="live" />
-                          </span>
-                        ) : (
-                          <span />
-                        )}
+            {list?.length === 0 && !error && (
+              <p className="empty-note">
+                {hubActive ? 'No stations found. Create a custom .pst station in this hub or install Simplicial.' : 'No stations yet.'}
+              </p>
+            )}
+            {hubActive
+              ? HUB_GROUPS.map(([kinds, label]) => {
+                  const rows = list?.filter(x => kinds.includes(x.kind)) ?? [];
+                  return (
+                    rows.length > 0 && (
+                      <div key={label} role="group" aria-label={label}>
+                        <div className="item-group">{label}</div>
+                        {rows.map(renderRow)}
                       </div>
-                    ))}
-                  </div>
-                )
-              );
-            })}
+                    )
+                  );
+                })
+              : USER_GROUPS.map(([kind, label]) => {
+                  const rows = list?.filter(x => x.kind === kind) ?? [];
+                  return (
+                    rows.length > 0 && (
+                      <div key={kind} role="group" aria-label={label}>
+                        <div className="item-group">{label}</div>
+                        {rows.map(renderRow)}
+                      </div>
+                    )
+                  );
+                })}
           </div>
         </div>
       </section>
+
       <div className="bay">
         {st && (
           <section className="panel" aria-label={st.name}>
@@ -121,8 +269,20 @@ export function Stations({client, act}: {client: Client; act: Act}) {
                 <div className="detail-name">{st.name}</div>
                 <div className="detail-tags">
                   <Tag>{LANG[st.language] ?? st.language}</Tag>
-                  <Tag>{GROUPS.find(g => g[0] === st.source)?.[1]}</Tag>
-                  <Tag>ws://127.0.0.1:{st.port}</Tag>
+                  <Tag>
+                    {st.kind === 'builtin'
+                      ? 'Built-in'
+                      : st.kind === 'example'
+                        ? 'Example'
+                        : st.kind === 'package'
+                          ? st.package
+                            ? `Package · ${st.package}`
+                            : 'Package'
+                          : hubActive
+                            ? 'Hub .pst'
+                            : 'Installed'}
+                  </Tag>
+                  {st.port !== undefined && <Tag>ws://127.0.0.1:{st.port}</Tag>}
                   {(session(st) || serving(st)) && (
                     <span className="app-simplicial">
                       <Pill state="live" label="running" />
@@ -131,18 +291,33 @@ export function Stations({client, act}: {client: Client; act: Act}) {
                 </div>
               </div>
               <span className="detail-end">
-                <Key onClick={() => void act(`check ${st.name}`, `Checking ${st.name}`)}>Check</Key>
-                {st.language === 'cpp' && <Key onClick={() => void act(`build ${st.name}`, `Building ${st.name}`)}>Build</Key>}
-                <Key icon="file-zip" onClick={() => void pack(st)}>
-                  Pack…
-                </Key>
-                {session(st) ? (
-                  <Key kind="primary" icon="link-external" onClick={() => void reopen(client, session(st)!, 'Simplicial')}>
+                {!isRemote && hasStationCli && !isCustomHubPst(st) && (
+                  <>
+                    <Key onClick={() => void act(`check ${st.name}`, `Checking ${st.name}`)}>Check</Key>
+                    {st.language === 'cpp' && <Key onClick={() => void act(`build ${st.name}`, `Building ${st.name}`)}>Build</Key>}
+                    <Key icon="file-zip" onClick={() => void pack(st)}>
+                      Pack…
+                    </Key>
+                  </>
+                )}
+                {isCustomHubPst(st) && scope.kind === 'local' && (
+                  <>
+                    <Key size="sm" icon="rename" onClick={() => setAsk('rename')}>
+                      Rename…
+                    </Key>
+                    <Key size="sm" kind="danger" icon="trash" onClick={() => setAsk('uninstall')}>
+                      Delete…
+                    </Key>
+                  </>
+                )}
+                {(simplicialApp || session(st)) && (
+                  <Key kind="primary" icon="link-external" onClick={() => void openInSimplicial(st)}>
                     Open in Simplicial
                   </Key>
-                ) : (
+                )}
+                {!isRemote && hasStationCli && !isCustomHubPst(st) && !session(st) && (
                   <Key
-                    kind="primary"
+                    kind={simplicialApp ? undefined : 'primary'}
                     icon="play"
                     busy={serving(st)}
                     disabled={serving(st)}
@@ -153,28 +328,47 @@ export function Stations({client, act}: {client: Client; act: Act}) {
                 )}
               </span>
             </div>
+
             <div className="scroll">
               <div className="dbody">
                 <div className="detail-card">
                   <div className="detail-card-head">
                     <b>About</b>
                   </div>
-                  <p className="pad">{st.description}</p>
+                  <p className="pad">
+                    {st.kind === 'custom-pst' && hubActive
+                      ? `Custom Simplicial station file (${st.relPath ?? st.path}) inside ${scope.hub.name}.`
+                      : st.description || 'Station project.'}
+                  </p>
                 </div>
                 <div className="detail-card">
                   <div className="detail-card-head">
                     <b>Location</b>
-                    <span className="detail-end">
-                      <Key size="sm" kind="quiet" icon="folder-opened" onClick={() => bridge().reveal(st.dir)}>
-                        Reveal folder
-                      </Key>
-                    </span>
+                    {!isRemote && st.path && (
+                      <span className="detail-end">
+                        <Key size="sm" kind="quiet" icon="folder-opened" onClick={() => bridge().reveal(st.path)}>
+                          Reveal folder
+                        </Key>
+                      </span>
+                    )}
                   </div>
                   <dl className="facts2">
-                    <dt>Folder</dt>
-                    <dd title={st.dir}>{home(st.dir)}</dd>
+                    <dt>{isCustomHubPst(st) ? 'File' : 'Folder'}</dt>
+                    <dd title={st.path}>{isRemote ? st.path : home(st.path)}</dd>
+                    {st.size !== undefined && (
+                      <>
+                        <dt>Size</dt>
+                        <dd>{formatBytes(st.size)}</dd>
+                      </>
+                    )}
+                    {st.modifiedAt && (
+                      <>
+                        <dt>Modified</dt>
+                        <dd>{st.modifiedAt.slice(0, 16).replace('T', ' ')}</dd>
+                      </>
+                    )}
                   </dl>
-                  {st.source === 'installed' && (
+                  {!hubActive && st.kind === 'custom-pst' && (
                     <div className="detail-card-foot">
                       <span className="grow">installed in your stations folder</span>
                       <Key size="sm" kind="danger" onClick={() => setAsk('uninstall')}>
@@ -182,24 +376,49 @@ export function Stations({client, act}: {client: Client; act: Act}) {
                       </Key>
                     </div>
                   )}
+                  {isRemote && isCustomHubPst(st) && (
+                    <div className="detail-card-foot">Custom .pst stations are read-only on a remote hub.</div>
+                  )}
                 </div>
               </div>
             </div>
           </section>
         )}
       </div>
-      {ask === 'new' && <NewStation onClose={() => setAsk(null)} onCreate={(n, l) => void create(n, l)} />}
+
+      {ask === 'new' && scope.kind === 'none' && (
+        <NewStation onClose={() => setAsk(null)} onCreate={(n, l) => void createMachineStation(n, l)} />
+      )}
+      {ask === 'new' && scope.kind === 'local' && <NewHubStation onClose={() => setAsk(null)} onCreate={rel => void createHubPst(rel)} />}
+      {ask === 'rename' && scope.kind === 'local' && st && isCustomHubPst(st) && (
+        <RenameHubStation
+          current={st.relPath ?? `${st.name}.pst`}
+          onClose={() => setAsk(null)}
+          onRename={next => void renameHubPst(st, next)}
+        />
+      )}
       {ask === 'uninstall' && st && (
         <AskDialog
           onClose={() => setAsk(null)}
-          ask={{
-            help: HELP['uninstall-station'],
-            title: `Uninstall ${st.name}?`,
-            note: `Its folder ${home(st.dir)} is removed from your stations.`,
-            ok: 'Uninstall',
-            danger: true,
-            run: () => void run(`station uninstall ${st.name}`, `Removing ${st.name}`),
-          }}
+          ask={
+            isCustomHubPst(st)
+              ? {
+                  help: HELP['uninstall-station'],
+                  title: `Delete ${st.relPath ?? st.name}?`,
+                  note: `Removes ${st.relPath ?? st.name} from ${scope.kind === 'local' ? scope.hub.name : 'this hub'}.`,
+                  ok: 'Delete',
+                  danger: true,
+                  run: () => void deleteHubPst(st),
+                }
+              : {
+                  help: HELP['uninstall-station'],
+                  title: `Uninstall ${st.name}?`,
+                  note: `Its folder ${home(st.path)} is removed from your stations.`,
+                  ok: 'Uninstall',
+                  danger: true,
+                  run: () => void run(`station uninstall ${st.name}`, `Removing ${st.name}`),
+                }
+          }
         />
       )}
     </div>
@@ -247,6 +466,75 @@ function NewStation({onClose, onCreate}: {onClose: () => void; onCreate: (name: 
           {value: 'julia', label: 'Julia'},
         ]}
       />
+    </Dialog>
+  );
+}
+
+function NewHubStation({onClose, onCreate}: {onClose: () => void; onCreate: (relPath: string) => void}) {
+  const [path, setPath] = useState('stations/');
+  const valid = path.trim() && !path.trim().endsWith('/');
+  const ok = () => valid && (onClose(), onCreate(path.trim()));
+  return (
+    <Dialog
+      help={HELP['new-station']}
+      title="New hub station (.pst)"
+      onClose={onClose}
+      actions={
+        <>
+          <Key kind="primary" disabled={!valid} onClick={ok}>
+            Create
+          </Key>
+          <Key shortcut="Esc" onClick={onClose}>
+            Cancel
+          </Key>
+        </>
+      }
+    >
+      <p>Creates a custom .pst station file inside the active hub.</p>
+      <label className="well">
+        <input
+          autoFocus
+          aria-label="Station path"
+          placeholder="stations/pump.pst"
+          value={path}
+          onChange={e => setPath(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && ok()}
+        />
+      </label>
+    </Dialog>
+  );
+}
+
+function RenameHubStation({current, onClose, onRename}: {current: string; onClose: () => void; onRename: (nextPath: string) => void}) {
+  const [path, setPath] = useState(current);
+  const valid = path.trim() && path.trim() !== current && !path.trim().endsWith('/');
+  const ok = () => valid && (onClose(), onRename(path.trim()));
+  return (
+    <Dialog
+      help={HELP['rename-station']}
+      title="Rename station"
+      onClose={onClose}
+      actions={
+        <>
+          <Key kind="primary" disabled={!valid} onClick={ok}>
+            Rename
+          </Key>
+          <Key shortcut="Esc" onClick={onClose}>
+            Cancel
+          </Key>
+        </>
+      }
+    >
+      <p>Rename or move this .pst station file inside the hub.</p>
+      <label className="well">
+        <input
+          autoFocus
+          aria-label="New station path"
+          value={path}
+          onChange={e => setPath(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && ok()}
+        />
+      </label>
     </Dialog>
   );
 }

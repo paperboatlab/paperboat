@@ -10,11 +10,18 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
    each page's list are one surface; the page's work sits in a bay (.bay). The bar drags the window */
 .win { height: 100%; display: grid; grid-template-columns: auto 1fr; grid-template-rows: var(--bar-height) 1fr; padding: 0 0 var(--gutter); }
 .win > .bar { grid-column: 1 / -1; -webkit-app-region: drag; }
-.bar button, .bar .seg { -webkit-app-region: no-drag; }
-.launcher-logo { display: flex; padding: 10.4px 10.4px 10.4px 0; }
+.bar button, .bar .seg, .bar .launcher-hub-slot, .bar .pb-hub-pill-wrap, .bar .pb-hub-peek, .bar .pb-hub-peek::before { -webkit-app-region: no-drag; }
+.launcher-hub-slot .pb-hub-pill-wrap:has(.pb-hub-peek)::after { content: ""; position: absolute; left: -24px; right: -24px; top: 100%; height: 10px; }
+.win > .bar.launcher-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--space-3); }
+.launcher-logo { display: flex; padding: 10.4px 10.4px 10.4px 0; justify-self: start; }
 .launcher-logo img { width: auto; height: 20px; }
 .launcher-logo .launcher-logo-small { display: none; width: 20px; height: 20px; }
-@media (width < 560px) {
+.launcher-hub-slot { justify-self: center; min-width: 0; max-width: 100%; display: flex; align-items: center; justify-content: center; }
+.launcher-bar > .bend { margin-left: 0; justify-self: end; min-width: 0; }
+.launcher-hub-slot .pb-hub-pill-wrap.is-missing .pb-hub-pill { border-color: var(--danger); }
+.launcher-hub-slot .pb-hub-pill-wrap.is-missing .pb-hub-pill-place { color: var(--danger-text); }
+.launcher-hub-slot .pb-hub-pill-wrap.is-missing .pb-hub-pill-place::after { content: " · missing"; }
+@media (width < 820px) {
   .bar .launcher-version { display: none; }
   .launcher-update > span { display: none; }
 }
@@ -121,8 +128,34 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .hub-ver time { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .hub-ver small { display: block; font-size: var(--size-2xs); color: var(--text-muted); }
 .hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
+/* Hub Manager modal dialog & Location row */
+.dialog.tall.hubs-dialog { width: min(1060px, calc(100vw / var(--page-zoom, 1) - 32px)); height: min(780px, calc(100vh / var(--page-zoom, 1) - 64px)); overflow: hidden; }
+.dialog.tall.hubs-dialog > .main { flex: 1; min-height: 0; min-width: 0; }
+.dialog.tall.hubs-dialog > .main > .bay { border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--surface-ground); min-width: 0; }
+.dialog.tall.hubs-dialog .detail-head { flex-wrap: wrap; min-width: 0; gap: var(--space-2); }
+.dialog.tall.hubs-dialog .detail-head-text { min-width: 0; flex: 1 1 220px; }
+.dialog.tall.hubs-dialog .detail-tags { flex-wrap: wrap; max-width: 100%; }
+.dialog.tall.hubs-dialog .detail-tags > .tag { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.dialog.tall.hubs-dialog .detail-end { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+@media (width < 780px) {
+  .dialog.tall.hubs-dialog > .main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .dialog.tall.hubs-dialog > .main > .panel:first-child { max-height: 190px; }
+  .dialog.tall.hubs-dialog > .main > .bay { border-left: 0; border-top: 1px solid var(--line); }
+  .hub-stats { grid-template-columns: repeat(3, 1fr); }
+  .hub-stats > div { border-bottom: 1px solid var(--line); }
+}
+.hub-location-dd { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; white-space: normal; }
+.hub-location-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.remote-gate { margin: auto; max-width: 420px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-5); }
+.remote-gate-icon { width: 44px; height: 44px; border-radius: var(--radius-lg); background: var(--surface-sunken); border: 1px solid var(--line); display: grid; place-items: center; color: var(--text-muted); margin-bottom: var(--space-1); }
+.remote-gate p { margin: 0; font-size: var(--size-sm); }
+.remote-gate-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center; margin-top: var(--space-2); }
 /* Packages (pb#258): the kit's packages parts, laid on the Launcher's list and detail frame */
 .packages-page { grid-template-columns: 400px 1fr; }
+.pp-hub-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--panel-pad); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.pp-hub-bar-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--size-xs); min-width: 0; }
+.pp-hub-bar-label .pb-icon { color: var(--text-muted); }
+.pp-hub-inherit { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--size-2xs); color: var(--text-muted); cursor: pointer; }
 /* five tabs with counts fit the list column, two-digit counts too (pb#327): 12 px apart, not the kit's 16 */
 .packages-page .tabs { gap: var(--space-3); }
 .pp-find { padding: var(--space-2) var(--space-2) 0; }

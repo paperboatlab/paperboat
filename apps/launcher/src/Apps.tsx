@@ -26,6 +26,8 @@ import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
 import {ago} from './indexes.ts';
 import {lateWords, updateLabel} from './update.ts';
 import {runtimeTag} from './runsAs.ts';
+import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {RemoteGate} from './RemoteGate.tsx';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 /** The second part of a card's Package line (M1): what the app brings (its pins), else how many app packages when its
@@ -65,6 +67,7 @@ export function Apps({
   want,
   channel,
   onPackage,
+  onOpenHubs,
 }: {
   client: Client;
   act: Act;
@@ -73,28 +76,48 @@ export function Apps({
   /** the selected update channel, from the Launcher's `about`: the cards follow a change in Settings at once (P4) */
   channel: string;
   onPackage: (name: string) => void;
+  onOpenHubs?: () => void;
 }) {
+  const {scope, scopeKey, scopeEpoch, connectivity, localHubMissing} = useHubScope();
+  const isRemote = scope.kind === 'remote';
+  const epochRef = useRef(scopeEpoch);
+  epochRef.current = scopeEpoch;
   const {apps, sessions, jobs, packages, runtimes} = useStore(client, s => s);
   // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed; and when
   // each index was read, for the head
   const [index, setIndex] = useState<IndexPackage[]>([]);
   const [read, setRead] = useState<{name: string; fetched?: string | null}[]>([]);
+  const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
   useEffect(() => {
+    setIndex([]);
+    setRead([]);
+    if (isRemote && connectivity !== 'available') return;
+    const myEpoch = scopeEpoch;
+    const ac = new AbortController();
     void client.refresh({packages: true});
-    void client.query('package search').then(
-      j => setIndex(j as IndexPackage[]),
+    if (isRemote) return () => ac.abort();
+    void client.query('package search', {signal: ac.signal}).then(
+      j => {
+        if (!ac.signal.aborted && epochRef.current === myEpoch) setIndex(j as IndexPackage[]);
+      },
       () => {},
     );
-    void client.query('index list').then(
-      j => setRead(j as typeof read),
+    void client.query('index list', {signal: ac.signal}).then(
+      j => {
+        if (!ac.signal.aborted && epochRef.current === myEpoch) setRead(j as typeof read);
+      },
       () => {},
     );
-  }, [client]);
+    return () => ac.abort();
+  }, [client, scopeKey, scopeEpoch, isRemote, connectivity]);
+
+  if (isRemote && connectivity !== 'available') {
+    return <RemoteGate pageLabel="Apps" onOpenHubs={onOpenHubs} />;
+  }
   const more = (a: App) => {
     const p: PackageStatusItem | undefined = packages?.packages.find(x => x.name === a.package);
     return packageMore(a, p?.addons ?? index.find(x => x.name === a.package && x.index === a.index)?.addons, p?.source);
   };
-  const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
   const working = (app: string) => jobs.find(j => j.state === 'running' && j.line.split(' ').includes(app));
   const late = lateWords(apps.find(a => a.stale)?.stale);
   const installed = apps.filter(a => a.installed).length,
@@ -104,14 +127,34 @@ export function Apps({
   const oldest = read.filter(r => r.fetched).sort((x, y) => Date.parse(x.fetched!) - Date.parse(y.fetched!))[0];
 
   async function open(a: App) {
-    // as a double click on its icon does: the app on its Start page, which asks for the folder or file
+    if (scope.kind === 'remote') {
+      if (!a.launchUrl) {
+        show({...toast('launcher.msg.remote-open-failed', {app: a.label, error: `${a.label} is not mounted on this remote hub`})});
+        return;
+      }
+      const target = new URL(a.launchUrl, new URL(scope.hub.url).origin).href;
+      bridge().openWindow(target, `${a.label} · ${scope.hub.name}`);
+      return;
+    }
+    if (scope.kind === 'local' && localHubMissing) {
+      show({...toast('launcher.msg.app-not-started', {app: a.label, error: `Hub folder not found: ${scope.hub.path}`})});
+      return;
+    }
+    // In local hub scope: launch directly on the active hub folder; in user scope: open Start page.
     const id = show({...toast('launcher.msg.app-starting', {app: a.label}), state: 'working'});
-    const job = await reopen(client, {app: a.name, project: ''}, a.label);
+    const targetProject = scope.kind === 'local' ? scope.hub.path : '';
+    const title = scope.kind === 'local' ? `${a.label} · ${scope.hub.name}` : a.label;
+    const job = await reopen(client, {app: a.name, project: targetProject}, title);
     if (job.state === 'failed')
       return show({id, ...toast('launcher.msg.app-not-started', {app: a.label, error: job.error ?? ''}), ...cliHelp(job)});
     show({id, ...toast('launcher.msg.app-started', {app: a.label, url: (job.result as Session).url})});
   }
   async function again(s: Session) {
+    if (scope.kind === 'remote') {
+      const target = new URL(s.url, new URL(scope.hub.url).origin).href;
+      bridge().openWindow(target, `${s.app} · ${scope.hub.name}`);
+      return;
+    }
     const job = await reopen(client, s, s.app);
     if (job.state === 'failed')
       show({...toast('launcher.msg.session-not-opened', {session: s.id, error: job.error ?? ''}), ...cliHelp(job)});
@@ -130,6 +173,12 @@ export function Apps({
     <div className="bay">
       <section className="panel page" aria-label="Apps">
         <div className="phead">
+          {scope.kind !== 'none' && (
+            <Tag>
+              <Icon name="hub" />
+              {scope.hub.name} · {scope.kind === 'local' ? 'local' : remoteHostLabel(scope.hub.url)}
+            </Tag>
+          )}
           <span className="count">
             {plural(apps.length, 'app')} · {installed} installed{inIndex ? ` · ${inIndex} in the index` : ''}
             {available ? ` · ${available} available` : ''}
@@ -147,6 +196,7 @@ export function Apps({
                   a={a}
                   more={more(a)}
                   channel={channel}
+                  remote={isRemote}
                   runtimes={runtimes?.runtimes}
                   order={runtimes?.order}
                   picked={want?.app === a.name}
@@ -165,9 +215,11 @@ export function Apps({
             <div className="detail-card">
               <div className="detail-card-head">
                 <b>Active sessions</b>
-                <span className="label">apps running now</span>
+                <span className="label">
+                  {scope.kind === 'local' ? `in ${scope.hub.name}` : scope.kind === 'remote' ? `on ${scope.hub.name}` : 'apps running now'}
+                </span>
                 <span className="detail-end">
-                  {sessions.length > 0 && (
+                  {!isRemote && sessions.length > 0 && (
                     <Key size="sm" kind="quiet" onClick={() => void act('session stop --all', 'Stopping every session')}>
                       Stop all
                     </Key>
@@ -211,23 +263,27 @@ export function Apps({
                             <Key size="sm" onClick={() => void again(s)}>
                               Open
                             </Key>
-                            <Key
-                              size="sm"
-                              kind="quiet"
-                              round
-                              icon="debug-restart"
-                              label="Restart"
-                              onClick={() => void act(`session restart ${s.id}`, `Restarting ${s.id}`)}
-                            />
-                            <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
-                            <Key
-                              size="sm"
-                              kind="quiet"
-                              round
-                              icon="debug-stop"
-                              label="Stop"
-                              onClick={() => void act(`session stop ${s.id}`, `Stopping ${s.id}`)}
-                            />
+                            {!isRemote && (
+                              <>
+                                <Key
+                                  size="sm"
+                                  kind="quiet"
+                                  round
+                                  icon="debug-restart"
+                                  label="Restart"
+                                  onClick={() => void act(`session restart ${s.id}`, `Restarting ${s.id}`)}
+                                />
+                                <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
+                                <Key
+                                  size="sm"
+                                  kind="quiet"
+                                  round
+                                  icon="debug-stop"
+                                  label="Stop"
+                                  onClick={() => void act(`session stop ${s.id}`, `Stopping ${s.id}`)}
+                                />
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -293,6 +349,7 @@ function AppCard({
   a,
   more,
   channel,
+  remote,
   runtimes,
   order,
   session,
@@ -309,6 +366,7 @@ function AppCard({
   a: App;
   more: string;
   channel: string;
+  remote?: boolean;
   runtimes?: Runtime[];
   order?: string[];
   session?: Session;
@@ -420,53 +478,70 @@ function AppCard({
       <div className="afoot">
         {a.installed ? (
           <>
-            <Key size="sm" kind={session ? undefined : 'primary'} onClick={onOpen}>
+            <Key
+              size="sm"
+              kind={session ? undefined : 'primary'}
+              disabled={remote && !a.launchUrl}
+              title={remote && !a.launchUrl ? `${a.label} is not mounted on this remote hub` : undefined}
+              onClick={onOpen}
+            >
               Open
             </Key>
-            {session && (
+            {!remote && session && (
               <Key size="sm" kind="quiet" onClick={onStop}>
                 Stop
               </Key>
             )}
-            {linked ? (
-              <span className="muted small">updates with git, not the index</span>
-            ) : // only when there is one (M1; QA of 0.6.0, N6: Update on the newest did nothing)
-            newer ? (
-              <Key size="sm" kind="primary" icon="cloud-download" title={newer} onClick={onUpdate}>
-                {updateLabel(offer!)}
-              </Key>
-            ) : (
-              noUpdateBuild && (
-                <span className="muted small">
-                  {offered!.version} has no build for {platform} yet
-                </span>
-              )
-            )}
+            {!remote &&
+              (linked ? (
+                <span className="muted small">updates with git, not the index</span>
+              ) : // only when there is one (M1; QA of 0.6.0, N6: Update on the newest did nothing)
+              newer ? (
+                <Key size="sm" kind="primary" icon="cloud-download" title={newer} onClick={onUpdate}>
+                  {updateLabel(offer!)}
+                </Key>
+              ) : (
+                noUpdateBuild && (
+                  <span className="muted small">
+                    {offered!.version} has no build for {platform} yet
+                  </span>
+                )
+              ))}
           </>
         ) : (
           <Key
             size="sm"
             kind="primary"
             busy={Boolean(job)}
-            disabled={absent || noBuild}
-            title={absent ? `${a.label} has no release yet` : noBuild ? `${a.label} has no release for ${platform} yet` : undefined}
+            disabled={remote || absent || noBuild}
+            title={
+              remote
+                ? 'Install apps on the remote hub server'
+                : absent
+                  ? `${a.label} has no release yet`
+                  : noBuild
+                    ? `${a.label} has no release for ${platform} yet`
+                    : undefined
+            }
             onClick={onInstall}
           >
             Install
           </Key>
         )}
         <span className="grow" />
-        <MenuKey
-          size="sm"
-          kind="quiet"
-          round
-          icon="kebab-vertical"
-          label="More"
-          menu={`${a.label}: more`}
-          items={items}
-          side="above"
-          align="end"
-        />
+        {!remote && (
+          <MenuKey
+            size="sm"
+            kind="quiet"
+            round
+            icon="kebab-vertical"
+            label="More"
+            menu={`${a.label}: more`}
+            items={items}
+            side="above"
+            align="end"
+          />
+        )}
       </div>
     </article>
   );

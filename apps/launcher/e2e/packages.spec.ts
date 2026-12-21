@@ -313,21 +313,8 @@ test("From your hubs: a hub's package in its own group, with the hub's name; it 
 });
 
 test("Make from a hub: the hub's files, not its packages/; made in the hub and installed from it; back to a folder", async () => {
-  // Malachite, as far as the Launcher asks it: `hub list` (its commands.toml's), the one hub of the test before
-  const hub = join(home, 'pump-study'),
-    malachite = join(home, 'apps/malachite');
-  mkdirSync(join(malachite, 'bin'), {recursive: true});
-  writeFileSync(join(home, 'apps/malachite.toml'), 'version = "0.1.0"\nfrom = ""\n');
-  writeFileSync(
-    join(malachite, 'commands.toml'),
-    'cli = "bin/malachite"\n\n[[command]]\nid = "hub.list"\nname = "hub list"\nargs = ""\n' +
-      'desc = "The hubs on this computer"\ngroup = "Hubs"\n',
-  );
-  writeFileSync(
-    join(malachite, 'bin/malachite'),
-    `#!/bin/sh\n[ "$1 $2" = "hub list" ] && echo '${JSON.stringify([{id: 'h1', name: 'Pump study', path: hub}])}'\nexit 0\n`,
-  );
-  chmodSync(join(malachite, 'bin/malachite'), 0o755);
+  const hub = join(home, 'pump-study');
+  cli('hub', 'add', hub);
   mkdirSync(join(hub, 'lib'), {recursive: true});
   writeFileSync(join(hub, 'lib/valve.kit'), 'valve\n');
   await page.getByRole('button', {name: 'Make a package…'}).click();

@@ -13,6 +13,7 @@ import type {Act, Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {detailsAction, expectEvent, settle} from './notes.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
+import {useHubScope} from './hubScope.tsx';
 
 /** `hub list --json` (Malachite's): the hubs this computer knows. */
 type Hub = {id: string; name: string; path: string; missing?: boolean};
@@ -60,6 +61,7 @@ export function MakeDialog({
   onShow: (name: string) => void;
   onClose: () => void;
 }) {
+  const {scope, localClient} = useHubScope();
   const apps = useStore(client, s => s.apps);
   const [hubs, setHubs] = useState<Hub[]>([]);
   const [hub, setHub] = useState<Hub | null>(null); // the files are a hub's
@@ -68,17 +70,25 @@ export function MakeDialog({
   const [name, setName] = useState('');
   const [preview, setPreview] = useState<Dry | null>(null);
   const [licence, setLicence] = useState<string | null>(null); // null: what the kinds start with
-  const [where, setWhere] = useState<'hub' | 'folder'>('folder');
+  const [where, setWhere] = useState<'hub' | 'folder'>(scope.kind === 'local' ? 'hub' : 'folder');
   const [folder, setFolder] = useState(remembered);
   const [installNow, setInstallNow] = useState(true);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void client.run('hub list').then(
-      j => j.state === 'done' && setHubs((j.result as Hub[]).filter(h => !h.missing)),
+    void localClient.run('hub list').then(
+      j => {
+        if (j.state !== 'done') return;
+        const rows = (j.result as Hub[]).filter(h => !h.missing);
+        setHubs(rows);
+        if (scope.kind === 'local') {
+          const active = rows.find(r => r.id === scope.hub.id);
+          if (active) void read(active.path, active);
+        }
+      },
       () => {},
     );
-  }, [client]);
+  }, [localClient, scope]);
 
   const read = async (dir: string, from: Hub | null) => {
     const j = await client.run(`package make ${q(packageName(name))} ${q(dir)} --dry-run`);

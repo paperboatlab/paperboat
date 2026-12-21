@@ -261,6 +261,35 @@ export function deleteHubPstFile(hubRoot: string, relPath: string): void {
   unlinkSync(real);
 }
 
+/** Rename or move a custom `.pst` station file inside a hub (refuses overwrite, symlinks, and escapes). */
+export function renameHubPstFile(hubRoot: string, oldRelPath: string, newRelPath: string): DiscoveredPstStation {
+  const {root, target: oldTarget, cleanRel: oldClean} = validateRelativePstPath(hubRoot, oldRelPath);
+  const {target: newTarget, cleanRel: newClean} = validateRelativePstPath(hubRoot, newRelPath);
+  let st: Stats;
+  try {
+    st = lstatSync(oldTarget);
+  } catch {
+    throw new Error(`Station not found: ${oldClean}`);
+  }
+  if (st.isSymbolicLink() || !st.isFile()) throw new Error(`Refusing to rename non-regular station file: ${oldClean}`);
+  const realOld = realpathSync(oldTarget);
+  if (!insideRoot(realOld, root)) throw new Error('Station path escapes the hub');
+  if (oldClean !== newClean && existsSync(newTarget)) throw new Error(`Station already exists: ${newClean}`);
+  mkdirSync(dirname(newTarget), {recursive: true});
+  const realNewParent = realpathSync(dirname(newTarget));
+  if (!insideRoot(realNewParent, root)) throw new Error('Station destination escapes the hub');
+  writeFileSync(newTarget, readFileSync(realOld));
+  if (realOld !== newTarget) unlinkSync(realOld);
+  const nextSt = lstatSync(newTarget);
+  return {
+    name: basename(newTarget).slice(0, -4),
+    relPath: newClean,
+    path: newTarget,
+    size: nextSt.size,
+    modifiedAt: nextSt.mtime.toISOString(),
+  };
+}
+
 const MEDIA_EXTS = [
   '.png',
   '.webp',
