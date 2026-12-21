@@ -312,13 +312,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
           )}
           {page === 'stations' && <Stations client={client} act={act} />}
           {page === 'packages' && (
-            <Packages
-              client={client}
-              show={show}
-              act={act}
-              want={want}
-              onApp={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
-            />
+            <Packages client={client} show={show} want={want} onApp={name => (setPage('apps'), setWant({page: 'apps', app: name}))} />
           )}
           {page === 'runtimes' && <Runtimes client={client} act={act} show={show} want={want} />}
           {page === 'hubs' && hubs && <Hubs client={client} act={act} show={show} />}

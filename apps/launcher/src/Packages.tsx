@@ -41,7 +41,7 @@ import {
   type PackageStatusItem,
 } from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
-import type {Act, Show} from './act.ts';
+import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {MakeDialog} from './Make.tsx';
 import type {Goto} from '../electron/bridge.ts';
@@ -85,19 +85,7 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
   });
 }
 
-export function Packages({
-  client,
-  show,
-  act,
-  want,
-  onApp,
-}: {
-  client: Client;
-  show: Show;
-  act: Act;
-  want?: Goto;
-  onApp: (app: string) => void;
-}) {
+export function Packages({client, show, want, onApp}: {client: Client; show: Show; want?: Goto; onApp: (app: string) => void}) {
   const status = useStore(client, s => s.packages);
   const apps = useStore(client, s => s.apps);
   const error = useStore(client, s => s.errors.packages);
@@ -317,14 +305,7 @@ export function Packages({
       </div>
       {from && <InstallFrom run={run} onClose={() => setFrom(false)} />}
       {making && (
-        <MakeDialog
-          client={client}
-          status={status}
-          act={act}
-          show={show}
-          onClose={() => setMaking(false)}
-          onShow={n => (setTab('installed'), setPick(n))}
-        />
+        <MakeDialog client={client} show={show} onClose={() => setMaking(false)} onShow={n => (setTab('installed'), setPick(n))} />
       )}
     </div>
   );
