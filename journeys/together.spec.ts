@@ -171,8 +171,8 @@ const direct = test.extend({
 direct('a .md clicked in Julix turns the window into Malachite; New window opens a second window', async ({open, launcher}, info) => {
   test.setTimeout(300_000);
   const lab = join(root, 'work', 'morph');
-  mkdirSync(join(lab, '.malachite'), {recursive: true});
-  writeFileSync(join(lab, '.malachite', 'hub.toml'), 'id = "h_morphjourney"\nname = "morph"\nschema = 3\n');
+  mkdirSync(join(lab, '.paperboat'), {recursive: true});
+  writeFileSync(join(lab, '.paperboat', 'hub.toml'), 'id = "h_morphjourney"\nname = "morph"\nschema = 3\n');
   writeFileSync(join(lab, 'step.md'), '# Step response\n\nThe tank settles in 40 s.\n');
   writeFileSync(join(lab, 'fit.jl'), 'k = 2.5\n');
   const julix = await openFolder(launcher, await open('julix'), lab);

@@ -17,6 +17,9 @@ export interface PackageAddonStatus {
   app?: string;
   /** Who takes its kind (the declarer and its label); null: nothing does, it waits. */
   goes_to: {by: string; label: string} | null;
+  /** When queried with `--hub`: whether this add-on is inherited from user scope or hub-local. */
+  inherited?: boolean;
+  scope?: 'hub' | 'user';
   [key: string]: unknown;
 }
 
@@ -39,6 +42,9 @@ export interface PackageStatusItem {
   used_by?: {app: string; label: string}[];
   /** The hub it lives in (installed with --hub, paperboat#259): it updates with the hub; null: not a hub's. */
   hub?: {id: string; name: string; path: string} | null;
+  /** When queried with `--hub`: whether this package is inherited from user scope or hub-local. */
+  inherited?: boolean;
+  scope?: 'hub' | 'user';
 }
 
 export interface PackageStatus {
@@ -46,6 +52,10 @@ export interface PackageStatus {
   loose: PackageAddonStatus[];
   waiting: PackageAddonStatus[];
   kinds: {kind: string; by: string; label: string; version: string}[];
+  /** Present when queried with `--hub`: whether the hub inherits user-scope packages. */
+  inheritUser?: boolean;
+  /** Present when queried with `--hub`. */
+  hub?: {id: string; name: string; path: string};
 }
 
 /** A package in the indexes (`package search --json`). */

@@ -73,6 +73,11 @@ async function start() {
         ports,
         station,
         julix,
+        launcher: {
+          root,
+          bin: process.env.PAPERBOAT_BIN,
+          scrubRoots: [root, ...(process.env.PAPERBOAT_HOME ? [process.env.PAPERBOAT_HOME] : [])],
+        },
         readCode: () => (julix && peek(root)?.id !== hub.id ? null : readCode(root)),
       },
     ],

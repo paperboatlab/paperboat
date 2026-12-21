@@ -10,13 +10,28 @@ export interface CallResult {
   extra?: Record<string, unknown>;
 }
 
+export interface OpenFolderResult {
+  ok: boolean;
+  reason?: 'missing' | 'not_directory' | 'not_hub' | 'os_error';
+  message?: string;
+}
+
+export interface RemoteFetchResult {
+  ok: boolean;
+  status: number;
+  body: string;
+  error?: string;
+}
+
 export interface Bridge {
   /** `paperboat <argv> [--json]`; progress lines come to onLine. */
   call(argv: string[], json: boolean, onLine: (line: string) => void): Promise<CallResult>;
   /** A command printing JSON lines (`runtime events`); returns stop. */
   stream(argv: string[], onItem: (item: unknown) => void): () => void;
-  /** An app's page in a window of its own. */
+  /** An app's page in a window of its own (local, or an allowlisted saved remote hub URL). */
   openWindow(url: string, title: string): void;
+  /** Open a validated hub folder itself in the system file manager (never a parent or unrelated folder). */
+  openFolder(hubPath: string): Promise<OpenFolderResult>;
   /** A folder the user picks, or null. */
   pickFolder(title: string): Promise<string | null>;
   /** Show a file or folder in the system's file manager. */
@@ -25,7 +40,25 @@ export interface Bridge {
   relaunch(): void;
   /** The site's manual for Paperboat `version` (pb#62), in the browser. */
   openDocs(version: string): void;
-  /** `fn` on every `--page <page> [--runtime <name>]` a second start hands the running Launcher; returns stop. */
+  /** Hub-scoped Launcher state persisted in `<userData>/hub-state.json`. */
+  hubStateGet(): Promise<unknown>;
+  hubStateSetActive(scope: unknown): Promise<unknown>;
+  hubRemoteSave(input: {url: string; name?: string}): Promise<unknown>;
+  /** Authenticated HTTP request inside the remote hub's isolated Electron session partition. */
+  hubRemoteFetch(
+    hubId: string,
+    url: string,
+    init?: {method?: string; headers?: Record<string, string>; body?: string},
+  ): Promise<RemoteFetchResult>;
+  /** Open the remote hub's sign-in page inside its isolated Electron session partition. */
+  hubRemoteSignIn(hubUrl: string, title?: string): Promise<boolean>;
+  /** File-wise custom `.pst` station discovery and management inside a local hub. */
+  hubStationsList(hubPath: string): Promise<unknown>;
+  hubStationCreate(hubPath: string, relPath: string, content?: string): Promise<unknown>;
+  hubStationDelete(hubPath: string, relPath: string): Promise<{ok: boolean}>;
+  /** Read-only local hub overview fallback (5-category fileTypes + recent modifications). */
+  hubOverview(hubPath: string): Promise<unknown>;
+  /** `fn` on every `--page <page> [--runtime <name>]` or `--hubs` a second start hands the running Launcher; returns stop. */
   onGoto(fn: (to: Goto) => void): () => void;
   /** `fn` with a toast the main process says (an id of src/messages.ts and its values: a results file it couldn't
    *  open); returns stop. */
@@ -41,10 +74,12 @@ export interface Bridge {
   settingsFlush(patch: Record<string, unknown>): void;
 }
 
-/** Where the Launcher's page goes (`paperboat launcher --page runtimes --runtime julia`). */
+/** Where the Launcher's page goes (`paperboat launcher --page runtimes --runtime julia`, or `--hubs`). */
 export interface Goto {
-  page: string;
+  page?: string;
   runtime?: string;
+  /** Open the Hub Manager (from `--hubs`). */
+  hubs?: boolean;
   /** Packages: the package to show (an app's card's package, P9). */
   package?: string;
   /** Apps: the app whose card to show (a package's Open on the Apps page). */

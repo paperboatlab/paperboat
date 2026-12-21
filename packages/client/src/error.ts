@@ -13,8 +13,8 @@ export class CliError extends Error {
 
 export interface Transport {
   /** `paperboat <argv> --json`: its output parsed; `json: false`, the CLI's own text. Progress lines
-   * (stderr) go to `onLine`. */
-  call(argv: string[], onLine?: (line: string) => void, json?: boolean): Promise<unknown>;
+   * (stderr) go to `onLine`. Optional `signal` cancels the call. */
+  call(argv: string[], onLine?: (line: string) => void, json?: boolean, signal?: AbortSignal): Promise<unknown>;
   /** A command printing one JSON object a line until stopped (`runtime events`). */
   stream(argv: string[], onItem: (item: unknown) => void): {stop(): void; done: Promise<void>};
 }

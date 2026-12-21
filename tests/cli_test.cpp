@@ -2081,27 +2081,27 @@ TEST_CASE("a word of an installed app's commands is no install hint", "[cli]") {
   const fs::path data = kHome / "data", app = kHome / "apps" / "demo";
   fs::remove_all(kHome);
   fs::create_directories(data);
-  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\ncommands = [\"hub\"]\n";
-  auto r = cli({"hub"}, data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\ncommands = [\"widget\"]\n";
+  auto r = cli({"widget"}, data);
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app install demo` adds it"));  // not installed: as before
-  r = cli({"hub", "nonsense"}, data);
+  r = cli({"widget", "nonsense"}, data);
   CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat app install demo` adds it"));
 
   fs::create_directories(app / "bin");
   std::ofstream(kHome / "apps" / "demo.toml") << "version = \"1.0.0\"\nfrom = \"\"\n";
-  std::ofstream(app / "commands.toml") << "cli = \"bin/demo\"\n[[command]]\nid = \"demo.hub-list\"\nname = \"hub list\"\ndesc = \"List hubs\"\ngroup = \"Hubs\"\n"
-                                          "[[command]]\nid = \"demo.hub-open\"\nname = \"hub open\"\nargs = \"<hub>\"\ndesc = \"Open a hub\"\ngroup = \"Hubs\"\n";
+  std::ofstream(app / "commands.toml") << "cli = \"bin/demo\"\n[[command]]\nid = \"demo.widget-list\"\nname = \"widget list\"\ndesc = \"List widgets\"\ngroup = \"Widgets\"\n"
+                                          "[[command]]\nid = \"demo.widget-open\"\nname = \"widget open\"\nargs = \"<widget>\"\ndesc = \"Open a widget\"\ngroup = \"Widgets\"\n";
   std::ofstream(app / "bin" / "demo") << "#!/bin/sh\necho \"demo got: $*\"\n";
   fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
-  r = cli({"hub"}, data);  // the commands that follow it
+  r = cli({"widget"}, data);  // the commands that follow it
   INFO(r.stderr_text);
-  CHECK_THAT(r.stdout_text, ContainsSubstring("hub list"));
-  CHECK_THAT(r.stdout_text, ContainsSubstring("hub open <hub>"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("widget list"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("widget open <widget>"));
   CHECK_THAT(r.stderr_text, !ContainsSubstring("install"));
-  r = cli({"hub", "nonsense"}, data);
+  r = cli({"widget", "nonsense"}, data);
   CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'hub nonsense' · hub has list, open"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'widget nonsense' · widget has list, open"));
   CHECK_THAT(r.stderr_text, !ContainsSubstring("install"));
   fs::remove_all(kHome);
 }
@@ -5832,8 +5832,8 @@ namespace {
 fs::path a_hub(const std::string& dir) {
   const fs::path hub = kHome / dir;
   fs::remove_all(hub);
-  fs::create_directories(hub / ".malachite");
-  std::ofstream(hub / ".malachite" / "hub.toml") << "# the hub's settings\nid = \"h1\"\nname = \"Pump study\"\nauthor = \"Mara\"\n";
+  fs::create_directories(hub / ".paperboat");
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "# the hub's settings\nid = \"h1\"\nname = \"Pump study\"\nauthor = \"Mara\"\n";
   return hub;
 }
 json status_of(const std::string& name) {
@@ -5950,7 +5950,7 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   CHECK(oj["version"] == toml::parse_file((hub / "packages" / "other" / "paperboat-package.toml").string())["package"]["version"].value_or(std::string()));
   CHECK(oj["version"] == "0.1.0");
   CHECK(fs::equivalent(oj["folder"].get<std::string>(), hub / "packages" / "other"));  // macOS: /var is /private/var
-  const std::string text = slurp(hub / ".malachite" / "hub.toml");
+  const std::string text = slurp(hub / ".paperboat" / "hub.toml");
   CHECK_THAT(text, ContainsSubstring("# the hub's settings"));  // the rest of the file as it was
   const toml::table t = toml::parse(text);
   CHECK(t["name"].value_or(std::string()) == "Pump study");
@@ -5973,7 +5973,7 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   for (const std::string packages : {"packages = { other = \"^0.1\" }\n", "packages.other = \"^0.1\"\n"}) {
     INFO(packages);
     const fs::path odd = a_hub("hub-make-inline");
-    const fs::path file = odd / ".malachite" / "hub.toml";
+    const fs::path file = odd / ".paperboat" / "hub.toml";
     std::ofstream(file, std::ios::app) << packages;
     const std::string was = slurp(file);
     r = cli({"package", "make", "mytools", (mine / "a.kit").string(), "--hub", odd.string()});
@@ -6052,6 +6052,160 @@ TEST_CASE("package install --hub: recorded from the hub, kept through an update;
   CHECK(d["from_hubs"][0]["gone"] == true);
   REQUIRE(cli({"package", "remove", "hubkit"}).ok());
   remove_app("demo");
+}
+
+TEST_CASE("per-hub package isolation: inherit_user defaults true, false isolates package store and hub-policy toggles it", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path hub = a_hub("hub-isolated"), work = kHome / "work-iso";
+  fs::create_directories(work);
+  std::ofstream(work / "u.kit") << "user\n";
+  std::ofstream(work / "h.kit") << "hub\n";
+
+  // Install a package in user scope (no --hub: unchanged behavior).
+  REQUIRE(cli({"package", "make", "userpkg", (work / "u.kit").string(), "--to", (work / "upkg").string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", (work / "upkg" / "userpkg").string()}).ok());
+
+  // Default policy is inherit_user = true.
+  const json pol0 = json::parse(cli({"package", "hub-policy", hub.string(), "--json"}).stdout_text);
+  CHECK(pol0["inheritUser"] == true);
+  const json stInherit = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
+  CHECK(stInherit["inheritUser"] == true);
+  REQUIRE(stInherit["packages"].size() == 1);
+  CHECK(stInherit["packages"][0]["name"] == "userpkg");
+  CHECK(stInherit["packages"][0]["inherited"] == true);
+
+  // Toggle inherit_user = false -> zero leakage from user scope.
+  const json pol1 = json::parse(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false", "--json"}).stdout_text);
+  CHECK(pol1["inheritUser"] == false);
+  const json stEmpty = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
+  CHECK(stEmpty["inheritUser"] == false);
+  CHECK(stEmpty["packages"].empty());
+
+  // Install a package into the isolated hub: user scope stays untouched.
+  REQUIRE(cli({"package", "make", "isoonly", (work / "h.kit").string(), "--hub", hub.string()}).ok());
+  const fs::path isoPkg = hub / "packages" / "isoonly";
+  auto r = cli({"package", "install", "--from", isoPkg.string(), "--hub", hub.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+
+  const json stIso = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
+  CHECK(stIso["inheritUser"] == false);
+  REQUIRE(stIso["packages"].size() == 1);
+  CHECK(stIso["packages"][0]["name"] == "isoonly");
+  CHECK(stIso["packages"][0]["inherited"] == false);
+
+  // User scope does NOT see isoonly, still sees userpkg.
+  const json stUser = json::parse(cli({"package", "status", "--json"}).stdout_text);
+  CHECK_FALSE(stUser.contains("inheritUser"));
+  REQUIRE(stUser["packages"].size() == 1);
+  CHECK(stUser["packages"][0]["name"] == "userpkg");
+
+  // package check skips inherit_user boolean and sees isoonly in isolated store.
+  const json chk = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
+  REQUIRE(chk.size() == 1);
+  CHECK(chk[0]["name"] == "isoonly");
+  CHECK(chk[0]["state"] == "ok");
+
+  // Toggling inherit_user back to true shows BOTH isoonly (hub) and userpkg (inherited).
+  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "true"}).ok());
+  const json stBoth = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
+  CHECK(stBoth["inheritUser"] == true);
+  REQUIRE(stBoth["packages"].size() == 2);
+  bool sawIso = false, sawUser = false;
+  for (const auto& p : stBoth["packages"]) {
+    if (p["name"] == "isoonly") sawIso = (p["inherited"] == false);
+    if (p["name"] == "userpkg") sawUser = (p["inherited"] == true);
+  }
+  CHECK(sawIso);
+  CHECK(sawUser);
+
+  // Clean up isolated package and user package.
+  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false"}).ok());
+  REQUIRE(cli({"package", "remove", "isoonly", "--hub", hub.string()}).ok());
+  REQUIRE(cli({"package", "remove", "userpkg"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-only overview", "[cli][hub-cli]") {
+  const fs::path base = kHome / "native-hub-test", dir = base / "my-lab", moved = base / "my-lab-moved";
+  fs::remove_all(base);
+  fs::create_directories(base);
+
+  // hub new creates .paperboat/hub.toml and registers in hubs.toml
+  const auto made = json::parse(cli({"hub", "new", "My Lab", "--in", dir.string(), "--json"}).stdout_text);
+  REQUIRE(fs::is_regular_file(dir / ".paperboat" / "hub.toml"));
+  CHECK(made["name"] == "My Lab");
+  CHECK_FALSE(made["id"].get<std::string>().empty());
+
+  // Empty hub overview: all zeros, recent empty (distinct from missing hub)
+  const auto empty = json::parse(cli({"hub", "show", made["id"].get<std::string>(), "--json"}).stdout_text);
+  CHECK(empty["fileTypes"] == json{{"notes", 0}, {"models", 0}, {"runs", 0}, {"media", 0}, {"others", 0}});
+  CHECK(empty["holds"]["files"] == 0);
+  CHECK(empty["recent"] == json::array());
+
+  // Missing hub returns non-zero (never confused with empty hub)
+  CHECK(cli({"hub", "show", "nonexistent-hub-id", "--json"}).exit_code == 2);
+
+  // Populate files covering all 5 #732 categories, nested runs/, .diagram.svg, .tmp, ignored, dotfile
+  fs::create_directories(dir / "notes");
+  fs::create_directories(dir / "runs" / "r1");
+  fs::create_directories(dir / "sub" / "runs" / "r2");
+  fs::create_directories(dir / ".paperboat" / "simplicial");
+  std::ofstream(dir / "notes" / "intro.md") << "# Intro\n";
+  std::ofstream(dir / "pump.mo") << "model Pump end Pump;\n";
+  std::ofstream(dir / "flow.psf") << "{}\n";
+  std::ofstream(dir / "unit.pst") << "pst\n";
+  std::ofstream(dir / "spec.pss") << "pss\n";
+  std::ofstream(dir / "arch.diagram.svg") << "<svg/>\n";
+  std::ofstream(dir / "shot.png") << "png\n";
+  std::ofstream(dir / "clip.mp4") << "mp4\n";
+  std::ofstream(dir / "audio.flac") << "flac\n";
+  std::ofstream(dir / "script.jl") << "1+1\n";
+  std::ofstream(dir / "runs" / "r1" / "summary.md") << "runs beats notes\n";
+  std::ofstream(dir / "sub" / "runs" / "r2" / "plot.png") << "runs beats media\n";
+  std::ofstream(dir / "result.pbr") << "pbr\n";
+  std::ofstream(dir / "scratch.tmp") << "excluded\n";
+  std::ofstream(dir / ".paperboat" / "simplicial" / "state.json") << "{}\n";
+
+  // Ignore pattern & config round-trip
+  REQUIRE(cli({"hub", "config", made["id"].get<std::string>(), "ignore", "ignored_dir/"}).ok());
+  fs::create_directories(dir / "ignored_dir");
+  std::ofstream(dir / "ignored_dir" / "skip.md") << "ignored\n";
+
+  const std::string before_toml = slurp(dir / ".paperboat" / "hub.toml");
+  const auto ov = json::parse(cli({"hub", "show", made["id"].get<std::string>(), "--limit", "5", "--json"}).stdout_text);
+  // hub show is strictly read-only: hub.toml unchanged and no .gitignore created
+  CHECK(slurp(dir / ".paperboat" / "hub.toml") == before_toml);
+  CHECK_FALSE(fs::exists(dir / ".gitignore"));
+
+  const auto& ft = ov["fileTypes"];
+  CHECK(ft == json{{"notes", 1}, {"models", 4}, {"runs", 3}, {"media", 4}, {"others", 1}});
+  const std::size_t sum = ft["notes"].get<std::size_t>() + ft["models"].get<std::size_t>() + ft["runs"].get<std::size_t>() +
+                          ft["media"].get<std::size_t>() + ft["others"].get<std::size_t>();
+  CHECK(sum == ov["holds"]["files"].get<std::size_t>());
+  CHECK(ov["holds"]["files"] == 13);
+  CHECK(ov["recent"].size() == 5);  // --limit 5 honored
+
+  // Rename, config get/set, list
+  REQUIRE(cli({"hub", "rename", made["id"].get<std::string>(), "Pump Study"}).ok());
+  const auto listed = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  REQUIRE(listed.size() == 1);
+  CHECK(listed[0]["name"] == "Pump Study");
+  CHECK(listed[0]["notes"] == 1);
+
+  // Move and remove
+  REQUIRE(cli({"hub", "move", made["id"].get<std::string>(), moved.string()}).ok());
+  CHECK(fs::is_regular_file(moved / ".paperboat" / "hub.toml"));
+  CHECK_FALSE(fs::exists(dir));
+  REQUIRE(cli({"hub", "remove", made["id"].get<std::string>()}).ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text).empty());
+  CHECK(fs::is_regular_file(moved / ".paperboat" / "hub.toml"));  // files stay on disk
+
+  // Add back
+  REQUIRE(cli({"hub", "add", moved.string()}).ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text).size() == 1);
+  REQUIRE(cli({"hub", "remove", made["id"].get<std::string>()}).ok());
 }
 
 // ── review of pb#278: pre-releases, an update cut short, restoring offline, project add-ons ──
@@ -6701,11 +6855,11 @@ TEST_CASE("package check: each need's state, and an install only when a version 
   CHECK(cli({"package", "check", "--needs", R"([{"kind":"toolkit","name":"x","range":"~>1"}])"}).ok());  // a range fits() can't read: its row says so (QA's N3)
   CHECK(cli({"package", "check"}).exit_code == 2);  // needs or a folder
 
-  // a hub: .malachite/hub.toml [packages], an index package and one that lives in the hub
+  // a hub: .paperboat/hub.toml [packages], an index package and one that lives in the hub
   const fs::path hub = kHome / "hub";
-  fs::create_directories(hub / ".malachite");
+  fs::create_directories(hub / ".paperboat");
   fs::create_directories(hub / "packages" / "mytools");
-  std::ofstream(hub / ".malachite" / "hub.toml") << "id = \"h1\"\nname = \"Pump study\"\n\n[packages]\ncontrol = \"^0.3.0\"\nibpsa = \"^2.0.0\"\nmytools = { path = \"packages/mytools\" }\n";
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "id = \"h1\"\nname = \"Pump study\"\n\n[packages]\ncontrol = \"^0.3.0\"\nibpsa = \"^2.0.0\"\nmytools = { path = \"packages/mytools\" }\n";
   std::ofstream(hub / "packages" / "mytools" / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"mytools\"\nversion = \"0.2.0\"\n";
   const auto h = cli({"package", "check", hub.string(), "--json"});
   INFO(h.stderr_text);
@@ -6750,7 +6904,7 @@ TEST_CASE("package check: each need's state, and an install only when a version 
   CHECK(m["install"]["update"] == true);
   // a folder that isn't a hub, and a path entry that leaves the hub
   CHECK(cli({"package", "check", (kHome / "packages").string()}).exit_code == 2);
-  std::ofstream(hub / ".malachite" / "hub.toml") << "[packages]\nevil = { path = \"../outside\" }\n";
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "[packages]\nevil = { path = \"../outside\" }\n";
   CHECK(cli({"package", "check", hub.string()}).exit_code == 2);
 
   fs::remove(kHome / "packages" / "installed.toml");
@@ -8140,11 +8294,18 @@ TEST_CASE("launcher --page packages opens the Packages page; toolkits still land
   r = cli({"launcher", "--page", "toolkits"}, {}, env);  // an app's old words: the Launcher maps them onto Packages
   REQUIRE(r.ok());
   CHECK(args() == "--page toolkits\n");
+  r = cli({"launcher", "--hubs"}, {}, env);
+  REQUIRE(r.ok());
+  CHECK(args() == "--hubs\n");
+  r = cli({"launcher", "--page", "hubs"}, {}, env);
+  CHECK(r.exit_code == 2);
   r = cli({"launcher", "--page", "nope"}, {}, env);
   CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("apps, stations, packages, runtimes, hubs or console"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("apps, stations, packages, runtimes or console"));
   const auto help = json::parse(cli({"help", "launcher", "--json"}).stdout_text);
   CHECK_THAT(help["args"].get<std::string>(), ContainsSubstring("packages"));
+  CHECK_THAT(help["args"].get<std::string>(), ContainsSubstring("--hubs"));
+  CHECK_THAT(help["args"].get<std::string>(), !ContainsSubstring("hubs|"));
   CHECK_THAT(help["args"].get<std::string>(), !ContainsSubstring("toolkits"));
 }
 

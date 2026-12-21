@@ -166,7 +166,7 @@ add_dependencies(paperboatd paperboat-pbr)  # its helper, beside it
 file(READ src/cli/commands.toml PAPERBOAT_COMMANDS)
 configure_file(src/cli/commands.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/commands.toml)
-add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
+add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/hub.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
 # the commit it is built from, read at every build: on the dev channel, `update --check` names main's newest commit when
 # it is another
 find_package(Git QUIET)

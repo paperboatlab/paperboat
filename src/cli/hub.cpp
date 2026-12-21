@@ -1,0 +1,1101 @@
+#include "hub.hpp"
+
+#include "paperboat/paths.hpp"
+#include "paperboat/process.hpp"
+
+#include <toml++/toml.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <ctime>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <random>
+#include <regex>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <unistd.h>
+
+namespace paperboat::hub {
+
+namespace {
+
+std::string to_lower(std::string s) {
+  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+
+std::string to_posix(const fs::path& rel) {
+  std::string s = rel.generic_string();
+  std::replace(s.begin(), s.end(), '\\', '/');
+  return s;
+}
+
+std::string env_str(const char* key) {
+  const char* v = std::getenv(key);
+  return v ? v : "";
+}
+
+std::string home_dir() { return env_str("HOME"); }
+
+std::string tilde(const std::string& p) {
+  const std::string h = home_dir();
+  if (h.empty()) return p;
+  if (p == h) return "~";
+  if (p.starts_with(h + "/")) return "~" + p.substr(h.size());
+  return p;
+}
+
+std::string machine_name() {
+  std::string m = env_str("PAPERBOAT_MACHINE");
+  if (m.empty()) {
+    char buf[256] = {};
+    if (::gethostname(buf, sizeof(buf) - 1) == 0) m = buf;
+  }
+  std::string out;
+  for (char c : m) {
+    if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.' || c == '-') out += c;
+    else if (out.empty() || out.back() != '-') out += '-';
+  }
+  while (!out.empty() && out.back() == '-') out.pop_back();
+  return out.empty() ? "machine" : out;
+}
+
+std::string default_author() {
+  const std::string user = env_str("USER");
+  if (!user.empty()) return user;
+  const std::string logname = env_str("LOGNAME");
+  return logname.empty() ? "user" : logname;
+}
+
+std::string iso_utc_from_time(std::time_t t) {
+  std::tm utc{};
+  ::gmtime_r(&t, &utc);
+  char buf[32];
+  std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &utc);
+  return buf;
+}
+
+std::string iso_utc_from_file_time(fs::file_time_type ft) {
+  const auto sys = std::chrono::time_point_cast<std::chrono::milliseconds>(
+      ft - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+  const auto secs = std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch());
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()) - secs;
+  const std::time_t tt = static_cast<std::time_t>(secs.count());
+  std::tm utc{};
+  ::gmtime_r(&tt, &utc);
+  std::ostringstream oss;
+  oss << std::put_time(&utc, "%Y-%m-%dT%H:%M:%S") << '.' << std::setw(3) << std::setfill('0') << std::abs(ms.count()) << 'Z';
+  return oss.str();
+}
+
+std::string new_id(const std::string& prefix = "h") {
+  static constexpr char kBase36[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+  auto now = static_cast<unsigned long long>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+  std::string ts;
+  do {
+    ts.push_back(kBase36[now % 36]);
+    now /= 36;
+  } while (now > 0);
+  std::ranges::reverse(ts);
+
+  std::random_device rd;
+  std::mt19937_64 rng(rd());
+  std::ostringstream oss;
+  oss << prefix << '_' << ts << std::hex << std::setw(8) << std::setfill('0') << (rng() & 0xffffffffull);
+  return oss.str();
+}
+
+bool valid_hub_id(const std::string& id) {
+  return !id.empty() && id.size() <= 64 &&
+         std::ranges::all_of(id, [](unsigned char ch) { return std::isalnum(ch) || ch == '_' || ch == '-'; });
+}
+
+void write_atomic(const fs::path& file, const std::string& text) {
+  fs::create_directories(file.parent_path());
+  const fs::path tmp = file.string() + "." + std::to_string(::getpid()) + ".tmp";
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    out << text;
+    if (!out) throw HubError("failed to write " + file.string());
+  }
+  fs::rename(tmp, file);
+}
+
+std::string read_text(const fs::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+std::string toml_quote(const std::string& s) {
+  std::string out = "\"";
+  for (char c : s) {
+    if (c == '\\') out += "\\\\";
+    else if (c == '"') out += "\\\"";
+    else if (c == '\n') out += "\\n";
+    else if (c == '\r') out += "\\r";
+    else if (c == '\t') out += "\\t";
+    else out += c;
+  }
+  return out + "\"";
+}
+
+bool ends_with_any(const std::string& lower_path, std::initializer_list<const char*> exts) {
+  for (const char* ext : exts)
+    if (lower_path.ends_with(ext)) return true;
+  return false;
+}
+
+std::string glob_to_regex(const std::string& pat) {
+  std::string out;
+  for (std::size_t i = 0; i < pat.size();) {
+    if (pat.compare(i, 3, "**/") == 0) {
+      out += "(?:.*/)?";
+      i += 3;
+    } else if (pat.compare(i, 3, "/**") == 0) {
+      out += "(?:/.*)?";
+      i += 3;
+    } else if (pat.compare(i, 2, "**") == 0) {
+      out += ".*";
+      i += 2;
+    } else if (pat[i] == '*') {
+      out += "[^/]*";
+      ++i;
+    } else if (pat[i] == '?') {
+      out += "[^/]";
+      ++i;
+    } else {
+      const char c = pat[i++];
+      if (std::string(".+^${}()|[]\\").find(c) != std::string::npos) out += '\\';
+      out += c;
+    }
+  }
+  return out;
+}
+
+struct IgnoreRule {
+  bool negated = false;
+  bool dir_only = false;
+  std::regex re;
+};
+
+std::vector<IgnoreRule> compile_ignore(const std::string& patterns) {
+  std::vector<IgnoreRule> rules;
+  std::istringstream in(patterns);
+  for (std::string tok; in >> tok;) {
+    if (tok.empty() || tok.starts_with('#')) continue;
+    IgnoreRule r;
+    if (tok.starts_with('!')) {
+      r.negated = true;
+      tok.erase(0, 1);
+    }
+    if (tok.ends_with('/')) {
+      r.dir_only = true;
+      while (tok.ends_with('/')) tok.pop_back();
+    }
+    if (tok.empty()) continue;
+    const bool anchored = tok.find('/') != std::string::npos;
+    if (tok.starts_with('/')) tok.erase(0, 1);
+    const std::string body = glob_to_regex(tok);
+    r.re = std::regex(anchored ? "^" + body + "$" : "^(?:.*/)?" + body + "$");
+    rules.push_back(std::move(r));
+  }
+  return rules;
+}
+
+bool match_ignore_rules(const std::vector<IgnoreRule>& rules, const std::string& rel, bool is_dir) {
+  if (rules.empty()) return false;
+  const auto match_one = [&](const std::string& path, bool dir) {
+    bool ignored = false;
+    for (const auto& r : rules) {
+      if (r.dir_only && !dir) continue;
+      if (std::regex_search(path, r.re)) ignored = !r.negated;
+    }
+    return ignored;
+  };
+  for (std::size_t slash = rel.find('/'); slash != std::string::npos; slash = rel.find('/', slash + 1)) {
+    if (match_one(rel.substr(0, slash), true)) return true;
+  }
+  return match_one(rel, is_dir);
+}
+
+// ── hub.toml read / write ──
+
+std::optional<HubConfig> peek_hub(const fs::path& root) {
+  const fs::path file = config_path(root);
+  std::error_code ec;
+  if (!fs::is_regular_file(file, ec)) return std::nullopt;
+  try {
+    const toml::table t = toml::parse_file(file.string());
+    HubConfig c;
+    c.id = t["id"].value_or(std::string());
+    c.name = t["name"].value_or(root.filename().string());
+    c.author = t["author"].value_or(std::string());
+    c.created = t["created"].value_or(std::string());
+    c.keep = t["keep"].value_or(std::string("1y"));
+    if (c.keep != "90d" && c.keep != "1y" && c.keep != "always") c.keep = "1y";
+    c.ignore = t["ignore"].value_or(std::string());
+    c.schema = static_cast<int>(t["schema"].value_or(kSchema));
+    if (const auto* pk = t["packages"].as_table(); pk && pk->contains("inherit_user")) {
+      if (const auto* node = pk->get("inherit_user"); node && node->is_boolean()) c.inherit_user = node->value_or(true);
+    }
+    return c;
+  } catch (const std::exception& e) {
+    throw HubError("cannot read " + file.string() + ": " + e.what(), 2);
+  }
+}
+
+void write_new_hub_config(const fs::path& root, const HubConfig& c) {
+  std::ostringstream oss;
+  oss << "id = " << toml_quote(c.id) << "\n"
+      << "name = " << toml_quote(c.name) << "\n"
+      << "schema = " << c.schema << "\n"
+      << "author = " << toml_quote(c.author) << "\n"
+      << "created = " << toml_quote(c.created) << "\n"
+      << "keep = " << toml_quote(c.keep) << "\n"
+      << "ignore = " << toml_quote(c.ignore) << "\n";
+  write_atomic(config_path(root), oss.str());
+}
+
+void update_hub_key(const fs::path& root, const std::string& key, const std::string& raw_value, bool is_bool = false) {
+  const fs::path file = config_path(root);
+  std::string text = read_text(file);
+  const std::string line = key + " = " + (is_bool ? raw_value : toml_quote(raw_value)) + "\n";
+  if (key == "inherit_user") {
+    static const std::regex header(R"((^|\n)\[packages\][ \t]*(#[^\n]*)?\n)");
+    std::smatch m;
+    if (std::regex_search(text, m, header)) {
+      const std::size_t body_start = static_cast<std::size_t>(m.position(0) + m.length(0));
+      const std::size_t next_section = text.find("\n[", body_start);
+      const std::size_t body_end = next_section == std::string::npos ? text.size() : next_section + 1;
+      std::string body = text.substr(body_start, body_end - body_start);
+      static const std::regex key_re(R"((^|\n)[ \t]*inherit_user[ \t]*=[^\n]*\n?)");
+      if (std::regex_search(body, key_re)) {
+        body = std::regex_replace(body, key_re, "$1" + line);
+        text.replace(body_start, body_end - body_start, body);
+      } else {
+        text.insert(body_start, line);
+      }
+    } else {
+      text += std::string(text.empty() || text.ends_with('\n') ? "" : "\n") + "\n[packages]\n" + line;
+    }
+  } else {
+    const std::size_t first_section = text.find("\n[");
+    const std::size_t head_end = first_section == std::string::npos ? text.size() : first_section + 1;
+    std::string head = text.substr(0, head_end);
+    const std::regex key_re("(^|\\n)[ \\t]*" + key + "[ \\t]*=[^\\n]*\\n?");
+    if (std::regex_search(head, key_re)) {
+      head = std::regex_replace(head, key_re, "$1" + line);
+      text.replace(0, head_end, head);
+    } else {
+      text.insert(0, line);
+    }
+  }
+  try {
+    (void)toml::parse(text);
+  } catch (const toml::parse_error& e) {
+    throw HubError("failed to update " + file.string() + ": " + std::string(e.description()), 2);
+  }
+  write_atomic(file, text);
+}
+
+// ── known hubs ($PAPERBOAT_HOME/hubs.toml) ──
+
+fs::path hubs_list_file() { return paths::home() / "hubs.toml"; }
+
+std::vector<KnownHub> load_known() {
+  const fs::path f = hubs_list_file();
+  std::error_code ec;
+  if (!fs::is_regular_file(f, ec)) return {};
+  std::vector<KnownHub> out;
+  try {
+    const toml::table t = toml::parse_file(f.string());
+    if (const auto* arr = t["hub"].as_array()) {
+      for (const auto& node : *arr) {
+        const auto* tbl = node.as_table();
+        if (!tbl) continue;
+        KnownHub k;
+        k.id = (*tbl)["id"].value_or(std::string());
+        k.path = (*tbl)["path"].value_or(std::string());
+        k.place = (*tbl)["place"].value_or(std::string("local"));
+        if (!k.id.empty() && !k.path.empty()) out.push_back(std::move(k));
+      }
+    }
+  } catch (const std::exception& e) {
+    throw HubError("cannot read " + f.string() + ": " + e.what(), 1);
+  }
+  return out;
+}
+
+void save_known(const std::vector<KnownHub>& list) {
+  std::ostringstream oss;
+  oss << "# The hubs this machine knows: written by paperboat hub, read by every app and the Launcher.\n";
+  for (const auto& k : list) {
+    oss << "\n[[hub]]\n"
+        << "id = " << toml_quote(k.id) << "\n"
+        << "path = " << toml_quote(k.path) << "\n"
+        << "place = " << toml_quote(k.place) << "\n";
+  }
+  write_atomic(hubs_list_file(), oss.str());
+}
+
+void remember_hub(const std::string& id, const fs::path& root) {
+  std::error_code ec;
+  const fs::path canon = fs::weakly_canonical(fs::absolute(root), ec);
+  const std::string path_str = ec ? fs::absolute(root).lexically_normal().string() : canon.string();
+  std::vector<KnownHub> next;
+  for (auto& k : load_known()) {
+    if (k.id == id) continue;
+    std::error_code kec;
+    const fs::path kp = fs::weakly_canonical(fs::absolute(k.path), kec);
+    if ((kec ? k.path : kp.string()) == path_str) continue;
+    next.push_back(std::move(k));
+  }
+  next.push_back({id, path_str, place_of(path_str)});
+  std::ranges::sort(next, [](const KnownHub& a, const KnownHub& b) { return a.path < b.path; });
+  save_known(next);
+}
+
+void forget_hub(const std::string& id) {
+  std::vector<KnownHub> next;
+  for (auto& k : load_known())
+    if (k.id != id) next.push_back(std::move(k));
+  save_known(next);
+}
+
+struct HubInfo {
+  std::string id;
+  std::string path;
+  std::string shown;
+  std::string place;
+  std::string name;
+  bool missing = false;
+  std::vector<std::string> conflicts;
+  std::size_t notes = 0;
+};
+
+// Walk visible files (skipping dotfiles/dotfolders, node_modules, *.tmp, symlinks, ignored).
+struct VisibleFile {
+  std::string rel;
+  std::string category;
+  std::uint64_t size = 0;
+  fs::file_time_type mtime{};
+};
+
+std::vector<VisibleFile> scan_visible_files(const fs::path& root, const std::string& ignore_patterns, bool* ok = nullptr) {
+  const auto rules = compile_ignore(ignore_patterns);
+  std::vector<VisibleFile> out;
+  std::error_code ec;
+  if (!fs::is_directory(root, ec)) {
+    if (ok) *ok = false;
+    return out;
+  }
+  if (ok) *ok = true;
+  auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+  const fs::recursive_directory_iterator end;
+  while (it != end) {
+    if (ec) {
+      ec.clear();
+      it.increment(ec);
+      continue;
+    }
+    const fs::path p = it->path();
+    const std::string name = p.filename().string();
+    std::error_code rec;
+    const fs::path rel_path = fs::relative(p, root, rec);
+    if (rec || rel_path.empty()) {
+      it.increment(ec);
+      continue;
+    }
+    const std::string rel = to_posix(rel_path);
+    const fs::file_status st = it->symlink_status(ec);
+    if (ec) {
+      ec.clear();
+      it.increment(ec);
+      continue;
+    }
+    if (fs::is_symlink(st)) {
+      it.disable_recursion_pending();
+      it.increment(ec);
+      continue;
+    }
+    const bool is_dir = fs::is_directory(st);
+    if (name.starts_with('.') || name == "node_modules" || match_ignore_rules(rules, rel, is_dir)) {
+      if (is_dir) it.disable_recursion_pending();
+      it.increment(ec);
+      continue;
+    }
+    if (!is_dir && fs::is_regular_file(st)) {
+      if (to_lower(name).ends_with(".tmp")) {
+        it.increment(ec);
+        continue;
+      }
+      std::error_code szec, mtec;
+      const auto sz = fs::file_size(p, szec);
+      const auto mt = fs::last_write_time(p, mtec);
+      if (szec || mtec) {
+        // Transient mid-scan disappearance (ENOENT) or unreadable file: skip cleanly.
+        it.increment(ec);
+        continue;
+      }
+      out.push_back({rel, classify_category(rel), static_cast<std::uint64_t>(sz), mt});
+    }
+    it.increment(ec);
+  }
+  return out;
+}
+
+std::vector<HubInfo> list_infos() {
+  std::vector<HubInfo> out;
+  for (const auto& k : load_known()) {
+    HubInfo h;
+    h.id = k.id;
+    h.path = k.path;
+    h.shown = tilde(k.path);
+    h.place = place_of(k.path);
+    std::error_code ec;
+    if (!fs::is_directory(k.path, ec)) {
+      h.name = fs::path(k.path).filename().string();
+      h.missing = true;
+      out.push_back(std::move(h));
+      continue;
+    }
+    std::optional<HubConfig> cfg;
+    try {
+      cfg = peek_hub(k.path);
+    } catch (const std::exception&) {
+      cfg = std::nullopt;
+    }
+    if (!cfg) {
+      h.name = fs::path(k.path).filename().string();
+      h.missing = true;
+      out.push_back(std::move(h));
+      continue;
+    }
+    h.name = cfg->name.empty() ? fs::path(k.path).filename().string() : cfg->name;
+    for (const auto& f : scan_visible_files(k.path, cfg->ignore)) {
+      if (f.category == "notes") ++h.notes;
+      if (is_conflict_copy(fs::path(f.rel).filename().string())) h.conflicts.push_back(f.rel);
+    }
+    out.push_back(std::move(h));
+  }
+  return out;
+}
+
+json info_json(const HubInfo& h) {
+  json j = {
+      {"id", h.id},
+      {"path", h.path},
+      {"shown", h.shown},
+      {"place", h.place},
+      {"name", h.name},
+  };
+  if (h.missing) j["missing"] = true;
+  else j["notes"] = h.notes;
+  if (!h.conflicts.empty()) j["conflicts"] = h.conflicts;
+  return j;
+}
+
+HubInfo find_hub(const std::string& word) {
+  const auto all = list_infos();
+  std::error_code ec;
+  const fs::path abs = fs::weakly_canonical(fs::absolute(word), ec);
+  const std::string abs_str = ec ? fs::absolute(word).lexically_normal().string() : abs.string();
+
+  std::vector<HubInfo> hits;
+  for (const auto& h : all) {
+    std::error_code hec;
+    const fs::path hp = fs::weakly_canonical(fs::absolute(h.path), hec);
+    const std::string hp_str = hec ? h.path : hp.string();
+    if (h.id == word || hp_str == abs_str) hits.push_back(h);
+  }
+  if (hits.empty()) {
+    for (const auto& h : all)
+      if (h.name == word) hits.push_back(h);
+  }
+  if (hits.size() == 1) return hits[0];
+  if (hits.size() > 1) {
+    std::string paths;
+    for (const auto& h : hits) paths += (paths.empty() ? "" : ", ") + h.path;
+    throw HubError(std::to_string(hits.size()) + " hubs are called " + word + ": name one by its folder (" + paths + ")", 2);
+  }
+  // Also allow inspecting an unregistered folder containing `.paperboat/hub.toml` directly by path.
+  if (std::error_code dec; fs::is_directory(abs_str, dec)) {
+    if (const auto cfg = peek_hub(abs_str); cfg && !cfg->id.empty()) {
+      return HubInfo{cfg->id, abs_str, tilde(abs_str), place_of(abs_str), cfg->name, false, {}, 0};
+    }
+  }
+  throw HubError("no hub '" + word + "' · paperboat hub list shows them", 2);
+}
+
+// ── history ($PAPERBOAT_HOME/hubs/<id>/git) ──
+
+fs::path hub_git_dir(const std::string& id) { return paths::home() / "hubs" / id / "git"; }
+
+std::string run_git(const fs::path& root, const HubConfig& cfg, const std::vector<std::string>& args) {
+  const fs::path git_dir = hub_git_dir(cfg.id);
+  const std::string m = machine_name();
+  const std::string author = cfg.author.empty() ? default_author() : cfg.author;
+  std::vector<std::string> cmd = {"git"};
+  cmd.insert(cmd.end(), args.begin(), args.end());
+  const std::vector<std::pair<std::string, std::string>> env = {
+      {"GIT_DIR", git_dir.string()},
+      {"GIT_WORK_TREE", root.string()},
+      {"GIT_AUTHOR_NAME", author},
+      {"GIT_AUTHOR_EMAIL", author + "@" + m},
+      {"GIT_COMMITTER_NAME", "Paperboat"},
+      {"GIT_COMMITTER_EMAIL", "paperboat@" + m},
+  };
+  const auto res = ProcessRunner::run_sync(cmd, root, env, std::chrono::seconds(30));
+  if (!res.ok()) throw HubError("git failed: " + (res.stderr_text.empty() ? res.stdout_text : res.stderr_text), 1);
+  return res.stdout_text;
+}
+
+void write_git_excludes(const HubConfig& cfg) {
+  const fs::path info = hub_git_dir(cfg.id) / "info";
+  fs::create_directories(info);
+  std::ostringstream oss;
+  oss << ".*\n!/." << "paperboat/\n/." << "paperboat/*\n!/." << "paperboat/hub.toml\n*.tmp\n";
+  std::istringstream in(cfg.ignore);
+  for (std::string tok; in >> tok;) oss << tok << "\n";
+  write_atomic(info / "exclude", oss.str());
+}
+
+void ensure_git_init(const fs::path& root, const HubConfig& cfg) {
+  const fs::path git_dir = hub_git_dir(cfg.id);
+  if (!fs::exists(git_dir / "HEAD")) {
+    fs::create_directories(git_dir);
+    (void)run_git(root, cfg, {"init", "-q", "-b", "main"});
+  }
+  write_git_excludes(cfg);
+}
+
+bool git_has_head(const fs::path& root, const HubConfig& cfg) {
+  const fs::path git_dir = hub_git_dir(cfg.id);
+  if (!fs::exists(git_dir / "HEAD")) return false;
+  try {
+    (void)run_git(root, cfg, {"rev-parse", "-q", "--verify", "HEAD"});
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+std::string describe_status(const std::vector<std::string>& lines) {
+  auto verb = [](char c) -> std::string {
+    if (c == 'A') return "Added";
+    if (c == 'D') return "Removed";
+    if (c == 'R') return "Moved";
+    if (c == 'C') return "Copied";
+    return "Edited";
+  };
+  if (lines.size() == 1) {
+    std::string p = lines[0].size() > 3 ? lines[0].substr(3) : lines[0];
+    return verb(lines[0][0]) + " " + p;
+  }
+  std::set<std::string> verbs;
+  std::string names;
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    verbs.insert(verb(lines[i][0]));
+    if (i < 3) {
+      const std::string p = lines[i].size() > 3 ? lines[i].substr(3) : lines[i];
+      names += (names.empty() ? "" : ", ") + fs::path(p).filename().string();
+    }
+  }
+  return (verbs.size() == 1 ? *verbs.begin() : "Changed") + " " + std::to_string(lines.size()) + " files: " + names +
+         (lines.size() > 3 ? ", …" : "");
+}
+
+std::string git_save(const fs::path& root, const HubConfig& cfg, const std::string& msg = "") {
+  ensure_git_init(root, cfg);
+  (void)run_git(root, cfg, {"add", "-A"});
+  const std::string status_out = run_git(root, cfg, {"status", "--porcelain"});
+  std::vector<std::string> lines;
+  std::istringstream in(status_out);
+  for (std::string l; std::getline(in, l);)
+    if (!l.empty()) lines.push_back(l);
+  if (lines.empty()) return "";
+  const std::string message = msg.empty() ? describe_status(lines) : msg;
+  (void)run_git(root, cfg, {"commit", "-q", "--no-verify", "-m", message});
+  std::string sha = run_git(root, cfg, {"rev-parse", "--short=12", "HEAD"});
+  while (!sha.empty() && (sha.back() == '\n' || sha.back() == '\r' || sha.back() == ' ')) sha.pop_back();
+  return sha;
+}
+
+json git_versions(const fs::path& root, const HubConfig& cfg, const std::string& rel = "", int limit = 200) {
+  if (!git_has_head(root, cfg)) return json::array();
+  const bool one = !rel.empty() && rel != "." && fs::is_regular_file(root / rel);
+  std::vector<std::string> args = {"log", "-n" + std::to_string(limit), "--format=%x1e%h%x09%aI%x09%an%x09%s", "--abbrev=12"};
+  if (one) args.emplace_back("--name-status");
+  args.emplace_back("--");
+  args.emplace_back(rel.empty() ? "." : rel);
+  const std::string raw = run_git(root, cfg, args);
+  json out = json::array();
+  std::size_t pos = 0;
+  while (pos < raw.size()) {
+    const std::size_t sep = raw.find('\x1e', pos);
+    const std::string chunk = raw.substr(pos, sep == std::string::npos ? std::string::npos : sep - pos);
+    pos = sep == std::string::npos ? raw.size() : sep + 1;
+    std::istringstream in(chunk);
+    std::string head;
+    if (!std::getline(in, head) || head.empty()) continue;
+    std::vector<std::string> cols;
+    std::istringstream hs(head);
+    for (std::string c; std::getline(hs, c, '\t');) cols.push_back(c);
+    if (cols.size() < 4) continue;
+    std::string what = cols[3];
+    if (one) {
+      for (std::string fl; std::getline(in, fl);) {
+        if (fl.empty()) continue;
+        const auto tab = fl.rfind('\t');
+        if (tab != std::string::npos && fl.substr(tab + 1) == rel) {
+          if (cols[3].starts_with("Restored ")) what = cols[3];
+          else if (!cols[3].starts_with("Before a restore") && !cols[3].starts_with("History from")) {
+            if (fl[0] == 'A') what = "Added";
+            else if (fl[0] == 'D') what = "Removed";
+            else if (fl[0] == 'R') what = "Moved here";
+            else if (fl[0] == 'C') what = "Copied here";
+            else what = "Edited";
+          }
+          break;
+        }
+      }
+    }
+    out.push_back({{"id", cols[0]}, {"time", cols[1]}, {"author", cols[2]}, {"what", what}});
+  }
+  return out;
+}
+
+void print_table(const std::vector<std::string>& head, const std::vector<std::vector<std::string>>& rows) {
+  std::vector<std::size_t> w(head.size(), 0);
+  for (std::size_t i = 0; i < head.size(); ++i) w[i] = head[i].size();
+  for (const auto& r : rows)
+    for (std::size_t i = 0; i < r.size() && i < w.size(); ++i) w[i] = std::max(w[i], r[i].size());
+  const auto emit = [&](const std::vector<std::string>& r) {
+    for (std::size_t i = 0; i < r.size(); ++i) {
+      if (i > 0) std::cout << "   ";
+      if (i + 1 == r.size()) std::cout << r[i];
+      else std::cout << std::left << std::setw(static_cast<int>(w[i])) << r[i];
+    }
+    std::cout << "\n";
+  };
+  emit(head);
+  for (const auto& r : rows) emit(r);
+}
+
+std::string place_label(const std::string& place) {
+  if (place == "google-drive") return "Google Drive";
+  if (place == "onedrive") return "OneDrive";
+  if (place == "dropbox") return "Dropbox";
+  if (place == "icloud") return "iCloud Drive";
+  return "Local";
+}
+
+bool valid_hub_name(const std::string& name) {
+  return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\\"") == std::string::npos;
+}
+
+std::string default_hub_folder(const std::string& name) {
+  if (!valid_hub_name(name))
+    throw HubError("\"" + name + "\" is a hub's name, not a folder: paperboat hub new <name> --in <folder>", 2);
+  const std::string h = home_dir();
+  return (fs::path(h.empty() ? "." : h) / "Documents" / "paperboat" / name).string();
+}
+
+}  // namespace
+
+std::string classify_category(const std::string& posix_rel) {
+  const std::string lower = to_lower(posix_rel);
+  // 1. runs: root or nested `runs/` folder, OR `.pbr` (runs wins over .md/media inside runs/)
+  if (lower.starts_with("runs/") || lower.find("/runs/") != std::string::npos || lower.ends_with(".pbr")) return "runs";
+  // 2. notes: .md
+  if (lower.ends_with(".md")) return "notes";
+  // 3. models: .mo, .psf, .pst, .pss
+  if (ends_with_any(lower, {".mo", ".psf", ".pst", ".pss"})) return "models";
+  // 4. media: images, video, audio (including .diagram.svg)
+  if (ends_with_any(lower, {".png", ".webp", ".svg", ".jpg", ".jpeg", ".gif", ".avif", ".bmp",
+                            ".mp4", ".m4v", ".webm", ".mov", ".ogv",
+                            ".mp3", ".m4a", ".wav", ".ogg", ".oga", ".flac"})) {
+    return "media";
+  }
+  // 5. others: all remaining visible files
+  return "others";
+}
+
+bool is_ignored(const std::string& patterns, const std::string& posix_rel, bool is_dir) {
+  return match_ignore_rules(compile_ignore(patterns), posix_rel, is_dir);
+}
+
+std::string place_of(const std::string& path) {
+  std::string s = path;
+  std::replace(s.begin(), s.end(), '\\', '/');
+  const std::string l = to_lower(s);
+  if (l.find("/library/mobile documents/com~apple~clouddocs") != std::string::npos || l.find("/icloud drive") != std::string::npos ||
+      l.find("/iclouddrive") != std::string::npos)
+    return "icloud";
+  if (l.find("/dropbox") != std::string::npos || l.find("/library/cloudstorage/dropbox") != std::string::npos) return "dropbox";
+  if (l.find("/onedrive") != std::string::npos || l.find("/library/cloudstorage/onedrive-") != std::string::npos) return "onedrive";
+  if (l.find("/google drive") != std::string::npos || l.find("/googledrive") != std::string::npos || l.find("/my drive") != std::string::npos)
+    return "google-drive";
+  return "local";
+}
+
+bool is_conflict_copy(const std::string& filename) {
+  static const std::regex r1(R"(\([^)]*conflicted copy[^)]*\))", std::regex::icase);
+  static const std::regex r2(R"(\.sync-conflict-\d{8}-\d{6})");
+  static const std::regex r3(R"(\.conflict\d+$)");
+  return std::regex_search(filename, r1) || std::regex_search(filename, r2) || std::regex_search(filename, r3);
+}
+
+json compute_overview(const fs::path& root, std::size_t recent_limit) {
+  std::error_code ec;
+  const fs::path canon = fs::weakly_canonical(fs::absolute(root), ec);
+  if (ec || !fs::is_directory(canon, ec)) throw HubError("can't find hub folder: " + root.string(), 2);
+  const auto cfg = peek_hub(canon);
+  if (!cfg || cfg->id.empty()) throw HubError(canon.string() + " is not a hub: no .paperboat/hub.toml", 2);
+
+  const std::size_t limit = std::clamp<std::size_t>(recent_limit, 1, 100);
+  bool ok = false;
+  auto files = scan_visible_files(canon, cfg->ignore, &ok);
+  if (!ok) throw HubError("hub folder is unavailable: " + canon.string(), 2);
+
+  OverviewStats stats;
+  for (const auto& f : files) {
+    ++stats.files;
+    stats.bytes += f.size;
+    if (f.category == "notes") ++stats.notes;
+    else if (f.category == "models") ++stats.models;
+    else if (f.category == "runs") ++stats.runs;
+    else if (f.category == "media") ++stats.media;
+    else ++stats.others;
+  }
+
+  std::ranges::sort(files, [](const VisibleFile& a, const VisibleFile& b) {
+    if (a.mtime != b.mtime) return a.mtime > b.mtime;
+    return a.rel < b.rel;
+  });
+
+  json recent = json::array();
+  const std::size_t take = std::min(limit, files.size());
+  for (std::size_t i = 0; i < take; ++i) {
+    recent.push_back({
+        {"path", files[i].rel},
+        {"category", files[i].category},
+        {"modifiedAt", iso_utc_from_file_time(files[i].mtime)},
+        {"size", files[i].size},
+    });
+  }
+
+  return {
+      {"id", cfg->id},
+      {"name", cfg->name},
+      {"author", cfg->author},
+      {"created", cfg->created},
+      {"keep", cfg->keep},
+      {"ignore", cfg->ignore},
+      {"schema", cfg->schema},
+      {"inheritUser", cfg->inherit_user},
+      {"place", place_of(canon.string())},
+      {"holds", {
+                    {"notes", stats.notes},
+                    {"models", stats.models},
+                    {"runs", stats.runs},
+                    {"media", stats.media},
+                    {"others", stats.others},
+                    {"files", stats.files},
+                    {"bytes", stats.bytes},
+                }},
+      {"fileTypes", {
+                        {"notes", stats.notes},
+                        {"models", stats.models},
+                        {"runs", stats.runs},
+                        {"media", stats.media},
+                        {"others", stats.others},
+                    }},
+      {"recent", recent},
+  };
+}
+
+int run_command(const std::string& id, const std::vector<std::string>& pos, const std::string& in_dir,
+                const std::string& limit_str, bool json_out) {
+  auto need = [&](std::size_t i, const std::string& what) -> std::string {
+    if (i >= pos.size() || pos[i].empty()) throw HubError("which " + what + "? paperboat hub --help", 2);
+    return pos[i];
+  };
+
+  if (id == "hub.list") {
+    const auto all = list_infos();
+    if (json_out) {
+      json out = json::array();
+      for (const auto& h : all) out.push_back(info_json(h));
+      std::cout << out.dump(2) << "\n";
+      return 0;
+    }
+    if (all.empty()) {
+      std::cout << "No hubs yet · paperboat hub new <name> makes one\n";
+      return 0;
+    }
+    std::vector<std::vector<std::string>> rows;
+    for (const auto& h : all) {
+      const std::string st = h.missing ? "can't find the folder"
+                             : !h.conflicts.empty()
+                                 ? std::to_string(h.conflicts.size()) + " conflict cop" + (h.conflicts.size() == 1 ? "y" : "ies")
+                             : h.place == "local" ? "on this computer"
+                                                  : place_label(h.place) + "'s app syncs it";
+      rows.push_back({h.name, place_label(h.place) + " · " + h.shown, st});
+    }
+    print_table({"HUB", "WHERE", "STATE"}, rows);
+    return 0;
+  }
+
+  if (id == "hub.show") {
+    const HubInfo h = find_hub(need(0, "hub"));
+    if (h.missing) {
+      throw HubError("can't find " + h.name + "'s folder (" + h.shown + ") · paperboat hub move " + h.name + " <folder> points to where it is now", 2);
+    }
+    std::size_t limit = 20;
+    if (!limit_str.empty()) {
+      try {
+        limit = std::clamp<std::size_t>(std::stoul(limit_str), 1, 100);
+      } catch (const std::exception&) {
+        throw HubError("--limit must be a number between 1 and 100", 2);
+      }
+    }
+    json out = compute_overview(h.path, limit);
+    out["path"] = h.path;
+    out["shown"] = h.shown;
+    out["locationLabel"] = fs::path(h.path).filename().string();
+    if (!h.conflicts.empty()) out["conflicts"] = h.conflicts;
+    if (json_out) {
+      std::cout << out.dump(2) << "\n";
+      return 0;
+    }
+    const auto& holds = out["holds"];
+    std::cout << h.name << "   " << place_label(h.place) << " · " << h.shown << "\n"
+              << "holds       " << holds["notes"].get<std::size_t>() << " notes · " << holds["models"].get<std::size_t>() << " models · "
+              << holds["runs"].get<std::size_t>() << " runs · " << holds["media"].get<std::size_t>() << " media · "
+              << holds["others"].get<std::size_t>() << " others · " << holds["files"].get<std::size_t>() << " files\n"
+              << "made        " << out["created"].get<std::string>().substr(0, 10) << " by " << out["author"].get<std::string>()
+              << " · hub format " << out["schema"].get<int>() << "\n";
+    return 0;
+  }
+
+  if (id == "hub.new") {
+    const std::string name = need(0, "name");
+    if (!valid_hub_name(name))
+      throw HubError("\"" + name + "\" is a hub's name, not a folder: paperboat hub new <name> --in <folder>", 2);
+    const fs::path dir = fs::weakly_canonical(fs::absolute(in_dir.empty() ? default_hub_folder(name) : in_dir));
+    if (fs::exists(config_path(dir))) throw HubError(tilde(dir.string()) + " is a hub already · paperboat hub add " + tilde(dir.string()), 2);
+    fs::create_directories(dir / kMetaDir);
+    HubConfig cfg;
+    cfg.id = new_id("h");
+    cfg.name = name;
+    cfg.schema = kSchema;
+    cfg.author = default_author();
+    cfg.created = iso_utc_from_time(std::time(nullptr));
+    cfg.keep = "1y";
+    cfg.ignore = "";
+    write_new_hub_config(dir, cfg);
+    remember_hub(cfg.id, dir);
+    if (json_out) {
+      std::cout << json{{"id", cfg.id}, {"name", cfg.name}, {"path", dir.string()}}.dump(2) << "\n";
+      return 0;
+    }
+    std::cout << "made " << name << " in " << tilde(dir.string()) << "\n";
+    return 0;
+  }
+
+  if (id == "hub.add") {
+    const fs::path dir = fs::weakly_canonical(fs::absolute(need(0, "folder")));
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) throw HubError(tilde(dir.string()) + " is not a folder", 2);
+    const auto cfg = peek_hub(dir);
+    if (!cfg || cfg->id.empty()) {
+      throw HubError(tilde(dir.string()) + " is not a hub · paperboat hub new <name> --in " + tilde(dir.string()) + " makes it one", 2);
+    }
+    if (!valid_hub_id(cfg->id)) throw HubError("invalid hub id in " + config_path(dir).string(), 2);
+    remember_hub(cfg->id, dir);
+    if (json_out) {
+      std::cout << json{{"id", cfg->id}, {"name", cfg->name}, {"path", dir.string()}}.dump(2) << "\n";
+      return 0;
+    }
+    std::cout << "added " << cfg->name << " (" << tilde(dir.string()) << ")\n";
+    return 0;
+  }
+
+  if (id == "hub.rename") {
+    const HubInfo h = find_hub(need(0, "hub"));
+    const std::string name = need(1, "name");
+    if (h.missing) throw HubError("can't find " + h.name + "'s folder (" + h.shown + ")", 2);
+    update_hub_key(h.path, "name", name);
+    if (json_out) {
+      json out = info_json(h);
+      out["name"] = name;
+      std::cout << out.dump(2) << "\n";
+      return 0;
+    }
+    std::cout << h.name << " → " << name << " (the folder keeps its name)\n";
+    return 0;
+  }
+
+  if (id == "hub.config") {
+    const HubInfo h = find_hub(need(0, "hub"));
+    if (h.missing) throw HubError("can't find " + h.name + "'s folder (" + h.shown + ")", 2);
+    const auto cfg = peek_hub(h.path);
+    if (!cfg) throw HubError(h.shown + " is not a hub", 2);
+    if (pos.size() < 2) {
+      json out = {{"author", cfg->author}, {"keep", cfg->keep}, {"ignore", cfg->ignore}, {"inherit_user", cfg->inherit_user}};
+      if (json_out) std::cout << out.dump(2) << "\n";
+      else print_table({"KEY", "VALUE"}, {{"author", cfg->author}, {"keep", cfg->keep}, {"ignore", cfg->ignore}, {"inherit_user", cfg->inherit_user ? "true" : "false"}});
+      return 0;
+    }
+    const std::string key = pos[1];
+    if (key != "author" && key != "keep" && key != "ignore" && key != "inherit_user")
+      throw HubError(key + " is not a hub setting: author, keep, ignore, inherit_user (keep: 90d | 1y | always)", 2);
+    const auto current_val = [&]() -> std::string {
+      if (key == "author") return cfg->author;
+      if (key == "keep") return cfg->keep;
+      if (key == "ignore") return cfg->ignore;
+      return cfg->inherit_user ? "true" : "false";
+    };
+    if (pos.size() < 3) {
+      if (json_out) {
+        if (key == "inherit_user") std::cout << json{{key, cfg->inherit_user}}.dump(2) << "\n";
+        else std::cout << json{{key, current_val()}}.dump(2) << "\n";
+      } else {
+        std::cout << current_val() << "\n";
+      }
+      return 0;
+    }
+    const std::string value = pos[2];
+    if (key == "keep" && value != "90d" && value != "1y" && value != "always")
+      throw HubError("keep must be 90d, 1y or always", 2);
+    if (key == "inherit_user" && value != "true" && value != "false")
+      throw HubError("inherit_user must be true or false", 2);
+    const std::string from = current_val();
+    update_hub_key(h.path, key, value, key == "inherit_user");
+    if (json_out) {
+      if (key == "inherit_user") std::cout << json{{key, value == "true"}}.dump(2) << "\n";
+      else std::cout << json{{key, value}}.dump(2) << "\n";
+      return 0;
+    }
+    std::cout << key << "   " << from << " → " << value << "\n";
+    return 0;
+  }
+
+  if (id == "hub.move") {
+    const HubInfo h = find_hub(need(0, "hub"));
+    const fs::path to = fs::weakly_canonical(fs::absolute(need(1, "folder")));
+    if (h.missing) {
+      const auto cfg = peek_hub(to);
+      if (!cfg || cfg->id != h.id) throw HubError(tilde(to.string()) + " is not " + h.name + " (its id differs)", 2);
+      remember_hub(h.id, to);
+      if (json_out) {
+        json out = info_json(h);
+        out["path"] = to.string();
+        out["shown"] = tilde(to.string());
+        out["missing"] = false;
+        std::cout << out.dump(2) << "\n";
+        return 0;
+      }
+      std::cout << h.name << " is at " << tilde(to.string()) << " now\n";
+      return 0;
+    }
+    if (fs::exists(to)) throw HubError(tilde(to.string()) + " exists: name a new folder", 2);
+    const fs::path pid_file = fs::path(h.path) / kMetaDir / "serving.pid";
+    if (fs::is_regular_file(pid_file)) {
+      const int pid = std::atoi(read_text(pid_file).c_str());
+      if (pid > 0 && ::kill(pid, 0) == 0)
+        throw HubError("a server has " + h.name + " open: close it first", 2);
+    }
+    fs::create_directories(to.parent_path());
+    std::error_code ec;
+    fs::rename(h.path, to, ec);
+    if (ec) {
+      fs::copy(h.path, to, fs::copy_options::recursive | fs::copy_options::copy_symlinks);
+      fs::remove_all(h.path);
+    }
+    remember_hub(h.id, to);
+    if (json_out) {
+      json out = info_json(h);
+      out["path"] = to.string();
+      out["shown"] = tilde(to.string());
+      std::cout << out.dump(2) << "\n";
+      return 0;
+    }
+    std::cout << "moved " << h.name << ": " << h.shown << " → " << tilde(to.string()) << "\n";
+    return 0;
+  }
+
+  if (id == "hub.history") {
+    const HubInfo h = find_hub(need(0, "hub"));
+    if (h.missing) throw HubError("can't find " + h.name + "'s folder (" + h.shown + ")", 2);
+    const auto cfg = peek_hub(h.path);
+    if (!cfg) throw HubError(h.shown + " is not a hub", 2);
+    const std::string rel = pos.size() >= 2 ? pos[1] : "";
+    const json vs = git_versions(h.path, *cfg, rel);
+    if (json_out) {
+      std::cout << vs.dump(2) << "\n";
+      return 0;
+    }
+    if (vs.empty()) {
+      std::cout << h.name << (rel.empty() ? "" : " · " + rel) << " has no versions yet\n";
+      return 0;
+    }
+    std::vector<std::vector<std::string>> rows;
+    for (const auto& v : vs) {
+      std::string when = v["time"].get<std::string>().substr(0, 16);
+      std::replace(when.begin(), when.end(), 'T', ' ');
+      rows.push_back({v["id"].get<std::string>(), when, v["author"].get<std::string>(), v["what"].get<std::string>()});
+    }
+    print_table({"VERSION", "WHEN", "WHO", "WHAT"}, rows);
+    return 0;
+  }
+
+  if (id == "hub.restore") {
+    const HubInfo h = find_hub(need(0, "hub"));
+    const std::string ver = need(1, "version");
+    const std::string rel = pos.size() >= 3 ? pos[2] : "";
+    if (h.missing) throw HubError("can't find " + h.name + "'s folder (" + h.shown + ")", 2);
+    static const std::regex ver_re("^[0-9a-f]{7,40}$");
+    if (!std::regex_match(ver, ver_re)) throw HubError("no version " + ver, 2);
+    const auto cfg = peek_hub(h.path);
+    if (!cfg) throw HubError(h.shown + " is not a hub", 2);
+    (void)git_save(h.path, *cfg, "Before a restore");
+    (void)run_git(h.path, *cfg, {"checkout", ver, "--", rel.empty() ? "." : rel});
+    std::string when = run_git(h.path, *cfg, {"log", "-1", "--format=%aI", ver});
+    if (when.size() >= 16) {
+      when = when.substr(0, 16);
+      std::replace(when.begin(), when.end(), 'T', ' ');
+    }
+    const std::string made = git_save(h.path, *cfg, "Restored " + (rel.empty() ? "the hub" : rel) + " from " + when);
+    if (json_out) {
+      std::cout << json{{"restored", rel.empty() ? "." : rel}, {"from", ver}, {"version", made}}.dump(2) << "\n";
+      return 0;
+    }
+    std::cout << "restored " << (rel.empty() ? h.name : rel) << " from " << ver << "; the version before is kept\n";
+    return 0;
+  }
+
+  if (id == "hub.remove") {
+    const HubInfo h = find_hub(need(0, "hub"));
+    forget_hub(h.id);
+    if (json_out) {
+      std::cout << json{{"removed", info_json(h)}}.dump(2) << "\n";
+      return 0;
+    }
+    std::cout << h.name << " is off the list; its files stay in " << h.shown << "\n";
+    return 0;
+  }
+
+  throw HubError("unknown hub command: " + id, 2);
+}
+
+}  // namespace paperboat::hub

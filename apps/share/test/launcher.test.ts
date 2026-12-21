@@ -1,0 +1,219 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import type {AddressInfo} from 'node:net';
+import {once} from 'node:events';
+import {join} from 'node:path';
+import {gateway} from '../src/gateway.ts';
+import {resolveAllowlistedArgv} from '../src/launcher.ts';
+
+test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', () => {
+  assert.deepEqual(resolveAllowlistedArgv(['package', 'status'], '/srv/hubs/a'), ['package', 'status', '--hub', '/srv/hubs/a']);
+  assert.deepEqual(resolveAllowlistedArgv(['runtime', 'ps'], '/srv/hubs/a'), ['runtime', 'ps', '--hub', '/srv/hubs/a']);
+  assert.deepEqual(resolveAllowlistedArgv(['package', 'check'], '/srv/hubs/a'), ['package', 'check', '/srv/hubs/a']);
+  assert.deepEqual(resolveAllowlistedArgv(['help', 'apps'], '/srv/hubs/a'), ['help', 'apps']);
+  assert.equal(resolveAllowlistedArgv(['package', 'install', 'evil'], '/srv/hubs/a'), null);
+  assert.equal(resolveAllowlistedArgv(['package', 'status', '--hub', '/etc'], '/srv/hubs/a'), null);
+  assert.equal(resolveAllowlistedArgv(['app', 'open', 'malachite', '/'], '/srv/hubs/a'), null);
+  assert.equal(resolveAllowlistedArgv(['help', '../secret'], '/srv/hubs/a'), null);
+  assert.equal(resolveAllowlistedArgv(['sh', '-c', 'id'], '/srv/hubs/a'), null);
+});
+
+test('apps/share launcher endpoints enforce auth, strip host paths, and filter hub leases', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'pb-share-launcher-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  mkdirSync(join(root, '.paperboat'), {recursive: true});
+  mkdirSync(join(root, 'notes'), {recursive: true});
+  mkdirSync(join(root, 'stations'), {recursive: true});
+  writeFileSync(
+    join(root, '.paperboat', 'hub.toml'),
+    'id = "h1"\nname = "Shared Lab"\nauthor = "Ada"\ncreated = "2026-12-01"\nkeep = "1y"\n',
+  );
+  writeFileSync(join(root, 'notes', 'intro.md'), '# Intro');
+  writeFileSync(join(root, 'stations', 'pump.pst'), 'pst');
+  writeFileSync(join(root, 'flow.psf'), '{}');
+  writeFileSync(join(root, 'diagram.diagram.svg'), '<svg/>');
+  mkdirSync(join(root, 'runs', 'r1'), {recursive: true});
+  writeFileSync(join(root, 'runs', 'r1', 'report.md'), 'runs wins over notes');
+
+  const host = '127.0.0.1';
+  const backend = async () => {
+    const s = http
+      .createServer((req, res) => {
+        if (req.url === '/api/hub/overview') {
+          res.writeHead(404).end(); // Force fallback path so we verify it directly.
+          return;
+        }
+        res.writeHead(200, {'content-type': 'application/json'}).end('{}');
+      })
+      .listen(0, host);
+    await once(s, 'listening');
+    t.after(() => {
+      s.closeAllConnections();
+      s.close();
+    });
+    return (s.address() as AddressInfo).port;
+  };
+  const code = 'k'.repeat(25);
+  const probe = http.createServer().listen(0, host);
+  await once(probe, 'listening');
+  const port = (probe.address() as AddressInfo).port;
+  probe.close();
+  await once(probe, 'close');
+  const origin = `http://${host}:${port}`;
+  const server = gateway(
+    [
+      {
+        id: 'h1',
+        name: 'Shared Lab',
+        token: 'z'.repeat(64),
+        ports: {malachite: await backend(), simplicial: await backend()},
+        readCode: () => code,
+        launcher: {
+          root,
+          scrubRoots: [root, '/home/secret'],
+          runCli: async argv => {
+            const key = argv.join(' ');
+            if (key === 'app list')
+              return [
+                {
+                  name: 'malachite',
+                  label: 'Malachite',
+                  icon: '/home/secret/icon.png',
+                  installed: {version: '0.9.0', from: '/home/secret/mal'},
+                },
+                {name: 'articula', label: 'Articula', installed: null},
+              ];
+            if (key === 'session list')
+              return [
+                {
+                  id: 's1',
+                  app: 'malachite',
+                  project: root,
+                  port: 30474,
+                  pid: 123,
+                  url: 'http://127.0.0.1:30474',
+                  log: '/home/secret/s1.log',
+                  started: 1,
+                },
+                {
+                  id: 's2',
+                  app: 'malachite',
+                  project: '/other/hub',
+                  port: 30500,
+                  pid: 456,
+                  url: 'http://127.0.0.1:30500',
+                  log: '/home/secret/s2.log',
+                  started: 1,
+                },
+              ];
+            if (key === 'station list') return [{name: 'osc', source: 'builtin', dir: '/home/secret/osc', language: 'cpp', port: 51301}];
+            if (key === `package status --hub ${root}`)
+              return {packages: [{name: 'p1', source: `${root}/packages/p1`}], loose: [], waiting: [], kinds: [], inheritUser: true};
+            if (key === `package check ${root}`) return [];
+            if (key === 'runtime list') return {runtimes: [{name: 'julia', version: '1.11'}], errors: [], backends: []};
+            if (key === `runtime ps --hub ${root}`)
+              return [
+                {id: 'l1', runtime: 'julia@1.11', project: root, deps: '/home/secret/deps', state: 'running'},
+                {id: 'l2', runtime: 'julia@1.11', project: '/other/hub', deps: '/other/deps', state: 'running'},
+              ];
+            if (key === 'about') return {version: '0.11.0', home: '/home/secret'};
+            return [];
+          },
+        },
+      },
+    ],
+    origin,
+  ).listen(port, host);
+  await once(server, 'listening');
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `${origin}/h/h1`;
+
+  // Unauthenticated requests MUST fail closed with 401.
+  for (const ep of ['/health', '/overview', '/apps', '/stations', '/packages', '/runtimes', '/console/commands']) {
+    assert.equal((await fetch(`${base}/api/launcher${ep}`)).status, 401, ep);
+  }
+  assert.equal(
+    (
+      await fetch(`${base}/api/launcher/console/exec`, {
+        method: 'POST',
+        headers: {origin, 'content-type': 'application/json'},
+        body: JSON.stringify({argv: ['about']}),
+      })
+    ).status,
+    401,
+  );
+
+  // Sign in.
+  const login = await fetch(`${base}/auth/sign-in`, {
+    method: 'POST',
+    headers: {origin},
+    body: new URLSearchParams({name: 'Ada', code}),
+    redirect: 'manual',
+  });
+  assert.equal(login.status, 303);
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+
+  const getJson = async (ep: string) => {
+    const res = await fetch(`${base}/api/launcher${ep}`, {headers: {cookie}});
+    assert.equal(res.status, 200, ep);
+    const text = await res.text();
+    assert.ok(!text.includes(root), `${ep} leaked hub root`);
+    assert.ok(!text.includes('/home/secret'), `${ep} leaked server path`);
+    return JSON.parse(text) as Record<string, any>;
+  };
+
+  const health = await getJson('/health');
+  assert.equal(health.ok, true);
+  assert.equal(health.connectivity, 'available');
+
+  const overview = await getJson('/overview');
+  assert.deepEqual(overview.fileTypes, {notes: 1, models: 2, runs: 1, media: 1, others: 0});
+  assert.equal(overview.holds.files, 5);
+  assert.equal(overview.recent.length, 5);
+
+  const apps = await getJson('/apps');
+  assert.equal(apps.apps[0].launchUrl, '/h/h1/malachite/');
+  assert.equal(apps.sessions.length, 1);
+  assert.equal(apps.sessions[0].id, 's1');
+
+  const stations = await getJson('/stations');
+  assert.deepEqual(
+    stations.stations.map((s: {name: string; kind: string}) => [s.name, s.kind]),
+    [
+      ['osc', 'builtin'],
+      ['pump', 'custom-pst'],
+    ],
+  );
+
+  const pkgs = await getJson('/packages');
+  assert.equal(pkgs.status.inheritUser, true);
+  assert.equal(pkgs.status.packages[0].source, 'packages/p1');
+
+  const runtimes = await getJson('/runtimes');
+  assert.equal(runtimes.instances.length, 1);
+  assert.equal(runtimes.instances[0].id, 'l1');
+  assert.equal(runtimes.instances[0].project, '.');
+
+  const denied = await fetch(`${base}/api/launcher/console/exec`, {
+    method: 'POST',
+    headers: {cookie, origin, 'content-type': 'application/json'},
+    body: JSON.stringify({argv: ['package', 'install', 'evil']}),
+  });
+  assert.equal(denied.status, 403);
+
+  const execOk = await fetch(`${base}/api/launcher/console/exec`, {
+    method: 'POST',
+    headers: {cookie, origin, 'content-type': 'application/json'},
+    body: JSON.stringify({argv: ['about']}),
+  });
+  assert.equal(execOk.status, 200);
+  const execText = await execOk.text();
+  assert.ok(!execText.includes('/home/secret'));
+  assert.equal(JSON.parse(execText).result.version, '0.11.0');
+});

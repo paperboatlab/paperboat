@@ -145,6 +145,7 @@ export function App({client, settings: loaded}: {client: Client; settings: Loade
   useEffect(
     () =>
       bridge().onGoto(to => {
+        if (!to.page) return;
         const p = pageOf(to.page);
         if (isPage(p)) setPage(p), setWant(to);
       }),

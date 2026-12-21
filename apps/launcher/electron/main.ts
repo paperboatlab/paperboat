@@ -24,11 +24,22 @@ import {createServer} from 'node:net';
 import {homedir} from 'node:os';
 import {basename, delimiter, dirname, isAbsolute, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {CliError, cliTransport} from '@paperboat/client';
+import {
+  CliError,
+  cliTransport,
+  createHubPstFile,
+  deleteHubPstFile,
+  discoverHubPstFiles,
+  matchSavedRemoteHub,
+  parseRemoteHubUrl,
+  readHubOverviewFallback,
+  remoteHubPartition,
+} from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import {pbrHead} from '@paperboatlab/ui/pbr';
-import type {CallResult} from './bridge.ts';
+import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
+import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
 import {withToolDirs} from './toolDirs.ts';
 
@@ -57,7 +68,8 @@ const stopStreams = (contents: number) => {
 };
 const launcherPage = join(__dirname, 'renderer', 'index.html');
 const appPages = new Set<number>(); // webContents ids of the apps' windows
-const isLocal = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url);
+const remoteAppPages = new Set<number>(); // webContents ids of remote hub app windows (no local FS IPC)
+const isLocal = isLocalAppUrl;
 // what leaves for the browser or mail client: never file:, smb: or a custom handler a page (or sites.json) names
 const external = (url: string) => /^(https?|mailto):/i.test(url) && void shell.openExternal(url);
 const fileOf = (url: string) => {
@@ -196,9 +208,9 @@ app.on('before-quit', () => {
 const MIN_WIDTH = 960,
   MIN_HEIGHT = 600;
 
-function window(url: string, opts: {title: string; app?: boolean; query?: Record<string, string>}) {
+function window(url: string, opts: {title: string; app?: boolean; partition?: string; remote?: boolean; query?: Record<string, string>}) {
   const desktop = process.env.CHROME_DESKTOP,
-    entry = opts.app ? entryOf(appOf(opts.title)) : null;
+    entry = opts.app && !opts.remote ? entryOf(appOf(opts.title)) : null;
   if (entry) process.env.CHROME_DESKTOP = entry;
   const w = new BrowserWindow({
     title: opts.title,
@@ -209,10 +221,11 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
     minHeight: MIN_HEIGHT,
     backgroundColor: '#f6f6f2',
     // no system title bar: the page's bar is it (the kit's WindowKeys); macOS keeps its lights, inside the bar
-    titleBarStyle: 'hidden',
-    ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 16, y: 22}} : {}),
+    titleBarStyle: opts.remote ? 'default' : 'hidden',
+    ...(process.platform === 'darwin' && !opts.remote ? {trafficLightPosition: {x: 16, y: 22}} : {}),
     webPreferences: {
-      preload: join(__dirname, opts.app ? 'app-preload.cjs' : 'preload.cjs'),
+      ...(opts.remote ? {} : {preload: join(__dirname, opts.app ? 'app-preload.cjs' : 'preload.cjs')}),
+      ...(opts.partition ? {partition: opts.partition} : {}),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -224,7 +237,15 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
   w.on('maximize', tell);
   w.on('unmaximize', tell);
   let home = url; // the page the window is on: a morph moves an app's window to another app's (below)
-  if (opts.app) {
+  if (opts.app && opts.remote) {
+    const id = w.webContents.id;
+    appPages.add(id);
+    remoteAppPages.add(id);
+    w.on('closed', () => {
+      appPages.delete(id);
+      remoteAppPages.delete(id);
+    });
+  } else if (opts.app) {
     const id = w.webContents.id;
     appPages.add(id);
     origins.set(id, new URL(url).origin);
@@ -263,15 +284,26 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
   // links leave for the browser; a page only navigates within itself. An app's link to a local page (Malachite's
   // Open in Simplicial: window.open(url, label)) is another app's page: a Paperboat window, named by the frame name
   w.webContents.setWindowOpenHandler(({url, frameName}) => {
-    if (opts.app && isLocal(url) && frameName && frameName !== '_blank') window(url, {title: frameName, app: true});
-    else external(url);
+    if (opts.app && !opts.remote && isLocal(url) && frameName && frameName !== '_blank') window(url, {title: frameName, app: true});
+    else if (opts.app && opts.remote) {
+      const target = allowedAppWindowTarget(url, hubStateStore().read().remoteHubs);
+      if (target?.kind === 'remote' && target.partition === opts.partition)
+        window(url, {
+          title: frameName && frameName !== '_blank' ? frameName : opts.title,
+          app: true,
+          remote: true,
+          partition: target.partition,
+        });
+      else external(url);
+    } else external(url);
     return {action: 'deny'};
   });
   // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere. An app's
   // window may go to another app's local page (a morph, paperboat-ui#116), as it may open one (above)
   let going = home; // where a navigation is going: a redirect may stay on its page, never go off it (pb#180)
   w.webContents.on('will-navigate', e => {
-    if (!samePage(home, e.url) && !(opts.app && isLocal(e.url))) e.preventDefault(), external(e.url);
+    const allowedRemote = opts.app && opts.remote && allowedAppWindowTarget(e.url, hubStateStore().read().remoteHubs)?.kind === 'remote';
+    if (!samePage(home, e.url) && !(opts.app && !opts.remote && isLocal(e.url)) && !allowedRemote) e.preventDefault(), external(e.url);
     else going = e.url;
   });
   w.webContents.on('will-redirect', e => {
@@ -290,15 +322,12 @@ function opened(argv: string[]) {
   return {url, title: ti < 0 ? 'Paperboat' : (argv[ti + 1] ?? 'Paperboat')};
 }
 
-/** `--page <page> [--runtime <name>]` from a command line: where the Launcher's page goes, or null. */
+/** `--page <page> [--runtime <name>] [--hubs]` from a command line: where the Launcher's page goes, or null. */
 function goto(argv: string[]) {
-  const at = argv.indexOf('--page'),
-    page = at < 0 ? '' : (argv[at + 1] ?? '');
-  if (!/^[a-z]+$/.test(page)) return null;
-  const ri = argv.indexOf('--runtime'),
-    runtime = ri < 0 ? '' : (argv[ri + 1] ?? '');
-  return {page, ...(/^[\w.@-]+$/.test(runtime) ? {runtime} : {})};
+  return parseGotoArgs(argv);
 }
+let _hubStateStore: ReturnType<typeof createHubStateStore> | null = null;
+const hubStateStore = () => (_hubStateStore ??= createHubStateStore(join(app.getPath('userData'), 'hub-state.json')));
 // The CLI's way in (an app's server runs `paperboat example open`, a terminal `app open`): `{"id", "op": "open",
 // "args": {"url", "title"}}` lines on <userData>/launcher.sock, told to every child as PAPERBOAT_LAUNCHER_SOCKET (a
 // terminal's CLI knows the path: src/cli/main.cpp launcher_socket). No
@@ -355,7 +384,16 @@ function listenForOpen() {
 }
 
 // the Launcher's window, on that page: the query when it is made, launcher:goto when it is there
-const launcherWindow = (to: ReturnType<typeof goto>) => window(launcherPage, {title: 'Paperboat Launcher', query: to ?? undefined});
+const launcherWindow = (to: ReturnType<typeof goto>) => {
+  const query = to
+    ? {
+        ...(to.page ? {page: to.page} : {}),
+        ...(to.runtime ? {runtime: to.runtime} : {}),
+        ...(to.hubs ? {hubs: '1'} : {}),
+      }
+    : undefined;
+  return window(launcherPage, {title: 'Paperboat Launcher', query});
+};
 
 // a toast of the Launcher's catalogue (src/messages.ts) on its window, made when there is none
 function say(id: string, values: Record<string, string>) {
@@ -463,7 +501,107 @@ ipcMain.on('pb:stop', (e, id: number) => {
 });
 ipcMain.on('pb:window', (e, url: string, title: string) => {
   launcherOnly(e);
-  if (isLocal(url)) window(url, {title, app: true});
+  const target = allowedAppWindowTarget(url, hubStateStore().read().remoteHubs);
+  if (!target) return;
+  if (target.kind === 'local') window(url, {title, app: true});
+  else window(url, {title, app: true, remote: true, partition: target.partition});
+});
+ipcMain.handle('app:open-folder', async (e, hubPath: unknown): Promise<OpenFolderResult> => {
+  launcherOnly(e);
+  if (remoteAppPages.has(e.sender.id)) return {ok: false, reason: 'not_hub', message: 'Disabled for remote windows.'};
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) return checked;
+  const err = await shell.openPath(checked.path);
+  if (err) return {ok: false, reason: 'os_error', message: err};
+  return {ok: true};
+});
+ipcMain.handle('hub:state:get', e => (launcherOnly(e), hubStateStore().read()));
+ipcMain.handle('hub:state:set-active', (e, scope: unknown) => (launcherOnly(e), hubStateStore().setActive(scope)));
+ipcMain.handle('hub:remote:save', (e, input: {url: string; name?: string}) => (launcherOnly(e), hubStateStore().saveRemoteHub(input)));
+ipcMain.handle(
+  'hub:remote:fetch',
+  async (
+    e,
+    hubId: string,
+    url: string,
+    init?: {method?: string; headers?: Record<string, string>; body?: string},
+  ): Promise<RemoteFetchResult> => {
+    launcherOnly(e);
+    const saved = hubStateStore().read().remoteHubs;
+    const matched = saved.find(h => h.id === hubId) ?? matchSavedRemoteHub(url, saved);
+    if (!matched || !matchSavedRemoteHub(url, [matched])) {
+      return {ok: false, status: 403, body: '', error: 'URL is not on a saved remote hub.'};
+    }
+    const part = session.fromPartition(remoteHubPartition(matched.id));
+    try {
+      const res = await part.fetch(url, {
+        method: init?.method ?? 'GET',
+        headers: init?.headers,
+        body: init?.body,
+        credentials: 'include',
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await res.text();
+      return {ok: res.ok, status: res.status, body};
+    } catch (err) {
+      return {ok: false, status: 0, body: '', error: err instanceof Error ? err.message : String(err)};
+    }
+  },
+);
+ipcMain.handle('hub:remote:sign-in', async (e, hubUrl: string, title?: string): Promise<boolean> => {
+  launcherOnly(e);
+  const parsed = parseRemoteHubUrl(hubUrl);
+  if (!parsed) return false;
+  const saved = hubStateStore().saveRemoteHub({url: parsed.url, name: title});
+  const part = remoteHubPartition(saved.id);
+  const w = window(`${parsed.url}/auth/sign-in`, {
+    title: title || saved.name || 'Sign in',
+    app: true,
+    remote: true,
+    partition: part,
+  });
+  return new Promise(resolve => {
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      resolve(ok);
+    };
+    w.webContents.on('did-navigate', (_ev, to) => {
+      if (to.startsWith(`${parsed.url}/`) && !to.includes('/auth/sign-in')) {
+        finish(true);
+        if (!w.isDestroyed()) w.close();
+      }
+    });
+    w.once('closed', () => finish(false));
+  });
+});
+ipcMain.handle('hub:stations:list', (e, hubPath: unknown) => {
+  launcherOnly(e);
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) throw new Error(checked.message);
+  return discoverHubPstFiles(checked.path, {includeAbsolutePath: true});
+});
+ipcMain.handle('hub:stations:create', (e, hubPath: unknown, relPath: unknown, content?: unknown) => {
+  launcherOnly(e);
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) throw new Error(checked.message);
+  if (typeof relPath !== 'string') throw new Error('Invalid station path');
+  return createHubPstFile(checked.path, relPath, typeof content === 'string' ? content : '');
+});
+ipcMain.handle('hub:stations:delete', (e, hubPath: unknown, relPath: unknown) => {
+  launcherOnly(e);
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) throw new Error(checked.message);
+  if (typeof relPath !== 'string') throw new Error('Invalid station path');
+  deleteHubPstFile(checked.path, relPath);
+  return {ok: true};
+});
+ipcMain.handle('hub:overview', (e, hubPath: unknown) => {
+  launcherOnly(e);
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) throw new Error(checked.message);
+  return readHubOverviewFallback(checked.path);
 });
 // after an update (pb#61): the new bundle starts once this one has quit; quitting closes every window as the
 // user's quit does (an app's busy page asks first, an app's last window stops its session)
@@ -533,16 +671,22 @@ const filters = (types: string[]) =>
         {name: 'All files', extensions: ['*']},
       ]
     : [];
+const localOnly = (e: IpcMainEvent | IpcMainInvokeEvent) => {
+  if (remoteAppPages.has(e.sender.id)) throw new Error('local filesystem access is disabled for remote hub windows');
+};
 const parent = (e: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender)!;
 ipcMain.handle('app:file', async (e, types: string[], title: string) => {
+  localOnly(e);
   const r = await dialog.showOpenDialog(parent(e), {title: title || undefined, properties: ['openFile'], filters: filters(types)});
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('app:folder', async (e, title: string) => {
+  localOnly(e);
   const r = await dialog.showOpenDialog(parent(e), {title: title || undefined, properties: ['openDirectory', 'createDirectory']});
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('app:save', async (e, name: string, types: string[], title: string) => {
+  localOnly(e);
   // a taken name asks before replacing: macOS and Windows always do, GTK only when told
   const r = await dialog.showSaveDialog(parent(e), {
     title: title || undefined,
@@ -552,7 +696,8 @@ ipcMain.handle('app:save', async (e, name: string, types: string[], title: strin
   });
   return r.canceled || !r.filePath ? null : r.filePath;
 });
-ipcMain.on('app:reveal', (_e, path: unknown) => {
+ipcMain.on('app:reveal', (e, path: unknown) => {
+  if (remoteAppPages.has(e.sender.id)) return;
   if (typeof path === 'string' && isAbsolute(path)) shell.showItemInFolder(path);
 });
 

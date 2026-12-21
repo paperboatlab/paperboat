@@ -23,7 +23,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `machine.init` | – | `{engine, machine, made}`: makes podman's machine on a Mac when it has none (`podman machine init`, a 936 MB download), `made: false` when there is one; `machine.progress` events (`stream`, `line`) meanwhile. `paperboat runtime machine init` |
 | `acquire` | `runtime`, `mode` (`station`\|`session`\|`exec`), `command?` (exec), `project?`, `readonly?`, `readonly_paths?`, `scope?`, `source?`, `work?`, `policy?`, `backend?`, `owner?`, `allow_unpinned?` | a lease |
 | | `scope: "user"` (exec only, no project): the runtime's **user volume** as its deps, writable: what installs a package once for every folder (pb#257). Every lease of the runtime reads that volume at `mounts.user`. For a `[deps] shared` runtime the shared volume is the user volume: every non-read-only project lease has it read-write already, so any folder can write it | |
-| | `readonly_paths` (with a project): names directly in it that the runtime can't write even in a writable project, such as an app's own folder there (Malachite's `.malachite`). See [Who writes the project](#who-writes-the-project) | |
+| | `readonly_paths` (with a project): names directly in it that the runtime can't write even in a writable project, such as an app's own folder there (Malachite's `.paperboat`). See [Who writes the project](#who-writes-the-project) | |
 | | `source` (a user-scope lease only): a host folder, mounted read-only at `mounts.source` with `PAPERBOAT_SOURCE`: what the runtime's `add_path` installs a made package from (paperboat#259). It must exist; any other lease with one is refused | |
 | `release` | `lease`, `stop?` | `{}`; with `stop`, a station runtime ends now instead of staying warm (when no one else holds it) |
 | `ps` | – | `[lease]` |
@@ -93,7 +93,7 @@ the podman machine keeps the user's id, and Docker Desktop's shared folders writ
 native backend runs as the user.
 
 `readonly_paths` keeps names in a writable project read-only: an app's own folder there, which the
-runtime must not change. Each is a name directly in the project (`.malachite`, not `notes/out`): the
+runtime must not change. Each is a name directly in the project (`.paperboat`, not `notes/out`): the
 runtime could rename a deeper one's parent, mount and all, and make a new one where it was. One that
 leaves the project or goes deeper (`../x`, `/etc`, `notes/out`), has a `:` or `,`, or is a symbolic
 link (a mount would follow it) is refused; one that isn't
@@ -110,7 +110,7 @@ has `readonly_paths` from 0.6.0 on. It reads the lease too, which leaves out wha
 
 Which apps ask for what. A Julix session and Articula's omc ask for `writable_project` on a folder the
 user opened, so a script's `save("figure.svg", fig)` or CSV lands beside it (the owner, 2026-12-08).
-A Malachite cell's session asks for it on a hub the user opened, with `readonly_paths: [".malachite"]`:
+A Malachite cell's session asks for it on a hub the user opened, with `readonly_paths: [".paperboat"]`:
 a cell writes beside its note, never into the hub's id, settings, history bundles or kept outputs.
 Both ask for `"readonly": true` on an example. A Simplicial station asks for neither on a folder: the
 station reads its project and writes nothing there. It asks for `"readonly": true` on an example.

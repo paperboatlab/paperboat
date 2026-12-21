@@ -1,5 +1,5 @@
 // The page's transport: the main process runs the CLI (electron/main.ts) through window.paperboat.
-import {CliError, type Transport} from '@paperboat/client/browser';
+import {CliError, type RemoteFetchFn, type Transport} from '@paperboat/client/browser';
 import type {Bridge} from '../electron/bridge.ts';
 import type {SettingsIO} from '@paperboatlab/ui/workspace';
 
@@ -10,6 +10,23 @@ declare global {
 }
 
 export const bridge = () => window.paperboat;
+
+/** Remote fetch routed through the saved hub's isolated Electron session partition. */
+export function partitionRemoteFetch(hubId: string, b: Bridge = window.paperboat): RemoteFetchFn {
+  return async (url, init) => {
+    const headers: Record<string, string> = {};
+    if (init?.headers) {
+      for (const [k, v] of new Headers(init.headers).entries()) headers[k] = v;
+    }
+    const res = await b.hubRemoteFetch(hubId, url, {
+      method: init?.method,
+      headers,
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    if (res.status === 0) throw new TypeError(res.error ?? 'network error');
+    return new Response(res.body, {status: res.status, headers: {'content-type': 'application/json'}});
+  };
+}
 
 /** settings.json through the CLI (`paperboat settings`, `settings set`: its lock), live as main pushes it. */
 export const settingsIO: SettingsIO = {

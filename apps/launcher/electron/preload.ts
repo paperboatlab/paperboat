@@ -33,10 +33,20 @@ const bridge: Bridge = {
     };
   },
   openWindow: (url, title) => ipcRenderer.send('pb:window', url, title),
+  openFolder: hubPath => ipcRenderer.invoke('app:open-folder', hubPath),
   pickFolder: title => ipcRenderer.invoke('pb:folder', title),
   reveal: path => ipcRenderer.send('app:reveal', path),
   relaunch: () => ipcRenderer.send('launcher:relaunch'),
   openDocs: version => ipcRenderer.send('launcher:docs', version),
+  hubStateGet: () => ipcRenderer.invoke('hub:state:get'),
+  hubStateSetActive: scope => ipcRenderer.invoke('hub:state:set-active', scope),
+  hubRemoteSave: input => ipcRenderer.invoke('hub:remote:save', input),
+  hubRemoteFetch: (hubId, url, init) => ipcRenderer.invoke('hub:remote:fetch', hubId, url, init),
+  hubRemoteSignIn: (hubUrl, title) => ipcRenderer.invoke('hub:remote:sign-in', hubUrl, title),
+  hubStationsList: hubPath => ipcRenderer.invoke('hub:stations:list', hubPath),
+  hubStationCreate: (hubPath, relPath, content) => ipcRenderer.invoke('hub:stations:create', hubPath, relPath, content),
+  hubStationDelete: (hubPath, relPath) => ipcRenderer.invoke('hub:stations:delete', hubPath, relPath),
+  hubOverview: hubPath => ipcRenderer.invoke('hub:overview', hubPath),
   onSessions(fn) {
     const on = () => fn();
     ipcRenderer.on('launcher:sessions', on);

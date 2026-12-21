@@ -292,8 +292,8 @@ test('Make: a name an installed package from elsewhere has is warned, not refuse
 test("From your hubs: a hub's package in its own group, with the hub's name; it updates with the hub", async () => {
   const hub = join(home, 'pump-study'),
     mine = join(home, 'hubwork');
-  mkdirSync(join(hub, '.malachite'), {recursive: true});
-  writeFileSync(join(hub, '.malachite/hub.toml'), 'id = "h1"\nname = "Pump study"\n');
+  mkdirSync(join(hub, '.paperboat'), {recursive: true});
+  writeFileSync(join(hub, '.paperboat/hub.toml'), 'id = "h1"\nname = "Pump study"\n');
   mkdirSync(mine, {recursive: true});
   writeFileSync(join(mine, 'pump.kit'), 'pump\n');
   cli('package', 'make', 'pumpkit', join(mine, 'pump.kit'), '--hub', hub);
