@@ -13,6 +13,7 @@
 #include <toml++/toml.hpp>
 
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -32,6 +33,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <poll.h>
 #include <sys/wait.h>
@@ -6185,6 +6187,7 @@ TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-o
                           ft["media"].get<std::size_t>() + ft["others"].get<std::size_t>();
   CHECK(sum == ov["holds"]["files"].get<std::size_t>());
   CHECK(ov["holds"]["files"] == 13);
+  CHECK(ov["holds"]["runs"] == 2);  // runs/r1 and sub/runs/r2: the runs, not the 3 files of the Runs slice (result.pbr is in no runs/)
   CHECK(ov["recent"].size() == 5);  // --limit 5 honored
 
   // Rename, config get/set, list
@@ -6206,6 +6209,67 @@ TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-o
   REQUIRE(cli({"hub", "add", moved.string()}).ok());
   CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text).size() == 1);
   REQUIRE(cli({"hub", "remove", made["id"].get<std::string>()}).ok());
+}
+
+// tests/data/hub-overview.json: one small hub and its overview, kept equal by this command, @paperboat/client's fallback
+// (packages/client/test/hub.test.ts) and Malachite's overview. The tree is built here: `size` bytes of x or `text`, dated `mtime`.
+TEST_CASE("hub show: the overview of tests/data/hub-overview.json", "[cli][hub-cli]") {
+  std::ifstream in(PAPERBOAT_SOURCE_DIR "/tests/data/hub-overview.json");
+  const json fx = json::parse(in);
+  const fs::path hub = kHome / "overview-fixture";
+  fs::remove_all(hub);
+  fs::create_directories(hub / ".paperboat");
+  std::ofstream(hub / ".paperboat" / "hub.toml") << fx["hub"]["toml"].get<std::string>();
+  const auto set_time = [](const fs::path& file, long long sec, long nsec) {
+    const timespec at[2] = {{static_cast<time_t>(sec), nsec}, {static_cast<time_t>(sec), nsec}};
+    return ::utimensat(AT_FDCWD, file.c_str(), at, 0) == 0;
+  };
+  const auto put = [&](const std::string& rel, const std::string& text) {
+    fs::create_directories((hub / rel).parent_path());
+    std::ofstream(hub / rel, std::ios::binary) << text;
+  };
+  for (const auto& f : fx["files"]) {
+    const std::string rel = f["path"], at = f["mtime"];  // 2026-12-21T09:30:00.250Z
+    std::tm tm{};
+    int ms = 0;
+    REQUIRE(std::sscanf(at.c_str(), "%d-%d-%dT%d:%d:%d.%dZ", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec, &ms) == 7);
+    tm.tm_year -= 1900, tm.tm_mon -= 1;
+    put(rel, f.contains("text") ? f["text"].get<std::string>() : std::string(f["size"].get<std::size_t>(), 'x'));
+    REQUIRE(set_time(hub / rel, ::timegm(&tm), ms * 1000000L));
+  }
+  for (const auto& f : fx["farFuture"]) {  // a file system that keeps a date past 9999 makes the file one to skip; one that can't has no such file
+    const std::string rel = f["path"];
+    put(rel, std::string(f["size"].get<std::size_t>(), 'x'));
+    struct stat st{};
+    if (!set_time(hub / rel, f["mtimeSeconds"].get<long long>(), 0) || ::stat((hub / rel).c_str(), &st) != 0 || st.st_mtime < 253402300800LL)
+      fs::remove(hub / rel);
+  }
+  for (const auto& folder : fx["folders"]) fs::create_directories(hub / folder.get<std::string>());
+  for (const auto& link : fx["links"]) fs::create_symlink(link["to"].get<std::string>(), hub / link["path"].get<std::string>());
+  std::vector<fs::path> shut;
+  for (const auto& folder : fx["unreadable"]) {
+    const fs::path dir = hub / folder.get<std::string>();
+    fs::permissions(dir, fs::perms::none);
+    if (std::error_code ec; fs::directory_iterator(dir, ec), !ec) {  // a user that reads it anyway (root) leaves nothing to skip: take it out
+      fs::permissions(dir, fs::perms::owner_all);
+      fs::remove_all(dir);
+    } else {
+      shut.push_back(dir);
+    }
+  }
+
+  const auto r = cli({"hub", "show", hub.string(), "--limit", std::to_string(fx["limit"].get<int>()), "--json"});
+  for (const auto& dir : shut) fs::permissions(dir, fs::perms::owner_all);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  const json got = json::parse(r.stdout_text), &want = fx["expected"];
+  CHECK(got["holds"]["files"] == want["files"]);
+  CHECK(got["holds"]["bytes"] == want["bytes"]);
+  CHECK(got["holds"]["runs"] == want["runs"]);  // the runs, not the files of the Runs slice
+  CHECK(got["fileTypes"] == want["fileTypes"]);
+  for (const char* k : {"notes", "models", "media", "others"}) CHECK(got["holds"][k] == want["fileTypes"][k]);
+  CHECK(got["recent"] == want["recent"]);
+  fs::remove_all(hub);
 }
 
 // ── review of pb#278: pre-releases, an update cut short, restoring offline, project add-ons ──

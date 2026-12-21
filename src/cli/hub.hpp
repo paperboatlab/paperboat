@@ -72,7 +72,9 @@ std::string place_of(const std::string& path);
 bool is_conflict_copy(const std::string& filename);
 
 // Read-only overview scan (`paperboat hub show <hub> --json`).
-// Never writes hub.toml, .gitignore, or any file in the hub.
+// Never writes hub.toml, .gitignore, or any file in the hub. What it counts, and in what order the recent files come, is one
+// rule for the desktop, the shared session and Malachite: tests/data/hub-overview.json holds each of them to it.
+// `fileTypes.runs` is the files in the Runs slice; `holds.runs` is the runs (each folder or .pbr file straight in a runs/).
 json compute_overview(const fs::path& root, std::size_t recent_limit = 20);
 
 // Dispatch `paperboat hub <verb> ...`. Returns process exit code.

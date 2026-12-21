@@ -9,6 +9,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <csignal>
 #include <cstdlib>
 #include <ctime>
@@ -20,6 +21,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace paperboat::hub {
@@ -28,12 +30,6 @@ namespace {
 
 std::string to_lower(std::string s) {
   std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
-
-std::string to_posix(const fs::path& rel) {
-  std::string s = rel.generic_string();
-  std::replace(s.begin(), s.end(), '\\', '/');
   return s;
 }
 
@@ -82,17 +78,29 @@ std::string iso_utc_from_time(std::time_t t) {
   return buf;
 }
 
-std::string iso_utc_from_file_time(fs::file_time_type ft) {
-  const auto sys = std::chrono::time_point_cast<std::chrono::milliseconds>(
-      ft - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-  const auto secs = std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch());
-  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()) - secs;
-  const std::time_t tt = static_cast<std::time_t>(secs.count());
-  std::tm utc{};
-  ::gmtime_r(&tt, &utc);
-  std::ostringstream oss;
-  oss << std::put_time(&utc, "%Y-%m-%dT%H:%M:%S") << '.' << std::setw(3) << std::setfill('0') << std::abs(ms.count()) << 'Z';
-  return oss.str();
+// A date a file can show: 0001-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z (what an ISO time of four digits holds, and
+// what a JavaScript Date writes). A file outside it has a broken clock and is left out of the overview.
+constexpr std::int64_t kMinMs = -62135596800000LL, kMaxMs = 253402300799999LL;
+
+std::int64_t floor_div(std::int64_t a, std::int64_t b) { return a / b - ((a % b != 0) && ((a < 0) != (b < 0))); }
+
+// `ms` since 1970 as 2026-12-21T09:30:00.250Z, whole milliseconds, rounded down; no locale, no time zone, years under 1000 padded.
+std::string iso_utc_from_ms(std::int64_t ms) {
+  const std::int64_t secs = floor_div(ms, 1000), days = floor_div(secs, 86400), in_day = secs - days * 86400;
+  // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
+  const std::int64_t z = days + 719468, era = floor_div(z, 146097), doe = z - era * 146097;
+  const std::int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const std::int64_t mp = (5 * doy + 2) / 153, day = doy - (153 * mp + 2) / 5 + 1, month = mp < 10 ? mp + 3 : mp - 9;
+  const std::int64_t year = yoe + era * 400 + (month <= 2);
+  std::ostringstream out;
+  const auto two = [&](std::int64_t v) -> std::ostream& { return out << std::setw(2) << std::setfill('0') << v; };
+  out << std::setw(4) << std::setfill('0') << year << '-';
+  two(month) << '-';
+  two(day) << 'T';
+  two(in_day / 3600) << ':';
+  two(in_day / 60 % 60) << ':';
+  two(in_day % 60) << '.' << std::setw(3) << std::setfill('0') << ms - secs * 1000 << 'Z';
+  return out.str();
 }
 
 std::string new_id(const std::string& prefix = "h") {
@@ -381,16 +389,49 @@ struct HubInfo {
   std::size_t notes = 0;
 };
 
-// Walk visible files (skipping dotfiles/dotfolders, node_modules, *.tmp, symlinks, ignored).
+// What the hub counts as a person's own files: the overview and `hub list` read it, and so does Malachite's overview, which
+// the fixture tests/data/hub-overview.json holds all three to. A file counts once, when it is a regular file (a link, to a
+// file or a folder, is never followed and never counted) and none of these leaves it out:
+//   - a name that starts with a dot (the .paperboat/ folder, with the hub's history and trash, .git, .DS_Store), node_modules,
+//     or ends with .tmp (as typed: a write in progress; .TMP is an ordinary file)
+//   - the hub's `ignore`, and what it treats as minor: Malachite's NOT_IMPORTANT list, and the goldens of a root example.toml
+//   - a folder it can't read (the files in it are not seen), a file it can't stat, a file whose date no ISO time holds
 struct VisibleFile {
   std::string rel;
   std::string category;
   std::uint64_t size = 0;
-  fs::file_time_type mtime{};
+  std::int64_t mtime_ms = 0;  // since 1970, rounded down to the millisecond
 };
 
+// Hub::NOT_IMPORTANT of Malachite's server/hub.ts, word for word: the settings, and what a build or a platform writes.
+constexpr const char* kNotImportant =
+    ".paperboat/ Project.toml Manifest.toml JuliaProject.toml JuliaManifest.toml station.toml descriptor.toml views/*.toml example.toml "
+    "build/ out/ __pycache__/ *.pyc *.tmp *.lock package-lock.json";
+
+// `golden = "<file>"` of the root example.toml: the files an example's harness makes, not the person's.
+std::string example_goldens(const fs::path& root) {
+  std::ifstream in(root / "example.toml");
+  static const std::regex golden(R"re(^\s*golden\s*=\s*"([^"]+)")re");
+  std::string out, line;
+  while (std::getline(in, line))
+    if (std::smatch m; std::regex_search(line, m, golden)) out += " /" + m[1].str();
+  return out;
+}
+
+// Runs the hub holds: each distinct entry (a folder, or a single .pbr file) straight inside a folder called runs, at any depth.
+std::string run_of(const std::string& rel) {
+  std::size_t start = 0;
+  for (std::size_t slash; (slash = rel.find('/', start)) != std::string::npos; start = slash + 1) {
+    if (to_lower(rel.substr(start, slash - start)) != "runs") continue;
+    const std::size_t next = rel.find('/', slash + 1);
+    return rel.substr(0, next == std::string::npos ? rel.size() : next);
+  }
+  return "";
+}
+
 std::vector<VisibleFile> scan_visible_files(const fs::path& root, const std::string& ignore_patterns, bool* ok = nullptr) {
-  const auto rules = compile_ignore(ignore_patterns);
+  const auto ignored = compile_ignore(ignore_patterns);
+  const auto minor = compile_ignore(std::string(kNotImportant) + example_goldens(root));
   std::vector<VisibleFile> out;
   std::error_code ec;
   if (!fs::is_directory(root, ec)) {
@@ -398,57 +439,35 @@ std::vector<VisibleFile> scan_visible_files(const fs::path& root, const std::str
     return out;
   }
   if (ok) *ok = true;
-  auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
-  const fs::recursive_directory_iterator end;
-  while (it != end) {
-    if (ec) {
-      ec.clear();
-      it.increment(ec);
-      continue;
-    }
-    const fs::path p = it->path();
-    const std::string name = p.filename().string();
-    std::error_code rec;
-    const fs::path rel_path = fs::relative(p, root, rec);
-    if (rec || rel_path.empty()) {
-      it.increment(ec);
-      continue;
-    }
-    const std::string rel = to_posix(rel_path);
-    const fs::file_status st = it->symlink_status(ec);
-    if (ec) {
-      ec.clear();
-      it.increment(ec);
-      continue;
-    }
-    if (fs::is_symlink(st)) {
-      it.disable_recursion_pending();
-      it.increment(ec);
-      continue;
-    }
-    const bool is_dir = fs::is_directory(st);
-    if (name.starts_with('.') || name == "node_modules" || match_ignore_rules(rules, rel, is_dir)) {
-      if (is_dir) it.disable_recursion_pending();
-      it.increment(ec);
-      continue;
-    }
-    if (!is_dir && fs::is_regular_file(st)) {
-      if (to_lower(name).ends_with(".tmp")) {
-        it.increment(ec);
+  const auto walk = [&](const auto& self, const fs::path& dir, const std::string& rel_dir) -> void {
+    std::error_code it_ec;
+    fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, it_ec);
+    if (it_ec) return;  // a folder it can't read: its files aren't seen
+    for (const fs::directory_iterator end; it != end; it.increment(it_ec)) {
+      if (it_ec) return;
+      const std::string name = it->path().filename().string();
+      if (name.starts_with('.') || name == "node_modules" || name.ends_with(".tmp")) continue;
+      const std::string rel = rel_dir.empty() ? name : rel_dir + "/" + name;
+      struct stat st{};
+      if (::lstat(it->path().c_str(), &st) != 0) continue;
+      const bool is_dir = S_ISDIR(st.st_mode);
+      if (!is_dir && !S_ISREG(st.st_mode)) continue;  // a link, a socket, a pipe: not a person's file
+      if (match_ignore_rules(ignored, rel, is_dir) || match_ignore_rules(minor, rel, is_dir)) continue;
+      if (is_dir) {
+        self(self, it->path(), rel);
         continue;
       }
-      std::error_code szec, mtec;
-      const auto sz = fs::file_size(p, szec);
-      const auto mt = fs::last_write_time(p, mtec);
-      if (szec || mtec) {
-        // Transient mid-scan disappearance (ENOENT) or unreadable file: skip cleanly.
-        it.increment(ec);
-        continue;
-      }
-      out.push_back({rel, classify_category(rel), static_cast<std::uint64_t>(sz), mt});
+#ifdef __APPLE__
+      const timespec& at = st.st_mtimespec;
+#else
+      const timespec& at = st.st_mtim;
+#endif
+      const std::int64_t ms = static_cast<std::int64_t>(at.tv_sec) * 1000 + at.tv_nsec / 1000000;  // tv_nsec is 0 to 999999999
+      if (ms < kMinMs || ms > kMaxMs) continue;
+      out.push_back({rel, classify_category(rel), static_cast<std::uint64_t>(st.st_size), ms});
     }
-    it.increment(ec);
-  }
+  };
+  walk(walk, root, "");
   return out;
 }
 
@@ -767,6 +786,7 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
   if (!ok) throw HubError("hub folder is unavailable: " + canon.string(), 2);
 
   OverviewStats stats;
+  std::set<std::string> runs;  // each run once: its folder, or its single file
   for (const auto& f : files) {
     ++stats.files;
     stats.bytes += f.size;
@@ -775,10 +795,12 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
     else if (f.category == "runs") ++stats.runs;
     else if (f.category == "media") ++stats.media;
     else ++stats.others;
+    if (const std::string run = run_of(f.rel); !run.empty()) runs.insert(run);
   }
 
+  // the newest first, one row a file; the same instant by path, in byte order
   std::ranges::sort(files, [](const VisibleFile& a, const VisibleFile& b) {
-    if (a.mtime != b.mtime) return a.mtime > b.mtime;
+    if (a.mtime_ms != b.mtime_ms) return a.mtime_ms > b.mtime_ms;
     return a.rel < b.rel;
   });
 
@@ -788,7 +810,7 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
     recent.push_back({
         {"path", files[i].rel},
         {"category", files[i].category},
-        {"modifiedAt", iso_utc_from_file_time(files[i].mtime)},
+        {"modifiedAt", iso_utc_from_ms(files[i].mtime_ms)},
         {"size", files[i].size},
     });
   }
@@ -803,10 +825,11 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
       {"schema", cfg->schema},
       {"inheritUser", cfg->inherit_user},
       {"place", place_of(canon.string())},
+      // holds.runs is the number of runs, as before the five categories: fileTypes.runs is the number of files in the Runs slice
       {"holds", {
                     {"notes", stats.notes},
                     {"models", stats.models},
-                    {"runs", stats.runs},
+                    {"runs", runs.size()},
                     {"media", stats.media},
                     {"others", stats.others},
                     {"files", stats.files},

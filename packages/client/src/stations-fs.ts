@@ -329,70 +329,147 @@ export function classifyHubFileCategory(posixRel: string): HubFileCategory {
   return 'others';
 }
 
-/** Read-only hub overview fallback (5-category fileTypes + recent modifications, zero host paths). */
-export function readHubOverviewFallback(hubRoot: string, opts: {recentLimit?: number; maxFiles?: number} = {}): HubOverview {
+/**
+ * A hub's `ignore` as a test of one hub-relative path, with Git's meaning: `dir/` only a folder, a pattern with a `/` anchored
+ * at the root, else any name at any depth; `*` and `?` within a name, `**` across; `!` takes a path back in, but not one under
+ * an ignored folder. Malachite's `ignoreTest` (server/hub.ts) and the CLI's `hub.cpp` say the same, case as typed.
+ */
+export function hubIgnoreTest(patterns: string): (rel: string, dir?: boolean) => boolean {
+  const rules = patterns
+    .split(/\s+/)
+    .filter(p => p && !p.startsWith('#'))
+    .map(raw => {
+      let p = raw;
+      const not = p.startsWith('!');
+      if (not) p = p.slice(1);
+      const dir = p.endsWith('/');
+      p = p.replace(/\/+$/, '');
+      const anchored = p.includes('/');
+      p = p.replace(/^\//, '');
+      const re = p
+        .split(/(\*\*\/|\/\*\*|\*\*|\*|\?)/)
+        .map(t =>
+          t === '**/'
+            ? '(?:.*/)?'
+            : t === '/**'
+              ? '(?:/.*)?'
+              : t === '**'
+                ? '.*'
+                : t === '*'
+                  ? '[^/]*'
+                  : t === '?'
+                    ? '[^/]'
+                    : t.replace(/[.+^${}()|[\]\\]/g, '\\$&'),
+        )
+        .join('');
+      return {not, dir, re: new RegExp(anchored ? `^${re}$` : `^(?:.*/)?${re}$`)};
+    });
+  const one = (rel: string, dir: boolean) => {
+    let out = false;
+    for (const r of rules) if ((!r.dir || dir) && r.re.test(rel)) out = !r.not;
+    return out;
+  };
+  return (rel, dir = false) => {
+    if (!rules.length) return false;
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i++) if (one(parts.slice(0, i).join('/'), true)) return true;
+    return one(rel, dir);
+  };
+}
+
+/** What the hub leaves out of Important files and so out of its overview: Malachite's `NOT_IMPORTANT` (server/hub.ts), word for word. */
+const NOT_IMPORTANT =
+  '.paperboat/ Project.toml Manifest.toml JuliaProject.toml JuliaManifest.toml station.toml descriptor.toml views/*.toml example.toml ' +
+  'build/ out/ __pycache__/ *.pyc *.tmp *.lock package-lock.json';
+
+/** `golden = "<file>"` of the root example.toml: the files an example's harness makes, not the person's. */
+function exampleGoldens(root: string): string {
+  let text: string;
+  try {
+    text = readFileSync(join(root, 'example.toml'), 'utf8');
+  } catch {
+    return '';
+  }
+  return [...text.matchAll(/^\s*golden\s*=\s*"([^"]+)"/gm)].map(m => ` /${m[1]}`).join('');
+}
+
+/** The run a file belongs to: its folder, or itself when it is the single .pbr, straight inside a folder called runs, at any depth. */
+function runOf(rel: string): string | undefined {
+  const parts = rel.split('/');
+  const at = parts.findIndex((part, i) => i < parts.length - 1 && part.toLowerCase() === 'runs');
+  return at < 0 || at + 1 >= parts.length ? undefined : parts.slice(0, at + 2).join('/');
+}
+
+// A date a file can show: 0001-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z, what an ISO time of four digits holds.
+const MIN_MS = -62135596800000;
+const MAX_MS = 253402300799999;
+
+/**
+ * Read-only hub overview, for a hub the CLI can't read (`paperboat hub show` is the first choice): one rule with the CLI's
+ * (src/cli/hub.cpp) and Malachite's overview route, and tests/data/hub-overview.json holds the three to it. A file counts once,
+ * when it is a regular file (a link is never followed or counted) and none of these leaves it out: a name that starts with a
+ * dot (.paperboat/ with the history and the trash, .git, .DS_Store), node_modules, or a name ending .tmp as typed; the hub's
+ * `ignore`; what the hub treats as minor (NOT_IMPORTANT, the goldens of a root example.toml); a folder it can't read; a file
+ * it can't stat or whose date no ISO time holds. No file count cap, no host path in the answer.
+ */
+export function readHubOverviewFallback(hubRoot: string, opts: {recentLimit?: number} = {}): HubOverview {
   const checked = resolveHubRoot(hubRoot);
   if (!checked.ok) throw new Error(`Not a valid hub (${checked.reason})`);
   const {root, meta} = checked;
-  const ignoreTokens = parseIgnoreTokens(meta.ignore);
-  const maxFiles = opts.maxFiles ?? 50_000;
-  const recentLimit = Math.min(100, Math.max(1, opts.recentLimit ?? 20));
+  const ignored = hubIgnoreTest(meta.ignore);
+  const minor = hubIgnoreTest(NOT_IMPORTANT + exampleGoldens(root));
+  const recentLimit = Math.min(100, Math.max(1, Math.trunc(opts.recentLimit ?? 20)));
 
   const fileTypes: HubFileTypes = {notes: 0, models: 0, runs: 0, media: 0, others: 0};
-  const allRecent: (HubRecentChange & {mtimeMs: number})[] = [];
-  let files = 0;
+  const seen: {path: string; category: HubFileCategory; ms: number; size: number}[] = [];
+  const runs = new Set<string>();
   let bytes = 0;
 
-  const walk = (dir: string) => {
-    if (files >= maxFiles) return;
+  const walk = (dir: string, relDir: string) => {
     let entries: Dirent[];
     try {
       entries = readdirSync(dir, {withFileTypes: true});
     } catch {
-      return;
+      return; // a folder it can't read: its files aren't seen
     }
     for (const entry of entries) {
-      if (files >= maxFiles) return;
-      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
-      const full = join(dir, entry.name);
-      const rel = toPosix(relative(root, full));
-      if (matchesIgnore(rel, entry.name, ignoreTokens)) continue;
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isDirectory()) {
-        walk(full);
-      } else if (entry.isFile()) {
-        if (entry.name.toLowerCase().endsWith('.tmp')) continue;
-        let st: Stats;
-        try {
-          st = lstatSync(full);
-        } catch {
-          continue;
-        }
-        files++;
-        bytes += st.size;
-        const category = classifyHubFileCategory(rel);
-        fileTypes[category]++;
-        allRecent.push({path: rel, category, modifiedAt: st.mtime.toISOString(), size: st.size, mtimeMs: st.mtimeMs});
+      const name = entry.name;
+      if (name.startsWith('.') || name === 'node_modules' || name.endsWith('.tmp')) continue;
+      const rel = relDir ? `${relDir}/${name}` : name;
+      const isDir = entry.isDirectory();
+      if (!isDir && !entry.isFile()) continue; // a link, a socket, a pipe: not a person's file
+      if (ignored(rel, isDir) || minor(rel, isDir)) continue;
+      if (isDir) {
+        walk(join(dir, name), rel);
+        continue;
       }
+      let st: Stats;
+      try {
+        st = lstatSync(join(dir, name));
+      } catch {
+        continue;
+      }
+      const ms = Math.floor(st.mtimeMs);
+      if (!st.isFile() || !Number.isFinite(ms) || ms < MIN_MS || ms > MAX_MS) continue;
+      const category = classifyHubFileCategory(rel);
+      fileTypes[category]++;
+      bytes += st.size;
+      seen.push({path: rel, category, ms, size: st.size});
+      const run = runOf(rel);
+      if (run) runs.add(run);
     }
   };
-  walk(root);
-  allRecent.sort((a, b) => (b.mtimeMs !== a.mtimeMs ? b.mtimeMs - a.mtimeMs : a.path.localeCompare(b.path)));
-  const recent: HubRecentChange[] = allRecent
+  walk(root, '');
+  // the newest first, one row a file; the same instant by path, in code unit order
+  seen.sort((a, b) => b.ms - a.ms || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const recent: HubRecentChange[] = seen
     .slice(0, recentLimit)
-    .map(({path, category, modifiedAt, size}) => ({path, category, modifiedAt, size}));
+    .map(({path, category, ms, size}) => ({path, category, modifiedAt: new Date(ms).toISOString(), size}));
 
   return {
     hub: meta,
-    holds: {
-      notes: fileTypes.notes,
-      models: fileTypes.models,
-      runs: fileTypes.runs,
-      media: fileTypes.media,
-      others: fileTypes.others,
-      files,
-      bytes,
-    },
+    // holds.runs is the number of runs, as before the five categories: fileTypes.runs is the number of files in the Runs slice
+    holds: {...fileTypes, runs: runs.size, files: seen.length, bytes},
     fileTypes,
     recent,
   };

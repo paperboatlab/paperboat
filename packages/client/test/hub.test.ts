@@ -1,6 +1,17 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
@@ -154,9 +165,86 @@ test('readHubOverviewFallback categorizes 5 file types per #732/#591 and omits r
     overview.holds.files,
   );
   assert.equal(overview.holds.files, 10);
+  assert.equal(overview.holds.runs, 2); // runs/r1 and nested/runs/r2: result.pbr is in the Runs slice, in no runs folder
   assert.equal(overview.recent.length, 10);
   assert.ok(overview.recent.every(r => Boolean(r.category && r.modifiedAt)));
   assert.ok(!JSON.stringify(overview).includes(hub));
+});
+
+// tests/data/hub-overview.json: one small hub and what its overview says, kept equal by the CLI's `hub show` (tests/cli_test.cpp),
+// this fallback and Malachite's overview. The tree is built under a new folder: `size` bytes of x or `text`, dated `mtime`.
+type OverviewFixture = {
+  hub: {toml: string};
+  files: {path: string; size?: number; text?: string; mtime: string}[];
+  links: {path: string; to: string}[];
+  folders: string[];
+  unreadable: string[];
+  farFuture: {path: string; size: number; mtimeSeconds: number}[];
+  limit: number;
+  expected: {files: number; bytes: number; runs: number; fileTypes: Record<string, number>; recent: Record<string, unknown>[]};
+};
+const overviewFixture = JSON.parse(
+  readFileSync(new URL('../../../tests/data/hub-overview.json', import.meta.url), 'utf8'),
+) as OverviewFixture;
+
+function buildFixtureHub(t: import('node:test').TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-overview-'));
+  t.after(() => {
+    for (const folder of overviewFixture.unreadable) chmodSync(join(dir, folder), 0o755);
+    rmSync(dir, {recursive: true, force: true});
+  });
+  mkdirSync(join(dir, HUB_META_DIR), {recursive: true});
+  writeFileSync(join(dir, HUB_META_DIR, HUB_TOML_NAME), overviewFixture.hub.toml);
+  const put = (path: string, text: string, seconds: number) => {
+    mkdirSync(join(dir, path, '..'), {recursive: true});
+    writeFileSync(join(dir, path), text);
+    utimesSync(join(dir, path), seconds, seconds);
+  };
+  for (const f of overviewFixture.files) put(f.path, f.text ?? 'x'.repeat(f.size ?? 0), Date.parse(f.mtime) / 1000);
+  for (const f of overviewFixture.farFuture) {
+    put(f.path, 'x'.repeat(f.size), 0);
+    // a file system that keeps a date past 9999 makes the file one to skip; one that can't has no such file
+    try {
+      utimesSync(join(dir, f.path), f.mtimeSeconds, f.mtimeSeconds);
+      if (statSync(join(dir, f.path)).mtimeMs < 253402300800000) rmSync(join(dir, f.path));
+    } catch {
+      rmSync(join(dir, f.path));
+    }
+  }
+  for (const folder of overviewFixture.folders) mkdirSync(join(dir, folder), {recursive: true});
+  for (const link of overviewFixture.links) symlinkSync(link.to, join(dir, link.path));
+  for (const folder of overviewFixture.unreadable) {
+    chmodSync(join(dir, folder), 0o000);
+    try {
+      readdirSync(join(dir, folder)); // a user that reads it anyway (root) leaves nothing to skip: take it out
+      chmodSync(join(dir, folder), 0o755);
+      rmSync(join(dir, folder), {recursive: true});
+    } catch {}
+  }
+  return dir;
+}
+
+test('readHubOverviewFallback gives the overview of tests/data/hub-overview.json', t => {
+  const hub = buildFixtureHub(t);
+  const overview = readHubOverviewFallback(hub, {recentLimit: overviewFixture.limit});
+  const want = overviewFixture.expected;
+  assert.equal(overview.holds.files, want.files);
+  assert.equal(overview.holds.bytes, want.bytes);
+  assert.equal(overview.holds.runs, want.runs); // the runs, not the files of the Runs slice
+  assert.deepEqual(overview.fileTypes, want.fileTypes);
+  assert.deepEqual(overview.holds, {...want.fileTypes, runs: want.runs, files: want.files, bytes: want.bytes});
+  assert.deepEqual(overview.recent, want.recent);
+  assert.ok(!JSON.stringify(overview).includes(hub));
+});
+
+test('readHubOverviewFallback has no cap on the files it counts', t => {
+  const hub = makeTempHub(t);
+  mkdirSync(join(hub, 'many'));
+  for (let i = 0; i < 50_010; i++) writeFileSync(join(hub, 'many', `${i}.txt`), '');
+  const overview = readHubOverviewFallback(hub);
+  assert.equal(overview.holds.files, 50_010);
+  assert.equal(overview.fileTypes.others, 50_010);
+  assert.equal(overview.recent.length, 20);
 });
 
 test('sanitizeHostPaths, isPathWithinRoot, and withRecentHub behave strictly', () => {
