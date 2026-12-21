@@ -392,14 +392,7 @@ export function Packages({
       </div>
       {from && <InstallFrom run={run} onClose={() => setFrom(false)} />}
       {making && (
-        <MakeDialog
-          client={client}
-          status={status}
-          act={act}
-          show={show}
-          onClose={() => setMaking(false)}
-          onShow={n => (setTab('installed'), setPick(n))}
-        />
+        <MakeDialog client={client} show={show} onClose={() => setMaking(false)} onShow={n => (setTab('installed'), setPick(n))} />
       )}
     </div>
   );
