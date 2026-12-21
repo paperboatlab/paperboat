@@ -12,6 +12,7 @@ export type PackageStation = {
   current: () => boolean;
 };
 export type RunningStation = {engine: string; port: number; path?: string; version?: string; sha256?: string};
+export type StationDiscovery = {discover(rows: readonly unknown[]): Promise<Map<string, StationMetadata>>};
 
 // Consume the operator's private bindings before child processes inherit the environment.
 export function takeBindings(env: NodeJS.ProcessEnv): string | undefined {
@@ -99,17 +100,26 @@ export async function provision(raw: string | undefined, root: string, hub: stri
   return stations;
 }
 
-export function runningStations(scratchpad: number | undefined, packages: readonly PackageStation[]): RunningStation[] {
+export function runningStations(
+  scratchpad: number | undefined,
+  packages: readonly PackageStation[],
+  dynamic: readonly PackageStation[] = [],
+): RunningStation[] {
   return [
     ...(scratchpad === undefined ? [] : [{engine: 'scratchpad', port: scratchpad}]),
-    ...packages
+    ...[...packages, ...dynamic]
       .filter(station => station.current())
       .map(({path, metadata, port}) => ({engine: metadata.name, port, path, version: metadata.version, sha256: metadata.sha256})),
   ];
 }
 
 // Keep the engine's guest visibility filter. Never add a row that was not returned by the app.
-export async function listPackages(reply: IncomingMessage, res: ServerResponse, stations: readonly PackageStation[]) {
+export async function listPackages(
+  reply: IncomingMessage,
+  res: ServerResponse,
+  stations: readonly PackageStation[],
+  discovery?: StationDiscovery,
+): Promise<Map<string, StationMetadata>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const part of reply) {
@@ -119,13 +129,24 @@ export async function listPackages(reply: IncomingMessage, res: ServerResponse, 
   }
   const rows = JSON.parse(Buffer.concat(chunks).toString());
   if (!Array.isArray(rows)) throw Error('Invalid hub listing');
-  const current = new Map(stations.filter(station => station.current()).map(station => [station.path, station]));
+  const visible = new Map<string, StationMetadata>();
+  for (const station of stations) if (station.current()) visible.set(station.path, station.metadata);
+  try {
+    for (const [path, metadata] of (await discovery?.discover(rows)) ?? []) visible.set(path, metadata);
+  } catch {
+    // Station discovery is optional to the ordinary shared file listing.
+  }
+  const authorized = new Map<string, StationMetadata>();
   for (const row of rows) {
     if (row?.kind !== 'file' || typeof row?.path !== 'string') continue;
-    const station = current.get(row.path);
-    if (station) row.station = station.metadata;
+    const metadata = visible.get(row.path);
+    if (metadata) {
+      row.station = metadata;
+      authorized.set(row.path, metadata);
+    }
   }
   const id = reply.headers['x-paperboat-server'];
   if (id) res.setHeader('x-paperboat-server', id);
   res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(rows));
+  return authorized;
 }

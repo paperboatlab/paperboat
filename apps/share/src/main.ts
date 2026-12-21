@@ -10,6 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {grantFor, startJulix, type Julix} from './julix.ts';
 import {provision, takeBindings} from './station.ts';
+import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
 import {gateway} from './gateway.ts';
 
 const host = '127.0.0.1';
@@ -23,24 +24,27 @@ async function freePort() {
 }
 const children = new Set<ChildProcess>();
 let julix: Julix | undefined;
+let stations: StationLifecycle | undefined;
 let stopping = false;
 function stop(status: number) {
   if (stopping) return;
   stopping = true;
   julix?.close();
-  for (const child of children) child.kill();
+  const pending = [...children].map(child => {
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    const exited = once(child, 'exit').then(() => undefined);
+    child.kill();
+    return exited;
+  });
+  pending.push(stations?.close() ?? Promise.resolve());
   const timer = setTimeout(() => {
     for (const child of children) child.kill('SIGKILL');
     process.exit(status);
-  }, 2000);
-  if (!children.size) process.exit(status);
-  for (const child of children)
-    child.once('exit', () => {
-      if (!children.size) {
-        clearTimeout(timer);
-        process.exit(status);
-      }
-    });
+  }, 4000);
+  void Promise.all(pending).then(() => {
+    clearTimeout(timer);
+    process.exit(status);
+  });
 }
 process.once('SIGTERM', () => stop(0));
 process.once('SIGINT', () => stop(0));
@@ -55,6 +59,8 @@ async function start() {
   const hub = peek(root);
   if (!hub?.id || !hub.name) throw Error('Choose a registered hub folder.');
   const packages = await provision(takeBindings(process.env), root, hub.id);
+  const paperboatBin = process.env.PAPERBOAT_BIN;
+  if (paperboatBin) stations = new StationLifecycle(root, join(simp, 'bin/simplicial-engine'), installedStationHost(paperboatBin), simp);
   for (const packageStation of packages) {
     const url = 'http://' + host + ':' + packageStation.port + '/paperboat/station.js';
     for (const authenticated of [false, true]) {
@@ -88,6 +94,7 @@ async function start() {
         ports,
         station,
         packages,
+        stations,
         julix,
         readCode: () => ((julix || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
       },

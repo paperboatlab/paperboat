@@ -4,14 +4,22 @@ import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {createHash, randomBytes} from 'node:crypto';
-import {mkdtempSync, rmSync, writeFileSync, symlinkSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {provision, runningStations, takeBindings, type PackageStation} from '../src/station.ts';
+import {StationLifecycle} from '../src/station-lifecycle.ts';
 import {gateway} from '../src/gateway.ts';
 import {grantFor, type Julix} from '../src/julix.ts';
 
-async function start(t: import('node:test').TestContext, lifetime?: number, mount = false, packages: PackageStation[] = []) {
+async function start(
+  t: import('node:test').TestContext,
+  lifetime?: number,
+  mount = false,
+  packages: PackageStation[] = [],
+  stations?: StationLifecycle,
+) {
   const host = '127.0.0.1';
   const revoked: string[] = [];
   const upgrades: http.IncomingMessage[] = [];
@@ -73,7 +81,7 @@ async function start(t: import('node:test').TestContext, lifetime?: number, moun
         close() {},
       }
     : undefined;
-  const a = {...(await make('a')), julix, packages, station: await backend()},
+  const a = {...(await make('a')), julix, packages, stations, station: await backend()},
     b = await make('b');
   const probe = http.createServer().listen(0, host);
   await once(probe, 'listening');
@@ -295,6 +303,105 @@ async function stationEndpoint(t: import('node:test').TestContext, token: string
   return {port: (server.address() as AddressInfo).port, received};
 }
 
+const testCrcTable = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < table.length; i++) {
+    let crc = i;
+    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+    table[i] = crc >>> 0;
+  }
+  return table;
+})();
+
+function testCrc(data: Buffer) {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = (testCrcTable[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zip(entries: Record<string, Buffer>) {
+  const local: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const [name, data] of Object.entries(entries)) {
+    const fileName = Buffer.from(name);
+    const crc = testCrc(data);
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(0, 6);
+    header.writeUInt16LE(0, 8);
+    header.writeUInt32LE(crc, 14);
+    header.writeUInt32LE(data.length, 18);
+    header.writeUInt32LE(data.length, 22);
+    header.writeUInt16LE(fileName.length, 26);
+    local.push(header, fileName, data);
+    const item = Buffer.alloc(46);
+    item.writeUInt32LE(0x02014b50, 0);
+    item.writeUInt16LE(0x0314, 4);
+    item.writeUInt16LE(20, 6);
+    item.writeUInt16LE(0, 8);
+    item.writeUInt16LE(0, 10);
+    item.writeUInt32LE(crc, 16);
+    item.writeUInt32LE(data.length, 20);
+    item.writeUInt32LE(data.length, 24);
+    item.writeUInt16LE(fileName.length, 28);
+    item.writeUInt32LE(0x81a40000, 38);
+    item.writeUInt32LE(offset, 42);
+    central.push(item, fileName);
+    offset += header.length + fileName.length + data.length;
+  }
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(entries).length, 8);
+  end.writeUInt16LE(Object.keys(entries).length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, directory, end]);
+}
+
+function makePst(root: string, file: string, name: string, version: string, failReader = false) {
+  const module = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  const packageJson = Buffer.from(
+    JSON.stringify({
+      name,
+      version,
+      testFail: failReader,
+      module: {path: 'station.wasm', sha256: createHash('sha256').update(module).digest('hex'), abi: 2},
+    }),
+  );
+  const manifest = Buffer.from(
+    `[station]\nname = ${JSON.stringify(name)}\nversion = ${JSON.stringify(version)}\ndescriptor = "descriptor.toml"\n`,
+  );
+  const archive = join(root, ...file.split('/'));
+  mkdirSync(join(archive, '..'), {recursive: true});
+  writeFileSync(
+    archive,
+    zip({'PACKAGE.json': packageJson, 'station.toml': manifest, 'descriptor.toml': Buffer.from('[station]\n'), 'station.wasm': module}),
+  );
+  return {archive, sha256: createHash('sha256').update(readFileSync(archive)).digest('hex')};
+}
+
+function fakeRuntime(home: string, log: string) {
+  const app = join(home, 'apps', 'simplicial');
+  const engine = join(app, 'bin', 'simplicial-engine');
+  const station = join(home, 'bin', 'paperboat-station');
+  mkdirSync(join(app, 'bin'), {recursive: true});
+  mkdirSync(join(home, 'bin'), {recursive: true});
+  writeFileSync(
+    engine,
+    `#!/usr/bin/env node\nconst fs=require('node:fs');const a=process.argv.slice(2);const archive=a[1];const dest=a[a.indexOf('--dir')+1];const bytes=fs.readFileSync(archive);const at=bytes.indexOf(Buffer.from('PACKAGE.json'));if(at<30)process.exit(2);const extra=bytes.readUInt16LE(at-2);const size=bytes.readUInt32LE(at-12);const meta=JSON.parse(bytes.subarray(at+Buffer.from('PACKAGE.json').length+extra,at+Buffer.from('PACKAGE.json').length+extra+size).toString('utf8'));if(meta.testFail)process.exit(1);fs.mkdirSync(dest,{recursive:true});fs.writeFileSync(dest+'/station.wasm',Buffer.from([0,97,115,109,1,0,0,0]));fs.writeFileSync(dest+'/descriptor.toml','[station]\\n');fs.writeFileSync(dest+'/station.toml','[station]\\nname = '+JSON.stringify(meta.name)+'\\nversion = '+JSON.stringify(meta.version)+'\\ndescriptor = "descriptor.toml"\\n');process.stdout.write(JSON.stringify({event:'result',ok:true,name:meta.name,version:meta.version})+'\\n');\n`,
+  );
+  writeFileSync(
+    station,
+    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');const server=http.createServer((req,res)=>{if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
+  );
+  chmodSync(engine, 0o755);
+  chmodSync(station, 0o755);
+  return {app, engine, station};
+}
+
 test('operator bindings are consumed before child processes inherit the environment', () => {
   const env = {PAPERBOAT_SHARE_STATIONS: 'private configuration'} as NodeJS.ProcessEnv;
   assert.equal(takeBindings(env), 'private configuration');
@@ -428,4 +535,186 @@ test('two approved stations stay isolated from the default scratchpad', async t 
   assert.equal((await fetch(app + '/', {headers: {cookie}})).status, 401);
   await twoClosed;
   await post('/auth/sign-out', new URLSearchParams(), cookie);
+});
+
+test('visible station packages start on demand, refresh on export, and retire on invalidation', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'shared-discovery-'));
+  const home = mkdtempSync(join(tmpdir(), 'shared-station-home-'));
+  const log = join(home, 'station-starts.txt');
+  const runtime = fakeRuntime(home, log);
+  makePst(root, 'one.pst', 'one', '1.0');
+  makePst(root, 'two.pst', 'two', '1.0');
+  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app);
+  t.after(async () => {
+    await stations.close();
+    rmSync(root, {recursive: true, force: true});
+    rmSync(home, {recursive: true, force: true});
+  });
+  const {origin, base, login, a} = await start(t, undefined, false, [], stations);
+  const app = base + '/simplicial';
+  const firstUser = await login();
+  const secondUser = await login();
+  const files = async (cookie: string) =>
+    (await fetch(app + '/__paperboat/hub/files', {headers: {cookie}})).json() as Promise<
+      {kind: string; path: string; station?: {name: string; version: string; sha256: string}}[]
+    >;
+  const select = (cookie: string, path: string, sha256: string) =>
+    fetch(app + '/__paperboat/station/start?' + new URLSearchParams({hub: 'a', path, sha256}), {
+      method: 'POST',
+      headers: {cookie, origin, 'x-paperboat-page': '1'},
+    });
+  const rows = await files(firstUser);
+  const peerRows = await files(secondUser);
+  const one = rows.find(row => row.path === 'one.pst')?.station;
+  const two = rows.find(row => row.path === 'two.pst')?.station;
+  assert.ok(one && two);
+  assert.deepEqual(peerRows.find(row => row.path === 'one.pst')?.station, one);
+  assert.equal(rows.find(row => row.path === 'unapproved.pst')?.station, undefined);
+  assert.deepEqual(await (await fetch(app + '/__paperboat/stations', {headers: {cookie: firstUser}})).json(), [
+    {engine: 'scratchpad', port: a.station},
+  ]);
+  assert.equal((await select(firstUser, 'unapproved.pst', '0'.repeat(64))).status, 403);
+  assert.equal((await select(firstUser, '../one.pst', one.sha256)).status, 403);
+
+  const [oneFirst, onePeer] = await Promise.all([select(firstUser, 'one.pst', one.sha256), select(secondUser, 'one.pst', one.sha256)]);
+  assert.equal(oneFirst.status, 200);
+  assert.equal(onePeer.status, 200);
+  const onePort = ((await oneFirst.json()) as {port: number}).port;
+  assert.equal(((await onePeer.json()) as {port: number}).port, onePort);
+  const twoStarted = await select(secondUser, 'two.pst', two.sha256);
+  assert.equal(twoStarted.status, 200);
+  const twoPort = ((await twoStarted.json()) as {port: number}).port;
+  assert.notEqual(twoPort, onePort);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 2);
+  const active = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+    port: number;
+  }[];
+  assert.deepEqual(
+    active.map(station => station.port),
+    [a.station, onePort, twoPort],
+  );
+
+  const stationUrl = (port: number) => '/h/a/simplicial/ws/station/' + port;
+  const connect = (port: number, cookie: string) =>
+    new Promise<import('node:stream').Duplex | null>(resolve => {
+      http
+        .get(origin + stationUrl(port), {
+          headers: {
+            cookie,
+            origin,
+            upgrade: 'websocket',
+            connection: 'upgrade',
+            'sec-websocket-key': randomBytes(16).toString('base64'),
+            'sec-websocket-version': '13',
+          },
+        })
+        .once('upgrade', (_, socket) => resolve(socket))
+        .once('response', response => {
+          response.resume();
+          resolve(null);
+        })
+        .once('error', () => resolve(null));
+    });
+  const oneSocket = await connect(onePort, firstUser);
+  const onePeerSocket = await connect(onePort, secondUser);
+  assert.ok(oneSocket && onePeerSocket);
+  oneSocket.resume();
+  onePeerSocket.resume();
+  const firstClosed = once(oneSocket, 'close');
+  await fetch(base + '/auth/sign-out', {method: 'POST', headers: {cookie: firstUser, origin}, redirect: 'manual'});
+  await firstClosed;
+  assert.equal(onePeerSocket.destroyed, false);
+
+  const replacement = makePst(root, 'one.pst', 'one', '2.0');
+  const peerClosed = once(onePeerSocket, 'close');
+  assert.equal((await select(secondUser, 'one.pst', one.sha256)).status, 409);
+  const replacementRows = await files(secondUser);
+  const replacementMeta = replacementRows.find(row => row.path === 'one.pst')?.station;
+  assert.ok(replacementMeta);
+  assert.equal(replacementMeta.sha256, replacement.sha256);
+  await peerClosed;
+  const newOne = await select(secondUser, 'one.pst', replacementMeta.sha256);
+  assert.equal(newOne.status, 200);
+  await newOne.json();
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 3);
+
+  const invalid = makePst(root, 'one.pst', 'one', '3.0', true);
+  const invalidRows = await files(secondUser);
+  assert.equal(invalidRows.find(row => row.path === 'one.pst')?.station?.sha256, invalid.sha256);
+  assert.equal((await select(secondUser, 'one.pst', invalid.sha256)).status, 422);
+  assert.equal(
+    ((await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {path?: string}[]).some(
+      station => station.path === 'one.pst',
+    ),
+    false,
+  );
+
+  const availableEngine = readFileSync(runtime.engine, 'utf8');
+  const unavailable = makePst(root, 'one.pst', 'one', '4.0');
+  const unavailableRows = await files(secondUser);
+  assert.equal(unavailableRows.find(row => row.path === 'one.pst')?.station?.sha256, unavailable.sha256);
+  unlinkSync(runtime.engine);
+  assert.equal((await select(secondUser, 'one.pst', unavailable.sha256)).status, 503);
+  writeFileSync(runtime.engine, availableEngine);
+  chmodSync(runtime.engine, 0o755);
+  const available = await select(secondUser, 'one.pst', unavailable.sha256);
+  assert.equal(available.status, 200);
+  await available.json();
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 4);
+
+  const crashedPid = Number(readFileSync(log, 'utf8').trim().split('\n').at(-1));
+  process.kill(crashedPid, 'SIGTERM');
+  await delay(50);
+  const restarted = await select(secondUser, 'one.pst', unavailable.sha256);
+  assert.equal(restarted.status, 200);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 5);
+
+  const twoSocket = await connect(twoPort, secondUser);
+  assert.ok(twoSocket);
+  twoSocket.resume();
+  const twoClosed = once(twoSocket, 'close');
+  unlinkSync(join(root, 'two.pst'));
+  const removedRows = await files(secondUser);
+  assert.equal(removedRows.find(row => row.path === 'two.pst')?.station, undefined);
+  await twoClosed;
+  const afterRemoval = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    engine: string;
+    path?: string;
+    port: number;
+  }[];
+  assert.ok(afterRemoval.some(station => station.engine === 'scratchpad' && station.port === a.station));
+  assert.equal(
+    afterRemoval.some(station => station.path === 'two.pst'),
+    false,
+  );
+
+  const oneAfterCrash = (await files(secondUser)).find(row => row.path === 'one.pst')?.station;
+  assert.ok(oneAfterCrash);
+  const oneActive = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+    port: number;
+  }[];
+  const livePort = oneActive.find(station => station.path === 'one.pst')?.port;
+  assert.ok(livePort);
+  const partialSocket = await connect(livePort, secondUser);
+  assert.ok(partialSocket);
+  partialSocket.resume();
+  const partialClosed = once(partialSocket, 'close');
+  writeFileSync(join(root, 'one.pst'), 'partial station export');
+  const partialRows = await files(secondUser);
+  assert.equal(partialRows.find(row => row.path === 'one.pst')?.station, undefined);
+  await partialClosed;
+  const afterPartial = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+  }[];
+  assert.equal(
+    afterPartial.some(station => station.path === 'one.pst'),
+    false,
+  );
+
+  await stations.close();
+  assert.deepEqual(await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json(), [
+    {engine: 'scratchpad', port: a.station},
+  ]);
 });
