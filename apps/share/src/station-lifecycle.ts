@@ -2,24 +2,25 @@ import {createHash, randomBytes} from 'node:crypto';
 import {spawn, type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync, realpathSync, statSync} from 'node:fs';
-import {mkdir, mkdtemp, open, realpath, rm, rmdir, stat} from 'node:fs/promises';
+import {mkdir, mkdtemp, open, readFile, realpath, rm, rmdir, stat} from 'node:fs/promises';
 import net from 'node:net';
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
-import {inspectPst, snapshotKey, type FileSnapshot, type PstMetadata} from './pst.ts';
+import {parse} from 'smol-toml';
+import {inspectPst, safeHubPath, snapshotKey, type FileSnapshot} from './pst.ts';
 import type {PackageStation, StationMetadata} from './station.ts';
 
 const host = '127.0.0.1';
-const maxPackages = 64;
 const maxRunning = 8;
 const maxStarts = 2;
+const maxStagedPackageBytes = 512n * 1024n * 1024n;
 const unpackTimeoutMs = 60_000;
 const hostReadyTimeoutMs = 10_000;
 
 type PackageRecord = {
   path: string;
-  info: PstMetadata;
+  metadata: StationMetadata;
   snapshot: FileSnapshot;
   binding?: PackageStation;
   child?: ChildProcess;
@@ -38,23 +39,6 @@ export class StationStartError extends Error {
     super(message);
     this.status = status;
   }
-}
-
-function safeHubPath(root: string, path: string) {
-  if (
-    !path ||
-    path.startsWith('/') ||
-    path.includes('\\') ||
-    /[\p{C}:]/u.test(path) ||
-    !path.toLowerCase().endsWith('.pst') ||
-    path.split('/').some(part => !part || part === '.' || part === '..')
-  )
-    throw new StationStartError('Package is not an authorized hub path', 403);
-  const file = resolve(root, ...path.split('/'));
-  const fromRoot = relative(root, file);
-  if (!fromRoot || fromRoot === '..' || fromRoot.startsWith('..' + '/') || isAbsolute(fromRoot))
-    throw new StationStartError('Package is not an authorized hub path', 403);
-  return file;
 }
 
 function currentSnapshot(file: string, root: string, snapshot: FileSnapshot) {
@@ -101,8 +85,9 @@ async function copyVerifiedArchive(source: string, destination: string, expected
       mtimeNs: before.mtimeNs,
       ctimeNs: before.ctimeNs,
     };
-    if (!before.isFile() || snapshotKey(beforeSnapshot) !== snapshotKey(expected) || before.size > 512n * 1024n * 1024n)
+    if (!before.isFile() || snapshotKey(beforeSnapshot) !== snapshotKey(expected))
       throw new StationStartError('Station package changed after resolution', 409);
+    if (before.size > maxStagedPackageBytes) throw new StationStartError('Station package exceeds the shared host size limit', 413);
     const hash = createHash('sha256');
     const buffer = Buffer.allocUnsafe(1024 * 1024);
     let position = 0;
@@ -163,10 +148,6 @@ async function stopChild(child: ChildProcess) {
   }
 }
 
-function stationMetadata(info: PstMetadata): StationMetadata {
-  return {name: info.name, version: info.version, sha256: info.sha256};
-}
-
 // One manager per hub coalesces starts and owns each host and extracted package directory.
 export class StationLifecycle {
   private readonly records = new Map<string, PackageRecord>();
@@ -187,46 +168,34 @@ export class StationLifecycle {
   }
 
   async discover(rows: readonly unknown[]): Promise<Map<string, StationMetadata>> {
-    const paths = new Set<string>();
+    const listed = new Map<string, {name: string; version: string}>();
     for (const row of rows) {
-      const path = (row as {kind?: unknown; path?: unknown} | null)?.kind === 'file' ? (row as {path?: unknown}).path : undefined;
-      if (typeof path === 'string' && path.toLowerCase().endsWith('.pst') && paths.size < maxPackages) paths.add(path);
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+      const file = row as {kind?: unknown; path?: unknown; station?: unknown};
+      if (file.kind !== 'file' || typeof file.path !== 'string' || !file.path.toLowerCase().endsWith('.pst')) continue;
+      if (!file.station || typeof file.station !== 'object' || Array.isArray(file.station)) continue;
+      const station = file.station as {name?: unknown; version?: unknown};
+      if (typeof station.name !== 'string' || !station.name || typeof station.version !== 'string') continue;
+      listed.set(file.path, {name: station.name, version: station.version});
     }
-    for (const path of this.records.keys()) if (!paths.has(path)) this.retire(path);
+    for (const path of this.records.keys()) if (!listed.has(path)) this.retire(path);
     const found = new Map<string, StationMetadata>();
-    let inspectedBytes = 0;
-    for (const path of paths) {
+    for (const [path, identity] of listed) {
       try {
-        const file = safeHubPath(this.root, path);
-        if (!samePath(await realpath(file), file)) throw new StationStartError('Package is not an authorized hub path', 403);
-        const fileStat = await stat(file, {bigint: true});
-        const snapshot: FileSnapshot = {
-          dev: fileStat.dev,
-          ino: fileStat.ino,
-          size: fileStat.size,
-          mtimeNs: fileStat.mtimeNs,
-          ctimeNs: fileStat.ctimeNs,
-        };
+        safeHubPath(this.root, path);
+        const file = await this.inspect(path);
         let record = this.records.get(path);
-        if (!record || snapshotKey(record.snapshot) !== snapshotKey(snapshot)) {
-          inspectedBytes += Number(snapshot.size);
-          if (inspectedBytes > 2 * 1024 * 1024 * 1024) {
-            this.retire(path);
-            continue;
-          }
-          const inspected = await this.inspect(path);
-          record = this.records.get(path);
-          if (record && record.info.sha256 !== inspected.metadata.sha256) this.retire(path);
-          record = this.records.get(path);
-          if (record) {
-            record.info = inspected.metadata;
-            record.snapshot = inspected.snapshot;
-          } else {
-            record = {path, info: inspected.metadata, snapshot: inspected.snapshot, retired: false};
-            this.records.set(path, record);
-          }
+        if (record && record.metadata.sha256 !== file.sha256) this.retire(path);
+        record = this.records.get(path);
+        const metadata = {name: identity.name, version: identity.version, sha256: file.sha256};
+        if (record) {
+          record.metadata = metadata;
+          record.snapshot = file.snapshot;
+        } else {
+          record = {path, metadata, snapshot: file.snapshot, retired: false};
+          this.records.set(path, record);
         }
-        if (record && !record.retired) found.set(path, stationMetadata(record.info));
+        found.set(path, metadata);
       } catch {
         this.retire(path);
       }
@@ -247,21 +216,22 @@ export class StationLifecycle {
   }
 
   async start(path: string, expectedDigest: string): Promise<PackageStation> {
-    const file = safeHubPath(this.root, path);
     if (!/^[a-f0-9]{64}$/.test(expectedDigest)) throw new StationStartError('Package identity is missing', 409);
-    let inspected: {metadata: PstMetadata; snapshot: FileSnapshot};
+    const record = this.records.get(path);
+    if (!record) throw new StationStartError('Station package needs a fresh hub listing', 409);
+    let inspected: Awaited<ReturnType<typeof inspectPst>>;
     try {
       inspected = await this.inspect(path);
     } catch {
       this.retire(path);
       throw new StationStartError('Station package is invalid or unavailable', 422);
     }
-    let record = this.records.get(path);
-    if (record && record.info.sha256 !== inspected.metadata.sha256) this.retire(path);
-    record = this.records.get(path);
-    if (expectedDigest !== inspected.metadata.sha256) throw new StationStartError('Station package changed after resolution', 409);
+    if (record.metadata.sha256 !== inspected.sha256 || expectedDigest !== inspected.sha256) {
+      this.retire(path);
+      throw new StationStartError('Station package changed after resolution', 409);
+    }
+    record.snapshot = inspected.snapshot;
     if (record?.binding && this.current(record)) {
-      record.snapshot = inspected.snapshot;
       return record.binding;
     }
     if (record?.starting) return record.starting;
@@ -269,15 +239,7 @@ export class StationLifecycle {
     if (this.inFlight >= maxStarts) throw new StationStartError('Shared station host capacity is busy', 503);
     if (!existsSync(this.engine) || !existsSync(this.hostProgram))
       throw new StationStartError('The installed station runtime is unavailable', 503);
-    if (!record) {
-      record = {path, info: inspected.metadata, snapshot: inspected.snapshot, retired: false};
-      this.records.set(path, record);
-    } else {
-      record.info = inspected.metadata;
-      record.snapshot = inspected.snapshot;
-      record.retired = false;
-    }
-    record.starting = this.launch(record, file);
+    record.starting = this.launch(record, inspected.file);
     return record.starting;
   }
 
@@ -341,17 +303,17 @@ export class StationLifecycle {
       await mkdir(this.workspaceRoot, {recursive: true, mode: 0o700});
       workspace = await mkdtemp(join(this.workspaceRoot, 'station-'));
       const sourceCopy = join(workspace, 'package.pst');
-      await copyVerifiedArchive(archive, sourceCopy, record.snapshot, record.info.sha256);
+      await copyVerifiedArchive(archive, sourceCopy, record.snapshot, record.metadata.sha256);
       const destination = join(workspace, 'station');
-      const unpacked = await this.unpack(sourceCopy, destination, record);
+      await this.unpack(sourceCopy, destination, record);
       await rm(sourceCopy, {force: true});
-      if (!unpacked || unpacked.name !== record.info.name || unpacked.version !== record.info.version)
-        throw new StationStartError('Station package identity failed verification', 422);
       if (record.retired || this.records.get(record.path) !== record || !currentSnapshot(archive, this.root, record.snapshot))
         throw new StationStartError('Station package changed while starting', 409);
-      const module = this.extractedPath(destination, record.info.module);
-      const descriptor = this.extractedPath(destination, record.info.descriptor);
-      if (!existsSync(module) || !existsSync(descriptor)) throw new StationStartError('Verified station files are unavailable', 422);
+      const module = this.extractedPath(destination, 'station.wasm');
+      const descriptor = await this.descriptorPath(destination);
+      const [moduleStat, descriptorStat] = await Promise.all([stat(module), stat(descriptor)]).catch(() => []);
+      if (!moduleStat?.isFile() || !descriptorStat?.isFile())
+        throw new StationStartError('Verified WASM station files are unavailable', 422);
       const token = randomBytes(32).toString('hex');
       const port = await freePort();
       child = spawn(this.hostProgram, ['--module', module, '--descriptor', descriptor, '--port', String(port)], {
@@ -384,7 +346,7 @@ export class StationLifecycle {
         throw new StationStartError('Station host stopped while starting', 503);
       const binding: PackageStation = {
         path: record.path,
-        metadata: stationMetadata(record.info),
+        metadata: record.metadata,
         port,
         token,
         current: () => this.current(record),
@@ -449,15 +411,13 @@ export class StationLifecycle {
         .split(/\r?\n/)
         .map(line => {
           try {
-            return JSON.parse(line) as {event?: string; ok?: boolean; name?: string; version?: string};
+            return JSON.parse(line) as {event?: string; ok?: boolean};
           } catch {
             return undefined;
           }
         })
         .findLast(row => row?.event === 'result');
-      if (!result?.ok || typeof result.name !== 'string' || typeof result.version !== 'string')
-        throw new StationStartError('Station package verification failed', 422);
-      return {name: result.name, version: result.version};
+      if (!result?.ok) throw new StationStartError('Station package verification failed', 422);
     } catch (error) {
       if (error instanceof StationStartError) throw error;
       throw new StationStartError('Station package reader is unavailable', 503);
@@ -486,6 +446,14 @@ export class StationLifecycle {
   }
 
   private extractedPath(workspace: string, relativePath: string) {
+    if (
+      !relativePath ||
+      relativePath.startsWith('/') ||
+      relativePath.includes('\\') ||
+      /[\p{C}:]/u.test(relativePath) ||
+      relativePath.split('/').some(part => !part || part === '.' || part === '..')
+    )
+      throw new StationStartError('Station package path is unsafe', 422);
     const path = resolve(workspace, ...relativePath.split('/'));
     const fromRoot = relative(workspace, path);
     if (!fromRoot || fromRoot === '..' || fromRoot.startsWith('..' + '/') || isAbsolute(fromRoot))
@@ -496,6 +464,23 @@ export class StationLifecycle {
       if (error instanceof StationStartError) throw error;
     }
     return path;
+  }
+
+  private async descriptorPath(workspace: string) {
+    const manifestPath = this.extractedPath(workspace, 'station.toml');
+    const file = await stat(manifestPath, {bigint: true}).catch(() => undefined);
+    if (!file?.isFile() || file.size > 1024n * 1024n) throw new StationStartError('Station manifest is unavailable', 422);
+    let manifest: Record<string, unknown>;
+    try {
+      manifest = parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
+    } catch {
+      throw new StationStartError('Station manifest is invalid', 422);
+    }
+    const station = manifest.station;
+    if (!station || typeof station !== 'object' || Array.isArray(station)) throw new StationStartError('Station manifest is invalid', 422);
+    const path = (station as Record<string, unknown>).descriptor ?? 'descriptor.toml';
+    if (typeof path !== 'string') throw new StationStartError('Station descriptor path is invalid', 422);
+    return this.extractedPath(workspace, path);
   }
 
   private hostEnvironment() {

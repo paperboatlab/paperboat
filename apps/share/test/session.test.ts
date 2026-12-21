@@ -5,7 +5,7 @@ import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {createHash, randomBytes} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
-import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync, symlinkSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {provision, runningStations, takeBindings, type PackageStation} from '../src/station.ts';
@@ -19,6 +19,11 @@ async function start(
   mount = false,
   packages: PackageStation[] = [],
   stations?: StationLifecycle,
+  hubFiles: () => {kind: string; path: string; station?: {name: string; version: string}}[] = () => [
+    {kind: 'file', path: 'one.pst'},
+    {kind: 'file', path: 'two.pst'},
+    {kind: 'file', path: 'unapproved.pst'},
+  ],
 ) {
   const host = '127.0.0.1';
   const revoked: string[] = [];
@@ -37,13 +42,7 @@ async function start(
         }
         if (req.url?.startsWith('/__paperboat/hub/files')) {
           res.setHeader('X-Paperboat-Server', 'test');
-          res.end(
-            JSON.stringify([
-              {kind: 'file', path: 'one.pst'},
-              {kind: 'file', path: 'two.pst'},
-              {kind: 'file', path: 'unapproved.pst'},
-            ]),
-          );
+          res.end(JSON.stringify(hubFiles()));
           return;
         }
         res.end(JSON.stringify(req.headers));
@@ -361,25 +360,23 @@ function zip(entries: Record<string, Buffer>) {
   return Buffer.concat([...local, directory, end]);
 }
 
-function makePst(root: string, file: string, name: string, version: string, failReader = false) {
+function makePst(root: string, file: string, name: string, version: string, failReader = false, withWasm = true) {
   const module = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
-  const packageJson = Buffer.from(
-    JSON.stringify({
-      name,
-      version,
-      testFail: failReader,
-      module: {path: 'station.wasm', sha256: createHash('sha256').update(module).digest('hex'), abi: 2},
-    }),
-  );
+  const metadata: Record<string, unknown> = {name, version, testFail: failReader, testHasWasm: withWasm};
+  if (withWasm) metadata.module = {path: 'station.wasm', sha256: createHash('sha256').update(module).digest('hex'), abi: 2};
+  const packageJson = Buffer.from(JSON.stringify(metadata));
   const manifest = Buffer.from(
     `[station]\nname = ${JSON.stringify(name)}\nversion = ${JSON.stringify(version)}\ndescriptor = "descriptor.toml"\n`,
   );
   const archive = join(root, ...file.split('/'));
   mkdirSync(join(archive, '..'), {recursive: true});
-  writeFileSync(
-    archive,
-    zip({'PACKAGE.json': packageJson, 'station.toml': manifest, 'descriptor.toml': Buffer.from('[station]\n'), 'station.wasm': module}),
-  );
+  const entries: Record<string, Buffer> = {
+    'PACKAGE.json': packageJson,
+    'station.toml': manifest,
+    'descriptor.toml': Buffer.from('[station]\n'),
+  };
+  if (withWasm) entries['station.wasm'] = module;
+  writeFileSync(archive, zip(entries));
   return {archive, sha256: createHash('sha256').update(readFileSync(archive)).digest('hex')};
 }
 
@@ -391,7 +388,7 @@ function fakeRuntime(home: string, log: string) {
   mkdirSync(join(home, 'bin'), {recursive: true});
   writeFileSync(
     engine,
-    `#!/usr/bin/env node\nconst fs=require('node:fs');const a=process.argv.slice(2);const archive=a[1];const dest=a[a.indexOf('--dir')+1];const bytes=fs.readFileSync(archive);const at=bytes.indexOf(Buffer.from('PACKAGE.json'));if(at<30)process.exit(2);const extra=bytes.readUInt16LE(at-2);const size=bytes.readUInt32LE(at-12);const meta=JSON.parse(bytes.subarray(at+Buffer.from('PACKAGE.json').length+extra,at+Buffer.from('PACKAGE.json').length+extra+size).toString('utf8'));if(meta.testFail)process.exit(1);fs.mkdirSync(dest,{recursive:true});fs.writeFileSync(dest+'/station.wasm',Buffer.from([0,97,115,109,1,0,0,0]));fs.writeFileSync(dest+'/descriptor.toml','[station]\\n');fs.writeFileSync(dest+'/station.toml','[station]\\nname = '+JSON.stringify(meta.name)+'\\nversion = '+JSON.stringify(meta.version)+'\\ndescriptor = "descriptor.toml"\\n');process.stdout.write(JSON.stringify({event:'result',ok:true,name:meta.name,version:meta.version})+'\\n');\n`,
+    `#!/usr/bin/env node\nconst fs=require('node:fs');const a=process.argv.slice(2);const archive=a[1];const dest=a[a.indexOf('--dir')+1];const bytes=fs.readFileSync(archive);const at=bytes.indexOf(Buffer.from('PACKAGE.json'));if(at<30)process.exit(2);const extra=bytes.readUInt16LE(at-2);const size=bytes.readUInt32LE(at-12);const meta=JSON.parse(bytes.subarray(at+Buffer.from('PACKAGE.json').length+extra,at+Buffer.from('PACKAGE.json').length+extra+size).toString('utf8'));if(meta.testFail)process.exit(1);fs.mkdirSync(dest,{recursive:true});if(meta.testHasWasm)fs.writeFileSync(dest+'/station.wasm',Buffer.from([0,97,115,109,1,0,0,0]));fs.writeFileSync(dest+'/descriptor.toml','[station]\\n');fs.writeFileSync(dest+'/station.toml','[station]\\nname = '+JSON.stringify(meta.name)+'\\nversion = '+JSON.stringify(meta.version)+'\\ndescriptor = "descriptor.toml"\\n');process.stdout.write(JSON.stringify({event:'result',ok:true,name:meta.name,version:meta.version})+'\\n');\n`,
   );
   writeFileSync(
     station,
@@ -544,13 +541,31 @@ test('visible station packages start on demand, refresh on export, and retire on
   const runtime = fakeRuntime(home, log);
   makePst(root, 'one.pst', 'one', '1.0');
   makePst(root, 'two.pst', 'two', '1.0');
+  makePst(root, 'native.pst', 'native', '1.0', false, false);
+  let hubRows: {kind: string; path: string; station?: {name: string; version: string}}[] = [
+    {kind: 'file', path: 'one.pst', station: {name: 'one', version: '1.0'}},
+    {kind: 'file', path: 'two.pst', station: {name: 'two', version: '1.0'}},
+    {kind: 'file', path: 'native.pst', station: {name: 'native', version: '1.0'}},
+    {kind: 'file', path: 'unapproved.pst'},
+  ];
+  for (let i = 0; i < 65; i++) {
+    const name = `station-${i}`;
+    makePst(root, `${name}.pst`, name, '1.0');
+    hubRows.push({kind: 'file', path: `${name}.pst`, station: {name, version: '1.0'}});
+  }
+  const setStation = (path: string, name: string, version: string) => {
+    hubRows = hubRows.map(row => (row.path === path ? {kind: 'file', path, station: {name, version}} : row));
+  };
+  const clearStation = (path: string) => {
+    hubRows = hubRows.map(row => (row.path === path ? {kind: 'file', path} : row));
+  };
   const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app);
   t.after(async () => {
     await stations.close();
     rmSync(root, {recursive: true, force: true});
     rmSync(home, {recursive: true, force: true});
   });
-  const {origin, base, login, a} = await start(t, undefined, false, [], stations);
+  const {origin, base, login, a} = await start(t, undefined, false, [], stations, () => hubRows);
   const app = base + '/simplicial';
   const firstUser = await login();
   const secondUser = await login();
@@ -570,11 +585,16 @@ test('visible station packages start on demand, refresh on export, and retire on
   assert.ok(one && two);
   assert.deepEqual(peerRows.find(row => row.path === 'one.pst')?.station, one);
   assert.equal(rows.find(row => row.path === 'unapproved.pst')?.station, undefined);
+  assert.equal(rows.filter(row => row.path.startsWith('station-') && row.station).length, 65);
   assert.deepEqual(await (await fetch(app + '/__paperboat/stations', {headers: {cookie: firstUser}})).json(), [
     {engine: 'scratchpad', port: a.station},
   ]);
   assert.equal((await select(firstUser, 'unapproved.pst', '0'.repeat(64))).status, 403);
   assert.equal((await select(firstUser, '../one.pst', one.sha256)).status, 403);
+  const native = rows.find(row => row.path === 'native.pst')?.station;
+  assert.ok(native);
+  assert.equal((await select(firstUser, 'native.pst', native.sha256)).status, 422);
+  assert.equal(existsSync(log), false);
 
   const [oneFirst, onePeer] = await Promise.all([select(firstUser, 'one.pst', one.sha256), select(secondUser, 'one.pst', one.sha256)]);
   assert.equal(oneFirst.status, 200);
@@ -627,6 +647,7 @@ test('visible station packages start on demand, refresh on export, and retire on
   assert.equal(onePeerSocket.destroyed, false);
 
   const replacement = makePst(root, 'one.pst', 'one', '2.0');
+  setStation('one.pst', 'one', '2.0');
   const peerClosed = once(onePeerSocket, 'close');
   assert.equal((await select(secondUser, 'one.pst', one.sha256)).status, 409);
   const replacementRows = await files(secondUser);
@@ -640,6 +661,7 @@ test('visible station packages start on demand, refresh on export, and retire on
   assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 3);
 
   const invalid = makePst(root, 'one.pst', 'one', '3.0', true);
+  setStation('one.pst', 'one', '3.0');
   const invalidRows = await files(secondUser);
   assert.equal(invalidRows.find(row => row.path === 'one.pst')?.station?.sha256, invalid.sha256);
   assert.equal((await select(secondUser, 'one.pst', invalid.sha256)).status, 422);
@@ -652,6 +674,7 @@ test('visible station packages start on demand, refresh on export, and retire on
 
   const availableEngine = readFileSync(runtime.engine, 'utf8');
   const unavailable = makePst(root, 'one.pst', 'one', '4.0');
+  setStation('one.pst', 'one', '4.0');
   const unavailableRows = await files(secondUser);
   assert.equal(unavailableRows.find(row => row.path === 'one.pst')?.station?.sha256, unavailable.sha256);
   unlinkSync(runtime.engine);
@@ -702,6 +725,7 @@ test('visible station packages start on demand, refresh on export, and retire on
   partialSocket.resume();
   const partialClosed = once(partialSocket, 'close');
   writeFileSync(join(root, 'one.pst'), 'partial station export');
+  clearStation('one.pst');
   const partialRows = await files(secondUser);
   assert.equal(partialRows.find(row => row.path === 'one.pst')?.station, undefined);
   await partialClosed;

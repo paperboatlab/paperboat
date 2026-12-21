@@ -143,7 +143,7 @@ export async function listPackages(
     if (metadata) {
       row.station = metadata;
       authorized.set(row.path, metadata);
-    }
+    } else if (row.path.toLowerCase().endsWith('.pst')) delete row.station;
   }
   const id = reply.headers['x-paperboat-server'];
   if (id) res.setHeader('x-paperboat-server', id);
