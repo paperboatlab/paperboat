@@ -295,7 +295,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
               recentHubs={toRecentHubItems(recentHubs)}
               managerOpen={hubManagerOpen}
               expanded={hubManagerOpen}
-              className={scope.kind === 'local' && localHubMissing ? 'is-missing' : undefined}
+              missing={scope.kind === 'local' && localHubMissing}
               onClick={() => setHubManagerOpen(o => !o)}
               onSelectRecent={item => {
                 const entry = recentHubs.find(r =>

@@ -18,9 +18,6 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
 .launcher-logo .launcher-logo-small { display: none; width: 20px; height: 20px; }
 .launcher-hub-slot { justify-self: center; min-width: 0; max-width: 100%; display: flex; align-items: center; justify-content: center; }
 .launcher-bar > .bend { margin-left: 0; justify-self: end; min-width: 0; }
-.launcher-hub-slot .pb-hub-pill-wrap.is-missing .pb-hub-pill { border-color: var(--danger); }
-.launcher-hub-slot .pb-hub-pill-wrap.is-missing .pb-hub-pill-place { color: var(--danger-text); }
-.launcher-hub-slot .pb-hub-pill-wrap.is-missing .pb-hub-pill-place::after { content: " · missing"; }
 @media (width < 820px) {
   .bar .launcher-version { display: none; }
   .launcher-update > span { display: none; }

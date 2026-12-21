@@ -520,7 +520,9 @@ test('missing local folder disables Open in file explorer & Open in Malachite an
     await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toBeDisabled();
     await expect(dialog.getByRole('button', {name: 'Find folder…'})).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.locator('header.bar .pb-hub-pill-wrap.is-missing')).toBeVisible();
+    const missingPill = page.locator('header.bar .pb-hub-pill.is-missing');
+    await expect(missingPill).toBeVisible();
+    await expect(missingPill.locator('.pb-hub-pill-status.is-missing')).toHaveText('missing');
   } finally {
     renameSync(movedA, hubA);
   }
