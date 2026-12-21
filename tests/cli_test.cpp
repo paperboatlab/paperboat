@@ -6056,6 +6056,80 @@ TEST_CASE("package install --hub: recorded from the hub, kept through an update;
   remove_app("demo");
 }
 
+// Malachite 0.14 takes `hub list` and the rest into paperboat (hub.cpp) and keeps three in its commands.toml: the site export and the
+// trust of a hub, which need its code. Added under paperboat's own `hub` word, they run through the app; the ten paperboat has stay
+// its own, with Malachite 0.13 installed (it lists all thirteen) as well.
+TEST_CASE("an installed app adds verbs under paperboat's own hub word: hub site, trust and untrust run through it, the native ten stay native", "[cli][hub-cli]") {
+  const fs::path data = kHome / "data", app = kHome / "apps" / "malachite";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"malachite\"\nrepo = \"x/malachite\"\nlaunch = \"bin/serve\"\nport = 47221\ncommands = []\n";
+  const std::string three =
+      "[[command]]\nid = \"hub.site\"\nname = \"hub site\"\nargs = \"<hub> <folder> [--check]\"\ndesc = \"Export a hub as a site\"\ngroup = \"Hubs\"\n"
+      "[[command]]\nid = \"hub.trust\"\nname = \"hub trust\"\nargs = \"<hub>\"\ndesc = \"Trust a hub\"\ngroup = \"Hubs\"\n"
+      "[[command]]\nid = \"hub.untrust\"\nname = \"hub untrust\"\nargs = \"<hub>\"\ndesc = \"Trust a hub no more\"\ngroup = \"Hubs\"\n";
+  const std::string old_ones =
+      "[[command]]\nid = \"hub.list\"\nname = \"hub list\"\nalias = [\"hubs\"]\ndesc = \"Malachite's own list\"\ngroup = \"Hubs\"\n"
+      "[[command]]\nid = \"hub.show\"\nname = \"hub show\"\nargs = \"<hub>\"\ndesc = \"Malachite's own show\"\ngroup = \"Hubs\"\n";
+  const auto install = [&](const std::string& commands) {
+    fs::create_directories(app / "bin");
+    std::ofstream(kHome / "apps" / "malachite.toml") << "version = \"0.14.0\"\nfrom = \"\"\n";
+    std::ofstream(app / "commands.toml") << "cli = \"bin/malachite\"\n"
+                                         << commands;
+    std::ofstream(app / "bin" / "malachite") << "#!/bin/sh\necho \"malachite got: $*\"\n";
+    fs::permissions(app / "bin" / "malachite", fs::perms::owner_all);
+  };
+  const auto native = [&](const json& help, const std::string& name) {
+    int n = 0;
+    for (const auto& c : help) {
+      if (c["name"] != name) continue;
+      ++n;
+      CHECK(c["app"].get<std::string>().empty());
+    }
+    return n;
+  };
+
+  // not installed: the words are plain unknown ones, and the group says what it has
+  auto r = cli({"hub", "site", "docs", "out"}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'hub site docs'"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("hub has list, show, new"));
+
+  for (const std::string& commands : {three, old_ones + three}) {  // 0.14's three, and 0.13's, which lists the ten as well
+    install(commands);
+    for (const std::string verb : {"site", "trust", "untrust"}) {
+      r = cli({"hub", verb, "docs", "out", "--check"}, data);
+      INFO(verb << r.stderr_text);
+      CHECK(r.ok());
+      CHECK(r.stdout_text == "malachite got: hub " + verb + " docs out --check\n");  // every word as typed
+    }
+    r = cli({"hub", "list", "--json"}, data);  // paperboat's own: no hubs here, a list
+    REQUIRE(r.ok());
+    CHECK(json::parse(r.stdout_text).is_array());
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("malachite got"));
+    r = cli({"hubs", "--json"}, data);
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("malachite got"));
+    CHECK_THAT(cli({"hub", "show", "nothing"}, data).stdout_text, !ContainsSubstring("malachite got"));
+
+    const json help = json::parse(cli({"help", "--json"}, data).stdout_text);
+    CHECK(native(help, "hub list") == 1);  // not listed twice: one id, one row in the palette
+    CHECK(native(help, "hub show") == 1);
+    std::set<std::string> ids;
+    for (const auto& c : help) CHECK(ids.insert(c["id"].get<std::string>()).second);
+    for (const char* name : {"hub site", "hub trust", "hub untrust"}) {
+      const auto row = std::ranges::find_if(help, [&](const json& c) { return c["name"] == name; });
+      REQUIRE(row != help.end());
+      CHECK((*row)["app"] == "malachite");
+      CHECK((*row)["group"] == "Hubs");
+    }
+    r = cli({"hub"}, data);  // the group lists what it has: paperboat's and the app's
+    CHECK_THAT(r.stdout_text, ContainsSubstring("hub list"));
+    CHECK_THAT(r.stdout_text, ContainsSubstring("hub site <hub> <folder>"));
+    CHECK_THAT(r.stdout_text, ContainsSubstring("hub untrust <hub>"));
+  }
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("per-hub package isolation: inherit_user defaults true, false isolates package store and hub-policy toggles it", "[cli][hub-packages]") {
   handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";

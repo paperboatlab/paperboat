@@ -112,7 +112,8 @@ void add_commands(std::vector<Command>& out, const toml::table& t, const std::st
 }
 
 // The platform's commands, then each installed app's (<home>/apps/<app>/commands.toml, its `cli` the
-// program that runs them). The platform's code names no app: an app brings its own commands.
+// program that runs them). The platform's code names no app: an app brings its own commands, under a word of the
+// platform's too (`hub site` beside `hub list`) when the platform has no command of that name.
 const std::vector<Command>& registry() {
   static const std::vector<Command> reg = [] {
     std::vector<Command> out;
@@ -123,7 +124,12 @@ const std::vector<Command>& registry() {
       if (!fs::exists(file)) continue;
       try {
         const toml::table t = toml::parse_file(file.string());
-        add_commands(out, t, app.path().filename().string(), app.path() / t["cli"].value_or(std::string()));
+        std::vector<Command> its;
+        add_commands(its, t, app.path().filename().string(), app.path() / t["cli"].value_or(std::string()));
+        // A name paperboat has is paperboat's: an app that still lists one (Malachite before 0.14 lists every hub command) is
+        // neither run for it nor listed twice, and keeps the rest it adds under the same word (`hub site`, `hub trust`).
+        for (auto& c : its)
+          if (std::ranges::none_of(out, [&](const Command& own) { return own.app.empty() && own.name == c.name; })) out.push_back(std::move(c));
       } catch (const std::exception& e) {
         std::cerr << "paperboat: skipping " << file.string() << ": " << e.what() << "\n";
       }
