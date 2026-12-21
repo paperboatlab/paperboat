@@ -6219,6 +6219,738 @@ TEST_CASE("per-hub package isolation: inherit_user defaults true, false isolates
   remove_app("demo");
 }
 
+// ── the hub verbs keep the safeguards Malachite's hub commands have: writes whole or not at all, a move that can't lose the hub, a
+// history that holds the same lock and refuses what Malachite's refuses, a value that is written as typed ──
+
+namespace {
+
+// A clean slate for the hub files of $PAPERBOAT_HOME (the list of hubs, trust, each hub's history), before and after a test.
+struct HubSlate {
+  HubSlate() { wipe(); }
+  ~HubSlate() { wipe(); }
+  static void wipe() {
+    std::error_code ec;
+    fs::remove(kHome / "hubs.toml", ec);
+    fs::remove(kHome / "trusted-hubs.json", ec);
+    fs::remove_all(kHome / "hubs", ec);
+  }
+};
+
+struct HubFx {
+  fs::path base, dir;
+  std::string id, name;
+};
+
+HubFx make_hub(const std::string& tag, const std::string& name = "Furuta Lab", const std::vector<std::pair<std::string, std::string>>& env = {}) {
+  HubFx h;
+  h.base = kHome / ("hub-safe-" + tag);
+  std::error_code ec;
+  fs::permissions(h.base, fs::perms::owner_all, ec);
+  fs::remove_all(h.base, ec);
+  fs::create_directories(h.base);
+  h.dir = h.base / "lab";
+  h.name = name;
+  const auto made = cli({"hub", "new", name, "--in", h.dir.string(), "--json"}, {}, env);
+  INFO(made.stderr_text);
+  REQUIRE(made.ok());
+  h.id = json::parse(made.stdout_text)["id"].get<std::string>();
+  return h;
+}
+
+// Git on the hub's history folder as Malachite's History keeps it: how a test makes the versions an app's server would.
+ProcessResult hub_git(const HubFx& h, const std::vector<std::string>& args, const std::string& index = "") {
+  std::vector<std::string> cmd = {"git", "-c", "commit.gpgsign=false"};
+  cmd.insert(cmd.end(), args.begin(), args.end());
+  std::vector<std::pair<std::string, std::string>> env = {{"GIT_DIR", (kHome / "hubs" / h.id / "git").string()}, {"GIT_WORK_TREE", h.dir.string()}, {"GIT_AUTHOR_NAME", "Ada"}, {"GIT_AUTHOR_EMAIL", "ada@lab"}, {"GIT_COMMITTER_NAME", "Ada"}, {"GIT_COMMITTER_EMAIL", "ada@lab"}, {"LC_ALL", "C"}};
+  if (!index.empty()) env.emplace_back("GIT_INDEX_FILE", index);
+  return ProcessRunner::run_sync(cmd, h.dir, env, std::chrono::seconds(30));
+}
+std::string trimmed(std::string s) {
+  while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+  return s;
+}
+// `script` in sh with the history's Git environment (a pipe into mktree, say); its trimmed output.
+std::string hub_git_sh(const HubFx& h, const std::string& script) {
+  const auto r = ProcessRunner::run_sync({"sh", "-c", script}, h.dir,
+                                         {{"GIT_DIR", (kHome / "hubs" / h.id / "git").string()}, {"GIT_WORK_TREE", h.dir.string()}, {"GIT_AUTHOR_NAME", "Ada"}, {"GIT_AUTHOR_EMAIL", "ada@lab"}, {"GIT_COMMITTER_NAME", "Ada"}, {"GIT_COMMITTER_EMAIL", "ada@lab"}, {"LC_ALL", "C"}},
+                                         std::chrono::seconds(30));
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  return trimmed(r.stdout_text);
+}
+// What is in the hub now becomes a version, as an app's server saves it; returns its id.
+std::string save_version(const HubFx& h, const std::string& what) {
+  REQUIRE(cli({"hub", "history", h.id}).ok());  // opens the history: its Git folder, and what it leaves out
+  REQUIRE(hub_git(h, {"add", "-A"}).ok());
+  const auto c = hub_git(h, {"commit", "-q", "-m", what});
+  INFO(c.stdout_text << c.stderr_text);
+  REQUIRE(c.ok());
+  return trimmed(hub_git(h, {"rev-parse", "--short=12", "HEAD"}).stdout_text);
+}
+json versions_of(const HubFx& h, const std::string& rel = "") {
+  std::vector<std::string> args = {"hub", "history", h.id};
+  if (!rel.empty()) args.push_back(rel);
+  args.push_back("--json");
+  const auto r = cli(args);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  return json::parse(r.stdout_text);
+}
+void put(const fs::path& file, const std::string& text) {
+  fs::create_directories(file.parent_path());
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+}
+mode_t mode_of(const fs::path& file) {
+  struct stat st{};
+  REQUIRE(::lstat(file.c_str(), &st) == 0);
+  return st.st_mode & 07777;
+}
+json trusted_hubs() {
+  std::ifstream in(kHome / "trusted-hubs.json");
+  if (!in) return json::array();
+  return json::parse(in)["hubs"];
+}
+
+}  // namespace
+
+TEST_CASE("hub history and restore: versions read, and a file or the hub put back, as Malachite's History does", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("history");
+  put(h.dir / "notes" / "intro.md", "# Intro\n");
+  put(h.dir / "private.md", "mine\n");
+  put(h.dir / "run.sh", "echo 1\n");
+  fs::permissions(h.dir / "private.md", fs::perms::owner_read | fs::perms::owner_write);
+  fs::permissions(h.dir / "run.sh", fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read);
+  const std::string v1 = save_version(h, "First");
+
+  put(h.dir / "notes" / "intro.md", "# Intro, edited\n");
+  put(h.dir / "private.md", "mine, edited\n");
+  fs::permissions(h.dir / "run.sh", fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec);
+  put(h.dir / "extra.md", "added later\n");
+  const std::string v2 = save_version(h, "Second");
+
+  // the whole hub's versions, newest first; one file's, in its own words
+  const json all = versions_of(h);
+  REQUIRE(all.size() == 2);
+  CHECK(all[0]["id"] == v2);
+  CHECK(all[0]["what"] == "Second");
+  CHECK(all[1]["id"] == v1);
+  CHECK_FALSE(all[0]["time"].get<std::string>().empty());
+  const json one = versions_of(h, "notes/intro.md");
+  REQUIRE(one.size() == 2);
+  CHECK(one[0]["what"] == "Edited");
+  CHECK(one[1]["what"] == "Added");
+  CHECK(versions_of(h, "extra.md").size() == 1);
+  CHECK(cli({"hub", "history", h.id}).stdout_text.find(v2) != std::string::npos);  // the table too
+
+  // a file back as it was; what was added since stays; the version before is kept
+  const auto back = cli({"hub", "restore", h.id, v1, "notes/intro.md", "--json"});
+  INFO(back.stderr_text);
+  REQUIRE(back.ok());
+  const json said = json::parse(back.stdout_text);
+  CHECK(said["restored"] == "notes/intro.md");
+  CHECK(said["from"] == v1);
+  CHECK_FALSE(said["version"].get<std::string>().empty());
+  CHECK(slurp(h.dir / "notes" / "intro.md") == "# Intro\n");
+  CHECK(slurp(h.dir / "private.md") == "mine, edited\n");
+  const json after_file = versions_of(h);
+  REQUIRE(after_file.size() == 3);
+  CHECK_THAT(after_file[0]["what"].get<std::string>(), StartsWith("Restored notes/intro.md from "));
+
+  // the whole hub: a file's mode stays (0600 stays), a version's own runnable bit comes back (the file isn't runnable any more); a file
+  // that isn't in the version is left where it is
+  const auto whole = cli({"hub", "restore", h.id, v1});
+  INFO(whole.stderr_text);
+  REQUIRE(whole.ok());
+  CHECK(slurp(h.dir / "private.md") == "mine\n");
+  CHECK(mode_of(h.dir / "private.md") == 0600);
+  CHECK((mode_of(h.dir / "run.sh") & 0111) == 0);
+  CHECK(slurp(h.dir / "extra.md") == "added later\n");
+  CHECK_THAT(versions_of(h)[0]["what"].get<std::string>(), StartsWith("Restored the hub from "));
+
+  // what a restore is asked cannot be done: nothing is written, no version is made
+  const std::size_t count = versions_of(h).size();
+  CHECK(cli({"hub", "restore", h.id, "abcdef1"}).exit_code == 2);                      // no such version
+  CHECK(cli({"hub", "restore", h.id, "not-a-version"}).exit_code == 2);
+  CHECK(cli({"hub", "restore", h.id, v1, "../outside.md"}).exit_code == 2);            // outside the hub
+  CHECK(cli({"hub", "restore", h.id, v1, "nowhere/at-all.md"}).exit_code != 0);        // not in that version
+  const auto own = cli({"hub", "restore", h.id, v1, ".paperboat/hub.toml"});          // the hub's own: its id and settings
+  CHECK(own.exit_code == 2);
+  CHECK_THAT(own.stderr_text, ContainsSubstring("hub's own"));
+  CHECK(cli({"hub", "restore", h.id, v1, ".paperboat"}).exit_code == 2);
+  fs::create_symlink(h.base, h.dir / "way-out");                                       // a link that leaves the hub
+  const auto out = cli({"hub", "restore", h.id, v1, "way-out/x.md"});
+  CHECK(out.exit_code == 2);
+  CHECK_THAT(out.stderr_text, ContainsSubstring("outside the hub"));
+  fs::remove(h.dir / "way-out");
+  CHECK(versions_of(h).size() == count);
+  CHECK_FALSE(fs::exists(h.base / "outside.md"));
+  // and nothing of its own is left behind: no lock, no temporary index
+  CHECK_FALSE(fs::exists(kHome / "hubs" / h.id / "git.lock"));
+  for (const auto& e : fs::directory_iterator(kHome / "hubs" / h.id / "git")) CHECK(e.path().filename().string().find("restore-") != 0);
+}
+
+TEST_CASE("hub history and restore: a path is a name, never a pattern", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("literal");
+  put(h.dir / "*.md", "star 1\n");
+  put(h.dir / "a1.md", "a 1\n");
+  put(h.dir / "b.md", "b 1\n");
+  const std::string v1 = save_version(h, "One");
+  put(h.dir / "a1.md", "a 2\n");
+  put(h.dir / "b.md", "b 2\n");
+  const std::string v2 = save_version(h, "Two");
+  put(h.dir / "*.md", "star 3\n");
+  const std::string v3 = save_version(h, "Three");
+  (void)v2;
+
+  // only the file called *.md: the two versions that held it, not those of a1.md and b.md that a pattern would take in
+  const json star = versions_of(h, "*.md");
+  REQUIRE(star.size() == 2);
+  CHECK(star[0]["id"] == v3);
+  CHECK(star[1]["id"] == v1);
+  CHECK(versions_of(h, "a?.md").empty());
+  CHECK(versions_of(h, ":(glob)**/*.md").empty());
+
+  const auto back = cli({"hub", "restore", h.id, v1, "*.md"});
+  INFO(back.stderr_text);
+  REQUIRE(back.ok());
+  CHECK(slurp(h.dir / "*.md") == "star 1\n");
+  CHECK(slurp(h.dir / "a1.md") == "a 2\n");  // not touched: a pattern would have put it back too
+  CHECK(slurp(h.dir / "b.md") == "b 2\n");
+}
+
+TEST_CASE("hub restore refuses a version that writes a link or a path that isn't safe", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("refuse");
+  put(h.dir / "notes.md", "one\n");
+  save_version(h, "One");
+  put(h.dir / "notes.md", "two\n");
+  save_version(h, "Two");
+  const std::size_t count = versions_of(h).size();
+  const std::string blob = hub_git_sh(h, "printf 'x' | git hash-object -w --stdin");
+  struct Crafted {
+    const char* what;
+    const char* script;
+  };
+  // each a version made by hand, as another machine's bundle could bring one
+  const Crafted crafted[] = {
+      {"a link in .paperboat/", "T=$(printf '120000 blob %s\\ttrash\\n' $B | git mktree); R=$(printf '040000 tree %s\\t.paperboat\\n' $T | git mktree); git commit-tree $R -p HEAD -m x"},
+      {"a part that is ..", "T=$(printf '100644 blob %s\\t..\\n' $B | git mktree); R=$(printf '040000 tree %s\\tsub\\n' $T | git mktree); git commit-tree $R -p HEAD -m x"},
+      {"a part macOS reads as ..", "T=$(printf '100644 blob %s\\t.\\342\\200\\214.\\n' $B | git mktree); R=$(printf '040000 tree %s\\tsub\\n' $T | git mktree); git commit-tree $R -p HEAD -m x"},
+      {"a .git of its own", "T=$(printf '100644 blob %s\\tconfig\\n' $B | git mktree); R=$(printf '040000 tree %s\\t.git\\n' $T | git mktree); git commit-tree $R -p HEAD -m x"},
+  };
+  for (const auto& c : crafted) {
+    INFO(c.what);
+    const std::string id = hub_git_sh(h, "B=" + blob + "; " + c.script + " | cut -c1-12");
+    const auto r = cli({"hub", "restore", h.id, id});
+    INFO(r.stderr_text);
+    CHECK(r.exit_code != 0);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("can't safely be written"));
+    CHECK(slurp(h.dir / "notes.md") == "two\n");
+    CHECK_FALSE(fs::exists(h.dir / ".paperboat" / "trash"));
+    CHECK(versions_of(h).size() == count);  // not even the version before: nothing was begun
+    CHECK_FALSE(fs::exists(h.base / "sub"));
+    CHECK_FALSE(fs::exists(h.dir / ".git"));
+  }
+}
+
+TEST_CASE("hub history waits for the lock Malachite's History holds, and takes over one nobody holds", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("lock");
+  put(h.dir / "a.md", "a\n");
+  const std::string v1 = save_version(h, "One");
+  const fs::path lock = kHome / "hubs" / h.id / "git.lock";
+  const auto take = [&](long pid) {
+    fs::create_directories(lock);
+    std::ofstream(lock / "pid") << pid;
+  };
+  const auto seconds = [](std::chrono::steady_clock::time_point from) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+  };
+
+  // held by a process that is there (this one): the verb waits, and goes on when it is let go
+  take(static_cast<long>(::getpid()));
+  std::thread letgo([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(900));
+    std::error_code ec;
+    fs::remove_all(lock, ec);
+  });
+  auto from = std::chrono::steady_clock::now();
+  const auto waited = cli({"hub", "history", h.id, "--json"});
+  const double took = seconds(from);
+  letgo.join();
+  INFO(waited.stderr_text);
+  REQUIRE(waited.ok());
+  CHECK(took >= 0.7);
+  CHECK(json::parse(waited.stdout_text).size() == 1);
+  CHECK_FALSE(fs::exists(lock));
+
+  // held by a process that is gone: taken over at once
+  const auto gone = ProcessRunner::run_sync({"sh", "-c", "echo $$"});
+  REQUIRE(gone.ok());
+  take(std::stol(gone.stdout_text));
+  from = std::chrono::steady_clock::now();
+  CHECK(cli({"hub", "history", h.id}).ok());
+  CHECK(seconds(from) < 5);
+  CHECK_FALSE(fs::exists(lock));
+
+  // held by a process that is there, for longer than two minutes: nobody's
+  take(static_cast<long>(::getpid()));
+  const timespec old[2] = {{std::time(nullptr) - 300, 0}, {std::time(nullptr) - 300, 0}};
+  REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), old, 0) == 0);
+  from = std::chrono::steady_clock::now();
+  CHECK(cli({"hub", "history", h.id}).ok());
+  CHECK(seconds(from) < 5);
+  CHECK_FALSE(fs::exists(lock));
+
+  // a restore holds it too, and lets it go (a failed one as well)
+  put(h.dir / "a.md", "b\n");
+  CHECK(cli({"hub", "restore", h.id, v1}).ok());
+  CHECK_FALSE(fs::exists(lock));
+  CHECK(cli({"hub", "restore", h.id, "abcdef1"}).exit_code == 2);
+  CHECK_FALSE(fs::exists(lock));
+}
+
+TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust and its records", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("move");
+  put(h.dir / "notes" / "a.md", "a\n");
+  const auto still_here = [&] {
+    CHECK(fs::is_regular_file(h.dir / ".paperboat" / "hub.toml"));
+    CHECK(fs::is_regular_file(h.dir / "notes" / "a.md"));
+    const json list = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+    REQUIRE(list.size() == 1);
+    CHECK(list[0]["path"] == fs::weakly_canonical(h.dir).string());
+  };
+
+  // into itself, onto itself, into a folder of its own
+  const auto inside = cli({"hub", "move", h.id, (h.dir / "notes" / "deeper").string()});
+  CHECK(inside.exit_code == 2);
+  CHECK_THAT(inside.stderr_text, ContainsSubstring("inside"));
+  CHECK_FALSE(fs::exists(h.dir / "notes" / "deeper"));
+  CHECK(cli({"hub", "move", h.id, h.dir.string()}).exit_code == 2);
+  still_here();
+
+  // onto something that is there: a file, a folder with anything in it (an empty one is a place for it)
+  put(h.base / "a-file", "x");
+  const auto onto_file = cli({"hub", "move", h.id, (h.base / "a-file").string()});
+  CHECK(onto_file.exit_code == 2);
+  CHECK_THAT(onto_file.stderr_text, ContainsSubstring("exists"));
+  put(h.base / "taken" / "mine.md", "mine\n");
+  CHECK(cli({"hub", "move", h.id, (h.base / "taken").string()}).exit_code == 2);
+  CHECK(slurp(h.base / "taken" / "mine.md") == "mine\n");
+  still_here();
+
+  // a hub a server has open (its serving.pid names a process that is there)
+  put(h.dir / ".paperboat" / "serving.pid", std::to_string(::getpid()));
+  const auto open_elsewhere = cli({"hub", "move", h.id, (h.base / "elsewhere").string()});
+  CHECK(open_elsewhere.exit_code == 2);
+  CHECK_THAT(open_elsewhere.stderr_text, ContainsSubstring("open"));
+  CHECK_FALSE(fs::exists(h.base / "elsewhere"));
+  fs::remove(h.dir / ".paperboat" / "serving.pid");
+  still_here();
+
+  // its trust, its packages' record: both name its folder, and both follow it
+  const std::string was = fs::canonical(h.dir).string();
+  const json trust = trusted_hubs();
+  REQUIRE(trust.size() == 1);  // a hub made here is the user's own
+  CHECK(trust[0]["id"] == h.id);
+  CHECK(trust[0]["path"] == was);
+  fs::create_directories(kHome / "hubs" / h.id / "packages");
+  std::ofstream(kHome / "hubs" / h.id / "packages" / "installed.toml")
+      << "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" << h.id << "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" << was << "\"\n";
+  put(h.base / "empty-place" / "keep", "");
+  fs::remove(h.base / "empty-place" / "keep");
+
+  const auto moved = cli({"hub", "move", h.id, (h.base / "empty-place").string(), "--json"});
+  INFO(moved.stderr_text);
+  REQUIRE(moved.ok());
+  const fs::path now = h.base / "empty-place";
+  CHECK_FALSE(fs::exists(h.dir));
+  CHECK(slurp(now / "notes" / "a.md") == "a\n");
+  const json list = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  REQUIRE(list.size() == 1);
+  CHECK(list[0]["path"] == fs::weakly_canonical(now).string());
+  CHECK(list[0]["trusted"] == true);
+  const json trust_now = trusted_hubs();
+  REQUIRE(trust_now.size() == 1);
+  CHECK(trust_now[0]["path"] == fs::canonical(now).string());
+  const toml::table record = toml::parse_file((kHome / "hubs" / h.id / "packages" / "installed.toml").string());
+  CHECK(record["package"][0]["hub_path"].value_or(std::string()) == now.string());
+
+  // taking it off the list takes its trust off with it
+  REQUIRE(cli({"hub", "remove", h.id}).ok());
+  CHECK(trusted_hubs().empty());
+}
+
+TEST_CASE("hub move across disks: copied with dates and modes, checked, then the original goes; a copy that fails leaves it all as it was", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("exdev");
+  const std::pair<std::string, std::string> other_disk{"PAPERBOAT_TEST_EXDEV", "1"};  // rename says it is another disk
+  put(h.dir / "notes" / "old.md", "from long ago\n");
+  put(h.dir / "private.md", "mine\n");
+  put(h.dir / "bin" / "run.sh", "echo\n");
+  fs::create_directories(h.dir / "empty");
+  fs::create_symlink("notes/old.md", h.dir / "link.md");
+  fs::permissions(h.dir / "private.md", fs::perms::owner_read | fs::perms::owner_write);
+  fs::permissions(h.dir / "bin" / "run.sh", fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec);
+  fs::permissions(h.dir / "empty", fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec);
+  const auto date = [](const fs::path& f) {
+    struct stat st{};
+    REQUIRE(::lstat(f.c_str(), &st) == 0);
+    return std::pair<long long, long>{static_cast<long long>(st.st_mtime), 0L};
+  };
+  const timespec long_ago[2] = {{1577836800, 0}, {1577836800, 0}};  // 2020-01-01
+  REQUIRE(::utimensat(AT_FDCWD, (h.dir / "notes" / "old.md").c_str(), long_ago, 0) == 0);
+  REQUIRE(::utimensat(AT_FDCWD, (h.dir / "empty").c_str(), long_ago, 0) == 0);
+
+  // a copy that can't be made: a file nobody may read (a user that reads anything, root, can't make this case)
+  put(h.dir / "locked.md", "no\n");
+  fs::permissions(h.dir / "locked.md", fs::perms::none);
+  if (::access((h.dir / "locked.md").c_str(), R_OK) != 0) {
+    const fs::path target = h.base / "new-disk";
+    const auto failed = cli({"hub", "move", h.id, target.string()}, {}, {other_disk});
+    CHECK(failed.exit_code == 1);
+    CHECK_THAT(failed.stderr_text, ContainsSubstring("locked.md"));
+    CHECK_THAT(failed.stderr_text, ContainsSubstring("stays where it was"));
+    CHECK_FALSE(fs::exists(target));
+    for (const auto& e : fs::directory_iterator(h.base)) CHECK(e.path().filename().string().find(".moving-") == std::string::npos);  // nothing of the copy is left
+    CHECK(slurp(h.dir / "notes" / "old.md") == "from long ago\n");
+    const json list = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+    REQUIRE(list.size() == 1);
+    CHECK(list[0]["path"] == fs::weakly_canonical(h.dir).string());
+  }
+  fs::permissions(h.dir / "locked.md", fs::perms::owner_read | fs::perms::owner_write);
+  fs::remove(h.dir / "locked.md");
+
+  const fs::path target = h.base / "new-disk";
+  const auto r = cli({"hub", "move", h.id, target.string()}, {}, {other_disk});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_FALSE(fs::exists(h.dir));
+  CHECK(slurp(target / "notes" / "old.md") == "from long ago\n");
+  CHECK(date(target / "notes" / "old.md").first == 1577836800);
+  CHECK(date(target / "empty").first == 1577836800);
+  CHECK(mode_of(target / "private.md") == 0600);
+  CHECK(mode_of(target / "bin" / "run.sh") == 0755);
+  CHECK(mode_of(target / "empty") == 0750);
+  CHECK(fs::is_symlink(target / "link.md"));
+  CHECK(fs::read_symlink(target / "link.md") == "notes/old.md");
+  CHECK(fs::is_regular_file(target / ".paperboat" / "hub.toml"));
+  for (const auto& e : fs::directory_iterator(h.base)) CHECK(e.path().filename().string().find(".moving-") == std::string::npos);
+  const json list = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  REQUIRE(list.size() == 1);
+  CHECK(list[0]["path"] == fs::weakly_canonical(target).string());
+  CHECK(trusted_hubs()[0]["path"] == fs::canonical(target).string());
+
+  // a real other disk, where there is one (the tests' folder isn't /dev/shm's)
+  struct stat here{}, shm{};
+  if (::stat(kHome.c_str(), &here) == 0 && ::stat("/dev/shm", &shm) == 0 && here.st_dev != shm.st_dev && ::access("/dev/shm", W_OK) == 0) {
+    const fs::path far = fs::path("/dev/shm") / ("pb-hub-move-" + std::to_string(::getpid()));
+    const auto across = cli({"hub", "move", h.id, far.string()});
+    INFO(across.stderr_text);
+    REQUIRE(across.ok());
+    CHECK(slurp(far / "notes" / "old.md") == "from long ago\n");
+    CHECK(date(far / "notes" / "old.md").first == 1577836800);
+    CHECK_FALSE(fs::exists(target));
+    REQUIRE(cli({"hub", "remove", h.id}).ok());
+    fs::remove_all(far);
+  }
+}
+
+TEST_CASE("hub files are written whole or not at all: a write that fails leaves the old file as it was", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("failwrite");
+  // a hub.toml longer than the one block `ulimit -f 1` lets a process write
+  REQUIRE(cli({"hub", "config", h.id, "ignore", std::string(1500, 'x') + "/"}).ok());
+  const fs::path toml_file = h.dir / ".paperboat" / "hub.toml";
+  const std::string before = slurp(toml_file);
+  REQUIRE(before.size() > 1500);
+  const auto no_temp_files = [](const fs::path& dir, const std::string& prefix = "") {
+    for (const auto& e : fs::directory_iterator(dir))
+      if (e.path().filename().string().starts_with(prefix)) CHECK(e.path().extension() != ".tmp");
+  };
+
+  const auto cut = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" hub rename "$2" "Another name")", {h.id});
+  CHECK(cut.exit_code != 0);
+  CHECK_THAT(cut.stderr_text, ContainsSubstring("couldn't be saved"));
+  CHECK(slurp(toml_file) == before);
+  no_temp_files(h.dir / ".paperboat");
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["name"] == h.name);
+
+  const auto cut_config = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" hub config "$2" keep 90d)", {h.id});
+  CHECK(cut_config.exit_code != 0);
+  CHECK(slurp(toml_file) == before);
+
+  // the settings of [packages], written by package hub-policy through the same writer
+  const auto cut_policy = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" package hub-policy "$2" --inherit-user false)", {h.dir.string()});
+  CHECK(cut_policy.exit_code != 0);
+  CHECK(slurp(toml_file) == before);
+  no_temp_files(h.dir / ".paperboat");
+
+  // the list of hubs: more than a block of it, then a hub that can't be added to it
+  const std::string list_before = slurp(kHome / "hubs.toml");
+  REQUIRE_FALSE(list_before.empty());
+  std::string grown = list_before;
+  for (int i = 0; grown.size() < 1200; ++i) grown += "\n[[hub]]\nid = \"x" + std::to_string(i) + "\"\npath = \"" + (kHome / "nowhere" / ("hub" + std::to_string(i))).string() + "\"\nplace = \"local\"\n";
+  std::ofstream(kHome / "hubs.toml") << grown;
+  const auto cut_new = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" hub new "$2" --in "$3")", {"Second", (h.base / "second").string()});
+  CHECK(cut_new.exit_code != 0);
+  CHECK_THAT(cut_new.stderr_text, ContainsSubstring("hubs.toml couldn't be saved"));
+  CHECK(slurp(kHome / "hubs.toml") == grown);
+  no_temp_files(kHome, "hubs.toml");
+
+  // a hub.toml nobody may write
+  if (::geteuid() != 0) {
+    fs::permissions(toml_file, fs::perms::owner_read | fs::perms::group_read);
+    const auto ro = cli({"hub", "rename", h.id, "Read-only"});
+    CHECK(ro.exit_code != 0);
+    CHECK_THAT(ro.stderr_text, ContainsSubstring("read-only"));
+    CHECK(slurp(toml_file) == before);
+    fs::permissions(toml_file, fs::perms::owner_read | fs::perms::owner_write);
+  }
+}
+
+TEST_CASE("hub rename and config: a value is written as typed, or refused in words", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  struct Machine {  // the machine a log is written under, for every call below
+    Machine() { ::setenv("PAPERBOAT_MACHINE", "test box", 1); }
+    ~Machine() { ::unsetenv("PAPERBOAT_MACHINE"); }
+  } machine;
+  const HubFx h = make_hub("special");
+  const auto name_now = [&] { return json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["name"].get<std::string>(); };
+  const auto shown = [&] { return json::parse(cli({"hub", "show", h.id, "--json"}).stdout_text); };
+
+  // what a replacement pattern, a shell, a regular expression or a TOML line would make of it, and what isn't ASCII
+  const std::string names[] = {"$1 & $& \\0 `x` ; end", "C# notes # not a comment", "Étude: 日本語 ✓", "a\\b\\\\c", "tab\there", "back\\nslash", "[packages] = x", "- \\u0041 \\x41", "'single'"};
+  for (const auto& n : names) {
+    INFO("name " << n);
+    const auto r = cli({"hub", "rename", h.id, n});
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK(name_now() == n);
+    CHECK(shown()["name"] == n);
+    // and the file is still TOML that every reader reads the same: Malachite's, which reads it line by line and cuts a ` # comment` off
+    // first, finds no `#` in it to cut at
+    CHECK(toml::parse_file((h.dir / ".paperboat" / "hub.toml").string())["name"].value_or(std::string()) == n);
+    CHECK(slurp(h.dir / ".paperboat" / "hub.toml").find('#') == std::string::npos);
+  }
+  // refused in words, nothing written: a quote or a line break in a name, an empty one, a keep that isn't one
+  const std::string before = slurp(h.dir / ".paperboat" / "hub.toml");
+  for (const std::string& bad : {std::string("say \"hi\""), std::string("two\nlines"), std::string(""), std::string("   ")}) {
+    INFO("bad name [" << bad << "]");
+    const auto r = cli({"hub", "rename", h.id, bad});
+    CHECK(r.exit_code == 2);
+    CHECK_FALSE(r.stderr_text.empty());
+  }
+  CHECK(cli({"hub", "config", h.id, "author", "a \"quoted\" one"}).exit_code == 2);
+  const auto keep = cli({"hub", "config", h.id, "keep", "forever"});
+  CHECK(keep.exit_code == 2);
+  CHECK_THAT(keep.stderr_text, ContainsSubstring("90d"));
+  CHECK(slurp(h.dir / ".paperboat" / "hub.toml") == before);
+  CHECK(cli({"hub", "new", "say \"hi\"", "--in", (h.base / "q").string()}).exit_code == 2);
+
+  // the name, author and ignore keep what was typed (trimmed, as Malachite trims), whatever it holds
+  const std::string ignore = "out/ $& *.tmp \\ \"quoted\" é\nsecond line\t# x";
+  REQUIRE(cli({"hub", "config", h.id, "ignore", ignore}).ok());
+  REQUIRE(cli({"hub", "config", h.id, "author", "  Ada $1 & Éve  "}).ok());
+  const json c = json::parse(cli({"hub", "config", h.id, "--json"}).stdout_text);
+  CHECK(c["ignore"] == ignore);
+  CHECK(slurp(h.dir / ".paperboat" / "hub.toml").find('#') == std::string::npos);
+  CHECK(c["author"] == "Ada $1 & Éve");
+  CHECK(json::parse(cli({"hub", "config", h.id, "ignore", "--json"}).stdout_text)["ignore"] == ignore);
+  REQUIRE(cli({"hub", "config", h.id, "keep", "90d"}).ok());
+  CHECK(json::parse(cli({"hub", "config", h.id, "keep", "--json"}).stdout_text)["keep"] == "90d");
+
+  // the activity log, as Malachite writes it: a line a step, a folder a machine
+  const fs::path log_dir = h.dir / ".paperboat" / "log" / "test-box";
+  REQUIRE(fs::is_directory(log_dir));
+  std::vector<std::string> actions;
+  for (const auto& month : fs::directory_iterator(log_dir)) {
+    std::ifstream in(month.path());
+    for (std::string line; std::getline(in, line);) {
+      const json e = json::parse(line);
+      actions.push_back(e["action"]);
+      if (e["action"] == "hub.config" && e["details"]["key"] == "ignore") {
+        CHECK(e["details"]["to"] == ignore);
+        CHECK(e.contains("time"));
+        CHECK(e.contains("actor"));
+      }
+    }
+  }
+  CHECK(actions.front() == "hub.created");
+  CHECK(std::count(actions.begin(), actions.end(), "hub.config") >= 4);
+}
+
+TEST_CASE("hub new keeps for ever and leaves out what apps export, as a hub made by Malachite does; a hub.toml without them says so the same", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("defaults");
+  const json c = json::parse(cli({"hub", "config", h.id, "--json"}).stdout_text);
+  CHECK(c["keep"] == "always");
+  CHECK(c["ignore"] == ".paperboat/out/ out/ *.tmp");
+  CHECK(json::parse(cli({"hub", "show", h.id, "--json"}).stdout_text)["keep"] == "always");
+
+  // a hub.toml that says nothing of either (one Malachite made before it kept them, or typed by hand)
+  const fs::path bare = kHome / "hub-safe-bare";
+  fs::remove_all(bare);
+  fs::create_directories(bare / ".paperboat");
+  std::ofstream(bare / ".paperboat" / "hub.toml") << "id = \"hbare\"\nname = \"Bare\"\n";
+  REQUIRE(cli({"hub", "add", bare.string()}).ok());
+  const json b = json::parse(cli({"hub", "config", "hbare", "--json"}).stdout_text);
+  CHECK(b["keep"] == "always");
+  CHECK(b["ignore"] == ".paperboat/out/ out/ *.tmp");
+  CHECK(json::parse(cli({"hub", "show", "hbare", "--json"}).stdout_text)["keep"] == "always");
+  // a keep it doesn't know is the default too
+  std::ofstream(bare / ".paperboat" / "hub.toml") << "id = \"hbare\"\nname = \"Bare\"\nkeep = \"1 year\"\nignore = \"\"\n";
+  CHECK(json::parse(cli({"hub", "config", "hbare", "--json"}).stdout_text)["keep"] == "always");
+  CHECK(json::parse(cli({"hub", "config", "hbare", "--json"}).stdout_text)["ignore"] == "");  // an ignore that is there, empty, is empty
+  // out/ is out of the overview of a hub made here
+  put(h.dir / "out" / "export.csv", "x\n");
+  put(h.dir / "note.md", "x\n");
+  CHECK(json::parse(cli({"hub", "show", h.id, "--json"}).stdout_text)["holds"]["files"] == 1);
+}
+
+TEST_CASE("an example is never a hub: not added, not made in, not listed", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const fs::path root = kHome / "hub-safe-examples";
+  fs::remove_all(root);
+  const fs::path example = root / "group" / "pump";
+  fs::create_directories(example / ".paperboat");
+  fs::create_directories(example / "sub");
+  std::ofstream(example / "example.toml") << "name = \"Pump\"\n";
+  std::ofstream(example / ".paperboat" / "hub.toml") << "id = \"hexample\"\nname = \"Pump\"\n";
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_EXAMPLES_DIR", root.string()}};
+
+  const auto add = cli({"hub", "add", example.string()}, {}, env);
+  CHECK(add.exit_code == 2);
+  CHECK_THAT(add.stderr_text, ContainsSubstring("is the example group/pump"));
+  CHECK_THAT(add.stderr_text, ContainsSubstring("paperboat example copy"));
+  const auto made = cli({"hub", "new", "Mine", "--in", (example / "sub").string()}, {}, env);
+  CHECK(made.exit_code == 2);
+  CHECK_THAT(made.stderr_text, ContainsSubstring("read-only"));
+  CHECK_FALSE(fs::exists(example / "sub" / ".paperboat"));
+  CHECK(json::parse(cli({"hub", "list", "--json"}, {}, env).stdout_text).empty());
+
+  // a list written by a version that took them in: the example is not shown, a hub of the user's is
+  const HubFx mine = make_hub("examples-mine");
+  std::ofstream(kHome / "hubs.toml", std::ios::app) << "\n[[hub]]\nid = \"hexample\"\npath = \"" << example.string() << "\"\nplace = \"local\"\n";
+  const json list = json::parse(cli({"hub", "list", "--json"}, {}, env).stdout_text);
+  REQUIRE(list.size() == 1);
+  CHECK(list[0]["id"] == mine.id);
+  CHECK(cli({"hub", "show", "hexample", "--json"}, {}, env).exit_code == 2);
+
+  // a copy of one is the user's, and a hub
+  const fs::path copy = root / "my-copy";
+  fs::create_directories(copy / ".paperboat");
+  std::ofstream(copy / "example.toml") << "name = \"Pump\"\n";
+  std::ofstream(copy / ".paperboat" / "hub.toml") << "id = \"hcopy\"\nname = \"My copy\"\n";
+  CHECK(cli({"hub", "add", copy.string()}, {}, env).ok());
+}
+
+TEST_CASE("hub show and list are JSON whatever bytes a file's name holds", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("latin1");
+  put(h.dir / "fine.md", "x\n");
+  const std::string odd = std::string("caf\xE9 \xFF\xFE.md");  // Latin-1, not UTF-8
+  {
+    std::ofstream out(h.dir / odd);
+    if (!out) SKIP("this file system takes no name that isn't UTF-8");
+    out << "latin one\n";
+  }
+  const auto shown = cli({"hub", "show", h.id, "--limit", "100", "--json"});
+  INFO(shown.stderr_text);
+  REQUIRE(shown.ok());
+  const json s = json::parse(shown.stdout_text);  // valid JSON
+  CHECK(s["holds"]["files"] == 2);
+  bool saw_odd = false;
+  for (const auto& r : s["recent"])
+    if (r["path"].get<std::string>().find(".md") != std::string::npos && r["path"] != "fine.md") saw_odd = true;
+  CHECK(saw_odd);
+  // a conflict copy with such a name is listed, in the list too
+  const std::string conflict = std::string("note \xE9 (conflicted copy).md");
+  put(h.dir / conflict, "x\n");
+  const auto listed = cli({"hub", "list", "--json"});
+  INFO(listed.stderr_text);
+  REQUIRE(listed.ok());
+  const json l = json::parse(listed.stdout_text);
+  REQUIRE(l.size() == 1);
+  CHECK(l[0]["notes"] == 3);
+  CHECK(l[0]["conflicts"].size() == 1);
+  CHECK(cli({"hub", "show", h.id}).ok());  // the text too
+}
+
+TEST_CASE("a hub.toml that isn't strict TOML but Malachite reads is read, and said so, not 'can't find the folder'", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const fs::path dir = kHome / "hub-safe-lenient";
+  fs::remove_all(dir);
+  fs::create_directories(dir / ".paperboat");
+  // a value TOML refuses (unquoted text), a comment after a quoted one; the table after them is as it was written
+  std::ofstream(dir / ".paperboat" / "hub.toml") << "# mine\nid = \"hlenient\"\nname = Lab Notes\nauthor = \"Ada\" # who\nkeep = \"90d\"\n\n[packages]\ninherit_user = false\n";
+  put(dir / "one.md", "x\n");
+  const auto added = cli({"hub", "add", dir.string()});
+  INFO(added.stderr_text);
+  REQUIRE(added.ok());
+  const json l = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  REQUIRE(l.size() == 1);
+  CHECK(l[0]["name"] == "Lab Notes");
+  CHECK_FALSE(l[0].contains("missing"));
+  CHECK(l[0]["notes"] == 1);
+  CHECK_THAT(l[0]["notice"].get<std::string>(), ContainsSubstring("isn't valid TOML"));
+  CHECK_THAT(cli({"hub", "list"}).stdout_text, !ContainsSubstring("can't find the folder"));
+  const json s = json::parse(cli({"hub", "show", "hlenient", "--json"}).stdout_text);
+  CHECK(s["keep"] == "90d");
+  CHECK(s["author"] == "Ada");
+  CHECK_FALSE(s["notice"].get<std::string>().empty());
+
+  // a change rewrites its top-level keys as Malachite does when it saves, and keeps the table after them
+  REQUIRE(cli({"hub", "rename", "hlenient", "Lab Notes 2"}).ok());
+  const std::string text = slurp(dir / ".paperboat" / "hub.toml");
+  const toml::table t = toml::parse(text);  // strict now
+  CHECK(t["name"].value_or(std::string()) == "Lab Notes 2");
+  CHECK(t["author"].value_or(std::string()) == "Ada");
+  CHECK(t["keep"].value_or(std::string()) == "90d");
+  CHECK(t["packages"]["inherit_user"].value_or(true) == false);
+  CHECK_FALSE(json::parse(cli({"hub", "show", "hlenient", "--json"}).stdout_text).contains("notice"));
+}
+
+TEST_CASE("a hub id that isn't one never reaches a path or Git", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const fs::path dir = kHome / "hub-safe-badid";
+  fs::remove_all(dir);
+  fs::create_directories(dir / ".paperboat");
+  std::ofstream(dir / ".paperboat" / "hub.toml") << "id = \"../../escaped\"\nname = \"Bad\"\n";
+  const auto added = cli({"hub", "add", dir.string()});
+  CHECK(added.exit_code == 2);
+  CHECK_THAT(added.stderr_text, ContainsSubstring("invalid hub id"));
+
+  // listed by hand (an older list, a copied one): shown as unreadable, not found as a folder that isn't there, and no verb builds a path from it
+  std::ofstream(kHome / "hubs.toml") << "[[hub]]\nid = \"hsafe\"\npath = \"" << dir.string() << "\"\nplace = \"local\"\n";
+  const json l = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  REQUIRE(l.size() == 1);
+  CHECK_FALSE(l[0].contains("missing"));
+  CHECK_THAT(l[0]["problem"].get<std::string>(), ContainsSubstring("invalid hub id"));
+  for (const char* verb : {"history", "show"}) {
+    const auto r = cli({"hub", verb, "hsafe"});
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("invalid hub id"));
+  }
+  const auto restore = cli({"hub", "restore", "hsafe", "abcdef1"});
+  CHECK(restore.exit_code == 2);
+  CHECK_FALSE(fs::exists(kHome.parent_path() / "escaped"));
+  CHECK_FALSE(fs::exists(kHome / "escaped"));
+  CHECK_FALSE(fs::exists(kHome / "hubs" / ".." / ".." / "escaped"));
+  // a hub in a folder that exists, in a hubs.toml whose id isn't one
+  const fs::path ok_dir = kHome / "hub-safe-badid-list";
+  fs::remove_all(ok_dir);
+  fs::create_directories(ok_dir / ".paperboat");
+  std::ofstream(ok_dir / ".paperboat" / "hub.toml") << "id = \"hfine\"\nname = \"Fine\"\n";
+  std::ofstream(kHome / "hubs.toml") << "[[hub]]\nid = \"../x\"\npath = \"" << ok_dir.string() << "\"\nplace = \"local\"\n";
+  const json l2 = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  REQUIRE(l2.size() == 1);
+  CHECK(l2[0].contains("problem"));
+}
+
 TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-only overview", "[cli][hub-cli]") {
   const fs::path base = kHome / "native-hub-test", dir = base / "my-lab", moved = base / "my-lab-moved";
   fs::remove_all(base);
@@ -6285,7 +7017,25 @@ TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-o
   const auto listed = json::parse(cli({"hub", "list", "--json"}).stdout_text);
   REQUIRE(listed.size() == 1);
   CHECK(listed[0]["name"] == "Pump Study");
-  CHECK(listed[0]["notes"] == 1);
+  CHECK(listed[0]["notes"] == 3);  // the names ending .md, as Malachite's list counts them (ignore and runs/ are the overview's)
+
+  // history and restore, through the verbs: versions made as an app's server makes them, read and put back
+  {
+    const HubFx fx{base, dir, made["id"].get<std::string>(), "Pump Study"};
+    const std::string v1 = save_version(fx, "Before the edit");
+    put(dir / "notes" / "intro.md", "# Intro, edited\n");
+    const std::string v2 = save_version(fx, "After the edit");
+    const json vs = versions_of(fx);
+    REQUIRE(vs.size() == 2);
+    CHECK(vs[0]["id"] == v2);
+    CHECK(vs[0]["what"] == "After the edit");
+    CHECK(vs[1]["id"] == v1);
+    const auto back = cli({"hub", "restore", fx.id, v1, "notes/intro.md", "--json"});
+    INFO(back.stderr_text);
+    REQUIRE(back.ok());
+    CHECK(slurp(dir / "notes" / "intro.md") == "# Intro\n");
+    CHECK(versions_of(fx).size() == 3);
+  }
 
   // Move and remove
   REQUIRE(cli({"hub", "move", made["id"].get<std::string>(), moved.string()}).ok());

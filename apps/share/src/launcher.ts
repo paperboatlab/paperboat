@@ -12,6 +12,7 @@ import {
   readHubOverviewFallback,
   sanitizeHostPaths,
   type HubOverview,
+  type HubRecentChange,
   type RawStation,
   type ScopedStation,
 } from '@paperboat/client';
@@ -141,6 +142,62 @@ const DEFAULT_REMOTE_COMMANDS: LauncherCommandRule[] = [
   {id: 'hub.show', name: 'hub show', args: '', desc: 'Read-only overview of this hub', group: 'Hubs', remoteAllowed: true},
 ];
 
+const CATEGORIES = ['notes', 'models', 'runs', 'media', 'others'] as const;
+const KEEPS = ['90d', '1y', 'always'] as const;
+
+/**
+ * What a guest is told of a hub's overview, from the CLI's answer (`paperboat hub show --json`: the host's own view, with the
+ * folder in `path`, `shown` and `locationLabel`) or from the fallback's: the settings, the totals and the recent files, field by
+ * field. Nothing else is passed on, so a field the CLI grows later is not a path leaked by default. The hub is named by its name.
+ */
+export function toGuestOverview(raw: unknown, hubName: string): HubOverview | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const meta = (o.hub && typeof o.hub === 'object' ? o.hub : o) as Record<string, unknown>;
+  const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null);
+  const holds = obj(o.holds);
+  const types = obj(o.fileTypes);
+  if (!holds || !types) return null;
+  const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  const text = (v: unknown) => (typeof v === 'string' ? v : '');
+  const keep = (KEEPS as readonly unknown[]).includes(meta.keep) ? (meta.keep as (typeof KEEPS)[number]) : 'always';
+  const recent: HubRecentChange[] = [];
+  for (const r of Array.isArray(o.recent) ? o.recent : []) {
+    const row = obj(r);
+    if (!row || typeof row.path !== 'string') continue;
+    const category = (CATEGORIES as readonly unknown[]).includes(row.category) ? (row.category as HubRecentChange['category']) : 'others';
+    recent.push({path: row.path, category, modifiedAt: text(row.modifiedAt), size: count(row.size)});
+  }
+  return {
+    hub: {
+      id: text(meta.id),
+      name: text(meta.name) || hubName,
+      locationLabel: hubName,
+      author: text(meta.author),
+      created: text(meta.created),
+      keep,
+      ignore: text(meta.ignore),
+      schema: count(meta.schema),
+      inheritUser: meta.inheritUser !== false && meta.inherit_user !== false,
+    },
+    holds: {
+      notes: count(holds.notes),
+      runs: count(holds.runs),
+      models: count(holds.models),
+      files: count(holds.files),
+      bytes: count(holds.bytes),
+    },
+    fileTypes: {
+      notes: count(types.notes),
+      models: count(types.models),
+      runs: count(types.runs),
+      media: count(types.media),
+      others: count(types.others),
+    },
+    recent,
+  };
+}
+
 export function createLauncherService(
   hub: {
     id: string;
@@ -159,7 +216,8 @@ export function createLauncherService(
     ...(process.env.PAPERBOAT_HOME ? [process.env.PAPERBOAT_HOME] : []),
     ...(process.env.HOME ? [process.env.HOME] : []),
   ];
-  const scrub = <T>(v: T): T => sanitizeHostPaths(v, scrubRoots);
+  // the hub's own folder is `.` and what is in it relative to it; every other place on this server is `<server>`
+  const scrub = <T>(v: T): T => sanitizeHostPaths(v, scrubRoots, provider.root ? [provider.root] : []);
 
   const runCli = async (argv: string[]): Promise<unknown> => {
     if (provider.runCli) return provider.runCli(argv);
@@ -175,16 +233,19 @@ export function createLauncherService(
     async overview(_sessionHeaders: Record<string, string>) {
       if (provider.root) {
         try {
-          const fromCli = await runCli(['hub', 'show', provider.root]);
-          if (fromCli && typeof fromCli === 'object' && 'fileTypes' in fromCli && 'holds' in fromCli) {
-            return scrub(fromCli);
-          }
+          const guest = toGuestOverview(await runCli(['hub', 'show', provider.root]), hub.name);
+          if (guest) return scrub(guest);
         } catch {
           // Fall back to direct read-only scan if CLI hub show isn't available.
         }
       }
-      if (provider.readOverviewFallback) return scrub(provider.readOverviewFallback());
-      if (provider.root) return scrub(readHubOverviewFallback(provider.root));
+      const fallback = provider.readOverviewFallback
+        ? provider.readOverviewFallback()
+        : provider.root
+          ? readHubOverviewFallback(provider.root)
+          : null;
+      const guest = toGuestOverview(fallback, hub.name);
+      if (guest) return scrub(guest);
       return scrub({
         hub: {
           id: hub.id,
@@ -192,7 +253,7 @@ export function createLauncherService(
           locationLabel: hub.name,
           author: '',
           created: '',
-          keep: '1y',
+          keep: 'always',
           ignore: '',
           schema: 3,
           inheritUser: true,
@@ -285,7 +346,9 @@ export function createLauncherService(
       if (!argv) return {ok: false as const, status: 403, error: 'command is not allowed on a remote hub'};
       try {
         const result = await runCli(argv);
-        return {ok: true as const, argv: rawArgv, result: scrub(result)};
+        // `hub show` answers a guest as the overview does: the settings and what the hub holds, none of where it is
+        const answer = argv[0] === 'hub' && argv[1] === 'show' ? (toGuestOverview(result, hub.name) ?? {}) : result;
+        return {ok: true as const, argv: rawArgv, result: scrub(answer)};
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         return {ok: false as const, status: 500, error: scrub(msg)};

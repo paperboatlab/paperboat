@@ -2714,20 +2714,7 @@ fs::path examples_root(bool refresh) {
 // The example a folder is, by id, when it is one where examples open from (`<root>/<group>/<example>` with its
 // example.toml, under <home>/examples, the GitHub copy in <home>/cache/examples, $PAPERBOAT_EXAMPLES_DIR or a checkout
 // beside this one), else "". Asks nothing of GitHub: `app open` runs on every morph. A copy is the user's: none.
-std::string example_at(const fs::path& folder) {
-  std::error_code ec;
-  if (folder.empty() || !fs::is_regular_file(folder / "example.toml", ec)) return "";
-  const fs::path group = folder.parent_path(), in = fs::weakly_canonical(group.parent_path(), ec);
-  if (ec) return "";
-  std::vector<fs::path> roots{paths::home() / "examples", paths::home() / "cache" / "examples",
-                              paths::exe_dir().parent_path().parent_path() / "paperboat-examples"};
-  if (const char* d = std::getenv("PAPERBOAT_EXAMPLES_DIR"); d && *d) roots.emplace_back(d);
-  for (const auto& r : roots) {
-    std::error_code rc;
-    if (const fs::path c = fs::weakly_canonical(r, rc); !rc && c == in) return group.filename().string() + "/" + folder.filename().string();
-  }
-  return "";
-}
+std::string example_at(const fs::path& folder) { return paperboat::hub::example_at(folder); }
 
 // Every example, <group>/<example>/example.toml, by id (that path). A hub opens in Malachite. A pending one (not
 // ready yet: `pending` says why) only when asked for.
@@ -5806,10 +5793,14 @@ std::string hub_toml_with(const HubInfo& h, const std::string& name) {
   return text;
 }
 
+// hub.toml written whole or not at all (a temp file beside it, every write and the sync checked, then the rename): a full disk
+// leaves the file as it was and says so.
 void write_hub_toml(const HubInfo& h, const std::string& text) {
-  const fs::path file = hub_toml_path(h.root), tmp = file.string() + ".tmp";
-  std::ofstream(tmp) << text;
-  fs::rename(tmp, file);
+  try {
+    paperboat::hub::write_whole(hub_toml_path(h.root), text);
+  } catch (const paperboat::hub::HubError& e) {
+    throw Failure(e.what(), e.code);
+  }
 }
 
 // A runtime's add-on is a module its language imports (`using MyTools`, `loadModel(MyTools)`): the package's name,

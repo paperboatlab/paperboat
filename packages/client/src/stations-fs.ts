@@ -50,6 +50,9 @@ function matchesIgnore(relPath: string, name: string, tokens: readonly string[])
   return false;
 }
 
+/** What a hub ignores when its hub.toml says nothing: Malachite's default, which `paperboat hub new` writes too. */
+export const DEFAULT_HUB_IGNORE = '.paperboat/out/ out/ *.tmp';
+
 /** Lightweight TOML reader for `<hub>/<HUB_META_DIR>/hub.toml` (avoids extra runtime dependency). */
 export function readHubMeta(hubRoot: string): HubMetadata | null {
   let root: string;
@@ -71,15 +74,31 @@ export function readHubMeta(hubRoot: string): HubMetadata | null {
   let name = '';
   let author = '';
   let created = '';
-  let keep: HubMetadata['keep'] = '1y';
-  let ignore = '';
+  let keep: HubMetadata['keep'] = 'always';
+  let ignore = DEFAULT_HUB_IGNORE;
   let schema = 1;
   let inheritUser = true;
 
+  // A value as hub.toml holds it: a quoted string up to its closing quote (a `#` inside it is text), else the text up to a ` #` comment.
+  const value = (raw: string): string => {
+    const v = raw.trim();
+    const quoted = /^"((?:[^"\\]|\\.)*)"/.exec(v);
+    if (quoted) {
+      try {
+        return JSON.parse(`"${quoted[1]}"`) as string;
+      } catch {
+        return quoted[1];
+      }
+    }
+    const literal = /^'([^']*)'/.exec(v);
+    if (literal) return literal[1];
+    return v.replace(/\s+#.*$/, '');
+  };
+
   for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.replace(/#.*$/, '').trim();
-    if (!line) continue;
-    const sec = /^\[([a-zA-Z0-9_.-]+)\]$/.exec(line);
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const sec = /^\[([a-zA-Z0-9_.-]+)\]\s*(?:#.*)?$/.exec(line);
     if (sec) {
       section = sec[1];
       continue;
@@ -87,37 +106,23 @@ export function readHubMeta(hubRoot: string): HubMetadata | null {
     const kv = /^([a-zA-Z0-9_-]+)\s*=\s*(.+)$/.exec(line);
     if (!kv) continue;
     const [, key, rawVal] = kv;
-    const val = rawVal.trim();
-    const unquote = (v: string) => {
-      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-        if (v.startsWith('"')) {
-          try {
-            return JSON.parse(v) as string;
-          } catch {
-            return v.slice(1, -1);
-          }
-        }
-        return v.slice(1, -1);
-      }
-      return v;
-    };
+    const val = value(rawVal);
     if (section === '') {
-      if (key === 'id') id = unquote(val);
-      else if (key === 'name') name = unquote(val);
-      else if (key === 'author') author = unquote(val);
-      else if (key === 'created') created = unquote(val);
-      else if (key === 'ignore') ignore = unquote(val);
+      if (key === 'id') id = val;
+      else if (key === 'name') name = val;
+      else if (key === 'author') author = val;
+      else if (key === 'created') created = val;
+      else if (key === 'ignore') ignore = val;
       else if (key === 'schema' && /^\d+$/.test(val)) schema = Number(val);
-      else if (key === 'keep') {
-        const k = unquote(val);
-        if (k === '90d' || k === '1y' || k === 'always') keep = k;
-      }
+      else if (key === 'keep' && (val === '90d' || val === '1y' || val === 'always')) keep = val;
     } else if (section === 'packages' && key === 'inherit_user') {
       if (val === 'true') inheritUser = true;
       else if (val === 'false') inheritUser = false;
     }
   }
 
+  // an id becomes a folder name under the data folder and a Git directory: only what a hub's id is
+  if (id && !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
   if (!id) return null;
   return {
     id,

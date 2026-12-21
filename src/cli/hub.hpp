@@ -7,8 +7,12 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <sys/types.h>
 #include <vector>
 
 namespace paperboat::hub {
@@ -22,15 +26,21 @@ inline constexpr int kSchema = 3;
 
 inline fs::path config_path(const fs::path& root) { return root / kMetaDir / kConfigFile; }
 
+// What a hub keeps and leaves out when its hub.toml says nothing (Malachite's defaults, which a hub made here has too):
+// versions and trash for ever, and what apps export into out/ (made again from the hub) not versioned.
+inline constexpr const char* kDefaultKeep = "always";
+inline constexpr const char* kDefaultIgnore = ".paperboat/out/ out/ *.tmp";
+
 struct HubConfig {
   std::string id;
   std::string name;
   std::string author;
   std::string created;
-  std::string keep = "1y";  // 90d | 1y | always
-  std::string ignore;
+  std::string keep = kDefaultKeep;  // 90d | 1y | always
+  std::string ignore = kDefaultIgnore;
   int schema = kSchema;
   bool inherit_user = true;
+  std::string notice;  // not empty: hub.toml isn't strict TOML, and only its top-level settings were read (why)
 };
 
 struct KnownHub {
@@ -53,6 +63,41 @@ struct HubError : std::runtime_error {
   int code;
   explicit HubError(const std::string& msg, int c = 1) : std::runtime_error(msg), code(c) {}
 };
+// A write that found no room: a history is still made without its lock, and a failed restore says so.
+struct DiskFull : HubError {
+  using HubError::HubError;
+};
+
+// ── what the verbs and the Launcher's hub files share (hub.cpp, hub_history.cpp, main.cpp) ──
+
+// A file as it must be written: its new bytes in a temporary file beside it (same folder, so the rename is one file system's),
+// every write, the flush and the close checked, the file and then its folder synced, and only then renamed over the old
+// one. Any failure removes the temporary file, leaves the old file whole and says why in words (HubError, exit 1). A link
+// in the file's place is replaced, never written through; a file with no write permission is refused. `mode` is the new
+// file's (else the old file's, else the umask's); `before_rename` runs once the bytes are safe, to make room.
+struct WriteOptions {
+  std::optional<mode_t> mode;
+  std::function<void()> before_rename;
+};
+void write_file(const fs::path& file, std::string_view bytes, const WriteOptions& options = {});
+inline void write_whole(const fs::path& file, const std::string& text) { write_file(file, text); }
+
+// The system's reason for a failed write, in words ("the disk is full").
+std::string plain_errno(int error);
+
+// JSON as the verbs print it: a name that isn't UTF-8 (a Latin-1 file) is shown with replacement characters, never an error.
+std::string dump_json(const json& j, int indent = 2);
+
+// This machine's name in the files only it writes (its log, its history bundle).
+std::string machine_name();
+
+// Whether `id` is what a hub's id is: letters, digits, `_` and `-`, up to 64. It becomes a folder under <home>/hubs/ and a Git directory.
+bool valid_hub_id(const std::string& id);
+
+// The example a folder is, as "<group>/<example>", when it is one where examples open from, else "". A copy is the user's: none.
+std::string example_at(const fs::path& folder);
+// The example a folder is in or is, else "": an example is read-only, so no hub is made in it or listed from it.
+std::string example_above(const fs::path& folder);
 
 // Strictly read-only classification per #732 / #591 (case-insensitive POSIX path):
 // 1. runs   : /(?:^|\/)runs\/.+/i or *.pbr
@@ -78,6 +123,9 @@ bool is_conflict_copy(const std::string& filename);
 // (each folder, or single file, straight under runs/), .mo, .psf and .pst files, files and bytes. `recent` lists the files with
 // a date a Date holds, up to an hour ahead of the clock; the others are counted, never listed.
 json compute_overview(const fs::path& root, std::size_t recent_limit = 20);
+
+// The hub's activity log line: Malachite's, appended to .paperboat/log/<machine>/<year-month>.jsonl.
+void log_event(const fs::path& root, const HubConfig& cfg, const std::string& action, const json& details = nullptr);
 
 // Dispatch `paperboat hub <verb> ...`. Returns process exit code.
 int run_command(const std::string& id, const std::vector<std::string>& pos, const std::string& in_dir,

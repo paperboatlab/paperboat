@@ -1,13 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {join} from 'node:path';
 import {gateway} from '../src/gateway.ts';
-import {resolveAllowlistedArgv} from '../src/launcher.ts';
+import {createLauncherService, resolveAllowlistedArgv, toGuestOverview} from '../src/launcher.ts';
 
 test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', () => {
   assert.deepEqual(resolveAllowlistedArgv(['package', 'status'], '/srv/hubs/a'), ['package', 'status', '--hub', '/srv/hubs/a']);
@@ -216,4 +217,110 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
   const execText = await execOk.text();
   assert.ok(!execText.includes('/home/secret'));
   assert.equal(JSON.parse(execText).result.version, '0.11.0');
+});
+
+// What the CLI answers is the host's own view of the hub (its folder as `path`, `shown` and `locationLabel`): a fake that returns
+// what this test wants can't show a leak, so this one runs the real `paperboat` (PAPERBOAT_BIN, else build/paperboat) in a home of its own.
+const realCli = process.env.PAPERBOAT_BIN || new URL('../../../build/paperboat', import.meta.url).pathname;
+
+test('a guest is told nothing of where the host keeps the hub (the real CLI)', {skip: !existsSync(realCli)}, async t => {
+  const base = mkdtempSync(join(tmpdir(), 'pb-share-real-'));
+  const saved = {HOME: process.env.HOME, PAPERBOAT_HOME: process.env.PAPERBOAT_HOME, PAPERBOAT_FROM: process.env.PAPERBOAT_FROM};
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(base, {recursive: true, force: true});
+  });
+  const home = join(base, 'user');
+  process.env.HOME = home;
+  process.env.PAPERBOAT_HOME = join(base, 'data');
+  // the folder is named otherwise than the hub, and with accents: neither may stand for the other in an answer
+  const root = join(home, 'Documents', 'Études de Léa');
+  mkdirSync(root, {recursive: true});
+  execFileSync(realCli, ['hub', 'new', 'Furuta Lab', '--in', root], {env: process.env});
+  mkdirSync(join(root, 'notes'));
+  writeFileSync(join(root, 'notes', 'intro.md'), '# Intro');
+  writeFileSync(join(root, 'flow.psf'), '{}');
+
+  const service = createLauncherService(
+    {id: 'h1', name: 'Furuta Lab', base: '/h/h1', ports: {malachite: 1}, token: 't', apps: []},
+    {root, bin: realCli},
+  );
+  const hostWords = [home, base, 'Documents', 'Études', 'Léa', '~/', 'locationLabel":"Études'];
+  const noHost = (what: string, answer: unknown) => {
+    const text = JSON.stringify(answer);
+    for (const w of hostWords) assert.ok(!text.includes(w), `${what} leaked ${w}: ${text}`);
+    assert.ok(!/"(path|shown)"/.test(text.replace(/"recent":\[.*?\]/s, '')), `${what} has a path field: ${text}`);
+  };
+
+  const overview = (await service.overview({})) as ReturnType<typeof toGuestOverview> & object;
+  noHost('overview', overview);
+  assert.equal(overview.hub.name, 'Furuta Lab');
+  assert.equal(overview.hub.locationLabel, 'Furuta Lab', 'the hub is named by its name, not its folder');
+  assert.equal(overview.holds.files, 2);
+  assert.equal(overview.holds.notes, 1);
+  assert.deepEqual(Object.keys(overview).sort(), ['fileTypes', 'holds', 'hub', 'recent']);
+  assert.deepEqual(Object.keys(overview.hub).sort(), [
+    'author',
+    'created',
+    'id',
+    'ignore',
+    'inheritUser',
+    'keep',
+    'locationLabel',
+    'name',
+    'schema',
+  ]);
+
+  const shown = await service.consoleExec({argv: ['hub', 'show']});
+  assert.equal(shown.ok, true);
+  noHost('console hub show', shown);
+  assert.equal((shown as {result: {hub: {locationLabel: string}}}).result.hub.locationLabel, 'Furuta Lab');
+
+  // the folder gone: the CLI's refusal names it as ~/…, and a guest reads none of it
+  renameSync(root, join(home, 'elsewhere'));
+  const gone = await service.consoleExec({argv: ['hub', 'show']});
+  noHost('console hub show of a missing folder', gone);
+  noHost(
+    'overview of a missing folder',
+    await service.overview({}).then(
+      v => v,
+      (e: Error) => ({error: e.message}),
+    ),
+  );
+});
+
+test('toGuestOverview keeps the whitelisted fields and nothing else', () => {
+  const guest = toGuestOverview(
+    {
+      id: 'h1',
+      name: 'Lab',
+      path: '/srv/x/lab',
+      shown: '~/lab',
+      locationLabel: 'lab',
+      place: 'dropbox',
+      keep: 'weekly',
+      holds: {notes: 1, runs: 0, models: 0, files: 2, bytes: 3, extra: '/srv/x'},
+      fileTypes: {notes: 1, models: 0, runs: 0, media: 0, others: 1},
+      recent: [{path: 'a.md', category: 'notes', modifiedAt: '2026-12-01T00:00:00.000Z', size: 1, abs: '/srv/x/lab/a.md'}],
+    },
+    'Lab',
+  )!;
+  assert.deepEqual(guest.hub, {
+    id: 'h1',
+    name: 'Lab',
+    locationLabel: 'Lab',
+    author: '',
+    created: '',
+    keep: 'always',
+    ignore: '',
+    schema: 0,
+    inheritUser: true,
+  });
+  assert.deepEqual(guest.holds, {notes: 1, runs: 0, models: 0, files: 2, bytes: 3});
+  assert.deepEqual(guest.recent, [{path: 'a.md', category: 'notes', modifiedAt: '2026-12-01T00:00:00.000Z', size: 1}]);
+  assert.equal(toGuestOverview(null, 'Lab'), null);
+  assert.equal(toGuestOverview({id: 'x'}, 'Lab'), null);
 });

@@ -174,20 +174,32 @@ export function withRecentHub(list: readonly RecentHubEntry[], entry: RecentHubE
 
 /**
  * Recursively remove or redact raw host filesystem path strings from JSON payloads
- * returned by the remote gateway (`apps/share`).
+ * returned by the remote gateway (`apps/share`). A path under one of `relativeTo` (default: any of `roots`, the hub's folder) is
+ * given relative to it; every other path under a root, and a home-relative one (`~/Documents/…`), becomes `<server>`: what lies
+ * beside the hub is nobody's but the server's.
  */
-export function sanitizeHostPaths<T>(value: T, roots: readonly string[]): T {
-  const cleanRoots = roots
-    .filter(r => typeof r === 'string' && r.length > 1)
-    .map(r => r.replace(/\/+$/, ''))
-    .sort((a, b) => b.length - a.length);
+export function sanitizeHostPaths<T>(value: T, roots: readonly string[], relativeTo: readonly string[] = roots): T {
+  const clean = (list: readonly string[]) =>
+    list
+      .filter(r => typeof r === 'string' && r.length > 1)
+      .map(r => r.replace(/\/+$/, ''))
+      .sort((a, b) => b.length - a.length);
+  const cleanRoots = clean(roots);
+  const within = new Set(clean(relativeTo));
   const scrubString = (s: string): string => {
     let out = s;
     for (const r of cleanRoots) {
-      if (out === r) return '.';
-      if (out.startsWith(`${r}/`)) out = out.slice(r.length + 1);
-      else out = out.split(r).join('<server>');
+      if (out === r) return within.has(r) ? '.' : '<server>';
+      if (within.has(r)) {
+        if (out.startsWith(`${r}/`)) out = out.slice(r.length + 1);
+        else out = out.split(r).join('<server>');
+      } else {
+        // beside the hub: the place and what follows it up to the end of the path, never a part of it
+        out = out.replace(new RegExp(`${r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/[^\\s)"',;]*)?`, 'g'), '<server>');
+      }
     }
+    // `~/x` as a command prints a folder under the home of whoever runs it
+    out = out.replace(/(^|[\s("'=:])~(?:\/[^\s)"',;]*)?(?=$|[\s)"',;:])/g, '$1<server>');
     if (/^(\/(home|Users|root|var|tmp|opt|usr)\/|[A-Za-z]:\\)/.test(out)) return '<server>';
     return out;
   };

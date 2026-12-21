@@ -26,6 +26,7 @@ import {
   isPathWithinRoot,
   mergeScopedStations,
   parseRemoteHubUrl,
+  readHubMeta,
   readHubOverviewFallback,
   remoteHubPartition,
   renameHubPstFile,
@@ -290,6 +291,22 @@ test('sanitizeHostPaths, isPathWithinRoot, and withRecentHub behave strictly', (
   assert.equal(scrubbed.p, 'notes/a.md');
   assert.equal(scrubbed.h, '<server>');
 
+  // other places of the server's: never relative to anything (a home, the data folder), and `~/…` is a home too
+  const guarded = sanitizeHostPaths(
+    {
+      own: '/srv/hubs/lab/notes/a.md',
+      beside: '/home/alice/Documents/other/x.md',
+      tilde: "can't find Lab's folder (~/Documents/lab) · try ~/x",
+      plain: 'a~/b.md',
+    },
+    ['/srv/hubs/lab', '/home/alice'],
+    ['/srv/hubs/lab'],
+  );
+  assert.equal(guarded.own, 'notes/a.md');
+  assert.equal(guarded.beside, '<server>');
+  assert.equal(guarded.tilde, "can't find Lab's folder (<server>) · try <server>");
+  assert.equal(guarded.plain, 'a~/b.md');
+
   let recent: RecentHubEntry[] = [];
   for (let i = 0; i < 8; i++) {
     recent = withRecentHub(recent, {kind: 'local', id: `h${i}`, name: `H${i}`, path: `/h${i}`, lastConnectedAt: `2026-12-0${i + 1}`});
@@ -375,4 +392,41 @@ test('createScopedClient injects --hub locally, filters leases/sessions, support
   const apps = await remoteClient.listApps();
   assert.equal(apps[0].name, 'malachite');
   assert.equal(remoteClient.getStatus().connectivity, 'available');
+});
+
+test('readHubMeta: a hub.toml that says nothing of keep and ignore has the defaults of a hub made now, and reads a name as it was written', t => {
+  const bare = mkdtempSync(join(tmpdir(), 'pb-hub-bare-'));
+  t.after(() => rmSync(bare, {recursive: true, force: true}));
+  mkdirSync(join(bare, HUB_META_DIR), {recursive: true});
+  writeFileSync(join(bare, HUB_META_DIR, HUB_TOML_NAME), 'id = "bare"\nname = "Bare"\n');
+  const meta = readHubMeta(bare)!;
+  assert.equal(meta.keep, 'always');
+  assert.equal(meta.ignore, '.paperboat/out/ out/ *.tmp');
+
+  // a keep it doesn't know is the default too; an ignore that is there and empty is empty
+  const odd = mkdtempSync(join(tmpdir(), 'pb-hub-odd-'));
+  t.after(() => rmSync(odd, {recursive: true, force: true}));
+  mkdirSync(join(odd, HUB_META_DIR), {recursive: true});
+  writeFileSync(join(odd, HUB_META_DIR, HUB_TOML_NAME), 'id = "odd"\nname = "Odd"\nkeep = "1 year"\nignore = ""\n');
+  assert.equal(readHubMeta(odd)!.keep, 'always');
+  assert.equal(readHubMeta(odd)!.ignore, '');
+
+  // what `paperboat hub rename` writes for a name with a hash, a quote's escape and a letter that isn't ASCII
+  const dir = mkdtempSync(join(tmpdir(), 'pb-hub-name-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  mkdirSync(join(dir, HUB_META_DIR), {recursive: true});
+  writeFileSync(
+    join(dir, HUB_META_DIR, HUB_TOML_NAME),
+    'id = "h1"\nname = "C\\u0023 notes \\u0023 \\\\ \\u00e9 \\t"\nauthor = "A # B" # a comment\n',
+  );
+  const named = readHubMeta(dir)!;
+  assert.equal(named.name, 'C# notes # \\ \u00e9 \t');
+  assert.equal(named.author, 'A # B');
+
+  // an id that isn't one is no hub (it is a folder name under the data folder and a Git directory)
+  const bad = mkdtempSync(join(tmpdir(), 'pb-hub-badid-'));
+  t.after(() => rmSync(bad, {recursive: true, force: true}));
+  mkdirSync(join(bad, HUB_META_DIR), {recursive: true});
+  writeFileSync(join(bad, HUB_META_DIR, HUB_TOML_NAME), 'id = "../../x"\nname = "Bad"\n');
+  assert.equal(readHubMeta(bad), null);
 });

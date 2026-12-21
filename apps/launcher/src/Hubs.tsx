@@ -72,6 +72,8 @@ const st = (h: HubInfo) => {
   return s ? <span className={s.bad ? 'bad' : undefined}>{s.text}</span> : h.shown;
 };
 const KEEP = {'90d': '90 days', '1y': '1 year', always: 'always'};
+// a file or folder as typed is a name: one that starts with a dash is not an option of the command
+const literal = (name: string) => q(name.startsWith('-') ? `./${name}` : name);
 const selectionKey = (s: Selection | null): string => (!s ? '' : s.kind === 'local' ? `local:${s.id}` : `remote:${s.url}`);
 
 export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
@@ -188,7 +190,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     const myReq = requestIdRef.current;
     const myKey = `local:${selectedLocal.id}`;
     const ac = new AbortController();
-    void localClient.query(`hub history ${selectedLocal.id}${only ? ` ${q(only)}` : ''}`, {signal: ac.signal}).then(
+    void localClient.query(`hub history ${selectedLocal.id}${only ? ` ${literal(only)}` : ''}`, {signal: ac.signal}).then(
       res => {
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
         setVersions(res as Version[]);
@@ -264,7 +266,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
       title: 'New hub',
       label: 'Name',
       ok: 'Create',
-      note: 'It goes in ~/Documents/paperboat. Use this hub to scope Launcher pages to it.',
+      note: 'It goes in ~/Documents/paperboat.',
       run: async n => {
         const j = await run(`hub new ${q(n)}`, `Making ${n}`);
         if (j.state === 'done' && j.result && typeof j.result === 'object') {
@@ -285,13 +287,39 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     }
   }
 
+  // The hub in use follows what was done to it here: its folder after a move, its name after a rename; a hub taken off the list is
+  // in use no more. Its scope is made again from what `hub list` says now, so nothing scoped to it keeps a folder or a name it no longer
+  // has, and none is left pointing at a folder that isn't there.
+  async function followActive(x: HubInfo, done: boolean, gone = false) {
+    if (!done || !isLocalActive(x)) return;
+    if (gone) return disconnect();
+    const now = ((await localClient.query('hub list')) as HubInfo[]).find(r => r.id === x.id);
+    if (now && !now.missing) await connectLocal({id: now.id, name: now.name, path: now.path});
+  }
+
   async function move(x: HubInfo) {
     const parent = await bridge().pickFolder(x.missing ? `Where is ${x.name} now?` : `Move ${x.name} into…`);
     if (!parent) return;
-    await run(
+    // a folder of the hub itself is no place for it (the CLI refuses it too: this says so before anything is asked of it)
+    if (!x.missing && (parent === x.path || parent.startsWith(`${x.path}/`))) {
+      show({
+        ...toast('launcher.msg.command-failed', {
+          title: `Moving ${x.name}`,
+          error: `${parent} is inside ${x.name}: pick a folder outside it.`,
+        }),
+      });
+      return;
+    }
+    const j = await run(
       `hub move ${x.id} ${q(x.missing ? parent : `${parent}/${x.path.split('/').pop()}`)}`,
       x.missing ? `Finding ${x.name}` : `Moving ${x.name}`,
     );
+    await followActive(x, j.state === 'done');
+  }
+
+  async function removeHub(x: HubInfo) {
+    const j = await run(`hub remove ${x.id}`, `Removing ${x.name}`);
+    await followActive(x, j.state === 'done', true);
   }
 
   async function openFolder(hubPath: string) {
@@ -548,7 +576,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                             title: `Take ${selectedLocal.name} off the list?`,
                             ok: 'Remove from the list',
                             danger: true,
-                            run: () => void run(`hub remove ${selectedLocal.id}`, `Removing ${selectedLocal.name}`),
+                            run: () => void removeHub(selectedLocal),
                           })
                         }
                       >
@@ -663,7 +691,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                                 ok: 'Restore',
                                 run: () =>
                                   void run(
-                                    `hub restore ${selectedLocal.id} ${v.id}${only ? ` ${q(only)}` : ''}`,
+                                    `hub restore ${selectedLocal.id} ${v.id}${only ? ` ${literal(only)}` : ''}`,
                                     `Restoring ${only || selectedLocal.name}`,
                                   ),
                               })
@@ -700,7 +728,10 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                           value: selectedLocal.name,
                           ok: 'Rename',
                           note: 'The folder keeps its name; apps show this one.',
-                          run: n => void run(`hub rename ${selectedLocal.id} ${q(n)}`, `Renaming ${selectedLocal.name}`),
+                          run: async n => {
+                            const j = await run(`hub rename ${selectedLocal.id} ${q(n)}`, `Renaming ${selectedLocal.name}`);
+                            await followActive(selectedLocal, j.state === 'done');
+                          },
                         })
                       }
                       onMove={() => void move(selectedLocal)}
@@ -711,7 +742,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                           note: 'Paperboat forgets it; the folder and its files stay. Opening it again adds it back.',
                           ok: 'Remove from the list',
                           danger: true,
-                          run: () => void run(`hub remove ${selectedLocal.id}`, `Removing ${selectedLocal.name}`),
+                          run: () => void removeHub(selectedLocal),
                         })
                       }
                     />
@@ -790,8 +821,8 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                         onClick={() =>
                           setAsk({
                             help: HELP['remove-hub'],
-                            title: `Forget ${selectedRemote.name}?`,
-                            note: 'Removes this saved remote URL from your computer; nothing on the remote server is changed.',
+                            title: 'Forget the remote hub',
+                            note: `${selectedRemote.name}: removes this saved remote URL from your computer; nothing on the remote server is changed.`,
                             ok: 'Forget',
                             danger: true,
                             run: () => void forgetRemoteHub(selectedRemote.url),

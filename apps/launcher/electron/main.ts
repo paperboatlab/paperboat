@@ -32,7 +32,6 @@ import {
   discoverHubPstFiles,
   matchSavedRemoteHub,
   parseRemoteHubUrl,
-  readHubOverviewFallback,
   remoteHubPartition,
   renameHubPstFile,
 } from '@paperboat/client';
@@ -56,11 +55,20 @@ const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/
 // what the CLI tells paperboatd a package change came from (pb#258): the bell says "from the Launcher"
 const t = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher'});
 const scopedCliTransports = new Map<string, ReturnType<typeof cliTransport>>();
-function transportForActiveHub() {
+function transportForActiveHub(argv: readonly string[]) {
   const active = hubStateStore().read().active;
   if (active.kind !== 'local') return t;
   const checked = validateOpenHubFolder(active.hub.path);
-  if (!checked.ok) return t;
+  if (!checked.ok) {
+    // The hub in use isn't where the Launcher has it (moved or deleted by hand): the commands that find, move or remove a hub need none,
+    // and the others don't depend on it, but a package command is the hub's or the user's by this scope. It is never run as the user's
+    // for the page that says it is the hub's: it fails, and says why.
+    if (argv[0] === 'package')
+      throw new Error(
+        `${active.hub.name} can't be found (${checked.message}): point it at where it is now, or stop using it, in the Hub Manager`,
+      );
+    return t;
+  }
   let cached = scopedCliTransports.get(checked.path);
   if (!cached) {
     cached = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher', PAPERBOAT_ACTIVE_HUB: checked.path});
@@ -487,7 +495,7 @@ ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): 
   const app = await opening(argv);
   if (app) await stopping.get(app);
   try {
-    return {ok: true, value: await transportForActiveHub().call(argv, line => e.sender.send('pb:line', id, line), json)};
+    return {ok: true, value: await transportForActiveHub(argv).call(argv, line => e.sender.send('pb:line', id, line), json)};
   } catch (err) {
     const c = err instanceof CliError ? err : null;
     return {ok: false, error: (err as Error).message, code: c?.code ?? 1, extra: c?.extra ?? {}};
@@ -645,12 +653,6 @@ ipcMain.handle('hub:stations:delete', (e, hubPath: unknown, relPath: unknown) =>
   if (typeof relPath !== 'string') throw new Error('Invalid station path');
   deleteHubPstFile(checked.path, relPath);
   return {ok: true};
-});
-ipcMain.handle('hub:overview', (e, hubPath: unknown) => {
-  launcherOnly(e);
-  const checked = validateOpenHubFolder(hubPath);
-  if (!checked.ok) throw new Error(checked.message);
-  return readHubOverviewFallback(checked.path);
 });
 // after an update (pb#61): the new bundle starts once this one has quit; quitting closes every window as the
 // user's quit does (an app's busy page asks first, an app's last window stops its session)

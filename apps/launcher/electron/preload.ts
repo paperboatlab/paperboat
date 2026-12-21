@@ -48,7 +48,6 @@ const bridge: Bridge = {
   hubStationCreate: (hubPath, relPath, content) => ipcRenderer.invoke('hub:stations:create', hubPath, relPath, content),
   hubStationRename: (hubPath, oldRelPath, newRelPath) => ipcRenderer.invoke('hub:stations:rename', hubPath, oldRelPath, newRelPath),
   hubStationDelete: (hubPath, relPath) => ipcRenderer.invoke('hub:stations:delete', hubPath, relPath),
-  hubOverview: hubPath => ipcRenderer.invoke('hub:overview', hubPath),
   onSessions(fn) {
     const on = () => fn();
     ipcRenderer.on('launcher:sessions', on);

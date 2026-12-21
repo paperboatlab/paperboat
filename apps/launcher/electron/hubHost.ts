@@ -1,7 +1,20 @@
 // Pure host-side validation and persistence helpers for Hub-scoped Launcher features.
 // Separated from Electron imports so unit tests can verify every security rule directly.
 
-import {existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, type Stats} from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+  type Stats,
+} from 'node:fs';
 import {dirname, isAbsolute, join} from 'node:path';
 import {
   HUB_META_DIR,
@@ -137,6 +150,47 @@ function normalizeRecent(raw: unknown): RecentHubEntry[] {
  * Never stores auth tokens/cookies (those live in Electron's isolated session partition)
  * and never writes to shared `settings.json`.
  */
+/**
+ * `text` as the whole of `file`, or the file as it was: written to a temporary file beside it, synced, and renamed over it. A write that
+ * fails (a full disk) throws, removes the temporary file and leaves the old file whole.
+ */
+export function writeWhole(file: string, text: string, mode = 0o600) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmp, 'w', mode);
+    writeFileSync(fd, text);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmp, file);
+  } catch (e) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // already failing
+      }
+    }
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // it was never made
+    }
+    throw e;
+  }
+  try {
+    const dir = openSync(dirname(file), 'r');
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
+  } catch {
+    // a folder some systems can't sync: the file is whole either way
+  }
+}
+
 export function createHubStateStore(filePath: string) {
   function read(): HubState {
     try {
@@ -154,9 +208,7 @@ export function createHubStateStore(filePath: string) {
 
   function write(state: HubState): HubState {
     mkdirSync(dirname(filePath), {recursive: true});
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', {mode: 0o600});
-    renameSync(tmp, filePath);
+    writeWhole(filePath, JSON.stringify(state, null, 2) + '\n');
     return state;
   }
 

@@ -1,10 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {HUB_META_DIR, HUB_TOML_NAME} from '@paperboat/client';
-import {allowedAppWindowTarget, createHubStateStore, parseGotoArgs, validateOpenHubFolder} from '../electron/hubHost.ts';
+import {allowedAppWindowTarget, createHubStateStore, parseGotoArgs, validateOpenHubFolder, writeWhole} from '../electron/hubHost.ts';
 
 test('validateOpenHubFolder accepts only real hub directories', t => {
   const base = mkdtempSync(join(tmpdir(), 'pb-open-folder-'));
@@ -79,4 +81,29 @@ test('parseGotoArgs accepts --hubs and rejects --page hubs', () => {
   assert.deepEqual(parseGotoArgs(['--hubs']), {hubs: true});
   assert.deepEqual(parseGotoArgs(['--page', 'runtimes', '--runtime', 'julia']), {page: 'runtimes', runtime: 'julia'});
   assert.equal(parseGotoArgs(['--page', 'hubs']), null);
+});
+
+test('writeWhole: a write that fails leaves the old file whole and no temporary file', {skip: process.platform === 'win32'}, t => {
+  const base = mkdtempSync(join(tmpdir(), 'pb-write-whole-'));
+  t.after(() => rmSync(base, {recursive: true, force: true}));
+  const file = join(base, 'hub-state.json');
+  writeWhole(file, 'old\n');
+  assert.equal(readFileSync(file, 'utf8'), 'old\n');
+  writeWhole(file, 'new\n');
+  assert.equal(readFileSync(file, 'utf8'), 'new\n');
+
+  // a disk with no room, as the system says it: a file size limit of one block, EFBIG at the first write past it
+  const here = pathToFileURL(join(import.meta.dirname, '..', 'electron', 'hubHost.ts')).href;
+  const code = `import {writeWhole} from ${JSON.stringify(here)};
+    try { writeWhole(${JSON.stringify(file)}, 'x'.repeat(1 << 20)); console.log('written'); } catch (e) { console.log(e.code); }`;
+  const said = execFileSync(
+    'sh',
+    ['-c', 'trap "" XFSZ; ulimit -f 1; exec "$@"', 'sh', process.execPath, ...process.execArgv, '--input-type=module', '-e', code],
+    {
+      encoding: 'utf8',
+    },
+  ).trim();
+  assert.equal(said, 'EFBIG');
+  assert.equal(readFileSync(file, 'utf8'), 'new\n', 'the old file is as it was');
+  assert.deepEqual(readdirSync(base), ['hub-state.json'], 'no temporary file is left');
 });

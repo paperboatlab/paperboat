@@ -58,8 +58,6 @@ export interface Bridge {
   hubStationCreate(hubPath: string, relPath: string, content?: string): Promise<unknown>;
   hubStationRename(hubPath: string, oldRelPath: string, newRelPath: string): Promise<unknown>;
   hubStationDelete(hubPath: string, relPath: string): Promise<{ok: boolean}>;
-  /** Read-only local hub overview fallback (5-category fileTypes + recent modifications). */
-  hubOverview(hubPath: string): Promise<unknown>;
   /** `fn` on every `--page <page> [--runtime <name>]` or `--hubs` a second start hands the running Launcher; returns stop. */
   onGoto(fn: (to: Goto) => void): () => void;
   /** `fn` with a toast the main process says (an id of src/messages.ts and its values: a results file it couldn't

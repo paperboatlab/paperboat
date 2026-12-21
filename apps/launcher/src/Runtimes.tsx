@@ -765,7 +765,7 @@ function Events({events, remote}: {events: {event: string; [k: string]: unknown}
     <div className="detail-card">
       <div className="detail-card-head">
         <b>Events</b>
-        <span className="label">{remote ? 'on remote hub' : 'since the Launcher opened'}</span>
+        <span className="label">{remote ? 'on remote hub' : 'since this window opened'}</span>
       </div>
       {remote ? (
         <div className="empty-note">Live daemon event streaming is only available for local hubs.</div>

@@ -1,0 +1,614 @@
+// A hub's history: Malachite's History (server/history.ts) in C++, so that `paperboat hub history` and `hub restore` can never do
+// what Malachite's History would refuse. The comments say where each rule comes from.
+#include "hub_history.hpp"
+
+#include "paperboat/paths.hpp"
+#include "paperboat/process.hpp"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <random>
+#include <regex>
+#include <set>
+#include <sstream>
+
+namespace paperboat::hub {
+
+namespace {
+
+constexpr std::size_t kBatchFiles = 200, kBatchBytes = 32u << 20;
+
+bool disk_full(int e) { return e == ENOSPC || e == EDQUOT; }
+
+std::map<std::string, int>& held() {
+  static std::map<std::string, int> h;
+  return h;
+}
+
+bool alive(long pid) { return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM; }
+
+// A lock whose owner is gone (its pid isn't running), or that is older than two minutes, is nobody's.
+bool stale_lock(const fs::path& dir) {
+  struct stat st{};
+  if (::stat(dir.c_str(), &st) != 0) return false;  // gone meanwhile
+  if (std::time(nullptr) - st.st_mtime > 120) return true;
+  std::ifstream in(dir / "pid");
+  long pid = 0;
+  if (!(in >> pid)) return false;  // no pid yet: its owner is between mkdir and writing it
+  return pid != static_cast<long>(::getpid()) && !alive(pid);
+}
+
+std::string trim(std::string s) {
+  const auto not_space = [](unsigned char c) { return !std::isspace(c); };
+  s.erase(s.begin(), std::ranges::find_if(s, not_space));
+  s.erase(std::ranges::find_if(s.rbegin(), s.rend(), not_space).base(), s.end());
+  return s;
+}
+
+std::vector<std::string> split(const std::string& s, char sep) {
+  std::vector<std::string> out;
+  std::size_t at = 0;
+  for (;;) {
+    const std::size_t next = s.find(sep, at);
+    out.push_back(s.substr(at, next == std::string::npos ? std::string::npos : next - at));
+    if (next == std::string::npos) break;
+    at = next + 1;
+  }
+  return out;
+}
+
+// What macOS and HFS+ read past in a name: ".<U+200C>." is ".." there (Malachite's IGNORED).
+std::string without_ignored(const std::string& s) {
+  std::string out;
+  for (std::size_t i = 0; i < s.size();) {
+    const auto b = [&](std::size_t k) { return static_cast<unsigned char>(s[i + k]); };
+    if (i + 2 < s.size() && b(0) == 0xE2 && b(1) == 0x80 && ((b(2) >= 0x8C && b(2) <= 0x8F) || (b(2) >= 0xAA && b(2) <= 0xAE))) i += 3;  // U+200C-200F, U+202A-202E
+    else if (i + 2 < s.size() && b(0) == 0xE2 && b(1) == 0x81 && b(2) >= 0xAA && b(2) <= 0xAF) i += 3;                                       // U+206A-206F
+    else if (i + 2 < s.size() && b(0) == 0xEF && b(1) == 0xBB && b(2) == 0xBF) i += 3;                                                        // U+FEFF
+    else out += s[i++];
+  }
+  return out;
+}
+
+// Whether a version's path, which Git's own check let through, names the file it says: no part empty, `.` or `..` once the
+// characters macOS ignores are gone.
+bool safe_path(const std::string& rel) {
+  for (const auto& part : split(rel, '/')) {
+    const std::string seen = without_ignored(part);
+    if (seen.empty() || seen == "." || seen == "..") return false;
+  }
+  return true;
+}
+
+HubError unsafe(const std::string& rel) {
+  std::string shown;
+  for (std::size_t i = 0; i < rel.size();) {
+    const std::string one = rel.substr(i, 3);
+    if (without_ignored(one).empty() && one.size() == 3) {
+      const auto byte = [&](std::size_t k) { return static_cast<unsigned>(static_cast<unsigned char>(one[k])); };
+      const unsigned cp = ((byte(0) & 0x0Fu) << 12) | ((byte(1) & 0x3Fu) << 6) | (byte(2) & 0x3Fu);
+      char buf[12];
+      std::snprintf(buf, sizeof(buf), "\\u%04x", cp);
+      shown += buf;
+      i += 3;
+    } else {
+      shown += rel[i++];
+    }
+  }
+  return HubError("Nothing was restored: this version holds a path that can't safely be written: " + shown, 2);
+}
+
+// The file at `rel` of the folder, reached through real folders only (no link on the way, no file in a folder's place).
+std::optional<fs::path> plain_file(const fs::path& root, const std::string& rel) {
+  fs::path at = root;
+  const auto parts = split(rel, '/');
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    at /= parts[i];
+    struct stat st{};
+    if (::lstat(at.c_str(), &st) != 0) return std::nullopt;
+    if (i + 1 < parts.size() ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode)) return std::nullopt;
+  }
+  return at;
+}
+
+// A file a restore may not replace: no write permission at all, or none for this user.
+void check_writable(const fs::path& file) {
+  struct stat st{};
+  if (::lstat(file.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return;
+  if (!(st.st_mode & 0222)) throw HubError(file.filename().string() + " is read-only", 2);
+  if (::access(file.c_str(), W_OK) != 0) throw HubError(file.filename().string() + " couldn't be saved: " + plain_errno(errno), 2);
+}
+
+// A Git command's failure without the command: a full disk or a read-only one in plain words, else Git's last line.
+[[noreturn]] void throw_git(int code, const std::string& err_text) {
+  const std::string out = trim(err_text);
+  if (out.empty()) throw HubError(code < 0 ? "git couldn't be started: is it installed?" : "git failed (exit " + std::to_string(code) + ")", 1);
+  static const std::regex full("no space left|quota exceeded", std::regex::icase);
+  static const std::regex denied("permission denied|insufficient permission|read-only file system", std::regex::icase);
+  if (std::regex_search(out, full)) throw DiskFull("the disk is full");
+  if (std::regex_search(out, denied)) throw HubError("permission is denied (" + out.substr(out.rfind('\n') == std::string::npos ? 0 : out.rfind('\n') + 1) + ")", 1);
+  std::string last = out.substr(out.rfind('\n') == std::string::npos ? 0 : out.rfind('\n') + 1);
+  for (const char* p : {"fatal: ", "error: "})
+    if (last.starts_with(p)) last = last.substr(std::strlen(p));
+  throw HubError(last, 1);
+}
+
+}  // namespace
+
+std::string inside_hub(const std::string& rel) {
+  if (rel.empty() || rel.find('\0') != std::string::npos) throw HubError("bad path", 2);
+  std::size_t from = 0;
+  while (from < rel.size() && rel[from] == '/') ++from;
+  const std::string norm = from == rel.size() ? "." : fs::path(rel.substr(from)).lexically_normal().generic_string();
+  if (norm == ".." || norm.starts_with("../")) throw HubError("outside the hub", 2);
+  return norm.empty() ? "." : norm;
+}
+
+// ── the lock ──
+
+GitLock::GitLock(const fs::path& dir) : key_(dir.string()) {
+  int& n = held()[key_];
+  if (n > 0) {
+    ++n;
+    return;
+  }
+  held().erase(key_);
+  std::error_code ec;
+  fs::create_directories(dir.parent_path(), ec);
+  if (ec) {
+    if (disk_full(ec.value())) return;  // no room for the lock: the work goes on without it
+    throw HubError("can't make " + dir.parent_path().string() + ": " + plain_errno(ec.value()), 1);
+  }
+  for (int wait = 5;; wait = std::min(wait * 2, 50)) {
+    if (::mkdir(dir.c_str(), 0777) == 0) break;
+    const int e = errno;
+    if (disk_full(e)) return;
+    if (e != EEXIST) throw HubError("can't lock the history: " + plain_errno(e), 1);
+    if (stale_lock(dir)) {
+      fs::remove_all(dir, ec);
+      continue;
+    }
+    ::usleep(static_cast<useconds_t>(wait) * 1000);
+  }
+  std::ofstream(dir / "pid") << ::getpid();  // a lock without its pid is still a lock: it ages out
+  held()[key_] = 1;
+  owner_ = true;
+}
+
+GitLock::~GitLock() {
+  auto it = held().find(key_);
+  if (it == held().end()) return;
+  if (!owner_) {
+    --it->second;  // a lock this process held already
+    return;
+  }
+  held().erase(it);
+  std::error_code ec;
+  fs::remove_all(key_, ec);
+}
+
+// ── Git ──
+
+History::History(const fs::path& root, const HubConfig& cfg, bool example)
+    : root_(root),
+      git_dir_(paths::home() / "hubs" / cfg.id / "git"),
+      lock_dir_(paths::home() / "hubs" / cfg.id / "git.lock"),
+      id_(cfg.id),
+      author_(cfg.author.empty() ? "user" : cfg.author),
+      ignore_(cfg.ignore) {
+  ok_ = !example && ProcessRunner::run_sync({"git", "--version"}).ok();  // no Git: no history, the hub still works
+  if (!ok_) return;
+  GitLock lock(lock_dir_);
+  std::error_code ec;
+  const bool fresh = !fs::exists(git_dir_ / "HEAD", ec), there = fs::exists(git_dir_, ec);
+  try {
+    if (fresh) {
+      fs::create_directories(git_dir_, ec);
+      if (ec) throw HubError("can't make " + git_dir_.string() + ": " + plain_errno(ec.value()), 1);
+      (void)git({"init", "-q", "-b", "main"});
+    }
+    excludes();
+  } catch (const DiskFull&) {
+    if (!fresh) return;  // the history is there: the list of what it leaves out stays as it was
+    if (!there) fs::remove_all(git_dir_, ec);  // half made by this open: the next one makes it
+    ok_ = false;
+  }
+}
+
+History::Run History::exec(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env,
+                           const std::string* input) const {
+  const std::string machine = machine_name();
+  std::vector<std::pair<std::string, std::string>> e = {
+      {"LC_ALL", "C"},  // its reasons are read
+      {"GIT_LITERAL_PATHSPECS", "1"},  // a path is a name, never a pattern: `*.md`, `:(a).md`
+      {"GIT_DIR", git_dir_.string()},
+      {"GIT_WORK_TREE", root_.string()},
+      {"GIT_AUTHOR_NAME", author_},
+      {"GIT_AUTHOR_EMAIL", author_ + "@" + machine},
+      {"GIT_COMMITTER_NAME", "Paperboat"},
+      {"GIT_COMMITTER_EMAIL", "paperboat@" + machine},
+  };
+  e.insert(e.end(), env.begin(), env.end());
+  std::vector<std::string> cmd;
+  fs::path stdin_file;
+  if (input) {  // stdin from a file: the runner has none of its own
+    stdin_file = git_dir_ / ("stdin-" + std::to_string(::getpid()) + ".tmp");
+    std::error_code ec;
+    fs::create_directories(git_dir_, ec);
+    std::ofstream(stdin_file, std::ios::binary | std::ios::trunc) << *input;
+    cmd = {"sh", "-c", "exec \"$@\" < \"$PB_STDIN\"", "sh", "git"};
+    e.emplace_back("PB_STDIN", stdin_file.string());
+  } else {
+    cmd = {"git"};
+  }
+  cmd.insert(cmd.end(), args.begin(), args.end());
+  const auto r = ProcessRunner::run_sync(cmd, root_, e);  // no time limit: a first version of a big hub takes what it takes
+  if (input) {
+    std::error_code ec;
+    fs::remove(stdin_file, ec);
+  }
+  return {r.exit_code, r.stdout_text, r.stderr_text};
+}
+
+std::string History::git(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env) const {
+  GitLock lock(lock_dir_);
+  const Run r = exec(args, env, nullptr);
+  if (r.code != 0) throw_git(r.code, r.err);
+  return r.out;
+}
+
+std::string History::batch(const std::vector<std::string>& args, const std::string& input) const {
+  GitLock lock(lock_dir_);
+  const Run r = exec(args, {}, &input);
+  if (r.code != 0) throw_git(r.code, r.err);
+  return r.out;
+}
+
+bool History::has_head() const {
+  try {
+    (void)git({"rev-parse", "-q", "--verify", "HEAD"});
+    return true;
+  } catch (const HubError&) {
+    return false;
+  }
+}
+
+// What is never versioned: what no file tree shows (dot files and folders: Malachite's own but hub.toml, reader.toml, icons.toml and
+// views/*.toml, an app's own like `.julix/`) and the hub's `ignore`. History, trash, log and serving.pid stay out.
+void History::excludes() const {
+  std::string text =
+      ".*\n!/.paperboat/\n/.paperboat/*\n!/.paperboat/hub.toml\n!/.paperboat/reader.toml\n!/.paperboat/icons.toml\n"
+      "!/.paperboat/views/\n/.paperboat/views/*\n!/.paperboat/views/*.toml\n*.tmp\n";
+  std::istringstream in(ignore_);
+  for (std::string tok; in >> tok;) text += tok + "\n";
+  write_whole(git_dir_ / "info" / "exclude", text);  // whole or not at all: Git reads this file in another process meanwhile
+}
+
+// What is versioned whatever the hub's own .gitignore says: its settings, reader.toml, icons.toml and its view files.
+std::vector<std::string> History::always() const {
+  std::vector<std::string> out;
+  const auto file = [&](const std::string& rel) {
+    struct stat st{};
+    if (::lstat((root_ / rel).c_str(), &st) == 0 && S_ISREG(st.st_mode)) out.push_back(rel);
+  };
+  for (const char* f : {"hub.toml", "reader.toml", "icons.toml"}) file(std::string(".paperboat/") + f);
+  for (const char* dir : {".paperboat/views", "views"}) {
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(root_ / dir, ec)) {
+      const std::string n = e.path().filename().string();
+      if (n.ends_with(".toml")) file(std::string(dir) + "/" + n);
+    }
+  }
+  return out;
+}
+
+// `git add`, past a file that can't be read (no permission): the version has the others, and that one as it last was.
+void History::add(const std::vector<std::string>& args) const {
+  std::vector<std::string> cmd = {"add", "--ignore-errors"};
+  cmd.insert(cmd.end(), args.begin(), args.end());
+  GitLock lock(lock_dir_);
+  const Run r = exec(cmd, {}, nullptr);
+  if (r.code == 0) return;
+  static const std::regex unread(R"re(^error: (open\(".*"\): Permission denied|unable to index file '.*')$)re");
+  bool any = false, all = true;
+  for (const auto& l : split(r.err, '\n')) {
+    if (!l.starts_with("error:") && !l.starts_with("fatal:")) continue;
+    any = true;
+    all = all && std::regex_match(l, unread);
+  }
+  if (!any || !all) throw_git(r.code, r.err);
+}
+
+// Everything that is versioned, as it is on disk, for the next version.
+void History::stage() const {
+  add({"-A"});
+  const auto keep = always();
+  for (std::size_t i = 0; i < keep.size(); i += 200) {
+    std::vector<std::string> args = {"-f", "--"};
+    args.insert(args.end(), keep.begin() + static_cast<long>(i), keep.begin() + static_cast<long>(std::min(keep.size(), i + 200)));
+    add(args);
+  }
+  // files versioned before they were excluded (an older hub, a new `ignore`) leave the history from here on
+  std::vector<std::string> stale;
+  for (const auto& f : split(git({"ls-files", "-z", "-c", "-i", "--exclude-standard"}), '\0'))
+    if (!f.empty() && std::ranges::find(keep, f) == keep.end()) stale.push_back(f);
+  for (std::size_t i = 0; i < stale.size(); i += 200) {
+    std::vector<std::string> args = {"rm", "-q", "--cached", "--"};
+    args.insert(args.end(), stale.begin() + static_cast<long>(i), stale.begin() + static_cast<long>(std::min(stale.size(), i + 200)));
+    (void)git(args);
+  }
+}
+
+bool History::commit(const std::string& what) const {
+  // staged only: a file that couldn't be read is changed or unknown still, and nothing of it goes in
+  std::vector<std::string> status;
+  for (const auto& l : split(git({"status", "--porcelain"}), '\n'))
+    if (!l.empty() && l[0] != ' ' && l[0] != '?') status.push_back(l);
+  if (status.empty()) return false;
+  (void)git({"commit", "-q", "--no-verify", "-m", what});
+  return true;
+}
+
+std::string History::head_id() const { return trim(git({"rev-parse", "--short=12", "HEAD"})); }
+
+std::string History::save_locked(const std::string& what) {
+  stage();
+  return commit(what) ? head_id() : "";
+}
+
+json History::versions(const std::string& rel_in, int limit) {
+  if (!ok_ || !has_head()) return json::array();
+  const std::string rel = rel_in.empty() || rel_in == "." ? rel_in : inside_hub(rel_in);
+  std::error_code ec;
+  const bool one = !rel.empty() && rel != "." && fs::is_regular_file(root_ / rel, ec);
+  std::vector<std::string> args = {
+      "log", "-n" + std::to_string(limit),
+      // every side of a merge: one that takes in another machine's past keeps this one's files, and Git would else follow
+      // that side alone and leave the other's versions out (malachite#543)
+      "--full-history", "--format=%x1e%h%x09%aI%x09%an%x09%s", "--abbrev=12"};
+  if (one) args.emplace_back("--name-status");
+  args.emplace_back("--");
+  args.emplace_back(rel.empty() ? "." : rel);
+  const std::string raw = git(args);
+  static const std::map<char, std::string> said = {{'A', "Added"}, {'M', "Edited"}, {'D', "Removed"}, {'R', "Moved here"}, {'C', "Copied here"}, {'T', "Edited"}};
+  json out = json::array();
+  for (const auto& chunk : split(raw, '\x1e')) {
+    if (trim(chunk).empty()) continue;
+    std::vector<std::string> lines;
+    for (auto& l : split(chunk, '\n'))
+      if (!l.empty()) lines.push_back(std::move(l));
+    if (lines.empty()) continue;
+    const auto cols = split(lines[0], '\t');
+    if (cols.size() < 4) continue;
+    const std::string& subject = cols[3];
+    std::string what = subject;
+    if (one) {
+      const std::string* mine = nullptr;
+      for (std::size_t i = 1; i < lines.size() && !mine; ++i)
+        if (lines[i].substr(lines[i].rfind('\t') == std::string::npos ? 0 : lines[i].rfind('\t') + 1) == rel) mine = &lines[i];
+      if (subject.starts_with("Restored ")) {
+        const auto at = subject.rfind(" from ");
+        what = "Restored from " + (at == std::string::npos ? subject : subject.substr(at + 6));
+      } else if (mine && !subject.starts_with("History from") && !subject.starts_with("Before a restore")) {
+        const auto it = said.find((*mine)[0]);
+        what = it == said.end() ? "Edited" : it->second;
+      }
+    }
+    out.push_back({{"id", cols[0]}, {"time", cols[1]}, {"author", cols[2]}, {"what", what}});
+  }
+  return out;
+}
+
+// ── restore ──
+
+// Refuses a version that holds a path not to be written to, anywhere in it: a version can come with another machine's bundle, and
+// the checkout writes the files itself.
+void History::check_paths(const std::string& id) const {
+  const fs::path index = git_dir_ / ("restore-" + std::to_string(::getpid()) + ".index");
+  const auto drop = [&] {
+    std::error_code ec;
+    fs::remove(index, ec);
+    fs::remove(index.string() + ".lock", ec);
+  };
+  {
+    // Git's own refusals, asked for as on every system: an empty, `.` or `..` part, an absolute path, and `.git` however it is
+    // spelt, or however Windows or macOS would read it
+    GitLock lock(lock_dir_);
+    const Run r = exec({"-c", "core.protectNTFS=true", "-c", "core.protectHFS=true", "read-tree", id}, {{"GIT_INDEX_FILE", index.string()}}, nullptr);
+    drop();
+    if (r.code != 0) {
+      static const std::regex why(R"re(invalid path '(.*)'|empty filename)re");
+      if (std::smatch m; std::regex_search(r.err, m, why)) throw unsafe(m[1].matched ? m[1].str() : "");
+      throw_git(r.code, r.err);
+    }
+  }
+  // and what Git lets through (safe_path); and a link in Paperboat's own folder, where it makes none: the trash, the log and
+  // the history bundles are written (and cleared) through it
+  for (const auto& entry : split(git({"ls-tree", "-r", "-z", "--full-tree", id}), '\0')) {
+    if (entry.empty()) continue;
+    const std::string rel = entry.substr(entry.find('\t') == std::string::npos ? 0 : entry.find('\t') + 1);  // "<mode> <type> <sha><TAB><path>"
+    std::string lower = without_ignored(rel);
+    std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (!safe_path(rel) || (entry.starts_with("120000") && (lower == ".paperboat" || lower.starts_with(".paperboat/")))) throw unsafe(rel);
+  }
+}
+
+// `git checkout <id> -- <under>` by hand: Git writes in place, so a full disk would cut a file short (malachite#534). The files
+// that differ from now (just saved as a version) are written as the version has them; one added since stays.
+void History::checkout(const std::string& id, const std::string& under) const {
+  if (under != "." && trim(git({"ls-tree", "--name-only", id, "--", under})).empty())
+    throw HubError(under + " is not in that version", 2);
+  // ":<mode> <mode> <sha> <sha> <status>", then the path, each ended by a NUL
+  const auto diff = split(git({"diff", "--raw", "-z", "--no-renames", "--no-abbrev", "HEAD", id, "--", under}), '\0');
+  struct Blob {
+    std::string mode, sha, rel;
+  };
+  std::vector<Blob> files;
+  for (std::size_t i = 0; i + 1 < diff.size(); i += 2) {
+    const auto f = split(diff[i], ' ');
+    if (f.size() < 4) continue;
+    const std::string& mode = f[1];
+    const std::string& rel = diff[i + 1];
+    if (mode == "000000" || mode == "160000") continue;  // not in the version; a repository of its own
+    if (inside_hub(rel) != rel) throw unsafe(rel);       // check_paths again, by our own rule, before the first write
+    files.push_back({mode, f[3], rel});
+  }
+  // a read-only file is never replaced: each is asked before the first write, so none of the version is half there
+  for (const auto& f : files)
+    if (const auto own = plain_file(root_, f.rel)) check_writable(*own);
+  if (files.empty()) return;
+
+  // sizes, so that a big hub's files are never all in memory at once
+  std::string shas;
+  for (const auto& f : files) shas += f.sha + "\n";
+  std::vector<std::size_t> sizes;
+  {
+    const auto lines = split(batch({"cat-file", "--batch-check"}, shas), '\n');
+    for (std::size_t i = 0; i < files.size(); ++i) {
+      const auto cols = i < lines.size() ? split(lines[i], ' ') : std::vector<std::string>{};
+      if (cols.size() < 3 || !std::ranges::all_of(cols[2], [](unsigned char c) { return std::isdigit(c); }) || cols[2].empty())
+        throw HubError("a file of the version is missing: " + (i < lines.size() ? lines[i] : files[i].sha), 1);
+      sizes.push_back(std::stoull(cols[2]));
+    }
+  }
+  const auto contents = [&](const std::vector<Blob>& part, bool filters) {
+    std::vector<std::string> parts;
+    if (part.empty()) return parts;
+    std::random_device rd;
+    std::ostringstream m;
+    for (int i = 0; i < 4; ++i) m << std::hex << std::setw(8) << std::setfill('0') << rd();
+    const std::string mark = m.str() + "\n";  // each file's bytes follow a line of a mark no file can hold
+    std::string input;
+    for (const auto& f : part) input += (filters ? f.sha + " " + f.rel : f.sha) + "\n";
+    std::vector<std::string> args = {"cat-file", "--buffer", "--batch=" + mark.substr(0, mark.size() - 1)};
+    if (filters) args.emplace_back("--filters");
+    const std::string out = batch(args, input);
+    for (std::size_t at = out.find(mark); at != std::string::npos;) {
+      const std::size_t start = at + mark.size(), next = out.find(mark, start);
+      parts.push_back(out.substr(start, (next == std::string::npos ? out.size() : next) - 1 - start));  // the line break Git puts after each
+      at = next;
+    }
+    if (parts.size() != part.size()) throw HubError("a file of the version is missing", 1);
+    return parts;
+  };
+
+  const auto write = [&](const Blob& f, const std::string& bytes) {
+    const fs::path abs = root_ / f.rel;
+    const bool link = f.mode == "120000";
+    // as Git does: a file or a link where the version has a folder makes way, and a folder where it has a file. So every folder
+    // on the way is a real one, and no link (one there before, or one just written) leads out of the hub
+    fs::path dir = root_;
+    const auto parts = split(f.rel, '/');
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+      dir /= parts[i];
+      struct stat st{};
+      if (::lstat(dir.c_str(), &st) == 0 && !S_ISDIR(st.st_mode)) ::unlink(dir.c_str());
+    }
+    std::error_code ec;
+    fs::create_directories(abs.parent_path(), ec);
+    if (ec) throw HubError(f.rel + " couldn't be saved: " + plain_errno(ec.value()), 1);
+    const auto clear = [&] {
+      struct stat st{};
+      std::error_code rc;
+      if (::lstat(abs.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) fs::remove_all(abs, rc);
+    };
+    if (link) {
+      const std::string tmp = abs.string() + "." + std::to_string(::getpid()) + ".tmp";
+      ::unlink(tmp.c_str());
+      if (::symlink(bytes.c_str(), tmp.c_str()) != 0) throw HubError(f.rel + " couldn't be saved: " + plain_errno(errno), 1);
+      clear();
+      if (::rename(tmp.c_str(), abs.c_str()) != 0) {
+        const int e = errno;
+        ::unlink(tmp.c_str());
+        throw HubError(f.rel + " couldn't be saved: " + plain_errno(e), 1);
+      }
+      return;
+    }
+    // the version's: runnable or not; else the file keeps the mode it has
+    const auto own = plain_file(root_, f.rel);
+    struct stat st{};
+    const bool runs = own && ::stat(own->c_str(), &st) == 0 && (st.st_mode & 0111) != 0;
+    WriteOptions o;
+    o.mode = f.mode == "100755" ? std::optional<mode_t>(0777) : runs ? std::optional<mode_t>(0666)
+                                                                     : std::nullopt;
+    o.before_rename = clear;
+    write_file(abs, bytes, o);
+  };
+
+  for (std::size_t from = 0, to = 0; from < files.size(); from = to) {
+    std::size_t bytes = 0;
+    do bytes += sizes[to++];
+    while (to < files.size() && to - from < kBatchFiles && bytes + sizes[to] <= kBatchBytes);
+    const std::vector<Blob> part(files.begin() + static_cast<long>(from), files.begin() + static_cast<long>(to));
+    // a name with a line break can't be a line of the batch's input
+    std::vector<Blob> plain, links;
+    for (const auto& f : part) {
+      if (f.mode == "120000") links.push_back(f);
+      else if (f.rel.find('\n') == std::string::npos) plain.push_back(f);
+    }
+    auto plain_bytes = contents(plain, true), link_bytes = contents(links, false);
+    std::size_t pi = 0, li = 0;
+    for (const auto& f : part) {
+      std::string data;
+      if (f.mode == "120000") data = link_bytes[li++];
+      else if (f.rel.find('\n') != std::string::npos) data = git({"cat-file", "--filters", "--path=" + f.rel, f.sha});
+      else data = plain_bytes[pi++];
+      write(f, data);
+    }
+  }
+}
+
+std::string History::restore(const std::string& id, const std::string& rel_in) {
+  if (!ok_) throw HubError("this hub keeps no versions", 2);
+  static const std::regex ver("^[0-9a-f]{7,40}$");
+  if (!std::regex_match(id, ver)) throw HubError("no version " + id, 2);
+  const std::string named = rel_in.empty() ? "" : inside_hub(rel_in);
+  const std::string rel = named == "." ? "" : named;  // "." is the whole hub
+  const std::string under = rel.empty() ? "." : rel;
+  {
+    GitLock lock(lock_dir_);
+    const Run known = exec({"rev-parse", "-q", "--verify", id + "^{commit}"}, {}, nullptr);
+    if (known.code != 0) throw HubError("no version " + id, 2);  // before a version is made of what is there now
+  }
+  check_paths(id);  // before anything is written
+  GitLock lock(lock_dir_);
+  (void)save_locked("Before a restore");
+  try {
+    checkout(id, under);
+  } catch (const HubError& e) {
+    // a failure said as one that stopped part way when files are already as the version has them: each is written whole, one
+    // after the other, and those before the one that failed stay (malachite#541)
+    std::string changed;
+    try {
+      changed = git({"--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", under});
+    } catch (const HubError&) {
+      changed.clear();  // Git can't tell: the failure as it is
+    }
+    if (trim(changed).empty()) throw;
+    const std::string why = dynamic_cast<const DiskFull*>(&e) ? "the disk is full" : e.what();
+    const std::string said = "Restore stopped part way: " + why + ". Some files are the version's now; how all were before is a version too";
+    if (dynamic_cast<const DiskFull*>(&e)) throw DiskFull(said);
+    throw HubError(said, 1);
+  }
+  std::string when = trim(git({"log", "-1", "--format=%aI", id}));
+  when = when.substr(0, 16);
+  std::ranges::replace(when, 'T', ' ');
+  try {
+    return save_locked("Restored " + (rel.empty() ? std::string("the hub") : rel) + " from " + when);
+  } catch (const HubError& e) {
+    std::cerr << "paperboat: history: " << e.what() << "\n";  // the files are back: the next version has them
+    return "";
+  }
+}
+
+}  // namespace paperboat::hub

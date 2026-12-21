@@ -4,7 +4,7 @@
 
 import {splitWords} from './completion.ts';
 import {CliError, type Transport} from './error.ts';
-import {isPathWithinRoot, parseRemoteHubUrl, type HubConnectivity, type HubOverview, type HubScope} from './hub.ts';
+import {isPathWithinRoot, parseRemoteHubUrl, type HubConnectivity, type HubScope} from './hub.ts';
 import type {PackageStatus} from './packages.ts';
 import {mergeScopedStations, type DiscoveredPstStation, type RawStation, type ScopedStation} from './stations.ts';
 import type {App, Command, Lease, RuntimeList, Session} from './types.ts';
@@ -53,8 +53,6 @@ export interface ScopedClient {
   getStatus(): ScopedStatus;
   /** Check remote hub reachability & authentication state (returns available immediately for local/none). */
   checkHealth(signal?: AbortSignal): Promise<ScopedStatus>;
-  /** Fetch the active hub's overview (remote `/overview` or local fallback). */
-  getOverview(signal?: AbortSignal): Promise<HubOverview | null>;
   /** Scoped apps list (machine apps for local/none; server apps + proxied URLs for remote). */
   listApps(signal?: AbortSignal): Promise<App[]>;
   /** Scoped sessions list (filtered canonically to local hub root when local). */
@@ -242,11 +240,6 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
         setStatus(next);
         return next;
       }
-    },
-    async getOverview(signal) {
-      if (scope.kind === 'none') return null;
-      if (scope.kind === 'remote') return remoteJson<HubOverview>('/overview', {}, signal);
-      return null;
     },
     async listApps(signal) {
       return (await transport.call(['app', 'list'], undefined, true, signal)) as App[];
