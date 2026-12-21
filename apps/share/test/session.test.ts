@@ -388,11 +388,11 @@ function fakeRuntime(home: string, log: string) {
   mkdirSync(join(home, 'bin'), {recursive: true});
   writeFileSync(
     engine,
-    `#!/usr/bin/env node\nconst fs=require('node:fs');const a=process.argv.slice(2);const archive=a[1];const dest=a[a.indexOf('--dir')+1];const bytes=fs.readFileSync(archive);const at=bytes.indexOf(Buffer.from('PACKAGE.json'));if(at<30)process.exit(2);const extra=bytes.readUInt16LE(at-2);const size=bytes.readUInt32LE(at-12);const meta=JSON.parse(bytes.subarray(at+Buffer.from('PACKAGE.json').length+extra,at+Buffer.from('PACKAGE.json').length+extra+size).toString('utf8'));if(meta.testFail)process.exit(1);fs.mkdirSync(dest,{recursive:true});if(meta.testHasWasm)fs.writeFileSync(dest+'/station.wasm',Buffer.from([0,97,115,109,1,0,0,0]));fs.writeFileSync(dest+'/descriptor.toml','[station]\\n');fs.writeFileSync(dest+'/station.toml','[station]\\nname = '+JSON.stringify(meta.name)+'\\nversion = '+JSON.stringify(meta.version)+'\\ndescriptor = "descriptor.toml"\\n');process.stdout.write(JSON.stringify({event:'result',ok:true,name:meta.name,version:meta.version})+'\\n');\n`,
+    `#!/usr/bin/env node\nconst fs=require('node:fs');if(process.env.PAPERBOAT_STATION_TOKEN)process.exit(3);const a=process.argv.slice(2);const archive=a[1];const dest=a[a.indexOf('--dir')+1];const bytes=fs.readFileSync(archive);const at=bytes.indexOf(Buffer.from('PACKAGE.json'));if(at<30)process.exit(2);const extra=bytes.readUInt16LE(at-2);const size=bytes.readUInt32LE(at-12);const meta=JSON.parse(bytes.subarray(at+Buffer.from('PACKAGE.json').length+extra,at+Buffer.from('PACKAGE.json').length+extra+size).toString('utf8'));if(meta.testFail)process.exit(1);fs.mkdirSync(dest,{recursive:true});if(meta.testHasWasm)fs.writeFileSync(dest+'/station.wasm',Buffer.from([0,97,115,109,1,0,0,0]));fs.writeFileSync(dest+'/descriptor.toml','[station]\\n');fs.writeFileSync(dest+'/station.toml','[station]\\nname = '+JSON.stringify(meta.name)+'\\nversion = '+JSON.stringify(meta.version)+'\\ndescriptor = "descriptor.toml"\\n');process.stdout.write(JSON.stringify({event:'result',ok:true,name:meta.name,version:meta.version})+'\\n');\n`,
   );
   writeFileSync(
     station,
-    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');const server=http.createServer((req,res)=>{if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
+    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);const token=process.env.PAPERBOAT_STATION_TOKEN;fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');const server=http.createServer((req,res)=>{if(!token||req.headers['x-paperboat-station-token']!==token){res.writeHead(403).end();return;}if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{if(!token||req.headers['x-paperboat-station-token']!==token){socket.end('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n');return;}const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
   );
   chmodSync(engine, 0o755);
   chmodSync(station, 0o755);
@@ -534,7 +534,7 @@ test('two approved stations stay isolated from the default scratchpad', async t 
   await post('/auth/sign-out', new URLSearchParams(), cookie);
 });
 
-test('visible station packages start on demand, refresh on export, and retire on invalidation', async t => {
+test('visible station packages start with protected hosts under aliased TMPDIR and retire on invalidation', async t => {
   const root = mkdtempSync(join(tmpdir(), 'shared-discovery-'));
   const home = mkdtempSync(join(tmpdir(), 'shared-station-home-'));
   const log = join(home, 'station-starts.txt');
@@ -542,6 +542,10 @@ test('visible station packages start on demand, refresh on export, and retire on
   makePst(root, 'one.pst', 'one', '1.0');
   makePst(root, 'two.pst', 'two', '1.0');
   makePst(root, 'native.pst', 'native', '1.0', false, false);
+  const previousTmp = process.env.TMPDIR;
+  const tempAlias = join(root, 'tmp-alias');
+  symlinkSync(tmpdir(), tempAlias);
+  process.env.TMPDIR = tempAlias;
   let hubRows: {kind: string; path: string; station?: {name: string; version: string}}[] = [
     {kind: 'file', path: 'one.pst', station: {name: 'one', version: '1.0'}},
     {kind: 'file', path: 'two.pst', station: {name: 'two', version: '1.0'}},
@@ -562,6 +566,8 @@ test('visible station packages start on demand, refresh on export, and retire on
   const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app);
   t.after(async () => {
     await stations.close();
+    if (previousTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmp;
     rmSync(root, {recursive: true, force: true});
     rmSync(home, {recursive: true, force: true});
   });
@@ -599,8 +605,10 @@ test('visible station packages start on demand, refresh on export, and retire on
   const [oneFirst, onePeer] = await Promise.all([select(firstUser, 'one.pst', one.sha256), select(secondUser, 'one.pst', one.sha256)]);
   assert.equal(oneFirst.status, 200);
   assert.equal(onePeer.status, 200);
-  const onePort = ((await oneFirst.json()) as {port: number}).port;
-  assert.equal(((await onePeer.json()) as {port: number}).port, onePort);
+  const firstBinding = (await oneFirst.json()) as {port: number; token?: string};
+  const onePort = firstBinding.port;
+  assert.deepEqual(firstBinding, {port: onePort});
+  assert.deepEqual(await onePeer.json(), {port: onePort});
   const twoStarted = await select(secondUser, 'two.pst', two.sha256);
   assert.equal(twoStarted.status, 200);
   const twoPort = ((await twoStarted.json()) as {port: number}).port;
@@ -609,11 +617,13 @@ test('visible station packages start on demand, refresh on export, and retire on
   const active = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
     path?: string;
     port: number;
+    token?: string;
   }[];
   assert.deepEqual(
     active.map(station => station.port),
     [a.station, onePort, twoPort],
   );
+  assert.ok(active.every(station => station.token === undefined));
 
   const stationUrl = (port: number) => '/h/a/simplicial/ws/station/' + port;
   const connect = (port: number, cookie: string) =>

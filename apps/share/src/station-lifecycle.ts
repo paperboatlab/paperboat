@@ -2,7 +2,7 @@ import {createHash, randomBytes} from 'node:crypto';
 import {spawn, type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync, realpathSync, statSync} from 'node:fs';
-import {mkdir, mkdtemp, open, readFile, realpath, rm, rmdir, stat} from 'node:fs/promises';
+import {mkdtemp, open, readFile, realpath, rm, stat} from 'node:fs/promises';
 import net from 'node:net';
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -152,7 +152,9 @@ async function stopChild(child: ChildProcess) {
 export class StationLifecycle {
   private readonly records = new Map<string, PackageRecord>();
   private readonly inspections = new Map<string, ReturnType<typeof inspectPst>>();
-  private readonly workspaceRoot: string;
+  private readonly tempParent: string;
+  private workspaceRootPromise?: Promise<string>;
+  private closed = false;
   private inFlight = 0;
   private readonly root: string;
   private readonly engine: string;
@@ -164,11 +166,12 @@ export class StationLifecycle {
     this.engine = engine;
     this.hostProgram = hostProgram;
     this.appDir = appDir;
-    this.workspaceRoot = join(tmpdir(), 'paperboat-shared-stations');
+    this.tempParent = realpathSync(tmpdir());
   }
 
   async discover(rows: readonly unknown[]): Promise<Map<string, StationMetadata>> {
     const listed = new Map<string, {name: string; version: string}>();
+    if (this.closed) return new Map();
     for (const row of rows) {
       if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
       const file = row as {kind?: unknown; path?: unknown; station?: unknown};
@@ -216,6 +219,7 @@ export class StationLifecycle {
   }
 
   async start(path: string, expectedDigest: string): Promise<PackageStation> {
+    if (this.closed) throw new StationStartError('Shared station manager is shutting down', 503);
     if (!/^[a-f0-9]{64}$/.test(expectedDigest)) throw new StationStartError('Package identity is missing', 409);
     const record = this.records.get(path);
     if (!record) throw new StationStartError('Station package needs a fresh hub listing', 409);
@@ -244,9 +248,11 @@ export class StationLifecycle {
   }
 
   async close() {
+    this.closed = true;
     const pending = [...this.records.keys()].map(path => this.retire(path));
     await Promise.all(pending);
-    await rmdir(this.workspaceRoot).catch(() => undefined);
+    const root = await this.workspaceRootPromise?.catch(() => undefined);
+    if (root) await rm(root, {recursive: true, force: true});
   }
 
   private current(record: PackageRecord) {
@@ -271,6 +277,11 @@ export class StationLifecycle {
       void pending.then(clear, clear);
     }
     return pending;
+  }
+
+  private getWorkspaceRoot() {
+    this.workspaceRootPromise ??= mkdtemp(join(this.tempParent, 'paperboat-shared-stations-'));
+    return this.workspaceRootPromise;
   }
 
   private retire(path: string): Promise<void> {
@@ -300,10 +311,12 @@ export class StationLifecycle {
     let workspace: string | undefined;
     let child: ChildProcess | undefined;
     try {
-      await mkdir(this.workspaceRoot, {recursive: true, mode: 0o700});
-      workspace = await mkdtemp(join(this.workspaceRoot, 'station-'));
+      const stagingRoot = await this.getWorkspaceRoot();
+      if (record.retired || this.closed) throw new StationStartError('Shared station manager is shutting down', 503);
+      workspace = await mkdtemp(join(stagingRoot, 'station-'));
       const sourceCopy = join(workspace, 'package.pst');
       await copyVerifiedArchive(archive, sourceCopy, record.snapshot, record.metadata.sha256);
+      if (record.retired || this.closed) throw new StationStartError('Shared station manager is shutting down', 503);
       const destination = join(workspace, 'station');
       await this.unpack(sourceCopy, destination, record);
       await rm(sourceCopy, {force: true});
@@ -318,7 +331,7 @@ export class StationLifecycle {
       const port = await freePort();
       child = spawn(this.hostProgram, ['--module', module, '--descriptor', descriptor, '--port', String(port)], {
         cwd: destination,
-        env: this.hostEnvironment(),
+        env: this.hostEnvironment(token),
         shell: false,
         stdio: 'ignore',
       });
@@ -336,7 +349,7 @@ export class StationLifecycle {
         record.binding = undefined;
         this.cleanupWorkspace(record);
       });
-      await this.ready(child, port);
+      await this.ready(child, port, token);
       if (
         record.retired ||
         this.records.get(record.path) !== record ||
@@ -427,19 +440,26 @@ export class StationLifecycle {
     }
   }
 
-  private async ready(child: ChildProcess, port: number) {
+  private async ready(child: ChildProcess, port: number, token: string) {
     const deadline = Date.now() + hostReadyTimeoutMs;
+    const url = `http://${host}:${port}/paperboat/station.js`;
     while (Date.now() < deadline) {
       if (!alive(child)) throw new StationStartError('Station host exited before readiness', 503);
-      const response = await fetch(`http://${host}:${port}/paperboat/station.js`, {
+      const publicProbe = await fetch(url, {
         redirect: 'manual',
         signal: AbortSignal.timeout(1000),
       }).catch(() => undefined);
-      if (response?.status === 200) {
-        await response.body?.cancel();
+      const privateProbe = await fetch(url, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(1000),
+        headers: {'X-Paperboat-Station-Token': token},
+      }).catch(() => undefined);
+      const protectedReady = publicProbe?.status === 403 && privateProbe?.status === 200;
+      await publicProbe?.body?.cancel();
+      await privateProbe?.body?.cancel();
+      if (protectedReady) {
         return;
       }
-      await response?.body?.cancel();
       await delay(100);
     }
     throw new StationStartError('Station host did not become ready', 503);
@@ -483,8 +503,9 @@ export class StationLifecycle {
     return this.extractedPath(workspace, path);
   }
 
-  private hostEnvironment() {
+  private hostEnvironment(stationToken?: string) {
     const env: NodeJS.ProcessEnv = {PATH: process.env.PATH ?? '', PAPERBOAT_APP_DIR: this.appDir};
+    if (stationToken) env.PAPERBOAT_STATION_TOKEN = stationToken;
     for (const key of ['SystemRoot', 'WINDIR']) if (process.env[key]) env[key] = process.env[key];
     return env;
   }
