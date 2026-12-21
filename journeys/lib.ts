@@ -352,6 +352,16 @@ export async function openFolder(launcher: ElectronApplication, page: Page, dir:
   throw new Error(`${dir} did not open`);
 }
 
+/** A Malachite window on a folder that may or may not be a hub to it: the hub's tree, or, where the folder's hub settings are
+ *  in the other generation's folder (`.malachite/` up to Malachite 0.13, `.paperboat/` from 0.14: a copy of an example has
+ *  the examples checkout's), the dialog that offers to make it one, answered as openFolder answers it. Either way the tree
+ *  is what comes next. */
+export async function hubOrOffer(page: Page) {
+  const offer = page.getByRole('button', {name: 'Make it a hub'});
+  await page.getByRole('tree').or(offer).first().waitFor({timeout: 60_000});
+  if (await offer.count()) await offer.click();
+}
+
 /** Every app server stopped and gone: an Open right after a window closes gets the dying one (paperboat#99). */
 export async function stopAll() {
   for (const a of Object.keys(installed()))
