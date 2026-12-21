@@ -1482,11 +1482,10 @@ struct FileLock {
 // which goes when its process dies, so a journal whose lock can be taken is one cut short, and one whose lock is held is
 // an update still running, which another package command leaves be. Never unlinked: a healer holding the old file's
 // lock would take a new update's journal for its own.
-// Unified hidden hub metadata directory.
-constexpr const char* kHubMetaDir = paperboat::hub::kMetaDir;
+// A hub's settings file: <hub>/.paperboat/hub.toml
 fs::path hub_toml_path(const fs::path& root) { return paperboat::hub::config_path(root); }
 
-// A hub (paperboat#259, P7.2): a folder with <kHubMetaDir>/hub.toml, its id and name.
+// A hub (paperboat#259, P7.2): a folder with .paperboat/hub.toml, its id and name.
 struct HubInfo {
   fs::path root;
   std::string id, name;
