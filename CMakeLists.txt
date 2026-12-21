@@ -17,12 +17,7 @@ option(PAPERBOAT_BUILD_TESTS "Build the Catch2 tests" ${PROJECT_IS_TOP_LEVEL})
 # paperboat-station (pb#301) builds against Simplicial's native SDK, static (PAPERBOAT_SIMPLICIAL_SDK, its install
 # prefix), with Wasmtime's C API (PAPERBOAT_WASMTIME). The SDK's prefix comes first, so this build takes its nlohmann_json.
 set(PAPERBOAT_SIMPLICIAL_SDK "" CACHE PATH "Simplicial's SDK, native and static (its install prefix): builds paperboat-station")
-set(PAPERBOAT_TOML_VERSION "3.5.1" CACHE STRING "Toml++ version used by Paperboat")
-set(PAPERBOAT_SIMPLICIAL_TOML_VERSION "" CACHE STRING "Toml++ version used to build the Simplicial SDK")
 if(PAPERBOAT_SIMPLICIAL_SDK)
-  if(NOT PAPERBOAT_SIMPLICIAL_TOML_VERSION OR NOT PAPERBOAT_TOML_VERSION STREQUAL PAPERBOAT_SIMPLICIAL_TOML_VERSION)
-    message(FATAL_ERROR "paperboat-station requires Paperboat and the Simplicial SDK to use the same Toml++ version")
-  endif()
   list(PREPEND CMAKE_PREFIX_PATH ${PAPERBOAT_SIMPLICIAL_SDK})
 endif()
 
@@ -36,19 +31,11 @@ FetchContent_Declare(nlohmann_json
   DOWNLOAD_NAME json.tar.xz
   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
   FIND_PACKAGE_ARGS 3.11)
-if(PAPERBOAT_TOML_VERSION STREQUAL "3.5.1")
-  set(PAPERBOAT_TOML_URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz)
-  set(PAPERBOAT_TOML_SHA256 4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b)
-elseif(PAPERBOAT_TOML_VERSION STREQUAL "3.4.0")
-  set(PAPERBOAT_TOML_URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.4.0.tar.gz)
-  set(PAPERBOAT_TOML_SHA256 8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155)
-else()
-  message(FATAL_ERROR "Unsupported Toml++ version: ${PAPERBOAT_TOML_VERSION}")
-endif()
+# This is Paperboat's parser for its own runtime and PBR targets. A station SDK imports a separate, prebuilt PBR target.
 FetchContent_Declare(tomlplusplus
-  URL ${PAPERBOAT_TOML_URL}
-  URL_HASH SHA256=${PAPERBOAT_TOML_SHA256}
-  FIND_PACKAGE_ARGS ${PAPERBOAT_TOML_VERSION} EXACT)
+  URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz
+  URL_HASH SHA256=4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
+  FIND_PACKAGE_ARGS 3.5)
 FetchContent_MakeAvailable(nlohmann_json tomlplusplus)
 
 add_library(paperboat_warnings INTERFACE)
@@ -127,6 +114,10 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   endif()
   set(PAPERBOAT_NO_INSTALLED_TOOLKITS ON)  # this machine's toolkits never go into the host
   find_package(Paperboat 0.2 CONFIG REQUIRED)
+  get_target_property(PAPERBOAT_SDK_PBR_IMPORTED paperboat::pbr IMPORTED)
+  if(NOT PAPERBOAT_SDK_PBR_IMPORTED)
+    message(FATAL_ERROR "paperboat-station requires the SDK's prebuilt paperboat::pbr target")
+  endif()
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
   install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)

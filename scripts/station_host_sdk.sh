@@ -34,12 +34,7 @@ if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT" ]; th
   mkdir -p "$doc/ixwebsocket" && cp "$dir/sdk-build/_deps/ixwebsocket-src/LICENSE.txt" "$doc/ixwebsocket/"
   echo "$SIMPLICIAL_COMMIT" > "$dir/sdk.stamp"
 fi
-toml_version=$(sed -n 's#.*tomlplusplus/archive/refs/tags/v\([0-9][0-9.]*\)\.tar\.gz.*#\1#p' "$src/engine/CMakeLists.txt" | head -n 1)
-if [ -z "$toml_version" ]; then
-  echo "Could not read the Simplicial SDK's Toml++ version" >&2
-  exit 1
-fi
-args=(-DPAPERBOAT_SIMPLICIAL_SDK="$dir/sdk" -DPAPERBOAT_TOML_VERSION="$toml_version" -DPAPERBOAT_SIMPLICIAL_TOML_VERSION="$toml_version")
+args=(-DPAPERBOAT_SIMPLICIAL_SDK="$dir/sdk")
 
 if [ "$sdk_only" != --sdk-only ]; then
   stamp="$SIMPLICIAL_COMMIT $(cat "$here"/tests/station-host/*/main.cpp "$here"/tests/station-host/*/domain/* | sha256sum | cut -d' ' -f1)"
