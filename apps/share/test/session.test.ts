@@ -302,6 +302,19 @@ async function stationEndpoint(t: import('node:test').TestContext, token: string
   return {port: (server.address() as AddressInfo).port, received};
 }
 
+function closeWebSocket(socket: import('node:stream').Duplex) {
+  const closed = once(socket, 'close');
+  const mask = randomBytes(4);
+  const frame = Buffer.alloc(8);
+  frame[0] = 0x88;
+  frame[1] = 0x82;
+  mask.copy(frame, 2);
+  frame[6] = 0x03 ^ mask[0]!;
+  frame[7] = 0xe8 ^ mask[1]!;
+  socket.write(frame);
+  return closed;
+}
+
 const testCrcTable = (() => {
   const table = new Uint32Array(256);
   for (let i = 0; i < table.length; i++) {
@@ -360,9 +373,9 @@ function zip(entries: Record<string, Buffer>) {
   return Buffer.concat([...local, directory, end]);
 }
 
-function makePst(root: string, file: string, name: string, version: string, failReader = false, withWasm = true) {
+function makePst(root: string, file: string, name: string, version: string, failReader = false, withWasm = true, delayReaderMs = 0) {
   const module = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
-  const metadata: Record<string, unknown> = {name, version, testFail: failReader, testHasWasm: withWasm};
+  const metadata: Record<string, unknown> = {name, version, testFail: failReader, testHasWasm: withWasm, testDelayMs: delayReaderMs};
   if (withWasm) metadata.module = {path: 'station.wasm', sha256: createHash('sha256').update(module).digest('hex'), abi: 2};
   const packageJson = Buffer.from(JSON.stringify(metadata));
   const manifest = Buffer.from(
@@ -384,19 +397,45 @@ function fakeRuntime(home: string, log: string) {
   const app = join(home, 'apps', 'simplicial');
   const engine = join(app, 'bin', 'simplicial-engine');
   const station = join(home, 'bin', 'paperboat-station');
+  const signalLog = log + '.signals';
+  const readerLog = log + '.readers';
   mkdirSync(join(app, 'bin'), {recursive: true});
   mkdirSync(join(home, 'bin'), {recursive: true});
   writeFileSync(
     engine,
-    `#!/usr/bin/env node\nconst fs=require('node:fs');if(process.env.PAPERBOAT_STATION_TOKEN)process.exit(3);const a=process.argv.slice(2);const archive=a[1];const dest=a[a.indexOf('--dir')+1];const bytes=fs.readFileSync(archive);const at=bytes.indexOf(Buffer.from('PACKAGE.json'));if(at<30)process.exit(2);const extra=bytes.readUInt16LE(at-2);const size=bytes.readUInt32LE(at-12);const meta=JSON.parse(bytes.subarray(at+Buffer.from('PACKAGE.json').length+extra,at+Buffer.from('PACKAGE.json').length+extra+size).toString('utf8'));if(meta.testFail)process.exit(1);fs.mkdirSync(dest,{recursive:true});if(meta.testHasWasm)fs.writeFileSync(dest+'/station.wasm',Buffer.from([0,97,115,109,1,0,0,0]));fs.writeFileSync(dest+'/descriptor.toml','[station]\\n');fs.writeFileSync(dest+'/station.toml','[station]\\nname = '+JSON.stringify(meta.name)+'\\nversion = '+JSON.stringify(meta.version)+'\\ndescriptor = "descriptor.toml"\\n');process.stdout.write(JSON.stringify({event:'result',ok:true,name:meta.name,version:meta.version})+'\\n');\n`,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.env.PAPERBOAT_STATION_TOKEN) process.exit(3);
+const args = process.argv.slice(2);
+const archive = args[1];
+const destination = args[args.indexOf('--dir') + 1];
+const bytes = fs.readFileSync(archive);
+const nameAt = bytes.indexOf(Buffer.from('PACKAGE.json'));
+if (nameAt < 30) process.exit(2);
+const extra = bytes.readUInt16LE(nameAt - 2);
+const size = bytes.readUInt32LE(nameAt - 12);
+const nameBytes = Buffer.from('PACKAGE.json');
+const metadata = JSON.parse(bytes.subarray(nameAt + nameBytes.length + extra, nameAt + nameBytes.length + extra + size).toString('utf8'));
+if (metadata.testFail) process.exit(1);
+fs.appendFileSync(${JSON.stringify(readerLog)}, metadata.name + '\\n');
+const unpack = () => {
+  fs.mkdirSync(destination, {recursive: true});
+  if (metadata.testHasWasm) fs.writeFileSync(destination + '/station.wasm', Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+  fs.writeFileSync(destination + '/descriptor.toml', '[station]\\n');
+  fs.writeFileSync(destination + '/station.toml', '[station]\\nname = ' + JSON.stringify(metadata.name) + '\\nversion = ' + JSON.stringify(metadata.version) + '\\ndescriptor = "descriptor.toml"\\n');
+  process.stdout.write(JSON.stringify({event: 'result', ok: true, name: metadata.name, version: metadata.version}) + '\\n');
+};
+if (metadata.testDelayMs) setTimeout(unpack, metadata.testDelayMs);
+else unpack();
+`,
   );
   writeFileSync(
     station,
-    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);const token=process.env.PAPERBOAT_STATION_TOKEN;fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');const server=http.createServer((req,res)=>{if(!token||req.headers['x-paperboat-station-token']!==token){res.writeHead(403).end();return;}if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{if(!token||req.headers['x-paperboat-station-token']!==token){socket.end('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n');return;}const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
+    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);const token=process.env.PAPERBOAT_STATION_TOKEN;fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');process.on('SIGTERM',()=>{fs.appendFileSync(${JSON.stringify(signalLog)},String(process.pid)+'\\n');setTimeout(()=>process.exit(0),100);});const server=http.createServer((req,res)=>{if(!token||req.headers['x-paperboat-station-token']!==token){res.writeHead(403).end();return;}if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{if(!token||req.headers['x-paperboat-station-token']!==token){socket.end('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n');return;}const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.on('data',data=>{if((data[0]&15)===8)socket.end(Buffer.from([0x88,0x02,0x03,0xe8]));});socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
   );
   chmodSync(engine, 0o755);
   chmodSync(station, 0o755);
-  return {app, engine, station};
+  return {app, engine, station, signalLog, readerLog};
 }
 
 test('operator bindings are consumed before child processes inherit the environment', () => {
@@ -697,8 +736,8 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
   assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 4);
 
   const crashedPid = Number(readFileSync(log, 'utf8').trim().split('\n').at(-1));
-  process.kill(crashedPid, 'SIGTERM');
-  await delay(50);
+  process.kill(crashedPid, 'SIGKILL');
+  for (let attempt = 0; attempt < 100 && stations.activeStations().some(station => station.path === 'one.pst'); attempt++) await delay(10);
   const restarted = await select(secondUser, 'one.pst', unavailable.sha256);
   assert.equal(restarted.status, 200);
   assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 5);
@@ -751,4 +790,193 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
   assert.deepEqual(await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json(), [
     {engine: 'scratchpad', port: a.station},
   ]);
+});
+
+test('a full hub protects connected stations and coalesces starts while reclaiming one idle host', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'shared-capacity-'));
+  const home = mkdtempSync(join(tmpdir(), 'shared-capacity-home-'));
+  const log = join(home, 'station-starts.txt');
+  const runtime = fakeRuntime(home, log);
+  const hubRows = Array.from({length: 10}, (_, i) => {
+    const name = `station-${i}`;
+    makePst(root, `${name}.pst`, name, '1.0', false, true, i < 2 ? 400 : 0);
+    return {kind: 'file', path: `${name}.pst`, station: {name, version: '1.0'}};
+  });
+  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app);
+  t.after(async () => {
+    await stations.close();
+    rmSync(root, {recursive: true, force: true});
+    rmSync(home, {recursive: true, force: true});
+  });
+  const {origin, base, login, a} = await start(t, undefined, false, [], stations, () => hubRows);
+  const app = base + '/simplicial';
+  const firstUser = await login();
+  const secondUser = await login();
+  const files = async (cookie: string) =>
+    (await fetch(app + '/__paperboat/hub/files', {headers: {cookie}})).json() as Promise<
+      {kind: string; path: string; station?: {name: string; version: string; sha256: string}}[]
+    >;
+  const rows = await files(firstUser);
+  await files(secondUser);
+  assert.equal(rows.filter(row => row.station).length, 10);
+  const metadata = (path: string) => {
+    const station = rows.find(row => row.path === path)?.station;
+    assert.ok(station);
+    return station;
+  };
+  const select = (cookie: string, path: string) =>
+    fetch(app + '/__paperboat/station/start?' + new URLSearchParams({hub: 'a', path, sha256: metadata(path).sha256}), {
+      method: 'POST',
+      headers: {cookie, origin, 'x-paperboat-page': '1'},
+    });
+  const stationUrl = (port: number) => '/h/a/simplicial/ws/station/' + port;
+  const connect = (port: number, cookie: string) =>
+    new Promise<import('node:stream').Duplex | null>(resolve => {
+      http
+        .get(origin + stationUrl(port), {
+          headers: {
+            cookie,
+            origin,
+            upgrade: 'websocket',
+            connection: 'upgrade',
+            'sec-websocket-key': randomBytes(16).toString('base64'),
+            'sec-websocket-version': '13',
+          },
+        })
+        .once('upgrade', (_, socket) => resolve(socket))
+        .once('response', response => {
+          response.resume();
+          resolve(null);
+        })
+        .once('error', () => resolve(null));
+    });
+  const occupied: {path: string; port: number; socket: import('node:stream').Duplex}[] = [];
+  const firstStarts = [select(firstUser, 'station-0.pst'), select(secondUser, 'station-1.pst')];
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (existsSync(runtime.readerLog) && readFileSync(runtime.readerLog, 'utf8').trim().split('\n').length >= 2) break;
+    await delay(10);
+  }
+  assert.equal(readFileSync(runtime.readerLog, 'utf8').trim().split('\n').length, 2);
+  assert.equal((await select(firstUser, 'station-2.pst')).status, 503);
+  const firstResponses = await Promise.all(firstStarts);
+  assert.ok(firstResponses.every(response => response.status === 200));
+  const initialPorts = new Map<string, number>([
+    ['station-0.pst', ((await firstResponses[0]!.json()) as {port: number}).port],
+    ['station-1.pst', ((await firstResponses[1]!.json()) as {port: number}).port],
+  ]);
+  for (let i = 0; i < 8; i++) {
+    const path = `station-${i}.pst`;
+    const cookie = i % 2 ? secondUser : firstUser;
+    let port = initialPorts.get(path);
+    if (port === undefined) {
+      const started = await select(cookie, path);
+      assert.equal(started.status, 200);
+      port = ((await started.json()) as {port: number}).port;
+    }
+    const socket = await connect(port, cookie);
+    assert.ok(socket);
+    socket.resume();
+    occupied.push({path, port, socket});
+  }
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 8);
+  const full = await select(firstUser, 'station-8.pst');
+  assert.equal(full.status, 503);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 8);
+  assert.ok(occupied.every(station => !station.socket.destroyed));
+  const fullList = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: firstUser}})).json()) as {
+    engine: string;
+    path?: string;
+    port: number;
+  }[];
+  assert.equal(fullList.filter(station => station.path).length, 8);
+  assert.ok(fullList.some(station => station.engine === 'scratchpad' && station.port === a.station));
+
+  const firstClose = closeWebSocket(occupied[0]!.socket);
+  const secondClose = closeWebSocket(occupied[1]!.socket);
+  await Promise.all([firstClose, secondClose]);
+  let ninthOne: Response | undefined;
+  let ninthTwo: Response | undefined;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    [ninthOne, ninthTwo] = await Promise.all([select(firstUser, 'station-8.pst'), select(secondUser, 'station-8.pst')]);
+    if (ninthOne.status === 200) break;
+    assert.equal(ninthOne.status, 503);
+    assert.equal(ninthTwo.status, 503);
+    assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 8);
+    await delay(25);
+  }
+  assert.ok(ninthOne && ninthTwo);
+  assert.equal(ninthOne.status, 200);
+  assert.equal(ninthTwo.status, 200);
+  const ninthPort = ((await ninthOne.json()) as {port: number}).port;
+  assert.deepEqual(await ninthTwo.json(), {port: ninthPort});
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 9);
+  assert.equal(readFileSync(runtime.signalLog, 'utf8').trim().split('\n').length, 1);
+  assert.ok(occupied.slice(2).every(station => !station.socket.destroyed));
+  const afterNinth = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+  }[];
+  assert.ok(afterNinth.some(station => station.path === 'station-1.pst'));
+
+  const stationOneSocket = await connect(occupied[1]!.port, secondUser);
+  assert.ok(stationOneSocket);
+  stationOneSocket.resume();
+  await files(secondUser);
+  const noIdle = await select(secondUser, 'station-0.pst');
+  assert.equal(noIdle.status, 503);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 9);
+
+  const [ninthOneSocket, ninthTwoSocket] = await Promise.all([connect(ninthPort, firstUser), connect(ninthPort, secondUser)]);
+  assert.ok(ninthOneSocket && ninthTwoSocket);
+  ninthOneSocket.resume();
+  ninthTwoSocket.resume();
+  const ninthSockets = [ninthOneSocket, ninthTwoSocket];
+  await Promise.all(ninthSockets.map(socket => closeWebSocket(socket)));
+  await delay(50);
+
+  const refreshed = await files(secondUser);
+  const firstMetadata = refreshed.find(row => row.path === 'station-0.pst')?.station;
+  assert.ok(firstMetadata);
+  const reopened = await select(secondUser, 'station-0.pst');
+  assert.equal(reopened.status, 200);
+  const reopenedPort = ((await reopened.json()) as {port: number}).port;
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 10);
+  assert.equal(readFileSync(runtime.signalLog, 'utf8').trim().split('\n').length, 2);
+  assert.ok(occupied.slice(2).every(station => !station.socket.destroyed));
+  assert.equal(stationOneSocket.destroyed, false);
+  const reopenedList = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+    port: number;
+  }[];
+  assert.ok(reopenedList.some(station => station.path === 'station-0.pst' && station.port === reopenedPort));
+  assert.equal(
+    reopenedList.some(station => station.path === 'station-8.pst'),
+    false,
+  );
+  assert.ok(reopenedList.some(station => station.path === 'station-1.pst'));
+
+  const reopenedSocket = await connect(reopenedPort, secondUser);
+  assert.ok(reopenedSocket);
+  reopenedSocket.resume();
+  const stationOneClosed = closeWebSocket(stationOneSocket);
+  await stationOneClosed;
+  await delay(50);
+  await files(firstUser);
+  const signalsBefore = existsSync(runtime.signalLog) ? readFileSync(runtime.signalLog, 'utf8').trim().split('\n').length : 0;
+  const waitingStart = select(firstUser, 'station-8.pst');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const signals = existsSync(runtime.signalLog) ? readFileSync(runtime.signalLog, 'utf8').trim().split('\n') : [];
+    if (signals.length > signalsBefore) break;
+    await delay(10);
+  }
+  const signals = existsSync(runtime.signalLog) ? readFileSync(runtime.signalLog, 'utf8').trim().split('\n') : [];
+  assert.ok(signals.length > signalsBefore);
+  const closes = [...occupied.slice(2).map(station => once(station.socket, 'close')), once(reopenedSocket, 'close')];
+  await stations.close();
+  assert.equal((await waitingStart).status, 503);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 10);
+
+  await fetch(base + '/auth/sign-out', {method: 'POST', headers: {cookie: firstUser, origin}, redirect: 'manual'});
+  await fetch(base + '/auth/sign-out', {method: 'POST', headers: {cookie: secondUser, origin}, redirect: 'manual'});
+  await Promise.all(closes);
+  assert.equal(stations.activeStations().length, 0);
 });

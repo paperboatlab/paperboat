@@ -22,6 +22,7 @@ type PackageRecord = {
   path: string;
   metadata: StationMetadata;
   snapshot: FileSnapshot;
+  lastUsed: number;
   binding?: PackageStation;
   child?: ChildProcess;
   reader?: ChildProcess;
@@ -195,7 +196,7 @@ export class StationLifecycle {
           record.metadata = metadata;
           record.snapshot = file.snapshot;
         } else {
-          record = {path, metadata, snapshot: file.snapshot, retired: false};
+          record = {path, metadata, snapshot: file.snapshot, lastUsed: Date.now(), retired: false};
           this.records.set(path, record);
         }
         found.set(path, metadata);
@@ -210,6 +211,11 @@ export class StationLifecycle {
     return [...this.records.values()].flatMap(record => (record.binding && this.current(record) ? [record.binding] : []));
   }
 
+  touch(station: PackageStation) {
+    const record = this.records.get(station.path);
+    if (record?.binding === station && this.current(record)) record.lastUsed = Date.now();
+  }
+
   sweep() {
     for (const [path, record] of this.records) {
       if (record.binding && !this.current(record)) this.retire(path);
@@ -218,7 +224,7 @@ export class StationLifecycle {
     }
   }
 
-  async start(path: string, expectedDigest: string): Promise<PackageStation> {
+  async start(path: string, expectedDigest: string, occupied: (station: PackageStation) => boolean = () => true): Promise<PackageStation> {
     if (this.closed) throw new StationStartError('Shared station manager is shutting down', 503);
     if (!/^[a-f0-9]{64}$/.test(expectedDigest)) throw new StationStartError('Package identity is missing', 409);
     const record = this.records.get(path);
@@ -236,14 +242,17 @@ export class StationLifecycle {
     }
     record.snapshot = inspected.snapshot;
     if (record?.binding && this.current(record)) {
+      record.lastUsed = Date.now();
       return record.binding;
     }
     if (record?.starting) return record.starting;
-    if (this.activeStations().length + this.inFlight >= maxRunning) throw new StationStartError('Too many active shared stations', 503);
     if (this.inFlight >= maxStarts) throw new StationStartError('Shared station host capacity is busy', 503);
+    if (this.activeStations().length + this.inFlight >= maxRunning && !this.idleRecord(record, occupied))
+      throw new StationStartError('All shared station hosts are in use', 503);
     if (!existsSync(this.engine) || !existsSync(this.hostProgram))
       throw new StationStartError('The installed station runtime is unavailable', 503);
-    record.starting = this.launch(record, inspected.file);
+    this.inFlight++;
+    record.starting = this.launch(record, inspected.file, occupied);
     return record.starting;
   }
 
@@ -264,6 +273,14 @@ export class StationLifecycle {
       alive(record.child) &&
       currentSnapshot(safeHubPath(this.root, record.path), this.root, record.snapshot)
     );
+  }
+
+  private isOccupied(station: PackageStation, occupied: (station: PackageStation) => boolean) {
+    try {
+      return occupied(station);
+    } catch {
+      return true;
+    }
   }
 
   private inspect(path: string) {
@@ -306,11 +323,28 @@ export class StationLifecycle {
     return record.cleanup;
   }
 
-  private async launch(record: PackageRecord, archive: string): Promise<PackageStation> {
-    this.inFlight++;
+  private async makeRoom(record: PackageRecord, occupied: (station: PackageStation) => boolean) {
+    while (this.activeStations().length + this.inFlight > maxRunning) {
+      if (record.retired || this.closed) throw new StationStartError('Shared station manager is shutting down', 503);
+      const idle = this.idleRecord(record, occupied);
+      if (!idle) throw new StationStartError('All shared station hosts are in use', 503);
+      await this.retire(idle.path);
+    }
+  }
+
+  private idleRecord(exclude: PackageRecord, occupied: (station: PackageStation) => boolean) {
+    return [...this.records.values()]
+      .filter(
+        candidate => candidate !== exclude && candidate.binding && this.current(candidate) && !this.isOccupied(candidate.binding, occupied),
+      )
+      .sort((a, b) => a.lastUsed - b.lastUsed)[0];
+  }
+
+  private async launch(record: PackageRecord, archive: string, occupied: (station: PackageStation) => boolean): Promise<PackageStation> {
     let workspace: string | undefined;
     let child: ChildProcess | undefined;
     try {
+      await this.makeRoom(record, occupied);
       const stagingRoot = await this.getWorkspaceRoot();
       if (record.retired || this.closed) throw new StationStartError('Shared station manager is shutting down', 503);
       workspace = await mkdtemp(join(stagingRoot, 'station-'));
@@ -365,6 +399,7 @@ export class StationLifecycle {
         current: () => this.current(record),
       };
       record.binding = binding;
+      record.lastUsed = Date.now();
       return binding;
     } catch (error) {
       if (child) await stopChild(child);

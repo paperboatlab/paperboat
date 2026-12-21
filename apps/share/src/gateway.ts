@@ -36,6 +36,7 @@ const random = () => randomBytes(32).toString('hex');
 const digest = (s: string) => createHash('sha256').update(s.replace(/[\s-]/g, '').toLowerCase()).digest();
 const host = '127.0.0.1';
 const week = 7 * 86400_000;
+const pendingStationLeaseMs = 60_000;
 function pick(headers: http.IncomingHttpHeaders, keys: string[]) {
   const clean: http.OutgoingHttpHeaders = {};
   for (const key of keys) if (headers[key] !== undefined) clean[key] = headers[key];
@@ -81,12 +82,46 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       cookie = 'pb_' + hub.id;
     const sessions = new Map<string, Session>();
     const packageConnections = new Map<PackageStation, Set<() => void>>();
+    const pendingRoutes = new Map<PackageStation, Map<string, number>>();
+    const startingRoutes = new Map<string, number>();
     const apps = [
       {name: 'malachite', label: 'Malachite', opens: ['md']},
       {name: 'simplicial', label: 'Simplicial', opens: ['psf', 'pst']},
       ...(hub.julix ? [{name: 'julix', label: 'Julix', opens: ['jl']}] : []),
     ];
     const scripts = hub.julix?.files.filter(file => file.toLowerCase().endsWith('.jl')) ?? [];
+    function reserveStart(path: string, delta: number) {
+      const count = (startingRoutes.get(path) ?? 0) + delta;
+      if (count > 0) startingRoutes.set(path, count);
+      else startingRoutes.delete(path);
+    }
+    function clearPendingRoute(station: PackageStation, session: string) {
+      const pending = pendingRoutes.get(station);
+      pending?.delete(session);
+      if (!pending?.size) pendingRoutes.delete(station);
+    }
+    function clearPendingSession(session: string) {
+      for (const [station, pending] of pendingRoutes) {
+        pending.delete(session);
+        if (!pending.size) pendingRoutes.delete(station);
+      }
+    }
+    function addPendingRoute(station: PackageStation, session: string) {
+      const pending = pendingRoutes.get(station) ?? new Map<string, number>();
+      pending.set(session, Date.now() + pendingStationLeaseMs);
+      pendingRoutes.set(station, pending);
+    }
+    // Every Run belongs to an open station WebSocket session. Treat both those sockets and a just-returned start port
+    // as occupied so capacity eviction cannot stop another user's station or race its connection.
+    function stationOccupied(station: PackageStation) {
+      if ((packageConnections.get(station)?.size ?? 0) > 0 || (startingRoutes.get(station.path) ?? 0) > 0) return true;
+      const pending = pendingRoutes.get(station);
+      if (!pending) return false;
+      const now = Date.now();
+      for (const [session, expires] of pending) if (expires <= now) pending.delete(session);
+      if (!pending.size) pendingRoutes.delete(station);
+      return pending.size > 0;
+    }
     // The hub code identifies a person across apps. Each tab contributes its
     // current location. Never accept identity, grants or launch URLs from it.
     function workspace(s: Session, data: URLSearchParams) {
@@ -125,6 +160,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       retry = 0;
     function revoke(key: string, s: Session) {
       sessions.delete(key);
+      clearPendingSession(s.id);
       for (const close of s.close) close();
       for (const port of Object.values(hub.ports)) {
         const request = http.request(
@@ -157,6 +193,14 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       for (const [key, s] of sessions) if (s.expires <= now || !current || !timingSafeEqual(current, s.code)) revoke(key, s);
       for (const [key, i] of intents) if (i.until <= now) intents.delete(key);
       hub.stations?.sweep();
+      for (const [station, pending] of pendingRoutes) {
+        if (!station.current()) {
+          pendingRoutes.delete(station);
+          continue;
+        }
+        for (const [session, expires] of pending) if (expires <= now) pending.delete(session);
+        if (!pending.size) pendingRoutes.delete(station);
+      }
       for (const [packageStation, close] of packageConnections) {
         if (packageStation.current()) continue;
         for (const stop of [...close]) stop();
@@ -297,12 +341,16 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           return;
         }
         if (!hub.stations) return deny(res);
+        reserveStart(selectedPath, 1);
         try {
-          const started = await hub.stations.start(selectedPath, requestedDigest);
+          const started = await hub.stations.start(selectedPath, requestedDigest, stationOccupied);
           if (lookup(req).s !== s) return deny(res, 401);
+          addPendingRoute(started, s.id);
           res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({port: started.port}));
         } catch (error) {
           deny(res, error instanceof StationStartError ? error.status : 503);
+        } finally {
+          reserveStart(selectedPath, -1);
         }
         return;
       }
@@ -400,6 +448,10 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       const scratchpad = hub.station !== undefined && req.url === prefix + hub.station;
       const station = packaged?.port ?? (scratchpad ? hub.station : undefined);
       if (!note && !julix && (!station || (packaged && !packaged.current()))) return socket.destroy();
+      if (packaged) {
+        clearPendingRoute(packaged, s.id);
+        hub.stations?.touch(packaged);
+      }
       const request = http.request({
         host,
         port: note ? hub.ports.malachite : (julix?.port ?? station),
@@ -414,7 +466,10 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
             : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
         },
       });
+      let stopped = false;
       const stop = () => {
+        if (stopped) return;
+        stopped = true;
         socket.destroy();
         request.destroy();
         if (packaged) {
@@ -431,7 +486,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       }
       socket.on('error', stop).once('close', () => {
         s.close.delete(stop);
-        request.destroy();
+        stop();
       });
       request.once('upgrade', (r, up, extra) => {
         if (socket.destroyed || r.statusCode !== 101) return up.destroy();
