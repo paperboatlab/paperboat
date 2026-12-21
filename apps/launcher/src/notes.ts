@@ -28,6 +28,12 @@ export const runtimePackage =
 
 export const expectEvent = (id: number, word?: Word) => void pending.push({id, word});
 
+/** Forget a command whose kit-owned result toast already settled before its package event arrived. */
+export const forgetEvent = (id: number) => {
+  const index = pending.findIndex(w => w.id === id);
+  if (index >= 0) pending.splice(index, 1);
+};
+
 /** The whole of a refusal, for its Details: the App shows it in a dialog. */
 export type Details = {title: string; text: string};
 let openDetails: (d: Details) => void = () => {};
