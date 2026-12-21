@@ -4,6 +4,7 @@ import {randomBytes, timingSafeEqual, createHash} from 'node:crypto';
 import {sendSignInPage} from '@paperboatlab/ui/sign-in-server';
 
 import {people} from '@paperboatlab/collab/presence';
+import {listPackages, runningStations, type PackageStation} from './station.ts';
 import type {Julix} from './julix.ts';
 
 type App = 'malachite' | 'simplicial';
@@ -12,8 +13,9 @@ export type Hub = {
   name: string;
   token: string;
   ports: Record<App, number>;
-  // Only an explicitly provisioned station for this hub can be proxied.
+  // The scratchpad is the default station, never a host-discovered station.
   station?: number;
+  packages?: PackageStation[];
   julix?: Julix;
   readCode: () => string | null;
 };
@@ -62,6 +64,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     for (const port of [
       ...Object.values(hub.ports),
       ...(hub.julix ? [hub.julix.port] : []),
+      ...(hub.packages ?? []).map(packageStation => packageStation.port),
       ...(hub.station === undefined ? [] : [hub.station]),
     ]) {
       if (!Number.isInteger(port) || port < 1 || port > 65535 || ports.has(port)) throw Error('Expected distinct local ports');
@@ -74,6 +77,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       login = base + '/auth/sign-in',
       cookie = 'pb_' + hub.id;
     const sessions = new Map<string, Session>();
+    const packageConnections = new Map<PackageStation, Set<() => void>>();
     const apps = [
       {name: 'malachite', label: 'Malachite', opens: ['md']},
       {name: 'simplicial', label: 'Simplicial', opens: ['psf', 'pst']},
@@ -149,6 +153,10 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         current = code();
       for (const [key, s] of sessions) if (s.expires <= now || !current || !timingSafeEqual(current, s.code)) revoke(key, s);
       for (const [key, i] of intents) if (i.until <= now) intents.delete(key);
+      for (const [packageStation, close] of packageConnections) {
+        if (packageStation.current()) continue;
+        for (const stop of [...close]) stop();
+      }
     }
     // The same lookup guards the private listener and each queued Julia request at dispatch.
     hub.julix?.bind(id => {
@@ -257,6 +265,42 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       if (!match[2]) return redirect(res, mount + '/' + url.search);
       const path = match[2];
       if (path.startsWith('//') || decodeURIComponent(path).startsWith('/_paperboat/')) return deny(res);
+      const packages = app === 'simplicial' ? (hub.packages ?? []) : [];
+      if (app === 'simplicial' && path === '/__paperboat/stations') {
+        if (req.method !== 'GET') return deny(res, 405);
+        res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(runningStations(hub.station, packages)));
+        return;
+      }
+      // The client uses start to switch pages. Resolve an exact current binding only.
+      if (app === 'simplicial' && path === '/__paperboat/station/start') {
+        const q = url.searchParams;
+        const selected = packages.find(packageStation => packageStation.path === q.get('path'));
+        if (
+          req.method !== 'POST' ||
+          req.headers['x-paperboat-page'] !== '1' ||
+          q.size !== 2 ||
+          q.get('hub') !== hub.id ||
+          !selected ||
+          !selected.current()
+        )
+          return deny(res);
+        res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({port: selected.port}));
+        return;
+      }
+      const requestedStations = app === 'simplicial' ? url.searchParams.getAll('station') : [];
+      if (requestedStations.length > 1) return deny(res);
+      let selected: PackageStation | undefined;
+      let stationPort = hub.station;
+      if (requestedStations.length) {
+        const address = requestedStations[0];
+        if (hub.station !== undefined && address === mount + '/ws/station/' + hub.station) {
+          stationPort = hub.station;
+        } else {
+          selected = packages.find(packageStation => address === mount + '/ws/station/' + packageStation.port);
+          if (!selected || !selected.current()) return deny(res);
+          stationPort = selected.port;
+        }
+      }
       const headers = pick(req.headers, [
         'content-type',
         'content-length',
@@ -267,7 +311,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         'if-none-match',
       ]);
       Object.assign(headers, {
-        'X-Paperboat-Station': String(hub.station ?? ''),
+        'X-Paperboat-Station': String(stationPort ?? ''),
         'X-Paperboat-Gateway': hub.token,
         'X-Paperboat-Hub-Id': hub.id,
         'X-Paperboat-Hub-Name': encodeURIComponent(hub.name),
@@ -283,6 +327,10 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         headers.Origin = 'http://' + host + ':' + port;
       }
       const upstream = http.request({host, port, method: req.method, path: path + url.search, headers}, r => {
+        if (app === 'simplicial' && path === '/__paperboat/hub/files' && req.method === 'GET' && r.statusCode === 200) {
+          void listPackages(r, res, packages).catch(() => deny(res, 502));
+          return;
+        }
         res.writeHead(
           r.statusCode ?? 502,
           pick(r.headers, [
@@ -321,10 +369,14 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       const note = /^\/api\/live\/socket\?window=[\w-]{8,64}$/.test(edit);
       const script = hub.julix && req.url?.startsWith(base + '/julix/') ? req.url.slice((base + '/julix').length) : '';
       const julix = /^\/socket\?window=[a-f0-9-]{36}$/.test(script) ? hub.julix : undefined;
-      if (!note && !julix && (!hub.station || req.url !== base + '/simplicial/ws/station/' + hub.station)) return socket.destroy();
+      const prefix = base + '/simplicial/ws/station/';
+      const packaged = hub.packages?.find(packageStation => req.url === prefix + packageStation.port);
+      const scratchpad = hub.station !== undefined && req.url === prefix + hub.station;
+      const station = packaged?.port ?? (scratchpad ? hub.station : undefined);
+      if (!note && !julix && (!station || (packaged && !packaged.current()))) return socket.destroy();
       const request = http.request({
         host,
-        port: note ? hub.ports.malachite : (julix?.port ?? hub.station),
+        port: note ? hub.ports.malachite : (julix?.port ?? station),
         path: note ? edit : julix ? script : '/',
         headers: {
           ...pick(req.headers, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
@@ -333,14 +385,24 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           ...(julix ? {Origin: 'http://' + host + ':' + julix.port} : {}),
           ...(note || julix
             ? {'X-Paperboat-Gateway': julix?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id, 'X-Paperboat-Session-Id': s.id}
-            : {'X-Paperboat-Station-Token': hub.token, Origin: 'http://127.0.0.1:' + hub.station}),
+            : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
         },
       });
       const stop = () => {
         socket.destroy();
         request.destroy();
+        if (packaged) {
+          const close = packageConnections.get(packaged);
+          close?.delete(stop);
+          if (!close?.size) packageConnections.delete(packaged);
+        }
       };
       s.close.add(stop);
+      if (packaged) {
+        const close = packageConnections.get(packaged) ?? new Set<() => void>();
+        close.add(stop);
+        packageConnections.set(packaged, close);
+      }
       socket.on('error', stop).once('close', () => {
         s.close.delete(stop);
         request.destroy();

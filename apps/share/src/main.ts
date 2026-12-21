@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {grantFor, startJulix, type Julix} from './julix.ts';
+import {provision, takeBindings} from './station.ts';
 import {gateway} from './gateway.ts';
 
 const host = '127.0.0.1';
@@ -53,6 +54,20 @@ async function start() {
   const {ensureCode, readCode, spoken, codeFile} = await moduleAt('shareCode');
   const hub = peek(root);
   if (!hub?.id || !hub.name) throw Error('Choose a registered hub folder.');
+  const packages = await provision(takeBindings(process.env), root, hub.id);
+  for (const packageStation of packages) {
+    const url = 'http://' + host + ':' + packageStation.port + '/paperboat/station.js';
+    for (const authenticated of [false, true]) {
+      const reply = await fetch(url, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(2000),
+        headers: authenticated ? {'X-Paperboat-Station-Token': packageStation.token} : {},
+      });
+      await reply.body?.cancel();
+      if (reply.status !== (authenticated ? 200 : 403) || !packageStation.current())
+        throw Error('Expected a current private token-protected station');
+    }
+  }
   const grant = grantFor(process.env.PAPERBOAT_SHARE_JULIX, root, hub.id);
   delete process.env.PAPERBOAT_SHARE_JULIX;
   if (grant) {
@@ -72,8 +87,9 @@ async function start() {
         token,
         ports,
         station,
+        packages,
         julix,
-        readCode: () => (julix && peek(root)?.id !== hub.id ? null : readCode(root)),
+        readCode: () => ((julix || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
       },
     ],
     origin,
