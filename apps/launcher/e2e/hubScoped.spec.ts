@@ -317,7 +317,7 @@ test('Hub Manager opens from pill and --hubs, shows #732 Overview in light & dar
   await page.keyboard.press('Alt+3');
   await expect(page.getByRole('button', {name: 'Apps', exact: true})).toHaveAttribute('aria-current', 'page');
 
-  // Verify Hub Overview (#732): Location (renamed from Where it lives), Open in file explorer, pie chart, recent modifications.
+  // Verify Hub Overview (#732): Location, Open in file explorer, pie chart, recent modifications.
   await expect(dialog.locator('.item-row', {hasText: 'Pump Study'})).toBeVisible();
   await dialog.locator('.item-row', {hasText: 'Pump Study'}).click();
   await expect(dialog.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
@@ -443,9 +443,10 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await peek.getByRole('button', {name: /Pump Study/}).click();
   await expect(pill).toContainText(/Pump Study\s*·\s*local/);
 
-  // Escape dismisses peek cleanly.
+  // Escape dismisses peek cleanly (with focus in the pill or the peek: the kit leaves the key to the page otherwise).
   await pill.hover();
   await expect(peek).toBeVisible();
+  await pill.focus();
   await page.keyboard.press('Escape');
   await expect(peek).toHaveCount(0);
 
@@ -522,7 +523,7 @@ test('missing local folder disables Open in file explorer & Open in Malachite an
     await page.keyboard.press('Escape');
     const missingPill = page.locator('header.bar .pb-hub-pill.is-missing');
     await expect(missingPill).toBeVisible();
-    await expect(missingPill.locator('.pb-hub-pill-status.is-missing')).toHaveText('missing');
+    await expect(missingPill.locator('.pb-hub-pill-status.is-missing')).toHaveText("can't find the folder");
   } finally {
     renameSync(movedA, hubA);
   }

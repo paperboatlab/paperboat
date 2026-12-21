@@ -393,7 +393,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                       onKeyDown={e => e.key === 'Enter' && setPick({kind: 'local', id: x.id})}
                     >
                       <span className="item-mark">
-                        {x.place === 'local' ? <Icon name="hub" size={18} /> : <Icon name="cloud" size={18} />}
+                        <Icon name="hub" size={18} />
                       </span>
                       <span className="item-row-name">
                         <b>{x.name}</b>
@@ -461,7 +461,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
           <section className="panel" aria-label={selectedLocal.name}>
             <div className="detail-head">
               <span className="item-mark big">
-                {selectedLocal.place === 'local' ? <Icon name="hub" size={24} /> : <Icon name="cloud" size={24} />}
+                <Icon name="hub" size={24} />
               </span>
               <div className="detail-head-text">
                 <div className="detail-name">{selectedLocal.name}</div>
