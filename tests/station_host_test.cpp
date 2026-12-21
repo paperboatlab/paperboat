@@ -16,6 +16,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -88,7 +89,21 @@ void write_series(const fs::path& path, const std::vector<double>& times, const 
     return paperboat::pbr::Column{.id = id, .values = std::move(out)};
   };
   writer.table("main", {column("t", times), column("u[1]", first), column("u[2]", second)});
-  writer.close(paperboat::pbr::Form::folder);
+  writer.close(paperboat::pbr::Form::zip);
+}
+
+TEST_CASE("station-host PBR fixtures round-trip through the linked SDK reader") {
+  const fs::path file = home() / "pbr-fixture.pbr";
+  write_series(file, {0, 0, 1}, {1, 2, 3}, {11, 22, 33});
+  const paperboat::pbr::Results result = paperboat::pbr::Results::open(file);
+  REQUIRE(result.signal("u"));
+  const paperboat::pbr::Series series = result.series("u");
+  REQUIRE(series.t.size() == 3);
+  CHECK(series.t[0] == 0.0);
+  CHECK(series.t[1] == 0.0);
+  CHECK(series.t[2] == 1.0);
+  REQUIRE(series.value.size() == 3);
+  CHECK(std::get<double>(series.value[1][0]) == 2.0);
 }
 
 std::vector<json> lines(const std::string& text) {
@@ -458,7 +473,7 @@ TEST_CASE("paperboat-station stages PBR inputs on the page before synchronous ru
   write_series(input, {0, 0, 1}, {1, 2, 3}, {11, 22, 33});
   write_series(second, {0, 0, 1}, {10, 20, 30}, {110, 220, 330});
   const json graph = {{"flow_dir", project_flow.string()},
-                      {"nodes", {{{"id", "source-a"}, {"type", "probe"}, {"params", {{"file", "input.pbr"}, {"signal", "u"}}}}, {{"id", "source-b"}, {"type", "probe"}, {"params", {{"file", "second.pbr"}, {"signal", "u"}}}}, {{"id", "scope-a"}, {"type", "scope"}}, {{"id", "scope-b"}, {"type", "scope"}}}},
+                      {"nodes", {{{"id", "source-a"}, {"type", "from_series"}, {"params", {{"file", "input.pbr"}, {"signal", "u"}}}}, {{"id", "source-b"}, {"type", "from_series"}, {"params", {{"file", "second.pbr"}, {"signal", "u"}}}}, {{"id", "other-file-block"}, {"type", "probe"}, {"params", {{"file", "missing.pbr"}, {"signal", "u"}}}}, {{"id", "scope-a"}, {"type", "scope"}}, {{"id", "scope-b"}, {"type", "scope"}}}},
                       {"edges", {{{"from", {"source-a", "y"}}, {"to", {"scope-a", "a"}}}, {{"from", {"source-b", "y"}}, {"to", {"scope-b", "a"}}}}}};
   const json no_input_graph = {{"nodes", {{{"id", "source-a"}, {"type", "probe"}}, {{"id", "source-b"}, {"type", "probe"}}, {{"id", "scope-a"}, {"type", "scope"}}, {{"id", "scope-b"}, {"type", "scope"}}}},
                                {"edges", graph["edges"]}};
@@ -539,7 +554,7 @@ TEST_CASE("paperboat-station stages PBR inputs on the page before synchronous ru
   write_series(fallback_dir / "starter.pbr", {0, 1}, {7, 8}, {70, 80});
   const station::StationModule fallback_module = station::load(kPageData, fallback_dir / "descriptor.toml", home() / "modules");
   const auto fallback_page = station::module_page(fallback_module, {});
-  const json fallback_graph = {{"nodes", {{{"id", "source"}, {"type", "probe"}, {"params", {{"file", "starter.pbr"}, {"signal", "u"}}}}, {{"id", "scope"}, {"type", "scope"}}}},
+  const json fallback_graph = {{"nodes", {{{"id", "source"}, {"type", "from_series"}, {"params", {{"file", "starter.pbr"}, {"signal", "u"}}}}, {{"id", "scope"}, {"type", "scope"}}}},
                                {"edges", {{{"from", {"source", "y"}}, {"to", {"scope", "a"}}}}}};
   auto [fallback_status, fallback_samples, fallback_messages] = run(*fallback_page, fallback_graph);
   INFO(json(fallback_messages).dump());
@@ -554,6 +569,118 @@ TEST_CASE("paperboat-station stages PBR inputs on the page before synchronous ru
     CHECK(first_at(again_samples, "scope-a") == 9.0);
   }
 }
+
+#if PAPERBOAT_TEST_PAGE_DATA_API
+TEST_CASE("paperboat-station reports exact PBR source metadata into the run results") {
+  const fs::path area = home() / "page-series-results";
+  const fs::path station_dir = area / "station";
+  fs::create_directories(station_dir);
+  std::ifstream original_descriptor(kPageDataDescriptor, std::ios::binary);
+  const std::string descriptor{std::istreambuf_iterator<char>(original_descriptor), std::istreambuf_iterator<char>()};
+  const fs::path descriptor_path = station_dir / "descriptor.toml";
+  std::ofstream(descriptor_path, std::ios::binary) << descriptor;
+  const fs::path input = station_dir / "input.pbr";
+  const fs::path second = station_dir / "second.pbr";
+  write_series(input, {0, 0, 1}, {1, 2, 3}, {11, 22, 33});
+  write_series(second, {0, 1}, {10, 20}, {110, 220});
+
+  const char* old_home = std::getenv("PAPERBOAT_HOME");
+  const std::optional<std::string> saved_home = old_home ? std::optional<std::string>(old_home) : std::nullopt;
+  ::setenv("PAPERBOAT_HOME", home().c_str(), 1);
+  struct RestoreHome {
+    std::optional<std::string> value;
+    ~RestoreHome() {
+      if (value) ::setenv("PAPERBOAT_HOME", value->c_str(), 1);
+      else ::unsetenv("PAPERBOAT_HOME");
+    }
+  } restore{saved_home};
+
+  const auto expected = [&](const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return std::pair(bytes.size(), "sha256:" + paperboat::pbr::sha256_hex(bytes));
+  };
+  const auto check_result = [&](const fs::path& file) {
+    const paperboat::pbr::Results saved = paperboat::pbr::Results::open(file);
+    const paperboat::pbr::Value* sources = saved.manifest().find("source");
+    REQUIRE(sources);
+    std::vector<const paperboat::pbr::Value*> data_sources;
+    for (const auto& entry : sources->items())
+      if (entry.string_or("role") == "data") data_sources.push_back(&entry);
+    REQUIRE(data_sources.size() == 2);  // the same PBR used twice is one saved source
+    const auto source = [&](const std::string& path) -> const paperboat::pbr::Value* {
+      for (const auto* entry : data_sources)
+        if (entry->string_or("path") == path) return entry;
+      return nullptr;
+    };
+    for (const auto& [relative, source_file] : {std::pair{"input.pbr", input}, std::pair{"second.pbr", second}}) {
+      const auto* entry = source(relative);
+      REQUIRE(entry);
+      const auto [bytes, hash] = expected(source_file);
+      CHECK(entry->at("bytes").as_int() == static_cast<std::int64_t>(bytes));
+      CHECK(entry->string_or("sha256") == hash);
+    }
+    return source("input.pbr")->string_or("sha256");
+  };
+  const auto result_path = [](const json& message) {
+    return home() / "cache" / "simplicial" / "runs" / message.at("results").at("spool").get<std::string>();
+  };
+
+  const auto newest_result = [] {
+    const fs::path root = home() / "cache" / "simplicial" / "runs";
+    fs::path newest;
+    fs::file_time_type newest_time = fs::file_time_type::min();
+    for (const auto& entry : fs::directory_iterator(root)) {
+      if (!entry.is_directory()) continue;
+      const fs::path manifest = entry.path() / "manifest.toml";
+      if (!fs::is_regular_file(manifest)) continue;
+      const auto written = fs::last_write_time(manifest);
+      if (written > newest_time) {
+        newest = entry.path();
+        newest_time = written;
+      }
+    }
+    return newest;
+  };
+  const auto headless_run = [&] {
+    const paperboat::ProcessResult run = headless(kPageData, descriptor_path);
+    return std::pair(run.exit_code, newest_result());
+  };
+  const auto [headless_status, headless_results_path] = headless_run();
+  CHECK(headless_status == 0);
+  const std::string original_hash = check_result(headless_results_path);
+
+  // A changed file in the same graph must produce a new exact source hash on the next run.
+  write_series(input, {0, 1}, {9, 10}, {90, 100});
+  const auto [changed_status, changed_results_path] = headless_run();
+  CHECK(changed_status == 0);
+  CHECK(check_result(changed_results_path) != original_hash);
+
+  fs::remove(second);
+  const auto [missing_status, missing_results_path] = headless_run();
+  CHECK(missing_status == 1);
+  const paperboat::pbr::Results missing_results = paperboat::pbr::Results::open(missing_results_path);
+  const paperboat::pbr::Value* missing_sources = missing_results.manifest().find("source");
+  std::size_t missing_data_sources = 0;
+  if (missing_sources)
+    for (const auto& entry : missing_sources->items())
+      if (entry.string_or("role") == "data") ++missing_data_sources;
+  CHECK(missing_data_sources == 0);
+  write_series(second, {0, 1}, {10, 20}, {110, 220});
+
+  // The live Session path uses the same loaded module and writes its sources before run.finished.
+  Live host(kPageData, descriptor_path);
+  auto client = host.connect();
+  REQUIRE(client->wait_for("graph.load"));
+  const json graph = of_type(client->all(), "graph.load").back().at("graph");
+  client->ws.send(json({{"type", "graph.run"}, {"graph", graph}, {"settings", json::object()}}).dump());
+  REQUIRE(client->wait_for("run.finished", std::chrono::seconds(60)));
+  const auto session_finished = of_type(client->all(), "run.finished");
+  REQUIRE_FALSE(session_finished.empty());
+  check_result(result_path(session_finished.back()));
+  client->ws.stop();
+}
+#endif
 
 TEST_CASE("a sample's node and port stay good while the run lasts, and its series is its (node, port) (pb#473)") {
   // core::Sample's node and port are views (simplicial#410): good until the run ends, not only in the call that gave

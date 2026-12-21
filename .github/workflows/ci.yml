@@ -287,14 +287,14 @@ jobs:
           key: ccache-station-host-${{ github.sha }}
           restore-keys: ccache-station-host-
       - run: |
-          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host) \
+          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host --page-data-api) \
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       - run: ctest --test-dir build -L station-host --output-on-failure
       - run: ./build/tests/paperboat_module_host_tests
       # The same tests under ASan (pb#473): a core::Sample's node and port are views into the run (simplicial#410), and
       # a sink may read them after the call that gave them. Wasmtime handles its own SIGSEGV (a trap), so ASan lets it.
       - run: |
-          BUILD_DIR=build-asan TARGET=paperboat_station_host_tests scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host) \
+          BUILD_DIR=build-asan TARGET=paperboat_station_host_tests scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host --page-data-api) \
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" \
             -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address
           ASAN_OPTIONS=allow_user_segv_handler=1:detect_leaks=0 ./build-asan/tests/paperboat_station_host_tests
@@ -344,13 +344,20 @@ jobs:
         with: { name: station-host-modules, path: "${{ runner.temp }}/modules" }
       - run: |
           d=.cache/station-host
-          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh "$d" --sdk-only) \
+          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh "$d" --page-data-api --sdk-only) \
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" \
-            -DPAPERBOAT_TEST_STATION_MODULE="$RUNNER_TEMP/modules/module-station/station.wasm" \
+            -DPAPERBOAT_TEST_STATION_MODULE="$RUNNER_TEMP/modules/module-station-stage8/station.wasm" \
             -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$PWD/$d/simplicial/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_ABI2_MODULE="$RUNNER_TEMP/modules/module-station-abi2/station.wasm" \
+            -DPAPERBOAT_TEST_ABI2_DESCRIPTOR="$PWD/$d/simplicial-abi2-fixture/engine/tests/module-station/descriptor.toml" \
             -DPAPERBOAT_TEST_HUNGRY_MODULE="$RUNNER_TEMP/modules/hungry/station.wasm" \
             -DPAPERBOAT_TEST_NAN_MODULE="$RUNNER_TEMP/modules/nan/station.wasm" \
-            -DPAPERBOAT_TEST_FILES_MODULE="$RUNNER_TEMP/modules/files/station.wasm"
+            -DPAPERBOAT_TEST_FILES_MODULE="$RUNNER_TEMP/modules/files/station.wasm" \
+            -DPAPERBOAT_TEST_PAGE_DATA_COMMIT=491f182cceebcdec1d32f2607726af637ce157cd \
+            -DPAPERBOAT_TEST_PAGE_DATA_MODULE="$RUNNER_TEMP/modules/module-station/station.wasm" \
+            -DPAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR="$PWD/tests/station-host/page-data/descriptor.toml" \
+            -DPAPERBOAT_TEST_STAGE8_MODULE="$RUNNER_TEMP/modules/module-station-stage8/station.wasm" \
+            -DPAPERBOAT_TEST_STAGE8_DESCRIPTOR="$PWD/$d/simplicial/engine/tests/module-station/descriptor.toml"
       - run: ctest --test-dir build -L station-host --output-on-failure
   linux:
     runs-on: ubuntu-24.04

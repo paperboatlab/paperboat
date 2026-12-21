@@ -2,11 +2,15 @@
 #include "module_page.hpp"
 
 #include <paperboat/core/sample.hpp>
+#include <paperboat/sha256.hpp>
 #include PAPERBOAT_PBR_RESULTS_HEADER
 #include <paperboat/system.h>
 
 #include <wasi.h>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <fstream>
@@ -478,11 +482,104 @@ void say_failed(const core::Emit& emit, const std::string& id, const std::string
 }
 
 struct PageSeriesData {
-  std::string node, file, signal;
+  std::string node, file, signal, source_path, source_sha256;
+  std::uint64_t source_bytes = 0;
   std::vector<double> times, values;
   uint32_t rows = 0, columns = 0;
   int32_t interpolation = PB_TABLE_LINEAR;
 };
+
+struct SeriesSnapshot {
+  fs::path root;
+  fs::path path;
+  std::string bytes;
+  std::uint64_t byte_count = 0;
+  std::string sha256;
+  explicit SeriesSnapshot(fs::path p) : root(std::move(p)) {}
+  SeriesSnapshot(const SeriesSnapshot&) = delete;
+  SeriesSnapshot& operator=(const SeriesSnapshot&) = delete;
+  SeriesSnapshot(SeriesSnapshot&& other) noexcept
+      : root(std::move(other.root)),
+        path(std::move(other.path)),
+        bytes(std::move(other.bytes)),
+        byte_count(other.byte_count),
+        sha256(std::move(other.sha256)) {}
+  SeriesSnapshot& operator=(SeriesSnapshot&& other) noexcept {
+    if (this != &other) {
+      std::error_code ec;
+      fs::remove_all(root, ec);
+      root = std::move(other.root);
+      path = std::move(other.path);
+      bytes = std::move(other.bytes);
+      byte_count = other.byte_count;
+      sha256 = std::move(other.sha256);
+    }
+    return *this;
+  }
+  ~SeriesSnapshot() {
+    std::error_code ec;
+    fs::remove_all(root, ec);
+  }
+};
+
+SeriesSnapshot snapshot_series_source(const fs::path& source) {
+  static std::atomic_uint64_t serial = 0;
+  fs::path root;
+  for (;;) {
+    const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+    root = fs::temp_directory_path() /
+           ("paperboat-series-" + std::to_string(tick) + "-" + std::to_string(serial.fetch_add(1)));
+    std::error_code create_error;
+    if (fs::create_directory(root, create_error)) break;
+    if (create_error && create_error != std::errc::file_exists)
+      throw std::runtime_error("cannot create a temporary source snapshot");
+  }
+  SeriesSnapshot snapshot(std::move(root));
+  std::error_code ec;
+  if (fs::is_regular_file(source, ec)) {
+    snapshot.path = snapshot.root / "source.pbr";
+    fs::copy_file(source, snapshot.path, fs::copy_options::none, ec);
+    if (ec) throw std::runtime_error("cannot snapshot source bytes");
+    snapshot.byte_count = fs::file_size(snapshot.path, ec);
+    if (ec) throw std::runtime_error("cannot measure source bytes");
+    snapshot.sha256 = "sha256:" + paperboat::sha256_file(snapshot.path);
+    return snapshot;
+  }
+  if (!fs::is_directory(source, ec)) throw std::runtime_error("the PBR source is not a file or folder");
+
+  snapshot.path = snapshot.root / "container";
+  fs::create_directory(snapshot.path);
+  std::vector<fs::path> files;
+  for (const auto& entry : fs::recursive_directory_iterator(source)) {
+    if (entry.is_symlink()) throw std::runtime_error("the PBR source folder contains a symbolic link");
+    if (entry.is_regular_file()) files.push_back(entry.path());
+  }
+  std::sort(files.begin(), files.end(), [&](const fs::path& a, const fs::path& b) {
+    return a.lexically_relative(source).generic_string() < b.lexically_relative(source).generic_string();
+  });
+  const auto append_file = [&](const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot read source bytes");
+    std::string contents{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (in.bad()) throw std::runtime_error("cannot read source bytes");
+    snapshot.bytes += contents;
+    snapshot.byte_count += contents.size();
+    const fs::path copy = snapshot.path / file.lexically_relative(source);
+    fs::create_directories(copy.parent_path());
+    std::ofstream out(copy, std::ios::binary | std::ios::trunc);
+    out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    if (!out) throw std::runtime_error("cannot snapshot source bytes");
+  };
+  const auto manifest = std::find_if(files.begin(), files.end(), [](const fs::path& file) { return file.filename() == "manifest.toml"; });
+  if (manifest == files.end()) throw std::runtime_error("the PBR source folder has no manifest.toml");
+  // A folder-form PBR has no archive byte stream; the manifest's named parts followed by their exact bytes form its
+  // stable source byte sequence.
+  append_file(*manifest);
+  for (const fs::path& file : files)
+    if (file != *manifest) append_file(file);
+  snapshot.sha256 = "sha256:" + pbr::sha256_hex(snapshot.bytes);
+  return snapshot;
+}
 
 bool under(const fs::path& path, const fs::path& root) {
   const fs::path relative = path.lexically_relative(root);
@@ -519,13 +616,18 @@ double series_value(const pbr::Datum& value, const std::string& file, const std:
                            " has a missing or non-numeric value");
 }
 
-PageSeriesData read_page_series(const fs::path& path, std::string node, std::string file, std::string signal) {
+PageSeriesData read_page_series(const fs::path& path, std::string node, std::string file, std::string source_path,
+                                std::string signal) {
   PageSeriesData out;
   out.node = std::move(node);
   out.file = std::move(file);
+  out.source_path = std::move(source_path);
   out.signal = std::move(signal);
   try {
-    const pbr::Results results = pbr::Results::open(path);
+    const SeriesSnapshot snapshot = snapshot_series_source(path);
+    out.source_bytes = snapshot.byte_count;
+    out.source_sha256 = snapshot.sha256;
+    const pbr::Results results = pbr::Results::open(snapshot.path);
     const pbr::Value* entry = results.signal(out.signal);
     if (!entry) throw std::runtime_error("no signal '" + out.signal + "'");
     const pbr::Series series = results.series(out.signal);
@@ -575,14 +677,26 @@ std::vector<PageSeriesData> series_inputs(const json& graph, const fs::path& des
     if (!params.is_object()) continue;
     const auto file = params.find("file"), signal = params.find("signal");
     const bool named_source = type == "from_series" || type == "base/from_series";
-    if (!named_source && (file == params.end() || signal == params.end())) continue;
+    if (!named_source) continue;
     if (file == params.end() || !file->is_string() || signal == params.end() || !signal->is_string())
       throw std::runtime_error("From series " + id + ": file and signal must both be text values");
     const std::string file_name = file->get<std::string>(), signal_name = signal->get<std::string>();
     const fs::path path = series_file(base, file_name, id, signal_name);
-    out.push_back(read_page_series(path, id, file_name, signal_name));
+    std::error_code ec;
+    const fs::path relative = fs::relative(path, fs::canonical(base), ec);
+    if (ec || relative.empty() || relative.is_absolute() || *relative.begin() == "..")
+      throw std::runtime_error("From series " + id + ": file '" + file_name + "' for signal '" + signal_name + "' is not a safe relative path");
+    out.push_back(read_page_series(path, id, file_name, relative.generic_string(), signal_name));
   }
   return out;
+}
+
+template <typename Live>
+void report_source(const Live& live, const PageSeriesData& input) {
+  // Production SDKs before Simplicial #649 have no callback. The station-host integration build uses that PR head.
+  if constexpr (requires { live.report_source; }) {
+    if (live.report_source) live.report_source({input.source_path, input.source_bytes, input.source_sha256});
+  }
 }
 
 class ModulePage final : public core::Page {
@@ -677,6 +791,8 @@ class ModulePage final : public core::Page {
           runner_->page_data(input.node, input.times, input.values, input.rows, input.columns, input.interpolation);
           staged = true;
         }
+        // Report only after the whole batch staged successfully, while the run's results writer is still open.
+        for (const PageSeriesData& input : inputs) report_source(live, input);
       }
       status = runner_->run(hooks, id, graph.dump(), station.is_null() ? "" : station.dump(), variables.is_null() ? "" : variables.dump(),
                             settings.is_null() ? "" : settings.dump(), live.paced);

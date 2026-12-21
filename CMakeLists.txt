@@ -113,6 +113,14 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   endif()
   set(PAPERBOAT_NO_INSTALLED_TOOLKITS ON)  # this machine's toolkits never go into the host
   find_package(Paperboat 0.2 CONFIG REQUIRED)
+  # The host links the SDK's PBR library. Put matching headers in a normal include directory so the project-wide
+  # include path cannot select Paperboat's newer PBR class layouts for that library.
+  set(PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/station-sdk-pbr-headers")
+  file(MAKE_DIRECTORY "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}/paperboat/pbr")
+  foreach(header pbr.hpp results.hpp)
+    configure_file("${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/${header}"
+                   "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}/paperboat/pbr/${header}" COPYONLY)
+  endforeach()
 endif()
 
 # The .pbr container and its results kind (src/pbr, include/paperboat/pbr; paperboat::pbr in paperboat-devel), its
@@ -122,6 +130,9 @@ add_subdirectory(src/pbr)
 if(PAPERBOAT_SIMPLICIAL_SDK)
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
+  # paperboat::core's PBR types must come from the same SDK as its PBR library. The project include directory
+  # otherwise wins over the SDK's system include path and gives this translation unit a different PBR ABI.
+  target_include_directories(paperboat-station BEFORE PRIVATE "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}")
   # Use the PBR header that matches the library imported by Simplicial's SDK.
   target_compile_definitions(paperboat-station PRIVATE
     PAPERBOAT_PBR_RESULTS_HEADER="${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/results.hpp")

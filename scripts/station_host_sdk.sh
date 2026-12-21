@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: scripts/station_host_sdk.sh <dir> [--sdk-only] : what paperboat-station (pb#301) builds against, in <dir>
+# usage: scripts/station_host_sdk.sh <dir> [--sdk-only|--page-data-api] : the host SDK and test fixtures, in <dir>
 #   <dir>/simplicial  Simplicial at SIMPLICIAL_COMMIT (a commit names its content: the pin)
 #   <dir>/sdk         its native SDK, static (PAPERBOAT_SHARED_LIBS=OFF), installed: the host links its protocol
 #                     (core::Session, serve, main) and never computes with it
@@ -12,10 +12,17 @@ SIMPLICIAL_COMMIT=dc69d8a1d6dd2545070102cf37086c84b4831ab6  # merged stage 8: sa
 SIMPLICIAL_ABI2_COMMIT=ae058b73e7b4eb7a368fdab40527a9860aeb7f7d  # v0.4.1: core::set_schema_keys, simplicial#442
 # This test-only receiver exercises the optional ABI 3 page-data exports from Simplicial PR #649. Keep the
 # unmerged revision out of the host SDK pin until that PR lands.
-SIMPLICIAL_PAGE_DATA_COMMIT=164f129f2d7ea9387c1ecd0c42db30dcd9aaa4d8
+SIMPLICIAL_PAGE_DATA_COMMIT=491f182cceebcdec1d32f2607726af637ce157cd
 here=$(cd "$(dirname "$0")/.." && pwd)
-dir=${1:?usage: scripts/station_host_sdk.sh <dir> [--sdk-only]}
-sdk_only=${2:-}
+dir=${1:?usage: scripts/station_host_sdk.sh <dir> [--sdk-only|--page-data-api]}
+mode=${2:-}
+sdk_only=false
+if [ "$mode" = --sdk-only ]; then
+  sdk_only=true
+  mode=
+elif [ "$mode" = --page-data-api ] && [ "${3:-}" = --sdk-only ]; then
+  sdk_only=true
+fi
 mkdir -p "$dir"
 dir=$(cd "$dir" && pwd)
 src=$dir/simplicial
@@ -44,27 +51,46 @@ if [ "$(git -C "$page_data_src" rev-parse HEAD 2>/dev/null || true)" != "$SIMPLI
   git -C "$page_data_src" checkout -q FETCH_HEAD
 fi
 
-if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT" ]; then
-  rm -rf "$dir/sdk" "$dir/sdk-build"
-  nice -n 15 cmake -S "$src/engine" -B "$dir/sdk-build" -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_BUILD_TESTS=OFF -DPAPERBOAT_BUILD_TOOLS=OFF \
-    -DPAPERBOAT_SHARED_LIBS=OFF -DPAPERBOAT_INSTALL=ON -DCMAKE_INSTALL_PREFIX="$dir/sdk" ${CMAKE_OSX_DEPLOYMENT_TARGET:+-DCMAKE_OSX_DEPLOYMENT_TARGET=$CMAKE_OSX_DEPLOYMENT_TARGET} >&2
-  nice -n 15 cmake --build "$dir/sdk-build" >&2
-  nice -n 15 cmake --install "$dir/sdk-build" >&2
-  # IXWebSocket (BSD-3-Clause) is linked in too: its licence beside the others the SDK installs
-  doc=$(dirname "$(find "$dir/sdk" -path '*/doc/paperboat/LICENSE' | head -1)")
-  mkdir -p "$doc/ixwebsocket" && cp "$dir/sdk-build/_deps/ixwebsocket-src/LICENSE.txt" "$doc/ixwebsocket/"
-  echo "$SIMPLICIAL_COMMIT" > "$dir/sdk.stamp"
+sdk_source=$src
+sdk_commit=$SIMPLICIAL_COMMIT
+sdk_prefix=$dir/sdk
+sdk_build=$dir/sdk-build
+sdk_stamp=$dir/sdk.stamp
+if [ "$mode" = --page-data-api ]; then
+  sdk_source=$page_data_src
+  sdk_commit=$SIMPLICIAL_PAGE_DATA_COMMIT
+  sdk_prefix=$dir/page-data-sdk
+  sdk_build=$dir/page-data-sdk-build
+  sdk_stamp=$dir/page-data-sdk.stamp
+elif [ "$mode" != "" ] && [ "$mode" != --sdk-only ]; then
+  echo "unknown mode: $mode" >&2
+  exit 2
 fi
-args=(-DPAPERBOAT_SIMPLICIAL_SDK="$dir/sdk")
 
-if [ "$sdk_only" != --sdk-only ]; then
+if [ "$(cat "$sdk_stamp" 2>/dev/null || true)" != "$sdk_commit" ]; then
+  rm -rf "$sdk_prefix" "$sdk_build"
+  nice -n 15 cmake -S "$sdk_source/engine" -B "$sdk_build" -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_BUILD_TESTS=OFF -DPAPERBOAT_BUILD_TOOLS=OFF \
+    -DPAPERBOAT_SHARED_LIBS=OFF -DPAPERBOAT_INSTALL=ON -DCMAKE_INSTALL_PREFIX="$sdk_prefix" ${CMAKE_OSX_DEPLOYMENT_TARGET:+-DCMAKE_OSX_DEPLOYMENT_TARGET=$CMAKE_OSX_DEPLOYMENT_TARGET} >&2
+  nice -n 15 cmake --build "$sdk_build" >&2
+  nice -n 15 cmake --install "$sdk_build" >&2
+  # IXWebSocket (BSD-3-Clause) is linked in too: its licence beside the others the SDK installs
+  doc=$(dirname "$(find "$sdk_prefix" -path '*/doc/paperboat/LICENSE' | head -1)")
+  mkdir -p "$doc/ixwebsocket" && cp "$sdk_build/_deps/ixwebsocket-src/LICENSE.txt" "$doc/ixwebsocket/"
+  echo "$sdk_commit" > "$sdk_stamp"
+fi
+args=(-DPAPERBOAT_SIMPLICIAL_SDK="$sdk_prefix" -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS="$sdk_build/_deps/tomlplusplus-src")
+if [ "$mode" = --page-data-api ]; then
+  args+=(-DPAPERBOAT_TEST_PAGE_DATA_API=ON)
+fi
+
+if [ "$sdk_only" = false ]; then
   stamp="$SIMPLICIAL_COMMIT $SIMPLICIAL_ABI2_COMMIT $SIMPLICIAL_PAGE_DATA_COMMIT $(cat "$here"/tests/station-host/*/main.cpp "$here"/tests/station-host/*/domain/* | sha256sum | cut -d' ' -f1)"
   if [ "$(cat "$dir/modules.stamp" 2>/dev/null || true)" != "$stamp" ]; then
     eval "$("$page_data_src/scripts/wasm_toolchain.sh" "$dir/wasm-tools")"
     export WASI_SDK_PREFIX
     rm -rf "$dir/modules"
     "$abi2_src/scripts/build_station_module.sh" "$abi2_src/engine/tests/module-station" "$dir/modules/module-station-abi2" >&2
-    "$page_data_src/scripts/build_station_module.sh" "$page_data_src/engine/tests/module-station" "$dir/modules/module-station" >&2
+    "$page_data_src/scripts/build_station_module.sh" "$here/tests/station-host/page-data" "$dir/modules/module-station" >&2
     "$src/scripts/build_station_module.sh" "$src/engine/tests/module-station" "$dir/modules/module-station-stage8" >&2
     "$page_data_src/scripts/build_station_module.sh" "$here/tests/station-host/hungry" "$dir/modules/hungry" >&2
     "$page_data_src/scripts/build_station_module.sh" "$here/tests/station-host/nan" "$dir/modules/nan" >&2
@@ -80,7 +106,7 @@ if [ "$sdk_only" != --sdk-only ]; then
          -DPAPERBOAT_TEST_FILES_MODULE="$dir/modules/files/station.wasm"
          -DPAPERBOAT_TEST_PAGE_DATA_COMMIT="$SIMPLICIAL_PAGE_DATA_COMMIT"
          -DPAPERBOAT_TEST_PAGE_DATA_MODULE="$dir/modules/module-station/station.wasm"
-         -DPAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR="$page_data_src/engine/tests/module-station/descriptor.toml"
+         -DPAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR="$here/tests/station-host/page-data/descriptor.toml"
          -DPAPERBOAT_TEST_STAGE8_MODULE="$dir/modules/module-station-stage8/station.wasm"
          -DPAPERBOAT_TEST_STAGE8_DESCRIPTOR="$src/engine/tests/module-station/descriptor.toml")
 fi
