@@ -50,6 +50,8 @@ export interface HubScopeValue {
   authRequired: boolean;
   remoteError?: string;
   localHubMissing: boolean;
+  /** The active local hub's folder is there and has no hub settings: it isn't a hub. */
+  localHubNotHub: boolean;
   setLocalHubMissing: (missing: boolean) => void;
   checkRemoteHealth: () => Promise<ScopedStatus>;
   signInRemote: (hub?: RemoteHubConnection) => Promise<boolean>;
@@ -103,6 +105,7 @@ export function HubScopeProvider({
     authRequired: false,
   }));
   const [localHubMissing, setLocalHubMissing] = useState(false);
+  const [localHubNotHub, setLocalHubNotHub] = useState(false);
 
   const scope = hubState.active;
   const scopeKey = useMemo(() => scopeKeyOf(scope), [scope]);
@@ -168,6 +171,7 @@ export function HubScopeProvider({
         epochRef.current += 1;
         setScopeEpoch(epochRef.current);
         setLocalHubMissing(false);
+        setLocalHubNotHub(false);
         setStatus({
           connectivity: next.active.kind === 'remote' ? 'connecting' : 'available',
           authRequired: false,
@@ -209,15 +213,23 @@ export function HubScopeProvider({
   useEffect(() => {
     if (scope.kind !== 'local') {
       setLocalHubMissing(false);
+      setLocalHubNotHub(false);
       return;
     }
     const {signal, epoch} = scopedBundle;
     void b.hubStationsList(scope.hub.path).then(
       () => {
-        if (epochRef.current === epoch && !signal.aborted) setLocalHubMissing(false);
+        if (epochRef.current === epoch && !signal.aborted) {
+          setLocalHubMissing(false);
+          setLocalHubNotHub(false);
+        }
       },
-      () => {
-        if (epochRef.current === epoch && !signal.aborted) setLocalHubMissing(true);
+      (err: unknown) => {
+        if (epochRef.current !== epoch || signal.aborted) return;
+        // a folder that is there and has no hub settings is not a folder that is gone
+        const notHub = /is not a Paperboat hub/.test(err instanceof Error ? err.message : String(err));
+        setLocalHubNotHub(notHub);
+        setLocalHubMissing(!notHub);
       },
     );
   }, [scopeKey, scopedBundle, b]);
@@ -295,6 +307,7 @@ export function HubScopeProvider({
       authRequired: status.authRequired,
       remoteError: status.error,
       localHubMissing,
+      localHubNotHub,
       setLocalHubMissing,
       checkRemoteHealth,
       signInRemote,
@@ -317,6 +330,7 @@ export function HubScopeProvider({
       status.authRequired,
       status.error,
       localHubMissing,
+      localHubNotHub,
       checkRemoteHealth,
       signInRemote,
       connectLocal,

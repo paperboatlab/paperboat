@@ -36,7 +36,12 @@ interface HubInfo {
   shown: string;
   place: HubPlace;
   name: string;
+  /** The folder is gone. */
   missing?: boolean;
+  /** The folder is there and has no hub settings (.paperboat/hub.toml): it isn't a hub. */
+  notHub?: boolean;
+  /** The folder is a hub whose hub.toml can't be read (why). */
+  problem?: string;
 }
 
 /** `hub show --json` */
@@ -67,7 +72,11 @@ type RemoteProbe = {connectivity: HubConnectivity; authRequired: boolean; error?
 
 const when = (t: string) => t.slice(0, 16).replace('T', ' ');
 const kit = (h: HubInfo): KitHub => ({id: h.id, name: h.name, place: h.place, path: h.shown, missing: h.missing});
+/** A hub that can't be used as one: its folder is gone, has no hub settings, or its hub.toml can't be read. */
+const unusable = (h: HubInfo) => Boolean(h.missing || h.notHub || h.problem);
 const st = (h: HubInfo) => {
+  if (h.notHub) return <span className="bad">isn't a hub</span>;
+  if (h.problem) return <span className="bad">can't read its hub.toml</span>;
   const s = hubStatus(kit(h));
   return s ? <span className={s.bad ? 'bad' : undefined}>{s.text}</span> : h.shown;
 };
@@ -165,7 +174,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
   useEffect(() => {
     setShown(null);
     setOverviewError('');
-    if (!selectedLocal || selectedLocal.missing) return;
+    if (!selectedLocal || unusable(selectedLocal)) return;
     const myReq = ++requestIdRef.current;
     const myKey = `local:${selectedLocal.id}`;
     const ac = new AbortController();
@@ -181,12 +190,12 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
       },
     );
     return () => ac.abort();
-  }, [localClient, selectedLocal?.id, selectedLocal?.missing, rev]);
+  }, [localClient, selectedLocal?.id, selectedLocal?.missing, selectedLocal?.notHub, selectedLocal?.problem, rev]);
 
   // Load local hub history (`hub history`) with strict requestId + hubId + AbortController race guards.
   useEffect(() => {
     setVersions(null);
-    if (!selectedLocal || selectedLocal.missing) return;
+    if (!selectedLocal || unusable(selectedLocal)) return;
     const myReq = requestIdRef.current;
     const myKey = `local:${selectedLocal.id}`;
     const ac = new AbortController();
@@ -201,7 +210,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
       },
     );
     return () => ac.abort();
-  }, [localClient, selectedLocal?.id, selectedLocal?.missing, only, rev]);
+  }, [localClient, selectedLocal?.id, selectedLocal?.missing, selectedLocal?.notHub, selectedLocal?.problem, only, rev]);
 
   // Load remote hub probe & overview with strict requestId + url + AbortController race guards.
   const loadRemoteOverview = useCallback(
@@ -294,7 +303,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     if (!done || !isLocalActive(x)) return;
     if (gone) return disconnect();
     const now = ((await localClient.query('hub list')) as HubInfo[]).find(r => r.id === x.id);
-    if (now && !now.missing) await connectLocal({id: now.id, name: now.name, path: now.path});
+    if (now && !unusable(now)) await connectLocal({id: now.id, name: now.name, path: now.path});
   }
 
   async function move(x: HubInfo) {
@@ -498,8 +507,16 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                   <Key
                     size="sm"
                     kind="primary"
-                    disabled={selectedLocal.missing}
-                    title={selectedLocal.missing ? "Can't activate a hub whose folder is missing" : undefined}
+                    disabled={unusable(selectedLocal)}
+                    title={
+                      selectedLocal.missing
+                        ? "Can't activate a hub whose folder is missing"
+                        : selectedLocal.notHub
+                          ? "Can't activate a folder that isn't a hub"
+                          : selectedLocal.problem
+                            ? "Can't activate a hub whose hub.toml can't be read"
+                            : undefined
+                    }
                     onClick={() =>
                       void connectLocal({
                         id: selectedLocal.id,
@@ -515,13 +532,15 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 <Key
                   icon="link-external"
                   busy={opening(selectedLocal)}
-                  disabled={selectedLocal.missing || !malachiteInstalled || (!!opener.opening && !opener.opening.error)}
+                  disabled={unusable(selectedLocal) || !malachiteInstalled || (!!opener.opening && !opener.opening.error)}
                   title={
                     selectedLocal.missing
                       ? "Can't open a missing hub folder"
-                      : !malachiteInstalled
-                        ? 'Malachite is not installed on this machine — install it on the Apps page'
-                        : undefined
+                      : selectedLocal.notHub || selectedLocal.problem
+                        ? "Can't open a folder that isn't a hub as one"
+                        : !malachiteInstalled
+                          ? 'Malachite is not installed on this machine — install it on the Apps page'
+                          : undefined
                   }
                   onClick={() => void openInMalachite(selectedLocal)}
                 >
@@ -555,6 +574,36 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
 
             <div className="scroll">
               <div className="dbody">
+                {(selectedLocal.notHub || selectedLocal.problem) && (
+                  <div className="detail-card">
+                    <div className="detail-card-head">
+                      <b className="bad">{selectedLocal.notHub ? "Isn't a hub" : "Can't read its hub.toml"}</b>
+                    </div>
+                    <p className="pad">
+                      {selectedLocal.notHub
+                        ? `${selectedLocal.shown} is there, but it has no hub settings (.paperboat/hub.toml), so it isn't a hub.`
+                        : `${selectedLocal.shown}: ${selectedLocal.problem}.`}{' '}
+                      Take it off the list. Open in file explorer and Open in Malachite stay disabled.
+                    </p>
+                    <div className="detail-card-foot">
+                      <Key
+                        size="sm"
+                        onClick={() =>
+                          setAsk({
+                            help: HELP['remove-hub'],
+                            title: `Take ${selectedLocal.name} off the list?`,
+                            ok: 'Remove from the list',
+                            danger: true,
+                            run: () => void removeHub(selectedLocal),
+                          })
+                        }
+                      >
+                        Remove from the list
+                      </Key>
+                    </div>
+                  </div>
+                )}
+
                 {selectedLocal.missing && (
                   <div className="detail-card">
                     <div className="detail-card-head">
@@ -587,13 +636,13 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                   </div>
                 )}
 
-                {tab === 'overview' && !selectedLocal.missing && !shown && !overviewError && (
+                {tab === 'overview' && !unusable(selectedLocal) && !shown && !overviewError && (
                   <div className="empty-state">
                     <Spinner /> reading hub overview
                   </div>
                 )}
 
-                {tab === 'overview' && !selectedLocal.missing && overviewError && !shown && (
+                {tab === 'overview' && !unusable(selectedLocal) && overviewError && !shown && (
                   <HubOverview state="unavailable" error={overviewError} />
                 )}
 
@@ -628,7 +677,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                             size="sm"
                             icon="folder-opened"
                             busy={openingFolder}
-                            disabled={selectedLocal.missing || openingFolder}
+                            disabled={unusable(selectedLocal) || openingFolder}
                             onClick={() => void openFolder(shown.path)}
                           >
                             Open in file explorer
@@ -654,7 +703,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                   </>
                 )}
 
-                {tab === 'history' && !selectedLocal.missing && (
+                {tab === 'history' && !unusable(selectedLocal) && (
                   <div className="detail-card">
                     <div className="detail-card-head">
                       <b>Versions</b>

@@ -17,12 +17,13 @@ export function remoteHostLabel(url: string): string {
   }
 }
 
-export function toKitHub(scope: HubScope, connectivity: HubConnectivity, localMissing = false): KitHub | null {
+/** A local hub whose folder is there and has no hub settings is drawn with that said after its name: the kit's pill has only "can't find the folder" for a hub that can't be used. */
+export function toKitHub(scope: HubScope, connectivity: HubConnectivity, localMissing = false, localNotHub = false): KitHub | null {
   if (scope.kind === 'none') return null;
   if (scope.kind === 'local') {
     return {
       id: scope.hub.id,
-      name: scope.hub.name,
+      name: localNotHub ? `${scope.hub.name} (isn't a hub)` : scope.hub.name,
       place: 'local',
       path: scope.hub.path,
       missing: localMissing,

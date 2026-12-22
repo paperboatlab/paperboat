@@ -15,6 +15,13 @@ test('toKitHub maps none, local, and remote scopes into exact HubButton states',
   assert.equal(localModel.kind, 'local');
   assert.equal(localModel.label, 'Tank Study · local');
 
+  // a folder that is there and has no hub settings is not said to be missing: the kit's pill has only that for a hub that can't be used
+  const notHub = describeHubButton(toKitHub(localScope, 'available', false, true));
+  assert.equal(notHub.missing, false);
+  assert.equal(notHub.label, "Tank Study (isn't a hub) · local");
+  const gone = describeHubButton(toKitHub(localScope, 'available', true));
+  assert.equal(gone.missing, true);
+
   const remoteScope: HubScope = {
     kind: 'remote',
     hub: {id: 'r1', url: 'http://127.0.0.1:30470/h/lab', hubId: 'lab', name: 'Shared Lab', lastConnectedAt: ''},

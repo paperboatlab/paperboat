@@ -694,7 +694,8 @@ struct HubInfo {
   bool missing = false;
   std::vector<std::string> conflicts;
   std::size_t notes = 0;
-  std::string problem;  // not empty: the folder is there but its hub.toml can't be read (why)
+  bool not_hub = false;  // the folder is there and has no .paperboat/hub.toml: it isn't a hub
+  std::string problem;   // not empty: the folder is there but its hub.toml can't be read (why)
   std::string notice;   // not empty: hub.toml isn't strict TOML, and what is done with it
   bool trusted = false;
 };
@@ -840,7 +841,8 @@ std::vector<HubInfo> list_infos() {
       continue;
     }
     if (!cfg) {
-      h.missing = true;
+      // the folder is there and has no hub settings (a hub made before the settings moved to .paperboat/): not a hub, and not a folder that is gone
+      h.not_hub = true;
       out.push_back(std::move(h));
       continue;
     }
@@ -870,6 +872,7 @@ json info_json(const HubInfo& h) {
       {"name", h.name},
   };
   if (h.missing) j["missing"] = true;
+  else if (h.not_hub) j["notHub"] = true;
   else if (!h.problem.empty()) j["problem"] = h.problem;
   else j["notes"] = h.notes, j["trusted"] = h.trusted;
   if (!h.notice.empty()) j["notice"] = h.notice;
@@ -952,8 +955,13 @@ std::string default_hub_folder(const std::string& name) {
 
 void need_hub(const HubInfo& h) {
   if (h.missing)
-    throw HubError("can't find " + h.name + "'s folder (" + h.shown + ") · paperboat hub move " + h.name + " <folder> points to where it is now", 2);
-  if (!h.problem.empty()) throw HubError("can't read " + h.name + "'s hub.toml: " + h.problem, 2);
+    throw HubError("can't find " + h.name + "'s folder (" + h.shown + ") · paperboat hub move " + h.name + " <folder> points to where it is now", 2,
+                   json{{"missing", true}});
+  if (h.not_hub)
+    throw HubError(h.shown + " is not a hub (it has no " + std::string(kMetaDir) + "/" + kConfigFile + ") · paperboat hub new " + h.name + " --in " + h.shown +
+                       " makes it one",
+                   2, json{{"notHub", true}});
+  if (!h.problem.empty()) throw HubError("can't read " + h.name + "'s hub.toml: " + h.problem, 2, json{{"problem", h.problem}});
 }
 
 // A hub's settings, read where its verbs need them.
@@ -1392,6 +1400,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     std::vector<std::vector<std::string>> rows;
     for (const auto& h : all) {
       const std::string st = h.missing              ? "can't find the folder"
+                             : h.not_hub            ? "isn't a hub: no " + std::string(kMetaDir) + "/" + kConfigFile
                              : !h.problem.empty()   ? "can't read its hub.toml: " + h.problem
                              : !h.conflicts.empty() ? std::to_string(h.conflicts.size()) + " conflict cop" + (h.conflicts.size() == 1 ? "y" : "ies")
                              : !h.notice.empty()    ? "its hub.toml isn't valid TOML: read as Malachite reads it"

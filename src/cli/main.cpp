@@ -9182,7 +9182,7 @@ int hub_command(Args& a) {
   try {
     return paperboat::hub::run_command(a.cmd->id, a.pos, a.get("--in"), a.get("--limit"), a.json_out);
   } catch (const paperboat::hub::HubError& e) {
-    throw Failure(e.what(), e.code);
+    throw Failure(e.what(), e.code, e.extra);
   }
 }
 

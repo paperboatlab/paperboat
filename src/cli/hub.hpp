@@ -61,7 +61,8 @@ struct OverviewStats {
 
 struct HubError : std::runtime_error {
   int code;
-  explicit HubError(const std::string& msg, int c = 1) : std::runtime_error(msg), code(c) {}
+  json extra;  // what --json adds to {"error": …}: {"missing": true}, {"notHub": true}, {"problem": "…"}
+  explicit HubError(const std::string& msg, int c = 1, json x = json::object()) : std::runtime_error(msg), code(c), extra(std::move(x)) {}
 };
 // A write that found no room: a history is still made without its lock, and a failed restore says so.
 struct DiskFull : HubError {

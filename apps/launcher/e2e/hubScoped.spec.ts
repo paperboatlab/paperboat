@@ -629,4 +629,32 @@ test('the hub in use follows what the Hub Manager does to it: renamed, then take
     .click();
   await expect(pill).toContainText('connect');
   expect(cli('hub', 'list', '--json')).not.toContain('Scratch Lab');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('a registered folder with no hub settings says it is not a hub, never that its folder is missing', async () => {
+  const old = join(home, 'hub-old-name');
+  const {id} = JSON.parse(cli('hub', 'new', 'Old Lab', '--in', old, '--json')) as {id: string};
+  renameSync(join(old, '.paperboat'), join(old, '.malachite')); // a hub made before the settings moved
+  const pill = page.locator('header.bar .pb-hub-pill');
+  await pill.click();
+  const dialog = page.getByRole('dialog', {name: 'Hubs'});
+  const row = dialog.locator('.item-row', {hasText: 'hub-old-name'});
+  await expect(row).toContainText("isn't a hub");
+  await expect(row).not.toContainText("can't find");
+  await row.click();
+  await expect(dialog).toContainText("Isn't a hub");
+  await expect(dialog).not.toContainText("Can't find the folder");
+  await expect(dialog.getByRole('button', {name: 'Use this hub'})).toBeDisabled();
+  await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toBeDisabled();
+  await shot(page, '06-not-a-hub');
+  await dialog.getByRole('button', {name: 'Remove from the list'}).click();
+  await page
+    .getByRole('dialog', {name: /off the list/})
+    .getByRole('button', {name: 'Remove from the list'})
+    .click();
+  await expect(row).toHaveCount(0);
+  expect(cli('hub', 'list', '--json')).not.toContain(id);
+  await page.keyboard.press('Escape');
 });

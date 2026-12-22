@@ -78,7 +78,7 @@ const first: Goto = {
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
 export function App({settings: loaded}: {settings: LoadedSettings}) {
-  const {scope, scopeKey, recentHubs, client, localClient, connectivity, localHubMissing, connectRecent} = useHubScope();
+  const {scope, scopeKey, recentHubs, client, localClient, connectivity, localHubMissing, localHubNotHub, connectRecent} = useHubScope();
   const state = useStore(client, s => s);
   // every app's settings ($PAPERBOAT_HOME/settings.json through the kit's schema), live: a change anywhere shows here
   const [shared, set] = useSettings(settingsIO, loaded);
@@ -291,7 +291,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           </span>
           <div className="launcher-hub-slot">
             <HubButton
-              hub={toKitHub(scope, connectivity, localHubMissing)}
+              hub={toKitHub(scope, connectivity, localHubMissing, localHubNotHub)}
               recentHubs={toRecentHubItems(recentHubs)}
               managerOpen={hubManagerOpen}
               expanded={hubManagerOpen}

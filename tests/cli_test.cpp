@@ -6914,6 +6914,69 @@ TEST_CASE("a hub.toml that isn't strict TOML but Malachite reads is read, and sa
   CHECK_FALSE(json::parse(cli({"hub", "show", "hlenient", "--json"}).stdout_text).contains("notice"));
 }
 
+TEST_CASE("a registered folder that is there and has no hub settings isn't a hub; one that is gone is missing", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx old = make_hub("old-name", "Old Lab");    // a hub made before the settings moved to .paperboat/
+  const HubFx gone = make_hub("gone-folder", "Gone Lab");  // a folder moved away by hand
+  fs::rename(old.dir / ".paperboat", old.dir / ".malachite");
+  fs::rename(gone.dir, gone.base / "elsewhere");
+
+  const json list = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  REQUIRE(list.size() == 2);
+  const json &was = list[0]["id"] == old.id ? list[0] : list[1], &away = list[0]["id"] == gone.id ? list[0] : list[1];
+  // the folder is there: it isn't a hub, and is not said to be missing
+  CHECK(was["notHub"] == true);
+  CHECK_FALSE(was.contains("missing"));
+  CHECK_FALSE(was.contains("notes"));
+  CHECK(was["name"] == "lab");  // its settings can't be read: the folder's name
+  // the folder is gone: missing, and not said to be anything else
+  CHECK(away["missing"] == true);
+  CHECK_FALSE(away.contains("notHub"));
+  CHECK_FALSE(away.contains("problem"));
+
+  const std::string words = cli({"hub", "list"}).stdout_text;
+  CHECK_THAT(words, ContainsSubstring("isn't a hub: no .paperboat/hub.toml"));
+  CHECK_THAT(words, ContainsSubstring("can't find the folder"));
+  // one line each: the folder that is there never says "can't find"
+  std::istringstream lines(words);
+  for (std::string line; std::getline(lines, line);) {
+    if (line.find("hub-safe-old-name") != std::string::npos) CHECK_THAT(line, !ContainsSubstring("can't find"));
+    if (line.find("hub-safe-gone-folder") != std::string::npos) CHECK_THAT(line, !ContainsSubstring("isn't a hub"));
+  }
+
+  // every verb that needs the hub says which it is, in words and in --json
+  for (const char* verb : {"show", "history", "config"}) {
+    INFO(verb);
+    const auto r = cli({"hub", verb, old.id});
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("is not a hub"));
+    CHECK_THAT(r.stderr_text, !ContainsSubstring("can't find"));
+    const json j = json::parse(cli({"hub", verb, old.id, "--json"}).stdout_text);
+    CHECK(j["notHub"] == true);
+    CHECK_FALSE(j.contains("missing"));
+    CHECK_THAT(j["error"].get<std::string>(), ContainsSubstring("is not a hub"));
+
+    const auto m = cli({"hub", verb, gone.id});
+    CHECK(m.exit_code == 2);
+    CHECK_THAT(m.stderr_text, ContainsSubstring("can't find"));
+    CHECK_THAT(m.stderr_text, !ContainsSubstring("is not a hub"));
+    const json mj = json::parse(cli({"hub", verb, gone.id, "--json"}).stdout_text);
+    CHECK(mj["missing"] == true);
+    CHECK_FALSE(mj.contains("notHub"));
+  }
+  const auto rename = cli({"hub", "rename", old.id, "New name"});
+  CHECK(rename.exit_code == 2);
+  CHECK_THAT(rename.stderr_text, ContainsSubstring("is not a hub"));
+
+  // it can be taken off the list; a folder that is gone is pointed at where it is now
+  CHECK(cli({"hub", "remove", old.id}).ok());
+  CHECK(cli({"hub", "move", gone.id, (gone.base / "elsewhere").string()}).ok());
+  const json after = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  REQUIRE(after.size() == 1);
+  CHECK_FALSE(after[0].contains("missing"));
+  CHECK_FALSE(after[0].contains("notHub"));
+}
+
 TEST_CASE("a hub id that isn't one never reaches a path or Git", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const fs::path dir = kHome / "hub-safe-badid";
