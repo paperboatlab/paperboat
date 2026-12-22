@@ -793,6 +793,26 @@ TEST_CASE("app check: an app adds to a word of paperboat's own only for a kind i
   fs::remove_all(kHome);
 }
 
+// Malachite's `hub site` beside paperboat's `hub list` (P9): the app claims no word by it
+TEST_CASE("app check: a command under a word of paperboat's own needs no listing; one that is the word does", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path dir = app_folder("sited", 47268, "", "sited-go");
+  const auto with = [&](const std::string& name) {
+    std::ofstream(dir / "commands.toml") << "cli = \"bin/serve\"\n[[command]]\nid = \"sited.go\"\nname = \"sited-go\"\n"
+                                         << "[[command]]\nid = \"sited.extra\"\nname = \"" << name << "\"\n";
+    const auto r = cli({"app", "check", dir.string(), "--json"});
+    INFO(name << r.stdout_text << r.stderr_text);
+    return json::parse(r.stdout_text)["problems"];
+  };
+  CHECK(with("hub site") == json::array());
+  const json word = with("update");
+  REQUIRE(word.size() == 1);
+  CHECK_THAT(word[0].get<std::string>(), ContainsSubstring("lacks 'update'"));
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("the registries: the apps, and the base toolkit", "[cli]") {
   const auto apps = json::parse(cli({"apps", "--json"}).stdout_text);
   REQUIRE(apps.size() >= 3);
