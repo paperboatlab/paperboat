@@ -14,7 +14,6 @@ import {
   type HubFileTypeCounts,
   type HubPlace,
 } from '@paperboatlab/ui/hub';
-import {isOpening, useOpening} from '@paperboatlab/ui/workspace';
 import {
   parseRemoteHubUrl,
   quoteWord as q,
@@ -22,9 +21,7 @@ import {
   type HubOverview as HubOverviewData,
   type HubRecentChange,
   type RemoteHubConnection,
-  type Session,
 } from '@paperboat/client/browser';
-import {useStore} from '@paperboat/client/react';
 import {makeAct, type Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
@@ -113,12 +110,10 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     remoteFetchFor,
     setLocalHubMissing,
   } = useHubScope();
-  const localApps = useStore(localClient, s => s.apps);
   const localAct = useCallback(
     (line: string, title: string, opts?: {quiet?: boolean}) => makeAct(localClient, show)(line, title, opts),
     [localClient, show],
   );
-  const malachiteInstalled = Boolean(localApps.find(a => a.name === 'malachite')?.installed);
 
   const [list, setList] = useState<HubInfo[] | null>(null);
   const [pick, setPick] = useState<Selection | null>(() => {
@@ -126,7 +121,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     if (scope.kind === 'remote') return {kind: 'remote', url: scope.hub.url};
     return null;
   });
-  const opener = useOpening();
   const [tab, setTab] = useState<'overview' | 'history' | 'settings'>('overview');
   const [shown, setShown] = useState<Shown | null>(null);
   const [overviewError, setOverviewError] = useState('');
@@ -159,8 +153,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
   );
   useEffect(() => {
     void load();
-    if (!localApps.length) void localClient.refresh();
-  }, [load, localApps.length, localClient, rev]);
+  }, [load, rev]);
 
   const selectedLocal: HubInfo | undefined =
     pick?.kind === 'remote'
@@ -353,19 +346,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     }
   }
 
-  async function openInMalachite(x: HubInfo) {
-    let id: number | undefined;
-    await opener
-      .open({name: x.name, hub: x.id}, async () => {
-        id = show({...toast('launcher.msg.hub-opening', {hub: x.name, path: x.shown}), state: 'working'});
-        const j = await localClient.run(`app open malachite ${q(x.path)} --no-open`);
-        if (j.state === 'failed') throw new Error(j.error);
-        show({id, ...toast('launcher.msg.hub-opened', {hub: x.name})});
-        bridge().openWindow((j.result as Session).url, 'Malachite');
-      })
-      .catch((e: Error) => show({id, ...toast('launcher.msg.malachite-not-started', {error: e.message})}));
-  }
-
   async function toggleInheritUser(x: HubInfo, next: boolean) {
     const j = await run(`package hub-policy ${q(x.path)} --inherit-user ${next}`, `${x.name}: inherit user packages`);
     if (j.state === 'done' && scope.kind === 'local' && scope.hub.id === x.id) {
@@ -381,7 +361,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     }
   }
 
-  const opening = (x: HubInfo) => isOpening(opener.opening, {id: x.id}) && !opener.opening?.error;
   const isLocalActive = (x: HubInfo) => scope.kind === 'local' && scope.hub.id === x.id;
   const isRemoteActive = (r: RemoteHubConnection) => scope.kind === 'remote' && scope.hub.url === r.url;
   const remoteStatusFor = (r: RemoteHubConnection): RemoteProbe =>
@@ -539,23 +518,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                     Use this hub
                   </Key>
                 )}
-                <Key
-                  icon="link-external"
-                  busy={opening(selectedLocal)}
-                  disabled={unusable(selectedLocal) || !malachiteInstalled || (!!opener.opening && !opener.opening.error)}
-                  title={
-                    gone(selectedLocal)
-                      ? "Can't open a missing hub folder"
-                      : selectedLocal.notHub || selectedLocal.problem
-                        ? "Can't open a folder that isn't a hub as one"
-                        : !malachiteInstalled
-                          ? 'Malachite is not installed on this machine — install it on the Apps page'
-                          : undefined
-                  }
-                  onClick={() => void openInMalachite(selectedLocal)}
-                >
-                  Open in Malachite
-                </Key>
               </span>
             </div>
 
@@ -593,7 +555,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                       {selectedLocal.notHub
                         ? `${selectedLocal.shown} is there, but it has no hub settings (.paperboat/hub.toml).`
                         : `${selectedLocal.shown} is there, but its hub.toml can't be read.`}{' '}
-                      Take it off the list. Open in file explorer and Open in Malachite stay disabled.
+                      Take it off the list. Open in file explorer stays disabled.
                     </p>
                     <div className="detail-card-foot">
                       <Key
@@ -621,7 +583,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                     </div>
                     <p className="pad">
                       {selectedLocal.shown} was moved or deleted. Point the hub at where it is now, or take it off the list. Open in file
-                      explorer and Open in Malachite stay disabled until the folder is found.
+                      explorer stays disabled until the folder is found.
                     </p>
                     <div className="detail-card-foot">
                       <Key size="sm" onClick={() => void move(selectedLocal)}>
