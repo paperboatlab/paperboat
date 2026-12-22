@@ -3182,13 +3182,13 @@
       "from": "server",
       "title": "{kind} {name} is in package {package} {version}; it brings {contents}. Install the whole package? [Y/n]",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the component",
-        "package": "the Paperboat package",
+        "kind": "the app package's kind",
+        "name": "the app package",
+        "package": "the package",
         "version": "the package version",
-        "contents": "every add-on and dependency it brings"
+        "contents": "every app package and dependency it brings"
       },
-      "meaning": "A component the user is installing on its own belongs to this package, which is the unit of install.",
+      "meaning": "An app package you install on its own belongs to this package, which is what gets installed.",
       "fix": "Answer yes to install the package, or no to install nothing."
     },
     {
@@ -3197,11 +3197,11 @@
       "from": "server",
       "title": "{kind} {name} is in these packages:\n{packages}\nInstall them all? [Y/n]",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the component",
+        "kind": "the app package's kind",
+        "name": "the app package",
         "packages": "each package, its version and contents"
       },
-      "meaning": "More than one package holds this component; all of them are installed together.",
+      "meaning": "More than one package holds this app package; all of them are installed together.",
       "fix": "Answer yes to install them all, or no to install nothing."
     },
     {
@@ -3210,12 +3210,12 @@
       "from": "server",
       "title": "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes to install the package(s), or --only.",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the component",
+        "kind": "the app package's kind",
+        "name": "the app package",
         "packages": "the packages containing it"
       },
-      "meaning": "The component is part of one or more packages, but this command has no terminal to ask at.",
-      "fix": "Run it at a terminal to be asked, use --yes, install a package by name, or use --only to keep just the component."
+      "meaning": "The app package is part of one or more packages, but this command has no terminal to ask at.",
+      "fix": "Run it at a terminal to be asked, use --yes, install a package by name, or use --only to keep just the app package."
     },
     {
       "id": "paperboat.msg.component-already-in-package",
@@ -3223,11 +3223,11 @@
       "from": "server",
       "title": "{kind} {name} is already in installed package(s) {packages}; nothing more was installed.",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the component",
+        "kind": "the app package's kind",
+        "name": "the app package",
         "packages": "the installed packages that own it"
       },
-      "meaning": "The component already belongs to an installed package, so installing it separately would remove its package ownership.",
+      "meaning": "The app package already belongs to an installed package, so installing it on its own would take it from that package.",
       "fix": "Nothing to do: update or remove the package that owns it."
     },
     {
@@ -3236,8 +3236,8 @@
       "from": "server",
       "title": "{kind} {name} was not installed",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the component"
+        "kind": "the app package's kind",
+        "name": "the app package"
       },
       "meaning": "You said no to the package(s) that hold it, so nothing was installed.",
       "fix": "Run the command again when you want it."
@@ -3248,8 +3248,8 @@
       "from": "server",
       "title": "no answer for the {kind} {name} package offer",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the component"
+        "kind": "the app package's kind",
+        "name": "the app package"
       },
       "meaning": "The package offer's input ended before the user answered.",
       "fix": "Run the command again in a terminal and answer y or n, or use --yes or --only."
@@ -3269,11 +3269,11 @@
       "id": "paperboat.msg.component-offer-name",
       "level": "error",
       "from": "server",
-      "title": "'{source}' isn't a component name for a package offer",
+      "title": "'{source}' isn't an app package's name for a package offer",
       "params": {
         "source": "the value given to package offer"
       },
-      "meaning": "The read-only package offer lookup needs a component name, optionally followed by a version range.",
+      "meaning": "package offer only looks a name up: an app package's name, with a version range if you want one.",
       "fix": "Run paperboat package offer <kind> <name>[@<version>] --json."
     },
     {
@@ -3282,11 +3282,11 @@
       "from": "server",
       "title": "no Paperboat package contains {kind} {name}",
       "params": {
-        "kind": "the add-on kind",
-        "name": "the component"
+        "kind": "the app package's kind",
+        "name": "the app package"
       },
-      "meaning": "None of the trusted indexes has a package with this component and version.",
-      "fix": "Install the component on its own, or check its name and version."
+      "meaning": "None of the trusted indexes has a package that holds this app package at this version.",
+      "fix": "Install it on its own, or check its name and version."
     }
   ]
 }

@@ -1411,7 +1411,7 @@
     {
       "id": "paperboat.msg.component-offer-name",
       "kind": "message",
-      "title": "'{source}' isn't a component name for a package offer"
+      "title": "'{source}' isn't an app package's name for a package offer"
     },
     {
       "id": "paperboat.msg.component-offer-none",
