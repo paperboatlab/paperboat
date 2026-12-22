@@ -54,3 +54,14 @@ test("the hub's own address is reached, wherever it is", () => {
   assert.equal(mayReach('http://127.0.0.1:30470/h/dev/malachite/', local), true);
   assert.equal(mayReach('http://localhost:30470/h/dev/malachite/', local), false);
 });
+
+test('an address with no server: what the page holds itself passes, a file of this computer does not', () => {
+  assert.equal(mayReach('data:image/png;base64,iVBORw0KGgo=', HUB), true);
+  assert.equal(mayReach('about:blank', HUB), true);
+  assert.equal(mayReach('blob:https://hub.example.org/6b8a1c0e-1f2d-4c55-9a0e-0d6c2b1e9f10', HUB), true);
+  assert.equal(mayReach('blob:http://127.0.0.1:30470/6b8a1c0e', ['http://127.0.0.1:30470/h/dev']), true);
+  assert.equal(mayReach('blob:http://127.0.0.1:5173/6b8a1c0e', HUB), false); // another's
+  assert.equal(mayReach('blob:null/6b8a1c0e', HUB), false);
+  assert.equal(mayReach('file:///etc/hostname', HUB), false);
+  assert.equal(mayReach('file://nas.example.org/share/x', HUB), false); // a host does not make it a server's
+});

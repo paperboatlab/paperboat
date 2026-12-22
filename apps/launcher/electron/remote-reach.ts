@@ -26,7 +26,11 @@ function nearby(hostname: string) {
 
 /** Whether a request goes out. `hubs`: the addresses of the hub the asking window is on. */
 export function mayReach(url: string, hubs: readonly string[]) {
-  const to = new URL(url),
-    origin = to.origin.replace(/^ws/, 'http');
-  return hubs.some(h => new URL(h).origin === origin) || !nearby(to.hostname);
+  const to = new URL(url);
+  // no server is asked for what the page holds itself; a file is this computer's
+  if (to.protocol === 'data:' || to.href === 'about:blank') return true;
+  if (to.protocol === 'file:') return false;
+  const origin = to.origin.replace(/^ws/, 'http'), // a blob's is its maker's
+    own = hubs.some(h => new URL(h).origin === origin);
+  return own || (to.protocol !== 'blob:' && !nearby(to.hostname));
 }

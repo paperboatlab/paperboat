@@ -4,6 +4,7 @@
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
@@ -179,4 +180,30 @@ test('a page reaches nothing else on this computer', async () => {
   await settle();
   expect(tried).toEqual({fetch: 'refused', name: 'refused', own: 'got'});
   expect(asked).toEqual([]);
+});
+
+test('what a page holds itself still works: a picture written in the address, a file it makes to save', async () => {
+  await app.evaluate(({session}, folder) => {
+    const g = globalThis as unknown as {saved: string[]};
+    g.saved = [];
+    session.fromPartition('persist:remote-hub-remote-srv1').on('will-download', (_e, item) => {
+      item.setSavePath(`${folder}/${item.getFilename()}`); // no save dialog in a test
+      item.once('done', (_done, state) => g.saved.push(`${item.getFilename()} ${state}`));
+    });
+  }, home);
+  const width = await w.evaluate(async () => {
+    const picture = new Image();
+    picture.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"/>';
+    await picture.decode();
+    return picture.naturalWidth;
+  });
+  expect(width).toBe(7);
+  await w.evaluate(() => {
+    const href = URL.createObjectURL(new Blob(['kept']));
+    Object.assign(document.createElement('a'), {download: 'notes.txt', href}).click();
+  });
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as unknown as {saved: string[]}).saved))
+    .toEqual(['notes.txt completed']);
+  expect(readFileSync(join(home, 'notes.txt'), 'utf8')).toBe('kept');
 });
