@@ -3,12 +3,13 @@
 import {spawn, type ChildProcess} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {realpathSync} from 'node:fs';
+import {realpathSync, rmSync} from 'node:fs';
 import net from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {grantFor, startJulix, type Julix} from './julix.ts';
+import {makeShareHome} from './share-home.ts';
 import {provision, takeBindings} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
 import {gateway} from './gateway.ts';
@@ -59,8 +60,18 @@ async function start() {
   const hub = peek(root);
   if (!hub?.id || !hub.name) throw Error('Choose a registered hub folder.');
   const packages = await provision(takeBindings(process.env), root, hub.id);
+  const shareHome = await makeShareHome(process.env.PAPERBOAT_HOME!);
+  // on the way out, however the share ends; what can't be removed now goes at a later share's start
+  process.once('exit', () => {
+    try {
+      rmSync(shareHome, {recursive: true, force: true});
+    } catch {}
+  });
   const paperboatBin = process.env.PAPERBOAT_BIN;
-  if (paperboatBin) stations = new StationLifecycle(root, join(simp, 'bin/simplicial-engine'), installedStationHost(paperboatBin), simp);
+  if (paperboatBin) {
+    const engine = join(simp, 'bin/simplicial-engine');
+    stations = new StationLifecycle(root, engine, installedStationHost(paperboatBin), simp, shareHome);
+  }
   for (const packageStation of packages) {
     const url = 'http://' + host + ':' + packageStation.port + '/paperboat/station.js';
     for (const authenticated of [false, true]) {
@@ -113,6 +124,7 @@ async function start() {
         ...process.env,
         PAPERBOAT_ROOT: simp,
         PAPERBOAT_NO_SCRATCHPAD: '1',
+        PAPERBOAT_SHARE_HOME: shareHome,
         PAPERBOAT_STATION_TOKEN: backend ? undefined : token,
         PAPERBOAT_GATEWAY_TOKEN: backend ? token : undefined,
       },
