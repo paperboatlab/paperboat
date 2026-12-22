@@ -7989,7 +7989,7 @@ int index_add(Args& a) {
         std::cerr << "paperboat: index " << name << " is signed: trusting the key it declares, from now on (" << declared << ")\n";
       }
     }
-    read_index(s);
+    for (const auto& w : read_index(s).warnings) std::cerr << "paperboat: index " << name << ": " << w << "\n";
   } catch (const Failure& e) {  // out of reach (offline): said so, not said to be no index (QA N14)
     if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
     if (e.extra.value("msg", "") == "paperboat.msg.index-unreachable") throw;
