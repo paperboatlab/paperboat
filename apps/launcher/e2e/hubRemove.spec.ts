@@ -97,7 +97,7 @@ const useAndAsk = async () => {
   if (!(await hubs().isVisible())) await page.locator('header.bar .pb-hub-pill').click();
   await hubs().locator('.item-row', {hasText: 'Furuta Lab'}).click();
   // Esc above left it in use already
-  if (!(await page.locator('header.bar .pb-hub-pill').innerText()).includes('Furuta Lab'))
+  if (!(await page.locator('header.bar .pb-hub-pill').textContent())?.includes('Furuta Lab'))
     await hubs().getByRole('button', {name: 'Use this hub'}).click();
   await expect(page.locator('header.bar .pb-hub-pill')).toContainText(/Furuta Lab\s*·\s*local/);
   await hubs().getByRole('tab', {name: 'Settings'}).click();
