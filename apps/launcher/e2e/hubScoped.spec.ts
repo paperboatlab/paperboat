@@ -323,7 +323,7 @@ test('Hub Manager opens from pill and --hubs, shows #732 Overview in light & dar
   await expect(dialog.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
   await expect(dialog.getByText('Where it lives')).toHaveCount(0);
   await expect(dialog.getByRole('button', {name: 'Open in file explorer'})).toBeVisible();
-  await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toHaveCount(0); // hubs belong to paperboat, not to an app
+  await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toHaveCount(0); // hubs belong to Paperboat, not to an app
 
   // Verify `Open in file explorer` calls shell.openPath with canonical hub path (never reveal).
   await app.evaluate(({shell}) => {
