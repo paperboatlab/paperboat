@@ -26,11 +26,7 @@ const env = {
   XDG_CURRENT_DESKTOP: 'X-Generic', // xdg-open reads the two folders above, no desktop's own
 };
 // a camera and a microphone that are there on any machine, so a refusal is the Launcher's and not "no device"
-const args = [
-  '--use-fake-device-for-media-stream',
-  join(here, '..'),
-  ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []),
-];
+const args = ['--use-fake-device-for-media-stream', join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])];
 // Another program's link type, handled by a script of the test's own: Linux only, where the test can set one up
 const links = process.platform === 'linux';
 
@@ -121,7 +117,10 @@ const newWindow = async (open: () => Promise<unknown>) => {
 };
 const openWindow = (url: string) =>
   newWindow(() =>
-    page.evaluate(u => (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(u, 'Probe'), url),
+    page.evaluate(
+      u => (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(u, 'Probe'),
+      url,
+    ),
   );
 
 const openLink = (w: Page, url: string) =>
@@ -209,12 +208,9 @@ test("a remote hub's page is refused what it asks, and can still copy and paste"
 
 test("a remote hub's sign-in page is refused too", async () => {
   const w = await newWindow(() =>
-    page.evaluate(
-      url => {
-        void (window as unknown as {paperboat: {hubRemoteSignIn: (u: string) => Promise<boolean>}}).paperboat.hubRemoteSignIn(url);
-      },
-      `${origin}/h/srv2`,
-    ),
+    page.evaluate(url => {
+      void (window as unknown as {paperboat: {hubRemoteSignIn: (u: string) => Promise<boolean>}}).paperboat.hubRemoteSignIn(url);
+    }, `${origin}/h/srv2`),
   );
   expect(w.url()).toContain('/h/srv2/auth/sign-in');
   expect(await w.evaluate(() => (window as unknown as {first: Promise<string>}).first)).toBe('denied');
@@ -228,7 +224,9 @@ test("a local window's page still gets what it asks, a frame from elsewhere in i
   const w = await openWindow(`${origin}/local`);
   expect(await w.evaluate(() => (window as unknown as {first: Promise<string>}).first)).toBe('granted');
   expect(await w.evaluate(() => navigator.clipboard.readText())).toBe('another program copied this');
-  await w.evaluate(async () => (await navigator.mediaDevices.getUserMedia({video: true})).getTracks().forEach(t => t.stop()));
+  await w.evaluate(async () => {
+    for (const t of (await navigator.mediaDevices.getUserMedia({video: true})).getTracks()) t.stop();
+  });
   if (links) {
     await openLink(w, 'pbtest:local');
     await expect.poll(startedWith).toBe('pbtest:local\n'); // the handler does run: the refusal above was one
