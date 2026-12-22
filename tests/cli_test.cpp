@@ -6110,14 +6110,6 @@ TEST_CASE("package install: only a package made in a hub is recorded from it, wh
   CHECK(status_of("ownkit")["hub"]["id"] == "h1");
   REQUIRE(cli({"package", "remove", "ownkit"}).ok());
   REQUIRE(cli({"package", "remove", "loosekit"}).ok());
-
-  // a hub with packages of its own: what goes in its store is its
-  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false"}).ok());
-  REQUIRE(cli({"package", "install", "--from", (mine / "loosekit").string()}, {}, in_hub).ok());
-  const json own = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
-  REQUIRE(own["packages"].size() == 1);
-  CHECK(own["packages"][0]["hub"]["id"] == "h1");
-  REQUIRE(cli({"package", "remove", "loosekit", "--hub", hub.string()}).ok());
   remove_app("demo");
 }
 
@@ -6211,75 +6203,36 @@ TEST_CASE("an installed app adds verbs under paperboat's own hub word: hub site,
   fs::remove_all(kHome);
 }
 
-TEST_CASE("per-hub package isolation: inherit_user defaults true, false isolates package store and hub-policy toggles it", "[cli][hub-packages]") {
+// 0.12 wrote [packages] inherit_user into a hub's settings. Nothing reads it now: the hub is one like any other.
+TEST_CASE("a hub.toml that still has inherit_user: the packages are the user's, and the key is no package", "[cli][hub-packages]") {
   handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
-  const fs::path hub = a_hub("hub-isolated"), work = kHome / "work-iso";
+  const fs::path hub = a_hub("hub-old-setting"), work = kHome / "work-old-setting";
+  fs::remove_all(work);
   fs::create_directories(work);
   std::ofstream(work / "u.kit") << "user\n";
   std::ofstream(work / "h.kit") << "hub\n";
+  std::ofstream(hub / ".paperboat" / "hub.toml", std::ios::app) << "\n[packages]\ninherit_user = false\n";
 
-  // Install a package in user scope (no --hub: unchanged behavior).
-  REQUIRE(cli({"package", "make", "userpkg", (work / "u.kit").string(), "--to", (work / "upkg").string()}).ok());
-  REQUIRE(cli({"package", "install", "--from", (work / "upkg" / "userpkg").string()}).ok());
-
-  // Default policy is inherit_user = true.
-  const json pol0 = json::parse(cli({"package", "hub-policy", hub.string(), "--json"}).stdout_text);
-  CHECK(pol0["inheritUser"] == true);
-  const json stInherit = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
-  CHECK(stInherit["inheritUser"] == true);
-  REQUIRE(stInherit["packages"].size() == 1);
-  CHECK(stInherit["packages"][0]["name"] == "userpkg");
-  CHECK(stInherit["packages"][0]["inherited"] == true);
-
-  // Toggle inherit_user = false -> zero leakage from user scope.
-  const json pol1 = json::parse(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false", "--json"}).stdout_text);
-  CHECK(pol1["inheritUser"] == false);
-  const json stEmpty = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
-  CHECK(stEmpty["inheritUser"] == false);
-  CHECK(stEmpty["packages"].empty());
-
-  // Install a package into the isolated hub: user scope stays untouched.
-  REQUIRE(cli({"package", "make", "isoonly", (work / "h.kit").string(), "--hub", hub.string()}).ok());
-  const fs::path isoPkg = hub / "packages" / "isoonly";
-  auto r = cli({"package", "install", "--from", isoPkg.string(), "--hub", hub.string()});
+  REQUIRE(cli({"package", "make", "userpkg", (work / "u.kit").string(), "--to", work.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", (work / "userpkg").string()}).ok());
+  REQUIRE(cli({"package", "make", "ownpkg", (work / "h.kit").string(), "--hub", hub.string()}).ok());
+  const json check = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
+  REQUIRE(check.size() == 1);
+  CHECK(check[0]["name"] == "ownpkg");
+  const auto r = cli({"package", "install", "--from", (hub / "packages" / "ownpkg").string(), "--hub", hub.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
 
-  const json stIso = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
-  CHECK(stIso["inheritUser"] == false);
-  REQUIRE(stIso["packages"].size() == 1);
-  CHECK(stIso["packages"][0]["name"] == "isoonly");
-  CHECK(stIso["packages"][0]["inherited"] == false);
-
-  // User scope does NOT see isoonly, still sees userpkg.
-  const json stUser = json::parse(cli({"package", "status", "--json"}).stdout_text);
-  CHECK_FALSE(stUser.contains("inheritUser"));
-  REQUIRE(stUser["packages"].size() == 1);
-  CHECK(stUser["packages"][0]["name"] == "userpkg");
-
-  // package check skips inherit_user boolean and sees isoonly in isolated store.
-  const json chk = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
-  REQUIRE(chk.size() == 1);
-  CHECK(chk[0]["name"] == "isoonly");
-  CHECK(chk[0]["state"] == "ok");
-
-  // Toggling inherit_user back to true shows BOTH isoonly (hub) and userpkg (inherited).
-  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "true"}).ok());
-  const json stBoth = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
-  CHECK(stBoth["inheritUser"] == true);
-  REQUIRE(stBoth["packages"].size() == 2);
-  bool sawIso = false, sawUser = false;
-  for (const auto& p : stBoth["packages"]) {
-    if (p["name"] == "isoonly") sawIso = (p["inherited"] == false);
-    if (p["name"] == "userpkg") sawUser = (p["inherited"] == true);
-  }
-  CHECK(sawIso);
-  CHECK(sawUser);
-
-  // Clean up isolated package and user package.
-  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false"}).ok());
-  REQUIRE(cli({"package", "remove", "isoonly", "--hub", hub.string()}).ok());
+  // one record, the user's: the hub's page shows it, with what the hub brought marked as from it
+  const json shown = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
+  CHECK_FALSE(shown.contains("inheritUser"));
+  CHECK(shown["hub"]["id"] == "h1");
+  CHECK(shown["packages"] == json::parse(cli({"package", "status", "--json"}).stdout_text)["packages"]);
+  CHECK(status_of("userpkg")["hub"].is_null());
+  CHECK(status_of("ownpkg")["hub"]["id"] == "h1");
+  CHECK_FALSE(fs::exists(kHome / "hubs" / "h1" / "packages"));
+  REQUIRE(cli({"package", "remove", "ownpkg"}).ok());
   REQUIRE(cli({"package", "remove", "userpkg"}).ok());
   remove_app("demo");
 }
@@ -6622,8 +6575,10 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
   REQUIRE(trust.size() == 1);  // a hub made here is the user's own
   CHECK(trust[0]["id"] == h.id);
   CHECK(trust[0]["path"] == was);
-  fs::create_directories(kHome / "hubs" / h.id / "packages");
-  std::ofstream(kHome / "hubs" / h.id / "packages" / "installed.toml")
+  const fs::path packages_record = kHome / "packages" / "installed.toml";
+  const std::string record_before = fs::exists(packages_record) ? slurp(packages_record) : "";
+  fs::create_directories(packages_record.parent_path());
+  std::ofstream(packages_record)
       << "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" << h.id << "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" << was << "\"\n";
   put(h.base / "empty-place" / "keep", "");
   fs::remove(h.base / "empty-place" / "keep");
@@ -6641,12 +6596,14 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
   const json trust_now = trusted_hubs();
   REQUIRE(trust_now.size() == 1);
   CHECK(trust_now[0]["path"] == fs::canonical(now).string());
-  const toml::table record = toml::parse_file((kHome / "hubs" / h.id / "packages" / "installed.toml").string());
+  const toml::table record = toml::parse_file(packages_record.string());
   CHECK(record["package"][0]["hub_path"].value_or(std::string()) == fs::weakly_canonical(now).string());
 
   // taking it off the list takes its trust off with it
   REQUIRE(cli({"hub", "remove", h.id}).ok());
   CHECK(trusted_hubs().empty());
+  if (record_before.empty()) fs::remove(packages_record);
+  else std::ofstream(packages_record) << record_before;
 }
 
 TEST_CASE("hub move across disks: copied with dates and modes, checked, then the original goes; a copy that fails leaves it all as it was", "[cli][hub-cli][hub-safe]") {
@@ -6747,12 +6704,6 @@ TEST_CASE("hub files are written whole or not at all: a write that fails leaves 
   const auto cut_config = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" hub config "$2" keep 90d)", {h.id});
   CHECK(cut_config.exit_code != 0);
   CHECK(slurp(toml_file) == before);
-
-  // the settings of [packages], written by package hub-policy through the same writer
-  const auto cut_policy = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" package hub-policy "$2" --inherit-user false)", {h.dir.string()});
-  CHECK(cut_policy.exit_code != 0);
-  CHECK(slurp(toml_file) == before);
-  no_temp_files(h.dir / ".paperboat");
 
   // the list of hubs: more than a block of it, then a hub that can't be added to it
   const std::string list_before = slurp(kHome / "hubs.toml");

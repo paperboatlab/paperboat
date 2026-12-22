@@ -676,17 +676,6 @@
       "fix": "Give one of the pages it lists."
     },
     {
-      "id": "paperboat.msg.hub-inherit-user-bool",
-      "level": "error",
-      "from": "server",
-      "title": "--inherit-user must be true or false (got '{value}')",
-      "params": {
-        "value": "the value passed"
-      },
-      "meaning": "The hub package inheritance setting only accepts true or false.",
-      "fix": "Pass --inherit-user true or --inherit-user false."
-    },
-    {
       "id": "paperboat.msg.hub-bad-id",
       "level": "error",
       "from": "server",
