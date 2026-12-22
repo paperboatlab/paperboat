@@ -41,7 +41,7 @@ import {
   type PackageStatusItem,
 } from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
-import type {Act, Show} from './act.ts';
+import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {MakeDialog} from './Make.tsx';
 import type {Goto} from '../electron/bridge.ts';
@@ -90,14 +90,12 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
 export function Packages({
   client,
   show,
-  act,
   want,
   onApp,
   onOpenHubs,
 }: {
   client: Client;
   show: Show;
-  act: Act;
   want?: Goto;
   onApp: (app: string) => void;
   onOpenHubs?: () => void;
