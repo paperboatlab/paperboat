@@ -688,7 +688,8 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
   } else if (!folder.empty() && !hosts.empty()) {
     bad("hosts", "names kinds, but the folder has no addons.toml declaring them");
   }
-  // what its commands.toml adds must be listed, so that before it is installed `paperboat <word>` says to install it
+  // what its commands.toml adds must be listed, so that before it is installed `paperboat <word>` says to install it.
+  // Not a command under a word of paperboat's own (Malachite's `hub site`): the word stays paperboat's
   if (std::error_code ec; !folder.empty() && fs::is_regular_file(folder / "commands.toml", ec)) {
     try {
       std::vector<Command> its;
@@ -696,7 +697,9 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
       const auto listed = app_words(t);
       std::set<std::string> said;
       for (const auto& cmd : its)
-        if (const auto ws = words(cmd.name); !ws.empty() && std::ranges::find(listed, ws.front()) == listed.end() && said.insert(ws.front()).second)
+        if (const auto ws = words(cmd.name); !ws.empty() && std::ranges::find(listed, ws.front()) == listed.end() &&
+                                             !(ws.size() > 1 && platform.contains(ws.front()) && std::ranges::find(hosts, ws.front()) == hosts.end()) &&
+                                             said.insert(ws.front()).second)
           bad("commands", "lacks '" + ws.front() + "', a word its commands.toml adds");
     } catch (const std::exception& e) {
       out.push_back((folder / "commands.toml").string() + ": " + e.what());
