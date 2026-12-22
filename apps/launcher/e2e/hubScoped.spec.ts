@@ -517,6 +517,16 @@ test('missing local folder flags the hub and the top-bar pill', async () => {
   const movedA = `${hubA}-moved`;
   renameSync(hubA, movedA);
   try {
+    // the hub in use, picked again from the recent list, is looked at again
+    const pill = page.locator('header.bar .pb-hub-pill');
+    await pill.hover();
+    await page.mouse.move(10, 400);
+    await pill.hover();
+    await page
+      .getByRole('region', {name: 'Recently connected hubs'})
+      .getByRole('button', {name: /Pump Study/})
+      .click();
+    await expect(pill.locator('.pb-hub-pill-status.is-missing')).toHaveText("can't find the folder");
     await page.locator('header.bar .pb-hub-pill').click();
     const dialog = page.getByRole('dialog', {name: 'Hubs'});
     await dialog.locator('.item-row', {hasText: /Pump Study|hub-a/}).click();
