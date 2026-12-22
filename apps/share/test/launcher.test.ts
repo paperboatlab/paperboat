@@ -112,7 +112,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
               ];
             if (key === 'station list') return [{name: 'osc', source: 'builtin', dir: '/home/secret/osc', language: 'cpp', port: 51301}];
             if (key === `package status --hub ${root}`)
-              return {packages: [{name: 'p1', source: `${root}/packages/p1`}], loose: [], waiting: [], kinds: [], inheritUser: true};
+              return {packages: [{name: 'p1', source: `${root}/packages/p1`}], loose: [], waiting: [], kinds: []};
             if (key === `package check ${root}`) return [];
             if (key === 'runtime list') return {runtimes: [{name: 'julia', version: '1.11'}], errors: [], backends: []};
             if (key === `runtime ps --hub ${root}`)
@@ -193,7 +193,6 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
   );
 
   const pkgs = await getJson('/packages');
-  assert.equal(pkgs.status.inheritUser, true);
   assert.equal(pkgs.status.packages[0].source, 'packages/p1');
 
   const runtimes = await getJson('/runtimes');
@@ -267,7 +266,6 @@ test('a guest is told nothing of where the host keeps the hub (the real CLI)', {
     'created',
     'id',
     'ignore',
-    'inheritUser',
     'keep',
     'locationLabel',
     'name',
@@ -317,7 +315,6 @@ test('toGuestOverview keeps the whitelisted fields and nothing else', () => {
     keep: 'always',
     ignore: '',
     schema: 0,
-    inheritUser: true,
   });
   assert.deepEqual(guest.holds, {notes: 1, runs: 0, models: 0, files: 2, bytes: 3});
   assert.deepEqual(guest.recent, [{path: 'a.md', category: 'notes', modifiedAt: '2026-12-01T00:00:00.000Z', size: 1}]);

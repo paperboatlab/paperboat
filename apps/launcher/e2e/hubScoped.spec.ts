@@ -4,7 +4,7 @@
 // - `--hubs` flag & Hub Manager modal (`dialogOpen()` blocks `Alt 1..5`)
 // - Its list: icon keys under their full names, the arrows, and the slim bar it folds to in a narrow window
 // - Hub Overview (#732: Location + `Open in file explorer` + 5-category pie chart + Recent modifications) in light/dark & wide/narrow
-// - Missing folder guard + rapid hub switch race guard + `inherit_user` toggle
+// - Missing folder guard + rapid hub switch race guard
 // - Hub-scoped Apps, Stations (file-wise `.pst` CRUD), Packages, Runtimes, Console + remote zero-silent-fallback
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
@@ -101,7 +101,7 @@ test.beforeAll(async () => {
   writeFileSync(join(hubB, 'notes', 'thermal.md'), '# Thermal Lab\n');
   writeFileSync(join(hubB, 'thermal.mo'), 'model Thermal end Thermal;');
 
-  // Install a user-scope runtime package / package fixture for inherit_user test.
+  // Install a user-scope runtime package / package fixture for the Packages page.
   const labIdx = join(home, 'lab-index');
   const commit = `${'0123456789abcdef'.repeat(2)}01234567`;
   mkdirSync(join(labIdx, 'packages', 'userkit'), {recursive: true});
@@ -221,7 +221,6 @@ test.beforeAll(async () => {
                 loose: [],
                 waiting: [],
                 kinds: [],
-                inheritUser: false,
               };
             }
             if (key === 'runtime list') {
@@ -613,16 +612,12 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await expect(stationsList).not.toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(false);
 
-  // 3. Packages page: `userkit` is inherited when `Inherit user packages` is ON, gone when OFF.
+  // 3. Packages page: the chosen hub is named, and what is installed for the user is listed in it.
   await page.keyboard.press('Alt+3');
-  await expect(page.locator('.pp-hub-bar')).toContainText('inherits user');
+  await expect(page.locator('.pp-hub-bar')).toContainText('Pump Study');
+  await expect(page.locator('.pp-hub-bar').getByRole('switch')).toHaveCount(0);
   await page.getByRole('tab', {name: /Waiting/}).click();
   await expect(page.getByRole('listbox', {name: 'Waiting'})).toContainText('userkit');
-  await page.getByRole('switch', {name: 'Inherit user packages'}).click();
-  await expect(page.locator('.pp-hub-bar')).toContainText('isolated depot');
-  await expect(page.getByText('Nothing is waiting')).toBeVisible();
-  await page.getByRole('switch', {name: 'Inherit user packages'}).click();
-  await expect(page.locator('.pp-hub-bar')).toContainText('inherits user');
 
   // 4. Runtimes page: catalog & hub tag visible.
   await page.keyboard.press('Alt+4');

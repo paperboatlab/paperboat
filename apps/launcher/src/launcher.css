@@ -169,7 +169,6 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .pp-hub-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--panel-pad); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .pp-hub-bar-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--size-xs); min-width: 0; }
 .pp-hub-bar-label .pb-icon { color: var(--text-muted); }
-.pp-hub-inherit { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--size-2xs); color: var(--text-muted); cursor: pointer; }
 /* five tabs with counts fit the list column, two-digit counts too (pb#327): 12 px apart, not the kit's 16 */
 .packages-page .tabs { gap: var(--space-3); }
 .pp-find { padding: var(--space-2) var(--space-2) 0; }

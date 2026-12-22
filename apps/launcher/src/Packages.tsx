@@ -6,7 +6,7 @@
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Dialog, Icon, Key, Spinner, Switch, Tabs, Tag} from '@paperboatlab/ui';
+import {Dialog, Icon, Key, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {
   AddonTable,
   appOf,
@@ -241,12 +241,6 @@ export function Packages({
       </div>
     );
 
-  const toggleInherit = async (next: boolean) => {
-    if (scope.kind !== 'local') return;
-    await act(`package hub-policy ${q(scope.hub.path)} --inherit-user ${next}`, `${scope.hub.name}: inherit user packages`);
-    await client.refresh({packages: true});
-  };
-
   const barKeys = document.getElementById('page-keys');
   return (
     <div className="main packages-page">
@@ -276,16 +270,8 @@ export function Packages({
             <span className="pp-hub-bar-label">
               <Icon name="hub" size={14} />
               <b>{scope.hub.name}</b>
-              <Tag>{status.inheritUser === false ? 'isolated depot' : 'inherits user'}</Tag>
             </span>
-            {scope.kind === 'local' ? (
-              <span className="pp-hub-inherit">
-                <span>Inherit user packages</span>
-                <Switch label="Inherit user packages" checked={status.inheritUser ?? true} onChange={next => void toggleInherit(next)} />
-              </span>
-            ) : (
-              <span className="muted small">read-only · {remoteHostLabel(scope.hub.url)}</span>
-            )}
+            {scope.kind === 'remote' && <span className="muted small">read-only · {remoteHostLabel(scope.hub.url)}</span>}
           </div>
         )}
         <Tabs
@@ -317,18 +303,8 @@ export function Packages({
               selected={chosen?.name}
               onSelect={p => setPick(p.name)}
               groups={tab === 'installed'}
-              sub={
-                scope.kind !== 'none'
-                  ? p => `${p.version} · ${p.addons.length} app packages${p.status?.inherited ? ' · inherited from user' : ''}`
-                  : undefined
-              }
-              empty={
-                tab === 'installed'
-                  ? scope.kind === 'local' && status.inheritUser === false
-                    ? 'No packages in this isolated hub yet.'
-                    : 'No packages yet: Available lists what the indexes have.'
-                  : 'Everything is the newest its index has.'
-              }
+              sub={scope.kind !== 'none' ? p => `${p.version} · ${p.addons.length} app packages` : undefined}
+              empty={tab === 'installed' ? 'No packages yet: Available lists what the indexes have.' : 'Everything is the newest its index has.'}
             />
           )}
           {tab === 'available' && !reading && indexSentence(indexes) && <p className="pp-desc pp-index">{indexSentence(indexes)}</p>}
@@ -451,11 +427,7 @@ function Detail({
           Update to {pkg.update}
         </Key>
       )}
-      <Key
-        disabled={Boolean(p?.inherited)}
-        title={p?.inherited ? 'Inherited from user scope — turn off Inherit user packages or disconnect to remove' : undefined}
-        onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${pkg.name}`, pkg.name, 'removing…')}
-      >
+      <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${pkg.name}`, pkg.name, 'removing…')}>
         Remove
       </Key>
     </>
@@ -486,7 +458,6 @@ function Detail({
           <>
             {/* M1: an app's package names its app and where it came from, as its card does (QA of 0.6.0, N9); the
                 kit's head has its license */}
-            {p?.inherited && <Tag>inherited from user</Tag>}
             {app && <Tag>App · {appEntry?.label || app}</Tag>}
             {p?.hub ? (
               <Tag>unverified</Tag>
@@ -700,13 +671,11 @@ function Developer({
                 <small>
                   {a.kind} · {a.source}
                   {a.version ? ` · ${a.version}` : ''}
-                  {a.inherited ? ' · inherited from user' : ''}
                 </small>
               </span>
               {!remote && (
                 <Key
                   size="sm"
-                  disabled={Boolean(a.inherited)}
                   onClick={() => void run(`addon remove ${q(a.kind)} ${q(a.name)}`, `Removing ${a.name}`)}
                 >
                   Remove
