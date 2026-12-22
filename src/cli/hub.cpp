@@ -1636,19 +1636,23 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     return 0;
   }
 
-  if (id == "hub.remove") {
-    const HubInfo h = find_hub(need(0, "hub"));
-    forget_hub(h.id);
-    untrust_hub(h.path);
-    if (json_out) {
-      std::cout << dump_json(json{{"removed", info_json(h)}}) << "\n";
-      return 0;
-    }
-    std::cout << h.name << " is off the list; its files stay in " << h.shown << "\n";
-    return 0;
-  }
-
   throw HubError("unknown hub command: " + id, 2);
+}
+
+std::vector<Listed> listed_hubs() {
+  std::vector<Listed> out;
+  for (const auto& h : list_infos()) out.push_back({h.id, h.name, h.path, h.shown, info_json(h)});
+  return out;
+}
+
+Listed listed_hub(const std::string& word) {
+  const HubInfo h = find_hub(word);
+  return {h.id, h.name, h.path, h.shown, info_json(h)};
+}
+
+void forget_listed(const Listed& hub) {
+  forget_hub(hub.id);
+  untrust_hub(hub.path);
 }
 
 }  // namespace paperboat::hub

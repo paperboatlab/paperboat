@@ -1410,6 +1410,12 @@ meaning = "The hub already uses the package."
 fix = "Nothing to do; change its entry in hub.toml to change the version."
 
 [[message]]
+id = "paperboat.msg.hub-remove-declined"
+title = "{hub} stays on the list; nothing was removed"
+params = { hub = "the hub" }
+meaning = "The question of hub remove was not answered with a yes."
+
+[[message]]
 id = "paperboat.msg.hub-unwritten"
 title = "can't add {package} to {file}: it didn't read back as written"
 params = { package = "the package", file = "the hub's hub.toml" }
