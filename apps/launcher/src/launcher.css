@@ -125,12 +125,7 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 
 /* a list's keys (Stations) */
 .list-keys { display: flex; gap: 6px; padding: var(--space-2) var(--space-3) 0; flex-wrap: wrap; }
-/* Hubs (paperboat#16): the counts, the versions */
-.hub-stats { display: grid; grid-template-columns: repeat(5, 1fr); }
-.hub-stats > div { padding: var(--space-3) var(--space-4); border-right: 1px solid var(--line); }
-.hub-stats > div:last-child { border: 0; }
-.hub-stats b { display: block; font: 600 22px var(--font-display); }
-.hub-stats small { font-size: var(--size-2xs); color: var(--text-muted); }
+/* Hubs (paperboat#16): the versions */
 .hub-ver { display: grid; grid-template-columns: 130px 1fr auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
 .hub-ver:last-child { border-bottom: 0; }
 .hub-ver time { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
@@ -145,24 +140,6 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 /* the rows end where a resizable side panel's do, short of its inner edge */
 .hubs-ws > .panel.side:not(.hidden) > .panel-inner > .panel-body { margin-right: 8px; }
 .hubs-ws .panel-head > .tabs { height: 100%; border: 0; }
-.dialog.tall.hubs-dialog .detail-head { flex-wrap: wrap; min-width: 0; gap: var(--space-2); }
-/* the keys wrap under the text before the name is cut: the text asks for the name's width, never the tags' */
-.dialog.tall.hubs-dialog .detail-head-text { min-width: min(240px, 100%); flex: 1 1 auto; }
-.dialog.tall.hubs-dialog .detail-tags { flex-wrap: wrap; max-width: 100%; contain: inline-size; }
-/* the hub's name, then its status pill centred on the name's line: a long name is cut with an ellipsis before the pill is pushed out
-   (the 2px of padding keep the cut line from clipping descenders) */
-.dialog.tall.hubs-dialog .detail-name-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.dialog.tall.hubs-dialog .detail-name-row > .detail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 0; margin: -2px 0; }
-.dialog.tall.hubs-dialog .detail-name-row > .pill { flex: none; align-self: center; }
-.dialog.tall.hubs-dialog .detail-tags > .tag { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
-.dialog.tall.hubs-dialog .detail-end { display: inline-flex; gap: 6px; flex-wrap: wrap; }
-/* the counts follow the view's width, which the list beside it narrows */
-.hubs-ws .dbody { container-type: inline-size; }
-@container (width < 540px) {
-  .hub-stats { grid-template-columns: repeat(3, 1fr); }
-  .hub-stats > div:nth-child(3) { border-right: 0; }
-  .hub-stats > div:nth-child(-n+3) { border-bottom: 1px solid var(--line); }
-}
 /* the legend stays beside the pie where a scrollbar takes its share of the card */
 .hubs-ws .pb-hub-legend { flex-basis: 140px; }
 .hub-location-dd { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; white-space: normal; }

@@ -6,7 +6,6 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {
   AskDialog,
   Dialog,
-  formatBytes,
   Icon,
   ItemList,
   Key,
@@ -14,15 +13,16 @@ import {
   Pill,
   Spinner,
   Tabs,
-  Tag,
   useDismiss,
   usePanelFit,
   type Ask,
   type PanelsHidden,
 } from '@paperboatlab/ui';
 import {
+  HubHead,
   HubOverview,
   HubSettings,
+  HubStats,
   PLACE_NAMES,
   hubStatus,
   hubTrouble,
@@ -494,56 +494,46 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
               </Key>
             }
           >
-            <div className="detail-head">
-              <span className="item-mark big">
-                <Icon name="hub" size={24} />
-              </span>
-              <div className="detail-head-text">
-                <div className="detail-name-row">
-                  <div className="detail-name" title={selectedLocal.name}>
-                    {selectedLocal.name}
-                  </div>
-                  {isLocalActive(selectedLocal) && <Pill state="live" label="active" />}
-                </div>
-                <div className="detail-tags">
-                  <Tag>{selectedLocal.place === 'local' ? 'this computer' : PLACE_NAMES[selectedLocal.place]}</Tag>
-                  <Tag>{selectedLocal.shown}</Tag>
-                  {shown && <Tag>hub format {shown.schema}</Tag>}
-                </div>
-              </div>
-              <span className="detail-end">
-                {isLocalActive(selectedLocal) ? (
-                  <Key size="sm" onClick={() => void disconnect()}>
-                    Disconnect (use this machine)
-                  </Key>
-                ) : (
-                  <Key
-                    size="sm"
-                    kind="primary"
-                    disabled={unusable(selectedLocal)}
-                    title={
-                      gone(selectedLocal)
-                        ? "Can't activate a hub whose folder is missing"
-                        : selectedLocal.notHub
-                          ? "Can't activate a folder that isn't a hub"
-                          : selectedLocal.problem
-                            ? "Can't activate a hub whose hub.toml can't be read"
-                            : undefined
-                    }
-                    onClick={() =>
-                      void connectLocal({
-                        id: selectedLocal.id,
-                        name: selectedLocal.name,
-                        path: selectedLocal.path,
-                        place: selectedLocal.place,
-                      })
-                    }
-                  >
-                    Use this hub
-                  </Key>
-                )}
-              </span>
-            </div>
+            <HubHead
+              name={selectedLocal.name}
+              status={isLocalActive(selectedLocal) ? {state: 'live', label: 'active'} : undefined}
+              facts={[
+                selectedLocal.place === 'local' ? 'this computer' : PLACE_NAMES[selectedLocal.place],
+                selectedLocal.shown,
+                ...(shown ? [`hub format ${shown.schema}`] : []),
+              ]}
+            >
+              {isLocalActive(selectedLocal) ? (
+                <Key size="sm" onClick={() => void disconnect()}>
+                  Disconnect (use this machine)
+                </Key>
+              ) : (
+                <Key
+                  size="sm"
+                  kind="primary"
+                  disabled={unusable(selectedLocal)}
+                  title={
+                    gone(selectedLocal)
+                      ? "Can't activate a hub whose folder is missing"
+                      : selectedLocal.notHub
+                        ? "Can't activate a folder that isn't a hub"
+                        : selectedLocal.problem
+                          ? "Can't activate a hub whose hub.toml can't be read"
+                          : undefined
+                  }
+                  onClick={() =>
+                    void connectLocal({
+                      id: selectedLocal.id,
+                      name: selectedLocal.name,
+                      path: selectedLocal.path,
+                      place: selectedLocal.place,
+                    })
+                  }
+                >
+                  Use this hub
+                </Key>
+              )}
+            </HubHead>
 
             <div className="scroll">
               <div className="dbody">
@@ -621,20 +611,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
 
                 {tab === 'overview' && shown && (
                   <>
-                    <div className="detail-card hub-stats">
-                      {[
-                        [shown.holds.notes, 'notes'],
-                        [shown.holds.runs, 'runs'],
-                        [shown.holds.models, 'models'],
-                        [shown.holds.files, 'files'],
-                        [formatBytes(shown.holds.bytes), 'on disk'],
-                      ].map(([n, l]) => (
-                        <div key={l}>
-                          <b>{n}</b>
-                          <small>{l}</small>
-                        </div>
-                      ))}
-                    </div>
+                    <HubStats holds={shown.holds} />
                     <div className="detail-card">
                       <div className="detail-card-head">
                         <b>Location</b>
@@ -789,68 +766,40 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                   : null);
               return (
                 <>
-                  <div className="detail-head">
-                    <span className="item-mark big">
-                      <Icon name="hub" size={24} />
-                    </span>
-                    <div className="detail-head-text">
-                      <div className="detail-name-row">
-                        <div className="detail-name" title={selectedRemote.name}>
-                          {selectedRemote.name}
-                        </div>
-                        <Pill {...(remotePill(probe) ?? {state: 'live', label: 'available'})} />
-                      </div>
-                      <div className="detail-tags">
-                        <Tag>remote</Tag>
-                        <Tag>{host}</Tag>
-                      </div>
-                    </div>
-                    <span className="detail-end">
-                      {active ? (
-                        <Key size="sm" onClick={() => void disconnect()}>
-                          Disconnect (use this machine)
-                        </Key>
-                      ) : (
-                        <Key size="sm" kind="primary" onClick={() => void connectRemote(selectedRemote)}>
-                          Use this hub
-                        </Key>
-                      )}
-                      <Key
-                        size="sm"
-                        kind="quiet"
-                        onClick={() =>
-                          setAsk({
-                            help: HELP['remove-hub'],
-                            title: 'Forget the remote hub',
-                            note: `${selectedRemote.name}: removes this saved remote URL from your computer; nothing on the remote server is changed.`,
-                            ok: 'Forget',
-                            danger: true,
-                            run: () => void forgetRemoteHub(selectedRemote.url),
-                          })
-                        }
-                      >
-                        Forget…
+                  <HubHead
+                    name={selectedRemote.name}
+                    status={remotePill(probe) ?? {state: 'live', label: 'available'}}
+                    facts={['remote', host]}
+                  >
+                    {active ? (
+                      <Key size="sm" onClick={() => void disconnect()}>
+                        Disconnect (use this machine)
                       </Key>
-                    </span>
-                  </div>
+                    ) : (
+                      <Key size="sm" kind="primary" onClick={() => void connectRemote(selectedRemote)}>
+                        Use this hub
+                      </Key>
+                    )}
+                    <Key
+                      size="sm"
+                      kind="quiet"
+                      onClick={() =>
+                        setAsk({
+                          help: HELP['remove-hub'],
+                          title: 'Forget the remote hub',
+                          note: `${selectedRemote.name}: removes this saved remote URL from your computer; nothing on the remote server is changed.`,
+                          ok: 'Forget',
+                          danger: true,
+                          run: () => void forgetRemoteHub(selectedRemote.url),
+                        })
+                      }
+                    >
+                      Forget…
+                    </Key>
+                  </HubHead>
                   <div className="scroll">
                     <div className="dbody">
-                      {remoteOverview && (
-                        <div className="detail-card hub-stats">
-                          {[
-                            [remoteOverview.holds.notes, 'notes'],
-                            [remoteOverview.holds.runs, 'runs'],
-                            [remoteOverview.holds.models, 'models'],
-                            [remoteOverview.holds.files, 'files'],
-                            [formatBytes(remoteOverview.holds.bytes), 'on disk'],
-                          ].map(([n, l]) => (
-                            <div key={l}>
-                              <b>{n}</b>
-                              <small>{l}</small>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                      {remoteOverview && <HubStats holds={remoteOverview.holds} />}
                       <div className="detail-card">
                         <div className="detail-card-head">
                           <b>Location</b>
