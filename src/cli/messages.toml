@@ -1414,6 +1414,7 @@ id = "paperboat.msg.hub-remove-declined"
 title = "{hub} stays on the list; nothing was removed"
 params = { hub = "the hub" }
 meaning = "The question of hub remove was not answered with a yes."
+fix = "Run hub remove again and answer y, or give --yes."
 
 [[message]]
 id = "paperboat.msg.hub-unwritten"

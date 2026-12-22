@@ -2292,7 +2292,8 @@
       "params": {
         "hub": "the hub"
       },
-      "meaning": "The question of hub remove was not answered with a yes."
+      "meaning": "The question of hub remove was not answered with a yes.",
+      "fix": "Run hub remove again and answer y, or give --yes."
     },
     {
       "id": "paperboat.msg.hub-unwritten",
