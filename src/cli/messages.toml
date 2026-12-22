@@ -402,10 +402,24 @@ fix = "Install the paperboat-launcher package."
 
 [[message]]
 id = "paperboat.msg.no-page"
-title = "no page '{page}' · apps, stations, packages, runtimes, hubs or console"
+title = "no page '{page}' · apps, stations, packages, runtimes or console"
 params = { page = "the page asked for" }
 meaning = "The Launcher has no page of that name."
 fix = "Give one of the pages it lists."
+
+[[message]]
+id = "paperboat.msg.hub-inherit-user-bool"
+title = "--inherit-user must be true or false (got '{value}')"
+params = { value = "the value passed" }
+meaning = "The hub package inheritance setting only accepts true or false."
+fix = "Pass --inherit-user true or --inherit-user false."
+
+[[message]]
+id = "paperboat.msg.hub-bad-id"
+title = "hub id '{id}' in {file} contains unsupported characters"
+params = { id = "the hub id", file = "hub.toml" }
+meaning = "A hub id may contain only ASCII letters, digits, hyphens and underscores."
+fix = "Fix the id in hub.toml."
 
 [[message]]
 id = "paperboat.msg.app-installed-update"
@@ -1376,9 +1390,9 @@ fix = "Check the apps' folder's permissions, then install again."
 
 [[message]]
 id = "paperboat.msg.not-a-hub"
-title = "{folder} isn't a hub: no .malachite/hub.toml"
+title = "{folder} isn't a hub: no .paperboat/hub.toml"
 params = { folder = "the folder" }
-meaning = "A hub is a folder Malachite keeps, with .malachite/hub.toml."
+meaning = "A hub is a folder with .paperboat/hub.toml."
 fix = "Give a hub's folder; open the folder in Malachite to make it one."
 
 [[message]]

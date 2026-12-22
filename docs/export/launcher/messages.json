@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "launcher",
-  "version": "0.11.0",
+  "version": "0.12.1",
   "messages": [
     {
       "id": "launcher.msg.command-running",
@@ -379,6 +379,83 @@
       },
       "meaning": "Malachite couldn't open the hub.",
       "fix": "Read the reason; Apps installs Malachite if it is missing."
+    },
+    {
+      "id": "launcher.msg.open-folder-failed",
+      "level": "error",
+      "from": "page",
+      "title": "Couldn't open hub folder",
+      "detail": "{error}",
+      "params": {
+        "error": "why"
+      },
+      "meaning": "The hub folder could not be opened in the file manager.",
+      "fix": "Check that the folder still exists, or use Find folder… to point the hub at its new location."
+    },
+    {
+      "id": "launcher.msg.remote-open-failed",
+      "level": "error",
+      "from": "page",
+      "title": "Couldn't open {app}",
+      "detail": "{error}",
+      "params": {
+        "app": "the app",
+        "error": "why"
+      },
+      "meaning": "The remote hub app URL could not be opened.",
+      "fix": "Check that you are connected and signed in to the remote hub."
+    },
+    {
+      "id": "launcher.msg.station-created",
+      "level": "done",
+      "from": "page",
+      "title": "Created {station}",
+      "detail": "{path}",
+      "params": {
+        "station": "the station name",
+        "path": "its relative path in the hub"
+      },
+      "meaning": "The custom .pst station file was created in the active hub.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.station-renamed",
+      "level": "done",
+      "from": "page",
+      "title": "Renamed {station}",
+      "detail": "{path}",
+      "params": {
+        "station": "the station name",
+        "path": "its new relative path in the hub"
+      },
+      "meaning": "The custom .pst station file was renamed in the active hub.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.station-deleted",
+      "level": "done",
+      "from": "page",
+      "title": "Deleted {station}",
+      "detail": "{path}",
+      "params": {
+        "station": "the station name",
+        "path": "its relative path in the hub"
+      },
+      "meaning": "The custom .pst station file was removed from the active hub.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "launcher.msg.station-file-failed",
+      "level": "error",
+      "from": "page",
+      "title": "{action} failed",
+      "detail": "{error}",
+      "params": {
+        "action": "the station file operation",
+        "error": "why"
+      },
+      "meaning": "The custom .pst station file operation could not complete.",
+      "fix": "Check that the hub folder exists and the path ends with .pst inside the hub."
     },
     {
       "id": "launcher.msg.folder-unreadable",

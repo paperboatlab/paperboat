@@ -70,7 +70,7 @@ export const quoteWord = (s: string) => `"${s.replaceAll('"', `"'"'"`)}"`;
 export function findCommand(commands: Command[], words: string[]): {cmd: Command; used: number} | null {
   let best: {cmd: Command; used: number} | null = null;
   for (const cmd of commands)
-    for (const name of [cmd.name, ...cmd.alias]) {
+    for (const name of [cmd.name, ...(cmd.alias ?? [])]) {
       const n = name.split(' ');
       if (n.length <= words.length && n.length > (best?.used ?? 0) && n.every((w, i) => w === words[i])) best = {cmd, used: n.length};
     }
@@ -115,7 +115,7 @@ export function complete(line: string, sources: Sources): {candidates: Candidate
     // still naming the command: match the whole line against every name
     const pool = sources.commands.flatMap(c => [
       {value: c.name, detail: c.desc},
-      ...c.alias.map(a => ({value: a, detail: `same as ${c.name}`})),
+      ...(c.alias ?? []).map(a => ({value: a, detail: `same as ${c.name}`})),
     ]);
     const typed = line.trimStart();
     return {candidates: rank(pool, typed), from: line.length - typed.length, word: typed};

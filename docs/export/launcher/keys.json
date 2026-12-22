@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-keys/1",
   "app": "launcher",
-  "version": "0.11.0",
+  "version": "0.12.1",
   "keys": [
     {
       "keys": "Ctrl K",
@@ -63,14 +63,6 @@
     {
       "keys": "Alt 5",
       "mac": "Option 5",
-      "command": "go:Hubs",
-      "label": "Hubs",
-      "menu": "Pages",
-      "where": "window"
-    },
-    {
-      "keys": "Alt 6",
-      "mac": "Option 6",
       "command": "go:Console",
       "label": "Console",
       "menu": "Pages",

@@ -61,7 +61,7 @@ struct AcquireRequest {
   // Not with policy.writable_project. The runtime's working directory is the lease's work folder.
   bool readonly = false;
   // Paths in the project, relative to it, that the runtime can't write even when the project is writable
-  // (policy.writable_project): an app's own folder in it, as Malachite's `.malachite/`. In a container each one that
+  // (policy.writable_project): a hub's own metadata folder in it, as `.paperboat/`. In a container each one that
   // exists is mounted read-only over the read-write project; natively nothing keeps them (no sandbox). One that is
   // missing is passed over; one that leaves the project or is (or lies under) a symbolic link is refused.
   std::vector<std::string> readonly_paths;
@@ -71,6 +71,8 @@ struct AcquireRequest {
   // A user-scope lease only: a folder to install from (a package made from the user's files, paperboat#259), read-only at
   // mounts.source, $PAPERBOAT_SOURCE.
   fs::path source;
+  // Optional isolated hub id (inherit_user = false): isolates deps/user volumes to hub-<hub_id> instead of shared/user.
+  std::string hub_id;
   std::string backend;                  // "" = the manager's preference
   std::string owner;                    // "simplicial", "articula", "cli": shown in ps
   bool allow_unpinned = false;

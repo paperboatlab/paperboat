@@ -6,6 +6,7 @@
 #include "paperboat/sha256.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <condition_variable>
 #include <fstream>
 #include <iomanip>
@@ -553,6 +554,13 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
 
   if (req.readonly && req.project.empty()) throw std::runtime_error("a read-only lease needs a project");
   if (!req.scope.empty() && req.scope != "user") throw std::runtime_error("unknown scope \"" + req.scope + "\" (user, or none)");
+  if (!req.hub_id.empty()) {
+    const bool ok = req.hub_id.size() <= 64 &&
+                    std::ranges::all_of(req.hub_id, [](char ch) {
+                      return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '-';
+                    });
+    if (!ok) throw std::runtime_error("invalid hub_id \"" + req.hub_id + "\"");
+  }
   const bool user = req.scope == "user";
   if (user && req.mode != "exec") throw std::runtime_error("a user-scope lease is exec only: it runs a package script");
   if (user && (!req.project.empty() || req.readonly)) throw std::runtime_error("a user-scope lease has no project: it writes every folder's packages");
@@ -601,14 +609,14 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   }
 
   // Paths kept read-only in a writable project (an app's own folder in it): each a name directly in the project, as
-  // `.malachite`. A deeper one could be undone from inside: the runtime renames its parent, mount and all, and makes a
+  // `.paperboat`. A deeper one could be undone from inside: the runtime renames its parent, mount and all, and makes a
   // new one where it was. One that is a symbolic link is refused (a mount follows it, wherever it leads); one not there
   // yet is passed over. A container keeps them (isolation_flags); natively nothing does, and the lease says so.
   if (!req.readonly_paths.empty() && project.empty()) throw std::runtime_error("readonly_paths needs a project");
   std::vector<std::string> readonly_paths;
   for (const auto& r : req.readonly_paths) {
     fs::path rel = fs::path(r).lexically_normal();
-    if (!rel.empty() && !rel.has_filename()) rel = rel.parent_path();  // ".malachite/"
+    if (!rel.empty() && !rel.has_filename()) rel = rel.parent_path();  // ".paperboat/"
     if (rel.empty() || rel.has_root_path() || rel == "." || rel == ".." || rel.has_parent_path() ||
         r.find_first_of(":,") != std::string::npos)
       throw std::runtime_error("readonly_paths: \"" + r + "\" is not a name directly in the project");
@@ -622,7 +630,8 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
 
   std::ostringstream key;
   key << m->id() << '|' << req.mode << '|' << backend->name() << '|' << project.string() << '|' << to_json(req.policy).dump()
-      << (req.readonly ? "|readonly" : "") << (user ? "|user" : "") << (source.empty() ? "" : "|source:" + source.string());
+      << (req.readonly ? "|readonly" : "") << (user ? "|user" : "") << (req.hub_id.empty() ? "" : "|hub:" + req.hub_id)
+      << (source.empty() ? "" : "|source:" + source.string());
   for (const auto& r : readonly_paths) key << "|ro:" << r;
 
   // A warm station-mode instance for the same key is reused; one still starting is waited for.
@@ -700,13 +709,16 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   // The user volume (pb#257) holds what is installed once for every folder: the shared one where there is one (Julia's
   // @paperboat environment lives in the depot), else a volume of its own that every other lease reads at /work/user.
   const fs::path volumes = options_.state / "deps" / sanitize(m->name + "-" + major_minor(m->version));
-  const fs::path user_volume = volumes / (m->deps_shared ? "shared" : "user");
+  const bool hub_isolated = !req.hub_id.empty();
+  const fs::path user_volume = hub_isolated ? volumes / ("hub-" + req.hub_id) : volumes / (m->deps_shared ? "shared" : "user");
   const bool shared = m->deps_shared && !project.empty() && !req.readonly && m->mounts_allow("deps");
   const fs::path shared_deps =
-      m->deps_shared && !project.empty() && req.readonly && m->mounts_allow("shared_deps") ? volumes / "shared" : fs::path();
+      m->deps_shared && !project.empty() && req.readonly && m->mounts_allow("shared_deps") ? user_volume : fs::path();
   if (m->mounts_allow("deps"))
-    l.deps = building ? req.precompile : user ? user_volume
-                                              : volumes / (shared ? std::string("shared") : project_hash(project) + (shared_deps.empty() ? "" : "-ro"));
+    l.deps = building ? req.precompile
+             : user   ? user_volume
+                      : volumes / (shared ? (hub_isolated ? "hub-" + req.hub_id : std::string("shared"))
+                                          : project_hash(project) + (hub_isolated ? "-hub-" + req.hub_id : "") + (shared_deps.empty() ? "" : "-ro"));
   // /work/user is the user volume in every lease of a runtime that has one apart (in a user-scope lease too, where it
   // is also the deps): one path names the user's packages everywhere. A shared runtime's is its shared volume.
   const fs::path user_ro = m->deps_shared || !m->mounts_allow("user") ? fs::path() : user_volume;

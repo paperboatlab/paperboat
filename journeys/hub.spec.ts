@@ -8,6 +8,7 @@ import {
   browserLog,
   examples,
   expect,
+  hubOrOffer,
   importantFilesOnly,
   knownBug,
   label,
@@ -134,6 +135,9 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
       old: before,
     });
     await expect(banner(mine)).toHaveCount(0);
+    // the copy has the example's hub settings under the name the examples checkout has: a Malachite of the other generation
+    // asks to make it a hub, as of any folder of the user's, and is answered
+    await hubOrOffer(mine);
     await (await treeFile(mine, 'start-here.md')).click();
 
     const grid = mine.locator('.cm-table table, .pm-grid table').first(); // Live's grid, or one mode's (malachite#141)

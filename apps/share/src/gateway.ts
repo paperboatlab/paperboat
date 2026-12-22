@@ -4,7 +4,10 @@ import {randomBytes, timingSafeEqual, createHash} from 'node:crypto';
 import {sendSignInPage} from '@paperboatlab/ui/sign-in-server';
 
 import {people} from '@paperboatlab/collab/presence';
+import {listPackages, runningStations, type PackageStation, type StationMetadata} from './station.ts';
+import {StationStartError, type StationLifecycle} from './station-lifecycle.ts';
 import type {Julix} from './julix.ts';
+import {createLauncherService, type LauncherProvider} from './launcher.ts';
 
 type App = 'malachite' | 'simplicial';
 export type Hub = {
@@ -12,9 +15,12 @@ export type Hub = {
   name: string;
   token: string;
   ports: Record<App, number>;
-  // Only an explicitly provisioned station for this hub can be proxied.
+  // The scratchpad is the default station, never a host-discovered station.
   station?: number;
+  packages?: PackageStation[];
+  stations?: StationLifecycle;
   julix?: Julix;
+  launcher?: LauncherProvider;
   readCode: () => string | null;
 };
 type Session = {
@@ -25,12 +31,14 @@ type Session = {
   windows: Map<string, {path: string | null; seen: number}>;
   expires: number;
   code: Buffer;
+  visiblePackages: Map<string, StationMetadata>;
   close: Set<() => void>;
 };
 const random = () => randomBytes(32).toString('hex');
 const digest = (s: string) => createHash('sha256').update(s.replace(/[\s-]/g, '').toLowerCase()).digest();
 const host = '127.0.0.1';
 const week = 7 * 86400_000;
+const pendingStationLeaseMs = 60_000;
 function pick(headers: http.IncomingHttpHeaders, keys: string[]) {
   const clean: http.OutgoingHttpHeaders = {};
   for (const key of keys) if (headers[key] !== undefined) clean[key] = headers[key];
@@ -42,6 +50,22 @@ function redirect(res: ServerResponse, location: string) {
 function deny(res: ServerResponse, status = 403) {
   if (res.headersSent) res.destroy();
   else res.writeHead(status).end();
+}
+async function jsonBody(req: IncomingMessage) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') return undefined;
+  let body = '';
+  for await (const part of req) {
+    body += part;
+    if (body.length > 8192) return undefined;
+  }
+  try {
+    return JSON.parse(body) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+function sendJson(res: ServerResponse, status: number, payload: unknown) {
+  res.writeHead(status, {'content-type': 'application/json'}).end(JSON.stringify(payload));
 }
 async function form(req: IncomingMessage) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return;
@@ -62,6 +86,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     for (const port of [
       ...Object.values(hub.ports),
       ...(hub.julix ? [hub.julix.port] : []),
+      ...(hub.packages ?? []).map(packageStation => packageStation.port),
       ...(hub.station === undefined ? [] : [hub.station]),
     ]) {
       if (!Number.isInteger(port) || port < 1 || port > 65535 || ports.has(port)) throw Error('Expected distinct local ports');
@@ -74,12 +99,48 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       login = base + '/auth/sign-in',
       cookie = 'pb_' + hub.id;
     const sessions = new Map<string, Session>();
+    const packageConnections = new Map<PackageStation, Set<() => void>>();
+    const pendingRoutes = new Map<PackageStation, Map<string, number>>();
+    const startingRoutes = new Map<string, number>();
     const apps = [
       {name: 'malachite', label: 'Malachite', opens: ['md']},
       {name: 'simplicial', label: 'Simplicial', opens: ['psf', 'pst']},
       ...(hub.julix ? [{name: 'julix', label: 'Julix', opens: ['jl']}] : []),
     ];
+    const launcher = createLauncherService({id: hub.id, name: hub.name, base, ports: hub.ports, token: hub.token, apps}, hub.launcher);
     const scripts = hub.julix?.files.filter(file => file.toLowerCase().endsWith('.jl')) ?? [];
+    function reserveStart(path: string, delta: number) {
+      const count = (startingRoutes.get(path) ?? 0) + delta;
+      if (count > 0) startingRoutes.set(path, count);
+      else startingRoutes.delete(path);
+    }
+    function clearPendingRoute(station: PackageStation, session: string) {
+      const pending = pendingRoutes.get(station);
+      pending?.delete(session);
+      if (!pending?.size) pendingRoutes.delete(station);
+    }
+    function clearPendingSession(session: string) {
+      for (const [station, pending] of pendingRoutes) {
+        pending.delete(session);
+        if (!pending.size) pendingRoutes.delete(station);
+      }
+    }
+    function addPendingRoute(station: PackageStation, session: string) {
+      const pending = pendingRoutes.get(station) ?? new Map<string, number>();
+      pending.set(session, Date.now() + pendingStationLeaseMs);
+      pendingRoutes.set(station, pending);
+    }
+    // Every Run belongs to an open station WebSocket session. Treat both those sockets and a just-returned start port
+    // as occupied so capacity eviction cannot stop another user's station or race its connection.
+    function stationOccupied(station: PackageStation) {
+      if ((packageConnections.get(station)?.size ?? 0) > 0 || (startingRoutes.get(station.path) ?? 0) > 0) return true;
+      const pending = pendingRoutes.get(station);
+      if (!pending) return false;
+      const now = Date.now();
+      for (const [session, expires] of pending) if (expires <= now) pending.delete(session);
+      if (!pending.size) pendingRoutes.delete(station);
+      return pending.size > 0;
+    }
     // The hub code identifies a person across apps. Each tab contributes its
     // current location. Never accept identity, grants or launch URLs from it.
     function workspace(s: Session, data: URLSearchParams) {
@@ -118,6 +179,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       retry = 0;
     function revoke(key: string, s: Session) {
       sessions.delete(key);
+      clearPendingSession(s.id);
       for (const close of s.close) close();
       for (const port of Object.values(hub.ports)) {
         const request = http.request(
@@ -149,6 +211,19 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         current = code();
       for (const [key, s] of sessions) if (s.expires <= now || !current || !timingSafeEqual(current, s.code)) revoke(key, s);
       for (const [key, i] of intents) if (i.until <= now) intents.delete(key);
+      hub.stations?.sweep();
+      for (const [station, pending] of pendingRoutes) {
+        if (!station.current()) {
+          pendingRoutes.delete(station);
+          continue;
+        }
+        for (const [session, expires] of pending) if (expires <= now) pending.delete(session);
+        if (!pending.size) pendingRoutes.delete(station);
+      }
+      for (const [packageStation, close] of packageConnections) {
+        if (packageStation.current()) continue;
+        for (const stop of [...close]) stop();
+      }
     }
     // The same lookup guards the private listener and each queued Julia request at dispatch.
     hub.julix?.bind(id => {
@@ -214,6 +289,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           windows: new Map(),
           expires: Date.now() + lifetime,
           code: current,
+          visiblePackages: new Map(),
           close: new Set(),
         });
         res.setHeader('Set-Cookie', cookie + '=' + token + attr);
@@ -244,8 +320,65 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         return;
       }
       if (url.pathname === base + '/auth/session' && read) {
-        res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({actor: s.actor, name: s.name, color: s.color}));
+        sendJson(res, 200, {actor: s.actor, name: s.name, color: s.color});
         return;
+      }
+      if (url.pathname.startsWith(base + '/api/launcher/')) {
+        const sub = url.pathname.slice((base + '/api/launcher').length);
+        const sessionHeaders = {
+          'X-Paperboat-Session-Id': s.id,
+          'X-Paperboat-Person-Id': s.actor,
+          'X-Paperboat-Person-Name': encodeURIComponent(s.name),
+          'X-Paperboat-Person-Color': String(s.color),
+        };
+        if (sub === '/health' && read) {
+          sendJson(res, 200, {
+            ok: true,
+            connectivity: 'available',
+            hub: {id: hub.id, name: hub.name},
+            actor: s.actor,
+            name: s.name,
+          });
+          return;
+        }
+        if (sub === '/overview' && read) {
+          sendJson(res, 200, await launcher.overview(sessionHeaders));
+          return;
+        }
+        if (sub === '/apps' && read) {
+          sendJson(res, 200, await launcher.apps());
+          return;
+        }
+        if (sub === '/stations' && read) {
+          sendJson(res, 200, await launcher.stations());
+          return;
+        }
+        if (sub === '/packages' && read) {
+          sendJson(res, 200, await launcher.packages());
+          return;
+        }
+        if (sub === '/runtimes' && read) {
+          sendJson(res, 200, await launcher.runtimes());
+          return;
+        }
+        if (sub === '/console/commands' && read) {
+          sendJson(res, 200, await launcher.consoleCommands());
+          return;
+        }
+        if (sub === '/console/exec') {
+          if (req.method !== 'POST') return deny(res, 405);
+          const body = await jsonBody(req);
+          if (lookup(req).s !== s) return deny(res, 401);
+          if (body === undefined) return deny(res, 400);
+          const out = await launcher.consoleExec(body);
+          if (!out.ok) {
+            sendJson(res, out.status, {error: out.error});
+            return;
+          }
+          sendJson(res, 200, {argv: out.argv, result: out.result});
+          return;
+        }
+        return deny(res, 404);
       }
       if ([base, base + '/', login].includes(url.pathname)) return redirect(res, base + '/malachite/');
       const match = /^\/(malachite|simplicial|julix)(\/.*)?$/.exec(url.pathname.slice(base.length));
@@ -257,6 +390,61 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       if (!match[2]) return redirect(res, mount + '/' + url.search);
       const path = match[2];
       if (path.startsWith('//') || decodeURIComponent(path).startsWith('/_paperboat/')) return deny(res);
+      const packages = app === 'simplicial' ? (hub.packages ?? []) : [];
+      if (app === 'simplicial' && path === '/__paperboat/stations') {
+        if (req.method !== 'GET') return deny(res, 405);
+        res
+          .writeHead(200, {'content-type': 'application/json'})
+          .end(JSON.stringify(runningStations(hub.station, packages, hub.stations?.activeStations())));
+        return;
+      }
+      // The client uses start to switch pages. Resolve an exact current binding only.
+      if (app === 'simplicial' && path === '/__paperboat/station/start') {
+        const q = url.searchParams;
+        const selectedPath = q.get('path');
+        const validQuery =
+          (q.size === 2 && q.has('hub') && q.has('path')) || (q.size === 3 && q.has('hub') && q.has('path') && q.has('sha256'));
+        if (req.method !== 'POST' || req.headers['x-paperboat-page'] !== '1' || !validQuery || q.get('hub') !== hub.id || !selectedPath)
+          return deny(res);
+        const resolved = s.visiblePackages.get(selectedPath);
+        if (!resolved) return deny(res);
+        const requestedDigest = q.get('sha256') ?? resolved.sha256;
+        if (!/^[a-f0-9]{64}$/.test(requestedDigest) || requestedDigest !== resolved.sha256) return deny(res, 409);
+        const selected = packages.find(packageStation => packageStation.path === selectedPath && packageStation.current());
+        if (selected) {
+          if (selected.metadata.sha256 !== requestedDigest) return deny(res, 409);
+          res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({port: selected.port}));
+          return;
+        }
+        if (!hub.stations) return deny(res);
+        reserveStart(selectedPath, 1);
+        try {
+          const started = await hub.stations.start(selectedPath, requestedDigest, stationOccupied);
+          if (lookup(req).s !== s) return deny(res, 401);
+          addPendingRoute(started, s.id);
+          res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({port: started.port}));
+        } catch (error) {
+          deny(res, error instanceof StationStartError ? error.status : 503);
+        } finally {
+          reserveStart(selectedPath, -1);
+        }
+        return;
+      }
+      const requestedStations = app === 'simplicial' ? url.searchParams.getAll('station') : [];
+      if (requestedStations.length > 1) return deny(res);
+      let selected: PackageStation | undefined;
+      let stationPort = hub.station;
+      const allPackages = [...packages, ...(app === 'simplicial' ? (hub.stations?.activeStations() ?? []) : [])];
+      if (requestedStations.length) {
+        const address = requestedStations[0];
+        if (hub.station !== undefined && address === mount + '/ws/station/' + hub.station) {
+          stationPort = hub.station;
+        } else {
+          selected = allPackages.find(packageStation => address === mount + '/ws/station/' + packageStation.port);
+          if (!selected || !selected.current()) return deny(res);
+          stationPort = selected.port;
+        }
+      }
       const headers = pick(req.headers, [
         'content-type',
         'content-length',
@@ -267,7 +455,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         'if-none-match',
       ]);
       Object.assign(headers, {
-        'X-Paperboat-Station': String(hub.station ?? ''),
+        'X-Paperboat-Station': String(stationPort ?? ''),
         'X-Paperboat-Gateway': hub.token,
         'X-Paperboat-Hub-Id': hub.id,
         'X-Paperboat-Hub-Name': encodeURIComponent(hub.name),
@@ -283,6 +471,14 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         headers.Origin = 'http://' + host + ':' + port;
       }
       const upstream = http.request({host, port, method: req.method, path: path + url.search, headers}, r => {
+        if (app === 'simplicial' && path === '/__paperboat/hub/files' && req.method === 'GET' && r.statusCode === 200) {
+          void listPackages(r, res, packages, hub.stations)
+            .then(visible => {
+              if (lookup(req).s === s) s.visiblePackages = visible;
+            })
+            .catch(() => deny(res, 502));
+          return;
+        }
         res.writeHead(
           r.statusCode ?? 502,
           pick(r.headers, [
@@ -321,10 +517,20 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       const note = /^\/api\/live\/socket\?window=[\w-]{8,64}$/.test(edit);
       const script = hub.julix && req.url?.startsWith(base + '/julix/') ? req.url.slice((base + '/julix').length) : '';
       const julix = /^\/socket\?window=[a-f0-9-]{36}$/.test(script) ? hub.julix : undefined;
-      if (!note && !julix && (!hub.station || req.url !== base + '/simplicial/ws/station/' + hub.station)) return socket.destroy();
+      const prefix = base + '/simplicial/ws/station/';
+      const packaged = [...(hub.packages ?? []), ...(hub.stations?.activeStations() ?? [])].find(
+        packageStation => req.url === prefix + packageStation.port,
+      );
+      const scratchpad = hub.station !== undefined && req.url === prefix + hub.station;
+      const station = packaged?.port ?? (scratchpad ? hub.station : undefined);
+      if (!note && !julix && (!station || (packaged && !packaged.current()))) return socket.destroy();
+      if (packaged) {
+        clearPendingRoute(packaged, s.id);
+        hub.stations?.touch(packaged);
+      }
       const request = http.request({
         host,
-        port: note ? hub.ports.malachite : (julix?.port ?? hub.station),
+        port: note ? hub.ports.malachite : (julix?.port ?? station),
         path: note ? edit : julix ? script : '/',
         headers: {
           ...pick(req.headers, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
@@ -333,17 +539,30 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           ...(julix ? {Origin: 'http://' + host + ':' + julix.port} : {}),
           ...(note || julix
             ? {'X-Paperboat-Gateway': julix?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id, 'X-Paperboat-Session-Id': s.id}
-            : {'X-Paperboat-Station-Token': hub.token, Origin: 'http://127.0.0.1:' + hub.station}),
+            : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
         },
       });
+      let stopped = false;
       const stop = () => {
+        if (stopped) return;
+        stopped = true;
         socket.destroy();
         request.destroy();
+        if (packaged) {
+          const close = packageConnections.get(packaged);
+          close?.delete(stop);
+          if (!close?.size) packageConnections.delete(packaged);
+        }
       };
       s.close.add(stop);
+      if (packaged) {
+        const close = packageConnections.get(packaged) ?? new Set<() => void>();
+        close.add(stop);
+        packageConnections.set(packaged, close);
+      }
       socket.on('error', stop).once('close', () => {
         s.close.delete(stop);
-        request.destroy();
+        stop();
       });
       request.once('upgrade', (r, up, extra) => {
         if (socket.destroyed || r.statusCode !== 101) return up.destroy();

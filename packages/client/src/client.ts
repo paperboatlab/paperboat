@@ -70,9 +70,9 @@ export interface Client {
    * `text`: the result is the CLI's own words (a terminal shows them as they are). `onDone`: called with the finished
    * job at once, before those lists (`app list` may wait on GitHub for a minute): what must follow the job, such as a
    * window for the session it started, is not held up by them (pb#648). */
-  run(line: string, opts?: {text?: boolean; onDone?: (job: Job) => void}): Promise<Job>;
+  run(line: string, opts?: {text?: boolean; onDone?: (job: Job) => void; signal?: AbortSignal}): Promise<Job>;
   /** A command line's JSON, as a poll asks it: no job, no refresh after. Throws the CLI's error. */
-  query(line: string): Promise<unknown>;
+  query(line: string, opts?: {signal?: AbortSignal}): Promise<unknown>;
   /** Follow paperboatd's events: instances refresh on each. A stream that ends (paperboatd restarted, or dropped it
    * as stalled) is followed again. Returns stop. */
   watch(): () => void;
@@ -132,6 +132,7 @@ export function createClient(t: Transport): Client {
           words,
           l => set(s => ({jobs: s.jobs.map(j => (j.id === id ? {...j, output: [...j.output, l]} : j))})),
           !opts.text,
+          opts.signal,
         );
         setJob(id, {state: 'done', result, ended: Date.now()});
       } catch (e) {
@@ -145,7 +146,7 @@ export function createClient(t: Transport): Client {
       await client.refresh({runtimes: state.runtimes !== null, packages: state.packages !== null});
       return done;
     },
-    query: line => t.call(splitWords(line)),
+    query: (line, opts) => t.call(splitWords(line), undefined, true, opts?.signal),
     watch() {
       let stopped = false,
         s: ReturnType<Transport['stream']>,

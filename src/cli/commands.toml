@@ -165,6 +165,7 @@ group = "Runtimes"
 [[command]]
 id = "runtime.ps"
 name = "runtime ps"
+args = "[--hub <hub folder>]"
 desc = "Running instances: kernels and stations"
 group = "Runtimes"
 
@@ -220,21 +221,21 @@ group = "Runtimes"
 [[command]]
 id = "package.list"
 name = "package list"
-args = "[<runtime>]"
-desc = "The Paperboat packages installed, or a runtime's packages (yours, in every folder)"
+args = "[<runtime>] [--hub <hub folder>]"
+desc = "The Paperboat packages installed, or a runtime's packages (yours, or a hub's)"
 group = "Packages"
 
 [[command]]
 id = "package.add"
 name = "package add"
-args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--dry-run]"
+args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--hub <hub folder>] [--dry-run]"
 desc = "Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit); the new form is addon add"
 group = "Packages"
 
 [[command]]
 id = "package.remove"
 name = "package remove"
-args = "<package> | <runtime> <package>"
+args = "<package> | <runtime> <package> [--hub <hub folder>]"
 desc = "Remove a Paperboat package and its app packages (or a runtime package: addon remove)"
 group = "Packages"
 
@@ -262,7 +263,7 @@ group = "Packages"
 [[command]]
 id = "package.update"
 name = "package update"
-args = "[<package>…] [--pre] [--dry-run]"
+args = "[<package>…] [--hub <hub folder>] [--pre] [--dry-run]"
 desc = "Update packages to the newer version where each came from"
 group = "Packages"
 
@@ -332,14 +333,22 @@ group = "Packages"
 [[command]]
 id = "package.doctor"
 name = "package doctor"
-args = "[--fix]"
+args = "[--hub <hub folder>] [--fix]"
 desc = "Check that every app package is where its record says; --fix makes them agree, and installs for you what a folder had from before"
 group = "Packages"
 
 [[command]]
 id = "package.status"
 name = "package status"
-desc = "What is installed for you: each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds"
+args = "[--hub <hub folder>]"
+desc = "What is installed for you (or a hub): each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds"
+group = "Packages"
+
+[[command]]
+id = "package.hub-policy"
+name = "package hub-policy"
+args = "<hub> [--inherit-user true|false]"
+desc = "Show or set whether a hub inherits user-scope packages and runtime dependencies"
 group = "Packages"
 
 [[command]]
@@ -391,6 +400,77 @@ name = "pbr kinds"
 desc = "The .pbr kinds Paperboat knows, from the kinds registry"
 group = "Paperboat"
 
+# ── Hubs (owned by paperboat; metadata lives in .paperboat/hub.toml) ──
+[[command]]
+id = "hub.list"
+name = "hub list"
+alias = ["hubs"]
+desc = "The hubs this machine knows"
+group = "Hubs"
+
+[[command]]
+id = "hub.show"
+name = "hub show"
+args = "<hub> [--limit <n>]"
+desc = "Read-only overview of a hub: file category counts, recent modifications, and metadata"
+group = "Hubs"
+
+[[command]]
+id = "hub.new"
+name = "hub new"
+args = "<name> [--in <folder>]"
+desc = "Create a new hub folder and register it"
+group = "Hubs"
+
+[[command]]
+id = "hub.add"
+name = "hub add"
+args = "<folder>"
+desc = "Register an existing hub folder"
+group = "Hubs"
+
+[[command]]
+id = "hub.rename"
+name = "hub rename"
+args = "<hub> <name>"
+desc = "Rename a hub (the folder keeps its name)"
+group = "Hubs"
+
+[[command]]
+id = "hub.config"
+name = "hub config"
+args = "<hub> [<key> [<value>]]"
+desc = "Show or change a hub setting (author, keep, ignore, inherit_user)"
+group = "Hubs"
+
+[[command]]
+id = "hub.move"
+name = "hub move"
+args = "<hub> <folder>"
+desc = "Move a hub folder, or point a missing hub at its new folder"
+group = "Hubs"
+
+[[command]]
+id = "hub.history"
+name = "hub history"
+args = "<hub> [<path>]"
+desc = "Versions saved for a hub or one file in it"
+group = "Hubs"
+
+[[command]]
+id = "hub.restore"
+name = "hub restore"
+args = "<hub> <version> [<path>]"
+desc = "Restore a hub or file from a saved version"
+group = "Hubs"
+
+[[command]]
+id = "hub.remove"
+name = "hub remove"
+args = "<hub>"
+desc = "Take a hub off the list; its files stay on disk"
+group = "Hubs"
+
 # ── Paperboat ──
 [[command]]
 id = "paperboat.update"
@@ -423,8 +503,8 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.launcher"
 name = "launcher"
-args = "[--page apps|stations|packages|runtimes|hubs|console] [--runtime <runtime>]"
-desc = "Open the Launcher, on a page and a runtime"
+args = "[--page apps|stations|packages|runtimes|console] [--runtime <runtime>] [--hubs]"
+desc = "Open the Launcher, on a page and a runtime, or open the Hub Manager"
 group = "Paperboat"
 
 [[command]]

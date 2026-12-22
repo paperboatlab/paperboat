@@ -1,6 +1,6 @@
 # Hubs
 
-A hub is a folder that Malachite, Julix, Articula and Simplicial share: your notes, scripts, models and flows for one project, in one place. What makes it a hub is a folder named `.malachite` inside, where Paperboat keeps the hub's settings, its history and its trash. Everything else stays as you put it: plain files, in the folders you like, that any other program can open.
+A hub is a folder that Malachite, Julix, Articula and Simplicial share: your notes, scripts, models and flows for one project, in one place. What makes it a hub is a folder named `.paperboat` inside, where Paperboat keeps the hub's settings, its history and its trash. Everything else stays as you put it: plain files, in the folders you like, that any other program can open.
 
 Make one hub for each project. The files of a project then find each other: a note can link a script or a model and show what it gives, and every app opens the same folder.
 
@@ -22,8 +22,8 @@ In Julix, Articula and Simplicial, {menu}`File > Connect to a hub…` lists the 
 
 Paperboat knows a hub by the `id` in its settings and not by its place, so you can rename or move the folder. If the apps can't find it afterwards, `paperboat hub move` with the hub's name and its folder says where it is now ([The hubs on this machine](pb:malachite/hubs#the-hubs-on-this-machine)).
 
-## The .malachite folder
+## The .paperboat folder
 
-The apps hide `.malachite` from their file trees. It holds the hub's settings (`hub.toml`: its name, its author, how long its trash keeps things, and what it leaves out of the history), its `history/` and its `trash/`. Change the settings in Malachite, in {menu}`Settings > Hub`, and not in the file ([The hub's settings](pb:malachite/hubs#the-hub-s-settings)).
+The apps hide `.paperboat` from their file trees. It holds the hub's settings (`hub.toml`: its name, its author, how long its trash keeps things, and what it leaves out of the history), its `history/` and its `trash/`. Change the settings in Malachite, in {menu}`Settings > Hub`, and not in the file ([The hub's settings](pb:malachite/hubs#the-hub-s-settings)).
 
 Paperboat doesn't sync a hub. To have one on several computers, keep it in a folder that another program syncs ([Cloud hubs](pb:malachite/hubs#cloud-hubs)).

@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-commands/1",
   "app": "launcher",
-  "version": "0.11.0",
+  "version": "0.12.1",
   "commands": [
     {
       "id": "search",
@@ -74,23 +74,13 @@
       ]
     },
     {
-      "id": "go:Hubs",
-      "label": "Hubs",
-      "menu": [
-        "Pages"
-      ],
-      "keys": [
-        "Alt 5"
-      ]
-    },
-    {
       "id": "go:Console",
       "label": "Console",
       "menu": [
         "Pages"
       ],
       "keys": [
-        "Alt 6"
+        "Alt 5"
       ]
     },
     {

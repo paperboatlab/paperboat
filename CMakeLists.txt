@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(paperboat VERSION 0.11.0 LANGUAGES CXX)
+project(paperboat VERSION 0.12.1 LANGUAGES CXX)
 set(PAPERBOAT_PRERELEASE "dev" CACHE STRING "After the -: dev on main; a tag sets it (beta.1 for v0.2.0-beta.1, empty for v0.2.0)")
 set(PAPERBOAT_VERSION "${PROJECT_VERSION}")
 if(PAPERBOAT_PRERELEASE)
@@ -31,6 +31,7 @@ FetchContent_Declare(nlohmann_json
   DOWNLOAD_NAME json.tar.xz
   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
   FIND_PACKAGE_ARGS 3.11)
+# This is Paperboat's parser for its own runtime and PBR targets. A station SDK imports a separate, prebuilt PBR target.
 FetchContent_Declare(tomlplusplus
   URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz
   URL_HASH SHA256=4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
@@ -113,6 +114,10 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   endif()
   set(PAPERBOAT_NO_INSTALLED_TOOLKITS ON)  # this machine's toolkits never go into the host
   find_package(Paperboat 0.2 CONFIG REQUIRED)
+  get_target_property(PAPERBOAT_SDK_PBR_IMPORTED paperboat::pbr IMPORTED)
+  if(NOT PAPERBOAT_SDK_PBR_IMPORTED)
+    message(FATAL_ERROR "paperboat-station requires the SDK's prebuilt paperboat::pbr target")
+  endif()
   # The host links the SDK's PBR library. Put matching headers in a normal include directory so the project-wide
   # include path cannot select Paperboat's newer PBR class layouts for that library.
   set(PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/station-sdk-pbr-headers")
@@ -121,13 +126,6 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
     configure_file("${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/${header}"
                    "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}/paperboat/pbr/${header}" COPYONLY)
   endforeach()
-endif()
-
-# The .pbr container and its results kind (src/pbr, include/paperboat/pbr; paperboat::pbr in paperboat-devel), its
-# kinds from the registry in docs/pbr/kinds.
-add_subdirectory(src/pbr)
-
-if(PAPERBOAT_SIMPLICIAL_SDK)
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
   # paperboat::core's PBR types must come from the same SDK as its PBR library. The project include directory
@@ -146,6 +144,11 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   install(DIRECTORY ${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_DATADIR}/doc/paperboat/ DESTINATION ${PAPERBOAT_STATION_DOCDIR}/simplicial
           COMPONENT cli)
 endif()
+
+# The .pbr container and its results kind (src/pbr, include/paperboat/pbr; paperboat::pbr in paperboat-devel), its
+# kinds from the registry in docs/pbr/kinds. After the station host's find_package: Simplicial's SDK of before the move
+# carries a paperboat::pbr of its own, which paperboat-station keeps.
+add_subdirectory(src/pbr)
 
 # The pbr service (src/pbrd, docs/pbr/api.md): its routes as a library, which `paperboat pbr …` also calls when no
 # service runs, and paperboat-pbr, the helper paperboatd starts that serves them on pbr.sock. HTTP/1.1 is cpp-httplib's
@@ -182,7 +185,7 @@ add_dependencies(paperboatd paperboat-pbr)  # its helper, beside it
 file(READ src/cli/commands.toml PAPERBOAT_COMMANDS)
 configure_file(src/cli/commands.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/commands.toml)
-add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
+add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/hub.cpp src/cli/hub_io.cpp src/cli/hub_history.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
 # the commit it is built from, read at every build: on the dev channel, `update --check` names main's newest commit when
 # it is another
 find_package(Git QUIET)

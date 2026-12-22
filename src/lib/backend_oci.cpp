@@ -520,7 +520,7 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   const std::string own = selinux && !user_files ? ",Z" : "";
   if (!spec.project.empty())
     a.insert(a.end(), {"-v", spec.project.string() + ":" + m.mounts.at("project") + (p.writable_project ? ":rw" : ":ro")});
-  // an app's own folder in a writable project (Malachite's .malachite): read-only over it, so the runtime can't change,
+  // a hub's own metadata folder in a writable project (.paperboat): read-only over it, so the runtime can't change,
   // remove or rename it (a mount point can't be). A read-only project holds them already.
   if (!spec.project.empty() && p.writable_project)
     for (const auto& r : spec.readonly_paths)

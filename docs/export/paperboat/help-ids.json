@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.11.0",
+  "version": "0.12.1",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -281,7 +281,17 @@
     {
       "id": "paperboat.msg.no-page",
       "kind": "message",
-      "title": "no page '{page}' · apps, stations, packages, runtimes, hubs or console"
+      "title": "no page '{page}' · apps, stations, packages, runtimes or console"
+    },
+    {
+      "id": "paperboat.msg.hub-inherit-user-bool",
+      "kind": "message",
+      "title": "--inherit-user must be true or false (got '{value}')"
+    },
+    {
+      "id": "paperboat.msg.hub-bad-id",
+      "kind": "message",
+      "title": "hub id '{id}' in {file} contains unsupported characters"
     },
     {
       "id": "paperboat.msg.app-installed-update",
@@ -971,7 +981,7 @@
     {
       "id": "paperboat.msg.not-a-hub",
       "kind": "message",
-      "title": "{folder} isn't a hub: no .malachite/hub.toml"
+      "title": "{folder} isn't a hub: no .paperboat/hub.toml"
     },
     {
       "id": "paperboat.msg.hub-no-id",

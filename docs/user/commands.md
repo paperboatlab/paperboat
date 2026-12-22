@@ -156,7 +156,7 @@ An app adds its own groups once it is installed:
 
 | Command | What it does |
 | --- | --- |
-| `hub list [--json]` | The hubs: where each lives, its state |
+| `hub list [--json]` | The hubs: where each lives, its state. With `--json`, `missing: true` says a hub can't be used; `notHub: true` (its folder is there and has no `.paperboat/hub.toml`) or `problem: "<why>"` (its `hub.toml` can't be read) say why, and `missing` alone says its folder is gone. A command that needs such a hub fails with the same fields in its `--json` error |
 | `hub show <hub> [--json]` | Where a hub lives, what it holds, its history |
 | `hub new <name> [--in <folder>]` | Make a hub |
 | `hub add <folder>` | Add a hub folder that is already there |

@@ -7,7 +7,7 @@
 #                     tests/station-host/hungry, nan and files built as station.wasm, with Simplicial's pinned wasi-sdk
 # and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
 set -euo pipefail
-SIMPLICIAL_COMMIT=dc69d8a1d6dd2545070102cf37086c84b4831ab6  # merged stage 8: saved-flow folder context and ABI 3
+SIMPLICIAL_COMMIT=e7960951e041b6ce2185eef5ed1a61f0be888ae7  # v0.11.0, authenticated station transport for shared hubs
 # Keep the released ABI 2 fixture separate from the host SDK pin above.
 SIMPLICIAL_ABI2_COMMIT=ae058b73e7b4eb7a368fdab40527a9860aeb7f7d  # v0.4.1: core::set_schema_keys, simplicial#442
 # This test-only receiver exercises the optional ABI 3 page-data exports from Simplicial PR #649. Keep the
