@@ -6,10 +6,11 @@
 /** The part of Electron's WebFrameMain this needs. */
 export type RequestingFrame = {url: string; parent: unknown; isDestroyed?: () => boolean};
 
-const own = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url) || url.startsWith('file:');
+/** An app's local page, or the Launcher's own. */
+export const onThisComputer = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url) || url.startsWith('file:');
 
 /** The frame to share (its own window), or null to refuse the request. */
 export function displayMediaGrant<F extends RequestingFrame>(frame: F | null | undefined): F | null {
   if (!frame || frame.isDestroyed?.() || frame.parent) return null;
-  return own(frame.url) ? frame : null;
+  return onThisComputer(frame.url) ? frame : null;
 }

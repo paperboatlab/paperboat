@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "launcher",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "ids": [
     {
       "id": "launcher.panel.rail",
@@ -257,21 +257,6 @@
       "id": "launcher.msg.daemon-restarted",
       "kind": "message",
       "title": "paperboatd {version} runs"
-    },
-    {
-      "id": "launcher.msg.hub-opening",
-      "kind": "message",
-      "title": "Opening {hub} in Malachite"
-    },
-    {
-      "id": "launcher.msg.hub-opened",
-      "kind": "message",
-      "title": "{hub} is open in Malachite"
-    },
-    {
-      "id": "launcher.msg.malachite-not-started",
-      "kind": "message",
-      "title": "Malachite did not start"
     },
     {
       "id": "launcher.msg.open-folder-failed",

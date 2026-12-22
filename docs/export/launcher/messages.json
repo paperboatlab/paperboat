@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "launcher",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "messages": [
     {
       "id": "launcher.msg.command-running",
@@ -343,42 +343,6 @@
       },
       "meaning": "paperboatd runs the new version.",
       "fix": "Nothing to do."
-    },
-    {
-      "id": "launcher.msg.hub-opening",
-      "level": "info",
-      "from": "page",
-      "title": "Opening {hub} in Malachite",
-      "detail": "{path}",
-      "params": {
-        "hub": "the hub",
-        "path": "its folder"
-      },
-      "meaning": "Malachite starts on the hub; a big hub indexes first.",
-      "fix": "Nothing to do."
-    },
-    {
-      "id": "launcher.msg.hub-opened",
-      "level": "done",
-      "from": "page",
-      "title": "{hub} is open in Malachite",
-      "params": {
-        "hub": "the hub"
-      },
-      "meaning": "Malachite has the hub open in its window.",
-      "fix": "Nothing to do."
-    },
-    {
-      "id": "launcher.msg.malachite-not-started",
-      "level": "error",
-      "from": "page",
-      "title": "Malachite did not start",
-      "detail": "{error}",
-      "params": {
-        "error": "why"
-      },
-      "meaning": "Malachite couldn't open the hub.",
-      "fix": "Read the reason; Apps installs Malachite if it is missing."
     },
     {
       "id": "launcher.msg.open-folder-failed",
