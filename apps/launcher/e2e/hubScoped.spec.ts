@@ -439,7 +439,9 @@ test('a narrow window folds the hub list to a slim bar, which opens it over the 
   const slim = dialog.locator('.panel-slim'); // "Show Hubs", as the folded panel's own key is while it fades out
   const width = async () => (await view.boundingBox())!.width;
 
-  // the view keeps 420 px beside the list; a window without that room folds the list
+  // the view keeps 420 px beside the list; a window without that room folds the list. Measure the hub's own view: until
+  // `hub list` answers, `.bay > .panel` is the "Select a hub" panel, which the view then replaces
+  await expect(dialog.locator('.detail-name')).toBeVisible();
   await page.setViewportSize({width: 810, height: 820});
   await expect(newHub).toBeVisible();
   await expect.poll(width).toBe(420);
@@ -484,6 +486,49 @@ test('a narrow window folds the hub list to a slim bar, which opens it over the 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await page.setViewportSize({width: 1440, height: 900});
+});
+
+test('folding and docking the hub list keeps what is typed in the view, and a rename half written', async () => {
+  const pill = page.locator('header.bar .pb-hub-pill');
+  await pill.click();
+  const dialog = page.getByRole('dialog', {name: 'Hubs'});
+  const newHub = dialog.getByRole('button', {name: 'New hub…'});
+  const narrow = async () => {
+    await page.setViewportSize({width: 800, height: 820});
+    await expect(newHub).toBeHidden();
+  };
+  const wide = async () => {
+    await page.setViewportSize({width: 1440, height: 900});
+    await expect(newHub).toBeVisible();
+  };
+  await dialog.locator('.item-row', {hasText: 'Pump Study'}).click();
+  await expect(dialog.locator('.detail-name')).toHaveText('Pump Study');
+
+  await dialog.getByRole('tab', {name: /History/}).click();
+  const filter = dialog.getByRole('textbox', {name: 'Only this file or folder'});
+  await filter.fill('notes/intro');
+  const view = (await dialog.locator('.bay > .panel').elementHandle())!;
+  for (const resize of [narrow, wide]) {
+    await resize();
+    await expect(filter).toHaveValue('notes/intro');
+    await expect(filter).toBeFocused();
+    expect(await view.evaluate(el => el.isConnected)).toBe(true); // the same element: nothing was mounted again
+  }
+
+  await dialog.getByRole('tab', {name: 'Settings'}).click();
+  await dialog.getByRole('button', {name: 'Rename', exact: true}).click();
+  const rename = page.getByRole('dialog', {name: 'Rename the hub'});
+  const name = rename.getByRole('textbox', {name: 'Name'});
+  await name.fill('Pump Stu');
+  for (const resize of [narrow, wide]) {
+    await resize();
+    await expect(name).toHaveValue('Pump Stu');
+    await expect(name).toBeFocused();
+  }
+  await page.keyboard.press('Escape');
+  await expect(rename).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });
 
 test('activating local hubs populates top-bar pill, Recently connected hubs peek, and scopes all 5 pages', async () => {
