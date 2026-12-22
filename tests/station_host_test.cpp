@@ -738,7 +738,7 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
     const auto refused = headless(kPageData, descriptor_path, {"--psf", save("outside.psf", flow_reading(outside))});
     INFO(refused.stdout_text + refused.stderr_text);
     CHECK(refused.exit_code == 1);
-    CHECK_THAT(refused.stdout_text, ContainsSubstring("is outside the hub"));
+    CHECK_THAT(refused.stdout_text, ContainsSubstring("must be in the hub"));
   }
   // A shared station reads inside the folder it is told it shares, whatever the flow's folder says
   const auto shared = [&](const std::string& root) {
@@ -749,7 +749,7 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
   CHECK(shared(hub.string()).exit_code == 0);
   const auto narrower = shared((hub / "flows").string());
   CHECK(narrower.exit_code == 1);
-  CHECK_THAT(narrower.stdout_text, ContainsSubstring("is outside the hub"));
+  CHECK_THAT(narrower.stdout_text, ContainsSubstring("must be in the hub"));
   CHECK(shared("").exit_code == 1);
 }
 #endif

@@ -612,7 +612,7 @@ fs::path series_file(const fs::path& base, const fs::path& within, const std::st
   if (ec) throw std::runtime_error(what + " cannot be read: its hub is unavailable");
   const fs::path path = fs::weakly_canonical(from / requested, ec);
   if (ec) throw std::runtime_error(what + " cannot be read");
-  if (!under(path, root)) throw std::runtime_error(what + " is outside the hub");
+  if (!under(path, root)) throw std::runtime_error(what + " must be in the hub");
   if (!fs::is_regular_file(path, ec) && !fs::is_directory(path, ec)) throw std::runtime_error(what + " cannot be read");
   return path;
 }
