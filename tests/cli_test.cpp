@@ -9618,6 +9618,51 @@ TEST_CASE("scripts/check_index.py: an app's builds per platform, each archive ch
   fs::remove_all(kHome);
 }
 
+// What an app's release attaches for the index's pull request (P9): written from its own archives, nothing typed by hand
+TEST_CASE("scripts/index_entry.py: an app release's archives become its index entry, which the index's check passes", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path idx = index_folder("apps-entry");
+  const fs::path rel = app_release("demoapp", "1.0.0", 30475);
+  std::ofstream(rel / "app.toml", std::ios::app) << "description = \"An app from the index\"\n";
+  std::ofstream(rel / "examples" / "hello" / "example.toml", std::ios::app) << "description = \"Says hello\"\n";
+  const std::string release = "furutalab/demoapp/releases/download/v1.0.0/";
+  publish(release + "demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  publish(release + "demoapp-1.0.0-darwin-arm64.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  const auto make = [&] {
+    const fs::path at = kWeb / "example.org" / release;
+    return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/index_entry.py", idx.string(),
+                                    "linux-x86_64=" + (at / "demoapp-1.0.0.tar.gz").string(), "darwin-arm64=" + (at / "demoapp-1.0.0-darwin-arm64.tar.gz").string(),
+                                    "--repo", "https://example.org/furutalab/demoapp.git", "--license", "MIT", "--requires", ">=0.9.0",
+                                    "--paperboat", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"},
+                                   {}, {}, std::chrono::seconds(60));
+  };
+  auto r = make();
+  INFO(out_of(r));
+  REQUIRE(r.ok());
+  const fs::path at = idx / "packages" / "demoapp" / "1.0.0";
+  CHECK(slurp(at / "app.toml") == slurp(rel / "app.toml"));
+  r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.ok());
+  // and paperboat reads it, the app and its example, without a word
+  const auto data = kHome / "data";
+  REQUIRE(cli({"index", "add", "entry", idx.string()}, data).ok());
+  r = cli({"package", "search", "hello", "--json"}, data);
+  CHECK(r.stderr_text.empty());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp"));
+
+  // an app.toml paperboat refuses: said, and nothing written
+  fs::remove_all(idx / "packages");
+  std::ofstream(rel / "app.toml", std::ios::app) << "colour = \"teal\"\n";
+  publish(release + "demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  publish(release + "demoapp-1.0.0-darwin-arm64.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  r = make();
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("colour"));
+  CHECK_FALSE(fs::exists(idx / "packages"));
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml beside it, its port, opens and words (P9)", "[cli][index][index-apps]") {
   fs::remove_all(kHome);
   const fs::path idx = index_folder("apps-check");
