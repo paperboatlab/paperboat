@@ -91,7 +91,8 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .af .from .pb-icon { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }
 .af .plink { font: var(--size-2xs) var(--font-mono); color: var(--text); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .af .plink:hover, .af .plink:focus-visible { color: var(--accent); }
-.af .repo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* one line at any width; the tooltip has all of it */
+.af .repo { min-width: 0; }  /* wraps after a slash; only a part longer than the line is cut, the tooltip has all of it */
+.af .repo span { display: inline-block; max-width: 100%; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; text-decoration: inherit; }
 .af .newer { font-size: var(--size-2xs); color: var(--accent); }
 .af .more { font-size: var(--size-2xs); color: var(--text-muted); }
 .acard.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

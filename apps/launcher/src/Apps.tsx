@@ -345,12 +345,17 @@ function From({a}: {a: App}) {
         from a {a.source} · unverified
       </span>
     );
-  if (a.repo)
+  if (a.repo) {
+    const at = address(a.repo);
+    // each part with its slash in a box of its own: a line breaks only between them
     return (
-      <a className="plink repo" href={`https://${address(a.repo)}`} title={address(a.repo)} target="_blank" rel="noreferrer">
-        {address(a.repo)}
+      <a className="plink repo" href={`https://${at}`} title={at} target="_blank" rel="noreferrer">
+        {at.split(/(?<=\/)/).map(part => (
+          <span key={part}>{part}</span>
+        ))}
       </a>
     );
+  }
   // no repo: an app installed from its release that the built-in list no longer names (its app.toml has none)
   return <span className="from">{a.source === 'release' ? 'its GitHub release' : 'its GitHub releases'}</span>;
 }

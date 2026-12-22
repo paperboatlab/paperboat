@@ -1,7 +1,8 @@
 // The Apps page over apps as packages (P9, pb#261; mockup M1) on Electron against the real CLI (build/paperboat): an
 // index of its own with two apps' packages, one installed from it (its archive from a folder standing in for https),
-// one not, an app linked from a checkout, and two of the built-in list, one installed from its release and one not.
-// Each card says where its app came from, for those two their repository's address, a link that opens in the browser;
+// one not, an app linked from a checkout, and apps of the built-in list: Paperboat's four, with the repositories
+// apps.toml names, one installed from its release and one whose repository's name is longer than a card's line.
+// Each card says where its app came from, for those of the list their repository's address, a link to the browser;
 // an app the kit has no mark for shows its own icon, or the generic Apps icon; a card's package opens on the Packages
 // page, where the app packages are first (Your apps) and one opens on the Apps page again.
 
@@ -10,6 +11,7 @@ import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {parse} from 'smol-toml';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -19,12 +21,16 @@ const data = join(home, 'data'),
   lab = join(home, 'lab'),
   web = join(home, 'web'),
   gh = join(home, 'github');
-// the built-in list's apps, each with its repository: one installed from its release, one with no release yet
+// the built-in list here: the shipped apps.toml's apps (name, label and repository), one installed from its release
+// (`owner/name` is GitHub's), and one whose repository's name is longer than a line
+const ours = (parse(readFileSync(join(here, '../../../apps.toml'), 'utf8')) as {apps: {name: string; label: string; repo: string}[]}).apps;
+const long = 'quay-a-workbench-with-a-long-repository-name';
 const listed = [
-  ['harbor', 'Harbor', 'x/harbor'],
-  ['quay', 'Quay', 'https://github.com/paperboatlab/quay-a-workbench-with-a-long-repository-name'],
-] as const;
-const addresses = ['github.com/x/harbor', 'github.com/paperboatlab/quay-a-workbench-with-a-long-repository-name'];
+  ...ours,
+  {name: 'harbor', label: 'Harbor', repo: 'x/harbor'},
+  {name: 'quay', label: 'Quay', repo: `https://github.com/paperboatlab/${long}`},
+];
+const address = (repo: string) => (repo.includes('://') ? repo.replace('https://', '') : `github.com/${repo}`);
 const env = {
   ...process.env,
   PAPERBOAT_HOME: home,
@@ -90,11 +96,9 @@ test.beforeAll(async () => {
   mkdirSync(data, {recursive: true});
   writeFileSync(
     join(data, 'apps.toml'),
-    listed
-      .map(([name, label, repo]) => `[[apps]]\nname = "${name}"\nlabel = "${label}"\ndescription = "${label}"\nrepo = "${repo}"\n`)
-      .join(''),
+    listed.map(a => `[[apps]]\nname = "${a.name}"\nlabel = "${a.label}"\ndescription = "${a.label}"\nrepo = "${a.repo}"\n`).join(''),
   );
-  for (const repo of ['x/harbor', 'paperboatlab/quay-a-workbench-with-a-long-repository-name', 'paperboatlab/paperboat']) {
+  for (const repo of [...listed.map(a => address(a.repo).replace('github.com/', '')), 'paperboatlab/paperboat']) {
     mkdirSync(join(gh, 'repos', repo), {recursive: true});
     writeFileSync(join(gh, 'repos', repo, 'releases'), '[]');
   }
@@ -159,45 +163,71 @@ test('cards name their source and show their own or a generic app icon', async (
   await expect(mine.locator('.af')).toContainText('Version'); // its Version row stays: your checkout
   await expect(mine.locator('.af')).toContainText('your checkout');
   // the head counts the index's apps not installed (M1); the tests' index is a folder, never fetched, so no "read"
-  await expect(page.locator('.phead .count')).toContainText('5 apps · 3 installed · 1 in the index');
+  await expect(page.locator('.phead .count')).toContainText('9 apps · 3 installed · 1 in the index');
   await expect(mine.getByRole('button', {name: /^Update/})).toHaveCount(0);
   await shot('cards');
 });
 
-test("an app of the built-in list says its repository's address: it fits the card and opens in the browser", async () => {
-  const links = ['harbor', 'quay'].map(name => page.locator(`.acard.app-${name} .af`).getByRole('link'));
+test("an app of the built-in list says its repository's address, whole in the card, a link to the browser", async () => {
+  const link = (name: string) => page.locator(`.acard.app-${name} .af`).getByRole('link');
   // the browser, stood in for: what the Launcher hands it
   await app.evaluate(({shell}) => {
     const g = globalThis as {opened?: string[]};
     g.opened = [];
     shell.openExternal = async url => void g.opened!.push(url);
   });
-  for (const [i, link] of links.entries()) {
-    await expect(link).toHaveText(addresses[i]);
-    await expect(link).toHaveAttribute('title', addresses[i]);
-    await link.click();
+  for (const a of listed) {
+    await expect(link(a.name)).toHaveText(address(a.repo));
+    await expect(link(a.name)).toHaveAttribute('title', address(a.repo));
   }
-  await expect.poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened)).toEqual(addresses.map(a => `https://${a}`));
+  await link('harbor').click();
+  await link('julix').click();
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened))
+    .toEqual(['https://github.com/x/harbor', 'https://github.com/paperboatlab/julix']);
   expect(app.windows()).toHaveLength(1); // no window of its own
-  // at the window's smallest and at a wide one: one line, within its card, cut with an ellipsis where it is too long
+  // each part of an address (to its slash): on one line, cut or not, and inside its card
+  const parts = (name: string) =>
+    link(name)
+      .locator('span')
+      .evaluateAll(spans =>
+        spans.map(e => {
+          const card = e.closest('.acard')!.getBoundingClientRect(),
+            box = e.getBoundingClientRect();
+          return {
+            text: e.textContent,
+            top: Math.round(box.top),
+            oneLine: box.height < 2 * parseFloat(getComputedStyle(e).fontSize),
+            inside: box.left >= card.left && box.right <= card.right,
+            cut: e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis',
+          };
+        }),
+      );
+  // at the window's smallest, at the tests' middle width and at a wide one
   for (const width of [960, 1100, 1440]) {
     await page.setViewportSize({width, height: 900});
-    for (const link of links)
+    for (const a of ours) {
+      const got = await parts(a.name);
+      expect(got.at(-1)?.text, `${width} px`).toBe(a.name);
       expect(
-        await link.evaluate(e => {
-          const card = e.closest('.acard')!;
-          const oneLine = e.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(e).fontSize);
-          return oneLine && e.getBoundingClientRect().right <= card.getBoundingClientRect().right;
-        }),
+        got.map(p => [p.text, p.oneLine, p.inside, p.cut]),
         `${width} px`,
-      ).toBe(true);
-    expect(await links[1].evaluate(e => [getComputedStyle(e).textOverflow, e.scrollWidth > e.clientWidth]), `${width} px`).toEqual([
-      'ellipsis',
-      true,
+      ).toEqual(got.map(p => [p.text, true, true, false])); // all of it, no part broken
+      // two lines at most where a line holds "github.com/paperboatlab/"; the narrowest cards take three
+      if (width > 960) expect(new Set(got.map(p => p.top)).size, `${a.name} at ${width} px: its lines`).toBeLessThanOrEqual(2);
+    }
+    // a part longer than the line is the one that is cut
+    expect(
+      (await parts('quay')).map(p => [p.text, p.inside, p.cut]),
+      `${width} px`,
+    ).toEqual([
+      ['github.com/', true, false],
+      ['paperboatlab/', true, false],
+      [long, true, true],
     ]);
     expect(await page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth), `${width} px`).toBe(0);
+    await shot(`from-${width}`);
   }
-  await shot('from');
 });
 
 test("a card's package opens on the Packages page, the packages with an app first (Your apps); Open on the Apps page comes back", async () => {
