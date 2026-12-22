@@ -3,7 +3,24 @@
 // (`Location` + `Open in file explorer` + `HubOverview` 5-category pie chart and recent modifications).
 
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {AskDialog, Dialog, formatBytes, Icon, Key, Pill, Spinner, Switch, Tabs, Tag, type Ask} from '@paperboatlab/ui';
+import {
+  AskDialog,
+  Dialog,
+  formatBytes,
+  Icon,
+  ItemList,
+  Key,
+  Panel,
+  Pill,
+  Spinner,
+  Switch,
+  Tabs,
+  Tag,
+  useDismiss,
+  usePanelFit,
+  type Ask,
+  type PanelsHidden,
+} from '@paperboatlab/ui';
 import {
   HubOverview,
   HubSettings,
@@ -90,7 +107,10 @@ const st = (h: HubInfo) => {
 const KEEP = {'90d': '90 days', '1y': '1 year', always: 'always'};
 // a file or folder as typed is a name: one that starts with a dash is not an option of the command
 const literal = (name: string) => q(name.startsWith('-') ? `./${name}` : name);
-const selectionKey = (s: Selection | null): string => (!s ? '' : s.kind === 'local' ? `local:${s.id}` : `remote:${s.url}`);
+/** The hub list's width. */
+const LIST = 312;
+/** What the list and the view don't share of the window: the dialog's margins and its edges, the bay's gutter, edges and padding. */
+const around = (width: number) => width - Math.min(1060, width - 32) + 46;
 
 export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
   const {
@@ -133,6 +153,12 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
   const [connectOpen, setConnectOpen] = useState(false);
   const [openingFolder, setOpeningFolder] = useState(false);
   const [rev, setRev] = useState(0);
+  // the list folds to its slim bar when the view would get less than 420 px beside it, and then opens over the view
+  const [hidden, setHidden] = useState<PanelsHidden>({hubs: false});
+  const fit = usePanelFit({hidden, onHidden: setHidden, panels: {hubs: LIST}, main: 420, fixed: around});
+  const frame = useRef<HTMLDivElement>(null);
+  // Escape folds a list that lies over the view before it closes the window
+  useDismiss(frame, () => fit.fold('hubs'), {enabled: fit.overlay === 'hubs', counts: () => false});
 
   // Race-free guards for switching between hubs.
   const requestIdRef = useRef(0);
@@ -369,63 +395,63 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
       : (remoteProbes[r.url] ?? {connectivity: 'available', authRequired: false});
 
   const totalCount = (list?.length ?? 0) + savedRemoteHubs.length;
+  const mark = <Icon name="hub" size={18} />;
 
   return (
-    <div className="main">
-      <section className="panel" aria-label="Hubs">
-        <div className="phead">
-          <span className="count">{list ? `${totalCount} known` : ''}</span>
-        </div>
-        <div className="list-keys">
-          <Key size="sm" kind="primary" icon="add" onClick={newHub}>
-            New hub…
-          </Key>
-          <Key size="sm" icon="folder-opened" onClick={addHub}>
-            Add a hub folder…
-          </Key>
-          <Key size="sm" icon="hub" onClick={() => setConnectOpen(true)}>
-            Connect to remote hub…
-          </Key>
-        </div>
-        <div className="scroll">
-          <div className="item-list" role="listbox" aria-label="Hubs">
-            {list?.length === 0 && savedRemoteHubs.length === 0 && (
-              <p className="empty-note">No hubs yet. Make one, add a folder, or connect to a remote hub.</p>
-            )}
-            {list && list.length > 0 && (
-              <div role="group" aria-label="Local hubs">
-                {savedRemoteHubs.length > 0 && <div className="item-group">Local hubs</div>}
-                {list.map(x => {
-                  const active = isLocalActive(x);
-                  return (
-                    <div
-                      key={x.id}
-                      className="item-row"
-                      role="option"
-                      aria-selected={selectionKey(pick) === `local:${x.id}` || (!pick && x === selectedLocal)}
-                      tabIndex={0}
-                      onClick={() => setPick({kind: 'local', id: x.id})}
-                      onKeyDown={e => e.key === 'Enter' && setPick({kind: 'local', id: x.id})}
-                    >
-                      <span className="item-mark">
-                        <Icon name="hub" size={18} />
-                      </span>
-                      <span className="item-row-name">
-                        <b>{x.name}</b>
-                        <small>
-                          {PLACE_NAMES[x.place]} · {st(x)}
-                        </small>
-                      </span>
-                      {active ? <Pill state="live" label="active" /> : <span />}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {savedRemoteHubs.length > 0 && (
-              <div role="group" aria-label="Remote hubs">
-                <div className="item-group">Remote hubs</div>
-                {savedRemoteHubs.map(r => {
+    <div className="hubs-ws" ref={frame}>
+      <Panel
+        side="left"
+        name="Hubs"
+        showName={false}
+        icon="hub"
+        width={LIST}
+        count={list ? `${totalCount} known` : ''}
+        tools={
+          <>
+            <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={newHub} />
+            <Key size="sm" kind="quiet" round icon="folder-opened" label="Add a hub folder…" onClick={addHub} />
+            <Key size="sm" kind="quiet" round icon="hub" label="Connect to remote hub…" onClick={() => setConnectOpen(true)} />
+          </>
+        }
+        {...fit.panel('hubs')}
+      >
+        <div className="item-list">
+          {list?.length === 0 && savedRemoteHubs.length === 0 && (
+            <p className="empty-note">No hubs yet. Make one, add a folder, or connect to a remote hub.</p>
+          )}
+          {list && list.length > 0 && (
+            <>
+              {savedRemoteHubs.length > 0 && <div className="item-group">Local hubs</div>}
+              <ItemList
+                label={savedRemoteHubs.length > 0 ? 'Local hubs' : 'Hubs'}
+                flush
+                single
+                chosen={selectedLocal ? [selectedLocal.id] : []}
+                onChoose={(_, id) => setPick({kind: 'local', id})}
+                items={list.map(x => ({
+                  id: x.id,
+                  mark,
+                  name: x.name,
+                  sub: (
+                    <>
+                      {PLACE_NAMES[x.place]} · {st(x)}
+                    </>
+                  ),
+                  end: isLocalActive(x) && <Pill state="live" label="active" />,
+                }))}
+              />
+            </>
+          )}
+          {savedRemoteHubs.length > 0 && (
+            <>
+              <div className="item-group">Remote hubs</div>
+              <ItemList
+                label="Remote hubs"
+                flush
+                single
+                chosen={selectedRemote ? [selectedRemote.url] : []}
+                onChoose={(_, url) => setPick({kind: 'remote', url})}
+                items={savedRemoteHubs.map(r => {
                   const active = isRemoteActive(r);
                   const probe = remoteStatusFor(r);
                   const pillState =
@@ -444,36 +470,51 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                         : active
                           ? 'active'
                           : 'saved';
-                  return (
-                    <div
-                      key={r.url}
-                      className="item-row"
-                      role="option"
-                      aria-selected={selectedRemote?.url === r.url}
-                      tabIndex={0}
-                      onClick={() => setPick({kind: 'remote', url: r.url})}
-                      onKeyDown={e => e.key === 'Enter' && setPick({kind: 'remote', url: r.url})}
-                    >
-                      <span className="item-mark">
-                        <Icon name="hub" size={18} />
-                      </span>
-                      <span className="item-row-name">
-                        <b>{r.name}</b>
-                        <small>remote · {remoteHostLabel(r.url)}</small>
-                      </span>
-                      <Pill state={pillState} label={pillLabel} />
-                    </div>
-                  );
+                  return {
+                    id: r.url,
+                    mark,
+                    name: r.name,
+                    sub: `remote · ${remoteHostLabel(r.url)}`,
+                    end: <Pill state={pillState} label={pillLabel} />,
+                  };
                 })}
-              </div>
-            )}
-          </div>
+              />
+            </>
+          )}
         </div>
-      </section>
+      </Panel>
 
-      <div className="bay">
+      <div className="bay" data-main>
         {selectedLocal && (
-          <section className="panel" aria-label={selectedLocal.name}>
+          <Panel
+            name={selectedLocal.name}
+            showName={false}
+            fill
+            head={
+              <Tabs
+                label="Hub"
+                value={tab}
+                onChange={setTab}
+                tabs={[
+                  {value: 'overview', label: 'Overview'},
+                  {value: 'history', label: 'History', count: versions?.length || undefined},
+                  {value: 'settings', label: 'Settings'},
+                ]}
+              />
+            }
+            tools={
+              <Key
+                size="sm"
+                kind="quiet"
+                icon="a-console"
+                onClick={() => setCli(c => !c)}
+                aria-pressed={cli}
+                title="Show the command behind each control"
+              >
+                Commands
+              </Key>
+            }
+          >
             <div className="detail-head">
               <span className="item-mark big">
                 <Icon name="hub" size={24} />
@@ -523,29 +564,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                   </Key>
                 )}
               </span>
-            </div>
-
-            <div className="hub-tabs">
-              <Tabs
-                label="Hub"
-                value={tab}
-                onChange={setTab}
-                tabs={[
-                  {value: 'overview', label: 'Overview'},
-                  {value: 'history', label: 'History', count: versions?.length || undefined},
-                  {value: 'settings', label: 'Settings'},
-                ]}
-              />
-              <Key
-                size="sm"
-                kind="quiet"
-                icon="a-console"
-                onClick={() => setCli(c => !c)}
-                aria-pressed={cli}
-                title="Show the command behind each control"
-              >
-                Commands
-              </Key>
             </div>
 
             <div className="scroll">
@@ -799,7 +817,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 )}
               </div>
             </div>
-          </section>
+          </Panel>
         )}
 
         {!selectedLocal && selectedRemote && (

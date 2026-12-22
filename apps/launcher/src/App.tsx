@@ -379,7 +379,14 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
         {hubManagerOpen && (
           <HelpScope id={HELP.hubs}>
-            <Dialog help={HELP.hubs} title="Hubs" className="tall hubs-dialog" onClose={() => setHubManagerOpen(false)}>
+            <Dialog
+              help={HELP.hubs}
+              title="Hubs"
+              className="tall hubs-dialog frame"
+              // the list's first key, or, folded in a narrow window, the bar that shows the list
+              focus=".hubs-ws .panel.side:not(.hidden) .tools .key, .hubs-ws .panel-slim"
+              onClose={() => setHubManagerOpen(false)}
+            >
               <Hubs show={show} onClose={() => setHubManagerOpen(false)} />
             </Dialog>
           </HelpScope>
