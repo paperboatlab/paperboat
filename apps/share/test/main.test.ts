@@ -7,7 +7,7 @@ import {once} from 'node:events';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import net from 'node:net';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const listen = (status: number) =>
@@ -90,7 +90,7 @@ async function share(t: TestContext, args: string[] = [], env: NodeJS.ProcessEnv
     });
     child.once('exit', () => fail(Error('share ended: ' + err)));
   });
-  return {out, err, grant: apps.said('grant'), cells: apps.said('cells')};
+  return {out, err, grant: apps.said('grant'), cells: apps.said('cells'), home: apps.home};
 }
 
 const warning =
@@ -99,7 +99,7 @@ const warning =
 
 test('without --run-code no app is given a way to run code', async t => {
   const s = await share(t);
-  assert.equal(s.grant, '{"execute":false}');
+  assert.equal(JSON.parse(s.grant!).execute, false);
   assert.equal(s.cells, 'none');
   assert.doesNotMatch(s.out, /Running code is on/);
   assert.equal(s.err, '');
@@ -107,11 +107,18 @@ test('without --run-code no app is given a way to run code', async t => {
 
 test('--run-code is the one permission for Julix and for cells, said above the code', async t => {
   const s = await share(t, ['--run-code']);
-  assert.equal(s.grant, '{"execute":true}');
+  assert.equal(JSON.parse(s.grant!).execute, true);
   const cells = JSON.parse(s.cells ?? '{}');
   assert.deepEqual(Object.keys(cells), ['root', 'hub', 'execute']);
   assert.equal(cells.execute, 'julia');
   assert.ok(s.out.includes(warning), s.out);
+});
+
+test("Julix is given the share's own folder for what guests run, apart from the host's runs", async t => {
+  const s = await share(t, ['--run-code']);
+  const {home} = JSON.parse(s.grant!);
+  assert.equal(dirname(home), join(s.home, 'cache', 'shares'));
+  assert.ok(existsSync(home));
 });
 
 test('the script list is gone: a host who still sets one does not give the whole hub in Julix unawares', async t => {
@@ -125,7 +132,7 @@ test('the script list is gone: a host who still sets one does not give the whole
 test('the old setting for cells allows nothing', async t => {
   const s = await share(t, [], {PAPERBOAT_SHARE_CELLS: '{"execute":"julia"}'});
   assert.equal(s.cells, 'none');
-  assert.equal(s.grant, '{"execute":false}');
+  assert.equal(JSON.parse(s.grant!).execute, false);
   assert.match(s.err, /^PAPERBOAT_SHARE_CELLS is gone/);
 });
 
