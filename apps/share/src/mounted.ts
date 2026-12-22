@@ -7,8 +7,8 @@ type Person = {session: string; actor: string; name: string; color: number};
 type Lookup = (session: string) => Person | undefined;
 export type Mounted = {port: number; token: string; bind: (lookup: Lookup) => void; close: () => void};
 // What the host lets people do there. `home` is the share's own folder: what guests run is kept there, not among the
-// host's runs.
-export type Grant = {execute: boolean; home: string};
+// host's runs. `leave`: the file types whose live text is another app's.
+export type Grant = {execute: boolean; home: string; leave?: string[]};
 export type MountShared<Backend> = (
   root: string,
   grant: Grant,

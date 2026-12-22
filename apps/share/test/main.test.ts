@@ -46,7 +46,9 @@ export async function mountShared(root, grant, authenticate) {
 `;
 
 type More = {articula?: number; example?: boolean};
-function installed(julix: 'new' | 'old', more: More) {
+// 'new' shares the hub; 'leaves' is one that can also leave a file type to another app.
+type Julix = 'leaves' | 'new' | 'old';
+function installed(julix: Julix, more: More) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'share-main-')));
   const remove = () => rmSync(dir, {recursive: true, force: true});
   const home = join(dir, 'home'),
@@ -84,7 +86,8 @@ http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[p
     'julix/server/gateway.ts',
     `import fs from 'node:fs';
 import http from 'node:http';
-${julix === 'new' ? 'export const sharesTheHub = true;' : ''}
+${julix === 'old' ? '' : 'export const sharesTheHub = true;'}
+${julix === 'leaves' ? 'export const leaves = true;' : ''}
 export async function mountShared(root: string, grant: unknown) {
   fs.writeFileSync(${JSON.stringify(join(seen, 'grant'))}, JSON.stringify(grant));
   const server = http.createServer((q, r) => r.writeHead(401).end()).listen(0, '127.0.0.1');
@@ -97,7 +100,7 @@ export async function mountShared(root: string, grant: unknown) {
   return {home, root, said, remove};
 }
 
-async function share(t: TestContext, args: string[] = [], env: NodeJS.ProcessEnv = {}, julix: 'new' | 'old' = 'new', more: More = {}) {
+async function share(t: TestContext, args: string[] = [], env: NodeJS.ProcessEnv = {}, julix: Julix = 'new', more: More = {}) {
   const apps = installed(julix, more);
   const probe = net.createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
@@ -227,7 +230,8 @@ test('a Julix that was not updated is left out and said so', async t => {
 });
 
 test('an Articula that brings no module is not in the shared hub', async t => {
-  const s = await share(t);
+  const s = await share(t, [], {}, 'leaves');
+  assert.equal(JSON.parse(s.grant!).leave, undefined);
   const cookie = await signIn(s.origin, 'Ada');
   assert.ok(!(await inHub(s.origin, cookie, 'malachite', 'note.md')).apps.some(a => a.name === 'articula'));
   assert.equal((await inHub(s.origin, cookie, 'articula', 'Pendulum.mo')).status, 400);
@@ -239,15 +243,17 @@ test('Articula is mounted on the hub with the one permission to run code', async
     [[], false],
     [['--run-code'], true],
   ] as const) {
-    const s = await share(t, [...args], {}, 'new', {articula: 401});
+    const s = await share(t, [...args], {}, 'leaves', {articula: 401});
     const {root, grant} = JSON.parse(s.said('articula')!);
     assert.deepEqual([root, grant.execute], [s.root, execute]);
     assert.equal(dirname(grant.home), join(s.home, 'cache', 'shares'));
+    // one file has one live copy: Julix is told to leave the .mo files to Articula
+    assert.deepEqual(JSON.parse(s.grant!), {...grant, leave: ['mo']});
   }
 });
 
 test('a person reaches Articula as themselves, by HTTP and both its sockets, until they sign out', async t => {
-  const s = await share(t, [], {}, 'new', {articula: 401});
+  const s = await share(t, [], {}, 'leaves', {articula: 401});
   const {origin} = s,
     base = origin + '/h/h_test/articula';
   const ada = await signIn(origin, 'Ada'),
@@ -318,7 +324,29 @@ test('a person reaches Articula as themselves, by HTTP and both its sockets, unt
 });
 
 test('an Articula that lets anyone in without signing in is not shared', async t => {
-  await assert.rejects(share(t, [], {}, 'new', {articula: 200}), /Installed Articula must require shared hub sign-in\./);
+  await assert.rejects(share(t, [], {}, 'leaves', {articula: 200}), /Installed Articula must require shared hub sign-in\./);
+});
+
+test('beside a Julix that cannot leave .mo files to it, Articula is left out and Julix stays as it was', async t => {
+  const s = await share(t, [], {}, 'new', {articula: 401});
+  assert.equal(s.said('articula'), undefined);
+  assert.equal(JSON.parse(s.grant!).leave, undefined);
+  assert.equal(s.err, 'Articula is not shared. Update Julix to share it too.\n');
+  const cookie = await signIn(s.origin, 'Ada');
+  const apps = (await inHub(s.origin, cookie, 'julix', 'one.jl')).apps.map(a => a.name);
+  assert.ok(apps.includes('julix') && !apps.includes('articula'));
+});
+
+test('a Julix that is not in the share holds nothing of Articula back', async t => {
+  for (const [julix, env] of [
+    ['old', {}],
+    ['new', {PAPERBOAT_SHARE_JULIX: '{"files":["one.jl"]}'}],
+  ] as const) {
+    const s = await share(t, [], env, julix, {articula: 401});
+    assert.ok(s.said('articula'), s.err);
+    assert.equal(s.grant, undefined);
+    assert.doesNotMatch(s.err, /Articula/);
+  }
 });
 
 test('a read-only example is not shared in Articula', async t => {
