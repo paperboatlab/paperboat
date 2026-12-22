@@ -4,7 +4,8 @@
 // [--title <t>]` (what `paperboat app open` runs) opens an app's window in the running Launcher; `--page <page>
 // [--runtime <name>]` (`paperboat launcher`: an app's Manage runtimes…) opens or focuses the Launcher's window on
 // that page. A results file (`paperboat-launcher x.pbr`, the desktop's Open with) opens in the app that wrote it
-// (results.ts). No logic of its own.
+// (results.ts). A remote hub's app window looks like a local one, and its page gets only the window's keys
+// (remote-preload.ts). No logic of its own.
 
 import {
   app,
@@ -12,6 +13,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  nativeTheme,
   session,
   shell,
   type IpcMainEvent,
@@ -188,12 +190,22 @@ const PAPERBOAT_HOME =
   (process.platform === 'win32' && process.env.LOCALAPPDATA
     ? join(process.env.LOCALAPPDATA, 'paperboat')
     : join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'paperboat'));
-const keepMinutes = () => {
+const readSettings = (): unknown => {
   try {
-    return keepMinutesOf(JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8')));
+    return JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8'));
   } catch {
-    return keepMinutesOf(null); // no settings.json yet, or a broken one
+    return null; // no settings.json yet, or a broken one
   }
+};
+const keepMinutes = () => keepMinutesOf(readSettings());
+// this computer's theme and size. A remote hub's page is never given the settings: its window is shown with them
+// instead, the theme as the system's light or dark and the size as the window's zoom
+const look = (): {theme: 'light' | 'dark' | 'system'; scale: number} => {
+  const s = (readSettings() ?? {}) as {theme?: unknown; scale?: unknown};
+  return {
+    theme: s.theme === 'light' ? 'light' : s.theme === 'dark' ? 'dark' : 'system',
+    scale: s.scale === 0.75 ? 0.75 : s.scale === 1.25 ? 1.25 : 1,
+  };
 };
 const leftBehind = new Map<string, NodeJS.Timeout>(); // origin → its delayed stop
 function morphedAway(origin: string) {
@@ -207,13 +219,13 @@ function morphedAway(origin: string) {
 // at once (an app's window hears it from its own server); once its writes settle
 let settingsSoon: NodeJS.Timeout | undefined;
 const sendSettings = () => {
-  let raw: unknown = {};
-  try {
-    raw = JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8'));
-  } catch {
-    /* none yet, or mid-write: the next change sends it */
+  const raw = readSettings() ?? {}; // none yet, or mid-write: the next change sends it
+  nativeTheme.themeSource = look().theme;
+  for (const w of BrowserWindow.getAllWindows()) {
+    const id = w.webContents.id;
+    if (!appPages.has(id)) w.webContents.send('launcher:settings', raw);
+    else if (remoteAppPages.has(id)) zoom(w, chosen.get(id) ?? 1);
   }
-  for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:settings', raw);
 };
 try {
   mkdirSync(PAPERBOAT_HOME, {recursive: true});
@@ -228,9 +240,22 @@ app.on('before-quit', () => {
   for (const [origin, timer] of leftBehind) clearTimeout(timer), leftBehind.delete(origin), lastClosed(origin);
 });
 
-// a window's least size at Default; the scale widens it (win:zoom)
+// a window's least size at Default; the scale widens it (zoom)
 const MIN_WIDTH = 960,
   MIN_HEIGHT = 600;
+
+const chosen = new Map<number, number>(); // remote hub windows: webContents id → the size its page last asked for
+// the interface scale: the page zooms, and the window's least width with it, so the page never lays out narrower
+// than at Default (Large keeps the bar's window keys in sight)
+function zoom(w: BrowserWindow, asked: number) {
+  // a remote hub's page has no size of this computer's to start from: its Default is that size
+  const factor = asked === 1 && remoteAppPages.has(w.webContents.id) ? look().scale : asked,
+    least = Math.round(MIN_WIDTH * factor);
+  w.webContents.setZoomFactor(factor);
+  w.setMinimumSize(least, MIN_HEIGHT);
+  const [width, height] = w.getSize();
+  if (width < least && !w.isMaximized()) w.setSize(least, height);
+}
 
 function window(url: string, opts: {title: string; app?: boolean; partition?: string; remote?: boolean; query?: Record<string, string>}) {
   const desktop = process.env.CHROME_DESKTOP,
@@ -245,10 +270,10 @@ function window(url: string, opts: {title: string; app?: boolean; partition?: st
     minHeight: MIN_HEIGHT,
     backgroundColor: '#f6f6f2',
     // no system title bar: the page's bar is it (the kit's WindowKeys); macOS keeps its lights, inside the bar
-    titleBarStyle: opts.remote ? 'default' : 'hidden',
-    ...(process.platform === 'darwin' && !opts.remote ? {trafficLightPosition: {x: 16, y: 22}} : {}),
+    titleBarStyle: 'hidden',
+    ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 16, y: 22}} : {}),
     webPreferences: {
-      ...(opts.remote ? {} : {preload: join(__dirname, opts.app ? 'app-preload.cjs' : 'preload.cjs')}),
+      preload: join(__dirname, opts.remote ? 'remote-preload.cjs' : opts.app ? 'app-preload.cjs' : 'preload.cjs'),
       ...(opts.partition ? {partition: opts.partition} : {}),
       contextIsolation: true,
       sandbox: true,
@@ -268,7 +293,10 @@ function window(url: string, opts: {title: string; app?: boolean; partition?: st
     w.on('closed', () => {
       appPages.delete(id);
       remoteAppPages.delete(id);
+      chosen.delete(id);
     });
+    // each page starts at this computer's size; one that has its own then asks for it (win:zoom)
+    w.webContents.on('did-navigate', () => (chosen.delete(id), zoom(w, 1)));
   } else if (opts.app) {
     const id = w.webContents.id;
     appPages.add(id);
@@ -291,6 +319,8 @@ function window(url: string, opts: {title: string; app?: boolean; partition?: st
       morphedAway(was);
       void sessionOf(origin).then(s => s && !w.isDestroyed() && w.setIcon(iconFor(s.app)));
     });
+  }
+  if (opts.app) {
     // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it
     w.webContents.on('will-prevent-unload', e => {
       const close =
@@ -694,25 +724,23 @@ ipcMain.handle('pb:folder', async (e, title: string) => {
   return r.canceled ? null : r.filePaths[0];
 });
 
-// every page's own window keys (WindowKeys): only the window the page is in
-const own = (e: IpcMainEvent | IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender);
+// every page's own window keys (WindowKeys): only the window the page is in, and only the page itself, never a
+// frame in it
+const own = (e: IpcMainEvent | IpcMainInvokeEvent) =>
+  e.senderFrame && !e.senderFrame.parent ? BrowserWindow.fromWebContents(e.sender) : null;
 ipcMain.on('win:minimize', e => own(e)?.minimize());
 ipcMain.on('win:maximize', e => {
   const w = own(e);
   if (w) w.isMaximized() ? w.unmaximize() : w.maximize();
 });
 ipcMain.on('win:close', e => own(e)?.close());
-// the interface scale (the kit's useScale): the page zooms, and the window's least width with it, so the page
-// never lays out narrower than at Default (Large keeps the bar's window keys in sight)
+// the interface scale (the kit's useScale)
 ipcMain.on('win:zoom', (e, factor: unknown) => {
   if (factor !== 0.75 && factor !== 1 && factor !== 1.25) return;
-  e.sender.setZoomFactor(factor);
-  const w = own(e),
-    least = Math.round(MIN_WIDTH * factor);
+  const w = own(e);
   if (!w) return;
-  w.setMinimumSize(least, MIN_HEIGHT);
-  const [width, height] = w.getSize();
-  if (width < least && !w.isMaximized()) w.setSize(least, height);
+  if (remoteAppPages.has(e.sender.id)) chosen.set(e.sender.id, factor);
+  zoom(w, factor);
 });
 ipcMain.handle('win:is-maximized', e => own(e)?.isMaximized() ?? false);
 
@@ -792,6 +820,7 @@ else {
     w.focus();
   });
   app.whenReady().then(() => {
+    nativeTheme.themeSource = look().theme;
     // Screenshot and annotate (the kit's): a page's getDisplayMedia shares its own window, without a picker;
     // never another window, the screen, or an iframe's embedder (displayMedia.ts). null refuses
     session.defaultSession.setDisplayMediaRequestHandler((request, grant) => {
