@@ -74,23 +74,23 @@ async function start() {
         throw Error('Expected a current private token-protected station');
     }
   }
-  // Only `paperboat share --julia` lets guests run Julia, in Julix and in Malachite's cells: no setting, hub file or
+  // Only `paperboat share --run-code` lets guests run code, in Julix and in Malachite's cells: no setting, hub file or
   // request does. The settings that did are taken out of what the apps are given.
-  const julia = process.argv.slice(3).includes('--julia');
+  const runCode = process.argv.slice(3).includes('--run-code');
   const list = process.env.PAPERBOAT_SHARE_JULIX,
     cells = process.env.PAPERBOAT_SHARE_CELLS;
   delete process.env.PAPERBOAT_SHARE_JULIX;
   delete process.env.PAPERBOAT_SHARE_CELLS;
   const example = exampleAbove(root);
-  if (julia && example) throw Error('A read-only example runs no Julia for guests.');
+  if (runCode && example) throw Error('A read-only example runs no code for guests.');
   if (cells !== undefined)
-    console.error('PAPERBOAT_SHARE_CELLS is gone: only --julia lets guests run Julia, any code on this computer. Unset it.');
+    console.error('PAPERBOAT_SHARE_CELLS is gone: only --run-code lets guests run code, any code on this computer. Unset it.');
   if (list !== undefined)
     console.error(
-      'Julix is not shared: the script list is gone. Unset PAPERBOAT_SHARE_JULIX to share the whole hub, and add --julia only if guests may run any code on this computer.',
+      'Julix is not shared: the script list is gone. Unset PAPERBOAT_SHARE_JULIX to share the whole hub, and add --run-code only if guests may run any code on this computer.',
     );
   else if (existsSync(join(apps, 'julix/server/gateway.ts')) && !example) {
-    julix = await startJulix(apps, root, hub.id, julia);
+    julix = await startJulix(apps, root, hub.id, runCode);
     if (!julix) console.error('Julix is not shared. Update Julix to share it.');
   }
   const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
@@ -144,7 +144,7 @@ async function start() {
     });
   }
   run(process.execPath, [join(mal, 'server/main.ts'), root, '--port', String(ports.malachite)], true, {
-    PAPERBOAT_SHARE_CELLS: julia ? JSON.stringify({root, hub: hub.id, execute: 'julia'}) : undefined,
+    PAPERBOAT_SHARE_CELLS: runCode ? JSON.stringify({root, hub: hub.id, execute: 'julia'}) : undefined,
   });
   run(join(simp, 'bin/simplicial-engine'), ['web', 'start', '--host', host, '--port', String(ports.simplicial), '--folder', root], true);
   run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
@@ -162,8 +162,8 @@ async function start() {
   server.listen(port, host);
   await once(server, 'listening');
   console.log('Shared hub', origin + '/h/' + hub.id + '/');
-  if (julia) {
-    console.log('Julia is on: anyone who signs in can run any code on this computer, as your user.');
+  if (runCode) {
+    console.log('Running code is on: anyone who signs in can run any code on this computer, as your user.');
     console.log('Give the code only to people you trust with this computer.');
   }
   console.log('Developer code', process.stdout.isTTY ? spoken(code) : 'in ' + codeFile(root));

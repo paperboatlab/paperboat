@@ -517,9 +517,9 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.share"
 name = "share"
-args = "<hub folder> [--julia]"
+args = "<hub folder> [--run-code]"
 desc = "Serve a shared hub on loopback with one sign-in for its apps"
-flags = ["--julia  Guests may run Julia: any code on this computer, as your user."]
+flags = ["--run-code  Guests may run code: Julia and Modelica, any code on this computer, as your user."]
 group = "Paperboat"
 
 [[command]]

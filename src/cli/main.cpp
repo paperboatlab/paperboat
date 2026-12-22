@@ -8897,16 +8897,16 @@ bool group_help(const std::string& w, bool json_out) {
 
 int share_hub(Args& a) {
   if (a.pos.size() != 1 || a.json_out) {
-    std::cerr << "usage: paperboat share <hub folder> [--julia]\n";
+    std::cerr << "usage: paperboat share <hub folder> [--run-code]\n";
     return 2;
   }
-  const char* julia = a.has("--julia") ? "--julia" : nullptr;  // without it the list of arguments ends at the folder
+  const char* run = a.has("--run-code") ? "--run-code" : nullptr;  // without it the list of arguments ends at the folder
   const auto prefix = paths::exe_dir().parent_path();
   for (const auto& script : {prefix / "share/paperboat/share/main.mjs", prefix / "apps/share/dist/main.mjs"}) {
     if (!fs::is_regular_file(script)) continue;
     ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
     ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
-    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), julia, static_cast<char*>(nullptr));
+    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), run, static_cast<char*>(nullptr));
     break;
   }
   std::cerr << "paperboat: sharing needs the shared hub server and Node 22.18 or later\n";

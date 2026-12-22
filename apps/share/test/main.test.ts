@@ -1,4 +1,4 @@
-// What `paperboat share` gives the apps it starts, with and without --julia and with the settings that are gone:
+// What `paperboat share` gives the apps it starts, with and without --run-code and with the settings that are gone:
 // the real entry, with stand-ins for the installed apps that say what they were given.
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
@@ -94,19 +94,19 @@ async function share(t: TestContext, args: string[] = [], env: NodeJS.ProcessEnv
 }
 
 const warning =
-  'Julia is on: anyone who signs in can run any code on this computer, as your user.\n' +
+  'Running code is on: anyone who signs in can run any code on this computer, as your user.\n' +
   'Give the code only to people you trust with this computer.\nDeveloper code';
 
-test('without --julia no app is given a way to run code', async t => {
+test('without --run-code no app is given a way to run code', async t => {
   const s = await share(t);
   assert.equal(s.grant, '{"execute":false}');
   assert.equal(s.cells, 'none');
-  assert.doesNotMatch(s.out, /Julia is on/);
+  assert.doesNotMatch(s.out, /Running code is on/);
   assert.equal(s.err, '');
 });
 
-test('--julia is the one permission for Julix and for cells, said above the code', async t => {
-  const s = await share(t, ['--julia']);
+test('--run-code is the one permission for Julix and for cells, said above the code', async t => {
+  const s = await share(t, ['--run-code']);
   assert.equal(s.grant, '{"execute":true}');
   const cells = JSON.parse(s.cells ?? '{}');
   assert.deepEqual(Object.keys(cells), ['root', 'hub', 'execute']);
@@ -115,7 +115,7 @@ test('--julia is the one permission for Julix and for cells, said above the code
 });
 
 test('the script list is gone: a host who still sets one does not give the whole hub in Julix unawares', async t => {
-  for (const args of [[], ['--julia']]) {
+  for (const args of [[], ['--run-code']]) {
     const s = await share(t, args, {PAPERBOAT_SHARE_JULIX: '{"files":["one.jl"]}'});
     assert.equal(s.grant, undefined);
     assert.match(s.err, /^Julix is not shared: the script list is gone\. Unset PAPERBOAT_SHARE_JULIX /);
@@ -130,7 +130,7 @@ test('the old setting for cells allows nothing', async t => {
 });
 
 test('a Julix that was not updated is left out and said so', async t => {
-  const s = await share(t, ['--julia'], {}, 'old');
+  const s = await share(t, ['--run-code'], {}, 'old');
   assert.equal(s.grant, undefined);
   assert.equal(s.err, 'Julix is not shared. Update Julix to share it.\n');
 });

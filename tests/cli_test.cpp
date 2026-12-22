@@ -117,11 +117,11 @@ TEST_CASE("help lists every command of the registry", "[cli]") {
   CHECK(j.size() == reg["command"].as_array()->size());  // the TUI's own commands too
 }
 
-TEST_CASE("share says what --julia gives", "[cli]") {
+TEST_CASE("share says what --run-code gives", "[cli]") {
   const auto help = cli({"help", "share"});
   REQUIRE(help.ok());
-  CHECK_THAT(help.stdout_text, ContainsSubstring("paperboat share <hub folder> [--julia]\n"));
-  CHECK_THAT(help.stdout_text, ContainsSubstring("\n  --julia  Guests may run Julia: any code on this computer, as your user.\n"));
+  CHECK_THAT(help.stdout_text, ContainsSubstring("paperboat share <hub folder> [--run-code]\n"));
+  CHECK_THAT(help.stdout_text, ContainsSubstring("\n  --run-code  Guests may run code: Julia and Modelica, any code on this computer, as your user.\n"));
   CHECK(cli({"share"}).exit_code == 2);
 }
 
