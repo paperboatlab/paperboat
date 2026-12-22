@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
 
 # A pull request and the merge queue run the quick jobs and `ready`, at most 10 minutes; main, a tag and Run workflow run
-# everything, the slow jobs too (those with an `if:` on the event; Run workflow on a branch is how to run them before a
-# merge).
+# the slow jobs too (those with an `if:` on the event; Run workflow on a branch is how to run them before a merge). The
+# macOS jobs run for a tag and Run workflow alone: GitHub rarely has a Mac, and a run waiting for one holds up the next.
 
 # A pull request's newer push cancels its older run. A running run of main is never cancelled: GitHub keeps one more
 # waiting, and a newer one takes its place, so several merges get one full run. A tag's and a queue entry's run is its
@@ -314,9 +314,9 @@ jobs:
           path: ~/.cache/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
   # install.md's macOS quarantine lines run without an error, on a quarantined and an unquarantined download. macOS
-  # runners are few: no macOS job runs on a pull request or in the merge queue
+  # runners are few: no macOS job runs on a pull request, in the merge queue or on a push to main
   docs-macos:
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
     runs-on: macos-15
     timeout-minutes: 5
     steps:
@@ -325,7 +325,7 @@ jobs:
   # The host on macOS (arm64), against the SDK built there, on the Linux job's modules
   station-host-macos:
     needs: station-host
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
     runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
     timeout-minutes: 30  # 4 to 10 with the SDK cached
     env:
