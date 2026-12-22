@@ -44,6 +44,13 @@ function pick(headers: http.IncomingHttpHeaders, keys: string[]) {
   for (const key of keys) if (headers[key] !== undefined) clean[key] = headers[key];
   return clean;
 }
+// Whose request or socket this is, as the servers behind the gateway hear it; a browser's own such headers never pass.
+const person = (s: Session) => ({
+  'X-Paperboat-Session-Id': s.id,
+  'X-Paperboat-Person-Id': s.actor,
+  'X-Paperboat-Person-Name': encodeURIComponent(s.name),
+  'X-Paperboat-Person-Color': String(s.color),
+});
 function redirect(res: ServerResponse, location: string) {
   res.writeHead(303, {location}).end();
 }
@@ -109,6 +116,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     ];
     const launcher = createLauncherService({id: hub.id, name: hub.name, base, ports: hub.ports, token: hub.token, apps}, hub.launcher);
     const scripts = hub.julix?.files.filter(file => file.toLowerCase().endsWith('.jl')) ?? [];
+    const packageStations = () => [...(hub.packages ?? []), ...(hub.stations?.activeStations() ?? [])];
     function reserveStart(path: string, delta: number) {
       const count = (startingRoutes.get(path) ?? 0) + delta;
       if (count > 0) startingRoutes.set(path, count);
@@ -181,22 +189,20 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       sessions.delete(key);
       clearPendingSession(s.id);
       for (const close of s.close) close();
-      for (const port of Object.values(hub.ports)) {
+      // A closed socket may only be a lost network: the apps' servers and the stations are told this session is over.
+      const tell = (port: number, proof: http.OutgoingHttpHeaders) => {
         const request = http.request(
-          {
-            host,
-            port,
-            path: '/_paperboat/revoke',
-            method: 'POST',
-            headers: {'X-Paperboat-Gateway': hub.token, 'Content-Type': 'application/json'},
-          },
+          {host, port, path: '/_paperboat/revoke', method: 'POST', headers: {...proof, 'Content-Type': 'application/json'}},
           r => r.resume(),
         );
         request
           .on('error', () => {})
           .setTimeout(2000, () => request.destroy())
           .end(JSON.stringify({sessionId: s.id}));
-      }
+      };
+      for (const port of Object.values(hub.ports)) tell(port, {'X-Paperboat-Gateway': hub.token});
+      if (hub.station !== undefined) tell(hub.station, {'X-Paperboat-Station-Token': hub.token});
+      for (const station of packageStations()) tell(station.port, {'X-Paperboat-Station-Token': station.token});
     }
     function code() {
       try {
@@ -325,12 +331,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       }
       if (url.pathname.startsWith(base + '/api/launcher/')) {
         const sub = url.pathname.slice((base + '/api/launcher').length);
-        const sessionHeaders = {
-          'X-Paperboat-Session-Id': s.id,
-          'X-Paperboat-Person-Id': s.actor,
-          'X-Paperboat-Person-Name': encodeURIComponent(s.name),
-          'X-Paperboat-Person-Color': String(s.color),
-        };
+        const sessionHeaders = person(s);
         if (sub === '/health' && read) {
           sendJson(res, 200, {
             ok: true,
@@ -461,10 +462,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         'X-Paperboat-Hub-Name': encodeURIComponent(hub.name),
         'X-Paperboat-Base': mount,
         'X-Paperboat-Hub-Base': base,
-        'X-Paperboat-Session-Id': s.id,
-        'X-Paperboat-Person-Id': s.actor,
-        'X-Paperboat-Person-Name': encodeURIComponent(s.name),
-        'X-Paperboat-Person-Color': String(s.color),
+        ...person(s),
       });
       if (app === 'julix') {
         headers['X-Paperboat-Gateway'] = hub.julix!.token;
@@ -518,9 +516,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       const script = hub.julix && req.url?.startsWith(base + '/julix/') ? req.url.slice((base + '/julix').length) : '';
       const julix = /^\/socket\?window=[a-f0-9-]{36}$/.test(script) ? hub.julix : undefined;
       const prefix = base + '/simplicial/ws/station/';
-      const packaged = [...(hub.packages ?? []), ...(hub.stations?.activeStations() ?? [])].find(
-        packageStation => req.url === prefix + packageStation.port,
-      );
+      const packaged = packageStations().find(packageStation => req.url === prefix + packageStation.port);
       const scratchpad = hub.station !== undefined && req.url === prefix + hub.station;
       const station = packaged?.port ?? (scratchpad ? hub.station : undefined);
       if (!note && !julix && (!station || (packaged && !packaged.current()))) return socket.destroy();
@@ -539,7 +535,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           ...(julix ? {Origin: 'http://' + host + ':' + julix.port} : {}),
           ...(note || julix
             ? {'X-Paperboat-Gateway': julix?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id, 'X-Paperboat-Session-Id': s.id}
-            : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
+            : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, ...person(s), Origin: 'http://127.0.0.1:' + station}),
         },
       });
       let stopped = false;
