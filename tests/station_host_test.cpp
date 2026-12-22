@@ -9,7 +9,7 @@
 #include <ixwebsocket/IXWebSocket.h>
 #include <nlohmann/json.hpp>
 
-#include PAPERBOAT_PBR_RESULTS_HEADER
+#include <paperboat/pbr/results.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -120,10 +120,13 @@ std::vector<json> of_type(const std::vector<json>& messages, const std::string& 
   return out;
 }
 
-paperboat::ProcessResult headless(const fs::path& module, const fs::path& descriptor, std::vector<std::string> more = {}) {
+paperboat::ProcessResult headless(const fs::path& module, const fs::path& descriptor, std::vector<std::string> more = {},
+                                  const std::vector<std::pair<std::string, std::string>>& vars = {}) {
   std::vector<std::string> args = {kHost.string(), "--module", module.string(), "--descriptor", descriptor.string(), "--run"};
   args.insert(args.end(), more.begin(), more.end());
-  return ProcessRunner::run_sync(args, {}, env(), std::chrono::seconds(60));
+  auto e = env();
+  e.insert(e.end(), vars.begin(), vars.end());
+  return ProcessRunner::run_sync(args, {}, e, std::chrono::seconds(60));
 }
 
 // The protocol's client, as the page is: every message it got, samples unbatched (a `signals` message's list)
@@ -600,7 +603,10 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
     const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     return std::pair(bytes.size(), "sha256:" + paperboat::pbr::sha256_hex(bytes));
   };
-  const auto check_result = [&](const fs::path& file) {
+  // each From series' file, once, under the name the results give it; `first` is the one whose hash comes back
+  using Named = std::vector<std::pair<std::string, fs::path>>;
+  const Named unsaved = {{"input.pbr", input}, {"second.pbr", second}};
+  const auto check_result = [&](const fs::path& file, const Named& read) {
     const paperboat::pbr::Results saved = paperboat::pbr::Results::open(file);
     const paperboat::pbr::Value* sources = saved.manifest().find("source");
     REQUIRE(sources);
@@ -613,14 +619,14 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
         if (entry->string_or("path") == path) return entry;
       return nullptr;
     };
-    for (const auto& [relative, source_file] : {std::pair{"input.pbr", input}, std::pair{"second.pbr", second}}) {
+    for (const auto& [relative, source_file] : read) {
       const auto* entry = source(relative);
       REQUIRE(entry);
       const auto [bytes, hash] = expected(source_file);
       CHECK(entry->at("bytes").as_int() == static_cast<std::int64_t>(bytes));
       CHECK(entry->string_or("sha256") == hash);
     }
-    return source("input.pbr")->string_or("sha256");
+    return source(read.front().first)->string_or("sha256");
   };
   const auto result_path = [](const json& message) {
     return home() / "cache" / "simplicial" / "runs" / message.at("results").at("spool").get<std::string>();
@@ -648,13 +654,13 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
   };
   const auto [headless_status, headless_results_path] = headless_run();
   CHECK(headless_status == 0);
-  const std::string original_hash = check_result(headless_results_path);
+  const std::string original_hash = check_result(headless_results_path, unsaved);
 
   // A changed file in the same graph must produce a new exact source hash on the next run.
   write_series(input, {0, 1}, {9, 10}, {90, 100});
   const auto [changed_status, changed_results_path] = headless_run();
   CHECK(changed_status == 0);
-  CHECK(check_result(changed_results_path) != original_hash);
+  CHECK(check_result(changed_results_path, unsaved) != original_hash);
 
   fs::remove(second);
   const auto [missing_status, missing_results_path] = headless_run();
@@ -677,8 +683,74 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
   REQUIRE(client->wait_for("run.finished", std::chrono::seconds(60)));
   const auto session_finished = of_type(client->all(), "run.finished");
   REQUIRE_FALSE(session_finished.empty());
-  check_result(result_path(session_finished.back()));
+  check_result(result_path(session_finished.back()), unsaved);
   client->ws.stop();
+
+  // A saved flow in a hub: its files are named from the hub, headless and in a session
+  const fs::path hub = area / "hub";
+  fs::create_directories(hub / ".paperboat");
+  fs::create_directories(hub / "flows");
+  fs::create_directories(hub / "data");
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "";
+  write_series(hub / "data" / "input.pbr", {0, 0, 1}, {1, 2, 3}, {11, 22, 33});
+  write_series(hub / "data" / "second.pbr", {0, 1}, {10, 20}, {110, 220});
+  const Named saved = {{"data/input.pbr", hub / "data" / "input.pbr"}, {"data/second.pbr", hub / "data" / "second.pbr"}};
+  const auto flow_reading = [](const std::string& folder) {
+    const auto block = [](const std::string& id, const std::string& type, const json& params) {
+      return json{{"id", id}, {"type", type}, {"pos", {0, 0}}, {"params", params}};
+    };
+    const auto file = [](const std::string& path) { return json{{"file", path}, {"signal", "u"}}; };
+    json edges = json::array();
+    json nodes = json::array({block("source-a", "from_series", file(folder + "input.pbr")),
+                              block("source-b", "from_series", file(folder + "second.pbr")),
+                              block("source-c", "from_series", file(folder + "input.pbr")),
+                              block("other-file-block", "probe", file("missing.pbr"))});
+    for (const std::string name : {"a", "b", "c"}) {
+      nodes.push_back(block("scope-" + name, "scope", json::object()));
+      edges.push_back({{"from", {"source-" + name, "y"}}, {"to", {"scope-" + name, "a"}}});
+    }
+    return json{{"flow", "signal"}, {"nodes", nodes}, {"edges", edges}};
+  };
+  const auto save = [&](const std::string& name, const json& flow) {
+    const fs::path psf = hub / "flows" / name;
+    std::ofstream(psf) << json({{"paperboat", 1}, {"flow", flow}}).dump(2) << '\n';
+    return psf.string();
+  };
+  const std::string flow_file = save("series.psf", flow_reading("../data/"));
+  const auto saved_headless = headless(kPageData, descriptor_path, {"--psf", flow_file});
+  INFO(saved_headless.stdout_text + saved_headless.stderr_text);
+  CHECK(saved_headless.exit_code == 0);
+  check_result(newest_result(), saved);
+
+  Live hosted(kPageData, descriptor_path);
+  auto page = hosted.connect();
+  REQUIRE(page->wait_for("graph.load"));
+  page->ws.send(json({{"type", "graph.run"}, {"graph", flow_reading("../data/")}, {"flow_file", flow_file}, {"settings", json::object()}})
+                    .dump());
+  REQUIRE(page->wait_for("run.finished", std::chrono::seconds(60)));
+  const auto page_finished = of_type(page->all(), "run.finished");
+  REQUIRE_FALSE(page_finished.empty());
+  check_result(result_path(page_finished.back()), saved);
+  page->ws.stop();
+
+  // Outside the hub: refused, whether or not there is a file there
+  for (const char* outside : {"../../station/", "../../nowhere/"}) {
+    const auto refused = headless(kPageData, descriptor_path, {"--psf", save("outside.psf", flow_reading(outside))});
+    INFO(refused.stdout_text + refused.stderr_text);
+    CHECK(refused.exit_code == 1);
+    CHECK_THAT(refused.stdout_text, ContainsSubstring("is outside the hub"));
+  }
+  // A shared station reads inside the folder it is told it shares, whatever the flow's folder says
+  const auto shared = [&](const std::string& root) {
+    std::vector<std::pair<std::string, std::string>> vars = {{"PAPERBOAT_STATION_TOKEN", "test"}};
+    if (!root.empty()) vars.emplace_back("PAPERBOAT_STATION_ROOT", root);
+    return headless(kPageData, descriptor_path, {"--psf", flow_file}, vars);
+  };
+  CHECK(shared(hub.string()).exit_code == 0);
+  const auto narrower = shared((hub / "flows").string());
+  CHECK(narrower.exit_code == 1);
+  CHECK_THAT(narrower.stdout_text, ContainsSubstring("is outside the hub"));
+  CHECK(shared("").exit_code == 1);
 }
 #endif
 

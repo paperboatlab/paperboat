@@ -540,7 +540,10 @@ export class StationLifecycle {
 
   private hostEnvironment(stationToken?: string) {
     const env: NodeJS.ProcessEnv = {PATH: process.env.PATH ?? '', PAPERBOAT_APP_DIR: this.appDir};
-    if (stationToken) env.PAPERBOAT_STATION_TOKEN = stationToken;
+    if (stationToken) {
+      env.PAPERBOAT_STATION_TOKEN = stationToken;
+      env.PAPERBOAT_STATION_ROOT = this.root; // the shared hub: the station host reads a flow's files only inside it
+    }
     for (const key of ['SystemRoot', 'WINDIR']) if (process.env[key]) env[key] = process.env[key];
     return env;
   }

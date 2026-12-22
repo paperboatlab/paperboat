@@ -3,6 +3,8 @@
 #   <dir>/simplicial  Simplicial at SIMPLICIAL_COMMIT (a commit names its content: the pin)
 #   <dir>/sdk         its native SDK, static (PAPERBOAT_SHARED_LIBS=OFF), installed: the host links its protocol
 #                     (core::Session, serve, main) and never computes with it
+#   <dir>/toml-<sha>  the toml++ CMakeLists.txt pins, which the SDK and Paperboat's build both compile: the host
+#                     links both, and two releases of it can't share a binary
 #   <dir>/modules     with the tests (not --sdk-only): Simplicial's test station (engine/tests/module-station) and
 #                     tests/station-host/hungry, nan and files built as station.wasm, with Simplicial's pinned wasi-sdk
 # and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
@@ -12,7 +14,7 @@ SIMPLICIAL_COMMIT=e7960951e041b6ce2185eef5ed1a61f0be888ae7  # v0.11.0, authentic
 SIMPLICIAL_ABI2_COMMIT=ae058b73e7b4eb7a368fdab40527a9860aeb7f7d  # v0.4.1: core::set_schema_keys, simplicial#442
 # This test-only receiver exercises the optional ABI 3 page-data exports from Simplicial PR #649. Keep the
 # unmerged revision out of the host SDK pin until that PR lands.
-SIMPLICIAL_PAGE_DATA_COMMIT=491f182cceebcdec1d32f2607726af637ce157cd
+SIMPLICIAL_PAGE_DATA_COMMIT=0f4c7212ddfe06485f5d274b8505fabb3174ac13
 here=$(cd "$(dirname "$0")/.." && pwd)
 dir=${1:?usage: scripts/station_host_sdk.sh <dir> [--sdk-only|--page-data-api]}
 mode=${2:-}
@@ -29,6 +31,19 @@ src=$dir/simplicial
 abi2_src=$dir/simplicial-abi2-fixture
 page_data_src=$dir/simplicial-page-data-fixture
 export CMAKE_GENERATOR=${CMAKE_GENERATOR:-Ninja} CMAKE_BUILD_PARALLEL_LEVEL=${JOBS:-2}
+
+toml_url=$(sed -n 's/^set(PAPERBOAT_TOML_URL \(.*\))$/\1/p' "$here/CMakeLists.txt")
+toml_sha=$(sed -n 's/^set(PAPERBOAT_TOML_SHA256 \(.*\))$/\1/p' "$here/CMakeLists.txt")
+[ -n "$toml_url" ] && [ -n "$toml_sha" ] || { echo "no toml++ pin in $here/CMakeLists.txt" >&2; exit 1; }
+toml_src=$dir/toml-${toml_sha:0:12}
+if [ ! -d "$toml_src" ]; then
+  curl -sSfL --retry 3 -o "$toml_src.tar.gz" "$toml_url"
+  if command -v sha256sum >/dev/null; then sum=$(sha256sum "$toml_src.tar.gz"); else sum=$(shasum -a 256 "$toml_src.tar.gz"); fi
+  [ "${sum%% *}" = "$toml_sha" ] || { rm -f "$toml_src.tar.gz"; echo "$toml_url: sha256 differs from the pinned one" >&2; exit 1; }
+  rm -rf "$toml_src.part" && mkdir -p "$toml_src.part"
+  tar -xzf "$toml_src.tar.gz" -C "$toml_src.part" --strip-components=1
+  mv "$toml_src.part" "$toml_src" && rm -f "$toml_src.tar.gz"
+fi
 
 if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT" ]; then
   rm -rf "$src"
@@ -67,18 +82,20 @@ elif [ "$mode" != "" ] && [ "$mode" != --sdk-only ]; then
   exit 2
 fi
 
-if [ "$(cat "$sdk_stamp" 2>/dev/null || true)" != "$sdk_commit" ]; then
+if [ "$(cat "$sdk_stamp" 2>/dev/null || true)" != "$sdk_commit $toml_sha" ]; then
   rm -rf "$sdk_prefix" "$sdk_build"
   nice -n 15 cmake -S "$sdk_source/engine" -B "$sdk_build" -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_BUILD_TESTS=OFF -DPAPERBOAT_BUILD_TOOLS=OFF \
-    -DPAPERBOAT_SHARED_LIBS=OFF -DPAPERBOAT_INSTALL=ON -DCMAKE_INSTALL_PREFIX="$sdk_prefix" ${CMAKE_OSX_DEPLOYMENT_TARGET:+-DCMAKE_OSX_DEPLOYMENT_TARGET=$CMAKE_OSX_DEPLOYMENT_TARGET} >&2
+    -DPAPERBOAT_SHARED_LIBS=OFF -DPAPERBOAT_INSTALL=ON -DCMAKE_INSTALL_PREFIX="$sdk_prefix" ${CMAKE_OSX_DEPLOYMENT_TARGET:+-DCMAKE_OSX_DEPLOYMENT_TARGET=$CMAKE_OSX_DEPLOYMENT_TARGET} \
+    -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS="$toml_src" >&2
   nice -n 15 cmake --build "$sdk_build" >&2
   nice -n 15 cmake --install "$sdk_build" >&2
   # IXWebSocket (BSD-3-Clause) is linked in too: its licence beside the others the SDK installs
   doc=$(dirname "$(find "$sdk_prefix" -path '*/doc/paperboat/LICENSE' | head -1)")
   mkdir -p "$doc/ixwebsocket" && cp "$sdk_build/_deps/ixwebsocket-src/LICENSE.txt" "$doc/ixwebsocket/"
-  echo "$sdk_commit" > "$sdk_stamp"
+  echo "$toml_sha" > "$sdk_prefix/tomlplusplus.sha256"
+  echo "$sdk_commit $toml_sha" > "$sdk_stamp"
 fi
-args=(-DPAPERBOAT_SIMPLICIAL_SDK="$sdk_prefix" -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS="$sdk_build/_deps/tomlplusplus-src")
+args=(-DPAPERBOAT_SIMPLICIAL_SDK="$sdk_prefix" -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS="$toml_src")
 if [ "$mode" = --page-data-api ]; then
   args+=(-DPAPERBOAT_TEST_PAGE_DATA_API=ON)
 fi

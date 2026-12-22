@@ -94,7 +94,6 @@ if(TARGET paperboat-station)
                           nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
     target_compile_definitions(paperboat_station_host_tests PRIVATE
       PAPERBOAT_STATION_BIN="$<TARGET_FILE:paperboat-station>"
-      PAPERBOAT_PBR_RESULTS_HEADER="${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/results.hpp"
       PAPERBOAT_TEST_STATION_MODULE="${PAPERBOAT_TEST_STATION_MODULE}"
       PAPERBOAT_TEST_STATION_DESCRIPTOR="${PAPERBOAT_TEST_STATION_DESCRIPTOR}"
       PAPERBOAT_TEST_ABI2_MODULE="${PAPERBOAT_TEST_ABI2_MODULE}"

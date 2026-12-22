@@ -3,7 +3,7 @@
 
 #include <paperboat/core/sample.hpp>
 #include <paperboat/sha256.hpp>
-#include PAPERBOAT_PBR_RESULTS_HEADER
+#include <paperboat/pbr/results.hpp>
 #include <paperboat/system.h>
 
 #include <wasi.h>
@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fstream>
@@ -482,7 +483,8 @@ void say_failed(const core::Emit& emit, const std::string& id, const std::string
 }
 
 struct PageSeriesData {
-  std::string node, file, signal, source_path, source_sha256;
+  std::string node, file, signal, source_sha256;
+  fs::path source_file;
   std::uint64_t source_bytes = 0;
   std::vector<double> times, values;
   uint32_t rows = 0, columns = 0;
@@ -570,7 +572,7 @@ SeriesSnapshot snapshot_series_source(const fs::path& source) {
     out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
     if (!out) throw std::runtime_error("cannot snapshot source bytes");
   };
-  const auto manifest = std::find_if(files.begin(), files.end(), [](const fs::path& file) { return file.filename() == "manifest.toml"; });
+  const auto manifest = std::find(files.begin(), files.end(), source / "manifest.toml");
   if (manifest == files.end()) throw std::runtime_error("the PBR source folder has no manifest.toml");
   // A folder-form PBR has no archive byte stream; the manifest's named parts followed by their exact bytes form its
   // stable source byte sequence.
@@ -586,19 +588,32 @@ bool under(const fs::path& path, const fs::path& root) {
   return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
 }
 
-fs::path series_file(const fs::path& base, const std::string& file, const std::string& node, const std::string& signal) {
-  const fs::path requested(file);
-  if (requested.empty() || requested.is_absolute())
-    throw std::runtime_error("From series " + node + ": file '" + file + "' for signal '" + signal + "' must be a relative path");
+// The hub a flow is in (the nearest folder above with .paperboat/hub.toml), else its own folder
+fs::path hub_or_folder(const fs::path& folder) {
   std::error_code ec;
-  const fs::path root = fs::canonical(base, ec);
-  if (ec || !fs::is_directory(root, ec))
-    throw std::runtime_error("From series " + node + ": cannot open file '" + file + "' for signal '" + signal + "': its project folder is unavailable");
-  const fs::path path = fs::canonical(root / requested, ec);
-  if (ec || (!fs::is_regular_file(path, ec) && !fs::is_directory(path, ec)))
-    throw std::runtime_error("From series " + node + ": cannot read file '" + file + "' for signal '" + signal + "'");
-  if (!under(path, root))
-    throw std::runtime_error("From series " + node + ": file '" + file + "' for signal '" + signal + "' leaves its project folder");
+  for (fs::path at = folder; !at.empty(); at = at.parent_path()) {
+    if (fs::is_regular_file(at / ".paperboat" / "hub.toml", ec)) return at;
+    if (at == at.parent_path()) break;
+  }
+  return folder;
+}
+
+// The file a From series names, from its flow's folder (`base`), and only inside `within`. A file outside is refused
+// before it is looked at, so the error says nothing of what is there.
+fs::path series_file(const fs::path& base, const fs::path& within, const std::string& file, const std::string& node,
+                     const std::string& signal) {
+  const std::string what = "From series " + node + ": file '" + file + "' for signal '" + signal + "'";
+  const fs::path requested(file);
+  if (requested.empty() || requested.is_absolute()) throw std::runtime_error(what + " must be a relative path");
+  std::error_code ec;
+  const fs::path from = fs::canonical(base, ec);
+  if (ec || !fs::is_directory(from, ec)) throw std::runtime_error(what + " cannot be read: its flow's folder is unavailable");
+  const fs::path root = fs::canonical(within, ec);
+  if (ec) throw std::runtime_error(what + " cannot be read: its hub is unavailable");
+  const fs::path path = fs::weakly_canonical(from / requested, ec);
+  if (ec) throw std::runtime_error(what + " cannot be read");
+  if (!under(path, root)) throw std::runtime_error(what + " is outside the hub");
+  if (!fs::is_regular_file(path, ec) && !fs::is_directory(path, ec)) throw std::runtime_error(what + " cannot be read");
   return path;
 }
 
@@ -616,12 +631,11 @@ double series_value(const pbr::Datum& value, const std::string& file, const std:
                            " has a missing or non-numeric value");
 }
 
-PageSeriesData read_page_series(const fs::path& path, std::string node, std::string file, std::string source_path,
-                                std::string signal) {
+PageSeriesData read_page_series(const fs::path& path, std::string node, std::string file, std::string signal) {
   PageSeriesData out;
   out.node = std::move(node);
   out.file = std::move(file);
-  out.source_path = std::move(source_path);
+  out.source_file = path;
   out.signal = std::move(signal);
   try {
     const SeriesSnapshot snapshot = snapshot_series_source(path);
@@ -639,14 +653,19 @@ PageSeriesData read_page_series(const fs::path& path, std::string node, std::str
     if (series.value.size() != series.t.size()) throw std::runtime_error("signal '" + out.signal + "' has inconsistent row counts");
     if (series.t.size() > std::numeric_limits<std::size_t>::max() / width)
       throw std::runtime_error("signal '" + out.signal + "' is too large for the station ABI");
-    out.rows = static_cast<uint32_t>(series.t.size());
     out.columns = static_cast<uint32_t>(width);
-    out.times = series.t;
+    out.times.reserve(series.t.size());
     out.values.reserve(series.t.size() * width);
     for (std::size_t row = 0; row < series.value.size(); ++row) {
-      if (series.value[row].size() != width) throw std::runtime_error("signal '" + out.signal + "' has inconsistent row widths");
-      for (const pbr::Datum& value : series.value[row]) out.values.push_back(series_value(value, out.file, out.signal, row));
+      const auto& cells = series.value[row];
+      if (cells.size() != width) throw std::runtime_error("signal '" + out.signal + "' has inconsistent row widths");
+      // a row of its table where only the table's other signals were sampled
+      if (std::ranges::all_of(cells, [](const pbr::Datum& v) { return std::holds_alternative<std::monostate>(v); })) continue;
+      out.times.push_back(series.t[row]);
+      for (const pbr::Datum& value : cells) out.values.push_back(series_value(value, out.file, out.signal, row));
     }
+    if (out.times.empty()) throw std::runtime_error("signal '" + out.signal + "' has no samples");
+    out.rows = static_cast<uint32_t>(out.times.size());
     const std::string interpolation = entry->string_or("interpolation", "linear");
     if (interpolation == "linear") out.interpolation = PB_TABLE_LINEAR;
     else if (interpolation == "hold" || interpolation == "zoh") out.interpolation = PB_TABLE_HOLD;
@@ -661,12 +680,23 @@ PageSeriesData read_page_series(const fs::path& path, std::string node, std::str
 
 std::vector<PageSeriesData> series_inputs(const json& graph, const fs::path& descriptor_dir, const fs::path& initial_flow) {
   if (!graph.is_object()) return {};
-  fs::path base = descriptor_dir;
+  fs::path base;  // the saved flow's folder; a flow never saved reads the station's own files
   if (const auto it = graph.find("flow_dir"); it != graph.end() && it->is_string() && !it->get<std::string>().empty()) {
     base = it->get<std::string>();
     if (!base.is_absolute()) throw std::runtime_error("the saved flow folder is not an absolute path");
   } else if (!initial_flow.empty()) {
     base = initial_flow.parent_path();
+  }
+  // A flow reads inside its hub. A shared station (PAPERBOAT_STATION_TOKEN) is told the hub by the share app
+  // (PAPERBOAT_STATION_ROOT): the folder of the flow it is sent is a guest's word.
+  fs::path within;
+  if (base.empty()) {
+    base = within = descriptor_dir;
+  } else if (std::getenv("PAPERBOAT_STATION_TOKEN")) {
+    const char* shared = std::getenv("PAPERBOAT_STATION_ROOT");
+    within = shared ? shared : "";
+  } else {
+    within = hub_or_folder(base);
   }
   std::vector<PageSeriesData> out;
   for (const auto& node : graph.value("nodes", json::array())) {
@@ -681,12 +711,8 @@ std::vector<PageSeriesData> series_inputs(const json& graph, const fs::path& des
     if (file == params.end() || !file->is_string() || signal == params.end() || !signal->is_string())
       throw std::runtime_error("From series " + id + ": file and signal must both be text values");
     const std::string file_name = file->get<std::string>(), signal_name = signal->get<std::string>();
-    const fs::path path = series_file(base, file_name, id, signal_name);
-    std::error_code ec;
-    const fs::path relative = fs::relative(path, fs::canonical(base), ec);
-    if (ec || relative.empty() || relative.is_absolute() || *relative.begin() == "..")
-      throw std::runtime_error("From series " + id + ": file '" + file_name + "' for signal '" + signal_name + "' is not a safe relative path");
-    out.push_back(read_page_series(path, id, file_name, relative.generic_string(), signal_name));
+    const fs::path path = series_file(base, within, file_name, id, signal_name);
+    out.push_back(read_page_series(path, id, file_name, signal_name));
   }
   return out;
 }
@@ -695,7 +721,7 @@ template <typename Live>
 void report_source(const Live& live, const PageSeriesData& input) {
   // Production SDKs before Simplicial #649 have no callback. The station-host integration build uses that PR head.
   if constexpr (requires { live.report_source; }) {
-    if (live.report_source) live.report_source({input.source_path, input.source_bytes, input.source_sha256});
+    if (live.report_source) live.report_source({input.source_file, input.source_bytes, input.source_sha256});
   }
 }
 

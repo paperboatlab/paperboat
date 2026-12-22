@@ -31,10 +31,12 @@ FetchContent_Declare(nlohmann_json
   DOWNLOAD_NAME json.tar.xz
   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
   FIND_PACKAGE_ARGS 3.11)
-# This is Paperboat's parser for its own runtime and PBR targets. A station SDK imports a separate, prebuilt PBR target.
+# Paperboat's TOML parser, and the one scripts/station_host_sdk.sh builds the station SDK with (it reads these two lines)
+set(PAPERBOAT_TOML_URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz)
+set(PAPERBOAT_TOML_SHA256 4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b)
 FetchContent_Declare(tomlplusplus
-  URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz
-  URL_HASH SHA256=4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
+  URL ${PAPERBOAT_TOML_URL}
+  URL_HASH SHA256=${PAPERBOAT_TOML_SHA256}
   FIND_PACKAGE_ARGS 3.5)
 FetchContent_MakeAvailable(nlohmann_json tomlplusplus)
 
@@ -118,22 +120,25 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   if(NOT PAPERBOAT_SDK_PBR_IMPORTED)
     message(FATAL_ERROR "paperboat-station requires the SDK's prebuilt paperboat::pbr target")
   endif()
-  # The host links the SDK's PBR library. Put matching headers in a normal include directory so the project-wide
-  # include path cannot select Paperboat's newer PBR class layouts for that library.
+  # toml++ is header-only and every 3.x is toml::v3, so two releases in one binary run one's parser on the other's
+  # data. The SDK is built with this build's (scripts/station_host_sdk.sh records which).
+  set(PAPERBOAT_SDK_TOML "")
+  if(EXISTS "${PAPERBOAT_SIMPLICIAL_SDK}/tomlplusplus.sha256")
+    file(STRINGS "${PAPERBOAT_SIMPLICIAL_SDK}/tomlplusplus.sha256" PAPERBOAT_SDK_TOML LIMIT_COUNT 1)
+  endif()
+  if(NOT PAPERBOAT_SDK_TOML STREQUAL PAPERBOAT_TOML_SHA256)
+    message(FATAL_ERROR "paperboat-station requires an SDK built with this build's toml++: scripts/station_host_sdk.sh")
+  endif()
+  # The host reads .pbr files with the SDK's library, so with its headers: an imported target's include path is a
+  # system one, which Paperboat's newer include/paperboat/pbr would otherwise come before.
   set(PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/station-sdk-pbr-headers")
-  file(MAKE_DIRECTORY "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}/paperboat/pbr")
   foreach(header pbr.hpp results.hpp)
     configure_file("${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/${header}"
                    "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}/paperboat/pbr/${header}" COPYONLY)
   endforeach()
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
-  # paperboat::core's PBR types must come from the same SDK as its PBR library. The project include directory
-  # otherwise wins over the SDK's system include path and gives this translation unit a different PBR ABI.
   target_include_directories(paperboat-station BEFORE PRIVATE "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}")
-  # Use the PBR header that matches the library imported by Simplicial's SDK.
-  target_compile_definitions(paperboat-station PRIVATE
-    PAPERBOAT_PBR_RESULTS_HEADER="${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/results.hpp")
   install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
   # What it links in, with their licences beside it: Wasmtime (Apache-2.0 WITH LLVM-exception), and Simplicial's SDK
   # (GPL-3.0-only) with its own (SUNDIALS, Boost.Math, pocketfft, IXWebSocket; scripts/station_host_sdk.sh)
