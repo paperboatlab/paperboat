@@ -8148,6 +8148,20 @@ TEST_CASE("index add, list, remove; search and provides read every index", "[cli
   CHECK(cli({"index", "remove", "lab"}).exit_code == 2);
 }
 
+// An index's CI adds the index and fails on anything said: an entry that doesn't read has to be said (">=0.13" is no range)
+TEST_CASE("index add says which entries it skips, and adds the rest", "[cli][index]") {
+  const fs::path lab = index_folder("short");
+  index_entry(lab, "control", "0.3.0", "\"lqr\"");
+  std::ofstream(lab / "packages" / "control" / "0.3.0.toml")
+      << "paperboat-package = 1\n[package]\nname = \"control\"\nversion = \"0.3.0\"\npaperboat = \">=0.13\"\n";
+  const auto r = cli({"index", "add", "short", lab.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat: index short: packages/control/0.3.0.toml doesn't read"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("'>=0.13' isn't a version range"));
+  REQUIRE(cli({"index", "remove", "short"}).ok());
+}
+
 TEST_CASE("index add refuses what isn't an index; a git index is cloned and updated", "[cli][index]") {
   const fs::path bad = kHome / "not-an-index";
   fs::create_directories(bad);
