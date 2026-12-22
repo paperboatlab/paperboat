@@ -12,20 +12,18 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
 .win > .bar { grid-column: 1 / -1; -webkit-app-region: drag; }
 .bar button, .bar .seg, .bar .launcher-hub-slot, .bar .pb-hub-pill-wrap, .bar .pb-hub-peek, .bar .pb-hub-peek::before { -webkit-app-region: no-drag; }
 .launcher-hub-slot .pb-hub-pill-wrap:has(.pb-hub-peek)::after { content: ""; position: absolute; left: -24px; right: -24px; top: 100%; height: 10px; }
-.win > .bar.launcher-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--space-3); }
+/* the hub pill in the middle while both ends fit in their half; a longer right end takes what it needs, and only when
+   the whole bar runs out does the kit's bar fit (useBarFit) fold it: the version first (its fold), then the words on
+   the keys ("icons"), then the wordmark ("bare"). The bell and the window keys stay */
+.win > .bar.launcher-bar { display: grid; grid-template-columns: minmax(max-content, 1fr) max-content minmax(max-content, 1fr); align-items: center; gap: var(--space-3); }
 .launcher-logo { display: flex; padding: 10.4px 10.4px 10.4px 0; justify-self: start; }
 .launcher-logo img { width: auto; height: 20px; }
 .launcher-logo .launcher-logo-small { display: none; width: 20px; height: 20px; }
-.launcher-hub-slot { justify-self: center; min-width: 0; max-width: 100%; display: flex; align-items: center; justify-content: center; }
-.launcher-bar > .bend { margin-left: 0; justify-self: end; min-width: 0; }
-@media (width < 820px) {
-  .bar .launcher-version { display: none; }
-  .launcher-update > span { display: none; }
-}
-@media (width < 380px) {
-  .launcher-logo img { display: none; }
-  .launcher-logo .launcher-logo-small { display: block; }
-}
+.launcher-hub-slot { justify-self: center; min-width: 0; max-width: 30vw; display: flex; align-items: center; justify-content: center; }  /* a long hub name ends in an ellipsis before it takes the keys' room */
+.launcher-bar > .bend { margin-left: 0; justify-self: end; }
+.launcher-bar .launcher-version[data-bar-folded] { display: none; }
+.win > .bar[data-fit~="bare"] .launcher-logo img { display: none; }
+.win > .bar[data-fit~="bare"] .launcher-logo .launcher-logo-small { display: block; }
 .pages { min-height: 0; min-width: 0; display: flex; flex-direction: column; padding-right: var(--gutter); }
 .pages > .bay, .pages > .main { flex: 1; }
 .bay { display: flex; flex-direction: column; } .bay > .panel { flex: 1; }
@@ -37,6 +35,16 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
 .phead { height: var(--panel-head-height); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 var(--panel-pad); border-bottom: 1px solid var(--line); flex: none; }
 .phead b { font: 600 var(--size-md) var(--font-display); } .phead .count { margin-left: auto; font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .phead > .count:first-child { margin-left: 0; }  /* the rail names the page, so a head may open on its count (REBRAND "A name once") */
+/* a long hub name: its chip ends in an ellipsis. In a list's head the chip gives way to the count; in a wide head the
+   count wraps first, and the chip takes half the head at most */
+.phead > .tag { min-width: 0; }
+.phead > .tag > span { overflow: hidden; text-overflow: ellipsis; }
+.main .phead .count { flex: none; }
+.bay .phead > .tag { flex: none; max-width: 50%; }
+.bay .phead .count { min-width: 0; overflow-wrap: anywhere; }
+/* in a narrow column a head's keys go below it rather than over its text */
+.pages .detail-head, .pages .pp-head { flex-wrap: wrap; }
+.pages .detail-head-text, .pages .pp-head-text { flex: 1 1 220px; }
 .scroll { overflow: auto; min-height: 0; flex: 1; }
 .label { font: var(--size-2xs) var(--font-sans); color: var(--text-muted); }
 .pad { padding: var(--space-3) var(--space-4); margin: 0; }
@@ -93,6 +101,8 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .af .plink:hover, .af .plink:focus-visible { color: var(--accent); }
 .af .repo { min-width: 0; }  /* wraps after a slash; only a part longer than the line is cut, the tooltip has all of it */
 .af .repo span { display: inline-block; max-width: 100%; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; text-decoration: inherit; }
+.af .tag { display: inline-block; height: auto; line-height: 18px; white-space: normal; }  /* a runtime's chip wraps inside its card */
+.af .tag span { display: inline-block; }
 .af .newer { font-size: var(--size-2xs); color: var(--accent); }
 .af .more { font-size: var(--size-2xs); color: var(--text-muted); }
 .acard.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -113,10 +123,9 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .complete b { font: 500 var(--size-xs) var(--font-mono); }
 .complete .menu-item[aria-selected="true"] { background: var(--surface-sunken); }
 
-/* Hubs (paperboat#16): the list's keys, the tabs row, the counts, the versions */
+/* a list's keys (Stations) */
 .list-keys { display: flex; gap: 6px; padding: var(--space-2) var(--space-3) 0; flex-wrap: wrap; }
-.hub-tabs { display: flex; align-items: center; gap: var(--space-3); padding-right: var(--panel-pad); border-bottom: 1px solid var(--line); flex: none; }
-.hub-tabs .tabs { border: 0; flex: 1; }
+/* Hubs (paperboat#16): the counts, the versions */
 .hub-stats { display: grid; grid-template-columns: repeat(5, 1fr); }
 .hub-stats > div { padding: var(--space-3) var(--space-4); border-right: 1px solid var(--line); }
 .hub-stats > div:last-child { border: 0; }
@@ -127,13 +136,19 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .hub-ver time { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .hub-ver small { display: block; font-size: var(--size-2xs); color: var(--text-muted); }
 .hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
-/* Hub Manager modal dialog & Location row */
+/* the Hubs window, an app window's shell (the kit's .frame): the dialog's head is the bar, the hub list a side panel flat on the
+   frame, and the hub's view the one panel in the bay (the well), its tabs in the panel's head */
 .dialog.tall.hubs-dialog { width: min(1060px, calc(100vw / var(--page-zoom, 1) - 32px)); height: min(780px, calc(100vh / var(--page-zoom, 1) - 64px)); overflow: hidden; }
-.dialog.tall.hubs-dialog > .main { flex: 1; min-height: 0; min-width: 0; }
-.dialog.tall.hubs-dialog > .main > .bay { border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--surface-ground); min-width: 0; }
+.dialog.tall.hubs-dialog > .dialog-head { height: var(--bar-height); padding: 0 var(--gutter) 0 calc(var(--gutter) - 1px); border-bottom: 0; flex: none; }
+.hubs-ws { flex: 1; min-height: 0; display: flex; }
+.hubs-ws > .bay { flex: 1; min-width: 0; margin: 0 var(--gutter) var(--gutter) 0; }
+/* the rows end where a resizable side panel's do, short of its inner edge */
+.hubs-ws > .panel.side:not(.hidden) > .panel-inner > .panel-body { margin-right: 8px; }
+.hubs-ws .panel-head > .tabs { height: 100%; border: 0; }
 .dialog.tall.hubs-dialog .detail-head { flex-wrap: wrap; min-width: 0; gap: var(--space-2); }
-.dialog.tall.hubs-dialog .detail-head-text { min-width: 0; flex: 1 1 320px; }  /* the keys wrap under the text before the name is cut */
-.dialog.tall.hubs-dialog .detail-tags { flex-wrap: wrap; max-width: 100%; }
+/* the keys wrap under the text before the name is cut: the text asks for the name's width, never the tags' */
+.dialog.tall.hubs-dialog .detail-head-text { min-width: min(240px, 100%); flex: 1 1 auto; }
+.dialog.tall.hubs-dialog .detail-tags { flex-wrap: wrap; max-width: 100%; contain: inline-size; }
 /* the hub's name, then its status pill centred on the name's line: a long name is cut with an ellipsis before the pill is pushed out
    (the 2px of padding keep the cut line from clipping descenders) */
 .dialog.tall.hubs-dialog .detail-name-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
@@ -141,15 +156,20 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .dialog.tall.hubs-dialog .detail-name-row > .pill { flex: none; align-self: center; }
 .dialog.tall.hubs-dialog .detail-tags > .tag { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .dialog.tall.hubs-dialog .detail-end { display: inline-flex; gap: 6px; flex-wrap: wrap; }
-@media (width < 780px) {
-  .dialog.tall.hubs-dialog > .main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .dialog.tall.hubs-dialog > .main > .panel:first-child { max-height: 190px; }
-  .dialog.tall.hubs-dialog > .main > .bay { border-left: 0; border-top: 1px solid var(--line); }
+/* the counts follow the view's width, which the list beside it narrows */
+.hubs-ws .dbody { container-type: inline-size; }
+@container (width < 540px) {
   .hub-stats { grid-template-columns: repeat(3, 1fr); }
-  .hub-stats > div { border-bottom: 1px solid var(--line); }
+  .hub-stats > div:nth-child(3) { border-right: 0; }
+  .hub-stats > div:nth-child(-n+3) { border-bottom: 1px solid var(--line); }
 }
+/* the legend stays beside the pie where a scrollbar takes its share of the card */
+.hubs-ws .pb-hub-legend { flex-basis: 140px; }
 .hub-location-dd { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; white-space: normal; }
 .hub-location-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+/* a remote hub that can't be shown, in one line: what happened and the key that helps */
+.remote-trouble { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--space-4); }
+.remote-trouble p { margin: 0; flex: 1 1 240px; font-size: var(--size-sm); }
 .remote-gate { margin: auto; max-width: 420px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-5); }
 .remote-gate-icon { width: 44px; height: 44px; border-radius: var(--radius-lg); background: var(--surface-sunken); border: 1px solid var(--line); display: grid; place-items: center; color: var(--text-muted); margin-bottom: var(--space-1); }
 .remote-gate p { margin: 0; font-size: var(--size-sm); }

@@ -22,9 +22,9 @@ import {
 } from '@paperboat/client/browser';
 import type {Bridge} from '../electron/bridge.ts';
 import {bridge, bridgeTransport, partitionRemoteFetch} from './bridge.ts';
-import {remoteHostLabel, scopeKeyOf, toKitHub, toRecentHubItems} from './hubScopeModel.ts';
+import {remoteHostLabel, remotePill, remoteSays, remoteTrouble, scopeKeyOf, toKitHub, toRecentHubItems} from './hubScopeModel.ts';
 
-export {remoteHostLabel, scopeKeyOf, toKitHub, toRecentHubItems};
+export {remoteHostLabel, remotePill, remoteSays, remoteTrouble, scopeKeyOf, toKitHub, toRecentHubItems};
 
 export interface HubScopeBridge {
   hubStateGet(): Promise<unknown>;
@@ -184,7 +184,12 @@ export function HubScopeProvider({
 
   const checkRemoteHealth = useCallback(async (): Promise<ScopedStatus> => {
     const {scopedClient: sc, signal, epoch} = scopedBundleRef.current;
-    const res = await sc.checkHealth(signal);
+    // a check the hub was switched away from is no failure (the new hub has its own under way): it must not reach the page,
+    // as "aborted" did in the Connect dialog when the hub left was one that couldn't be reached
+    const res = await sc.checkHealth(signal).catch((err: unknown): ScopedStatus => {
+      if (!signal.aborted) throw err;
+      return {connectivity: 'connecting', authRequired: false};
+    });
     if (epochRef.current === epoch && !signal.aborted) setStatus(res);
     return res;
   }, []);

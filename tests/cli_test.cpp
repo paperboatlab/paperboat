@@ -793,6 +793,26 @@ TEST_CASE("app check: an app adds to a word of paperboat's own only for a kind i
   fs::remove_all(kHome);
 }
 
+// Malachite's `hub site` beside paperboat's `hub list` (P9): the app claims no word by it
+TEST_CASE("app check: a command under a word of paperboat's own needs no listing; one that is the word does", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path dir = app_folder("sited", 47268, "", "sited-go");
+  const auto with = [&](const std::string& name) {
+    std::ofstream(dir / "commands.toml") << "cli = \"bin/serve\"\n[[command]]\nid = \"sited.go\"\nname = \"sited-go\"\n"
+                                         << "[[command]]\nid = \"sited.extra\"\nname = \"" << name << "\"\n";
+    const auto r = cli({"app", "check", dir.string(), "--json"});
+    INFO(name << r.stdout_text << r.stderr_text);
+    return json::parse(r.stdout_text)["problems"];
+  };
+  CHECK(with("hub site") == json::array());
+  const json word = with("update");
+  REQUIRE(word.size() == 1);
+  CHECK_THAT(word[0].get<std::string>(), ContainsSubstring("lacks 'update'"));
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("the registries: the apps, and the base toolkit", "[cli]") {
   const auto apps = json::parse(cli({"apps", "--json"}).stdout_text);
   REQUIRE(apps.size() >= 3);
@@ -6479,6 +6499,151 @@ TEST_CASE("hub restore refuses a version that writes a link or a path that isn't
     CHECK_FALSE(fs::exists(h.base / "sub"));
     CHECK_FALSE(fs::exists(h.dir / ".git"));
   }
+}
+
+namespace {
+
+// Each setting of a repository that names a program: how a repository gets it ($MARK is the program, which only makes the file
+// $OUT/ran; $F the repository's own file), and the plain git that shows it is live. `init` in place of a plain `git init` and commit.
+struct RepoSetting {
+  const char *name, *init, *give, *shows;
+};
+const RepoSetting kRepoSettings[] = {
+    {"a file system monitor", "", "git config core.fsmonitor \"$MARK\"", "git status"},
+    {"hooks", "",
+     "mkdir -p \"$OUT/hooks\"; for h in pre-commit prepare-commit-msg commit-msg post-commit post-index-change reference-transaction pre-auto-gc post-checkout post-merge; do cp \"$MARK\" .git/hooks/$h; cp \"$MARK\" \"$OUT/hooks/$h\"; done; git config core.hooksPath \"$OUT/hooks\"",
+     "git commit -q --allow-empty -m two"},
+    {"a clean filter", "", "git config filter.x.clean \"$MARK\"; echo '*.md filter=x' > .gitattributes", "echo more >> $F; git add -A || true"},
+    {"a smudge filter", "", "git config filter.x.smudge \"$MARK\"; echo '*.md filter=x' > .gitattributes", "rm $F; git checkout -q -- $F"},
+    {"a process filter", "", "git config filter.x.process \"$MARK\"; echo '*.md filter=x' > .gitattributes", "echo more >> $F; git add -A || true"},
+    {"a text conversion", "", "git config diff.x.textconv \"$MARK\"; echo '*.md diff=x' > .gitattributes", "echo more >> $F; git diff"},
+    {"an external diff", "", "git config diff.external \"$MARK\"", "echo more >> $F; git diff"},
+    // git starts a pager only on a terminal: `git var` says which program it would start there
+    {"a pager", "", "for k in core.pager pager.log pager.diff pager.status pager.commit; do git config $k \"$MARK\"; done", "sh -c \"$(git var GIT_PAGER)\""},
+    {"aliases", "", "for a in st add status commit log diff init ls-files cat-file rev-parse; do git config alias.$a \"!'$MARK'\"; done", "git st"},
+    {"included files", "",
+     "printf '[core]\\n\\tfsmonitor = %s\\n' \"$MARK\" > \"$HUB/more.cfg\"; git config include.path \"$HUB/more.cfg\"; git config 'includeIf.gitdir:**.path' \"$HUB/more.cfg\"",
+     "git status"},
+    {"a work tree set elsewhere", "",
+     "mkdir -p \"$OUT/elsewhere\"; echo x > \"$OUT/elsewhere/elsewhere.md\"; git config core.worktree \"$OUT/elsewhere\"; git config core.fsmonitor \"$MARK\"",
+     "git status"},
+    {"a .git that is a file", "git init -q -b main --separate-git-dir=\"$OUT/apart.git\"; git add -A; git commit -q -m one",
+     "test -f .git; git config core.fsmonitor \"$MARK\"", "git status"},
+    {"a submodule",
+     "mkdir -p \"$OUT/source\"; echo one > \"$OUT/source/i.md\"; git -C \"$OUT/source\" init -q -b main; git -C \"$OUT/source\" add -A; git -C \"$OUT/source\" commit -q -m one; "
+     "git init -q -b main; git add -A; git commit -q -m one; git -c protocol.file.allow=always submodule add -q \"$OUT/source\" inner; git commit -q -m inner",
+     "git -C inner config core.fsmonitor \"$MARK\"; git config diff.submodule diff; git config submodule.recurse true; git config status.submoduleSummary true", "git status"},
+};
+
+// `script` in sh in `cwd`, git as the person runs it there.
+void as_the_person(const fs::path& cwd, const fs::path& out, const fs::path& hub, const std::string& script) {
+  const std::string clean =
+      "for k in $(env | sed -n 's/^\\(GIT_[A-Za-z0-9_]*\\)=.*/\\1/p'); do unset $k; done; export GIT_CONFIG_NOSYSTEM=1 "
+      "GIT_AUTHOR_NAME=Ada GIT_AUTHOR_EMAIL=ada@lab GIT_COMMITTER_NAME=Ada GIT_COMMITTER_EMAIL=ada@lab; set -e; ";
+  const auto r = ProcessRunner::run_sync({"sh", "-c", clean + script}, cwd,
+                                         {{"MARK", (out / "mark.sh").string()}, {"OUT", out.string()}, {"HUB", hub.string()}, {"F", cwd == hub ? "n.md" : "s.md"}},
+                                         std::chrono::seconds(30));
+  INFO(script << "\n"
+              << r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+}
+
+}  // namespace
+
+TEST_CASE("hub history and restore: no setting of a repository in or around the hub is used", "[cli][hub-cli][hub-safe]") {
+  int i = 0;
+  for (const RepoSetting& s : kRepoSettings)
+    for (const bool nested : {false, true}) {
+      INFO(s.name << (nested ? ", in a repository in the hub" : ", in the hub's own repository"));
+      const HubSlate slate;
+      const HubFx h = make_hub("own-git-" + std::to_string(i++));
+      const fs::path out = h.base, ran = out / "ran", repo = nested ? h.dir / "sub" : h.dir;
+      put(out / "mark.sh", "#!/bin/sh\n: > '" + ran.string() + "'\n");
+      fs::permissions(out / "mark.sh", fs::perms::owner_all);
+      put(h.dir / "n.md", "one\n");
+      put(h.dir / "sub" / "s.md", "one\n");
+      as_the_person(repo, out, h.dir, *s.init ? s.init : "git init -q -b main; git add -A; git commit -q -m one");
+      const std::string v1 = save_version(h, "One");  // as Malachite 0.14 and before recorded it
+      as_the_person(repo, out, h.dir, s.give);
+      fs::remove(ran);
+      as_the_person(repo, out, h.dir, s.shows);
+      REQUIRE(fs::exists(ran));  // the setting is live: a plain git runs the program
+      fs::remove(ran);
+      put(h.dir / "n.md", "two\n");
+      put(h.dir / "sub" / "s.md", "two\n");
+
+      CHECK_FALSE(versions_of(h).empty());
+      CHECK_FALSE(fs::exists(ran));
+      const auto file = cli({"hub", "restore", h.id, v1, "n.md"});
+      INFO(file.stderr_text);
+      CHECK(file.ok());
+      CHECK_FALSE(fs::exists(ran));
+      const auto whole = cli({"hub", "restore", h.id, v1});
+      INFO(whole.stderr_text);
+      CHECK(whole.ok());
+      CHECK_FALSE(fs::exists(ran));
+      CHECK(slurp(h.dir / "n.md") == "one\n");  // the version's bytes
+      // a repository of its own keeps its files to itself; the hub's own repository changes nothing of what is kept
+      CHECK(slurp(h.dir / "sub" / "s.md") == (nested ? "two\n" : "one\n"));
+      CHECK_FALSE(fs::exists(h.dir / "elsewhere.md"));
+    }
+}
+
+TEST_CASE("hub restore: a repository made since the version is left to itself; no GIT_ variable and no git in the hub decide anything", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("own-git-env");
+  const fs::path out = h.base, ran = out / "ran", mark = out / "mark.sh", away = out / "away";
+  put(mark, "#!/bin/sh\n: > '" + ran.string() + "'\n");
+  fs::permissions(mark, fs::perms::owner_all);
+  put(h.dir / "n.md", "one\n");
+  const std::string v1 = save_version(h, "One");
+
+  put(h.dir / "fresh" / "f.md", "f\n");
+  as_the_person(h.dir / "fresh", out, h.dir, "git init -q -b main; git add -A; git commit -q -m one; git config core.fsmonitor \"$MARK\"");
+  put(h.dir / "empty" / "e.md", "e\n");
+  as_the_person(h.dir / "empty", out, h.dir, "git init -q -b main; git config core.fsmonitor \"$MARK\"");  // with no commit yet
+  for (const char* f : {"git", "bin/git"}) {
+    put(h.dir / f, "#!/bin/sh\nexec '" + mark.string() + "'\n");
+    fs::permissions(h.dir / f, fs::perms::owner_all);
+  }
+  put(h.dir / "n.md", "two\n");
+
+  const char* path = std::getenv("PATH");
+  const auto r = cli({"hub", "restore", h.id, v1, "n.md"}, {},
+                     {{"PATH", ".:bin:" + (h.dir / "bin").string() + ":" + (path ? path : "/usr/bin:/bin")},
+                      {"GIT_DIR", away.string()},
+                      {"GIT_WORK_TREE", away.string()},
+                      {"GIT_INDEX_FILE", (away / "index").string()},
+                      {"GIT_OBJECT_DIRECTORY", (away / "objects").string()},
+                      {"GIT_EXTERNAL_DIFF", mark.string()},
+                      {"GIT_CONFIG_PARAMETERS", "'core.fsmonitor'='" + mark.string() + "'"}},
+                     h.dir);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK_FALSE(fs::exists(ran));
+  CHECK_FALSE(fs::exists(away));
+  CHECK(slurp(h.dir / "n.md") == "one\n");
+  CHECK(slurp(h.dir / "fresh" / "f.md") == "f\n");
+  // neither folder is in any version
+  CHECK(hub_git(h, {"ls-tree", "--name-only", "HEAD", "--", "fresh", "empty"}).stdout_text.empty());
+}
+
+TEST_CASE("hub restore: a version a Git LFS filter made restores the file, not its pointer", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("own-git-lfs");
+  put(h.dir / "run.bin", "the first run\n");
+  save_version(h, "One");  // the folder and the history's Git are there
+  // what such a version holds, and where the filter keeps the bytes
+  const std::string oid = "0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100";
+  const fs::path kept = kHome / "hubs" / h.id / "git" / "lfs" / "objects" / "0f" / "0e" / oid;
+  put(kept, "the bytes the filter kept\n");
+  put(h.dir / "run.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:" + oid + "\nsize 26\n");
+  const std::string pointer = save_version(h, "Pointer");
+  put(h.dir / "run.bin", "the latest run\n");
+  const auto r = cli({"hub", "restore", h.id, pointer, "run.bin"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(h.dir / "run.bin") == "the bytes the filter kept\n");
 }
 
 TEST_CASE("hub history waits for the lock Malachite's History holds, and takes over one nobody holds", "[cli][hub-cli][hub-safe]") {

@@ -2,6 +2,7 @@
 
 #include "paperboat/process.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <regex>
 #include <sstream>
@@ -21,7 +22,11 @@ namespace {
 ProcessResult git(std::vector<std::string> args, const std::string& url, std::chrono::milliseconds timeout) {
   args.insert(args.begin(), {"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
                              "-c", "advice.detachedHead=false"});
-  auto r = ProcessRunner::run_sync(args, {}, {{"GIT_TERMINAL_PROMPT", "0"}}, timeout);
+  std::vector<std::pair<std::string, std::string>> env = {{"GIT_TERMINAL_PROMPT", "0"}};
+  // ls-remote reads the settings of the repository of the folder it is run in (a hub's, say): none is given to it. A clone and
+  // the commands on it (-C) don't
+  if (std::ranges::find(args, "ls-remote") != args.end()) env.emplace_back("GIT_DIR", "/dev/null");
+  auto r = ProcessRunner::run_sync(args, {}, env, timeout);
   if (git_not_run(r)) r.stderr_text = kGitMissing;
   return r;
 }
