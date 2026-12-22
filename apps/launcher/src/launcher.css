@@ -130,8 +130,13 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .dialog.tall.hubs-dialog > .main { flex: 1; min-height: 0; min-width: 0; }
 .dialog.tall.hubs-dialog > .main > .bay { border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--surface-ground); min-width: 0; }
 .dialog.tall.hubs-dialog .detail-head { flex-wrap: wrap; min-width: 0; gap: var(--space-2); }
-.dialog.tall.hubs-dialog .detail-head-text { min-width: 0; flex: 1 1 220px; }
+.dialog.tall.hubs-dialog .detail-head-text { min-width: 0; flex: 1 1 320px; }  /* the keys wrap under the text before the name is cut */
 .dialog.tall.hubs-dialog .detail-tags { flex-wrap: wrap; max-width: 100%; }
+/* the hub's name, then its status pill centred on the name's line: a long name is cut with an ellipsis before the pill is pushed out
+   (the 2px of padding keep the cut line from clipping descenders) */
+.dialog.tall.hubs-dialog .detail-name-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.dialog.tall.hubs-dialog .detail-name-row > .detail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 0; margin: -2px 0; }
+.dialog.tall.hubs-dialog .detail-name-row > .pill { flex: none; align-self: center; }
 .dialog.tall.hubs-dialog .detail-tags > .tag { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .dialog.tall.hubs-dialog .detail-end { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 @media (width < 780px) {

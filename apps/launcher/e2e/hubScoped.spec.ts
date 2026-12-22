@@ -417,6 +417,9 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await dialog.locator('.item-row', {hasText: 'Pump Study'}).click();
   await dialog.getByRole('button', {name: 'Use this hub'}).click();
   await expect(page.locator('header.bar .pb-hub-pill')).toContainText(/Pump Study\s*·\s*local/);
+  // the status of the hub in use stands beside its name, never among the tags
+  await expect(dialog.locator('.detail-name-row').getByRole('status')).toHaveText('active');
+  await expect(dialog.locator('.detail-tags').getByRole('status')).toHaveCount(0);
 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -546,6 +549,9 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(pill).toContainText('Shared Lab');
   await expect(pill).toHaveClass(/status-available/);
   await expect(pill.locator('.pb-hub-pill-divider')).toBeVisible();
+  // a remote hub's status stands beside its name too
+  await expect(dialog.locator('.detail-name-row').getByRole('status')).toHaveText('available');
+  await expect(dialog.locator('.detail-tags').getByRole('status')).toHaveCount(0);
 
   await page.keyboard.press('Escape');
   await page.mouse.move(10, 400);

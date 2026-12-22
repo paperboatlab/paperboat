@@ -479,12 +479,16 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 <Icon name="hub" size={24} />
               </span>
               <div className="detail-head-text">
-                <div className="detail-name">{selectedLocal.name}</div>
+                <div className="detail-name-row">
+                  <div className="detail-name" title={selectedLocal.name}>
+                    {selectedLocal.name}
+                  </div>
+                  {isLocalActive(selectedLocal) && <Pill state="live" label="active" />}
+                </div>
                 <div className="detail-tags">
                   <Tag>{selectedLocal.place === 'local' ? 'this computer' : PLACE_NAMES[selectedLocal.place]}</Tag>
                   <Tag>{selectedLocal.shown}</Tag>
                   {shown && <Tag>hub format {shown.schema}</Tag>}
-                  {isLocalActive(selectedLocal) && <Pill state="live" label="active" />}
                 </div>
               </div>
               <span className="detail-end">
@@ -811,14 +815,18 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                       <Icon name="hub" size={24} />
                     </span>
                     <div className="detail-head-text">
-                      <div className="detail-name">{selectedRemote.name}</div>
-                      <div className="detail-tags">
-                        <Tag>remote</Tag>
-                        <Tag>{host}</Tag>
+                      <div className="detail-name-row">
+                        <div className="detail-name" title={selectedRemote.name}>
+                          {selectedRemote.name}
+                        </div>
                         <Pill
                           state={probe.connectivity === 'connecting' ? 'working' : probe.connectivity === 'unavailable' ? 'failed' : 'live'}
                           label={probe.connectivity}
                         />
+                      </div>
+                      <div className="detail-tags">
+                        <Tag>remote</Tag>
+                        <Tag>{host}</Tag>
                       </div>
                     </div>
                     <span className="detail-end">
