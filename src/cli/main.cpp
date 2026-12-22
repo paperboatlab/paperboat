@@ -6684,17 +6684,22 @@ int package_install(Args& a) {
   }
   const PackageManifest p = package_from(dir.string());
   if (g_subject.empty()) g_subject = p.name;
-  std::optional<HubInfo> hub = active_hub(a);  // one that lives in a hub, or installed into an isolated hub
-  if (hub && hub->inherit_user && a.has("--hub")) {
+  // recorded "from hub X" (paperboat#259): a folder in that hub's packages/, or anything in an isolated hub's own store. The hub a
+  // command only runs in (PAPERBOAT_ACTIVE_HUB, as the Launcher's do) says nothing about where the package came from
+  std::optional<HubInfo> hub = active_hub(a);
+  if (hub && hub->inherit_user) {
     const auto rel = fs::weakly_canonical(dir).lexically_relative(hub->root / "packages");
-    if (rel.empty() || rel.begin()->string() == ".." || rel.begin()->string() == ".")
-      throw say("paperboat.msg.not-hub-package", {{"folder", from}, {"hub", hub->name}, {"packages", (hub->root / "packages").string()}}, 2);
-    for (const auto& r : load_all().packages)
-      if (r["name"].value_or(std::string()) == p.name && folder_key(r["source"].value_or(std::string())) != folder_key(dir.string()))
-        throw say("paperboat.msg.installed-elsewhere", {{"package", p.name}, {"source", r["source"].value_or(std::string())}, {"hub", hub->name}}, 2);
+    if (rel.empty() || rel.begin()->string() == ".." || rel.begin()->string() == ".") {
+      if (a.has("--hub")) throw say("paperboat.msg.not-hub-package", {{"folder", from}, {"hub", hub->name}, {"packages", (hub->root / "packages").string()}}, 2);
+      hub.reset();
+    } else if (a.has("--hub")) {
+      for (const auto& r : load_all().packages)
+        if (r["name"].value_or(std::string()) == p.name && folder_key(r["source"].value_or(std::string())) != folder_key(dir.string()))
+          throw say("paperboat.msg.installed-elsewhere", {{"package", p.name}, {"source", r["source"].value_or(std::string())}, {"hub", hub->name}}, 2);
+    }
   }
   // from the indexes (install_from_index) it says its own words; else this folder, file or repository
-  const json plan = package_plan(p, a.has("again") ? a.get("again") : "paperboat package install --from " + shell_word(from) + (hub ? " --hub " + shell_word(a.get("--hub")) : ""),
+  const json plan = package_plan(p, a.has("again") ? a.get("again") : "paperboat package install --from " + shell_word(from) + (a.has("--hub") ? " --hub " + shell_word(a.get("--hub")) : ""),
                                  a.has("--replace"));
   const int plan_code = plan["ok"].get<bool>() ? 0 : 1;
   if (a.has("--dry-run")) {

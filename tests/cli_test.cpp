@@ -6082,6 +6082,45 @@ TEST_CASE("package install --hub: recorded from the hub, kept through an update;
   remove_app("demo");
 }
 
+TEST_CASE("package install: only a package made in a hub is recorded from it, whatever hub the command runs in", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path hub = a_hub("hub-record"), mine = kHome / "my-work-record";
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  std::ofstream(mine / "b.kit") << "two\n";
+  REQUIRE(cli({"package", "make", "loosekit", (mine / "a.kit").string(), "--to", mine.string()}).ok());
+  REQUIRE(cli({"package", "make", "ownkit", (mine / "b.kit").string(), "--hub", hub.string()}).ok());
+  const std::vector<std::pair<std::string, std::string>> in_hub = {{"PAPERBOAT_ACTIVE_HUB", hub.string()}};  // as the Launcher runs a command
+
+  auto r = cli({"package", "install", "--from", (mine / "loosekit").string()}, {}, in_hub);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(status_of("loosekit")["hub"].is_null());
+  const fs::path manifest = mine / "loosekit" / "paperboat-package.toml";
+  std::string m = slurp(manifest);
+  m.replace(m.find("\"0.1.0\""), 7, "\"0.2.0\"");
+  std::ofstream(manifest) << m;
+  REQUIRE(cli({"package", "update", "loosekit"}, {}, in_hub).ok());
+  CHECK(status_of("loosekit")["version"] == "0.2.0");
+  CHECK(status_of("loosekit")["hub"].is_null());
+
+  REQUIRE(cli({"package", "install", "--from", (hub / "packages" / "ownkit").string()}, {}, in_hub).ok());
+  CHECK(status_of("ownkit")["hub"]["id"] == "h1");
+  REQUIRE(cli({"package", "remove", "ownkit"}).ok());
+  REQUIRE(cli({"package", "remove", "loosekit"}).ok());
+
+  // a hub with packages of its own: what goes in its store is its
+  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false"}).ok());
+  REQUIRE(cli({"package", "install", "--from", (mine / "loosekit").string()}, {}, in_hub).ok());
+  const json own = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
+  REQUIRE(own["packages"].size() == 1);
+  CHECK(own["packages"][0]["hub"]["id"] == "h1");
+  REQUIRE(cli({"package", "remove", "loosekit", "--hub", hub.string()}).ok());
+  remove_app("demo");
+}
+
 // Malachite 0.14 takes `hub list` and the rest into paperboat (hub.cpp) and keeps three in its commands.toml: the site export and the
 // trust of a hub, which need its code. Added under paperboat's own `hub` word, they run through the app; the ten paperboat has stay
 // its own, with Malachite 0.13 installed (it lists all thirteen) as well.
