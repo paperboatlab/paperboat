@@ -8,7 +8,8 @@ import net from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
-import {startJulix, type Julix} from './julix.ts';
+import {articulaShares, startArticula, type Articula} from './articula.ts';
+import {installedJulix, startJulix, type Julix} from './julix.ts';
 import {makeShareHome} from './share-home.ts';
 import {provision, takeBindings} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
@@ -25,12 +26,14 @@ async function freePort() {
 }
 const children = new Set<ChildProcess>();
 let julix: Julix | undefined;
+let articula: Articula | undefined;
 let stations: StationLifecycle | undefined;
 let stopping = false;
 function stop(status: number) {
   if (stopping) return;
   stopping = true;
   julix?.close();
+  articula?.close();
   const pending = [...children].map(child => {
     if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
     const exited = once(child, 'exit').then(() => undefined);
@@ -100,10 +103,17 @@ async function start() {
     console.error(
       'Julix is not shared: the script list is gone. Unset PAPERBOAT_SHARE_JULIX to share the whole hub, and add --run-code only if guests may run any code on this computer.',
     );
-  else if (existsSync(join(apps, 'julix/server/gateway.ts')) && !example) {
-    julix = await startJulix(apps, root, hub.id, runCode, shareHome);
-    if (!julix) console.error('Julix is not shared. Update Julix to share it.');
+  // a read-only example is not shared in the apps that write its files through a server of their own
+  const julixThere = list === undefined && !example && existsSync(join(apps, 'julix/server/gateway.ts'));
+  const installed = julixThere ? await installedJulix(apps) : undefined;
+  if (julixThere && !installed) console.error('Julix is not shared. Update Julix to share it.');
+  if (!example && articulaShares(apps)) {
+    // a file has one live copy, and a .mo file's is Articula's: a Julix beside it has to leave them to it
+    if (installed && !installed.leaves) console.error('Articula is not shared. Update Julix to share it too.');
+    else articula = await startArticula(apps, root, hub.id, runCode, shareHome);
   }
+  const grant = {execute: runCode, home: shareHome, ...(articula ? {leave: ['mo']} : {})};
+  if (installed) julix = await startJulix(installed, root, hub.id, grant);
   const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
   const token = randomBytes(32).toString('hex');
   const ports = {malachite: await freePort(), simplicial: await freePort()},
@@ -120,12 +130,13 @@ async function start() {
         packages,
         stations,
         julix,
+        articula,
         launcher: {
           root,
           bin: process.env.PAPERBOAT_BIN,
           scrubRoots: [root, ...(process.env.PAPERBOAT_HOME ? [process.env.PAPERBOAT_HOME] : [])],
         },
-        readCode: () => ((julix || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
+        readCode: () => ((julix || articula || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
       },
     ],
     origin,
