@@ -16,6 +16,7 @@ import {
   shell,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
+  type Session as BrowserSession,
   type WebContents,
 } from 'electron';
 import {spawn} from 'node:child_process';
@@ -40,6 +41,7 @@ import {pbrHead} from '@paperboatlab/ui/pbr';
 import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
+import {mayAsk} from './permissions.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
 import {withToolDirs} from './toolDirs.ts';
 
@@ -751,6 +753,20 @@ ipcMain.on('app:reveal', (e, path: unknown) => {
   if (remoteAppPages.has(e.sender.id)) return;
   if (typeof path === 'string' && isAbsolute(path)) shell.showItemInFolder(path);
 });
+
+// What a page may ask of the system (permissions.ts), set on every session as it is made: a remote hub's is guarded
+// before its first page loads, its sign-in page too
+function guard(s: BrowserSession) {
+  const remote = () => s !== session.defaultSession;
+  s.setPermissionRequestHandler((_c, permission, grant, details) => grant(mayAsk(permission, details.requestingUrl, remote())));
+  s.setPermissionCheckHandler((_c, permission, origin, details) => mayAsk(permission, origin || details.requestingUrl, remote()));
+  s.setDevicePermissionHandler(() => false); // USB, serial and HID: no page of ours uses one
+}
+app.on('session-created', guard);
+// Web Bluetooth takes the first device it finds unless the window answers: none
+app.on('web-contents-created', (_e, contents) =>
+  contents.on('select-bluetooth-device', (e, _devices, pick) => (e.preventDefault(), pick(''))),
+);
 
 app.setName('Paperboat Launcher');
 // the Launcher keeps its state with its home, so a second home (a test's) is a second instance

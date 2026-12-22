@@ -1948,11 +1948,37 @@ TEST_CASE("app install from a release checks the tarball's SHA-256 first", "[cli
   CHECK_FALSE(fs::exists(serve));
   REQUIRE(install(good).ok());
   CHECK(fs::exists(serve));
-  // labelled by where it came from: a GitHub release, whatever Paperboat installed it (QA N16)
+  // labelled by where it came from, its repository (a `repo` with no scheme is GitHub's), whatever Paperboat installed
+  // it (QA N16)
   const auto list = cli({"app", "list"}, data, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}});
   INFO(list.stdout_text << list.stderr_text);
-  CHECK_THAT(list.stdout_text, ContainsSubstring("a GitHub release"));
+  CHECK_THAT(list.stdout_text, ContainsSubstring("github.com/x/demo"));
   CHECK_THAT(list.stdout_text, !ContainsSubstring("before 0.6.0"));
+  fs::remove_all(kHome);
+}
+
+// FROM in `app list` for an app of its releases, installed or not: its repository's address, from its `repo`, never
+// made of its name; with no repo, a few words.
+TEST_CASE("app list's FROM column is the address of an app's repository", "[cli]") {
+  const fs::path data = kHome / "data", own = kHome / "apps" / "own";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  fs::create_directories(own / "bin");
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"https://github.com/lab/workbench\"\n[[apps]]\nname = \"bare\"\n";
+  // installed from a release whose entry apps.toml no longer has: its own app.toml names no repository
+  std::ofstream(own / "bin" / "serve") << "#!/bin/sh\n";
+  std::ofstream(own / "app.toml") << "name = \"own\"\nlabel = \"Own\"\nlaunch = \"bin/serve\"\nport = 47231\n";
+  std::ofstream(kHome / "apps" / "own.toml") << "version = \"1.0.0\"\n";
+  const auto list = cli({"app", "list"}, data);
+  INFO(list.stdout_text << list.stderr_text);
+  REQUIRE(list.ok());
+  const auto row = [&](const std::string& name) {
+    const auto at = list.stdout_text.find("\n" + name + " ");
+    return at == std::string::npos ? std::string() : list.stdout_text.substr(at + 1, list.stdout_text.find('\n', at + 1) - at - 1);
+  };
+  CHECK_THAT(row("demo"), Catch::Matchers::EndsWith(" github.com/lab/workbench"));
+  CHECK_THAT(row("bare"), Catch::Matchers::EndsWith(" GitHub releases"));
+  CHECK_THAT(row("own"), Catch::Matchers::EndsWith(" a GitHub release"));
   fs::remove_all(kHome);
 }
 

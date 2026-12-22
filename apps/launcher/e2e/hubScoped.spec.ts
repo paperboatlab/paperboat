@@ -323,7 +323,7 @@ test('Hub Manager opens from pill and --hubs, shows #732 Overview in light & dar
   await expect(dialog.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
   await expect(dialog.getByText('Where it lives')).toHaveCount(0);
   await expect(dialog.getByRole('button', {name: 'Open in file explorer'})).toBeVisible();
-  await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toBeDisabled(); // Malachite is not installed in test home
+  await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toHaveCount(0); // hubs belong to Paperboat, not to an app
 
   // Verify `Open in file explorer` calls shell.openPath with canonical hub path (never reveal).
   await app.evaluate(({shell}) => {
@@ -417,6 +417,9 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await dialog.locator('.item-row', {hasText: 'Pump Study'}).click();
   await dialog.getByRole('button', {name: 'Use this hub'}).click();
   await expect(page.locator('header.bar .pb-hub-pill')).toContainText(/Pump Study\s*·\s*local/);
+  // the status of the hub in use stands beside its name, never among the tags
+  await expect(dialog.locator('.detail-name-row').getByRole('status')).toHaveText('active');
+  await expect(dialog.locator('.detail-tags').getByRole('status')).toHaveCount(0);
 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -510,7 +513,7 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await expect(page.locator('.transcript .entry').last()).toContainText('Pump Study');
 });
 
-test('missing local folder disables Open in file explorer & Open in Malachite and flags top-bar pill', async () => {
+test('missing local folder flags the hub and the top-bar pill', async () => {
   const movedA = `${hubA}-moved`;
   renameSync(hubA, movedA);
   try {
@@ -518,7 +521,6 @@ test('missing local folder disables Open in file explorer & Open in Malachite an
     const dialog = page.getByRole('dialog', {name: 'Hubs'});
     await dialog.locator('.item-row', {hasText: /Pump Study|hub-a/}).click();
     await expect(dialog).toContainText("Can't find the folder");
-    await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toBeDisabled();
     await expect(dialog.getByRole('button', {name: 'Find folder…'})).toBeVisible();
     await page.keyboard.press('Escape');
     const missingPill = page.locator('header.bar .pb-hub-pill.is-missing');
@@ -547,6 +549,9 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(pill).toContainText('Shared Lab');
   await expect(pill).toHaveClass(/status-available/);
   await expect(pill.locator('.pb-hub-pill-divider')).toBeVisible();
+  // a remote hub's status stands beside its name too
+  await expect(dialog.locator('.detail-name-row').getByRole('status')).toHaveText('available');
+  await expect(dialog.locator('.detail-tags').getByRole('status')).toHaveCount(0);
 
   await page.keyboard.press('Escape');
   await page.mouse.move(10, 400);
@@ -648,7 +653,6 @@ test('a registered folder with no hub settings says it is not a hub, never that 
   await expect(dialog).not.toContainText("Can't find the folder");
   await expect(dialog).not.toContainText("can't find the folder");
   await expect(dialog.getByRole('button', {name: 'Use this hub'})).toBeDisabled();
-  await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toBeDisabled();
   await shot(page, '06-not-a-hub');
   await dialog.getByRole('button', {name: 'Remove from the list'}).click();
   await page

@@ -34,7 +34,7 @@ An app is a package ([Packages](../technical/packages.md)): the cards are the ap
 - **its index**, *signed* when the index has a key: every app in an index is paperboatlab's. The card shows its **Package**; click it to open the package on the Packages page. Beside it, what the package brings: the packages the app pins (*brings julixplot*), else its add-ons when it has more than the app and its examples (*7 add-ons*), else its examples (*10 examples*). **Install** installs that package, and **Update to** a newer version when its index has one.
 - **your checkout** (Install from a folder…, `paperboat app install <app> --from <folder>`): yours, with no package; its Version is *your checkout*. It updates with your git, not the index, so it has no Update.
 - **from a file** or **from a folder**, *unverified*: a `.pbpkg` or a folder you installed by hand, the file's name beside its package. An app from another publisher comes only this way.
-- **its GitHub release**: an app no index has yet, installed from Paperboat's own list (`apps.toml`), or one installed before 0.6.0 that no index has adopted. Not installed, it says *its GitHub releases*.
+- **its repository's address**, such as *github.com/paperboatlab/julix*: an app no index has yet, from Paperboat's own list (`apps.toml`), installed or not, or one installed before 0.6.0 that no index has adopted. The address is a link that opens the repository in your browser.
 
 The page's head counts the apps, those installed and those in an index you haven't installed, and says when your indexes were last read (*paperboatlab read 2 h ago*).
 
