@@ -7711,7 +7711,7 @@ ProcessResult cli_tty(std::vector<std::string> args, const fs::path& data, const
       if (got > 0) output.append(buffer, static_cast<std::size_t>(got));
       else if (got < 0 && errno != EIO && errno != EINTR) break;
     }
-    if (!sent && (output.find("[Y/n]") != std::string::npos || output.find("[n]") != std::string::npos)) {
+    if (!sent && output.find("[Y/n]") != std::string::npos) {
       if (::write(master, answer.data(), answer.size()) != static_cast<ssize_t>(answer.size())) break;
       sent = true;
     }
@@ -7873,32 +7873,54 @@ TEST_CASE("the runtime package add command reports the same package lookup for a
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}, {}, kNative).ok());
 }
 
-TEST_CASE("multiple component package offers never choose a package without a choice", "[cli][index][package-offer]") {
+TEST_CASE("every package that holds the part is installed on a yes; without one only what was asked by name", "[cli][index][package-offer]") {
   const fs::path log = direct_component_app();
-  const fs::path data = kHome / "offer-many-data", index = index_folder("offers");
+  const fs::path data = kHome / "offer-many-data", index = index_folder("offers-many");
   fs::create_directories(data);
-  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers\"\nsource = \"" << index.generic_string() << "\"\n";
-  component_entry(index, "demo-suite-a", "1.0.0", "demo-kit", "kit-a");
-  component_entry(index, "demo-suite-b", "1.0.0", "demo-kit", "kit-a");
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-many\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+  package_index_entry(index, "demo-suite-b", "1.0.0",
+                      url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + url_addon("demo-kit", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
 
-  auto r = cli({"kit", "install", "kit-a", "--json"}, data);
+  auto r = cli({"kit", "install", "kit-a", "--json"}, data, web());
   REQUIRE(r.ok());
   CHECK(json::parse(r.stdout_text)["offers"].size() == 2);
+  CHECK(json::parse(r.stdout_text)["offer_choice"] == "only");
   CHECK(packages_installed().empty());
-  const std::string calls_before_ambiguous = slurp(log);
-
-  r = cli({"kit", "install", "kit-a", "--yes"}, data);
-  CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("more than one package"));
-  CHECK(packages_installed().empty());
-  CHECK(slurp(log) == calls_before_ambiguous);
-
-  r = cli({"kit", "install", "kit-a"}, data);
+  r = cli({"kit", "install", "kit-a"}, data, web());
   REQUIRE(r.ok());
-  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-suite-a"));
-  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-suite-b"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-suite, demo-suite-b"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("--yes"));
   CHECK(packages_installed().empty());
-  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a\n"));
+
+  const std::string calls_before = slurp(log);
+  r = cli({"kit", "install", "kit-a", "--yes", "--json"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const json done = json::parse(r.stdout_text);
+  CHECK(done["offer_choice"] == "package");
+  REQUIRE(done["packages"].size() == 2);
+  CHECK(done["packages"][0]["name"] == "demo-suite");
+  CHECK(done["packages"][1]["name"] == "demo-suite-b");
+  CHECK(packages_installed().size() == 2);
+  CHECK(slurp(log) != calls_before);  // the app installed each package's kits, not the one typed beside them
+  REQUIRE(cli({"package", "remove", "demo-suite-b"}).ok());
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
+
+  // one of them fails: the ones before it stay installed
+  package_index_entry(index, "demo-suite-b", "1.0.1",
+                      url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") +
+                          url_addon("demo-kit", "kit-c", "kit-suite.tar.gz", std::string(64, '0'), "kit-b"));
+  r = cli({"kit", "install", "kit-a", "--yes", "--json"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  const json failed = json::parse(r.stdout_text);
+  CHECK_THAT(failed["error"].get<std::string>(), ContainsSubstring("sha256"));
+  REQUIRE(failed["packages"].size() == 1);
+  CHECK(failed["packages"][0]["name"] == "demo-suite");
+  REQUIRE(packages_installed().size() == 1);
+  CHECK(packages_installed()[0]["name"] == "demo-suite");
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
   remove_app("demo");
 }
 
@@ -7917,60 +7939,44 @@ TEST_CASE("a direct app component offer preserves a missing app command error", 
   remove_app("demo");
 }
 
-TEST_CASE("a real TTY uses the single-offer default, accepts decline, and refuses an invalid answer without writes",
+TEST_CASE("at a terminal one question takes every package that holds the part, a no nothing, another answer nothing",
           "[cli][index][package-offer][tty]") {
   direct_component_app();
-  const fs::path data = kHome / "offer-tty-data", index = index_folder("offers");
+  const fs::path data = kHome / "offer-tty-data", index = index_folder("offers-tty");
   fs::create_directories(data);
-  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers\"\nsource = \"" << index.generic_string() << "\"\n";
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-tty\"\nsource = \"" << index.generic_string() << "\"\n";
   const std::string sha = installable_offer_index(index);
-
-  auto selected = cli({"kit", "install", "kit-a", "--yes"}, data, web());
-  INFO(selected.stdout_text << selected.stderr_text);
-  REQUIRE(selected.ok());
-  CHECK(packages_installed().size() == 1);
-  CHECK(record("kit-a")["owner"] == "demo-suite");
-  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
 
   auto terminal = cli_tty({"kit", "install", "kit-a"}, data, "\n");
   INFO(terminal.stdout_text << terminal.stderr_text);
   REQUIRE(terminal.exit_code == 0);
-  CHECK_THAT(terminal.stdout_text, ContainsSubstring("[Y/n]"));
+  CHECK_THAT(terminal.stdout_text, ContainsSubstring("Install the whole package? [Y/n]"));
   CHECK(packages_installed().size() == 1);
   CHECK(record("kit-a")["owner"] == "demo-suite");
   CHECK(record("kit-b")["owner"] == "demo-suite");
   REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
 
-  const std::string addons_text = url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") +
-                                  url_addon("demo-kit", "kit-b", "kit-suite.tar.gz", sha, "kit-b");
-  package_index_entry(index, "demo-suite-b", "1.0.0", addons_text);
-  terminal = cli_tty({"kit", "install", "kit-a"}, data, "\n");
+  package_index_entry(index, "demo-suite-b", "1.0.0",
+                      url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + url_addon("demo-kit", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
+  terminal = cli_tty({"kit", "install", "kit-a"}, data, "y\n");
   INFO(terminal.stdout_text << terminal.stderr_text);
   REQUIRE(terminal.exit_code == 0);
-  CHECK_THAT(terminal.stdout_text, ContainsSubstring("[n]"));
-  CHECK(packages_installed().empty());
-
-  terminal = cli_tty({"kit", "install", "kit-a"}, data, "2\n");
-  INFO(terminal.stdout_text << terminal.stderr_text);
-  REQUIRE(terminal.exit_code == 0);
-  CHECK(record("kit-a")["owner"] == "demo-suite-b");
+  CHECK_THAT(terminal.stdout_text, ContainsSubstring("Install them all? [Y/n]"));
+  CHECK_THAT(terminal.stdout_text, ContainsSubstring("demo-suite 1.0.0"));
+  CHECK_THAT(terminal.stdout_text, ContainsSubstring("demo-suite-b 1.0.0"));
+  CHECK(packages_installed().size() == 2);
   REQUIRE(cli({"package", "remove", "demo-suite-b"}).ok());
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
 
-  fs::remove(index / "packages" / "demo-suite-b" / "1.0.0.toml");
-  terminal = cli_tty({"kit", "install", "kit-a"}, data, "n\n");
-  INFO(terminal.stdout_text << terminal.stderr_text);
-  REQUIRE(terminal.exit_code == 0);
-  CHECK_THAT(terminal.stdout_text, ContainsSubstring("[Y/n]"));
-  CHECK(packages_installed().empty());
-  CHECK_THAT(slurp(kHome / "demo.log"), ContainsSubstring("kit install kit-a\n"));
-
-  fs::remove(kHome / "demo.log");
-  terminal = cli_tty({"kit", "install", "kit-a"}, data, "maybe\n");
-  CHECK(terminal.exit_code == 2);
-  CHECK_THAT(terminal.stdout_text, ContainsSubstring("[Y/n]"));
-  CHECK_THAT(terminal.stdout_text, ContainsSubstring("isn't a choice"));
-  CHECK(packages_installed().empty());
-  CHECK_FALSE(fs::exists(kHome / "demo.log"));
+  for (const std::string answer : {"n\n", "2\n"}) {
+    fs::remove(kHome / "demo.log");
+    terminal = cli_tty({"kit", "install", "kit-a"}, data, answer);
+    INFO(terminal.stdout_text << terminal.stderr_text);
+    CHECK(terminal.exit_code == (answer == "n\n" ? 1 : 2));
+    CHECK_THAT(terminal.stdout_text, ContainsSubstring(answer == "n\n" ? "was not installed" : "isn't a choice"));
+    CHECK(packages_installed().empty());
+    CHECK_FALSE(fs::exists(kHome / "demo.log"));
+  }
   remove_app("demo");
 }
 
@@ -8775,6 +8781,114 @@ TEST_CASE("a signed index: its signature checked against the recorded key; an en
   index_entry(plain, "control", "0.3.0", "\"lqr\"");
   CHECK_THAT(cli({"index", "add", "plain", plain.string(), "--key", pub}).stderr_text, ContainsSubstring("isn't signed"));
   CHECK(cli({"index", "add", "plain", plain.string(), "--key", "not a key"}).exit_code == 2);
+}
+
+TEST_CASE("a package offer comes only from an entry its index's signature covers", "[cli][index][package-offer]") {
+  direct_component_app();
+  const fs::path idx = index_folder("offers-signed"), key = kHome / "keys" / "offers-signed";
+  const std::string pub = test_key(key);
+  component_entry(idx, "demo-suite", "1.0.0", "demo-kit", "kit-a");
+  REQUIRE(sign(idx, key).ok());
+  REQUIRE(cli({"index", "add", "offers-signed", idx.string(), "--key", pub}).ok());
+  component_entry(idx, "demo-extra", "1.0.0", "demo-kit", "kit-x");  // added after signing
+
+  json found = json::parse(cli({"package", "offer", "demo-kit", "kit-a", "--json"}).stdout_text);
+  REQUIRE(found["offers"].size() == 1);
+  CHECK(found["offers"][0]["index"] == "offers-signed");
+  found = json::parse(cli({"package", "offer", "demo-kit", "kit-x", "--json"}).stdout_text);
+  CHECK(found["offers"].empty());
+  REQUIRE(cli({"index", "remove", "offers-signed"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("a part a package leaves out on this system is neither offered nor taken for installed", "[cli][index][package-offer]") {
+  const fs::path log = direct_component_app(), data = kHome / "offer-left-out-data", index = index_folder("offers-left-out");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-left-out\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string left_out = "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-b\"\noptional = true\nhost = \">=99.0.0\"\nsource = { path = \"kits/kit-a\" }\n";
+  package_index_entry(index, "demo-suite", "1.0.0",
+                      "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-c\"\noptional = true\nhost = \">=99.0.0\"\n"
+                      "source = { git = \"https://example.org/kit-c.git\", tag = \"v1.0.0\", commit = \"" +
+                          std::string(40, '1') + "\" }\n");
+  CHECK(json::parse(cli({"package", "offer", "demo-kit", "kit-c", "--json"}, data).stdout_text)["offers"].empty());
+
+  const fs::path package = package_folder("part-left-out", kKit + left_out);
+  auto r = cli({"package", "install", "--from", package.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(cli({"package", "offer", "demo-kit", "kit-b", "--json"}, data).stdout_text)["already_installed"] == false);
+  r = cli({"kit", "install", "kit-b"}, data);
+  REQUIRE(r.ok());
+  CHECK(r.stderr_text.empty());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-b\n"));
+  REQUIRE(cli({"package", "remove", "part-left-out"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("an installed package is not offered again, whatever a newer version adds", "[cli][index][package-offer]") {
+  direct_component_app();
+  const fs::path data = kHome / "offer-again-data", index = index_folder("offers-again");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-again\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+  const auto installed = cli({"package", "install", "demo-suite"}, data, web());
+  INFO(installed.stderr_text);
+  REQUIRE(installed.ok());
+  package_index_entry(index, "demo-suite", "2.0.0",
+                      url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + url_addon("demo-kit", "kit-z", "kit-suite.tar.gz", sha, "kit-b"));
+  const json found = json::parse(cli({"package", "offer", "demo-kit", "kit-z", "--json"}, data).stdout_text);
+  CHECK(found["already_installed"] == false);
+  CHECK(found["offers"].empty());
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("an app's install is handed over as typed when nothing is offered or taken", "[cli][index][package-offer]") {
+  direct_component_app();
+  const fs::path data = kHome / "offer-exec-data", index = index_folder("offers-exec"), parent = kHome / "demo-parent";
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-exec\"\nsource = \"" << index.generic_string() << "\"\n";
+  component_entry(index, "demo-suite", "1.0.0", "demo-kit", "kit-a");
+  // what started the app: paperboat hands over (the test is its parent), it doesn't wait on a child
+  std::ofstream(kHome / "apps" / "demo" / "bin" / "demo") << "#!/bin/sh\nps -o command= -p $PPID > '" << parent.string() << "'\n";
+  for (const std::vector<std::string>& words : {std::vector<std::string>{"kit", "install", "not-indexed"},
+                                                {"kit", "install", "kit-a"},
+                                                {"kit", "install", "kit-a", "--only"},
+                                                {"kit", "install", "kit-a", "--yes", "--only"}}) {
+    fs::remove(parent);
+    REQUIRE(cli(words, data).ok());
+    CHECK_THAT(slurp(parent), ContainsSubstring("paperboat_cli_tests"));
+  }
+  CHECK(packages_installed().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("in a hub with packages of its own the offer reads and installs the hub's", "[cli][index][package-offer][hub-packages]") {
+  libs_runtime(true, kNative);
+  const fs::path data = kHome / "offer-hub-data", index = index_folder("offers-hub"), hub = a_hub("hub-offer");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-hub\"\nsource = \"" << index.generic_string() << "\"\n";
+  package_index_entry(index, "demo-suite", "0.1.0",
+                      "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Fixture\", version = \"1.2.0\" }\n");
+  auto r = cli({"package", "install", "demo-suite"}, data, kNative);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false"}).ok());
+
+  // yours, not the hub's: offered there
+  const json found = json::parse(cli({"package", "offer", "demo-lib", "Foo", "--hub", hub.string(), "--json"}, data, kNative).stdout_text);
+  CHECK(found["already_installed"] == false);
+  REQUIRE(found["offers"].size() == 1);
+  r = cli({"addon", "add", "demo-lib", "Foo", "--yes", "--hub", hub.string()}, data, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const json status = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}, data, kNative).stdout_text);
+  REQUIRE(status["packages"].size() == 1);
+  CHECK(status["packages"][0]["name"] == "demo-suite");
+  CHECK(json::parse(cli({"package", "offer", "demo-lib", "Foo", "--hub", hub.string(), "--json"}, data, kNative).stdout_text)["already_installed"] == true);
+  REQUIRE(cli({"package", "remove", "demo-suite", "--hub", hub.string()}, data, kNative).ok());
+  REQUIRE(cli({"package", "remove", "demo-suite"}, data, kNative).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}, {}, kNative).ok());
 }
 
 TEST_CASE("an index that declares its key is trusted on first add; one that declares signing with no key recorded is refused", "[cli][index]") {

@@ -1381,12 +1381,12 @@
     {
       "id": "paperboat.msg.component-offer-many",
       "kind": "message",
-      "title": "{kind} {name} is in these packages:\n{choices}\nChoose one to install, or n for just {kind} {name} [n]"
+      "title": "{kind} {name} is in these packages:\n{packages}\nInstall them all? [Y/n]"
     },
     {
       "id": "paperboat.msg.component-offer-no-terminal",
       "kind": "message",
-      "title": "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes for one package, or --only."
+      "title": "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes to install the package(s), or --only."
     },
     {
       "id": "paperboat.msg.component-already-in-package",
@@ -1394,9 +1394,9 @@
       "title": "{kind} {name} is already in installed package(s) {packages}; nothing more was installed."
     },
     {
-      "id": "paperboat.msg.component-offer-ambiguous",
+      "id": "paperboat.msg.component-offer-declined",
       "kind": "message",
-      "title": "more than one package has {kind} {name}; choose one at a terminal, or use --only to install just the component"
+      "title": "{kind} {name} was not installed"
     },
     {
       "id": "paperboat.msg.component-offer-input-ended",

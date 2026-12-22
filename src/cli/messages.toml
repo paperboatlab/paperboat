@@ -1953,21 +1953,21 @@ id = "paperboat.msg.component-offer-one"
 title = "{kind} {name} is in package {package} {version}; it brings {contents}. Install the whole package? [Y/n]"
 params = { kind = "the add-on kind", name = "the component", package = "the Paperboat package", version = "the package version", contents = "every add-on and dependency it brings" }
 meaning = "A component the user is installing on its own belongs to this package, which is the unit of install."
-fix = "Choose yes to install its package, or no to keep the single component."
+fix = "Answer yes to install the package, or no to install nothing."
 
 [[message]]
 id = "paperboat.msg.component-offer-many"
-title = "{kind} {name} is in these packages:\n{choices}\nChoose one to install, or n for just {kind} {name} [n]"
-params = { kind = "the add-on kind", name = "the component", choices = "the numbered packages, their versions and contents" }
-meaning = "More than one package contains this component, so the user must choose one or keep the component alone."
-fix = "Enter a package number, or n to install only the component."
+title = "{kind} {name} is in these packages:\n{packages}\nInstall them all? [Y/n]"
+params = { kind = "the add-on kind", name = "the component", packages = "each package, its version and contents" }
+meaning = "More than one package holds this component; all of them are installed together."
+fix = "Answer yes to install them all, or no to install nothing."
 
 [[message]]
 id = "paperboat.msg.component-offer-no-terminal"
-title = "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes for one package, or --only."
+title = "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes to install the package(s), or --only."
 params = { kind = "the add-on kind", name = "the component", packages = "the packages containing it" }
-meaning = "The component is part of one or more packages, but this command has no terminal in which to choose one."
-fix = "Run it at a terminal to choose, install a package by name, or use --only to keep just the component."
+meaning = "The component is part of one or more packages, but this command has no terminal to ask at."
+fix = "Run it at a terminal to be asked, use --yes, install a package by name, or use --only to keep just the component."
 
 [[message]]
 id = "paperboat.msg.component-already-in-package"
@@ -1977,25 +1977,25 @@ meaning = "The component already belongs to an installed package, so installing 
 fix = "Nothing to do: update or remove the package that owns it."
 
 [[message]]
-id = "paperboat.msg.component-offer-ambiguous"
-title = "more than one package has {kind} {name}; choose one at a terminal, or use --only to install just the component"
+id = "paperboat.msg.component-offer-declined"
+title = "{kind} {name} was not installed"
 params = { kind = "the add-on kind", name = "the component" }
-meaning = "--yes cannot select one of several packages without silently choosing for the user."
-fix = "Run the command at a terminal to choose a package, or use --only."
+meaning = "You said no to the package(s) that hold it, so nothing was installed."
+fix = "Run the command again when you want it."
 
 [[message]]
 id = "paperboat.msg.component-offer-input-ended"
 title = "no answer for the {kind} {name} package offer"
 params = { kind = "the add-on kind", name = "the component" }
 meaning = "The package offer's input ended before the user answered."
-fix = "Run the command again in a terminal and choose a package, or use --only."
+fix = "Run the command again in a terminal and answer y or n, or use --yes or --only."
 
 [[message]]
 id = "paperboat.msg.component-offer-bad-choice"
 title = "'{answer}' isn't a choice for the package offer"
 params = { answer = "the answer typed" }
-meaning = "The answer wasn't yes, no, or one of the package numbers shown."
-fix = "Run the command again and choose one of the displayed answers."
+meaning = "The answer wasn't yes or no."
+fix = "Run the command again and answer y or n."
 
 [[message]]
 id = "paperboat.msg.component-offer-name"

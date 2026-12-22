@@ -3189,33 +3189,33 @@
         "contents": "every add-on and dependency it brings"
       },
       "meaning": "A component the user is installing on its own belongs to this package, which is the unit of install.",
-      "fix": "Choose yes to install its package, or no to keep the single component."
+      "fix": "Answer yes to install the package, or no to install nothing."
     },
     {
       "id": "paperboat.msg.component-offer-many",
       "level": "error",
       "from": "server",
-      "title": "{kind} {name} is in these packages:\n{choices}\nChoose one to install, or n for just {kind} {name} [n]",
+      "title": "{kind} {name} is in these packages:\n{packages}\nInstall them all? [Y/n]",
       "params": {
         "kind": "the add-on kind",
         "name": "the component",
-        "choices": "the numbered packages, their versions and contents"
+        "packages": "each package, its version and contents"
       },
-      "meaning": "More than one package contains this component, so the user must choose one or keep the component alone.",
-      "fix": "Enter a package number, or n to install only the component."
+      "meaning": "More than one package holds this component; all of them are installed together.",
+      "fix": "Answer yes to install them all, or no to install nothing."
     },
     {
       "id": "paperboat.msg.component-offer-no-terminal",
       "level": "error",
       "from": "server",
-      "title": "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes for one package, or --only.",
+      "title": "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes to install the package(s), or --only.",
       "params": {
         "kind": "the add-on kind",
         "name": "the component",
         "packages": "the packages containing it"
       },
-      "meaning": "The component is part of one or more packages, but this command has no terminal in which to choose one.",
-      "fix": "Run it at a terminal to choose, install a package by name, or use --only to keep just the component."
+      "meaning": "The component is part of one or more packages, but this command has no terminal to ask at.",
+      "fix": "Run it at a terminal to be asked, use --yes, install a package by name, or use --only to keep just the component."
     },
     {
       "id": "paperboat.msg.component-already-in-package",
@@ -3231,16 +3231,16 @@
       "fix": "Nothing to do: update or remove the package that owns it."
     },
     {
-      "id": "paperboat.msg.component-offer-ambiguous",
+      "id": "paperboat.msg.component-offer-declined",
       "level": "error",
       "from": "server",
-      "title": "more than one package has {kind} {name}; choose one at a terminal, or use --only to install just the component",
+      "title": "{kind} {name} was not installed",
       "params": {
         "kind": "the add-on kind",
         "name": "the component"
       },
-      "meaning": "--yes cannot select one of several packages without silently choosing for the user.",
-      "fix": "Run the command at a terminal to choose a package, or use --only."
+      "meaning": "You said no to the package(s) that hold it, so nothing was installed.",
+      "fix": "Run the command again when you want it."
     },
     {
       "id": "paperboat.msg.component-offer-input-ended",
@@ -3252,7 +3252,7 @@
         "name": "the component"
       },
       "meaning": "The package offer's input ended before the user answered.",
-      "fix": "Run the command again in a terminal and choose a package, or use --only."
+      "fix": "Run the command again in a terminal and answer y or n, or use --yes or --only."
     },
     {
       "id": "paperboat.msg.component-offer-bad-choice",
@@ -3262,8 +3262,8 @@
       "params": {
         "answer": "the answer typed"
       },
-      "meaning": "The answer wasn't yes, no, or one of the package numbers shown.",
-      "fix": "Run the command again and choose one of the displayed answers."
+      "meaning": "The answer wasn't yes or no.",
+      "fix": "Run the command again and answer y or n."
     },
     {
       "id": "paperboat.msg.component-offer-name",
