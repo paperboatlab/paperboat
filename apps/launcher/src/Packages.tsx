@@ -49,7 +49,7 @@ import {availableEmpty, indexFoot, indexInUse, indexSentence, updateFailed, type
 import {detailsAction, expectEvent, settle} from './notes.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
-import {RemoteGate} from './RemoteGate.tsx';
+import {Failure, RemoteGate} from './RemoteGate.tsx';
 
 type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
 
@@ -230,7 +230,7 @@ export function Packages({
         <section className="panel page" aria-label="Packages">
           <div className="empty-state">
             {error ? (
-              <span className="bad">{error}</span>
+              <Failure error={error} />
             ) : (
               <span>
                 <Spinner /> reading what is installed

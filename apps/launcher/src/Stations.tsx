@@ -10,7 +10,7 @@ import {reopen} from './Apps.tsx';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
-import {RemoteGate} from './RemoteGate.tsx';
+import {Failure, RemoteGate} from './RemoteGate.tsx';
 
 type Lang = 'cpp' | 'python' | 'julia';
 
@@ -227,7 +227,11 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
         </div>
         <div className="scroll">
           <div className="item-list" role="listbox" aria-label="Stations">
-            {error && <p className="empty-note bad">{error}</p>}
+            {error && (
+              <p className="empty-note">
+                <Failure error={error} />
+              </p>
+            )}
             {list?.length === 0 && !error && (
               <p className="empty-note">
                 {hubActive ? 'No stations found. Create a custom .pst station in this hub or install Simplicial.' : 'No stations yet.'}
