@@ -7538,7 +7538,8 @@ int package_remove(Args& a) {
 std::string newest_tag(const std::string& url, bool pre) {
   const auto r = ProcessRunner::run_sync({"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
                                           "ls-remote", "--tags", "--refs", "--", url},
-                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}}, std::chrono::minutes(2));
+                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}, {"GIT_DIR", "/dev/null"}},  // no settings of the repository of this folder
+                                         std::chrono::minutes(2));
   if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", git_not_run(r) ? kGitMissing : r.stderr_text}});
   std::string best;
   std::istringstream in(r.stdout_text);
