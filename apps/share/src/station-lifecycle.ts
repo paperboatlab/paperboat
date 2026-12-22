@@ -161,12 +161,14 @@ export class StationLifecycle {
   private readonly engine: string;
   private readonly hostProgram: string;
   private readonly appDir: string;
+  private readonly shareHome: string;
 
-  constructor(root: string, engine: string, hostProgram: string, appDir: string) {
+  constructor(root: string, engine: string, hostProgram: string, appDir: string, shareHome: string) {
     this.root = root;
     this.engine = engine;
     this.hostProgram = hostProgram;
     this.appDir = appDir;
+    this.shareHome = shareHome;
     this.tempParent = realpathSync(tmpdir());
   }
 
@@ -365,7 +367,8 @@ export class StationLifecycle {
       const port = await freePort();
       child = spawn(this.hostProgram, ['--module', module, '--descriptor', descriptor, '--port', String(port)], {
         cwd: destination,
-        env: this.hostEnvironment(token),
+        // the host keeps its runs under PAPERBOAT_HOME: the share's own folder, never the host user's
+        env: {...this.hostEnvironment(token), PAPERBOAT_HOME: this.shareHome},
         shell: false,
         stdio: 'ignore',
       });
