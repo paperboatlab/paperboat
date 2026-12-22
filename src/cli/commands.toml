@@ -228,7 +228,7 @@ group = "Packages"
 [[command]]
 id = "package.add"
 name = "package add"
-args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--hub <hub folder>] [--dry-run]"
+args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--hub <hub folder>] [--dry-run] [--yes | --only]"
 desc = "Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit); the new form is addon add"
 group = "Packages"
 
@@ -303,6 +303,13 @@ desc = "Which packages provide a block, a module or a library"
 group = "Packages"
 
 [[command]]
+id = "package.offer"
+name = "package offer"
+args = "<kind> <name>[@<version>] [--hub <hub folder>]"
+desc = "Which packages contain one app package, and what each brings"
+group = "Packages"
+
+[[command]]
 id = "index.list"
 name = "index list"
 alias = ["indexes"]
@@ -360,7 +367,7 @@ group = "Packages"
 [[command]]
 id = "addon.add"
 name = "addon add"
-args = "<kind> <folder>|<git url>[@<tag>|@<commit>]|<file>|<name>[@<version>] [--name <name>] [--dry-run]"
+args = "<kind> <folder>|<git url>[@<tag>|@<commit>]|<file>|<name>[@<version>] [--name <name>] [--dry-run] [--yes | --only]"
 desc = "Add one app package, with no package: a toolkit, a runtime package, a library"
 group = "Packages"
 
