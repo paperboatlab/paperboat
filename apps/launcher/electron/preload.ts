@@ -37,6 +37,7 @@ const bridge: Bridge = {
   pickFolder: title => ipcRenderer.invoke('pb:folder', title),
   reveal: path => ipcRenderer.send('app:reveal', path),
   relaunch: () => ipcRenderer.send('launcher:relaunch'),
+  closeView: () => ipcRenderer.send('view:close'),
   openDocs: version => ipcRenderer.send('launcher:docs', version),
   hubStateGet: () => ipcRenderer.invoke('hub:state:get'),
   hubStateSetActive: scope => ipcRenderer.invoke('hub:state:set-active', scope),

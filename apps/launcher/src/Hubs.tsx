@@ -110,7 +110,11 @@ const LIST = 312;
 /** What the list and the view don't share of the window: the dialog's margins and its edges, the bay's gutter, edges and padding. */
 const around = (width: number) => width - Math.min(1060, width - 32) + 46;
 
-export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
+/** The Hubs dialog's first focus: the list's first key, or, folded in a narrow window, the bar that shows the list. */
+export const HUBS_FOCUS = '.hubs-ws .panel.side:not(.hidden) .tools .key, .hubs-ws .panel-slim';
+
+/** `over`: the window is over an app's (HubsOver), and the scope is that window's hub. */
+export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; over?: boolean}) {
   const {
     scope,
     localClient,
@@ -503,7 +507,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 ...(shown ? [`hub format ${shown.schema}`] : []),
               ]}
             >
-              {isLocalActive(selectedLocal) ? (
+              {over ? null : isLocalActive(selectedLocal) ? (
                 <Key size="sm" onClick={() => void disconnect()}>
                   Disconnect (use this machine)
                 </Key>
@@ -768,10 +772,10 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 <>
                   <HubHead
                     name={selectedRemote.name}
-                    status={remotePill(probe) ?? {state: 'live', label: 'available'}}
+                    status={remotePill(probe) ?? {state: 'live', label: over && active ? 'active' : 'available'}}
                     facts={['remote', host]}
                   >
-                    {active ? (
+                    {over ? null : active ? (
                       <Key size="sm" onClick={() => void disconnect()}>
                         Disconnect (use this machine)
                       </Key>
@@ -808,9 +812,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                           <dt>Server</dt>
                           <dd className="hub-location-dd">
                             <span className="hub-location-path">remote · {host}</span>
-                            <Key size="sm" icon="folder-opened" disabled title="Remote hubs live on the server">
-                              Open in file explorer
-                            </Key>
                           </dd>
                           <dt>Address</dt>
                           <dd title={selectedRemote.url}>{selectedRemote.url}</dd>
@@ -883,11 +884,16 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 show({...toast('launcher.msg.remote-open-failed', {app: saved.name, error: signInSays(res.status)})});
               }
             }
-            await connectRemote(saved);
-            if (!code.trim()) {
-              // ask the hub being connected: the Launcher's own check holds the one in use until the page has switched
-              const health = await remoteFetchFor(saved.id)(`${saved.url}/api/launcher/health`, {credentials: 'include'}).catch(() => null);
-              if (health?.status === 401) await signInRemote(saved);
+            // over an app's window the new hub is only chosen: its view says if it wants a sign-in
+            if (!over) {
+              await connectRemote(saved);
+              if (!code.trim()) {
+                // ask the hub being connected: the Launcher's own check holds the one in use until the page has switched
+                const health = await remoteFetchFor(saved.id)(`${saved.url}/api/launcher/health`, {credentials: 'include'}).catch(
+                  () => null,
+                );
+                if (health?.status === 401) await signInRemote(saved);
+              }
             }
             setPick({kind: 'remote', url: saved.url});
             setConnectOpen(false);

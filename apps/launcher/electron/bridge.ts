@@ -36,6 +36,8 @@ export interface Bridge {
   pickFolder(title: string): Promise<string | null>;
   /** Show a file or folder in the system's file manager. */
   reveal(path: string): void;
+  /** The Hubs window over an app's window closes (its own page asks). */
+  closeView(): void;
   /** Quit and start again (Paperboat was updated: pb#61); every window closes the way it does on quit. */
   relaunch(): void;
   /** The site's manual for Paperboat `version` (pb#62), in the browser. */
@@ -109,4 +111,7 @@ export interface WindowControls {
   setZoom(factor: number): void;
   /** `fn` now and on every maximize or restore; returns stop. */
   onMaximized(fn: (maximized: boolean) => void): () => void;
+  /** An app's page only: the Hubs window over this one, right after a click or key; nothing comes back. `folder`: the
+   *  hub a local app's page is on (none on its Start page; a remote hub's window needs none). */
+  showHubs?(folder?: string): void;
 }

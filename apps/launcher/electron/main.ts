@@ -43,6 +43,7 @@ import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import {pbrHead} from '@paperboatlab/ui/pbr';
 import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
+import {closeHubsOver, pageOver, showHubsOver, windowUnder, type Over} from './hubs-over.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
@@ -101,6 +102,9 @@ const isLocal = isLocalAppUrl;
 // what leaves for the browser or mail client: never file:, smb: or a custom handler a page (or sites.json) names
 const external = (url: string) => /^(https?|mailto):/i.test(url) && void shell.openExternal(url);
 const PRESSES: ReadonlySet<string> = new Set(['mouseDown', 'keyDown', 'rawKeyDown', 'gestureTap']); // a person's own
+const presses = new Map<number, number>(); // app windows: webContents id → its last click or key, not yet used
+/** A click or key in the window in the last 5 s (as long as a browser counts one), used up by this. */
+const pressed = (id: number) => Date.now() - (presses.get(id) ?? 0) <= 5000 && presses.delete(id);
 const fileOf = (url: string) => {
   try {
     return url.startsWith('file:') ? fileURLToPath(url) : '';
@@ -285,7 +289,9 @@ function window(url: string, opts: {title: string; app?: boolean; remote?: Remot
     },
   });
   if (entry) desktop === undefined ? delete process.env.CHROME_DESKTOP : (process.env.CHROME_DESKTOP = desktop);
-  const tell = () => !w.webContents.isDestroyed() && w.webContents.send('win:maximized', w.isMaximized());
+  const tell = () => {
+    for (const page of [w.webContents, pageOver(w)]) if (page && !page.isDestroyed()) page.send('win:maximized', w.isMaximized());
+  };
   w.on('maximize', tell);
   w.on('unmaximize', tell);
   let home = url; // the page the window is on: a morph moves an app's window to another app's (below)
@@ -340,14 +346,14 @@ function window(url: string, opts: {title: string; app?: boolean; remote?: Remot
     });
   }
   // A remote hub's page sends nothing to the browser or the mail program by itself: only right after a real click or
-  // key in its window (5 s, as long as a browser counts one), one for each. Any other page's links just go
-  let pressed = 0;
-  if (opts.remote) w.webContents.on('input-event', (_e, input) => PRESSES.has(input.type) && (pressed = Date.now()));
+  // key in its window, one for each. Any other page's links just go
+  const {id: page} = w.webContents;
+  if (opts.app) {
+    w.webContents.on('input-event', (_e, input) => PRESSES.has(input.type) && presses.set(page, Date.now()));
+    w.on('closed', () => presses.delete(page));
+  }
   const leave = (url: string) => {
-    if (opts.remote) {
-      if (Date.now() - pressed > 5000) return;
-      pressed = 0;
-    }
+    if (opts.remote && !pressed(page)) return;
     external(url);
   };
   // a remote hub's window stays on that hub: another one, on the same server too, is not the page's to open
@@ -720,7 +726,7 @@ ipcMain.on('launcher:docs', (e, version: unknown) => {
 });
 ipcMain.handle('pb:folder', async (e, title: string) => {
   launcherOnly(e);
-  const w = BrowserWindow.fromWebContents(e.sender);
+  const w = windowUnder(e.sender) ?? BrowserWindow.fromWebContents(e.sender);
   const r = await (w
     ? dialog.showOpenDialog(w, {title, properties: ['openDirectory', 'createDirectory']})
     : dialog.showOpenDialog({title, properties: ['openDirectory']}));
@@ -730,7 +736,7 @@ ipcMain.handle('pb:folder', async (e, title: string) => {
 // every page's own window keys (WindowKeys): only the window the page is in, and only the page itself, never a
 // frame in it
 const own = (e: IpcMainEvent | IpcMainInvokeEvent) =>
-  e.senderFrame && !e.senderFrame.parent ? BrowserWindow.fromWebContents(e.sender) : null;
+  e.senderFrame && !e.senderFrame.parent ? (windowUnder(e.sender) ?? BrowserWindow.fromWebContents(e.sender)) : null;
 ipcMain.on('win:minimize', e => own(e)?.minimize());
 ipcMain.on('win:maximize', e => {
   const w = own(e);
@@ -741,11 +747,41 @@ ipcMain.on('win:close', e => own(e)?.close());
 ipcMain.on('win:zoom', (e, factor: unknown) => {
   if (factor !== 0.75 && factor !== 1 && factor !== 1.25) return;
   const w = own(e);
-  if (!w) return;
+  if (!w || windowUnder(e.sender)) return; // the view over it takes the window's size, never gives it one
   if (remoteAppPages.has(e.sender.id)) chosen.set(e.sender.id, factor);
   zoom(w, factor);
 });
 ipcMain.handle('win:is-maximized', e => own(e)?.isMaximized() ?? false);
+
+// the hub's key in an app's window: the Hubs window over it. Only for the window's own app, right after a click or key
+// in it: a local app's page, on the server the window is on, says its folder (its Start page none); a remote hub's page,
+// on that hub and past its sign-in, says nothing: the hub is the window's
+ipcMain.on('win:hubs', (e, folder: unknown, keys: unknown) => {
+  const w = own(e),
+    id = e.sender.id;
+  if (!w || !appPages.has(id)) return;
+  const at = e.senderFrame!.url,
+    remote = remoteAppPages.get(id);
+  let over: Over;
+  if (remote) {
+    const on = matchSavedRemoteHub(at, [remote]);
+    if (!on || new URL(at).pathname.startsWith(`${new URL(remote.url).pathname}/auth/`)) return;
+    over = {kind: 'remote', url: remote.url};
+  } else {
+    // (a Start page is on no folder: the view then has no hub as the window's)
+    if (new URL(at).origin !== origins.get(id) || (folder !== undefined && typeof folder !== 'string')) return;
+    over = {kind: 'local', path: folder ?? ''};
+  }
+  if (!pressed(id)) return;
+  // where the page's window keys are, for the view's: it says, so no further in than a frame would put them
+  const inset = typeof keys === 'number' && keys >= 0 && keys <= 64 ? {keys: String(keys)} : {};
+  showHubsOver(w, {...over, ...inset}, {file: launcherPage, preload: join(__dirname, 'preload.cjs')});
+});
+ipcMain.on('view:close', e => {
+  launcherOnly(e);
+  const w = windowUnder(e.sender);
+  if (w) closeHubsOver(w);
+});
 
 // an app's window: the system's dialogs, parented to it, and real paths
 const filters = (types: string[]) =>

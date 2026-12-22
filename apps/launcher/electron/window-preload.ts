@@ -18,4 +18,11 @@ export const windowControls = (): WindowControls => ({
   },
 });
 
+/** How far from the right edge the page draws its window keys (the kit's WindowKeys), for the Hubs window's to lie on
+ *  them; undefined where it draws none. */
+export function keysAt() {
+  const box = document.querySelector('.window-keys')?.getBoundingClientRect();
+  return box && window.innerWidth - box.right;
+}
+
 export const exposeWindow = (controls = windowControls()) => contextBridge.exposeInMainWorld('paperboatWindow', controls);

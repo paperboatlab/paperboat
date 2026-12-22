@@ -140,6 +140,15 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 /* the rows end where a resizable side panel's do, short of its inner edge */
 .hubs-ws > .panel.side:not(.hidden) > .panel-inner > .panel-body { margin-right: 8px; }
 .hubs-ws .panel-head > .tabs { height: 100%; border: 0; }
+.hubs-ws .scroll { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+/* over an app's window (HubsOver) the page has no ground of its own, so the window shows round the dialog, under its
+   scrim; its window keys lie on the ones under it (where the window says they are, else inside an app bar's frame,
+   border and padding) */
+body:has(.over-keys) { background: transparent; }
+.over-keys {
+  position: fixed; top: 0; right: calc(var(--gutter) + var(--space-3) + 1px); height: var(--bar-height); display: flex; align-items: center;
+  gap: var(--space-2);
+}
 /* the legend stays beside the pie where a scrollbar takes its share of the card */
 .hubs-ws .pb-hub-legend { flex-basis: 140px; }
 .hub-location-dd { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; white-space: normal; }
