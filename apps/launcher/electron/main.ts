@@ -43,7 +43,7 @@ import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import {pbrHead} from '@paperboatlab/ui/pbr';
 import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
-import {closeHubsOver, pageOver, showHubsOver, windowUnder, type Over} from './hubs-over.ts';
+import {closeHubsOver, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
 import {mayAsk} from './permissions.ts';
@@ -267,17 +267,19 @@ function zoom(w: BrowserWindow, asked: number) {
 
 // app windows of this computer: another page in the same window (the Hubs window's choice of another folder)
 const moves = new WeakMap<BrowserWindow, (url: string) => void>();
+// the app a window shows: a remote hub's is the first part of the page's path after the hub's; here it is the session of
+// the server the window is on
+async function appIn(w: BrowserWindow) {
+  const id = w.webContents.id,
+    remote = remoteAppPages.get(id);
+  if (remote) return new URL(w.webContents.getURL()).pathname.slice(new URL(remote.url).pathname.length).split('/')[1] ?? '';
+  return (await sessionOf(origins.get(id)!))?.app ?? appOf(w.getTitle());
+}
 const switches = switching({
   cli: argv => t.call(argv),
   savedHubs: () => hubStateStore().read().remoteHubs,
   remoteOf: w => remoteAppPages.get(w.webContents.id),
-  // a remote hub's app is the first part of the page's path after the hub's; here it is the server the window is on
-  async appIn(w) {
-    const id = w.webContents.id,
-      remote = remoteAppPages.get(id);
-    if (remote) return new URL(w.webContents.getURL()).pathname.slice(new URL(remote.url).pathname.length).split('/')[1] ?? '';
-    return (await sessionOf(origins.get(id)!))?.app ?? appOf(w.getTitle());
-  },
+  appIn,
   move: (w, url) => moves.get(w)?.(url),
   open: (url, title, remote, instead) => window(url, {title, app: true, remote, instead}),
 });
@@ -785,26 +787,27 @@ ipcMain.handle('win:is-maximized', e => own(e)?.isMaximized() ?? false);
 // the hub's key in an app's window: the Hubs window over it. Only for the window's own app, right after a click or key
 // in it: a local app's page, on the server the window is on, says its folder (its Start page none); a remote hub's page,
 // on that hub and past its sign-in, says nothing: the hub is the window's
-ipcMain.on('win:hubs', (e, folder: unknown, keys: unknown) => {
+ipcMain.on('win:hubs', async (e, folder: unknown, keys: unknown) => {
   const w = own(e),
     id = e.sender.id;
   if (!w || !appPages.has(id)) return;
   const at = e.senderFrame!.url,
     remote = remoteAppPages.get(id);
-  let over: Over;
+  let on: {kind: 'local'; path: string} | {kind: 'remote'; url: string};
   if (remote) {
-    const on = matchSavedRemoteHub(at, [remote]);
-    if (!on || new URL(at).pathname.startsWith(`${new URL(remote.url).pathname}/auth/`)) return;
-    over = {kind: 'remote', url: remote.url};
+    const hub = matchSavedRemoteHub(at, [remote]);
+    if (!hub || new URL(at).pathname.startsWith(`${new URL(remote.url).pathname}/auth/`)) return;
+    on = {kind: 'remote', url: remote.url};
   } else {
     // (a Start page is on no folder: the view then has no hub as the window's)
     if (new URL(at).origin !== origins.get(id) || (folder !== undefined && typeof folder !== 'string')) return;
-    over = {kind: 'local', path: folder ?? ''};
+    on = {kind: 'local', path: folder ?? ''};
   }
   if (!pressed(id)) return;
-  // where the page's window keys are, for the view's: it says, so no further in than a frame would put them
-  const inset = typeof keys === 'number' && keys >= 0 && keys <= 64 ? {keys: String(keys)} : {};
-  showHubsOver(w, {...over, ...inset}, {file: launcherPage, preload: join(__dirname, 'preload.cjs')});
+  const app = await appIn(w),
+    // where the page's window keys are, for the view's: it says, so no further in than a frame would put them
+    inset = typeof keys === 'number' && keys >= 0 && keys <= 64 ? {keys: String(keys)} : {};
+  if (!w.isDestroyed()) showHubsOver(w, {...on, ...inset, app}, {file: launcherPage, preload: join(__dirname, 'preload.cjs')});
 });
 // the Hubs window chose a hub, or none, for the window under it: null once the app is asked, else why it can't go
 ipcMain.handle('view:go', async (e, to: unknown): Promise<string | null> => {

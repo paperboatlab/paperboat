@@ -2,11 +2,11 @@
 // window under it. So the app's page, a remote hub's above all, is never given the hubs, and can neither read nor press
 // the view. One per window.
 
-import {BrowserWindow, WebContentsView, type WebContents} from 'electron';
+import {type BrowserWindow, WebContentsView, type WebContents} from 'electron';
 
-/** The hub of the window under the view (a folder of this computer, or a saved remote hub's address) and how far from the
- *  right edge its window keys are. */
-export type Over = ({kind: 'local'; path: string} | {kind: 'remote'; url: string}) & {keys?: string};
+/** The hub of the window under the view (a folder of this computer, or a saved remote hub's address), the app it shows
+ *  and how far from the right edge its window keys are. */
+export type Over = ({kind: 'local'; path: string} | {kind: 'remote'; url: string}) & {app: string; keys?: string};
 
 const views = new Map<BrowserWindow, {view: WebContentsView; close: () => void}>();
 

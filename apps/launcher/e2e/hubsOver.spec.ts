@@ -125,13 +125,18 @@ test.beforeAll(async () => {
   for (const on of [folder, bench]) writeFileSync(join(on, 'index.html'), PAGE(on));
   demoApp();
   // what the gateway answers for a shared hub's health and overview, and the pages of a hub and of an app's own server
-  const answers: Record<string, object> = {
-    '/h/srv1/api/launcher/health': {ok: true},
-    '/h/srv1/api/launcher/overview': {
+  const shared = (id: string, apps: object[]) => ({
+    [`/h/${id}/api/launcher/health`]: {ok: true},
+    [`/h/${id}/api/launcher/overview`]: {
       holds: {notes: 2, runs: 0, models: 1, files: 3, bytes: 65},
       fileTypes: {notes: 2, models: 1, runs: 0, media: 0, others: 0},
       recent: [],
     },
+    [`/h/${id}/api/launcher/apps`]: {apps},
+  });
+  const answers: Record<string, object> = {
+    ...shared('srv1', [{name: 'demo', label: 'Demo', launchUrl: '/h/srv1/demo/'}]),
+    ...shared('srv2', [{name: 'demo', label: 'Demo'}]), // it has the app, and does not serve it
   };
   server = http.createServer((req, res) => {
     const json = answers[req.url ?? ''];
@@ -144,14 +149,17 @@ test.beforeAll(async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   app = await electron.launch({args, env});
   launcher = await app.firstWindow();
-  await launcher.evaluate(
-    url =>
-      (window as unknown as {paperboat: {hubRemoteSave: (i: {url: string; name: string}) => Promise<unknown>}}).paperboat.hubRemoteSave({
-        url,
-        name: 'Pump Study',
-      }),
-    `${origin}/h/srv1`,
-  );
+  for (const [id, name] of [
+    ['srv1', 'Pump Study'],
+    ['srv2', 'Shaker Table'],
+  ])
+    await launcher.evaluate(
+      hub =>
+        (window as unknown as {paperboat: {hubRemoteSave: (i: {url: string; name: string}) => Promise<unknown>}}).paperboat.hubRemoteSave(
+          hub,
+        ),
+      {url: `${origin}/h/${id}`, name: name!},
+    );
 });
 
 test.afterAll(async () => {
@@ -356,12 +364,65 @@ test("to a remote hub and back from one: a new window takes the old one's place,
   await start.close();
 });
 
-test("an app that is not on this computer says so: nothing closes, and its window's hub stays", async () => {
+test('an app that is not on this computer is installed first: no "Use this hub", and nothing closes', async () => {
   const w = await openWindow('/h/srv1/app/');
-  await use(w, 'Local', 'Furuta Lab');
-  await expect(over()!.getByText('app is not installed on this computer.')).toBeVisible();
+  await click(w);
+  const page = await opened();
+  await row(page, 'Local', 'Furuta Lab').click();
+  await expect(page.getByRole('button', {name: 'Install app'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Use this hub'})).toHaveCount(0);
+  await row(page, 'Local', 'Furuta Lab').dblclick();
+  await settle(w);
   expect(over()).toBeDefined();
-  await pressEscape(over()!);
+  await pressEscape(page);
+  await gone();
+  await w.close();
+});
+
+test('a shared hub that does not serve the app says so, its key greyed', async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  await click(w);
+  const page = await opened();
+  await row(page, 'Remote', 'Shaker Table').click();
+  await expect(page.getByText("Demo isn't shared on this hub")).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Use this hub'})).toBeDisabled();
+  await row(page, 'Remote', 'Pump Study').click();
+  await expect(page.getByRole('button', {name: 'Use this hub'})).toBeEnabled();
+  await pressEscape(page);
+  await gone();
+  await w.close();
+});
+
+test("the window's hub moved: the window reopens on the new folder", async () => {
+  const to = join(home, 'moved');
+  mkdirSync(to);
+  await app.evaluate(({dialog}, dir) => {
+    dialog.showOpenDialog = (async () => ({canceled: false, filePaths: [dir]})) as unknown as typeof dialog.showOpenDialog;
+  }, to);
+  const w = await openHub(bench, 'Pendulum Bench');
+  const was = w.url();
+  await click(w);
+  const page = await opened();
+  await page.getByRole('tab', {name: 'Settings'}).click();
+  await page.getByRole('button', {name: 'Move…'}).click();
+  await gone();
+  await expect.poll(() => w.url()).not.toBe(was);
+  const sessions = JSON.parse(cli('session', 'list', '--json')) as {project: string; url: string}[];
+  expect(sessions.find(x => w.url().startsWith(x.url))?.project).toBe(join(to, 'Pendulum Bench'));
+  await w.close();
+});
+
+test("the window's hub taken off the list: the window stays on its files, and the view says so", async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  const was = w.url();
+  await click(w);
+  const page = await opened();
+  await page.getByRole('tab', {name: 'Settings'}).click();
+  await page.getByRole('button', {name: 'Remove from the list'}).click();
+  await page.getByRole('dialog').last().getByRole('button', {name: 'Remove from the list'}).click();
+  await expect(page.getByText('Furuta Lab is off the list; its files stay in')).toBeVisible();
+  expect(w.url()).toBe(was);
+  await pressEscape(page);
   await gone();
   await w.close();
 });

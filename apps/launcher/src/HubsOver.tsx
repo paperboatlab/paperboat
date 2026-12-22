@@ -46,7 +46,17 @@ function useKeysKeep() {
   }, []);
 }
 
-export function HubsOver({settings: loaded, state, keys}: {settings: LoadedSettings; state: HubState; keys: string | null}) {
+export function HubsOver({
+  settings: loaded,
+  state,
+  app,
+  keys,
+}: {
+  settings: LoadedSettings;
+  state: HubState;
+  app: string;
+  keys: string | null;
+}) {
   const [shared] = useSettings(settingsIO, loaded);
   useTheme(shared.theme);
   useKeysKeep();
@@ -56,7 +66,7 @@ export function HubsOver({settings: loaded, state, keys}: {settings: LoadedSetti
     <HubScopeProvider initialState={state} hubBridge={windowBridge(state)}>
       <HelpScope id={HELP.hubs}>
         <Dialog help={HELP.hubs} title="Hubs" className="tall hubs-dialog frame" focus={HUBS_FOCUS} onClose={close}>
-          <Hubs show={show} over />
+          <Hubs show={show} over={{app}} />
         </Dialog>
       </HelpScope>
       {/* the keys of the window under this view, which the view covers */}

@@ -25,7 +25,7 @@ void Promise.all([
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       {query.has('over') ? (
-        <HubsOver settings={settings} state={await overState(query, state)} keys={query.get('keys')} />
+        <HubsOver settings={settings} state={await overState(query, state)} app={query.get('app') ?? ''} keys={query.get('keys')} />
       ) : (
         <HubScopeProvider initialState={state}>
           <App settings={settings} />
