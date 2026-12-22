@@ -2,7 +2,7 @@
 // data while a remote hub is connecting, requires sign-in, or is unreachable.
 
 import {Icon, Key, Spinner} from '@paperboatlab/ui';
-import {remoteHostLabel, remoteSays, remoteTrouble, useHubScope} from './hubScope.tsx';
+import {failureSays, remoteHostLabel, remoteTrouble, useHubScope} from './hubScope.tsx';
 
 export function RemoteGate({pageLabel, onOpenHubs}: {pageLabel: string; onOpenHubs?: () => void}) {
   const {scope, connectivity, authRequired, remoteError, checkRemoteHealth, signInRemote, disconnect} = useHubScope();
@@ -45,9 +45,9 @@ export function RemoteGate({pageLabel, onOpenHubs}: {pageLabel: string; onOpenHu
   );
 }
 
-/** A page's failed request, in words, the code in the tooltip. */
+/** A page's failed request, in words, a remote hub's code in the tooltip. */
 export function Failure({error}: {error: string}) {
-  const {words, code} = remoteSays(error);
+  const {words, code} = failureSays(error, useHubScope().scope.kind === 'remote');
   return (
     <span className="bad" title={code}>
       {words}

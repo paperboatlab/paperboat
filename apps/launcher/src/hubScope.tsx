@@ -22,9 +22,18 @@ import {
 } from '@paperboat/client/browser';
 import type {Bridge} from '../electron/bridge.ts';
 import {bridge, bridgeTransport, partitionRemoteFetch} from './bridge.ts';
-import {remoteHostLabel, remotePill, remoteSays, remoteTrouble, scopeKeyOf, toKitHub, toRecentHubItems} from './hubScopeModel.ts';
+import {
+  failureSays,
+  remoteHostLabel,
+  remotePill,
+  remoteTrouble,
+  scopeKeyOf,
+  signInSays,
+  toKitHub,
+  toRecentHubItems,
+} from './hubScopeModel.ts';
 
-export {remoteHostLabel, remotePill, remoteSays, remoteTrouble, scopeKeyOf, toKitHub, toRecentHubItems};
+export {failureSays, remoteHostLabel, remotePill, remoteTrouble, scopeKeyOf, signInSays, toKitHub, toRecentHubItems};
 
 export interface HubScopeBridge {
   hubStateGet(): Promise<unknown>;
