@@ -42,7 +42,7 @@ import {
 import {makeAct, type Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
-import {remoteHostLabel, remotePill, remoteTrouble, useHubScope} from './hubScope.tsx';
+import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 
 /** `hub list --json` */
 interface HubInfo {
@@ -286,6 +286,15 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     if (scope.kind === 'remote' && scope.hub.url === selectedRemote.url) {
       void checkRemoteHealth();
     }
+    const {url} = selectedRemote;
+    // left before it answered, a hub is "saved" again, not "connecting" for good: its late answer is dropped
+    return () =>
+      setRemoteProbes(p => {
+        if (p[url]?.connectivity !== 'connecting') return p;
+        const rest = {...p};
+        delete rest[url];
+        return rest;
+      });
   }, [selectedRemote?.url, rev, loadRemoteOverview, scope, checkRemoteHealth]);
 
   const run = async (line: string, title: string) => {
@@ -942,8 +951,10 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
           onConnected={async (url, name, code, displayName) => {
             const saved = (await bridge().hubRemoteSave({url, name})) as RemoteHubConnection;
             if (code.trim()) {
+              // a name the server would refuse would read as a wrong code
+              const who = displayName.trim().slice(0, 60);
               const body = new URLSearchParams({
-                name: displayName.trim() || 'Launcher',
+                name: /[\p{L}\p{N}]/u.test(who) ? who : 'Launcher',
                 code: code.trim(),
               }).toString();
               const res = await bridge()
@@ -954,13 +965,14 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 })
                 .catch(() => null);
               if (res && res.status >= 400) {
-                show({...toast('launcher.msg.remote-open-failed', {app: saved.name, error: `Sign-in failed (${res.status})`})});
+                show({...toast('launcher.msg.remote-open-failed', {app: saved.name, error: signInSays(res.status)})});
               }
             }
             await connectRemote(saved);
-            const status = await checkRemoteHealth();
-            if (status.authRequired && !code.trim()) {
-              await signInRemote(saved);
+            if (!code.trim()) {
+              // ask the hub being connected: the Launcher's own check holds the one in use until the page has switched
+              const health = await remoteFetchFor(saved.id)(`${saved.url}/api/launcher/health`, {credentials: 'include'}).catch(() => null);
+              if (health?.status === 401) await signInRemote(saved);
             }
             setPick({kind: 'remote', url: saved.url});
             setConnectOpen(false);
