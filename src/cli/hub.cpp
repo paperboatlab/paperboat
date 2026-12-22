@@ -871,10 +871,12 @@ json info_json(const HubInfo& h) {
       {"place", h.place},
       {"name", h.name},
   };
-  if (h.missing) j["missing"] = true;
-  else if (h.not_hub) j["notHub"] = true;
+  // `missing` says a hub can't be used, as every app reads it: its folder is gone (missing alone), or it is there and is no hub
+  // (notHub), or its hub.toml can't be read (problem). Whoever says why reads notHub and problem first.
+  if (h.missing || h.not_hub || !h.problem.empty()) j["missing"] = true;
+  if (h.not_hub) j["notHub"] = true;
   else if (!h.problem.empty()) j["problem"] = h.problem;
-  else j["notes"] = h.notes, j["trusted"] = h.trusted;
+  if (!h.missing && !h.not_hub && h.problem.empty()) j["notes"] = h.notes, j["trusted"] = h.trusted;
   if (!h.notice.empty()) j["notice"] = h.notice;
   if (!h.conflicts.empty()) j["conflicts"] = h.conflicts;
   return j;
@@ -960,8 +962,8 @@ void need_hub(const HubInfo& h) {
   if (h.not_hub)
     throw HubError(h.shown + " is not a hub (it has no " + std::string(kMetaDir) + "/" + kConfigFile + ") · paperboat hub new " + h.name + " --in " + h.shown +
                        " makes it one",
-                   2, json{{"notHub", true}});
-  if (!h.problem.empty()) throw HubError("can't read " + h.name + "'s hub.toml: " + h.problem, 2, json{{"problem", h.problem}});
+                   2, json{{"missing", true}, {"notHub", true}});
+  if (!h.problem.empty()) throw HubError("can't read " + h.name + "'s hub.toml: " + h.problem, 2, json{{"missing", true}, {"problem", h.problem}});
 }
 
 // A hub's settings, read where its verbs need them.

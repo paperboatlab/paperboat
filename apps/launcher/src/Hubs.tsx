@@ -36,11 +36,11 @@ interface HubInfo {
   shown: string;
   place: HubPlace;
   name: string;
-  /** The folder is gone. */
+  /** The hub can't be used (what every app reads): its folder is gone, or it is there and `notHub` or `problem` say why. */
   missing?: boolean;
   /** The folder is there and has no hub settings (.paperboat/hub.toml): it isn't a hub. */
   notHub?: boolean;
-  /** The folder is a hub whose hub.toml can't be read (why). */
+  /** The folder is there and its hub.toml can't be read (why). */
   problem?: string;
 }
 
@@ -71,7 +71,9 @@ type Selection = {kind: 'local'; id: string} | {kind: 'remote'; url: string};
 type RemoteProbe = {connectivity: HubConnectivity; authRequired: boolean; error?: string};
 
 const when = (t: string) => t.slice(0, 16).replace('T', ' ');
-const kit = (h: HubInfo): KitHub => ({id: h.id, name: h.name, place: h.place, path: h.shown, missing: h.missing});
+/** The folder is gone: `missing` without what says it is there (notHub, problem). The kit draws "can't find the folder" for this alone. */
+const gone = (h: HubInfo) => Boolean(h.missing && !h.notHub && !h.problem);
+const kit = (h: HubInfo): KitHub => ({id: h.id, name: h.name, place: h.place, path: h.shown, missing: gone(h)});
 /** A hub that can't be used as one: its folder is gone, has no hub settings, or its hub.toml can't be read. */
 const unusable = (h: HubInfo) => Boolean(h.missing || h.notHub || h.problem);
 const st = (h: HubInfo) => {
@@ -142,7 +144,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
         setList(rows);
         if (scope.kind === 'local') {
           const activeRow = rows.find(r => r.id === scope.hub.id);
-          setLocalHubMissing(Boolean(activeRow?.missing));
+          setLocalHubMissing(Boolean(activeRow && gone(activeRow)));
         }
       }),
     [localClient, scope, setLocalHubMissing],
@@ -307,10 +309,10 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
   }
 
   async function move(x: HubInfo) {
-    const parent = await bridge().pickFolder(x.missing ? `Where is ${x.name} now?` : `Move ${x.name} into…`);
+    const parent = await bridge().pickFolder(gone(x) ? `Where is ${x.name} now?` : `Move ${x.name} into…`);
     if (!parent) return;
     // a folder of the hub itself is no place for it (the CLI refuses it too: this says so before anything is asked of it)
-    if (!x.missing && (parent === x.path || parent.startsWith(`${x.path}/`))) {
+    if (!gone(x) && (parent === x.path || parent.startsWith(`${x.path}/`))) {
       show({
         ...toast('launcher.msg.command-failed', {
           title: `Moving ${x.name}`,
@@ -320,8 +322,8 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
       return;
     }
     const j = await run(
-      `hub move ${x.id} ${q(x.missing ? parent : `${parent}/${x.path.split('/').pop()}`)}`,
-      x.missing ? `Finding ${x.name}` : `Moving ${x.name}`,
+      `hub move ${x.id} ${q(gone(x) ? parent : `${parent}/${x.path.split('/').pop()}`)}`,
+      gone(x) ? `Finding ${x.name}` : `Moving ${x.name}`,
     );
     await followActive(x, j.state === 'done');
   }
@@ -509,7 +511,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                     kind="primary"
                     disabled={unusable(selectedLocal)}
                     title={
-                      selectedLocal.missing
+                      gone(selectedLocal)
                         ? "Can't activate a hub whose folder is missing"
                         : selectedLocal.notHub
                           ? "Can't activate a folder that isn't a hub"
@@ -534,7 +536,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                   busy={opening(selectedLocal)}
                   disabled={unusable(selectedLocal) || !malachiteInstalled || (!!opener.opening && !opener.opening.error)}
                   title={
-                    selectedLocal.missing
+                    gone(selectedLocal)
                       ? "Can't open a missing hub folder"
                       : selectedLocal.notHub || selectedLocal.problem
                         ? "Can't open a folder that isn't a hub as one"
@@ -604,7 +606,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                   </div>
                 )}
 
-                {selectedLocal.missing && (
+                {gone(selectedLocal) && (
                   <div className="detail-card">
                     <div className="detail-card-head">
                       <b className="bad">Can't find the folder</b>

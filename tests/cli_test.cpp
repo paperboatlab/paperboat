@@ -6924,9 +6924,9 @@ TEST_CASE("a registered folder that is there and has no hub settings isn't a hub
   const json list = json::parse(cli({"hub", "list", "--json"}).stdout_text);
   REQUIRE(list.size() == 2);
   const json &was = list[0]["id"] == old.id ? list[0] : list[1], &away = list[0]["id"] == gone.id ? list[0] : list[1];
-  // the folder is there: it isn't a hub, and is not said to be missing
+  // the folder is there: it isn't a hub (notHub says why); `missing` stays, as every app reads it to know a hub can't be used
   CHECK(was["notHub"] == true);
-  CHECK_FALSE(was.contains("missing"));
+  CHECK(was["missing"] == true);
   CHECK_FALSE(was.contains("notes"));
   CHECK(was["name"] == "lab");  // its settings can't be read: the folder's name
   // the folder is gone: missing, and not said to be anything else
@@ -6953,7 +6953,7 @@ TEST_CASE("a registered folder that is there and has no hub settings isn't a hub
     CHECK_THAT(r.stderr_text, !ContainsSubstring("can't find"));
     const json j = json::parse(cli({"hub", verb, old.id, "--json"}).stdout_text);
     CHECK(j["notHub"] == true);
-    CHECK_FALSE(j.contains("missing"));
+    CHECK(j["missing"] == true);  // as in the list: unusable; notHub says why, and is read first
     CHECK_THAT(j["error"].get<std::string>(), ContainsSubstring("is not a hub"));
 
     const auto m = cli({"hub", verb, gone.id});
@@ -6991,7 +6991,7 @@ TEST_CASE("a hub id that isn't one never reaches a path or Git", "[cli][hub-cli]
   std::ofstream(kHome / "hubs.toml") << "[[hub]]\nid = \"hsafe\"\npath = \"" << dir.string() << "\"\nplace = \"local\"\n";
   const json l = json::parse(cli({"hub", "list", "--json"}).stdout_text);
   REQUIRE(l.size() == 1);
-  CHECK_FALSE(l[0].contains("missing"));
+  CHECK(l[0]["missing"] == true);  // unusable, as every app reads it; problem says why
   CHECK_THAT(l[0]["problem"].get<std::string>(), ContainsSubstring("invalid hub id"));
   for (const char* verb : {"history", "show"}) {
     const auto r = cli({"hub", verb, "hsafe"});
