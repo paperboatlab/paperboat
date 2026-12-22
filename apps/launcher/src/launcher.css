@@ -85,12 +85,14 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .an { font: 600 22px var(--font-brand); letter-spacing: -0.01em; }
 .acard p { margin: 2px 0 0; color: var(--text-muted); font-size: var(--size-xs); min-height: 38px; }
 .af { display: grid; grid-template-columns: 64px 1fr; gap: 6px var(--space-2); margin: 0; align-items: center; }
-.af dt { font-size: var(--size-2xs); color: var(--text-muted); } .af dd { margin: 0; display: flex; gap: var(--space-1); flex-wrap: wrap; align-items: center; font-size: var(--size-xs); }
+.af dt { font-size: var(--size-2xs); color: var(--text-muted); } .af dd { margin: 0; min-width: 0; display: flex; gap: var(--space-1); flex-wrap: wrap; align-items: center; font-size: var(--size-xs); }
 /* where an app came from and its package (P9, M1): the package opens on the Packages page */
 .af .from { display: block; font-family: var(--font-mono); font-size: var(--size-2xs); color: var(--text-muted); overflow-wrap: anywhere; }
 .af .from .pb-icon { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }
 .af .plink { font: var(--size-2xs) var(--font-mono); color: var(--text); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .af .plink:hover, .af .plink:focus-visible { color: var(--accent); }
+.af .repo { min-width: 0; }  /* wraps after a slash; only a part longer than the line is cut, the tooltip has all of it */
+.af .repo span { display: inline-block; max-width: 100%; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; text-decoration: inherit; }
 .af .newer { font-size: var(--size-2xs); color: var(--accent); }
 .af .more { font-size: var(--size-2xs); color: var(--text-muted); }
 .acard.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -130,8 +132,13 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .dialog.tall.hubs-dialog > .main { flex: 1; min-height: 0; min-width: 0; }
 .dialog.tall.hubs-dialog > .main > .bay { border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--surface-ground); min-width: 0; }
 .dialog.tall.hubs-dialog .detail-head { flex-wrap: wrap; min-width: 0; gap: var(--space-2); }
-.dialog.tall.hubs-dialog .detail-head-text { min-width: 0; flex: 1 1 220px; }
+.dialog.tall.hubs-dialog .detail-head-text { min-width: 0; flex: 1 1 320px; }  /* the keys wrap under the text before the name is cut */
 .dialog.tall.hubs-dialog .detail-tags { flex-wrap: wrap; max-width: 100%; }
+/* the hub's name, then its status pill centred on the name's line: a long name is cut with an ellipsis before the pill is pushed out
+   (the 2px of padding keep the cut line from clipping descenders) */
+.dialog.tall.hubs-dialog .detail-name-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.dialog.tall.hubs-dialog .detail-name-row > .detail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 0; margin: -2px 0; }
+.dialog.tall.hubs-dialog .detail-name-row > .pill { flex: none; align-self: center; }
 .dialog.tall.hubs-dialog .detail-tags > .tag { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .dialog.tall.hubs-dialog .detail-end { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 @media (width < 780px) {
