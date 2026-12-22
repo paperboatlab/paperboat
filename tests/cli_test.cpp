@@ -7896,6 +7896,7 @@ TEST_CASE("the runtime package add command reports the same package lookup for a
   CHECK(record("Foo")["owner"] == "loose");
   CHECK(record("Foo")["version"] == "1");  // the fixture runtime reports the version it lists, as the real handler does
   REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());  // it was started on this test's own data folder
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}, {}, kNative).ok());
 }
 
@@ -7941,7 +7942,7 @@ TEST_CASE("every package that holds the part is installed on a yes; without one 
   INFO(r.stdout_text << r.stderr_text);
   CHECK(r.exit_code != 0);
   const json failed = json::parse(r.stdout_text);
-  CHECK_THAT(failed["error"].get<std::string>(), ContainsSubstring("sha256"));
+  CHECK_THAT(failed["error"].get<std::string>(), ContainsSubstring("SHA-256"));
   REQUIRE(failed["packages"].size() == 1);
   CHECK(failed["packages"][0]["name"] == "demo-suite");
   REQUIRE(packages_installed().size() == 1);
@@ -8914,6 +8915,7 @@ TEST_CASE("in a hub with packages of its own the offer reads and installs the hu
   CHECK(json::parse(cli({"package", "offer", "demo-lib", "Foo", "--hub", hub.string(), "--json"}, data, kNative).stdout_text)["already_installed"] == true);
   REQUIRE(cli({"package", "remove", "demo-suite", "--hub", hub.string()}, data, kNative).ok());
   REQUIRE(cli({"package", "remove", "demo-suite"}, data, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());  // it was started on this test's own data folder
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}, {}, kNative).ok());
 }
 
