@@ -560,7 +560,7 @@ container by its manifest whatever its extension, so a renamed file still opens.
 | station | `.pst` (kept: already released) | later: the inside moves onto the container, the old `PACKAGE.json` written beside the manifest for one release |
 | screenshot, hub, and any later kind | `.pbr` | later |
 | visual | none for now (it lives inside its `.pst`) | later |
-| output | none: a run card's output is the folder form in `.malachite/out/` | later |
+| output | none: a run card's output is the folder form in `.paperboat/out/` | later |
 
 There is no report kind (owner, 2026-12-09): a report is a Malachite note that embeds `.pbr` files, and the report
 someone reads is that note exported as HTML.

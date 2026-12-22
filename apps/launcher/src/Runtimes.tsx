@@ -1,10 +1,18 @@
 // Runtimes: only what paperboatd serves (docs/control.md). The catalog and the backends at the left; the
 // chosen runtime's instances (stats, logs, interrupt), your packages (in every folder), its image, the events.
 
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppMark, APPS, formatBytes, Icon, Key, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {PackagePanel, type InstalledPackage, type RegistryDetail, type RegistryItem} from '@paperboatlab/ui/packages';
-import {engineStatuses, MAKE_MACHINE, quoteWord as q, type Client, type Lease, type Runtime} from '@paperboat/client/browser';
+import {
+  engineStatuses,
+  isPathWithinRoot,
+  MAKE_MACHINE,
+  quoteWord as q,
+  type Client,
+  type Lease,
+  type Runtime,
+} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
 import type {Act, Show} from './act.ts';
@@ -13,6 +21,8 @@ import {EngineStatus} from './EngineStatus.tsx';
 import {expectEvent, runtimePackage, settle} from './notes.ts';
 import {runsAs} from './runsAs.ts';
 import {lateWords} from './update.ts';
+import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {RemoteGate} from './RemoteGate.tsx';
 
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
@@ -40,8 +50,22 @@ function useWorking() {
   return {working: (id: string) => working.has(id), work};
 }
 
-export function Runtimes({client, act, show, want}: {client: Client; act: Act; show: Show; want?: Goto}) {
-  const {runtimes, instances, events, errors, jobs} = useStore(client, s => s);
+export function Runtimes({
+  client,
+  act,
+  show,
+  want,
+  onOpenHubs,
+}: {
+  client: Client;
+  act: Act;
+  show: Show;
+  want?: Goto;
+  onOpenHubs?: () => void;
+}) {
+  const {scope, scopeKey, scopeEpoch, connectivity} = useHubScope();
+  const isRemote = scope.kind === 'remote';
+  const {runtimes, instances, events, errors, jobs, packages} = useStore(client, s => s);
   const list = runtimes?.runtimes ?? [];
   const [pick, setPick] = useState<string>(want?.runtime ?? '');
   // `paperboat launcher --page runtimes --runtime <name>` (an app's Manage runtimes…): that runtime, each time it asks
@@ -50,17 +74,22 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
   // an engine started since the list was read (as its advice says) shows when the page is opened, and back from a terminal
   const listed = runtimes !== null;
   useEffect(() => {
+    if (isRemote && connectivity !== 'available') return;
     const again = () => void client.refresh({runtimes: true});
     if (listed) again(); // else the Launcher's first read is under way
     addEventListener('focus', again);
     return () => removeEventListener('focus', again);
-  }, [client]);
+  }, [client, isRemote, connectivity]);
   const rt = list.find(r => r.name === pick) ?? list[0];
   const leases = rt ? instances.filter(l => l.runtime.startsWith(rt.name + '@')) : [];
   const {working, work} = useWorking();
   // the machine is made only by this key (paperboat runtime machine init), never behind the user's back
   const make = () => void act(MAKE_MACHINE, "Making Podman's virtual machine", {quiet: true});
   const pull = (name: string) => void work(`pull ${name}`, () => act(`runtime pull ${name}`, `Pulling ${name}`));
+
+  if (isRemote && connectivity !== 'available') {
+    return <RemoteGate pageLabel="Runtimes" onOpenHubs={onOpenHubs} />;
+  }
 
   if (!runtimes)
     return (
@@ -71,7 +100,7 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
               <span className="bad">{errors.runtimes}</span>
             ) : (
               <span>
-                <Spinner /> asking paperboatd
+                <Spinner /> {isRemote ? `reading runtimes on ${scope.hub.name}` : 'asking paperboatd'}
               </span>
             )}
           </div>
@@ -79,11 +108,28 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
       </div>
     );
 
+  const scopedEvents =
+    scope.kind === 'local'
+      ? events.filter(e => {
+          const proj = typeof e.project === 'string' ? e.project : '';
+          if (proj) return isPathWithinRoot(proj, scope.hub.path);
+          const leaseId = typeof e.lease === 'string' ? e.lease : '';
+          if (leaseId) return instances.some(l => l.id === leaseId);
+          return true;
+        })
+      : events;
+
   return (
     <div className="main">
       <section className="panel" aria-label="Runtimes">
         <div className="phead">
           <b>Catalog</b>
+          {scope.kind !== 'none' && (
+            <Tag>
+              <Icon name="hub" />
+              {scope.hub.name}
+            </Tag>
+          )}
           <span className="count">{list.length}</span>
         </div>
         <div className="scroll">
@@ -101,7 +147,7 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
                   </span>
                   {n ? (
                     <Pill state="live" label={`${n} running`} />
-                  ) : !ready(r) && usable(r) ? (
+                  ) : !isRemote && !ready(r) && usable(r) ? (
                     <Key
                       size="sm"
                       busy={working(`pull ${r.name}`)}
@@ -119,7 +165,7 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
           </div>
         </div>
         <div className="backends">
-          <div className="label">Where runtimes run</div>
+          <div className="label">{isRemote ? `Server backends · ${remoteHostLabel(scope.hub.url)}` : 'Where runtimes run'}</div>
           {runtimes.backends.map(b => (
             <div className="be" key={b.name}>
               <Icon name={b.available ? 'check' : 'circle-slash'} className={b.available ? '' : 'no'} />
@@ -135,7 +181,7 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
               </small>
             </div>
           ))}
-          <EngineStatus statuses={engineStatuses(events, runtimes.backends, jobs)} onMake={make} />
+          {!isRemote && <EngineStatus statuses={engineStatuses(events, runtimes.backends, jobs)} onMake={make} />}
         </div>
       </section>
 
@@ -162,7 +208,7 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
                 </div>
               </div>
               <span className="detail-end">
-                {usable(rt) && (
+                {!isRemote && usable(rt) && (
                   <Key busy={working(`pull ${rt.name}`)} disabled={working(`pull ${rt.name}`)} onClick={() => pull(rt.name)}>
                     {working(`pull ${rt.name}`) ? 'Pulling…' : ready(rt) ? 'Pull again' : 'Pull'}
                   </Key>
@@ -175,17 +221,28 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
               onChange={setView}
               tabs={[
                 {value: 'running', label: 'Running', count: leases.filter(alive).length},
-                ...(packagesOf(rt) ? [{value: 'packages' as const, label: 'Packages'}] : []),
+                ...(packagesOf(rt) && !isRemote ? [{value: 'packages' as const, label: 'Packages'}] : []),
                 {value: 'image', label: 'Image'},
                 {value: 'events', label: 'Events'},
               ]}
             />
             <div className="scroll">
               <div className="dbody">
-                {view === 'running' && <Running client={client} act={act} leases={leases} />}
-                {view === 'packages' && packagesOf(rt) && <Packages key={rt.name} client={client} show={show} rt={rt} />}
-                {view === 'image' && <Image act={act} rt={rt} work={work} working={working} />}
-                {view === 'events' && <Events events={events} />}
+                {view === 'running' && <Running client={client} act={act} leases={leases} remote={isRemote} scopeEpoch={scopeEpoch} />}
+                {view === 'packages' && packagesOf(rt) && !isRemote && (
+                  <Packages
+                    key={`${scopeKey}:${rt.name}`}
+                    client={client}
+                    show={show}
+                    rt={rt}
+                    scopeKey={scopeKey}
+                    scopeEpoch={scopeEpoch}
+                    inheritUser={scope.kind === 'local' ? packages?.inheritUser : undefined}
+                    hubName={scope.kind === 'local' ? scope.hub.name : undefined}
+                  />
+                )}
+                {view === 'image' && <Image act={act} rt={rt} work={work} working={working} remote={isRemote} />}
+                {view === 'events' && <Events events={scopedEvents} remote={isRemote} />}
               </div>
             </div>
           </section>
@@ -197,31 +254,58 @@ export function Runtimes({client, act, show, want}: {client: Client; act: Act; s
 
 const image = (rt: Runtime) => (rt.image ?? {}) as {ref?: string; digest: string; signer?: string};
 
-function Running({client, act, leases}: {client: Client; act: Act; leases: Lease[]}) {
+function Running({
+  client,
+  act,
+  leases,
+  remote,
+  scopeEpoch,
+}: {
+  client: Client;
+  act: Act;
+  leases: Lease[];
+  remote?: boolean;
+  scopeEpoch: number;
+}) {
   const [stats, setStats] = useState<Record<string, {cpu_percent: number; memory_bytes: number; pids: number}>>({});
   const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
   const {working, work} = useWorking();
+  const epochRef = useRef(scopeEpoch);
+  epochRef.current = scopeEpoch;
   const live = leases.filter(alive);
   const ids = live.map(l => l.id).join(' ');
   useEffect(() => {
-    if (!ids) return;
+    setStats({});
+    setLogs(null);
+    if (!ids || remote) return;
+    const myEpoch = scopeEpoch;
+    const ac = new AbortController();
     const poll = () =>
       // a poll: no job and no refresh of every list after it (pb#171)
       ids.split(' ').forEach(
         id =>
-          void client.query(`runtime stats ${id}`).then(
-            r => setStats(s => ({...s, [id]: (r as {stats: (typeof s)[string]}).stats})),
+          void client.query(`runtime stats ${id}`, {signal: ac.signal}).then(
+            r => {
+              if (!ac.signal.aborted && epochRef.current === myEpoch) {
+                setStats(s => ({...s, [id]: (r as {stats: (typeof s)[string]}).stats}));
+              }
+            },
             () => {},
           ),
       );
     poll();
     const t = setInterval(poll, 3000);
-    return () => clearInterval(t);
-  }, [ids, client]);
-  const showLogs = (id: string) =>
-    void work(`logs ${id}`, () => client.run(`runtime logs ${id}`)).then(
-      j => j.state === 'done' && setLogs({id, text: (j.result as {text: string}).text}),
-    );
+    return () => {
+      ac.abort();
+      clearInterval(t);
+    };
+  }, [ids, client, remote, scopeEpoch]);
+  const showLogs = (id: string) => {
+    const myEpoch = scopeEpoch;
+    void work(`logs ${id}`, () => client.run(`runtime logs ${id}`)).then(j => {
+      if (epochRef.current === myEpoch && j.state === 'done') setLogs({id, text: (j.result as {text: string}).text});
+    });
+  };
 
   return (
     <>
@@ -275,10 +359,24 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
                         </span>
                       </td>
                       <td className="mono">
-                        {st ? st.cpu_percent < 0 ? '–' : `${Math.round(st.cpu_percent)} %` : <Spinner size={12} label="reading CPU" />}
+                        {remote ? (
+                          '–'
+                        ) : st ? (
+                          st.cpu_percent < 0 ? (
+                            '–'
+                          ) : (
+                            `${Math.round(st.cpu_percent)} %`
+                          )
+                        ) : (
+                          <Spinner size={12} label="reading CPU" />
+                        )}
                       </td>
-                      <td className="mono">{st ? formatBytes(st.memory_bytes) : <Spinner size={12} label="reading memory" />}</td>
-                      <td className="mono">{st ? st.pids < 0 ? '–' : st.pids : <Spinner size={12} label="reading processes" />}</td>
+                      <td className="mono">
+                        {remote ? '–' : st ? formatBytes(st.memory_bytes) : <Spinner size={12} label="reading memory" />}
+                      </td>
+                      <td className="mono">
+                        {remote ? '–' : st ? st.pids < 0 ? '–' : st.pids : <Spinner size={12} label="reading processes" />}
+                      </td>
                       <td>
                         {(l.weakened as string[] | undefined)?.length ? (
                           <Tag ask title="Approved by you">
@@ -289,29 +387,33 @@ function Running({client, act, leases}: {client: Client; act: Act; leases: Lease
                         )}
                       </td>
                       <td>
-                        <div className="acts">
-                          {l.mode === 'session' && (
+                        {!remote && (
+                          <div className="acts">
+                            {l.mode === 'session' && (
+                              <Key
+                                size="sm"
+                                round
+                                icon="debug-pause"
+                                label="Interrupt the kernel (SIGINT)"
+                                busy={working(`interrupt ${l.id}`)}
+                                disabled={working(`interrupt ${l.id}`)}
+                                onClick={() =>
+                                  void work(`interrupt ${l.id}`, () => act(`runtime interrupt ${l.id}`, `Interrupting ${l.id}`))
+                                }
+                              />
+                            )}
                             <Key
                               size="sm"
+                              kind="quiet"
                               round
-                              icon="debug-pause"
-                              label="Interrupt the kernel (SIGINT)"
-                              busy={working(`interrupt ${l.id}`)}
-                              disabled={working(`interrupt ${l.id}`)}
-                              onClick={() => void work(`interrupt ${l.id}`, () => act(`runtime interrupt ${l.id}`, `Interrupting ${l.id}`))}
+                              icon="output"
+                              label="Logs"
+                              busy={working(`logs ${l.id}`)}
+                              disabled={working(`logs ${l.id}`)}
+                              onClick={() => showLogs(l.id)}
                             />
-                          )}
-                          <Key
-                            size="sm"
-                            kind="quiet"
-                            round
-                            icon="output"
-                            label="Logs"
-                            busy={working(`logs ${l.id}`)}
-                            disabled={working(`logs ${l.id}`)}
-                            onClick={() => showLogs(l.id)}
-                          />
-                        </div>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -375,28 +477,49 @@ interface Info {
   topics: string[];
 }
 type Late = Parameters<typeof lateWords>[0]; // `package search`'s `stale`, as `app list`'s
-/** What the registry said of an installed package this session: its card, or null for "no such package". */
-const looked = new Map<string, RegistryDetail | null>();
-// Packages are yours, in every folder (the owner, 2026-12-06: user scope only): one environment per runtime, which
-// every session of it reads after its folder's own (a Julia Project.toml still comes first in its folder).
-function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime}) {
+// Packages are user-scoped when no hub is active, or scoped to the active hub (reflecting inherit_user vs isolated depot).
+function Packages({
+  client,
+  show,
+  rt,
+  scopeKey,
+  scopeEpoch,
+  inheritUser,
+  hubName,
+}: {
+  client: Client;
+  show: Show;
+  rt: Runtime;
+  scopeKey: string;
+  scopeEpoch: number;
+  inheritUser?: boolean;
+  hubName?: string;
+}) {
   const [pkgs, setPkgs] = useState<InstalledPackage[] | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [output, setOutput] = useState('');
   const [late, setLate] = useState(''); // why the search shows the last copy, or none
+  // Scoped registry lookup cache (never shared across HubScopes).
+  const lookedRef = useRef(new Map<string, RegistryDetail | null>());
+  const epochRef = useRef(scopeEpoch);
+  epochRef.current = scopeEpoch;
   const reg = packagesOf(rt)!;
-  const load = () => {
+  const load = useCallback(() => {
+    const myEpoch = scopeEpoch;
+    const ac = new AbortController();
     setPkgs(null);
     setError('');
-    void client
-      .run(`package list ${rt.name}`)
-      .then(j =>
-        j.state === 'done' ? setPkgs((j.result as {packages: InstalledPackage[]}).packages ?? []) : setError(j.error ?? 'failed'),
-      );
-  };
-  useEffect(load, [client, rt.name]);
+    void client.run(`package list ${rt.name}`, {signal: ac.signal}).then(j => {
+      if (ac.signal.aborted || epochRef.current !== myEpoch) return;
+      if (j.state === 'done') setPkgs((j.result as {packages: InstalledPackage[]}).packages ?? []);
+      else setError(j.error ?? 'failed');
+    });
+    return () => ac.abort();
+  }, [client, rt.name, scopeEpoch]);
+  useEffect(() => load(), [load]);
   const change = async (op: 'add' | 'remove', pkg: string) => {
+    const myEpoch = scopeEpoch;
     const what = `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
     const line = `package ${op} ${rt.name} ${q(pkg)}`,
@@ -405,6 +528,7 @@ function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime})
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
     expectEvent(id, runtimePackage(op, title));
     const job = await client.run(line, {text: true});
+    if (epochRef.current !== myEpoch) return;
     settle(id, job, show, title);
     // without the CLI's word on its newer form of the command: no one typed one here
     const said = job.output.filter(l => !l.startsWith('paperboat: the new form is '));
@@ -416,9 +540,11 @@ function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime})
   // across renders: the panel searches again when it changes, and a search's job re-renders this.
   const search = useCallback(
     async (q: string) => {
+      const myEpoch = scopeEpoch;
       const typed = (q: string, note = `paperboat package add ${rt.name} ${q}`) => ({name: q, latest: q.split('@')[1] ?? 'newest', note});
       if (reg.search && /^[\w.+-]+$/.test(q)) {
         const j = await client.run(`package search ${rt.name} ${q}`);
+        if (epochRef.current !== myEpoch) return {results: []};
         if (j.state === 'done') {
           const r = j.result as {total: number; results: {name: string}[]; stale: Late};
           setLate(r.stale ? `${lateWords(r.stale)}: this is the last copy of the list` : '');
@@ -432,19 +558,22 @@ function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime})
       const results = [typed(q), ...reg.shelf.filter(i => i.name !== q && `${i.name} ${i.note}`.toLowerCase().includes(q.toLowerCase()))];
       return {results}; // the typed name, not looked up: nothing is said to be found
     },
-    [client, rt.name],
+    [client, rt.name, scopeEpoch],
   ); // not reg: each runtimes poll brings a new copy of the same [packages]
-  // An installed package's information is the registry's (`package info`), read when it is chosen. Kept for the session:
+  // An installed package's information is the registry's (`package info`), read when it is chosen. Kept per scope:
   // what was found, and that the registry has no such package; not a failure to reach it (asked again next time).
   const info = async (name: string) => {
-    const key = `${rt.name}/${name}`;
-    if (looked.has(key)) return looked.get(key)!;
+    const key = `${scopeKey}:${rt.name}/${name}`;
+    if (lookedRef.current.has(key)) return lookedRef.current.get(key)!;
+    const myEpoch = scopeEpoch;
     try {
       const d = await detail(name);
-      looked.set(key, d);
+      if (epochRef.current === myEpoch) lookedRef.current.set(key, d);
       return d;
     } catch (e) {
-      if (String((e as Error).message).startsWith('no package named')) looked.set(key, null);
+      if (epochRef.current === myEpoch && String((e as Error).message).startsWith('no package named')) {
+        lookedRef.current.set(key, null);
+      }
       throw e;
     }
   };
@@ -468,6 +597,12 @@ function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime})
   };
   return (
     <div className="detail-card">
+      {hubName && (
+        <div className="detail-card-head">
+          <b>{hubName}</b>
+          <Tag>{inheritUser === false ? 'isolated hub depot' : 'inherits user packages'}</Tag>
+        </div>
+      )}
       <PackagePanel
         runtime={null}
         busy={busy}
@@ -477,7 +612,10 @@ function Packages({client, show, rt}: {client: Client; show: Show; rt: Runtime})
         environment={
           pkgs && {
             packages: pkgs,
-            empty: 'No packages yet. A package you add works in all your projects.',
+            empty:
+              hubName && inheritUser === false
+                ? `No packages in ${hubName}'s isolated depot yet.`
+                : 'No packages yet. A package you add works in all your projects.',
             actions: [{label: 'Reload', run: load}],
             remove: name => void change('remove', name),
             info: reg.search ? info : async () => null, // a runtime with no lookup (Python, OpenModelica): what is known, and no more
@@ -515,11 +653,13 @@ function Image({
   rt,
   work,
   working,
+  remote,
 }: {
   act: Act;
   rt: Runtime;
   work: ReturnType<typeof useWorking>['work'];
   working: (id: string) => boolean;
+  remote?: boolean;
 }) {
   const img = image(rt);
   const limits = (rt.limits ?? {}) as {memory?: string; cpus?: number | string; pids?: number};
@@ -580,22 +720,24 @@ function Image({
           </div>
         </div>
       </div>
-      <div className="detail-card">
-        <div className="detail-card-head">
-          <b>Package volumes</b>
-          <span className="label">of projects that no longer exist</span>
-          <span className="detail-end">
-            <Key
-              size="sm"
-              busy={working('prune')}
-              disabled={working('prune')}
-              onClick={() => void work('prune', () => act('runtime prune', 'Removing unused package volumes'))}
-            >
-              {working('prune') ? 'Removing…' : 'Remove unused'}
-            </Key>
-          </span>
+      {!remote && (
+        <div className="detail-card">
+          <div className="detail-card-head">
+            <b>Package volumes</b>
+            <span className="label">of projects that no longer exist</span>
+            <span className="detail-end">
+              <Key
+                size="sm"
+                busy={working('prune')}
+                disabled={working('prune')}
+                onClick={() => void work('prune', () => act('runtime prune', 'Removing unused package volumes'))}
+              >
+                {working('prune') ? 'Removing…' : 'Remove unused'}
+              </Key>
+            </span>
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }
@@ -618,14 +760,16 @@ const EVENT: Record<string, [string, 'play' | 'debug-stop' | 'cloud-download' | 
   'lease.released': ['Released', 'debug-stop'],
 };
 
-function Events({events}: {events: {event: string; [k: string]: unknown}[]}) {
+function Events({events, remote}: {events: {event: string; [k: string]: unknown}[]; remote?: boolean}) {
   return (
     <div className="detail-card">
       <div className="detail-card-head">
         <b>Events</b>
-        <span className="label">since the Launcher opened</span>
+        <span className="label">{remote ? 'on remote hub' : 'since this window opened'}</span>
       </div>
-      {events.length === 0 ? (
+      {remote ? (
+        <div className="empty-note">Live daemon event streaming is only available for local hubs.</div>
+      ) : events.length === 0 ? (
         <div className="empty-note">No events yet.</div>
       ) : (
         [...events].reverse().map((e, i) => {

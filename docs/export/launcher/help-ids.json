@@ -29,14 +29,19 @@
       "title": "Runtimes"
     },
     {
-      "id": "launcher.page.hubs",
-      "kind": "page",
-      "title": "Hubs"
-    },
-    {
       "id": "launcher.page.console",
       "kind": "page",
       "title": "Console"
+    },
+    {
+      "id": "launcher.dialog.hubs",
+      "kind": "dialog",
+      "title": "Hubs"
+    },
+    {
+      "id": "launcher.dialog.connect-remote",
+      "kind": "dialog",
+      "title": "Connect to remote hub"
     },
     {
       "id": "launcher.dialog.search",
@@ -82,6 +87,11 @@
       "id": "launcher.dialog.new-station",
       "kind": "dialog",
       "title": "New station"
+    },
+    {
+      "id": "launcher.dialog.rename-station",
+      "kind": "dialog",
+      "title": "Rename station"
     },
     {
       "id": "launcher.dialog.uninstall-station",
@@ -262,6 +272,36 @@
       "id": "launcher.msg.malachite-not-started",
       "kind": "message",
       "title": "Malachite did not start"
+    },
+    {
+      "id": "launcher.msg.open-folder-failed",
+      "kind": "message",
+      "title": "Couldn't open hub folder"
+    },
+    {
+      "id": "launcher.msg.remote-open-failed",
+      "kind": "message",
+      "title": "Couldn't open {app}"
+    },
+    {
+      "id": "launcher.msg.station-created",
+      "kind": "message",
+      "title": "Created {station}"
+    },
+    {
+      "id": "launcher.msg.station-renamed",
+      "kind": "message",
+      "title": "Renamed {station}"
+    },
+    {
+      "id": "launcher.msg.station-deleted",
+      "kind": "message",
+      "title": "Deleted {station}"
+    },
+    {
+      "id": "launcher.msg.station-file-failed",
+      "kind": "message",
+      "title": "{action} failed"
     },
     {
       "id": "launcher.msg.folder-unreadable",

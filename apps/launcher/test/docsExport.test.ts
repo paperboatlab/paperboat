@@ -143,7 +143,7 @@ test("the platform's catalogue: every id the CLI or paperboatd says is in it and
   const main = cli.find(f => f.file === 'src/cli/main.cpp')!.text;
   const made = [...main.matchAll(/(?:throw|return) Failure\(([^;]*);/g)].map(m => m[1]);
   assert.deepEqual(
-    made.filter(m => !/^said::words\(|^e\.what\(\), e\.code\)$/.test(m) && !m.startsWith('e.what(), code == 0')),
+    made.filter(m => !/^said::words\(|^e\.what\(\), e\.code(, e\.extra)?\)$/.test(m) && !m.startsWith('e.what(), code == 0')),
     [],
     'a Failure with its own words: say(id, values)',
   );

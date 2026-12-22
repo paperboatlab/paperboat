@@ -108,7 +108,7 @@ Open it from {menu}`Files > ⋯ > Trash`. It lists what is in it, newest first, 
 How long things stay depends on what is open:
 
 - **In a folder**, each app has its own trash and keeps things 30 days: Julix in `.julix/trash/`, Articula in `.articula/trash/`.
-- **In a hub**, the apps share one trash, `.malachite/trash/`, so Malachite shows what you moved there from Julix. It keeps things as long as the hub is set to: 90 days, a year, or until you empty it ([the hub's settings](pb:malachite/hubs#the-hub-s-settings)).
+- **In a hub**, the apps share one trash, `.paperboat/trash/`, so Malachite shows what you moved there from Julix. It keeps things as long as the hub is set to: 90 days, a year, or until you empty it ([the hub's settings](pb:malachite/hubs#the-hub-s-settings)).
 
 What is older goes when the folder or the hub opens. An example has no trash.
 

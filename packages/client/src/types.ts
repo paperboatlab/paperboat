@@ -52,6 +52,8 @@ export interface App {
   signed?: boolean;
   /** The installed app's own icon file (its app.toml's `icon`, else its icon.png); null: none, the Paperboat mark. */
   icon?: string | null;
+  /** When served from a remote hub gateway: the proxied launch path (`/h/<hubId>/<app>/`). */
+  launchUrl?: string;
 }
 
 /** An app server paperboat started on a folder. */

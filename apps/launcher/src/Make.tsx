@@ -12,6 +12,7 @@ import {detailsAction, expectEvent, forgetEvent} from './notes.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
 import {makeFeedback, type MakeFeedbackFailure, type MakeFeedbackPackage} from './makeFeedback.ts';
 import {ignorePackageFromSelectedHub, makeCommand, sourcePaths} from './makePackage.ts';
+import {useHubScope} from './hubScope.tsx';
 
 /** `hub list` (Malachite's): the hubs this computer knows. */
 type Hub = {id: string; name: string; path: string; missing?: boolean};
@@ -41,6 +42,7 @@ export function MakeDialog({
   onShow: (name: string) => void;
   onClose: () => void;
 }) {
+  const {scope, localClient} = useHubScope();
   const apps = useStore(client, s => s.apps);
   const [hubs, setHubs] = useState<Hub[]>([]);
   const [source, setSource] = useState<Source | null>(null);
@@ -53,12 +55,6 @@ export function MakeDialog({
   const lastPackLine = useRef('');
   const installToast = useRef<number | undefined>(undefined);
 
-  useEffect(() => {
-    void client.run('hub list').then(j => {
-      if (j.state === 'done') setHubs((j.result as Hub[]).filter(h => !h.missing));
-    });
-  }, [client]);
-
   const read = useCallback(
     async (dir: string, from: Hub | null) => {
       const j = await client.run(`package make ${q('package')} ${q(dir)} --dry-run`);
@@ -69,6 +65,21 @@ export function MakeDialog({
     },
     [client, show],
   );
+
+  useEffect(() => {
+    void localClient.run('hub list').then(
+      j => {
+        if (j.state !== 'done') return;
+        const rows = (j.result as Hub[]).filter(h => !h.missing);
+        setHubs(rows);
+        if (scope.kind === 'local') {
+          const active = rows.find(r => r.id === scope.hub.id);
+          if (active) void read(active.path, active);
+        }
+      },
+      () => {},
+    );
+  }, [localClient, scope, read]);
 
   const run = useCallback(
     async (line: string, onLine?: (line: string) => void, text = false) => {

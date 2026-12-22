@@ -330,8 +330,8 @@ test("From your hubs: a hub's package in its own group, with the hub's name; it 
   await page.getByRole('button', {name: 'Packages', exact: true}).click();
   const hub = join(home, 'inventory-study'),
     mine = join(home, 'hubwork');
-  mkdirSync(join(hub, '.malachite'), {recursive: true});
-  writeFileSync(join(hub, '.malachite/hub.toml'), 'id = "h2"\nname = "Inventory study"\n');
+  mkdirSync(join(hub, '.paperboat'), {recursive: true});
+  writeFileSync(join(hub, '.paperboat/hub.toml'), 'id = "h2"\nname = "Inventory study"\n');
   mkdirSync(mine, {recursive: true});
   writeFileSync(join(mine, 'pump.kit'), 'pump\n');
   cli('package', 'make', 'inventorykit', join(mine, 'pump.kit'), '--hub', hub);
@@ -353,27 +353,14 @@ test("From your hubs: a hub's package in its own group, with the hub's name; it 
 test("Make from a hub: the hub's files, not its packages/; made in the hub and installed from it; back to a folder", async () => {
   await page.getByRole('button', {name: 'Packages', exact: true}).click();
   const hub = join(home, 'pump-study'),
-    malachite = join(home, 'apps/malachite'),
     prior = join(home, 'hub-source');
-  mkdirSync(join(hub, '.malachite'), {recursive: true});
-  writeFileSync(join(hub, '.malachite/hub.toml'), 'id = "h1"\nname = "Pump study"\n');
+  mkdirSync(join(hub, '.paperboat'), {recursive: true});
+  writeFileSync(join(hub, '.paperboat/hub.toml'), 'id = "h1"\nname = "Pump study"\n');
   mkdirSync(prior, {recursive: true});
   writeFileSync(join(prior, 'pump.kit'), 'pump\n');
   cli('package', 'make', 'pumpkit', join(prior, 'pump.kit'), '--hub', hub);
   cli('package', 'install', '--from', join(hub, 'packages/pumpkit'), '--hub', hub);
-  // Malachite, as far as the Launcher asks it: `hub list` (its commands.toml).
-  mkdirSync(join(malachite, 'bin'), {recursive: true});
-  writeFileSync(join(home, 'apps/malachite.toml'), 'version = "0.1.0"\nfrom = ""\n');
-  writeFileSync(
-    join(malachite, 'commands.toml'),
-    'cli = "bin/malachite"\n\n[[command]]\nid = "hub.list"\nname = "hub list"\nargs = ""\n' +
-      'desc = "The hubs on this computer"\ngroup = "Hubs"\n',
-  );
-  writeFileSync(
-    join(malachite, 'bin/malachite'),
-    `#!/bin/sh\n[ "$1 $2" = "hub list" ] && echo '${JSON.stringify([{id: 'h1', name: 'Pump study', path: hub}])}'\nexit 0\n`,
-  );
-  chmodSync(join(malachite, 'bin/malachite'), 0o755);
+  cli('hub', 'add', hub); // the hubs the Launcher lists are the CLI's own
   mkdirSync(join(hub, 'lib'), {recursive: true});
   writeFileSync(join(hub, 'lib/valve.kit'), 'valve\n');
   await page.getByRole('button', {name: 'Make a package…'}).click();

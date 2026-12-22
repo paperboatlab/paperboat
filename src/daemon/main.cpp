@@ -320,6 +320,7 @@ AcquireRequest acquire_request(const json& a, const std::string& fallback_owner)
   r.readonly_paths = a.value("readonly_paths", std::vector<std::string>{});
   r.scope = a.value("scope", std::string());
   r.source = a.value("source", std::string());
+  r.hub_id = a.value("hub_id", std::string());
   r.backend = a.value("backend", std::string());
   r.owner = a.value("owner", fallback_owner);
   r.allow_unpinned = a.value("allow_unpinned", false);

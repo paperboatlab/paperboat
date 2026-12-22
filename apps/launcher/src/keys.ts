@@ -22,5 +22,5 @@ export const KEYS = (pages: {label: string; keys?: string}[]): Command[] => [
 export const SEARCH_KEY: Chord = {key: 'k', ctrl: true};
 export const SETTINGS_KEY: Chord = {key: ',', ctrl: true};
 
-/** Every page the rail can show, in its order (Stations when an app adds them, Hubs when Malachite is there). */
-export const ALL_PAGES = ['Apps', 'Stations', 'Packages', 'Runtimes', 'Hubs', 'Console'].map((label, i) => ({label, keys: `Alt+${i + 1}`}));
+/** Every page the rail can show, in its order (Stations when a hub is active or an app adds them). */
+export const ALL_PAGES = ['Apps', 'Stations', 'Packages', 'Runtimes', 'Console'].map((label, i) => ({label, keys: `Alt+${i + 1}`}));

@@ -1,11 +1,34 @@
-// The Console: the registry as a command line, the same completion and words as the terminal UI.
+// The Console: the registry as a command line, the same completion and words as the terminal UI,
+// scoped to the active HubScope (`none` | `local` with PAPERBOAT_ACTIVE_HUB | `remote` allowlisted runner).
 
 import {useEffect, useRef, useState} from 'react';
-import {Key, Spinner} from '@paperboatlab/ui';
+import {Icon, Key, Spinner, Tag} from '@paperboatlab/ui';
 import {complete, findCommand, ghost as ghostOf, remember, splitWords, type Client, type Sources} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
+import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {RemoteGate} from './RemoteGate.tsx';
 
-export function Console({client, line, onLine}: {client: Client; line: string | null; onLine: (l: string | null) => void}) {
+function formatOutput(result: unknown): string {
+  if (typeof result === 'string') return result.replace(/\n$/, '') || '✓ done';
+  if (result === null || result === undefined) return '✓ done';
+  return JSON.stringify(result, null, 2);
+}
+
+export function Console({
+  client,
+  line,
+  onLine,
+  onOpenHubs,
+}: {
+  client: Client;
+  line: string | null;
+  onLine: (l: string | null) => void;
+  onOpenHubs?: () => void;
+}) {
+  const {scope, scopeKey, scopeEpoch, connectivity} = useHubScope();
+  const isRemote = scope.kind === 'remote';
+  const epochRef = useRef(scopeEpoch);
+  epochRef.current = scopeEpoch;
   const state = useStore(client, s => s);
   const [text, setText] = useState('');
   const [history, setHistory] = useState<string[]>([]);
@@ -14,6 +37,12 @@ export function Console({client, line, onLine}: {client: Client; line: string | 
   const [shown, setShown] = useState<number[]>([]); // job ids in this console
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setShown([]);
+    setPick(0);
+  }, [scopeKey]);
+
   useEffect(() => {
     if (line !== null) setText(line), onLine(null);
     input.current?.focus();
@@ -21,6 +50,10 @@ export function Console({client, line, onLine}: {client: Client; line: string | 
   useEffect(() => {
     end.current?.scrollIntoView({block: 'end'}); // it returns a Promise in Chromium 14x: not an effect's clean-up
   }, [shown.length, state.jobs]);
+
+  if (isRemote && connectivity !== 'available') {
+    return <RemoteGate pageLabel="Console" onOpenHubs={onOpenHubs} />;
+  }
 
   const commands = state.commands.filter(c => !c.tui);
   const sources: Sources = {
@@ -31,6 +64,7 @@ export function Console({client, line, onLine}: {client: Client; line: string | 
       runtime: (state.runtimes?.runtimes ?? []).map(r => ({value: r.name, detail: r.version})),
       instance: state.instances.map(l => ({value: l.id, detail: `${l.runtime} ${l.state}`})),
       kernel: state.instances.filter(l => l.mode === 'session').map(l => ({value: l.id, detail: l.runtime})),
+      ...(scope.kind === 'local' ? {hub: [{value: scope.hub.path, detail: `${scope.hub.name} · active`}]} : {}),
     },
   };
   const {candidates, from} = text ? complete(text, sources) : {candidates: [], from: 0};
@@ -46,13 +80,14 @@ export function Console({client, line, onLine}: {client: Client; line: string | 
   async function run(l: string) {
     const t = l.trim();
     if (!t) return;
+    const myEpoch = scopeEpoch;
     setHistory(h => remember(h, t));
     setHi(-1);
     setText('');
     if (t === 'clear') return setShown([]);
     const p = client.run(t, {text: true});
     const id = client.getState().jobs.at(-1)?.id;
-    if (id) setShown(s => [...s, id]);
+    if (id && epochRef.current === myEpoch) setShown(s => [...s, id]);
     await p;
   }
 
@@ -83,10 +118,34 @@ export function Console({client, line, onLine}: {client: Client; line: string | 
     <div className="bay">
       <section className="panel page console" aria-label="Console">
         <div className="phead">
-          <span className="count">the same as paperboat &lt;command&gt; in a shell</span>
+          {scope.kind === 'local' && (
+            <Tag>
+              <Icon name="hub" />
+              {scope.hub.name} · local
+            </Tag>
+          )}
+          {scope.kind === 'remote' && (
+            <Tag>
+              <Icon name="hub" />
+              {scope.hub.name} · {remoteHostLabel(scope.hub.url)}
+            </Tag>
+          )}
+          <span className="count">
+            {scope.kind === 'remote'
+              ? 'remote hub read-only runner (/console/exec)'
+              : scope.kind === 'local'
+                ? `PAPERBOAT_ACTIVE_HUB=${scope.hub.path}`
+                : 'the same as paperboat <command> in a shell'}
+          </span>
         </div>
         <div className="scroll screen transcript">
-          {jobs.length === 0 && <div className="d">Type a command: app list, runtime ps, help… Tab completes, ↑ history.</div>}
+          {jobs.length === 0 && (
+            <div className="d">
+              {isRemote
+                ? 'Type an allowlisted remote command: app list, station list, package status, hub show… Tab completes, ↑ history.'
+                : 'Type a command: app list, runtime ps, help… Tab completes, ↑ history.'}
+            </div>
+          )}
           {jobs.map(j => (
             <div key={j.id} className="entry">
               <div className="cmd">› {j.line}</div>
@@ -100,7 +159,7 @@ export function Console({client, line, onLine}: {client: Client; line: string | 
                   {j.app ? `\n  app install ${j.app} adds it` : ''}
                 </div>
               ) : (
-                <div>{String(j.result ?? '').replace(/\n$/, '') || '✓ done'}</div>
+                <div>{formatOutput(j.result)}</div>
               )}
             </div>
           ))}

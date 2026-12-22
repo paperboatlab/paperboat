@@ -7,6 +7,7 @@ import {people} from '@paperboatlab/collab/presence';
 import {listPackages, runningStations, type PackageStation, type StationMetadata} from './station.ts';
 import {StationStartError, type StationLifecycle} from './station-lifecycle.ts';
 import type {Julix} from './julix.ts';
+import {createLauncherService, type LauncherProvider} from './launcher.ts';
 
 type App = 'malachite' | 'simplicial';
 export type Hub = {
@@ -19,6 +20,7 @@ export type Hub = {
   packages?: PackageStation[];
   stations?: StationLifecycle;
   julix?: Julix;
+  launcher?: LauncherProvider;
   readCode: () => string | null;
 };
 type Session = {
@@ -48,6 +50,22 @@ function redirect(res: ServerResponse, location: string) {
 function deny(res: ServerResponse, status = 403) {
   if (res.headersSent) res.destroy();
   else res.writeHead(status).end();
+}
+async function jsonBody(req: IncomingMessage) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') return undefined;
+  let body = '';
+  for await (const part of req) {
+    body += part;
+    if (body.length > 8192) return undefined;
+  }
+  try {
+    return JSON.parse(body) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+function sendJson(res: ServerResponse, status: number, payload: unknown) {
+  res.writeHead(status, {'content-type': 'application/json'}).end(JSON.stringify(payload));
 }
 async function form(req: IncomingMessage) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return;
@@ -89,6 +107,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       {name: 'simplicial', label: 'Simplicial', opens: ['psf', 'pst']},
       ...(hub.julix ? [{name: 'julix', label: 'Julix', opens: ['jl']}] : []),
     ];
+    const launcher = createLauncherService({id: hub.id, name: hub.name, base, ports: hub.ports, token: hub.token, apps}, hub.launcher);
     const scripts = hub.julix?.files.filter(file => file.toLowerCase().endsWith('.jl')) ?? [];
     function reserveStart(path: string, delta: number) {
       const count = (startingRoutes.get(path) ?? 0) + delta;
@@ -301,8 +320,65 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         return;
       }
       if (url.pathname === base + '/auth/session' && read) {
-        res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({actor: s.actor, name: s.name, color: s.color}));
+        sendJson(res, 200, {actor: s.actor, name: s.name, color: s.color});
         return;
+      }
+      if (url.pathname.startsWith(base + '/api/launcher/')) {
+        const sub = url.pathname.slice((base + '/api/launcher').length);
+        const sessionHeaders = {
+          'X-Paperboat-Session-Id': s.id,
+          'X-Paperboat-Person-Id': s.actor,
+          'X-Paperboat-Person-Name': encodeURIComponent(s.name),
+          'X-Paperboat-Person-Color': String(s.color),
+        };
+        if (sub === '/health' && read) {
+          sendJson(res, 200, {
+            ok: true,
+            connectivity: 'available',
+            hub: {id: hub.id, name: hub.name},
+            actor: s.actor,
+            name: s.name,
+          });
+          return;
+        }
+        if (sub === '/overview' && read) {
+          sendJson(res, 200, await launcher.overview(sessionHeaders));
+          return;
+        }
+        if (sub === '/apps' && read) {
+          sendJson(res, 200, await launcher.apps());
+          return;
+        }
+        if (sub === '/stations' && read) {
+          sendJson(res, 200, await launcher.stations());
+          return;
+        }
+        if (sub === '/packages' && read) {
+          sendJson(res, 200, await launcher.packages());
+          return;
+        }
+        if (sub === '/runtimes' && read) {
+          sendJson(res, 200, await launcher.runtimes());
+          return;
+        }
+        if (sub === '/console/commands' && read) {
+          sendJson(res, 200, await launcher.consoleCommands());
+          return;
+        }
+        if (sub === '/console/exec') {
+          if (req.method !== 'POST') return deny(res, 405);
+          const body = await jsonBody(req);
+          if (lookup(req).s !== s) return deny(res, 401);
+          if (body === undefined) return deny(res, 400);
+          const out = await launcher.consoleExec(body);
+          if (!out.ok) {
+            sendJson(res, out.status, {error: out.error});
+            return;
+          }
+          sendJson(res, 200, {argv: out.argv, result: out.result});
+          return;
+        }
+        return deny(res, 404);
       }
       if ([base, base + '/', login].includes(url.pathname)) return redirect(res, base + '/malachite/');
       const match = /^\/(malachite|simplicial|julix)(\/.*)?$/.exec(url.pathname.slice(base.length));

@@ -15,9 +15,24 @@ const SAID = /^paperboat-msg: (paperboat\.msg\.[a-z0-9-]+)$/;
 export function cliTransport(bin = process.env.PAPERBOAT_BIN || 'paperboat', parent: NodeJS.ProcessEnv = process.env): Transport {
   const env = {...parent, PAPERBOAT_SAY_ID: '1'};
   return {
-    call(argv, onLine, json = true) {
+    call(argv, onLine, json = true, signal) {
       return new Promise((resolve, reject) => {
+        if (signal?.aborted) return reject(new CliError('aborted', 0, {aborted: true}));
         const p = spawn(bin, json ? [...argv, '--json'] : argv, {env, stdio: ['ignore', 'pipe', 'pipe']});
+        let settled = false;
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          p.kill();
+          reject(new CliError('aborted', 0, {aborted: true}));
+        };
+        signal?.addEventListener('abort', onAbort, {once: true});
+        const finish = (fn: () => void) => {
+          signal?.removeEventListener('abort', onAbort);
+          if (settled) return;
+          settled = true;
+          fn();
+        };
         let out = '';
         let err = '';
         let msg: string | undefined;
@@ -28,29 +43,31 @@ export function cliTransport(bin = process.env.PAPERBOAT_BIN || 'paperboat', par
           err += l + '\n';
           onLine?.(l);
         });
-        p.on('error', e => reject(new CliError(`${bin} could not start: ${e.message}`, 127)));
-        p.on('close', code => {
-          if (!json) {
-            if (code === 0) return resolve(out);
-            // the CLI says why on stderr as `paperboat: <why>`
-            return reject(
-              new CliError(
-                err.trim().replace(/^paperboat: /, '') || `paperboat ${argv.join(' ')} failed (${code})`,
-                code ?? 1,
-                msg ? {msg} : {},
-              ),
-            );
-          }
-          let j: unknown;
-          try {
-            j = out.trim() ? JSON.parse(out) : null;
-          } catch {
-            return reject(new CliError(err.trim() || `paperboat ${argv.join(' ')}: not JSON`, code ?? 1));
-          }
-          if (code === 0) return resolve(j);
-          const {error, ...extra} = (j ?? {}) as {error?: string};
-          reject(new CliError(error ?? (err.trim() || `paperboat ${argv.join(' ')} failed (${code})`), code ?? 1, extra));
-        });
+        p.on('error', e => finish(() => reject(new CliError(`${bin} could not start: ${e.message}`, 127))));
+        p.on('close', code =>
+          finish(() => {
+            if (!json) {
+              if (code === 0) return resolve(out);
+              // the CLI says why on stderr as `paperboat: <why>`
+              return reject(
+                new CliError(
+                  err.trim().replace(/^paperboat: /, '') || `paperboat ${argv.join(' ')} failed (${code})`,
+                  code ?? 1,
+                  msg ? {msg} : {},
+                ),
+              );
+            }
+            let j: unknown;
+            try {
+              j = out.trim() ? JSON.parse(out) : null;
+            } catch {
+              return reject(new CliError(err.trim() || `paperboat ${argv.join(' ')}: not JSON`, code ?? 1));
+            }
+            if (code === 0) return resolve(j);
+            const {error, ...extra} = (j ?? {}) as {error?: string};
+            reject(new CliError(error ?? (err.trim() || `paperboat ${argv.join(' ')} failed (${code})`), code ?? 1, extra));
+          }),
+        );
       });
     },
     stream(argv, onItem) {
