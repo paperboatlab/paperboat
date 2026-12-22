@@ -1960,19 +1960,22 @@ int app_list(Args& a) {
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
-  // where each came from, in the words of the Launcher's From line (M1): its index, signed or not; your checkout; a
-  // file or folder, unverified; a GitHub release
+  // where each came from, in the words of the Launcher's From line: its index, signed or not; your checkout; a file or
+  // folder, unverified; else its repository's address, without the scheme
   const auto from = [](const json& x) -> std::string {
     const json& i = x["installed"];
     const std::string source = x["source"].is_string() ? x["source"].get<std::string>() : "", index = x["index"].is_string() ? x["index"].get<std::string>() : "";
+    std::string address = x["repo"].get<std::string>();  // with no scheme it is GitHub's owner/name (github_slug)
+    if (const auto at = address.find("://"); at != std::string::npos) address.erase(0, at + 3);
+    else if (!address.empty()) address.insert(0, "github.com/");
     if (source == "index") return i.is_null() ? "in the index " + index + " · paperboat app install " + x["name"].get<std::string>()
                                               : index + (x["signed"] == true ? " · signed" : " · unsigned");
     if (source == "checkout") return "your checkout " + i["from"].get<std::string>();
     if (source == "file" || source == "folder") return "from a " + source + " · unverified";
-    if (source == "release") return "a GitHub release";
+    if (source == "release") return address.empty() ? "a GitHub release" : address;
     if (i.is_null() && x["available"].is_string() && std::ranges::find(x["no_build"], x["available"]) != x["no_build"].end())
       return x["name"].get<std::string>() + " has no release for " + x["platform_name"].get<std::string>() + " yet";
-    return "GitHub releases";
+    return address.empty() ? "GitHub releases" : address;
   };
   std::vector<std::vector<std::string>> rows;
   for (const auto& x : out) {

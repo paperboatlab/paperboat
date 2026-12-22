@@ -1,8 +1,9 @@
 // The Apps page over apps as packages (P9, pb#261; mockup M1) on Electron against the real CLI (build/paperboat): an
 // index of its own with two apps' packages, one installed from it (its archive from a folder standing in for https),
-// one not, and an app linked from a checkout. Each card says where its app came from; an app the kit has no mark for
-// shows its own icon, or the generic Apps icon; a card's package opens on the Packages page, where the app packages are
-// first (Your apps) and one opens on the Apps page again.
+// one not, an app linked from a checkout, and two of the built-in list, one installed from its release and one not.
+// Each card says where its app came from, for those two their repository's address, a link that opens in the browser;
+// an app the kit has no mark for shows its own icon, or the generic Apps icon; a card's package opens on the Packages
+// page, where the app packages are first (Your apps) and one opens on the Apps page again.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -16,7 +17,14 @@ const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
 const home = tempHome('pb-apps-');
 const data = join(home, 'data'),
   lab = join(home, 'lab'),
-  web = join(home, 'web');
+  web = join(home, 'web'),
+  gh = join(home, 'github');
+// the built-in list's apps, each with its repository: one installed from its release, one with no release yet
+const listed = [
+  ['harbor', 'Harbor', 'x/harbor'],
+  ['quay', 'Quay', 'https://github.com/paperboatlab/quay-a-workbench-with-a-long-repository-name'],
+] as const;
+const addresses = ['github.com/x/harbor', 'github.com/paperboatlab/quay-a-workbench-with-a-long-repository-name'];
 const env = {
   ...process.env,
   PAPERBOAT_HOME: home,
@@ -24,6 +32,7 @@ const env = {
   PAPERBOAT_DATA_DIR: data,
   PAPERBOAT_BACKENDS: 'native',
   PAPERBOAT_TEST_HTTPS: `file://${web}`,
+  PAPERBOAT_GITHUB_API: `file://${gh}`,
   PAPERBOAT_TEST_PLATFORM: 'linux-x86_64', // its archives name no platforms: Linux x86_64's (pb#415)
 };
 const cli = (...args: string[]) => execFileSync(bin, args, {env, timeout: 60_000}).toString();
@@ -79,7 +88,19 @@ function appPackage(name: string, label: string, version: string, port: number, 
 
 test.beforeAll(async () => {
   mkdirSync(data, {recursive: true});
-  writeFileSync(join(data, 'apps.toml'), ''); // every app here is the index's, or a checkout
+  writeFileSync(
+    join(data, 'apps.toml'),
+    listed
+      .map(([name, label, repo]) => `[[apps]]\nname = "${name}"\nlabel = "${label}"\ndescription = "${label}"\nrepo = "${repo}"\n`)
+      .join(''),
+  );
+  for (const repo of ['x/harbor', 'paperboatlab/quay-a-workbench-with-a-long-repository-name', 'paperboatlab/paperboat']) {
+    mkdirSync(join(gh, 'repos', repo), {recursive: true});
+    writeFileSync(join(gh, 'repos', repo, 'releases'), '[]');
+  }
+  // harbor as installed from its release: its folder, and its marker with the version and no record
+  release(join(home, 'apps/harbor'), 'harbor', 'Harbor', 30481, false);
+  writeFileSync(join(home, 'apps/harbor.toml'), 'version = "0.3.0"\n');
   writeFileSync(join(data, 'indexes.toml'), '');
   mkdirSync(join(lab, 'packages'), {recursive: true});
   writeFileSync(join(lab, 'index.toml'), 'paperboat-index = 1\nname = "lab"\ndescription = "The tests\' index"\n');
@@ -138,9 +159,45 @@ test('cards name their source and show their own or a generic app icon', async (
   await expect(mine.locator('.af')).toContainText('Version'); // its Version row stays: your checkout
   await expect(mine.locator('.af')).toContainText('your checkout');
   // the head counts the index's apps not installed (M1); the tests' index is a folder, never fetched, so no "read"
-  await expect(page.locator('.phead .count')).toContainText('3 apps · 2 installed · 1 in the index');
+  await expect(page.locator('.phead .count')).toContainText('5 apps · 3 installed · 1 in the index');
   await expect(mine.getByRole('button', {name: /^Update/})).toHaveCount(0);
   await shot('cards');
+});
+
+test("an app of the built-in list says its repository's address: it fits the card and opens in the browser", async () => {
+  const links = ['harbor', 'quay'].map(name => page.locator(`.acard.app-${name} .af`).getByRole('link'));
+  // the browser, stood in for: what the Launcher hands it
+  await app.evaluate(({shell}) => {
+    const g = globalThis as {opened?: string[]};
+    g.opened = [];
+    shell.openExternal = async url => void g.opened!.push(url);
+  });
+  for (const [i, link] of links.entries()) {
+    await expect(link).toHaveText(addresses[i]);
+    await expect(link).toHaveAttribute('title', addresses[i]);
+    await link.click();
+  }
+  await expect.poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened)).toEqual(addresses.map(a => `https://${a}`));
+  expect(app.windows()).toHaveLength(1); // no window of its own
+  // at the window's smallest and at a wide one: one line, within its card, cut with an ellipsis where it is too long
+  for (const width of [960, 1100, 1440]) {
+    await page.setViewportSize({width, height: 900});
+    for (const link of links)
+      expect(
+        await link.evaluate(e => {
+          const card = e.closest('.acard')!;
+          const oneLine = e.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(e).fontSize);
+          return oneLine && e.getBoundingClientRect().right <= card.getBoundingClientRect().right;
+        }),
+        `${width} px`,
+      ).toBe(true);
+    expect(await links[1].evaluate(e => [getComputedStyle(e).textOverflow, e.scrollWidth > e.clientWidth]), `${width} px`).toEqual([
+      'ellipsis',
+      true,
+    ]);
+    expect(await page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth), `${width} px`).toBe(0);
+  }
+  await shot('from');
 });
 
 test("a card's package opens on the Packages page, the packages with an app first (Your apps); Open on the Apps page comes back", async () => {

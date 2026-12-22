@@ -318,7 +318,11 @@ export function Apps({
   );
 }
 
-/** Where an app came from, in M1's words: its index (signed or not), your checkout, a file or folder, a release. */
+/** A repository's address without the scheme. A `repo` with no scheme is GitHub's `owner/name`, as the CLI reads it. */
+const address = (repo: string) => (repo.includes('://') ? repo.slice(repo.indexOf('://') + 3) : `github.com/${repo}`);
+
+/** Where an app came from: its index (signed or not), your checkout, a file or folder (M1's words), else its
+ *  repository, a link that opens in the browser. */
 function From({a}: {a: App}) {
   if (a.source === 'index')
     return (
@@ -341,8 +345,14 @@ function From({a}: {a: App}) {
         from a {a.source} · unverified
       </span>
     );
-  if (a.source === 'release') return <span className="from">its GitHub release</span>;
-  return <span className="from">its GitHub releases</span>;
+  if (a.repo)
+    return (
+      <a className="plink repo" href={`https://${address(a.repo)}`} title={address(a.repo)} target="_blank" rel="noreferrer">
+        {address(a.repo)}
+      </a>
+    );
+  // no repo: an app installed from its release that the built-in list no longer names (its app.toml has none)
+  return <span className="from">{a.source === 'release' ? 'its GitHub release' : 'its GitHub releases'}</span>;
 }
 
 function AppCard({
