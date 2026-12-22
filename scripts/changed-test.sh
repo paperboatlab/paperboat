@@ -21,4 +21,12 @@ out=$(env -u GITHUB_EVENT_NAME -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GH_TOK
   "$here/changed.sh" a=a b=b 2> "$t/err") || fail "changed.sh failed: $(cat "$t/err")"
 [ "$out" = "$(printf 'a=true\nb=false')" ] || fail "groups: $out"
 grep -qx '  changed: a/x a/z' "$t/err" || fail "why: $(cat "$t/err")"
+# in the merge queue: from the base the workflow gives it, in a shallow clone too, fetched; with none it fails
+git clone -q --depth 1 "file://$t/repo" "$t/queue"
+base=$(git rev-parse HEAD^)
+out=$(cd "$t/queue" && env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY GITHUB_EVENT_NAME=merge_group BASE="$base" "$here/changed.sh" a=a b=b 2> "$t/err") ||
+  fail "merge_group: $(cat "$t/err")"
+[ "$out" = "$(printf 'a=true\nb=false')" ] || fail "merge_group groups: $out"
+! env -u BASE -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY GITHUB_EVENT_NAME=merge_group "$here/changed.sh" a=a >/dev/null 2>&1 ||
+  fail "merge_group with no base passed"
 echo "changed-test.sh: ok"

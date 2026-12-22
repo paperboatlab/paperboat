@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # usage: scripts/container-test.sh [<catch2 args>...] : the container tests against rootless podman, in a sandbox only
 # (the one you are in, else this checkout's own: scripts/sandbox.sh --)
-# A hang fails fast (pb#79): past CONTAINER_TEST_TIMEOUT (30m; CI takes 17-18, 23 on a slow machine) they get SIGABRT, on which Catch2 names the test, its
+# A hang fails fast (pb#79): past CONTAINER_TEST_TIMEOUT (30m; all of them take 17-18, 23 on a slow machine, and CI runs
+# them in two halves) they get SIGABRT, on which Catch2 names the test, its
 # section and the last line that passed; then the logs of the daemon and runtimes it was waiting on, and that daemon ends.
 set -euo pipefail
 cd "$(dirname "$0")/.."
