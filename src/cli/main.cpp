@@ -8257,7 +8257,9 @@ std::vector<PackageOffer> component_offers(const DirectComponent& component, con
       const json plan = package_plan(entry.manifest);
       // only one that would put the part in here: not one whose part is left out on this system or waits for a taker
       static const std::set<std::string> puts_in = {"install", "replace", "adopt", "share"};
-      if (!plan["ok"].get<bool>() || !puts_in.contains(plan["addons"][addon - entry.manifest.addons.begin()]["state"].get<std::string>())) continue;
+      // the plan's addons are the manifest's, in its order
+      const auto at = static_cast<std::size_t>(addon - entry.manifest.addons.begin());
+      if (!plan["ok"].get<bool>() || !puts_in.contains(plan["addons"][at]["state"].get<std::string>())) continue;
       auto have = newest.find(entry.name());
       if (have == newest.end() || compare_versions(entry.version(), have->second.manifest.version) > 0)
         newest.insert_or_assign(entry.name(), PackageOffer{li.source.name, entry.manifest});
