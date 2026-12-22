@@ -188,3 +188,8 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .engine-row.bad b { color: var(--danger-text); }
 .engine-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .engine-text small { color: var(--text-muted); font-family: var(--font-mono); overflow-wrap: anywhere; }
+
+/* a package's name over what it brings (PartOffer.tsx, several packages) */
+.package-offer .offer-group {
+  margin: 10px 0 4px;
+}

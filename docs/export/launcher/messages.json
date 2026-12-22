@@ -17,6 +17,19 @@
       "fix": "Nothing to do; the toast says how it ended."
     },
     {
+      "id": "launcher.msg.package-has-it",
+      "level": "info",
+      "from": "page",
+      "title": "{name} is already installed",
+      "detail": "It came with {packages}.",
+      "params": {
+        "name": "the app package asked for",
+        "packages": "the installed packages that hold it"
+      },
+      "meaning": "A package you have holds this app package, so adding it on its own would change nothing.",
+      "fix": "Nothing to do: the package that holds it updates and removes it."
+    },
+    {
       "id": "launcher.msg.command-done",
       "level": "done",
       "from": "page",
