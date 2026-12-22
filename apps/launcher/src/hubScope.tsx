@@ -119,13 +119,14 @@ export function HubScopeProvider({
   const scope = hubState.active;
   const scopeKey = useMemo(() => scopeKeyOf(scope), [scope]);
 
-  // Synchronize epoch + AbortController strictly per scopeKey.
+  // A client and an AbortController per epoch, and with the client the checks below: the hub in use, connected to again,
+  // raises the epoch too, and is checked afresh.
   const abortRef = useRef<AbortController>(new AbortController());
   const scopedBundle = useMemo(() => {
     abortRef.current.abort();
     const ac = new AbortController();
     abortRef.current = ac;
-    const myEpoch = epochRef.current;
+    const myEpoch = scopeEpoch;
     const remoteFetch = scope.kind === 'remote' ? remoteFetchFor(scope.hub.id) : undefined;
     const sc = createScopedClient({
       local: localTransport,
@@ -139,7 +140,7 @@ export function HubScopeProvider({
     });
     const c = scope.kind === 'none' ? localClient : createClient(sc.transport);
     return {scopedClient: sc, client: c, signal: ac.signal, epoch: myEpoch};
-  }, [scopeKey, scope.kind, localClient, localTransport, remoteFetchFor, b]);
+  }, [scopeKey, scopeEpoch, scope.kind, localClient, localTransport, remoteFetchFor, b]);
   const scopedBundleRef = useRef(scopedBundle);
   scopedBundleRef.current = scopedBundle;
 

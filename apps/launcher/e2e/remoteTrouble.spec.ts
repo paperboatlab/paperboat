@@ -344,3 +344,50 @@ test('a wrong developer code is said in words, with no number', async () => {
   await expect(toast).not.toContainText(/401|Sign-in failed/);
   await closeHubs();
 });
+
+// Shared Lab in use and available, whichever hub the test before left
+async function useSharedLab() {
+  await openHubs();
+  await dialog().getByRole('button', {name: 'Disconnect (use this machine)'}).click();
+  await connect(`http://127.0.0.1:${port}/h/srv1`, 'Shared Lab', code);
+  await expect(beside()).toHaveText('available');
+}
+
+test('connecting again to the hub in use, by its address, checks it again', async () => {
+  const again = () => connect(`http://127.0.0.1:${port}/h/srv1`, 'Shared Lab');
+  await useSharedLab();
+  breaks = /\/api\/launcher\//;
+  await again();
+  await says(SERVER, 'Try again');
+  await expect(beside()).toHaveText('unavailable');
+  breaks = null;
+  await again();
+  await expect(beside()).toHaveText('available');
+  await expect(dialog().getByRole('region', {name: 'File types'})).toBeVisible();
+  await closeHubs();
+});
+
+test('connecting again to the hub in use, from the recent list, checks it again', async () => {
+  // with the Hubs view shut, so the check seen is the connect's own
+  const again = async () => {
+    const pill = page.locator('header.bar .pb-hub-pill');
+    await pill.hover();
+    await page.mouse.move(10, 400);
+    await pill.hover();
+    await page
+      .getByRole('region', {name: 'Recently connected hubs'})
+      .getByRole('button', {name: /Shared Lab/})
+      .click();
+  };
+  await useSharedLab();
+  await closeHubs();
+  await page.keyboard.press('Alt+1');
+  breaks = /\/api\/launcher\//;
+  await again();
+  await expect(top()).toContainText('unavailable');
+  await expect(gate()).toContainText(SERVER);
+  breaks = null;
+  await again();
+  await expect(top()).toHaveText('available');
+  await expect(gate()).toHaveCount(0);
+});
