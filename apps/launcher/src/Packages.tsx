@@ -302,7 +302,9 @@ export function Packages({
               onSelect={p => setPick(p.name)}
               groups={tab === 'installed'}
               sub={scope.kind !== 'none' ? p => `${p.version} · ${p.addons.length} app packages` : undefined}
-              empty={tab === 'installed' ? 'No packages yet: Available lists what the indexes have.' : 'Everything is the newest its index has.'}
+              empty={
+                tab === 'installed' ? 'No packages yet: Available lists what the indexes have.' : 'Everything is the newest its index has.'
+              }
             />
           )}
           {tab === 'available' && !reading && indexSentence(indexes) && <p className="pp-desc pp-index">{indexSentence(indexes)}</p>}
@@ -425,9 +427,7 @@ function Detail({
           Update to {pkg.update}
         </Key>
       )}
-      <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${pkg.name}`, pkg.name, 'removing…')}>
-        Remove
-      </Key>
+      <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${pkg.name}`, pkg.name, 'removing…')}>Remove</Key>
     </>
   ) : (
     <Key
@@ -672,10 +672,7 @@ function Developer({
                 </small>
               </span>
               {!remote && (
-                <Key
-                  size="sm"
-                  onClick={() => void run(`addon remove ${q(a.kind)} ${q(a.name)}`, `Removing ${a.name}`)}
-                >
+                <Key size="sm" onClick={() => void run(`addon remove ${q(a.kind)} ${q(a.name)}`, `Removing ${a.name}`)}>
                   Remove
                 </Key>
               )}

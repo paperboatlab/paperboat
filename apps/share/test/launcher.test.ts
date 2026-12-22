@@ -261,16 +261,7 @@ test('a guest is told nothing of where the host keeps the hub (the real CLI)', {
   assert.equal(overview.holds.files, 2);
   assert.equal(overview.holds.notes, 1);
   assert.deepEqual(Object.keys(overview).sort(), ['fileTypes', 'holds', 'hub', 'recent']);
-  assert.deepEqual(Object.keys(overview.hub).sort(), [
-    'author',
-    'created',
-    'id',
-    'ignore',
-    'keep',
-    'locationLabel',
-    'name',
-    'schema',
-  ]);
+  assert.deepEqual(Object.keys(overview.hub).sort(), ['author', 'created', 'id', 'ignore', 'keep', 'locationLabel', 'name', 'schema']);
 
   const shown = await service.consoleExec({argv: ['hub', 'show']});
   assert.equal(shown.ok, true);
