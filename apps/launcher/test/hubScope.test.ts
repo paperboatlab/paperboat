@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createClient, createScopedClient, fakeTransport, type HubScope} from '@paperboat/client';
-import {describeHubButton} from '@paperboatlab/ui/hub';
+import {MISSING_FOLDER, NOT_A_HUB, describeHubButton, hubTrouble} from '@paperboatlab/ui/hub';
 import {remoteHostLabel, scopeKeyOf, toKitHub, toRecentHubItems} from '../src/hubScopeModel.ts';
 
 test('toKitHub maps none, local, and remote scopes into exact HubButton states', () => {
@@ -15,12 +15,14 @@ test('toKitHub maps none, local, and remote scopes into exact HubButton states',
   assert.equal(localModel.kind, 'local');
   assert.equal(localModel.label, 'Tank Study · local');
 
-  // a folder that is there and has no hub settings is not said to be missing: the kit's pill has only that for a hub that can't be used
-  const notHub = describeHubButton(toKitHub(localScope, 'available', false, true));
-  assert.equal(notHub.missing, false);
-  assert.equal(notHub.label, "Tank Study (isn't a hub) · local");
-  const gone = describeHubButton(toKitHub(localScope, 'available', true));
-  assert.equal(gone.missing, true);
+  // a folder that is there and has no hub settings can't be used either, and the kit says why: "isn't a hub", never "can't find the folder"
+  const notHubHub = toKitHub(localScope, 'available', false, true)!;
+  assert.equal(describeHubButton(notHubHub).label, 'Tank Study · local');
+  assert.equal(describeHubButton(notHubHub).missing, true);
+  assert.equal(hubTrouble(notHubHub), NOT_A_HUB);
+  const goneHub = toKitHub(localScope, 'available', true)!;
+  assert.equal(describeHubButton(goneHub).missing, true);
+  assert.equal(hubTrouble(goneHub), MISSING_FOLDER);
 
   const remoteScope: HubScope = {
     kind: 'remote',

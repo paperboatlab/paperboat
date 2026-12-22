@@ -644,8 +644,9 @@ test('a registered folder with no hub settings says it is not a hub, never that 
   await expect(row).toContainText("isn't a hub");
   await expect(row).not.toContainText("can't find");
   await row.click();
-  await expect(dialog).toContainText("Isn't a hub");
+  await expect(dialog.locator('.detail-card-head', {hasText: "isn't a hub"})).toBeVisible();
   await expect(dialog).not.toContainText("Can't find the folder");
+  await expect(dialog).not.toContainText("can't find the folder");
   await expect(dialog.getByRole('button', {name: 'Use this hub'})).toBeDisabled();
   await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toBeDisabled();
   await shot(page, '06-not-a-hub');

@@ -9,6 +9,7 @@ import {
   HubSettings,
   PLACE_NAMES,
   hubStatus,
+  hubTrouble,
   type Hub as KitHub,
   type HubFileTypeCounts,
   type HubPlace,
@@ -71,14 +72,21 @@ type Selection = {kind: 'local'; id: string} | {kind: 'remote'; url: string};
 type RemoteProbe = {connectivity: HubConnectivity; authRequired: boolean; error?: string};
 
 const when = (t: string) => t.slice(0, 16).replace('T', ' ');
-/** The folder is gone: `missing` without what says it is there (notHub, problem). The kit draws "can't find the folder" for this alone. */
+/** The folder is gone: `missing` without what says it is there (notHub, problem). */
 const gone = (h: HubInfo) => Boolean(h.missing && !h.notHub && !h.problem);
-const kit = (h: HubInfo): KitHub => ({id: h.id, name: h.name, place: h.place, path: h.shown, missing: gone(h)});
+/** The kit's Hub, with why it can't be used: the kit says it (hubTrouble), "isn't a hub" or the problem before "can't find the folder". */
+const kit = (h: HubInfo): KitHub => ({
+  id: h.id,
+  name: h.name,
+  place: h.place,
+  path: h.shown,
+  missing: h.missing,
+  notHub: h.notHub,
+  problem: h.problem,
+});
 /** A hub that can't be used as one: its folder is gone, has no hub settings, or its hub.toml can't be read. */
 const unusable = (h: HubInfo) => Boolean(h.missing || h.notHub || h.problem);
 const st = (h: HubInfo) => {
-  if (h.notHub) return <span className="bad">isn't a hub</span>;
-  if (h.problem) return <span className="bad">can't read its hub.toml</span>;
   const s = hubStatus(kit(h));
   return s ? <span className={s.bad ? 'bad' : undefined}>{s.text}</span> : h.shown;
 };
@@ -579,12 +587,12 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 {(selectedLocal.notHub || selectedLocal.problem) && (
                   <div className="detail-card">
                     <div className="detail-card-head">
-                      <b className="bad">{selectedLocal.notHub ? "Isn't a hub" : "Can't read its hub.toml"}</b>
+                      <b className="bad">{hubTrouble(kit(selectedLocal))}</b>
                     </div>
                     <p className="pad">
                       {selectedLocal.notHub
-                        ? `${selectedLocal.shown} is there, but it has no hub settings (.paperboat/hub.toml), so it isn't a hub.`
-                        : `${selectedLocal.shown}: ${selectedLocal.problem}.`}{' '}
+                        ? `${selectedLocal.shown} is there, but it has no hub settings (.paperboat/hub.toml).`
+                        : `${selectedLocal.shown} is there, but its hub.toml can't be read.`}{' '}
                       Take it off the list. Open in file explorer and Open in Malachite stay disabled.
                     </p>
                     <div className="detail-card-foot">

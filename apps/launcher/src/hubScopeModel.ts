@@ -17,16 +17,18 @@ export function remoteHostLabel(url: string): string {
   }
 }
 
-/** A local hub whose folder is there and has no hub settings is drawn with that said after its name: the kit's pill has only "can't find the folder" for a hub that can't be used. */
+/** The kit's Hub for the scope: a local hub that can't be used is `missing`, and `notHub` when its folder is there with no hub
+ *  settings, so the kit's pill says "isn't a hub" there and "can't find the folder" only for a folder that is gone. */
 export function toKitHub(scope: HubScope, connectivity: HubConnectivity, localMissing = false, localNotHub = false): KitHub | null {
   if (scope.kind === 'none') return null;
   if (scope.kind === 'local') {
     return {
       id: scope.hub.id,
-      name: localNotHub ? `${scope.hub.name} (isn't a hub)` : scope.hub.name,
+      name: scope.hub.name,
       place: 'local',
       path: scope.hub.path,
-      missing: localMissing,
+      missing: localMissing || localNotHub,
+      ...(localNotHub ? {notHub: true} : {}),
     };
   }
   return {
