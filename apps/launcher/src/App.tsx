@@ -26,6 +26,7 @@ import {
   chordMatches,
   dialogOpen,
   useShortcuts,
+  useBarFit,
   readStored,
   useScale,
   useTheme,
@@ -85,6 +86,8 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const [shared, set] = useSettings(settingsIO, loaded);
   useTheme(shared.theme);
   useScale(shared.scale);
+  // out of room, the version goes, then the words on the bar's keys (the kit's bar fit, as in the apps)
+  const barFit = useBarFit();
   const auto = shared['launcher.updates'] as AutoUpdate;
   const [wide, setWide] = useState(() => readStored('paperboat.launcher.rail.wide', isBool) ?? false);
   const [page, setPage] = useState<Page>(isPage(first.page) ? first.page : 'apps');
@@ -285,7 +288,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   return (
     <DocsScope docs={docsAt()}>
       <div className="win frame">
-        <header className="bar launcher-bar">
+        <header className="bar launcher-bar" ref={barFit}>
           <span className="launcher-logo">
             <PaperboatLogo />
             <Icon name="mark-paperboat" className="launcher-logo-small" label="Paperboat" />
@@ -310,7 +313,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             {page === 'apps' && (
               <>
                 {about && (
-                  <span className="tag launcher-version">
+                  <span className="tag launcher-version" data-bar-fold="1">
                     paperboat {about.paperboat} · {about.channel}
                   </span>
                 )}
@@ -321,7 +324,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
                   aria-label="Check for updates"
                   onClick={checkUpdates}
                 >
-                  <span>Check for updates</span>
+                  <span className="bar-label">Check for updates</span>
                 </Key>
               </>
             )}
