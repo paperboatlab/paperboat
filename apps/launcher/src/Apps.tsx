@@ -4,7 +4,7 @@
 // where its app came from (its index, signed or not; your checkout; a file) and its package, which opens on the
 // Packages page. An app the kit has no mark for shows its own icon, with a generic fallback (the kit's AppMark).
 
-import {useEffect, useRef, useState} from 'react';
+import {Fragment, useEffect, useRef, useState} from 'react';
 import {AppMark, Dialog, Icon, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
 import {
   plural,
@@ -174,9 +174,11 @@ export function Apps({
       <section className="panel page" aria-label="Apps">
         <div className="phead">
           {scope.kind !== 'none' && (
-            <Tag>
+            <Tag title={scope.hub.name}>
               <Icon name="hub" />
-              {scope.hub.name} · {scope.kind === 'local' ? 'local' : remoteHostLabel(scope.hub.url)}
+              <span>
+                {scope.hub.name} · {scope.kind === 'local' ? 'local' : remoteHostLabel(scope.hub.url)}
+              </span>
             </Tag>
           )}
           <span className="count">
@@ -486,7 +488,17 @@ function AppCard({
         <dt>Runtimes</dt>
         <dd>
           {a.runtimes.map(r => (
-            <Tag key={r}>{runtimeTag(r, runtimes, order)}</Tag>
+            <Tag key={r}>
+              {/* in a narrow card the chip wraps between the runtime and what runs it */}
+              {runtimeTag(r, runtimes, order)
+                .split(/(?<=·) /)
+                .map((part, i) => (
+                  <Fragment key={part}>
+                    {i > 0 && ' '}
+                    <span>{part}</span>
+                  </Fragment>
+                ))}
+            </Tag>
           ))}
         </dd>
       </dl>
