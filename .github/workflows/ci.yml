@@ -378,7 +378,9 @@ jobs:
         run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
       - if: matrix.shard == 1
         run: scripts/changed-test.sh  # what picks the jobs a pull request runs, with macOS's paste
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      # --no-upgrade: the image has g++-14 and podman, and upgrading the compiler once took 14 minutes on a slow mirror.
+      # The jobs that share the linux ccache install alike, so they build with one compiler
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - if: matrix.shard == 1
         run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
       - id: ccache
@@ -414,7 +416,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -464,7 +466,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -521,7 +523,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
