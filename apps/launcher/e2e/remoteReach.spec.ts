@@ -202,8 +202,6 @@ test('what a page holds itself still works: a picture written in the address, a 
     const href = URL.createObjectURL(new Blob(['kept']));
     Object.assign(document.createElement('a'), {download: 'notes.txt', href}).click();
   });
-  await expect
-    .poll(() => app.evaluate(() => (globalThis as unknown as {saved: string[]}).saved))
-    .toEqual(['notes.txt completed']);
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as {saved: string[]}).saved)).toEqual(['notes.txt completed']);
   expect(readFileSync(join(home, 'notes.txt'), 'utf8')).toBe('kept');
 });
