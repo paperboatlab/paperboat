@@ -6577,7 +6577,7 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
   REQUIRE(trust_now.size() == 1);
   CHECK(trust_now[0]["path"] == fs::canonical(now).string());
   const toml::table record = toml::parse_file((kHome / "hubs" / h.id / "packages" / "installed.toml").string());
-  CHECK(record["package"][0]["hub_path"].value_or(std::string()) == now.string());
+  CHECK(record["package"][0]["hub_path"].value_or(std::string()) == fs::weakly_canonical(now).string());
 
   // taking it off the list takes its trust off with it
   REQUIRE(cli({"hub", "remove", h.id}).ok());

@@ -603,3 +603,30 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await page.getByRole('button', {name: 'Disconnect'}).click();
   await expect(pill).toContainText('connect');
 });
+
+test('the hub in use follows what the Hub Manager does to it: renamed, then taken off the list', async () => {
+  cli('hub', 'new', 'Scratch Lab', '--in', join(home, 'hub-scratch'));
+  const pill = page.locator('header.bar .pb-hub-pill');
+  await pill.click();
+  const dialog = page.getByRole('dialog', {name: 'Hubs'});
+  await dialog.locator('.item-row', {hasText: 'Scratch Lab'}).click();
+  await dialog.getByRole('button', {name: 'Use this hub'}).click();
+  await expect(pill).toContainText(/Scratch Lab\s*·\s*local/);
+
+  // renamed: what is scoped to the hub names it as it is now, not as it was
+  await dialog.getByRole('tab', {name: 'Settings'}).click();
+  await dialog.getByRole('button', {name: 'Rename', exact: true}).click();
+  const ask = page.getByRole('dialog', {name: 'Rename the hub'});
+  await ask.getByRole('textbox', {name: 'Name'}).fill('Scratch Lab 2');
+  await ask.getByRole('button', {name: 'Rename'}).click();
+  await expect(pill).toContainText(/Scratch Lab 2\s*·\s*local/);
+
+  // taken off the list: no hub is in use, never one that is not on the list
+  await dialog.getByRole('button', {name: 'Remove from the list'}).click();
+  await page
+    .getByRole('dialog', {name: /off the list/})
+    .getByRole('button', {name: 'Remove from the list'})
+    .click();
+  await expect(pill).toContainText('connect');
+  expect(cli('hub', 'list', '--json')).not.toContain('Scratch Lab');
+});
