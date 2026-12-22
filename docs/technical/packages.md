@@ -533,7 +533,7 @@ A folder without one is a made package's, as above.
 
 A name the language can't take (one that starts with a digit, `3d-tools`) is refused in the runtime's words, and nothing is installed.
 
-`--hub <hub folder>` makes it in the hub instead: in `packages/<name>/` there, and adds `<name> = { path = "packages/<name>" }` to the hub's `.malachite/hub.toml [packages]`. The rest of that file is left as it was. A name the hub already lists is refused. `--dry-run --json` writes nothing and says what `make` would do: each file with the kind that takes it (`kind`, `label`, `by`; `null` when nothing does, rather than a refusal), the add-ons, the folder, and `installed`: the installed package of that name, the row `package list --json` gives for it, or `null`. Make a package's dialog shows that before anything is made, and says when the name is one you have installed already (from where). With `--dry-run` a folder may stand for its files: every file in it and under it, by name, leaving out hidden ones (`.git`, `.malachite`); that is how the Launcher lists a folder or a hub you choose. Making itself still names its files.
+`--hub <hub folder>` makes it in the hub instead: in `packages/<name>/` there, and adds `<name> = { path = "packages/<name>" }` to the hub's `.paperboat/hub.toml [packages]`. The rest of that file is left as it was. A name the hub already lists is refused. `--dry-run --json` writes nothing and says what `make` would do: each file with the kind that takes it (`kind`, `label`, `by`; `null` when nothing does, rather than a refusal), the add-ons, the folder, and `installed`: the installed package of that name, the row `package list --json` gives for it, or `null`. Make a package's dialog shows that before anything is made, and says when the name is one you have installed already (from where). With `--dry-run` a folder may stand for its files: every file in it and under it, by name, leaving out hidden ones (`.git`, `.paperboat`); that is how the Launcher lists a folder or a hub you choose. Making itself still names its files.
 
 ### A package that lives in a hub
 
@@ -579,7 +579,7 @@ A file keeps its own way of saying what it needs: a `.pss` its `toolkits`, a `.m
 
 ```text
 paperboat package check --needs '[{"kind":"toolkit","name":"control","range":"^0.3.1"}]' --json
-paperboat package check ~/hubs/pump-study --json      # a hub: its .malachite/hub.toml [packages]
+paperboat package check ~/hubs/pump-study --json      # a hub: its .paperboat/hub.toml [packages]
 ```
 
 A need is `{kind, name, range}`. `name` is an add-on's name or a symbol one provides (a block, a library), and `range` is read by the version rule below. `have` is optional: a version the app has itself (omc's own `Modelica`). Each need gets one row:
@@ -604,7 +604,7 @@ An install is offered only when it would happen (pb#344). It is `null`, and `why
 
 From a terminal, the row's line ends with that reason.
 
-A hub lists the packages it needs in `.malachite/hub.toml`:
+A hub lists the packages it needs in `.paperboat/hub.toml`:
 
 ```toml
 [packages]
@@ -612,7 +612,7 @@ optimization = "^0.2.0"                       # from an index
 mytools = { path = "packages/mytools" }       # one that lives in the hub
 ```
 
-Each is a need of kind `package`. One that lives in the hub is wanted at exactly the version its manifest there says, and its row has `path`, the folder (absolute), installed or not, and so does its `install`; it has no `index`. It is yours only when you installed it from that folder: a package of the same name from another source is said in `have` and `from`, but the row is `missing` and offers the hub's (`update` false: the source is part of a package's identity). The hub's own at a newer version than the hub says is `newer`. A path that leaves the hub, or a folder with no `.malachite/hub.toml`, is refused.
+Each is a need of kind `package`. One that lives in the hub is wanted at exactly the version its manifest there says, and its row has `path`, the folder (absolute), installed or not, and so does its `install`; it has no `index`. It is yours only when you installed it from that folder: a package of the same name from another source is said in `have` and `from`, but the row is `missing` and offers the hub's (`update` false: the source is part of a package's identity). The hub's own at a newer version than the hub says is `newer`. A path that leaves the hub, or a folder with no `.paperboat/hub.toml`, is refused.
 
 ## The version rule
 

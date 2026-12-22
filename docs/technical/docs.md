@@ -4,13 +4,13 @@ How these manuals and every app's are written and published, for whoever fills t
 
 ## How they are published
 
-- Every repository's `docs/` is a Malachite hub (it has `.malachite/`), read in Malachite reader: a folder of Markdown notes with an `index.md`. This repository's is `/docs/paperboat/`, each app's `/docs/<name>/`: `next/` is `main`, and each release from the first with a hub has its own folder. Releases from before stay as their Sphinx builds (`/paperboat/`, `/apps/<name>/`).
+- Every repository's `docs/` is a Malachite hub (it has `.paperboat/`), read in Malachite reader: a folder of Markdown notes with an `index.md`. This repository's is `/docs/paperboat/`, each app's `/docs/<name>/`: `next/` is `main`, and each release from the first with a hub has its own folder. Releases from before stay as their Sphinx builds (`/paperboat/`, `/apps/<name>/`).
 - paperboatlab.github.io's `build.py` exports them with `malachite hub site --check`, at the Malachite release it pins, nightly and on a `docs` dispatch.
 - `--check` is the docs' warnings-as-errors: a link or a toctree line to nothing, a heading a link or a help id names that isn't there. CI's `docs` job runs it on every pull request, then `scripts/docs-offline.ts`: the export the Launcher and the CLI open on F1 reads with no connection, and every help id of `docs/export/*/help-ids.json` has its page.
 - Each folder's `index.md` lists its pages in a `toctree` block, one `[[page]]` a line. A link to another page is a Markdown link to its note, with the heading's id (`[Updating](install.md#updating)`); a link into an app's docs is a `pb:` link (`[Run code](pb:julix/guides/run-code)`).
 - A page's front matter `help:` lists the help ids it documents, `id#heading` for a section. A `reference messages export/<program>/messages.json` block draws a program's messages, each a section whose heading's id is its help id.
 - Keys are ``{kbd}`Ctrl K` ``, menu and Settings paths ``{menu}`File > Settings…` ``.
-- The specs read on GitHub (`docs/*.md`, `docs/pbr/`) are left out of the hub: `ignore` in `docs/.malachite/hub.toml`.
+- The specs read on GitHub (`docs/*.md`, `docs/pbr/`) are left out of the hub: `ignore` in `docs/.paperboat/hub.toml`.
 
 ## Fixing the docs after a release
 

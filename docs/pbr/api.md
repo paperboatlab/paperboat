@@ -52,7 +52,7 @@ it is opened beneath its root, never through a link, never a hidden name (but th
 `.<name>.writing/`).
 
 - A trusted caller registers a root once: `POST roots` `{ "dir": "/home/me/hub", "write": true, "readonly_paths":
-  [".malachite"] }` answers `{ "root": "r1" }`; `GET roots` lists them, `DELETE roots/{id}` drops one. It then
+  [".paperboat"] }` answers `{ "root": "r1" }`; `GET roots` lists them, `DELETE roots/{id}` drops one. It then
   passes `root=r1` to each route. A relay or a lease socket fixes the root for every request that comes through it,
   ignores `root` and refuses `roots` (403).
 - Two roots are the service's own: `spool:<app>` (each app's kept runs, `<home>/cache/pbr/spool/<app>/`, never

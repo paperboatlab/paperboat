@@ -959,7 +959,7 @@ TEST_CASE("julia: a session with policy.writable_project writes into the opened 
 }
 
 // A Malachite cell writes into the hub the user opened, beside its note (the owner, 2026-12-08), but never into the
-// hub's own folder, .malachite (its id and settings, history bundles, the cells' outputs): readonly_paths, a read-only
+// hub's own folder, .paperboat (its id and settings, history bundles, the cells' outputs): readonly_paths, a read-only
 // mount over the writable project. Natively the runtime is the user's own process: nothing keeps it, and the lease says so.
 TEST_CASE("python: readonly_paths keeps an app's own folder in a writable project read-only", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
@@ -967,20 +967,20 @@ TEST_CASE("python: readonly_paths keeps an app's own folder in a writable projec
   INFO("python on " << backend);
   Daemon d;
   const fs::path hub = d.root / "hub";
-  fs::create_directories(hub / ".malachite" / "history");
+  fs::create_directories(hub / ".paperboat" / "history");
   fs::create_directories(hub / "notes");
-  std::ofstream(hub / ".malachite" / "hub.toml") << "id = \"h_1\"\n";
-  std::ofstream(hub / ".malachite" / "history" / "m.bundle") << "bundle";
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "id = \"h_1\"\n";
+  std::ofstream(hub / ".paperboat" / "history" / "m.bundle") << "bundle";
   d.start();
   auto control = d.client();
-  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}, {"project", hub.string()}, {"policy", {{"writable_project", true}}}, {"readonly_paths", {".malachite"}}});
+  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}, {"project", hub.string()}, {"policy", {{"writable_project", true}}}, {"readonly_paths", {".paperboat"}}});
   if (backend == "native") {
     CHECK(lease["readonly_paths"] == json::array());
     CHECK(lease["isolation"] == json::array({"native: environment cleaned, no sandbox (readonly_paths not kept)"}));
     control->call("release", {{"lease", lease["id"]}});
     SKIP("natively the runtime is the user's own process: nothing keeps readonly_paths (docs/control.md)");
   }
-  CHECK(lease["readonly_paths"] == json::array({".malachite"}));
+  CHECK(lease["readonly_paths"] == json::array({".paperboat"}));
   RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
   // as Malachite runs a cell: in its note's folder, then relative names
   rt.request("eval", {{"code",
@@ -993,14 +993,14 @@ TEST_CASE("python: readonly_paths keeps an app's own folder in a writable projec
 import os, shutil
 refused = []
 for what, f in [
-    ('new file', lambda: open('../.malachite/new.txt', 'w').write('x')),
-    ('overwrite', lambda: open('../.malachite/hub.toml', 'w').write('x')),
-    ('append', lambda: open('../.malachite/history/m.bundle', 'a').write('x')),
-    ('remove', lambda: os.remove('../.malachite/hub.toml')),
-    ('mkdir', lambda: os.mkdir('../.malachite/made')),
-    ('rename in', lambda: os.rename('figure.svg', '../.malachite/figure.svg')),
-    ('rename it', lambda: os.rename('../.malachite', '../moved')),
-    ('rmtree', lambda: shutil.rmtree('../.malachite')),
+    ('new file', lambda: open('../.paperboat/new.txt', 'w').write('x')),
+    ('overwrite', lambda: open('../.paperboat/hub.toml', 'w').write('x')),
+    ('append', lambda: open('../.paperboat/history/m.bundle', 'a').write('x')),
+    ('remove', lambda: os.remove('../.paperboat/hub.toml')),
+    ('mkdir', lambda: os.mkdir('../.paperboat/made')),
+    ('rename in', lambda: os.rename('figure.svg', '../.paperboat/figure.svg')),
+    ('rename it', lambda: os.rename('../.paperboat', '../moved')),
+    ('rmtree', lambda: shutil.rmtree('../.paperboat')),
 ]:
     try:
         f()
@@ -1009,10 +1009,10 @@ for what, f in [
 ','.join(refused)
 )py"}});
   CHECK(text(r) == "'new file,overwrite,append,remove,mkdir,rename in,rename it,rmtree'");
-  std::ifstream toml(hub / ".malachite" / "hub.toml"), bundle(hub / ".malachite" / "history" / "m.bundle");
+  std::ifstream toml(hub / ".paperboat" / "hub.toml"), bundle(hub / ".paperboat" / "history" / "m.bundle");
   CHECK(std::string(std::istreambuf_iterator<char>(toml), {}) == "id = \"h_1\"\n");
   CHECK(std::string(std::istreambuf_iterator<char>(bundle), {}) == "bundle");
-  CHECK_FALSE(fs::exists(hub / ".malachite" / "new.txt"));
+  CHECK_FALSE(fs::exists(hub / ".paperboat" / "new.txt"));
   CHECK(fs::exists(hub / "notes" / "figure.svg"));  // the rename in was refused: it stays where it was
   control->call("release", {{"lease", lease["id"]}});
 }
