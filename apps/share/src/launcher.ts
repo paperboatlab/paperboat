@@ -67,11 +67,6 @@ const ALLOWED_CONSOLE_COMMANDS: readonly {
     build: (_e, root) => (root ? ['package', 'check', root] : ['package', 'check']),
   },
   {
-    match: ['package', 'hub-policy'],
-    maxExtra: 0,
-    build: (_e, root) => (root ? ['package', 'hub-policy', root] : ['package', 'hub-policy']),
-  },
-  {
     match: ['hub', 'show'],
     maxExtra: 0,
     build: (_e, root) => (root ? ['hub', 'show', root] : ['hub', 'show']),
@@ -93,7 +88,7 @@ export function resolveAllowlistedArgv(rawArgv: unknown, root?: string): string[
     const extra = argv.slice(rule.match.length);
     if (extra.length > rule.maxExtra) return null;
     if (extra.some(a => !SAFE_ARG_RE.test(a) || a.startsWith('-') || a.includes('..'))) return null;
-    if (rule.match[0] === 'package' && (rule.match[1] === 'check' || rule.match[1] === 'hub-policy') && !root) return null;
+    if (rule.match[0] === 'package' && rule.match[1] === 'check' && !root) return null;
     if (rule.match[0] === 'hub' && rule.match[1] === 'show' && !root) return null;
     return rule.build(extra, root);
   }
@@ -128,14 +123,6 @@ const DEFAULT_REMOTE_COMMANDS: LauncherCommandRule[] = [
     name: 'package check',
     args: '',
     desc: 'Check packages required by this hub',
-    group: 'Packages',
-    remoteAllowed: true,
-  },
-  {
-    id: 'package.hub-policy',
-    name: 'package hub-policy',
-    args: '',
-    desc: 'Show hub package inheritance policy',
     group: 'Packages',
     remoteAllowed: true,
   },
@@ -178,7 +165,6 @@ export function toGuestOverview(raw: unknown, hubName: string): HubOverview | nu
       keep,
       ignore: text(meta.ignore),
       schema: count(meta.schema),
-      inheritUser: meta.inheritUser !== false && meta.inherit_user !== false,
     },
     holds: {
       notes: count(holds.notes),
@@ -256,7 +242,6 @@ export function createLauncherService(
           keep: 'always',
           ignore: '',
           schema: 3,
-          inheritUser: true,
         },
         holds: {notes: 0, models: 0, runs: 0, files: 0, bytes: 0},
         fileTypes: {notes: 0, models: 0, runs: 0, media: 0, others: 0},

@@ -2,8 +2,9 @@
 // - Sidebar Hub removal (`Alt 1..5`, Apps / Stations / Packages / Runtimes / Console)
 // - Centered top-bar Hub pill (`connect` / `<name> · local` / `<name> · <host> | <status>`) + hover recent hubs
 // - `--hubs` flag & Hub Manager modal (`dialogOpen()` blocks `Alt 1..5`)
+// - Its list: icon keys under their full names, the arrows, and the slim bar it folds to in a narrow window
 // - Hub Overview (#732: Location + `Open in file explorer` + 5-category pie chart + Recent modifications) in light/dark & wide/narrow
-// - Missing folder guard + rapid hub switch race guard + `inherit_user` toggle
+// - Missing folder guard + rapid hub switch race guard
 // - Hub-scoped Apps, Stations (file-wise `.pst` CRUD), Packages, Runtimes, Console + remote zero-silent-fallback
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
@@ -100,7 +101,7 @@ test.beforeAll(async () => {
   writeFileSync(join(hubB, 'notes', 'thermal.md'), '# Thermal Lab\n');
   writeFileSync(join(hubB, 'thermal.mo'), 'model Thermal end Thermal;');
 
-  // Install a user-scope runtime package / package fixture for inherit_user test.
+  // Install a user-scope runtime package / package fixture for the Packages page.
   const labIdx = join(home, 'lab-index');
   const commit = `${'0123456789abcdef'.repeat(2)}01234567`;
   mkdirSync(join(labIdx, 'packages', 'userkit'), {recursive: true});
@@ -220,7 +221,6 @@ test.beforeAll(async () => {
                 loose: [],
                 waiting: [],
                 kinds: [],
-                inheritUser: false,
               };
             }
             if (key === 'runtime list') {
@@ -405,6 +405,131 @@ test('rapid hub switching race guard: delayed Hub A response never overwrites Hu
   await page.keyboard.press('Escape');
 });
 
+test('the Hubs list: its keys are icons under their full names, the first has the focus, the arrows choose a hub', async () => {
+  const pill = page.locator('header.bar .pb-hub-pill');
+  await pill.click();
+  const dialog = page.getByRole('dialog', {name: 'Hubs'});
+  const list = dialog.getByRole('region', {name: 'Hubs', exact: true});
+  await expect(list.getByRole('button', {name: 'New hub…'})).toBeFocused();
+  for (const name of ['New hub…', 'Add a hub folder…', 'Connect to remote hub…']) {
+    const key = list.getByRole('button', {name, exact: true});
+    await expect(key).toHaveAttribute('title', name);
+    await expect(key).toHaveText('');
+  }
+
+  await list.locator('.item-row', {hasText: 'Pump Study'}).click();
+  await expect(dialog.locator('.detail-name')).toHaveText('Pump Study');
+  await page.keyboard.press('ArrowDown');
+  await expect(dialog.locator('.detail-name')).toHaveText('Thermal Lab');
+  await expect(list.locator('.item-row', {hasText: 'Thermal Lab'})).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(dialog.locator('.detail-name')).toHaveText('Pump Study');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(pill).toBeFocused();
+});
+
+test('a narrow window folds the hub list to a slim bar, which opens it over the view', async () => {
+  const pill = page.locator('header.bar .pb-hub-pill');
+  await pill.click();
+  const dialog = page.getByRole('dialog', {name: 'Hubs'});
+  const view = dialog.locator('.bay > .panel');
+  const newHub = dialog.getByRole('button', {name: 'New hub…'});
+  const slim = dialog.locator('.panel-slim'); // "Show Hubs", as the folded panel's own key is while it fades out
+  const width = async () => (await view.boundingBox())!.width;
+
+  // the view keeps 420 px beside the list; a window without that room folds the list. Measure the hub's own view: until
+  // `hub list` answers, `.bay > .panel` is the "Select a hub" panel, which the view then replaces
+  await expect(dialog.locator('.detail-name')).toBeVisible();
+  await page.setViewportSize({width: 810, height: 820});
+  await expect(newHub).toBeVisible();
+  await expect.poll(width).toBe(420);
+  await page.setViewportSize({width: 800, height: 820});
+  await expect(slim).toBeVisible();
+  await expect(slim).toHaveAccessibleName('Show Hubs');
+  await expect(newHub).toBeHidden();
+  await expect.poll(width).toBe(684); // the slim bar in the list's place: the view takes the rest, once it has slid
+
+  // the bar opens the list over the view, which keeps its width; Escape folds it again and leaves the window open
+  await slim.click();
+  await expect(newHub).toBeVisible();
+  expect(await width()).toBe(684);
+  await shot(page, '09-hubs-list-over-view');
+  await page.keyboard.press('Escape');
+  await expect(newHub).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await expect(slim).toBeFocused();
+
+  // choosing a hub leaves the list open; a click in the view folds it
+  await page.keyboard.press('Enter');
+  await dialog.locator('.item-row', {hasText: 'Thermal Lab'}).click();
+  await expect(dialog.locator('.detail-name')).toHaveText('Thermal Lab');
+  await expect(newHub).toBeVisible();
+  const box = (await view.boundingBox())!;
+  await page.mouse.click(box.x + box.width - 30, box.y + box.height / 2);
+  await expect(newHub).toBeHidden();
+
+  // in a wide window it is docked, and its own key hides it
+  await page.setViewportSize({width: 1440, height: 900});
+  await dialog.getByRole('button', {name: 'Hide Hubs'}).click();
+  await expect(newHub).toBeHidden();
+  await slim.click();
+  await expect(newHub).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // opened in a narrow window, the bar has the focus
+  await page.setViewportSize({width: 700, height: 820});
+  await pill.click();
+  await expect(slim).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.setViewportSize({width: 1440, height: 900});
+});
+
+test('folding and docking the hub list keeps what is typed in the view, and a rename half written', async () => {
+  const pill = page.locator('header.bar .pb-hub-pill');
+  await pill.click();
+  const dialog = page.getByRole('dialog', {name: 'Hubs'});
+  const newHub = dialog.getByRole('button', {name: 'New hub…'});
+  const narrow = async () => {
+    await page.setViewportSize({width: 800, height: 820});
+    await expect(newHub).toBeHidden();
+  };
+  const wide = async () => {
+    await page.setViewportSize({width: 1440, height: 900});
+    await expect(newHub).toBeVisible();
+  };
+  await dialog.locator('.item-row', {hasText: 'Pump Study'}).click();
+  await expect(dialog.locator('.detail-name')).toHaveText('Pump Study');
+
+  await dialog.getByRole('tab', {name: /History/}).click();
+  const filter = dialog.getByRole('textbox', {name: 'Only this file or folder'});
+  await filter.fill('notes/intro');
+  const view = (await dialog.locator('.bay > .panel').elementHandle())!;
+  for (const resize of [narrow, wide]) {
+    await resize();
+    await expect(filter).toHaveValue('notes/intro');
+    await expect(filter).toBeFocused();
+    expect(await view.evaluate(el => el.isConnected)).toBe(true); // the same element: nothing was mounted again
+  }
+
+  await dialog.getByRole('tab', {name: 'Settings'}).click();
+  await dialog.getByRole('button', {name: 'Rename', exact: true}).click();
+  const rename = page.getByRole('dialog', {name: 'Rename the hub'});
+  const name = rename.getByRole('textbox', {name: 'Name'});
+  await name.fill('Pump Stu');
+  for (const resize of [narrow, wide]) {
+    await resize();
+    await expect(name).toHaveValue('Pump Stu');
+    await expect(name).toBeFocused();
+  }
+  await page.keyboard.press('Escape');
+  await expect(rename).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
 test('activating local hubs populates top-bar pill, Recently connected hubs peek, and scopes all 5 pages', async () => {
   await page.locator('header.bar .pb-hub-pill').click();
   const dialog = page.getByRole('dialog', {name: 'Hubs'});
@@ -487,16 +612,12 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await expect(stationsList).not.toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(false);
 
-  // 3. Packages page: `userkit` is inherited when `Inherit user packages` is ON, gone when OFF.
+  // 3. Packages page: the chosen hub is named, and what is installed for the user is listed in it.
   await page.keyboard.press('Alt+3');
-  await expect(page.locator('.pp-hub-bar')).toContainText('inherits user');
+  await expect(page.locator('.pp-hub-bar')).toContainText('Pump Study');
+  await expect(page.locator('.pp-hub-bar').getByRole('switch')).toHaveCount(0);
   await page.getByRole('tab', {name: /Waiting/}).click();
   await expect(page.getByRole('listbox', {name: 'Waiting'})).toContainText('userkit');
-  await page.getByRole('switch', {name: 'Inherit user packages'}).click();
-  await expect(page.locator('.pp-hub-bar')).toContainText('isolated depot');
-  await expect(page.getByText('Nothing is waiting')).toBeVisible();
-  await page.getByRole('switch', {name: 'Inherit user packages'}).click();
-  await expect(page.locator('.pp-hub-bar')).toContainText('inherits user');
 
   // 4. Runtimes page: catalog & hub tag visible.
   await page.keyboard.press('Alt+4');
@@ -601,7 +722,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await pill.click();
   await dialog.locator('.item-row', {hasText: 'Shared Lab'}).click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.remote-gate')).toContainText(/Sign in required|unavailable/);
+  await expect(page.locator('.remote-gate')).toContainText('Sign in with your developer code to see this hub.');
   await expect(page.locator('.agrid')).toHaveCount(0);
 
   // Disconnect returns cleanly to local machine scope.

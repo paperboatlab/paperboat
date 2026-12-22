@@ -51,7 +51,6 @@ export interface HubMetadata {
   keep: '90d' | '1y' | 'always';
   ignore: string;
   schema: number;
-  inheritUser: boolean;
 }
 
 export type HubFileCategory = 'notes' | 'models' | 'runs' | 'media' | 'others';

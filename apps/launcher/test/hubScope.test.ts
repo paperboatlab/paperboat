@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createClient, createScopedClient, fakeTransport, type HubScope} from '@paperboat/client';
 import {MISSING_FOLDER, NOT_A_HUB, describeHubButton, hubTrouble} from '@paperboatlab/ui/hub';
-import {remoteHostLabel, scopeKeyOf, toKitHub, toRecentHubItems} from '../src/hubScopeModel.ts';
+import {remoteHostLabel, remotePill, remoteSays, remoteTrouble, scopeKeyOf, toKitHub, toRecentHubItems} from '../src/hubScopeModel.ts';
 
 test('toKitHub maps none, local, and remote scopes into exact HubButton states', () => {
   const noneModel = describeHubButton(toKitHub({kind: 'none'}, 'available'));
@@ -37,6 +37,70 @@ test('toKitHub maps none, local, and remote scopes into exact HubButton states',
   assert.equal(remoteUnavail.status, 'unavailable');
 });
 
+const lab: HubScope = {
+  kind: 'remote',
+  hub: {id: 'r1', url: 'http://127.0.0.1:30470/h/lab', hubId: 'lab', name: 'Shared Lab', lastConnectedAt: ''},
+};
+// the client's own check and page request against a server that answers so: the words come from what it really says
+async function asks(answer: () => Promise<Response>) {
+  const client = createScopedClient({local: fakeTransport({}), scope: lab, remoteFetch: answer});
+  const status = await client.checkHealth();
+  const failed = await client.listStations().then(
+    () => assert.fail('the request went through'),
+    (e: Error) => e.message,
+  );
+  return {status, failed};
+}
+
+test("a remote hub that can't be reached says why in words, the code apart", async () => {
+  for (const [code, words] of [
+    ['net::ERR_CONNECTION_REFUSED', "Can't reach this hub. Is it shared, and are you on its network?"],
+    ['net::ERR_CONNECTION_TIMED_OUT', "Can't reach this hub. Is it shared, and are you on its network?"],
+    ['net::ERR_INTERNET_DISCONNECTED', 'This computer is offline. Connect it to a network, then try again.'],
+    ['net::ERR_NAME_NOT_RESOLVED', "Can't find this hub's address. Check how it is spelled, and your network."],
+    ['net::ERR_CERT_AUTHORITY_INVALID', "This hub's certificate can't be trusted. Ask whoever shares it."],
+  ] as const) {
+    const {status, failed} = await asks(() => Promise.reject(new TypeError(code)));
+    assert.deepEqual(remoteTrouble(status), {words, signIn: false, code});
+    assert.deepEqual(remoteSays(failed), {words, code});
+    assert.deepEqual(remotePill(status), {state: 'failed', label: 'unavailable'});
+  }
+});
+
+test('a server that answers with an error has its own words, and one that does not share the hub the general ones', async () => {
+  const server = "The hub's server answered with an error. Try again, or ask whoever shares it.";
+  const general = "Can't reach this hub. Is it shared, and are you on its network?";
+  for (const [status, words] of [
+    [500, server],
+    [400, server],
+    [502, server],
+    [403, general],
+    [404, general],
+  ] as const) {
+    const got = await asks(async () => new Response('', {status}));
+    assert.deepEqual(remoteTrouble(got.status), {words, signIn: false, code: `HTTP ${status}`});
+    assert.deepEqual(remoteSays(got.failed), {words, code: `HTTP ${status}`});
+  }
+  // a page that isn't the launcher's answer is the server's error too; words the server sent itself, and a local failure, stay
+  assert.equal(remoteSays(`Unexpected token '<', "<!DOCTYPE "... is not valid JSON`).words, server);
+  assert.deepEqual(remoteSays('command is not allowed on a remote hub'), {words: 'command is not allowed on a remote hub'});
+  assert.equal(remoteTrouble({connectivity: 'connecting', authRequired: false}), null);
+  assert.equal(remoteTrouble({connectivity: 'available', authRequired: false}), null);
+});
+
+test('a remote hub that only asks for a sign-in is there: a neutral "sign in" pill, in the top bar too', async () => {
+  const {status, failed} = await asks(async () => new Response('', {status: 401}));
+  const words = 'Sign in with your developer code to see this hub.';
+  assert.deepEqual(remoteTrouble(status), {words, signIn: true});
+  assert.deepEqual(remoteSays(failed), {words});
+  assert.deepEqual(remotePill(status), {state: 'idle', label: 'sign in'});
+  const top = describeHubButton(toKitHub(lab, status.connectivity, false, false, status.authRequired));
+  assert.equal(top.status, 'sign in');
+  assert.equal(top.title, 'Shared Lab · 127.0.0.1:30470 · sign in');
+  // while it is being asked again it is connecting, like any other
+  assert.equal(describeHubButton(toKitHub(lab, 'connecting', false, false, true)).status, 'connecting');
+});
+
 test('toRecentHubItems keeps recent hub entries distinct from apps', () => {
   const items = toRecentHubItems([
     {kind: 'local', id: 'h1', name: 'Pump', path: '/hubs/pump', lastConnectedAt: '2026-12-20T10:00:00Z'},
@@ -61,7 +125,7 @@ test('scopeKeyOf changes cleanly on every hub switch and fresh scoped clients is
       {id: 's-a', app: 'malachite', project: '/hubs/a', port: 1, pid: 1, url: 'http://127.0.0.1:1', log: '', started: 1},
       {id: 's-b', app: 'malachite', project: '/hubs/b', port: 2, pid: 2, url: 'http://127.0.0.1:2', log: '', started: 1},
     ],
-    'package status': () => ({packages: [], loose: [], waiting: [], kinds: [], inheritUser: true}),
+    'package status': () => ({packages: [], loose: [], waiting: [], kinds: []}),
     'runtime list': {runtimes: [], errors: [], backends: []},
     'runtime ps': [
       {

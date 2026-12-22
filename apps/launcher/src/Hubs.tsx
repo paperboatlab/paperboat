@@ -3,7 +3,23 @@
 // (`Location` + `Open in file explorer` + `HubOverview` 5-category pie chart and recent modifications).
 
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {AskDialog, Dialog, formatBytes, Icon, Key, Pill, Spinner, Switch, Tabs, Tag, type Ask} from '@paperboatlab/ui';
+import {
+  AskDialog,
+  Dialog,
+  formatBytes,
+  Icon,
+  ItemList,
+  Key,
+  Panel,
+  Pill,
+  Spinner,
+  Tabs,
+  Tag,
+  useDismiss,
+  usePanelFit,
+  type Ask,
+  type PanelsHidden,
+} from '@paperboatlab/ui';
 import {
   HubOverview,
   HubSettings,
@@ -25,7 +41,7 @@ import {
 import {makeAct, type Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
-import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {remoteHostLabel, remotePill, remoteTrouble, useHubScope} from './hubScope.tsx';
 
 /** `hub list --json` */
 interface HubInfo {
@@ -49,7 +65,6 @@ interface Shown extends HubInfo {
   keep: '90d' | '1y' | 'always';
   ignore: string;
   schema: number;
-  inheritUser?: boolean;
   /** The totals line: .md files, runs, .mo, .psf and .pst files, files and bytes. */
   holds: {notes: number; runs: number; models: number; files: number; bytes: number};
   /** The five categories of the pie: not the same counts as the totals line. */
@@ -90,12 +105,14 @@ const st = (h: HubInfo) => {
 const KEEP = {'90d': '90 days', '1y': '1 year', always: 'always'};
 // a file or folder as typed is a name: one that starts with a dash is not an option of the command
 const literal = (name: string) => q(name.startsWith('-') ? `./${name}` : name);
-const selectionKey = (s: Selection | null): string => (!s ? '' : s.kind === 'local' ? `local:${s.id}` : `remote:${s.url}`);
+/** The hub list's width. */
+const LIST = 312;
+/** What the list and the view don't share of the window: the dialog's margins and its edges, the bay's gutter, edges and padding. */
+const around = (width: number) => width - Math.min(1060, width - 32) + 46;
 
 export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
   const {
     scope,
-    client: scopedClient,
     localClient,
     savedRemoteHubs,
     connectivity,
@@ -133,6 +150,12 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
   const [connectOpen, setConnectOpen] = useState(false);
   const [openingFolder, setOpeningFolder] = useState(false);
   const [rev, setRev] = useState(0);
+  // the list folds to its slim bar when the view would get less than 420 px beside it, and then opens over the view
+  const [hidden, setHidden] = useState<PanelsHidden>({hubs: false});
+  const fit = usePanelFit({hidden, onHidden: setHidden, panels: {hubs: LIST}, main: 420, fixed: around});
+  const frame = useRef<HTMLDivElement>(null);
+  // Escape folds a list that lies over the view before it closes the window
+  useDismiss(frame, () => fit.fold('hubs'), {enabled: fit.overlay === 'hubs', counts: () => false});
 
   // Race-free guards for switching between hubs.
   const requestIdRef = useRef(0);
@@ -221,7 +244,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
       const myReq = ++requestIdRef.current;
       const myKey = `remote:${remote.url}`;
       setRemoteOverview(null);
-      setOverviewError('');
       setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'connecting', authRequired: false}}));
       const fetcher = remoteFetchFor(remote.id);
       const ac = new AbortController();
@@ -232,26 +254,23 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
           headers: {accept: 'application/json'},
         });
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
-        if (res.status === 401 || res.status === 403) {
+        // a 403 is a server that doesn't share this hub there, not one that waits for a sign-in
+        if (res.status === 401) {
           setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'unavailable', authRequired: true}}));
-          setOverviewError('Sign in required to view this remote hub.');
           return;
         }
         if (!res.ok) {
           setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'unavailable', authRequired: false, error: `HTTP ${res.status}`}}));
-          setOverviewError(`Remote hub returned HTTP ${res.status}.`);
           return;
         }
         const data = (await res.json()) as HubOverviewData;
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
         setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'available', authRequired: false}}));
         setRemoteOverview(data);
-        setOverviewError('');
       } catch (err) {
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
         const msg = err instanceof Error ? err.message : String(err);
         setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'unavailable', authRequired: false, error: msg}}));
-        setOverviewError(msg);
       }
     },
     [remoteFetchFor],
@@ -346,13 +365,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     }
   }
 
-  async function toggleInheritUser(x: HubInfo, next: boolean) {
-    const j = await run(`package hub-policy ${q(x.path)} --inherit-user ${next}`, `${x.name}: inherit user packages`);
-    if (j.state === 'done' && scope.kind === 'local' && scope.hub.id === x.id) {
-      void scopedClient.refresh({packages: true});
-    }
-  }
-
   async function signInRemoteHub(r: RemoteHubConnection) {
     const ok = await signInRemote(r);
     if (ok) {
@@ -369,111 +381,110 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
       : (remoteProbes[r.url] ?? {connectivity: 'available', authRequired: false});
 
   const totalCount = (list?.length ?? 0) + savedRemoteHubs.length;
+  const mark = <Icon name="hub" size={18} />;
 
   return (
-    <div className="main">
-      <section className="panel" aria-label="Hubs">
-        <div className="phead">
-          <span className="count">{list ? `${totalCount} known` : ''}</span>
-        </div>
-        <div className="list-keys">
-          <Key size="sm" kind="primary" icon="add" onClick={newHub}>
-            New hub…
-          </Key>
-          <Key size="sm" icon="folder-opened" onClick={addHub}>
-            Add a hub folder…
-          </Key>
-          <Key size="sm" icon="hub" onClick={() => setConnectOpen(true)}>
-            Connect to remote hub…
-          </Key>
-        </div>
-        <div className="scroll">
-          <div className="item-list" role="listbox" aria-label="Hubs">
-            {list?.length === 0 && savedRemoteHubs.length === 0 && (
-              <p className="empty-note">No hubs yet. Make one, add a folder, or connect to a remote hub.</p>
-            )}
-            {list && list.length > 0 && (
-              <div role="group" aria-label="Local hubs">
-                {savedRemoteHubs.length > 0 && <div className="item-group">Local hubs</div>}
-                {list.map(x => {
-                  const active = isLocalActive(x);
-                  return (
-                    <div
-                      key={x.id}
-                      className="item-row"
-                      role="option"
-                      aria-selected={selectionKey(pick) === `local:${x.id}` || (!pick && x === selectedLocal)}
-                      tabIndex={0}
-                      onClick={() => setPick({kind: 'local', id: x.id})}
-                      onKeyDown={e => e.key === 'Enter' && setPick({kind: 'local', id: x.id})}
-                    >
-                      <span className="item-mark">
-                        <Icon name="hub" size={18} />
-                      </span>
-                      <span className="item-row-name">
-                        <b>{x.name}</b>
-                        <small>
-                          {PLACE_NAMES[x.place]} · {st(x)}
-                        </small>
-                      </span>
-                      {active ? <Pill state="live" label="active" /> : <span />}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {savedRemoteHubs.length > 0 && (
-              <div role="group" aria-label="Remote hubs">
-                <div className="item-group">Remote hubs</div>
-                {savedRemoteHubs.map(r => {
+    <div className="hubs-ws" ref={frame}>
+      <Panel
+        side="left"
+        name="Hubs"
+        showName={false}
+        icon="hub"
+        width={LIST}
+        count={list ? `${totalCount} known` : ''}
+        tools={
+          <>
+            <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={newHub} />
+            <Key size="sm" kind="quiet" round icon="folder-opened" label="Add a hub folder…" onClick={addHub} />
+            <Key size="sm" kind="quiet" round icon="hub" label="Connect to remote hub…" onClick={() => setConnectOpen(true)} />
+          </>
+        }
+        {...fit.panel('hubs')}
+      >
+        <div className="item-list">
+          {list?.length === 0 && savedRemoteHubs.length === 0 && (
+            <p className="empty-note">No hubs yet. Make one, add a folder, or connect to a remote hub.</p>
+          )}
+          {list && list.length > 0 && (
+            <>
+              {savedRemoteHubs.length > 0 && <div className="item-group">Local hubs</div>}
+              <ItemList
+                label={savedRemoteHubs.length > 0 ? 'Local hubs' : 'Hubs'}
+                flush
+                single
+                chosen={selectedLocal ? [selectedLocal.id] : []}
+                onChoose={(_, id) => setPick({kind: 'local', id})}
+                items={list.map(x => ({
+                  id: x.id,
+                  mark,
+                  name: x.name,
+                  sub: (
+                    <>
+                      {PLACE_NAMES[x.place]} · {st(x)}
+                    </>
+                  ),
+                  end: isLocalActive(x) && <Pill state="live" label="active" />,
+                }))}
+              />
+            </>
+          )}
+          {savedRemoteHubs.length > 0 && (
+            <>
+              <div className="item-group">Remote hubs</div>
+              <ItemList
+                label="Remote hubs"
+                flush
+                single
+                chosen={selectedRemote ? [selectedRemote.url] : []}
+                onChoose={(_, url) => setPick({kind: 'remote', url})}
+                items={savedRemoteHubs.map(r => {
                   const active = isRemoteActive(r);
-                  const probe = remoteStatusFor(r);
-                  const pillState =
-                    probe.connectivity === 'connecting'
-                      ? 'working'
-                      : probe.connectivity === 'unavailable'
-                        ? 'failed'
-                        : active
-                          ? 'live'
-                          : 'idle';
-                  const pillLabel =
-                    probe.connectivity === 'unavailable'
-                      ? 'unavailable'
-                      : probe.connectivity === 'connecting'
-                        ? 'connecting'
-                        : active
-                          ? 'active'
-                          : 'saved';
-                  return (
-                    <div
-                      key={r.url}
-                      className="item-row"
-                      role="option"
-                      aria-selected={selectedRemote?.url === r.url}
-                      tabIndex={0}
-                      onClick={() => setPick({kind: 'remote', url: r.url})}
-                      onKeyDown={e => e.key === 'Enter' && setPick({kind: 'remote', url: r.url})}
-                    >
-                      <span className="item-mark">
-                        <Icon name="hub" size={18} />
-                      </span>
-                      <span className="item-row-name">
-                        <b>{r.name}</b>
-                        <small>remote · {remoteHostLabel(r.url)}</small>
-                      </span>
-                      <Pill state={pillState} label={pillLabel} />
-                    </div>
-                  );
+                  const usable = active ? ({state: 'live', label: 'active'} as const) : ({state: 'idle', label: 'saved'} as const);
+                  return {
+                    id: r.url,
+                    mark,
+                    name: r.name,
+                    sub: `remote · ${remoteHostLabel(r.url)}`,
+                    end: <Pill {...(remotePill(remoteStatusFor(r)) ?? usable)} />,
+                  };
                 })}
-              </div>
-            )}
-          </div>
+              />
+            </>
+          )}
         </div>
-      </section>
+      </Panel>
 
-      <div className="bay">
+      <div className="bay" data-main>
         {selectedLocal && (
-          <section className="panel" aria-label={selectedLocal.name}>
+          <Panel
+            name={selectedLocal.name}
+            showName={false}
+            fill
+            head={
+              <Tabs
+                label="Hub"
+                value={tab}
+                onChange={setTab}
+                tabs={[
+                  {value: 'overview', label: 'Overview'},
+                  {value: 'history', label: 'History', count: versions?.length || undefined},
+                  {value: 'settings', label: 'Settings'},
+                ]}
+              />
+            }
+            tools={
+              <Key
+                size="sm"
+                kind="quiet"
+                icon="a-console"
+                onClick={() => setCli(c => !c)}
+                aria-pressed={cli}
+                title="Show the command behind each control"
+              >
+                Commands
+              </Key>
+            }
+          >
             <div className="detail-head">
               <span className="item-mark big">
                 <Icon name="hub" size={24} />
@@ -523,29 +534,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                   </Key>
                 )}
               </span>
-            </div>
-
-            <div className="hub-tabs">
-              <Tabs
-                label="Hub"
-                value={tab}
-                onChange={setTab}
-                tabs={[
-                  {value: 'overview', label: 'Overview'},
-                  {value: 'history', label: 'History', count: versions?.length || undefined},
-                  {value: 'settings', label: 'Settings'},
-                ]}
-              />
-              <Key
-                size="sm"
-                kind="quiet"
-                icon="a-console"
-                onClick={() => setCli(c => !c)}
-                aria-pressed={cli}
-                title="Show the command behind each control"
-              >
-                Commands
-              </Key>
             </div>
 
             <div className="scroll">
@@ -771,35 +759,11 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                         })
                       }
                     />
-                    <section className="settings-section">
-                      <h3>Packages</h3>
-                      <div className="set-row">
-                        <div className="sl">
-                          <b>Inherit user packages</b>
-                          <small>
-                            When on, packages and runtime dependencies installed for your user also apply in this hub. Turn off for strict
-                            per-hub isolation.
-                          </small>
-                          {cli && (
-                            <code className="hub-cmd">
-                              paperboat package hub-policy {q(selectedLocal.path)} --inherit-user {String(!(shown.inheritUser ?? true))}
-                            </code>
-                          )}
-                        </div>
-                        <div className="sctl">
-                          <Switch
-                            label="Inherit user packages"
-                            checked={shown.inheritUser ?? true}
-                            onChange={next => void toggleInheritUser(selectedLocal, next)}
-                          />
-                        </div>
-                      </div>
-                    </section>
                   </div>
                 )}
               </div>
             </div>
-          </section>
+          </Panel>
         )}
 
         {!selectedLocal && selectedRemote && (
@@ -808,6 +772,12 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
               const probe = remoteStatusFor(selectedRemote);
               const host = remoteHostLabel(selectedRemote.url);
               const active = isRemoteActive(selectedRemote);
+              // the hub in use goes by the Launcher's check; what only its overview ran into shows here too
+              const trouble =
+                remoteTrouble(probe) ??
+                (probe.connectivity === 'available' && !remoteOverview && remoteProbes[selectedRemote.url]
+                  ? remoteTrouble(remoteProbes[selectedRemote.url]!)
+                  : null);
               return (
                 <>
                   <div className="detail-head">
@@ -819,10 +789,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                         <div className="detail-name" title={selectedRemote.name}>
                           {selectedRemote.name}
                         </div>
-                        <Pill
-                          state={probe.connectivity === 'connecting' ? 'working' : probe.connectivity === 'unavailable' ? 'failed' : 'live'}
-                          label={probe.connectivity}
-                        />
+                        <Pill {...(remotePill(probe) ?? {state: 'live', label: 'available'})} />
                       </div>
                       <div className="detail-tags">
                         <Tag>remote</Tag>
@@ -837,11 +804,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                       ) : (
                         <Key size="sm" kind="primary" onClick={() => void connectRemote(selectedRemote)}>
                           Use this hub
-                        </Key>
-                      )}
-                      {probe.authRequired && (
-                        <Key size="sm" onClick={() => void signInRemoteHub(selectedRemote)}>
-                          Sign in…
                         </Key>
                       )}
                       <Key
@@ -902,18 +864,25 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                           <Spinner /> connecting to {host}
                         </div>
                       )}
-                      {probe.connectivity !== 'connecting' && remoteOverview && (
+                      {probe.connectivity !== 'connecting' && !trouble && remoteOverview && (
                         <HubOverview counts={remoteOverview.fileTypes} recent={remoteOverview.recent} />
                       )}
-                      {probe.connectivity === 'unavailable' && (
-                        <HubOverview
-                          state="unavailable"
-                          error={
-                            probe.authRequired
-                              ? 'Sign in required to load overview.'
-                              : overviewError || probe.error || 'Remote hub is unavailable.'
-                          }
-                        />
+                      {trouble && (
+                        <div className="detail-card remote-trouble">
+                          {/* the code is on the words, not on the status itself, where it would be read out as its name */}
+                          <p role="status">
+                            <span title={trouble.code}>{trouble.words}</span>
+                          </p>
+                          {trouble.signIn ? (
+                            <Key size="sm" onClick={() => void signInRemoteHub(selectedRemote)}>
+                              Sign in…
+                            </Key>
+                          ) : (
+                            <Key size="sm" icon="debug-restart" onClick={() => setRev(v => v + 1)}>
+                              Try again
+                            </Key>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
