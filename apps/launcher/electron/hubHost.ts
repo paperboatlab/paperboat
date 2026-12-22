@@ -15,6 +15,7 @@ import {
   writeFileSync,
   type Stats,
 } from 'node:fs';
+import {createHash} from 'node:crypto';
 import {dirname, isAbsolute, join} from 'node:path';
 import {
   HUB_META_DIR,
@@ -108,6 +109,24 @@ function normalizeRemoteHub(raw: unknown): RemoteHubConnection | null {
   return {id, url: parsed.url, hubId: parsed.hubId, name, lastConnectedAt};
 }
 
+/**
+ * A saved hub's id, its own for each address: it names the hub's session partition, and two servers can share a hub id (a
+ * folder copied or synced to both). The hub id is cut so the whole stays one `normalizeRemoteHub` keeps.
+ */
+function newRemoteId(hubId: string, url: string): string {
+  return `remote-${hubId.slice(0, 40)}-${createHash('sha256').update(url).digest('hex').slice(0, 12)}`;
+}
+
+/** Hubs saved under one id: the first, the last used, keeps it and so its session; each other gets its own. */
+function ownIds(hubs: RemoteHubConnection[]): RemoteHubConnection[] {
+  const taken = new Set<string>();
+  return hubs.map(h => {
+    const id = taken.has(h.id) ? newRemoteId(h.hubId, h.url) : h.id;
+    taken.add(id);
+    return {...h, id};
+  });
+}
+
 function normalizeScope(raw: unknown, remoteHubs: readonly RemoteHubConnection[]): HubScope {
   if (!raw || typeof raw !== 'object') return {kind: 'none'};
   const s = raw as Record<string, unknown>;
@@ -195,11 +214,15 @@ export function createHubStateStore(filePath: string) {
   function read(): HubState {
     try {
       const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>;
-      const remoteHubs = Array.isArray(parsed.remoteHubs)
-        ? parsed.remoteHubs.map(normalizeRemoteHub).filter((x): x is RemoteHubConnection => x !== null)
-        : [];
+      const remoteHubs = ownIds(
+        Array.isArray(parsed.remoteHubs)
+          ? parsed.remoteHubs.map(normalizeRemoteHub).filter((x): x is RemoteHubConnection => x !== null)
+          : [],
+      );
       const active = normalizeScope(parsed.active, remoteHubs);
-      const recent = normalizeRecent(parsed.recent);
+      const recent = normalizeRecent(parsed.recent).map(r =>
+        r.kind === 'remote' ? {...r, id: remoteHubs.find(h => h.url === r.url)?.id ?? r.id} : r,
+      );
       return {active, remoteHubs, recent};
     } catch {
       return emptyHubState();
@@ -242,14 +265,14 @@ export function createHubStateStore(filePath: string) {
     return write({active, remoteHubs, recent});
   }
 
-  function saveRemoteHub(input: {url: string; name?: string; id?: string}): RemoteHubConnection {
+  function saveRemoteHub(input: {url: string; name?: string}): RemoteHubConnection {
     const parsed = parseRemoteHubUrl(input.url);
     if (!parsed) throw new Error('Invalid remote hub URL. Use https://host/h/<hubId> (or http://127.0.0.1:port/h/<hubId> for local dev).');
     const cur = read();
     const existing = cur.remoteHubs.find(h => h.url === parsed.url);
     const now = new Date().toISOString();
     const entry: RemoteHubConnection = {
-      id: existing?.id ?? (input.id && /^[a-zA-Z0-9_-]{1,64}$/.test(input.id) ? input.id : `remote-${parsed.hubId}`),
+      id: existing?.id ?? newRemoteId(parsed.hubId, parsed.url),
       url: parsed.url,
       hubId: parsed.hubId,
       name: input.name?.trim() || existing?.name || parsed.hubId,
