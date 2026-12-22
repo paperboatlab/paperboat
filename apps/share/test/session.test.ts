@@ -11,7 +11,7 @@ import {join} from 'node:path';
 import {provision, runningStations, takeBindings, type PackageStation} from '../src/station.ts';
 import {StationLifecycle} from '../src/station-lifecycle.ts';
 import {gateway} from '../src/gateway.ts';
-import {grantFor, type Julix} from '../src/julix.ts';
+import type {Julix} from '../src/julix.ts';
 
 async function start(
   t: import('node:test').TestContext,
@@ -71,7 +71,7 @@ async function start(
   let lookup: Parameters<Julix['bind']>[0] = () => undefined;
   const julix: Julix | undefined = mount
     ? {
-        files: ['one.jl'],
+        scripts: () => ['one.jl'],
         port: await backend(),
         token: 'x'.repeat(64),
         bind: fn => {
@@ -190,16 +190,6 @@ test('a wrong code grants no session and never echoes the code', async t => {
   assert.equal(r.status, 401);
   assert.equal(r.headers.has('set-cookie'), false);
   assert.doesNotMatch(await r.text(), /WRONGSECRET|outside.invalid/);
-});
-
-test('only an exact launcher grant enables Julix and execution is separate', () => {
-  const grant = {root: '/hub', hub: 'a', files: ['one.jl']};
-  const parse = (overrides: object) => grantFor(JSON.stringify({...grant, ...overrides}), '/hub', 'a');
-  assert.equal(grantFor(undefined, '/hub', 'a'), undefined);
-  assert.deepEqual(parse({}), {files: grant.files, execute: false});
-  assert.deepEqual(parse({execute: 'full-workspace'}), {files: grant.files, execute: true});
-  for (const change of [{root: '/other'}, {hub: 'b'}, {files: []}, {files: [42]}, {execute: true}, {execute: 'yes'}, {role: 'owner'}])
-    assert.throws(() => parse(change));
 });
 
 test('Julix sessions and upgrades belong to their hub and are revoked together', async t => {

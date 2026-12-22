@@ -108,7 +108,6 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       ...(hub.julix ? [{name: 'julix', label: 'Julix', opens: ['jl']}] : []),
     ];
     const launcher = createLauncherService({id: hub.id, name: hub.name, base, ports: hub.ports, token: hub.token, apps}, hub.launcher);
-    const scripts = hub.julix?.files.filter(file => file.toLowerCase().endsWith('.jl')) ?? [];
     function reserveStart(path: string, delta: number) {
       const count = (startingRoutes.get(path) ?? 0) + delta;
       if (count > 0) startingRoutes.set(path, count);
@@ -151,6 +150,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       const now = Date.now();
       const alive = 12000;
       const retain = alive + 120000;
+      const scripts = hub.julix?.scripts() ?? [];
       const visible = (p: string) => {
         if (p.startsWith('/') || p.includes('\\') || p.split('/').some(part => !part || part.startsWith('.'))) return false;
         if (/\.jl$/i.test(p)) return scripts.includes(p);

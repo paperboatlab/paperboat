@@ -80,7 +80,7 @@ struct Command {
   std::string id, name, args, desc, group;
   std::string app;  // the installed app it came with ("" for the platform's own)
   fs::path exec;    // that app's CLI, run with the words as typed
-  std::vector<std::string> alias;
+  std::vector<std::string> alias, flags;
   bool tui = false;
 };
 
@@ -107,6 +107,8 @@ void add_commands(std::vector<Command>& out, const toml::table& t, const std::st
     cmd.exec = exec;
     if (const auto* a = c["alias"].as_array())
       for (const auto& x : *a) cmd.alias.push_back(*x.value<std::string>());
+    if (const auto* a = c["flags"].as_array())
+      for (const auto& x : *a) cmd.flags.push_back(*x.value<std::string>());
     out.push_back(std::move(cmd));
   }
 }
@@ -8850,6 +8852,7 @@ int paperboat_help(Args& a) {
       if (c.name == q || std::ranges::find(c.alias, q) != c.alias.end()) {
         if (a.json_out) return print_json({{"id", c.id}, {"name", c.name}, {"args", c.args}, {"desc", c.desc}, {"app", app_of(c)}, {"alias", c.alias}}), 0;
         std::cout << "paperboat " << c.name << (c.args.empty() ? "" : " " + c.args) << "\n  " << c.desc << "\n";
+        for (const auto& flag : c.flags) std::cout << "  " << flag << "\n";
         if (!c.alias.empty()) std::cout << "  also: paperboat " << c.alias[0] << "\n";
         if (!c.exec.empty()) std::cout << "  from " << app_of(c) << "\n";
         return 0;
@@ -8894,15 +8897,16 @@ bool group_help(const std::string& w, bool json_out) {
 
 int share_hub(Args& a) {
   if (a.pos.size() != 1 || a.json_out) {
-    std::cerr << "usage: paperboat share <hub folder>\n";
+    std::cerr << "usage: paperboat share <hub folder> [--julia]\n";
     return 2;
   }
+  const char* julia = a.has("--julia") ? "--julia" : nullptr;  // without it the list of arguments ends at the folder
   const auto prefix = paths::exe_dir().parent_path();
   for (const auto& script : {prefix / "share/paperboat/share/main.mjs", prefix / "apps/share/dist/main.mjs"}) {
     if (!fs::is_regular_file(script)) continue;
     ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
     ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
-    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), static_cast<char*>(nullptr));
+    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), julia, static_cast<char*>(nullptr));
     break;
   }
   std::cerr << "paperboat: sharing needs the shared hub server and Node 22.18 or later\n";

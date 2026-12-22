@@ -117,6 +117,14 @@ TEST_CASE("help lists every command of the registry", "[cli]") {
   CHECK(j.size() == reg["command"].as_array()->size());  // the TUI's own commands too
 }
 
+TEST_CASE("share says what --julia gives", "[cli]") {
+  const auto help = cli({"help", "share"});
+  REQUIRE(help.ok());
+  CHECK_THAT(help.stdout_text, ContainsSubstring("paperboat share <hub folder> [--julia]\n"));
+  CHECK_THAT(help.stdout_text, ContainsSubstring("\n  --julia  Guests may run Julia: any code on this computer, as your user.\n"));
+  CHECK(cli({"share"}).exit_code == 2);
+}
+
 TEST_CASE("aliases are the same command", "[cli]") {
   CHECK(cli({"apps", "--json"}).stdout_text == cli({"app", "list", "--json"}).stdout_text);
   CHECK(cli({"toolkits", "--json"}).stdout_text == cli({"toolkit", "list", "--json"}).stdout_text);
