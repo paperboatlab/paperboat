@@ -1,9 +1,11 @@
 // The Hubs window over an app's window (electron/hubs-over.ts): the Launcher draws it in a view of its own, only for
-// the window's own app and right after a real click or key, with the window's hub active and chosen.
+// the window's own app and right after a real click or key, with the window's hub active and chosen. What is chosen there
+// takes that window to it, once its app says it may be left.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
+import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
@@ -17,7 +19,9 @@ const env = {
   PAPERBOAT_BIN: bin,
   PAPERBOAT_HOME: home,
   PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+  PAPERBOAT_DATA_DIR: join(home, 'data'),
   PAPERBOAT_BACKENDS: 'native',
+  XDG_DATA_HOME: join(home, 'xdg'),
 };
 const args = [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])];
 const cli = (...argv: string[]) => execFileSync(bin, argv, {env, timeout: 30_000}).toString();
@@ -28,12 +32,53 @@ let launcher: Page;
 let server: http.Server;
 let origin = '';
 let folder = ''; // the hub Furuta Lab's
+let bench = ''; // the hub Pendulum Bench's
 
 // an app's page with the hub's key: what it says of itself is the folder it is on (a remote hub's page says none)
-const PAGE = () => `<!doctype html><title>Probe</title>
-<style>button{position:fixed;top:80px;left:20px;width:120px;height:40px}</style>
-<button onclick="window.paperboatWindow.showHubs(${JSON.stringify(folder).replace(/"/g, '&quot;')})">Hubs</button>
-<span class="window-keys" style="position:fixed;top:13px;right:41px;width:106px;height:30px"></span>`;
+const PAGE = (on: string) => `<!doctype html><title>Probe</title>
+<style>button{position:fixed;top:80px;left:20px;width:120px;height:40px}p{position:fixed;top:140px;left:20px}</style>
+<button onclick="window.paperboatWindow.showHubs(${JSON.stringify(on).replace(/"/g, '&quot;')})">Hubs</button>
+<p>${on || 'Start'}</p>
+<span class="window-keys" style="position:fixed;top:13px;right:41px;width:106px;height:30px"></span>
+<script>window.paperboatWindow?.onCloseHub?.(() => fetch('/close', {method: 'POST'}).then(() => location.reload()));</script>`;
+const hub = (name: string) => (JSON.parse(cli('hub', 'new', name, '--in', join(home, 'hubs', name), '--json')) as {path: string}).path;
+/** A demo app whose server serves the folder it is opened on (on none, its Start page): the page is that folder's. */
+function demoApp() {
+  const checkout = join(home, 'demo-src'),
+    start = join(home, 'start');
+  for (const d of [join(home, 'data'), join(checkout, 'bin'), start]) mkdirSync(d, {recursive: true});
+  writeFileSync(join(start, 'index.html'), PAGE(''));
+  writeFileSync(
+    join(home, 'data', 'apps.toml'),
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47450\n',
+  );
+  // nothing is kept: one folder's server comes after another's on the same port
+  writeFileSync(
+    join(checkout, 'bin', 'serve'),
+    `#!/usr/bin/env python3
+import http.server, sys
+start = ${JSON.stringify(start)}
+args = sys.argv[1:]
+if args[0] == '--port':
+    args.insert(0, start)
+on = args[0]
+class Fresh(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a):
+        super().__init__(*a, directory=on)
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+    def do_POST(self):  # its own Close hub: the same server, on no folder
+        global on
+        on = start
+        self.send_response(204)
+        self.end_headers()
+http.server.ThreadingHTTPServer(('127.0.0.1', int(args[2])), Fresh).serve_forever()
+`,
+  );
+  chmodSync(join(checkout, 'bin', 'serve'), 0o755);
+  cli('app', 'install', 'demo', '--from', checkout);
+}
 
 const openWindow = async (path: string) => {
   const next = app.waitForEvent('window');
@@ -63,15 +108,22 @@ const ask = (w: Page) =>
 // the mouse as a person uses it
 const click = (w: Page) => w.mouse.click(60, 100);
 const settle = (w: Page) => w.waitForTimeout(700);
+// a click that closes the view may still be under way when the view's page is gone
+const viewGone = (e: unknown) => {
+  if (!String(e).includes('has been closed')) throw e;
+};
 // Escape closes the view as the key goes down: there is no page left for it to come up in
-const pressEscape = (page: Page) => page.keyboard.down('Escape');
+const pressEscape = (page: Page) => page.keyboard.down('Escape').catch(viewGone);
 const chosen = () =>
   launcher.evaluate(
     async () => (await (window as unknown as {paperboat: {hubStateGet: () => Promise<{active: unknown}>}}).paperboat.hubStateGet()).active,
   );
 
 test.beforeAll(async () => {
-  folder = (JSON.parse(cli('hub', 'new', 'Furuta Lab', '--in', join(home, 'hubs'), '--json')) as {path: string}).path;
+  folder = hub('Furuta Lab');
+  bench = hub('Pendulum Bench');
+  for (const on of [folder, bench]) writeFileSync(join(on, 'index.html'), PAGE(on));
+  demoApp();
   // what the gateway answers for a shared hub's health and overview, and the pages of a hub and of an app's own server
   const answers: Record<string, object> = {
     '/h/srv1/api/launcher/health': {ok: true},
@@ -84,7 +136,8 @@ test.beforeAll(async () => {
   server = http.createServer((req, res) => {
     const json = answers[req.url ?? ''];
     if (json) return void res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(json));
-    res.writeHead(200, {'content-type': 'text/html'}).end(PAGE());
+    // a remote hub's page says no folder of this computer
+    res.writeHead(200, {'content-type': 'text/html'}).end(PAGE(req.url?.startsWith('/h/') ? '' : folder));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -103,9 +156,13 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await closeLauncher(app);
-  try {
-    execFileSync(bin, ['daemon', 'stop'], {env, timeout: 15_000});
-  } catch {}
+  for (const argv of [
+    ['app', 'stop', 'demo'],
+    ['daemon', 'stop'],
+  ])
+    try {
+      execFileSync(bin, argv, {env, timeout: 15_000});
+    } catch {}
   server?.close();
   removeHome(home);
 });
@@ -169,10 +226,7 @@ test("a local app window's: the hub in the folder its page says, and the window'
     await keysFromRight(page).toBe(41);
     const closed = w.waitForEvent('close');
     // pressed as a person presses, down and then up: the view is to be there for both
-    await page
-      .locator('.window-keys button[aria-label="Close"]')
-      .click({delay: 200})
-      .catch(() => {}); // the view goes with its window
+    await page.locator('.window-keys button[aria-label="Close"]').click({delay: 200}).catch(viewGone); // the view goes with its window
     await closed;
     await gone();
   }
@@ -191,6 +245,123 @@ test("an app's Start page, on no folder, opens it too: no hub is the window's", 
   await expect(page.locator('.detail-name-row [role="status"]')).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Close hub'})).toHaveCount(0);
   await pressEscape(page);
+  await gone();
+  await w.close();
+});
+
+// ── what is chosen there takes the window to it ──
+
+type Asked = {paperboatWindow: {onLeave: (ask: (go: () => void) => void) => void}; asked?: number; go?: () => void};
+/** A window of the demo app on a hub, as the Launcher opens one. */
+const openHub = async (on: string, name: string) => {
+  const {url} = JSON.parse(cli('app', 'open', 'demo', on, '--no-open', '--json')) as {url: string};
+  const next = app.waitForEvent('window');
+  await launcher.evaluate(
+    ([u, t]) => (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(u!, t!),
+    [url, `Demo · ${name}`],
+  );
+  const w = await next;
+  await w.waitForLoadState('load');
+  return w;
+};
+const row = (page: Page, list: 'Local' | 'Remote', name: string) =>
+  page.locator(`[aria-label="${list} hubs"] [data-item]`, {hasText: name});
+const use = async (w: Page, list: 'Local' | 'Remote', name: string) => {
+  await click(w);
+  const page = await opened();
+  await row(page, list, name).click();
+  await page.getByRole('button', {name: 'Use this hub'}).click().catch(viewGone);
+};
+const shell = (w: Page) => w.evaluate(() => typeof (window as unknown as {paperboatShell?: unknown}).paperboatShell);
+
+test('a window goes to the hub chosen only once its app says it may be left, and the Launcher keeps its own', async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  await w.evaluate(() => {
+    const o = window as unknown as Asked;
+    o.asked = 0;
+    o.paperboatWindow.onLeave(go => {
+      o.asked!++;
+      o.go = go;
+    });
+  });
+  await use(w, 'Local', 'Pendulum Bench');
+  await gone(); // the app's question is not to lie under the view
+  await expect.poll(() => w.evaluate(() => (window as unknown as Asked).asked)).toBe(1);
+  await settle(w);
+  await expect(w.locator('p')).toHaveText(folder);
+  await w.evaluate(() => (window as unknown as Asked).go!());
+  await expect(w.locator('p')).toHaveText(bench); // the same window, the same app
+  expect(await chosen()).toEqual({kind: 'none'});
+  await w.close();
+});
+
+test("Close hub on a folder of this computer is the app's own: its page is asked, and the window stays", async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  const url = w.url();
+  await click(w);
+  await (await opened()).getByRole('button', {name: 'Close hub'}).click().catch(viewGone); // nothing to ask the CLI: it goes at once
+  await gone();
+  await expect(w.locator('p')).toHaveText('Start');
+  expect(w.url()).toBe(url);
+  // the CLI still counts that server as the folder's: choosing the hub again starts it there again
+  await use(w, 'Local', 'Furuta Lab');
+  await expect(w.locator('p')).toHaveText(folder);
+  // and so it does after another hub in between
+  await click(w);
+  await (await opened()).getByRole('button', {name: 'Close hub'}).click().catch(viewGone);
+  await expect(w.locator('p')).toHaveText('Start');
+  await use(w, 'Local', 'Pendulum Bench');
+  await expect(w.locator('p')).toHaveText(bench);
+  await use(w, 'Local', 'Furuta Lab');
+  await expect(w.locator('p')).toHaveText(folder);
+  await w.close();
+});
+
+test('a double click or Enter on a row is its "Use this hub"', async () => {
+  const w = await openHub(bench, 'Pendulum Bench');
+  await click(w);
+  await row(await opened(), 'Local', 'Furuta Lab').dblclick();
+  await gone();
+  await expect(w.locator('p')).toHaveText(folder);
+  await click(w);
+  const page = await opened();
+  await row(page, 'Local', 'Pendulum Bench').focus();
+  await page.keyboard.down('Enter').catch(viewGone); // as above: the view goes
+  await gone();
+  await expect(w.locator('p')).toHaveText(bench);
+  await w.close();
+});
+
+test("to a remote hub and back from one: a new window takes the old one's place, with that page's door only", async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  expect(await shell(w)).toBe('object');
+  let next = app.waitForEvent('window', p => p.url().includes('/h/srv1/'));
+  const left = w.waitForEvent('close');
+  await use(w, 'Remote', 'Pump Study');
+  const remote = await next;
+  await left;
+  expect(remote.url()).toBe(`${origin}/h/srv1/demo/`);
+  await remote.waitForLoadState('load');
+  expect(await shell(remote)).toBe('undefined');
+  // Close hub, with the app not running here: its Start page
+  cli('app', 'stop', 'demo');
+  next = app.waitForEvent('window', p => !p.url().includes('/h/srv1/') && !p.url().includes('over='));
+  const closed = remote.waitForEvent('close');
+  await click(remote);
+  await (await opened()).getByRole('button', {name: 'Close hub'}).click().catch(viewGone);
+  const start = await next;
+  await closed;
+  await expect(start.locator('p')).toHaveText('Start');
+  expect(await shell(start)).toBe('object');
+  await start.close();
+});
+
+test("an app that is not on this computer says so: nothing closes, and its window's hub stays", async () => {
+  const w = await openWindow('/h/srv1/app/');
+  await use(w, 'Local', 'Furuta Lab');
+  await expect(over()!.getByText('app is not installed on this computer.')).toBeVisible();
+  expect(over()).toBeDefined();
+  await pressEscape(over()!);
   await gone();
   await w.close();
 });

@@ -38,6 +38,9 @@ export interface Bridge {
   reveal(path: string): void;
   /** The Hubs window over an app's window closes (its own page asks). */
   closeView(): void;
+  /** The Hubs window over an app's window chose a hub, or none, for that window: null once its app is asked about
+   *  unsaved work, else why it can't go there. */
+  goToHub(to: {kind: 'local'; path: string} | {kind: 'remote'; url: string} | {kind: 'none'}): Promise<string | null>;
   /** Quit and start again (Paperboat was updated: pb#61); every window closes the way it does on quit. */
   relaunch(): void;
   /** The site's manual for Paperboat `version` (pb#62), in the browser. */
@@ -114,4 +117,10 @@ export interface WindowControls {
   /** An app's page only: the Hubs window over this one, right after a click or key; nothing comes back. `folder`: the
    *  hub a local app's page is on (none on its Start page; a remote hub's window needs none). */
   showHubs?(folder?: string): void;
+  /** An app's page only: `ask` runs before the window goes to another hub, and calls `go` when nothing of this page's is
+   *  lost by leaving (saved, or given up). Returns stop. */
+  onLeave?(ask: (go: () => void) => void): () => void;
+  /** An app's page on a folder of this computer only: `run` when "Close hub" is chosen in the Hubs window over it, and
+   *  the app closes its hub as its own Close hub does. Returns stop. */
+  onCloseHub?(run: () => void): () => void;
 }

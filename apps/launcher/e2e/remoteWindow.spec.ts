@@ -105,7 +105,7 @@ test("a remote hub's page is given its window's keys and nothing else", async ()
       };
     }),
   ).toEqual({
-    window: ['platform', 'minimize', 'toggleMaximize', 'close', 'setZoom', 'onMaximized', 'showHubs'],
+    window: ['platform', 'minimize', 'toggleMaximize', 'close', 'setZoom', 'onMaximized', 'onLeave', 'showHubs'],
     shell: 'undefined',
     cli: 'undefined',
     node: 'undefined',
@@ -154,7 +154,10 @@ test('the sign-in page has Cancel beside the keys', async () => {
   // no scroll bar for the strip
   expect(await w.evaluate(() => document.scrollingElement!.scrollHeight - innerHeight)).toBeLessThanOrEqual(0);
   const closed = w.waitForEvent('close');
-  await strip(w).getByRole('button', {name: 'Cancel'}).click();
+  await strip(w)
+    .getByRole('button', {name: 'Cancel'})
+    .click()
+    .catch(() => {}); // the window goes with the click, which may still be under way
   await closed;
 });
 

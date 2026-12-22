@@ -2,7 +2,7 @@
 // hub connections, sets the Launcher's global active `HubScope`, and renders the Hub Overview
 // (`Location` + `Open in file explorer` + `HubOverview` 5-category pie chart and recent modifications).
 
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent} from 'react';
 import {
   AskDialog,
   Dialog,
@@ -39,6 +39,7 @@ import {
   type RemoteHubConnection,
 } from '@paperboat/client/browser';
 import {makeAct, type Show} from './act.ts';
+import type {Bridge} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
@@ -113,7 +114,8 @@ const around = (width: number) => width - Math.min(1060, width - 32) + 46;
 /** The Hubs dialog's first focus: the list's first key, or, folded in a narrow window, the bar that shows the list. */
 export const HUBS_FOCUS = '.hubs-ws .panel.side:not(.hidden) .tools .key, .hubs-ws .panel-slim';
 
-/** `over`: the window is over an app's (HubsOver), and the scope is that window's hub. */
+/** `over`: the window is over an app's (HubsOver), and the scope is that window's hub. "Use this hub", a double click and
+ *  Enter then take that window to the hub chosen, and "Close hub" closes it there; the Launcher's own hub stays. */
 export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; over?: boolean}) {
   const {
     scope,
@@ -386,6 +388,33 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     }
   }
 
+  // over an app's window the choice is that window's: the Launcher asks the app, then takes it there
+  async function goThere(name: string, to: Parameters<Bridge['goToHub']>[0]) {
+    const why = await bridge()
+      .goToHub(to)
+      .catch(e => (e instanceof Error ? e.message : String(e)));
+    if (why) show({...toast('launcher.msg.hub-not-opened', {hub: name, error: why})});
+  }
+  const takeLocal = (x: HubInfo) =>
+    over ? goThere(x.name, {kind: 'local', path: x.path}) : connectLocal({id: x.id, name: x.name, path: x.path, place: x.place});
+  const takeRemote = (r: RemoteHubConnection) => (over ? goThere(r.name, {kind: 'remote', url: r.url}) : connectRemote(r));
+  // a double click or Enter on a row is its "Use this hub"; on the window's own hub, back to the window
+  const opening = (use: (id: string) => void) => {
+    if (!over) return {};
+    const row = (target: EventTarget) => (target as Element).closest<HTMLElement>('[data-item]');
+    return {
+      onDoubleClick: (e: MouseEvent) => {
+        const at = row(e.target);
+        if (at) use(at.dataset.item!);
+      },
+      // (captured: the list takes Enter for itself, and chooses the row too)
+      onKeyDownCapture: (e: KeyboardEvent) => {
+        const at = row(e.target);
+        if (e.key === 'Enter' && at === e.target) use(at.dataset.item!);
+      },
+    };
+  };
+
   const isLocalActive = (x: HubInfo) => scope.kind === 'local' && scope.hub.id === x.id;
   const isRemoteActive = (r: RemoteHubConnection) => scope.kind === 'remote' && scope.hub.url === r.url;
   const remoteStatusFor = (r: RemoteHubConnection): RemoteProbe =>
@@ -421,47 +450,63 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
           {list && list.length > 0 && (
             <>
               {savedRemoteHubs.length > 0 && <div className="item-group">Local hubs</div>}
-              <ItemList
-                label={savedRemoteHubs.length > 0 ? 'Local hubs' : 'Hubs'}
-                flush
-                single
-                chosen={selectedLocal ? [selectedLocal.id] : []}
-                onChoose={(_, id) => setPick({kind: 'local', id})}
-                items={list.map(x => ({
-                  id: x.id,
-                  mark,
-                  name: x.name,
-                  sub: (
-                    <>
-                      {PLACE_NAMES[x.place]} · {st(x)}
-                    </>
-                  ),
-                  end: isLocalActive(x) && <Pill state="live" label="active" />,
-                }))}
-              />
+              <div
+                {...opening(id => {
+                  const x = list.find(x => x.id === id);
+                  if (x && isLocalActive(x)) bridge().closeView();
+                  else if (x && !unusable(x)) void takeLocal(x);
+                })}
+              >
+                <ItemList
+                  label={savedRemoteHubs.length > 0 ? 'Local hubs' : 'Hubs'}
+                  flush
+                  single
+                  chosen={selectedLocal ? [selectedLocal.id] : []}
+                  onChoose={(_, id) => setPick({kind: 'local', id})}
+                  items={list.map(x => ({
+                    id: x.id,
+                    mark,
+                    name: x.name,
+                    sub: (
+                      <>
+                        {PLACE_NAMES[x.place]} · {st(x)}
+                      </>
+                    ),
+                    end: isLocalActive(x) && <Pill state="live" label="active" />,
+                  }))}
+                />
+              </div>
             </>
           )}
           {savedRemoteHubs.length > 0 && (
             <>
               <div className="item-group">Remote hubs</div>
-              <ItemList
-                label="Remote hubs"
-                flush
-                single
-                chosen={selectedRemote ? [selectedRemote.url] : []}
-                onChoose={(_, url) => setPick({kind: 'remote', url})}
-                items={savedRemoteHubs.map(r => {
-                  const active = isRemoteActive(r);
-                  const usable = active ? ({state: 'live', label: 'active'} as const) : ({state: 'idle', label: 'saved'} as const);
-                  return {
-                    id: r.url,
-                    mark,
-                    name: r.name,
-                    sub: `remote · ${remoteHostLabel(r.url)}`,
-                    end: <Pill {...(remotePill(remoteStatusFor(r)) ?? usable)} />,
-                  };
+              <div
+                {...opening(url => {
+                  const r = savedRemoteHubs.find(r => r.url === url);
+                  if (r && isRemoteActive(r)) bridge().closeView();
+                  else if (r) void takeRemote(r);
                 })}
-              />
+              >
+                <ItemList
+                  label="Remote hubs"
+                  flush
+                  single
+                  chosen={selectedRemote ? [selectedRemote.url] : []}
+                  onChoose={(_, url) => setPick({kind: 'remote', url})}
+                  items={savedRemoteHubs.map(r => {
+                    const active = isRemoteActive(r);
+                    const usable = active ? ({state: 'live', label: 'active'} as const) : ({state: 'idle', label: 'saved'} as const);
+                    return {
+                      id: r.url,
+                      mark,
+                      name: r.name,
+                      sub: `remote · ${remoteHostLabel(r.url)}`,
+                      end: <Pill {...(remotePill(remoteStatusFor(r)) ?? usable)} />,
+                    };
+                  })}
+                />
+              </div>
             </>
           )}
         </div>
@@ -507,9 +552,9 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                 ...(shown ? [`hub format ${shown.schema}`] : []),
               ]}
             >
-              {over ? null : isLocalActive(selectedLocal) ? (
-                <Key size="sm" onClick={() => void disconnect()}>
-                  Disconnect (use this machine)
+              {isLocalActive(selectedLocal) ? (
+                <Key size="sm" onClick={() => void (over ? goThere(selectedLocal.name, {kind: 'none'}) : disconnect())}>
+                  {over ? 'Close hub' : 'Disconnect (use this machine)'}
                 </Key>
               ) : (
                 <Key
@@ -525,14 +570,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                           ? "Can't activate a hub whose hub.toml can't be read"
                           : undefined
                   }
-                  onClick={() =>
-                    void connectLocal({
-                      id: selectedLocal.id,
-                      name: selectedLocal.name,
-                      path: selectedLocal.path,
-                      place: selectedLocal.place,
-                    })
-                  }
+                  onClick={() => void takeLocal(selectedLocal)}
                 >
                   Use this hub
                 </Key>
@@ -775,12 +813,12 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                     status={remotePill(probe) ?? {state: 'live', label: over && active ? 'active' : 'available'}}
                     facts={['remote', host]}
                   >
-                    {over ? null : active ? (
-                      <Key size="sm" onClick={() => void disconnect()}>
-                        Disconnect (use this machine)
+                    {active ? (
+                      <Key size="sm" onClick={() => void (over ? goThere(selectedRemote.name, {kind: 'none'}) : disconnect())}>
+                        {over ? 'Close hub' : 'Disconnect (use this machine)'}
                       </Key>
                     ) : (
-                      <Key size="sm" kind="primary" onClick={() => void connectRemote(selectedRemote)}>
+                      <Key size="sm" kind="primary" onClick={() => void takeRemote(selectedRemote)}>
                         Use this hub
                       </Key>
                     )}

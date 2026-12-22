@@ -44,6 +44,7 @@ import {pbrHead} from '@paperboatlab/ui/pbr';
 import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
 import {closeHubsOver, pageOver, showHubsOver, windowUnder, type Over} from './hubs-over.ts';
+import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
@@ -264,7 +265,28 @@ function zoom(w: BrowserWindow, asked: number) {
   if (width < least && !w.isMaximized()) w.setSize(least, height);
 }
 
-function window(url: string, opts: {title: string; app?: boolean; remote?: RemoteHubConnection; query?: Record<string, string>}) {
+// app windows of this computer: another page in the same window (the Hubs window's choice of another folder)
+const moves = new WeakMap<BrowserWindow, (url: string) => void>();
+const switches = switching({
+  cli: argv => t.call(argv),
+  savedHubs: () => hubStateStore().read().remoteHubs,
+  remoteOf: w => remoteAppPages.get(w.webContents.id),
+  // a remote hub's app is the first part of the page's path after the hub's; here it is the server the window is on
+  async appIn(w) {
+    const id = w.webContents.id,
+      remote = remoteAppPages.get(id);
+    if (remote) return new URL(w.webContents.getURL()).pathname.slice(new URL(remote.url).pathname.length).split('/')[1] ?? '';
+    return (await sessionOf(origins.get(id)!))?.app ?? appOf(w.getTitle());
+  },
+  move: (w, url) => moves.get(w)?.(url),
+  open: (url, title, remote, instead) => window(url, {title, app: true, remote, instead}),
+});
+
+/** `instead`: the window this one is to replace: it opens where that one is, hidden until it is there. */
+function window(
+  url: string,
+  opts: {title: string; app?: boolean; remote?: RemoteHubConnection; query?: Record<string, string>; instead?: BrowserWindow},
+): BrowserWindow {
   const desktop = process.env.CHROME_DESKTOP,
     entry = opts.app && !opts.remote ? entryOf(appOf(opts.title)) : null;
   if (entry) process.env.CHROME_DESKTOP = entry;
@@ -275,6 +297,7 @@ function window(url: string, opts: {title: string; app?: boolean; remote?: Remot
     height: 900,
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
+    ...(opts.instead ? {...opts.instead.getNormalBounds(), show: false} : {}),
     backgroundColor: '#f6f6f2',
     // no system title bar: the page's bar is it (the kit's WindowKeys); macOS keeps its lights, inside the bar
     titleBarStyle: 'hidden',
@@ -343,6 +366,7 @@ function window(url: string, opts: {title: string; app?: boolean; remote?: Remot
           detail: "Closing now stops it; what it is doing or hasn't saved is lost.",
         }) === 1;
       if (close) e.preventDefault();
+      else switches.keep(w);
     });
   }
   // A remote hub's page sends nothing to the browser or the mail program by itself: only right after a real click or
@@ -370,6 +394,11 @@ function window(url: string, opts: {title: string; app?: boolean; remote?: Remot
   // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere. An app's
   // window may go to another app's local page (a morph, paperboat-ui#116), as it may open one (above)
   let going = home; // where a navigation is going: a redirect may stay on its page, never go off it (pb#180)
+  if (opts.app && !opts.remote)
+    moves.set(w, to => {
+      going = to;
+      void w.loadURL(to).catch(() => {}); // kept by the person: it stays
+    });
   w.webContents.on('will-navigate', e => {
     const stays = opts.remote ? onItsHub(e.url) : samePage(home, e.url) || (opts.app && isLocal(e.url));
     if (!stays) e.preventDefault(), leave(e.url);
@@ -776,6 +805,14 @@ ipcMain.on('win:hubs', (e, folder: unknown, keys: unknown) => {
   // where the page's window keys are, for the view's: it says, so no further in than a frame would put them
   const inset = typeof keys === 'number' && keys >= 0 && keys <= 64 ? {keys: String(keys)} : {};
   showHubsOver(w, {...over, ...inset}, {file: launcherPage, preload: join(__dirname, 'preload.cjs')});
+});
+// the Hubs window chose a hub, or none, for the window under it: null once the app is asked, else why it can't go
+ipcMain.handle('view:go', async (e, to: unknown): Promise<string | null> => {
+  launcherOnly(e);
+  const w = windowUnder(e.sender),
+    at = readTo(to);
+  if (!w || !at) return null;
+  return switches.to(w, at, () => closeHubsOver(w));
 });
 ipcMain.on('view:close', e => {
   launcherOnly(e);
