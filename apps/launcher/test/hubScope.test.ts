@@ -125,7 +125,7 @@ test('scopeKeyOf changes cleanly on every hub switch and fresh scoped clients is
       {id: 's-a', app: 'malachite', project: '/hubs/a', port: 1, pid: 1, url: 'http://127.0.0.1:1', log: '', started: 1},
       {id: 's-b', app: 'malachite', project: '/hubs/b', port: 2, pid: 2, url: 'http://127.0.0.1:2', log: '', started: 1},
     ],
-    'package status': () => ({packages: [], loose: [], waiting: [], kinds: [], inheritUser: true}),
+    'package status': () => ({packages: [], loose: [], waiting: [], kinds: []}),
     'runtime list': {runtimes: [], errors: [], backends: []},
     'runtime ps': [
       {

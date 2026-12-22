@@ -13,7 +13,6 @@ import {
   Panel,
   Pill,
   Spinner,
-  Switch,
   Tabs,
   Tag,
   useDismiss,
@@ -66,7 +65,6 @@ interface Shown extends HubInfo {
   keep: '90d' | '1y' | 'always';
   ignore: string;
   schema: number;
-  inheritUser?: boolean;
   /** The totals line: .md files, runs, .mo, .psf and .pst files, files and bytes. */
   holds: {notes: number; runs: number; models: number; files: number; bytes: number};
   /** The five categories of the pie: not the same counts as the totals line. */
@@ -115,7 +113,6 @@ const around = (width: number) => width - Math.min(1060, width - 32) + 46;
 export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
   const {
     scope,
-    client: scopedClient,
     localClient,
     savedRemoteHubs,
     connectivity,
@@ -365,13 +362,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
       }
     } finally {
       setOpeningFolder(false);
-    }
-  }
-
-  async function toggleInheritUser(x: HubInfo, next: boolean) {
-    const j = await run(`package hub-policy ${q(x.path)} --inherit-user ${next}`, `${x.name}: inherit user packages`);
-    if (j.state === 'done' && scope.kind === 'local' && scope.hub.id === x.id) {
-      void scopedClient.refresh({packages: true});
     }
   }
 
@@ -769,30 +759,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                         })
                       }
                     />
-                    <section className="settings-section">
-                      <h3>Packages</h3>
-                      <div className="set-row">
-                        <div className="sl">
-                          <b>Inherit user packages</b>
-                          <small>
-                            When on, packages and runtime dependencies installed for your user also apply in this hub. Turn off for strict
-                            per-hub isolation.
-                          </small>
-                          {cli && (
-                            <code className="hub-cmd">
-                              paperboat package hub-policy {q(selectedLocal.path)} --inherit-user {String(!(shown.inheritUser ?? true))}
-                            </code>
-                          )}
-                        </div>
-                        <div className="sctl">
-                          <Switch
-                            label="Inherit user packages"
-                            checked={shown.inheritUser ?? true}
-                            onChange={next => void toggleInheritUser(selectedLocal, next)}
-                          />
-                        </div>
-                      </div>
-                    </section>
                   </div>
                 )}
               </div>

@@ -77,7 +77,6 @@ export function readHubMeta(hubRoot: string): HubMetadata | null {
   let keep: HubMetadata['keep'] = 'always';
   let ignore = DEFAULT_HUB_IGNORE;
   let schema = 1;
-  let inheritUser = true;
 
   // A value as hub.toml holds it: a quoted string up to its closing quote (a `#` inside it is text), else the text up to a ` #` comment.
   const value = (raw: string): string => {
@@ -115,9 +114,6 @@ export function readHubMeta(hubRoot: string): HubMetadata | null {
       else if (key === 'ignore') ignore = val;
       else if (key === 'schema' && /^\d+$/.test(val)) schema = Number(val);
       else if (key === 'keep' && (val === '90d' || val === '1y' || val === 'always')) keep = val;
-    } else if (section === 'packages' && key === 'inherit_user') {
-      if (val === 'true') inheritUser = true;
-      else if (val === 'false') inheritUser = false;
     }
   }
 
@@ -133,7 +129,6 @@ export function readHubMeta(hubRoot: string): HubMetadata | null {
     keep,
     ignore,
     schema,
-    inheritUser,
   };
 }
 
