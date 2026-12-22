@@ -727,7 +727,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await pill.click();
   await dialog.locator('.item-row', {hasText: 'Shared Lab'}).click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.remote-gate')).toContainText(/Sign in required|unavailable/);
+  await expect(page.locator('.remote-gate')).toContainText('Sign in with your developer code to see this hub.');
   await expect(page.locator('.agrid')).toHaveCount(0);
 
   // Disconnect returns cleanly to local machine scope.
