@@ -22,7 +22,7 @@ import {expectEvent, runtimePackage, settle} from './notes.ts';
 import {runsAs} from './runsAs.ts';
 import {lateWords} from './update.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
-import {RemoteGate} from './RemoteGate.tsx';
+import {Failure, RemoteGate} from './RemoteGate.tsx';
 
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
@@ -97,7 +97,7 @@ export function Runtimes({
         <section className="panel page" aria-label="Runtimes">
           <div className="empty-state">
             {errors.runtimes ? (
-              <span className="bad">{errors.runtimes}</span>
+              <Failure error={errors.runtimes} />
             ) : (
               <span>
                 <Spinner /> {isRemote ? `reading runtimes on ${scope.hub.name}` : 'asking paperboatd'}
