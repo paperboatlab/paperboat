@@ -7,6 +7,7 @@ import {people} from '@paperboatlab/collab/presence';
 import {listPackages, runningStations, type PackageStation, type StationMetadata} from './station.ts';
 import {StationStartError, type StationLifecycle} from './station-lifecycle.ts';
 import type {Julix} from './julix.ts';
+import type {Articula} from './articula.ts';
 import {createLauncherService, type LauncherProvider} from './launcher.ts';
 
 type App = 'malachite' | 'simplicial';
@@ -20,6 +21,7 @@ export type Hub = {
   packages?: PackageStation[];
   stations?: StationLifecycle;
   julix?: Julix;
+  articula?: Articula;
   launcher?: LauncherProvider;
   readCode: () => string | null;
 };
@@ -86,6 +88,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     for (const port of [
       ...Object.values(hub.ports),
       ...(hub.julix ? [hub.julix.port] : []),
+      ...(hub.articula ? [hub.articula.port] : []),
       ...(hub.packages ?? []).map(packageStation => packageStation.port),
       ...(hub.station === undefined ? [] : [hub.station]),
     ]) {
@@ -106,6 +109,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       {name: 'malachite', label: 'Malachite', opens: ['md']},
       {name: 'simplicial', label: 'Simplicial', opens: ['psf', 'pst']},
       ...(hub.julix ? [{name: 'julix', label: 'Julix', opens: ['jl']}] : []),
+      ...(hub.articula ? [{name: 'articula', label: 'Articula', opens: ['mo', 'fmu']}] : []),
     ];
     const launcher = createLauncherService({id: hub.id, name: hub.name, base, ports: hub.ports, token: hub.token, apps}, hub.launcher);
     function reserveStart(path: string, delta: number) {
@@ -225,13 +229,15 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         for (const stop of [...close]) stop();
       }
     }
-    // The same lookup guards the private listener and each queued Julia request at dispatch.
-    hub.julix?.bind(id => {
-      sweep();
-      for (const s of sessions.values()) {
-        if (s.id === id) return {session: s.id, actor: s.actor, name: s.name, color: s.color};
-      }
-    });
+    // The apps that bring their own server. The same lookup guards their private listeners and each request they queue.
+    const own = {julix: hub.julix, articula: hub.articula};
+    for (const app of Object.values(own))
+      app?.bind(id => {
+        sweep();
+        for (const s of sessions.values()) {
+          if (s.id === id) return {session: s.id, actor: s.actor, name: s.name, color: s.color};
+        }
+      });
     function lookup(req: IncomingMessage) {
       sweep();
       const key =
@@ -381,15 +387,18 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         return deny(res, 404);
       }
       if ([base, base + '/', login].includes(url.pathname)) return redirect(res, base + '/malachite/');
-      const match = /^\/(malachite|simplicial|julix)(\/.*)?$/.exec(url.pathname.slice(base.length));
+      const match = /^\/(malachite|simplicial|julix|articula)(\/.*)?$/.exec(url.pathname.slice(base.length));
       if (!match) return deny(res, 404);
-      const app = match[1] as App | 'julix',
+      const app = match[1] as App | keyof typeof own,
         mount = base + '/' + app;
-      const port = app === 'julix' ? hub.julix?.port : hub.ports[app];
+      const mounted = app === 'julix' || app === 'articula' ? own[app] : undefined;
+      const port = app === 'julix' || app === 'articula' ? mounted?.port : hub.ports[app];
       if (!port) return deny(res, 404);
       if (!match[2]) return redirect(res, mount + '/' + url.search);
       const path = match[2];
       if (path.startsWith('//') || decodeURIComponent(path).startsWith('/_paperboat/')) return deny(res);
+      // Articula's own server holds the writer through /_hold, on the port its pages are served from.
+      if (app === 'articula' && decodeURIComponent(path).startsWith('/_hold')) return deny(res);
       const packages = app === 'simplicial' ? (hub.packages ?? []) : [];
       if (app === 'simplicial' && path === '/__paperboat/stations') {
         if (req.method !== 'GET') return deny(res, 405);
@@ -466,8 +475,8 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         'X-Paperboat-Person-Name': encodeURIComponent(s.name),
         'X-Paperboat-Person-Color': String(s.color),
       });
-      if (app === 'julix') {
-        headers['X-Paperboat-Gateway'] = hub.julix!.token;
+      if (mounted) {
+        headers['X-Paperboat-Gateway'] = mounted.token;
         headers.Origin = 'http://' + host + ':' + port;
       }
       const upstream = http.request({host, port, method: req.method, path: path + url.search, headers}, r => {
@@ -515,30 +524,37 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       const mount = base + '/malachite';
       const edit = req.url?.startsWith(mount + '/') ? req.url.slice(mount.length) : '';
       const note = /^\/api\/live\/socket\?window=[\w-]{8,64}$/.test(edit);
-      const script = hub.julix && req.url?.startsWith(base + '/julix/') ? req.url.slice((base + '/julix').length) : '';
-      const julix = /^\/socket\?window=[a-f0-9-]{36}$/.test(script) ? hub.julix : undefined;
+      const within = (name: keyof typeof own) =>
+        own[name] && req.url?.startsWith(base + '/' + name + '/') ? req.url.slice((base + '/' + name).length) : '';
+      const script = within('julix'),
+        model = within('articula');
+      const mounted = /^\/socket\?window=[a-f0-9-]{36}$/.test(script)
+        ? own.julix
+        : model === '/' || /^\/live\/socket\?window=[a-f0-9-]{36}$/.test(model)
+          ? own.articula
+          : undefined;
       const prefix = base + '/simplicial/ws/station/';
       const packaged = [...(hub.packages ?? []), ...(hub.stations?.activeStations() ?? [])].find(
         packageStation => req.url === prefix + packageStation.port,
       );
       const scratchpad = hub.station !== undefined && req.url === prefix + hub.station;
       const station = packaged?.port ?? (scratchpad ? hub.station : undefined);
-      if (!note && !julix && (!station || (packaged && !packaged.current()))) return socket.destroy();
+      if (!note && !mounted && (!station || (packaged && !packaged.current()))) return socket.destroy();
       if (packaged) {
         clearPendingRoute(packaged, s.id);
         hub.stations?.touch(packaged);
       }
       const request = http.request({
         host,
-        port: note ? hub.ports.malachite : (julix?.port ?? station),
-        path: note ? edit : julix ? script : '/',
+        port: note ? hub.ports.malachite : (mounted?.port ?? station),
+        path: note ? edit : mounted ? script || model : '/',
         headers: {
           ...pick(req.headers, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
           Connection: 'Upgrade',
           Upgrade: 'websocket',
-          ...(julix ? {Origin: 'http://' + host + ':' + julix.port} : {}),
-          ...(note || julix
-            ? {'X-Paperboat-Gateway': julix?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id, 'X-Paperboat-Session-Id': s.id}
+          ...(mounted ? {Origin: 'http://' + host + ':' + mounted.port} : {}),
+          ...(note || mounted
+            ? {'X-Paperboat-Gateway': mounted?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id, 'X-Paperboat-Session-Id': s.id}
             : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
         },
       });

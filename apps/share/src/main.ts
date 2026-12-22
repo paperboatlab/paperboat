@@ -8,6 +8,7 @@ import net from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
+import {startArticula, type Articula} from './articula.ts';
 import {startJulix, type Julix} from './julix.ts';
 import {makeShareHome} from './share-home.ts';
 import {provision, takeBindings} from './station.ts';
@@ -25,12 +26,14 @@ async function freePort() {
 }
 const children = new Set<ChildProcess>();
 let julix: Julix | undefined;
+let articula: Articula | undefined;
 let stations: StationLifecycle | undefined;
 let stopping = false;
 function stop(status: number) {
   if (stopping) return;
   stopping = true;
   julix?.close();
+  articula?.close();
   const pending = [...children].map(child => {
     if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
     const exited = once(child, 'exit').then(() => undefined);
@@ -94,6 +97,8 @@ async function start() {
   delete process.env.PAPERBOAT_SHARE_CELLS;
   const example = exampleAbove(root);
   if (runCode && example) throw Error('A read-only example runs no code for guests.');
+  // a read-only example is not shared in the apps that write its files through a server of their own
+  if (!example) articula = await startArticula(apps, root, hub.id, runCode, shareHome);
   if (cells !== undefined)
     console.error('PAPERBOAT_SHARE_CELLS is gone: only --run-code lets guests run code, any code on this computer. Unset it.');
   if (list !== undefined)
@@ -120,12 +125,13 @@ async function start() {
         packages,
         stations,
         julix,
+        articula,
         launcher: {
           root,
           bin: process.env.PAPERBOAT_BIN,
           scrubRoots: [root, ...(process.env.PAPERBOAT_HOME ? [process.env.PAPERBOAT_HOME] : [])],
         },
-        readCode: () => ((julix || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
+        readCode: () => ((julix || articula || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
       },
     ],
     origin,
