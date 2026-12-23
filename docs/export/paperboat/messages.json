@@ -2296,6 +2296,17 @@
       "fix": "Nothing to do; change its entry in hub.toml to change the version."
     },
     {
+      "id": "paperboat.msg.hub-remove-declined",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} stays on the list; nothing was removed",
+      "params": {
+        "hub": "the hub"
+      },
+      "meaning": "The question of hub remove was not answered with a yes.",
+      "fix": "Run hub remove again and answer y, or give --yes."
+    },
+    {
       "id": "paperboat.msg.hub-unwritten",
       "level": "error",
       "from": "server",

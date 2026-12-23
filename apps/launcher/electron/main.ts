@@ -22,7 +22,7 @@ import {
   type WebContents,
 } from 'electron';
 import {spawn} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, openAsBlob, readFileSync, rmSync, watch} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, openAsBlob, readFileSync, rmSync, statSync, watch} from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir} from 'node:os';
 import {basename, delimiter, dirname, isAbsolute, join} from 'node:path';
@@ -615,6 +615,21 @@ ipcMain.handle('app:open-folder', async (e, hubPath: unknown): Promise<OpenFolde
   if (err) return {ok: false, reason: 'os_error', message: err};
   return {ok: true};
 });
+// Reveal folder on the Stations page: the folder itself, or the one a file is in, opened as the Hubs window's is.
+// openPath, never showItemInFolder: on Linux that asks the desktop portal, which can sit 25 s while the file manager starts.
+ipcMain.handle('app:reveal-folder', async (e, path: unknown): Promise<OpenFolderResult> => {
+  launcherOnly(e);
+  if (remoteAppPages.has(e.sender.id)) return {ok: false, message: 'Disabled for remote windows.'};
+  if (typeof path !== 'string' || !isAbsolute(path)) return {ok: false, reason: 'missing', message: 'The path must be absolute.'};
+  let folder: string;
+  try {
+    folder = statSync(path).isDirectory() ? path : dirname(path); // never a file: opening one would run or edit it
+  } catch {
+    return {ok: false, reason: 'missing', message: `Folder not found: ${path}`};
+  }
+  const err = await shell.openPath(folder);
+  return err ? {ok: false, reason: 'os_error', message: err} : {ok: true};
+});
 ipcMain.handle('hub:state:get', e => (launcherOnly(e), hubStateStore().read()));
 ipcMain.handle('hub:state:set-active', (e, scope: unknown) => (launcherOnly(e), hubStateStore().setActive(scope)));
 ipcMain.handle('hub:remote:save', (e, input: {url: string; name?: string}) => (launcherOnly(e), hubStateStore().saveRemoteHub(input)));
@@ -761,6 +776,13 @@ ipcMain.handle('pb:folder', async (e, title: string) => {
   const r = await (w
     ? dialog.showOpenDialog(w, {title, properties: ['openDirectory', 'createDirectory']})
     : dialog.showOpenDialog({title, properties: ['openDirectory']}));
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('pb:file', async (e, types: string[], title: string) => {
+  launcherOnly(e);
+  const w = windowUnder(e.sender) ?? BrowserWindow.fromWebContents(e.sender);
+  const options = {title, properties: ['openFile' as const], filters: filters(types)};
+  const r = await (w ? dialog.showOpenDialog(w, options) : dialog.showOpenDialog(options));
   return r.canceled ? null : r.filePaths[0];
 });
 

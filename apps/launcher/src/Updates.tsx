@@ -27,6 +27,7 @@ import {
 } from './update.ts';
 import {HELP, cliHelp, news, toast} from './docs.ts';
 import type {Looked, Seen} from './versionState.ts';
+import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
 
 const INSTALL = 'update --install --yes';
 const ASKED = 'paperboat.launcher.updates.later'; // the version "Check and ask" offered: it doesn't ask again
@@ -98,8 +99,9 @@ export function useUpdates({
           seen = {at: Date.now(), check: c};
         if (!late) writeStored(SEEN, seen);
         found = {failed: '', seen, fresh: true};
-        // the version or the channel changed outside the Launcher (a terminal): read again
-        if (known.current.cli && (c.current !== known.current.cli || c.channel !== known.current.channel)) onAbout();
+        // read about again, once it has been read: it names this version's release page from the list just read (#750),
+        // and a version or channel changed outside the Launcher (a terminal)
+        if (known.current.cli) onAbout();
       }
       setLooked(l => ({...l, ...(late ? {} : found), asked: l.asked - turns}));
       return job;
@@ -259,6 +261,8 @@ export function useUpdates({
         writeStored(ASKED, offer.version);
       }
       const url = offer.url ?? c.newest?.url ?? '';
+      // the offered release's page on GitHub (#750); main's commit on dev has none, its Update key opens GitHub itself
+      const notes = !offer.commit && c.newest?.version === offer.version ? releasePage(c.newest.url, PAPERBOAT_REPO) : null;
       note.current = offerNote.current = show({
         id,
         ...news(words),
@@ -268,6 +272,7 @@ export function useUpdates({
             primary: true,
             run: () => (offer.commit || !c.installable ? void window.open(url) : void install(c)),
           },
+          ...(notes ? [{label: 'Release notes', run: () => void window.open(notes, '_blank', 'noreferrer')}] : []),
         ],
       });
     },

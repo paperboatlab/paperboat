@@ -14,6 +14,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/package.yml
+      - .github/actions/cmake-downloads/**
       - cmake/**
       - apps/launcher/electron-builder.cjs
       - apps/launcher/linux/**
@@ -43,6 +44,7 @@ jobs:
       - run: dnf -y install git cmake ninja-build gcc-c++ rpm-build nodejs npm json-devel xz  # the system json: no download (pb#218)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
+      - uses: ./.github/actions/cmake-downloads
       - id: sdk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -179,6 +181,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with: { node-version: 22, cache: npm }
       - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
+      - uses: ./.github/actions/cmake-downloads
       - id: sdk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -315,6 +318,7 @@ jobs:
           key: ccache-macos-arm-${{ github.sha }}
           restore-keys: ccache-macos-arm-
       - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
+      - uses: ./.github/actions/cmake-downloads
       - id: sdk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:

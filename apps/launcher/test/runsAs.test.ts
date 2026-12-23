@@ -2,14 +2,17 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import type {Runtime} from '@paperboat/client/browser';
-import {runsAs, runtimeTag} from '../src/runsAs.ts';
+import {runsAs, runsOn, runtimeTag} from '../src/runsAs.ts';
 
 const python = (backends: Runtime['backends']): Runtime => ({name: 'python', version: '3.12', modes: ['session'], backends});
 const no = {usable: false, ready: false};
 
 test("natively, the host's interpreter's version (QA on a Mac: 3.9.6, not 3.12 · ready)", () => {
-  assert.equal(runsAs(python({podman: no, docker: no, native: {usable: true, ready: true, version: '3.9.6'}})), '3.9.6 · native');
-  assert.equal(runsAs(python({native: {usable: true, ready: true}})), 'native'); // paperboatd couldn't read it
+  assert.equal(
+    runsAs(python({podman: no, docker: no, native: {usable: true, ready: true, version: '3.9.6'}})),
+    "uses this computer's Python 3.9",
+  );
+  assert.equal(runsAs(python({native: {usable: true, ready: true}})), "uses this computer's Python"); // paperboatd couldn't read it
 });
 
 test("an image that is ready runs the runtime's own version", () => {
@@ -24,13 +27,17 @@ test('nothing ready: not pulled, or no backend', () => {
 
 test("on a Mac a container doesn't run sessions: never 'ready' for it (paperboat#1)", () => {
   const podman = {usable: true, ready: true, sessions: false};
-  assert.equal(runsAs(python({podman, native: {usable: true, ready: true, sessions: true, version: '3.9.6'}})), '3.9.6 · native');
+  assert.equal(
+    runsAs(python({podman, native: {usable: true, ready: true, sessions: true, version: '3.9.6'}})),
+    "uses this computer's Python 3.9",
+  );
   assert.equal(runsAs(python({podman, native: {usable: true, ready: false, sessions: true}})), '3.12 · no backend');
 });
 
 test('an app card says what runs each runtime, as the Runtimes page does', () => {
   const list = [python({native: {usable: true, ready: true, version: '3.9.6'}})];
-  assert.equal(runtimeTag('python@3.12', list), 'python 3.9.6 · native');
+  assert.equal(runtimeTag('python@3.12', list), "this computer's Python 3.9");
+  assert.equal(runtimeTag('python@3.12', list, undefined, "the server's"), "the server's Python 3.9");
   assert.equal(runtimeTag('julia@1.11', list), 'julia 1.11'); // paperboatd hasn't said: as the app pins it
   assert.equal(runtimeTag('python@3.12'), 'python 3.12');
 });
@@ -60,13 +67,24 @@ test('PAPERBOAT_BACKENDS=native: native runs it, whatever engines are here', () 
     docker: {usable: true, ready: true},
     native: {usable: true, ready: true, version: '1.0'},
   };
-  assert.equal(runsAs(python(backends), ['native']), '1.0 · native');
-  assert.equal(runtimeTag('python@3.12', [python(backends)], ['native']), 'python 1.0 · native');
+  assert.equal(runsAs(python(backends), ['native']), "uses this computer's Python 1.0");
+  assert.equal(runtimeTag('python@3.12', [python(backends)], ['native']), "this computer's Python 1.0");
   assert.equal(runsAs(python({podman: {usable: true, ready: true}, native: no}), ['native']), '3.12 · no backend');
 });
 
 test('native before podman: native when the host has the program, else podman', () => {
   const podman = {usable: true, ready: false, starts_machine: true};
-  assert.equal(runsAs(python({podman, native: {usable: true, ready: true, version: '3.9.6'}}), ['native', 'podman']), '3.9.6 · native');
+  assert.equal(
+    runsAs(python({podman, native: {usable: true, ready: true, version: '3.9.6'}}), ['native', 'podman']),
+    "uses this computer's Python 3.9",
+  );
   assert.equal(runsAs(python({podman, native: no}), ['native', 'podman']), '3.12 · starts its machine');
+});
+
+test('what runs it, by name: the Isolation card draws a container only for a container', () => {
+  const native = {usable: true, ready: true};
+  assert.equal(runsOn(python({podman: {usable: true, ready: false}, native})), 'podman'); // pulled by the lease
+  assert.equal(runsOn(python({podman: no, docker: {usable: true, ready: true}, native})), 'docker');
+  assert.equal(runsOn(python({podman: no, docker: no, native})), 'native');
+  assert.equal(runsOn(python({podman: no, native: {usable: true, ready: false}})), undefined);
 });

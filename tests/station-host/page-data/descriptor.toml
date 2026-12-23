@@ -1,0 +1,22 @@
+# Test fixture for the station host's From series input path. The test files' signal u has two columns.
+domain = "page-data-test"
+import = ["base", "board"]
+
+[station]
+objects = []
+
+[graph]
+nodes = [
+  { id = "source-a", type = "from_series", params = { file = "input.pbr", signal = "u", form = "columns", columns = "first, second" } },
+  { id = "source-b", type = "from_series", params = { file = "second.pbr", signal = "u", form = "columns", columns = "first, second" } },
+  { id = "source-c", type = "from_series", params = { file = "input.pbr", signal = "u", form = "columns", columns = "first, second" } },
+  { id = "other-file-block", type = "probe", params = { file = "missing.pbr", signal = "u" } },
+  { id = "scope-a", type = "scope" },
+  { id = "scope-b", type = "scope" },
+  { id = "scope-c", type = "scope" },
+]
+edges = [
+  { from = ["source-a", "first"], to = ["scope-a", "a"] },
+  { from = ["source-b", "first"], to = ["scope-b", "a"] },
+  { from = ["source-c", "first"], to = ["scope-c", "a"] },
+]

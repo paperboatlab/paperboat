@@ -3,14 +3,14 @@
 // - Centered top-bar Hub pill (`connect` / `<name> · local` / `<name> · <host> | <status>`) + hover recent hubs
 // - `--hubs` flag & Hub Manager modal (`dialogOpen()` blocks `Alt 1..5`)
 // - Its list: icon keys under their full names, the arrows, and the slim bar it folds to in a narrow window
-// - Hub Overview (#732: Location + `Open in file explorer` + 5-category pie chart + Recent modifications) in light/dark & wide/narrow
+// - Hub Overview (#732: Location + `Reveal folder` + 5-category pie chart + Recent modifications) in light/dark & wide/narrow
 // - Missing folder guard + rapid hub switch race guard
 // - Hub-scoped Apps, Stations (file-wise `.pst` CRUD), Packages, Runtimes, Console + remote zero-silent-fallback
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import {createRequire} from 'node:module';
 import type {AddressInfo} from 'node:net';
@@ -317,15 +317,15 @@ test('Hub Manager opens from pill and --hubs, shows #732 Overview in light & dar
   await page.keyboard.press('Alt+3');
   await expect(page.getByRole('button', {name: 'Apps', exact: true})).toHaveAttribute('aria-current', 'page');
 
-  // Verify Hub Overview (#732): Location, Open in file explorer, pie chart, recent modifications.
+  // Verify Hub Overview (#732): Location, Reveal folder, pie chart, recent modifications.
   await expect(dialog.locator('.item-row', {hasText: 'Pump Study'})).toBeVisible();
   await dialog.locator('.item-row', {hasText: 'Pump Study'}).click();
   await expect(dialog.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
   await expect(dialog.getByText('Where it lives')).toHaveCount(0);
-  await expect(dialog.getByRole('button', {name: 'Open in file explorer'})).toBeVisible();
+  await expect(dialog.getByRole('button', {name: 'Reveal folder'})).toBeVisible();
   await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toHaveCount(0); // hubs belong to Paperboat, not to an app
 
-  // Verify `Open in file explorer` calls shell.openPath with canonical hub path (never reveal).
+  // Verify `Reveal folder` calls shell.openPath with canonical hub path (never reveal).
   await app.evaluate(({shell}) => {
     const g = globalThis as {openedFolders?: string[]; revealed?: string[]};
     g.openedFolders = [];
@@ -333,7 +333,7 @@ test('Hub Manager opens from pill and --hubs, shows #732 Overview in light & dar
     shell.openPath = (async (p: string) => (g.openedFolders!.push(p), '')) as typeof shell.openPath;
     shell.showItemInFolder = ((p: string) => void g.revealed!.push(p)) as typeof shell.showItemInFolder;
   });
-  await dialog.getByRole('button', {name: 'Open in file explorer'}).click();
+  await dialog.getByRole('button', {name: 'Reveal folder'}).click();
   await expect.poll(() => app.evaluate(() => (globalThis as {openedFolders?: string[]}).openedFolders)).toEqual([hubA]);
   expect(await app.evaluate(() => (globalThis as {revealed?: string[]}).revealed)).toEqual([]);
 
@@ -583,13 +583,30 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await expect(page.locator('.phead')).toContainText('Pump Study · local');
   await page.locator('.acard.app-demo').getByRole('button', {name: 'Open'}).click();
   const appWin = await app.waitForEvent('window');
-  await expect(page.locator('.detail-card', {hasText: 'Active sessions'})).toContainText(hubA.replace(/^\/home\/[^/]+/, '~'));
+  // its row has no folder while a hub is open: every session listed is in that hub
+  await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody tr')).toHaveCount(1);
+  const open = JSON.parse(cli('session', 'list', '--json')) as {project: string}[];
+  expect(open.map(s => realpathSync(s.project))).toContain(realpathSync(hubA));
   await appWin.close();
 
   // 2. Stations page: shows Pump Study's `.pst` (`pump`) + create/rename/delete `.pst` file-wise.
   await page.keyboard.press('Alt+2');
   const stationsList = page.getByRole('listbox', {name: 'Stations'});
   await expect(stationsList).toContainText('pump');
+  // Reveal folder opens the folder a station file is in, with openPath: showItemInFolder can take 25 s on a cold Linux
+  await stationsList.getByRole('option', {name: /pump/}).click();
+  await app.evaluate(({shell}) => {
+    const g = globalThis as {openedFolders?: string[]; revealed?: string[]};
+    g.openedFolders = [];
+    g.revealed = [];
+    shell.openPath = (async (p: string) => (g.openedFolders!.push(p), '')) as typeof shell.openPath;
+    shell.showItemInFolder = ((p: string) => void g.revealed!.push(p)) as typeof shell.showItemInFolder;
+  });
+  await page.getByRole('button', {name: 'Reveal folder'}).click();
+  await expect(page.getByRole('button', {name: 'Reveal folder'})).toBeDisabled(); // the key shows it was pressed
+  await expect.poll(() => app.evaluate(() => (globalThis as {openedFolders?: string[]}).openedFolders)).toEqual([join(hubA, 'stations')]);
+  expect(await app.evaluate(() => (globalThis as {revealed?: string[]}).revealed)).toEqual([]);
+  await expect(page.getByRole('button', {name: 'Reveal folder'})).toBeEnabled();
   await page.getByRole('button', {name: 'New station…'}).click();
   const newDlg = page.getByRole('dialog', {name: 'New hub station (.pst)'});
   await newDlg.getByRole('textbox', {name: 'Station path'}).fill('stations/valve.pst');
@@ -704,6 +721,10 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   // Stations page shows remote built-in + remote `.pst` station (`remote-rig`).
   await page.keyboard.press('Alt+2');
   await expect(page.getByRole('listbox', {name: 'Stations'})).toContainText('remote-rig');
+  // a built-in station of the server's: no folder of its own to name, and no address on the server's loopback
+  await page.getByRole('listbox', {name: 'Stations'}).locator('.item-row', {hasText: 'oscillator'}).click();
+  await expect(page.locator('.bay .detail-name')).toHaveText('oscillator');
+  await expect(page.locator('.bay')).not.toContainText(/builtin:|ws:\/\/|Location/);
 
   // Packages page shows remote `srvpkg` read-only.
   await page.keyboard.press('Alt+3');
@@ -713,6 +734,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   // Runtimes page shows remote lease `srv-lease-1`.
   await page.keyboard.press('Alt+4');
   await expect(page.locator('.detail-card', {hasText: 'Running now'})).toContainText('malachite');
+  await expect(page.locator('.held .owner small')).toHaveText('2 m'); // never ". · 2 m": the hub's own folder says nothing
 
   // Console page runs allowlisted remote command and blocks disallowed command.
   await page.keyboard.press('Alt+5');

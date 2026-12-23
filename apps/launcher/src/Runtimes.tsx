@@ -12,14 +12,17 @@ import {
   type Client,
   type Lease,
   type Runtime,
+  type RuntimeList,
 } from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
 import type {Act, Show} from './act.ts';
 import {toast} from './docs.ts';
 import {EngineStatus} from './EngineStatus.tsx';
+import {PartOfferDialog, type Offer, type PartOffers} from './PartOffer.tsx';
+import {containerChecks, isolationTag} from './isolation.ts';
 import {expectEvent, runtimePackage, settle} from './notes.ts';
-import {runsAs} from './runsAs.ts';
+import {runsAs, runsOn} from './runsAs.ts';
 import {lateWords} from './update.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
@@ -143,7 +146,7 @@ export function Runtimes({
                   </span>
                   <span className="item-row-name">
                     <b>{r.name}</b>
-                    <small>{runsAs(r, runtimes.order)}</small>
+                    <small className="runs-as">{runsAs(r, runtimes.order, isRemote ? "the server's" : undefined)}</small>
                   </span>
                   {n ? (
                     <Pill state="live" label={`${n} running`} />
@@ -239,7 +242,7 @@ export function Runtimes({
                     scopeEpoch={scopeEpoch}
                   />
                 )}
-                {view === 'image' && <Image act={act} rt={rt} work={work} working={working} remote={isRemote} />}
+                {view === 'image' && <Image act={act} rt={rt} runs={runtimes} work={work} working={working} remote={isRemote} />}
                 {view === 'events' && <Events events={scopedEvents} remote={isRemote} />}
               </div>
             </div>
@@ -333,16 +336,19 @@ function Running({
                 {live.map(l => {
                   const st = stats[l.id];
                   const app = ownerApp(l.owner);
+                  // a remote hub names its own folder ".": that says nothing
+                  const folder = remote && l.project === '.' ? '' : home(l.project || '') || l.id;
+                  const up = `${Math.floor((l.uptime_s ?? 0) / 60)} m`;
                   return (
                     <tr key={l.id} aria-selected={logs?.id === l.id || undefined}>
                       <td>
                         <div className="owner">
                           {(APPS as readonly string[]).includes(app) && <AppMark app={app as (typeof APPS)[number]} size={20} idle />}
-                          <span title={`${l.owner}\n${l.project || l.id}`}>
+                          <span title={`${l.owner}\n${folder || l.id}`}>
                             <b>{app || l.owner}</b>
                             <small>
-                              <span>{home(l.project || '') || l.id}</span>
-                              <time>&nbsp;· {Math.floor((l.uptime_s ?? 0) / 60)} m</time>
+                              {folder && <span>{folder}</span>}
+                              <time>{folder ? `\u00a0· ${up}` : up}</time>
                             </small>
                           </span>
                         </div>
@@ -376,13 +382,7 @@ function Running({
                         {remote ? '–' : st ? st.pids < 0 ? '–' : st.pids : <Spinner size={12} label="reading processes" />}
                       </td>
                       <td>
-                        {(l.weakened as string[] | undefined)?.length ? (
-                          <Tag ask title="Approved by you">
-                            {'+\u00a0' + (l.weakened as string[]).join(', ')}
-                          </Tag>
-                        ) : (
-                          <Tag>{l.backend === 'native' ? 'native' : 'sandboxed'}</Tag>
-                        )}
+                        <Isolation lease={l} />
                       </td>
                       <td>
                         {!remote && (
@@ -511,15 +511,33 @@ function Packages({
     return () => ac.abort();
   }, [client, rt.name, scopeEpoch]);
   useEffect(() => load(), [load]);
-  const change = async (op: 'add' | 'remove', pkg: string) => {
+  const [offer, setOffer] = useState<{name: string; offers: Offer[]} | null>(null);
+  // An add of an app package that packages of your indexes hold (paperboat#534): said when one has it installed, else
+  // asked first. Anything else (a repository, a name no package holds) is added as before
+  const add = async (pkg: string) => {
     const myEpoch = scopeEpoch;
-    const what = `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
+    setBusy(`adding ${pkg}`);
+    const kinds = await client.run('addon kinds');
+    const kind = (kinds.result as {kind: string; by: string}[] | null | undefined)?.find(k => k.by === `runtime ${rt.name}`)?.kind;
+    const looked = kind ? await client.run(`package offer ${kind} ${q(pkg)}`) : undefined;
+    if (epochRef.current !== myEpoch) return;
+    const found = looked?.state === 'done' ? (looked.result as PartOffers) : undefined;
+    if (!found?.already_installed && !found?.offers.length) return void change('add', pkg);
+    setBusy('');
+    if (found.already_installed) show(toast('launcher.msg.package-has-it', {name: pkg, packages: found.installed_by.join(', ')}));
+    else setOffer({name: pkg, offers: found.offers});
+  };
+  // `whole`: the packages that hold it, all of them, in the part's place (`--yes`)
+  const change = async (op: 'add' | 'remove', pkg: string, whole?: Offer[]) => {
+    const myEpoch = scopeEpoch;
+    const names = whole?.map(o => o.package).join(' and ');
+    const what = whole ? `installing ${names}` : `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
-    const line = `package ${op} ${rt.name} ${q(pkg)}`,
-      title = `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
+    const line = `package ${op} ${rt.name} ${q(pkg)}${whole ? ' --yes' : ''}`,
+      title = whole ? `Installing ${names}` : `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
     // one toast: what paperboatd says changed, in place of the command's own end
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
-    expectEvent(id, runtimePackage(op, title));
+    expectEvent(id, whole ? undefined : runtimePackage(op, title)); // a package's own words say what came
     const job = await client.run(line, {text: true});
     if (epochRef.current !== myEpoch) return;
     settle(id, job, show, title);
@@ -590,6 +608,16 @@ function Packages({
   };
   return (
     <div className="detail-card">
+      {offer && (
+        <PartOfferDialog
+          {...offer}
+          onClose={() => setOffer(null)}
+          onInstall={() => {
+            setOffer(null);
+            void change('add', offer.name, offer.offers);
+          }}
+        />
+      )}
       <PackagePanel
         runtime={null}
         busy={busy}
@@ -613,7 +641,7 @@ function Packages({
           items: reg.shelf,
           search,
           detail: reg.search ? detail : undefined,
-          add: name => void change('add', name),
+          add: name => void add(name),
           typeVersion: true,
         }}
       />
@@ -632,19 +660,32 @@ function Packages({
   );
 }
 
+function Isolation({lease}: {lease: Lease}) {
+  const {text, title, ask} = isolationTag(lease);
+  return (
+    <Tag ask={ask} title={title}>
+      {text}
+    </Tag>
+  );
+}
+
 function Image({
   act,
   rt,
+  runs,
   work,
   working,
   remote,
 }: {
   act: Act;
   rt: Runtime;
+  runs: RuntimeList;
   work: ReturnType<typeof useWorking>['work'];
   working: (id: string) => boolean;
   remote?: boolean;
 }) {
+  const on = runsOn(rt, runs.order);
+  const engine = runs.backends.find(b => b.name === on);
   const img = image(rt);
   const limits = (rt.limits ?? {}) as {memory?: string; cpus?: number | string; pids?: number};
   const backends = Object.entries(rt.backends ?? {})
@@ -681,26 +722,36 @@ function Image({
         <div className="detail-card">
           <div className="detail-card-head">
             <b>Isolation</b>
-            <span className="label">what every runtime gets</span>
+            {on && on !== 'native' && <span className="label">in a {on === 'docker' ? 'Docker' : 'Podman'} container</span>}
           </div>
           <div className="checks">
-            {[
-              ['No network', '--network=none'],
-              ['Read-only system, scratch in memory', '--read-only'],
-              ['No capabilities, no new privileges', '--cap-drop=all'],
-              ['Runs as you, not root', 'rootless'],
-              ['Project read-only; packages in their own volume', '/work/project:ro'],
-            ].map(([t, c]) => (
-              <div key={c}>
-                <Icon name="check" />
-                {t}
-                <code>{c}</code>
+            {on === 'native' ? (
+              <div>
+                <Icon name="warning" />
+                Runs on {remote ? "the hub's server" : 'this computer'} without a sandbox
               </div>
-            ))}
-            <div className="muted">
-              <Icon name="shield" />
-              More only when an app asks and you approve<code>network · devices · gpu</code>
-            </div>
+            ) : on ? (
+              <>
+                {containerChecks(!!engine?.rootless, !!packagesOf(rt)).map(([t, c]) => (
+                  <div key={t}>
+                    <Icon name="check" />
+                    <span className="check">
+                      <span>{t}</span>
+                      {c && <code>{c}</code>}
+                    </span>
+                  </div>
+                ))}
+                <div className="muted">
+                  <Icon name="shield" />
+                  An app can also ask for devices or the GPU
+                </div>
+              </>
+            ) : (
+              <div className="muted">
+                <Icon name="warning" />
+                Nothing {remote ? "on the hub's server" : 'on this computer'} can run it yet
+              </div>
+            )}
           </div>
         </div>
       </div>

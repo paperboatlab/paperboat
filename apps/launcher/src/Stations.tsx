@@ -11,6 +11,8 @@ import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
+import {useReveal} from './reveal.ts';
+import {localMinute} from './when.ts';
 
 type Lang = 'cpp' | 'python' | 'julia';
 
@@ -47,6 +49,12 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
   const [error, setError] = useState('');
   const [pick, setPick] = useState('');
   const [ask, setAsk] = useState<'new' | 'rename' | 'uninstall' | null>(null);
+  const [revealing, reveal] = useReveal();
+  const openFolder = (path: string) =>
+    reveal(
+      () => bridge().revealFolder(path),
+      why => show({...toast('launcher.msg.open-folder-failed', {error: why})}),
+    );
 
   const load = useCallback(() => {
     if (isRemote && connectivity !== 'available') return;
@@ -88,7 +96,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     if (!folder) return;
     const dir = `${folder}/${name}`;
     const j = await run(`new ${q(name)} --${lang} --dir ${q(dir)}`, `Making ${name}`);
-    if (j.state === 'done') bridge().reveal(dir);
+    if (j.state === 'done') void openFolder(dir);
   }
 
   async function createHubPst(relInput: string) {
@@ -288,7 +296,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                             ? 'Hub .pst'
                             : 'Installed'}
                   </Tag>
-                  {st.port !== undefined && <Tag>ws://127.0.0.1:{st.port}</Tag>}
+                  {!isRemote && st.port !== undefined && <Tag>ws://127.0.0.1:{st.port}</Tag>}
                   {(session(st) || serving(st)) && (
                     <span className="app-simplicial">
                       <Pill state="live" label="running" />
@@ -347,45 +355,55 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                       : st.description || 'Station project.'}
                   </p>
                 </div>
-                <div className="detail-card">
-                  <div className="detail-card-head">
-                    <b>Location</b>
-                    {!isRemote && st.path && (
-                      <span className="detail-end">
-                        <Key size="sm" kind="quiet" icon="folder-opened" onClick={() => bridge().reveal(st.path)}>
-                          Reveal folder
+                {/* a remote hub's built-in and package stations have no folder or file to name */}
+                {(!isRemote || isCustomHubPst(st)) && (
+                  <div className="detail-card">
+                    <div className="detail-card-head">
+                      <b>Location</b>
+                      {!isRemote && st.path && (
+                        <span className="detail-end">
+                          <Key
+                            size="sm"
+                            kind="quiet"
+                            icon="folder-opened"
+                            busy={revealing}
+                            disabled={revealing}
+                            onClick={() => void openFolder(st.path)}
+                          >
+                            Reveal folder
+                          </Key>
+                        </span>
+                      )}
+                    </div>
+                    <dl className="facts2">
+                      <dt>{isCustomHubPst(st) ? 'File' : 'Folder'}</dt>
+                      <dd title={st.path}>{isRemote ? st.path : home(st.path)}</dd>
+                      {st.size !== undefined && (
+                        <>
+                          <dt>Size</dt>
+                          <dd>{formatBytes(st.size)}</dd>
+                        </>
+                      )}
+                      {st.modifiedAt && (
+                        <>
+                          <dt>Modified</dt>
+                          <dd>{localMinute(st.modifiedAt)}</dd>
+                        </>
+                      )}
+                    </dl>
+                    {!hubActive && st.kind === 'custom-pst' && (
+                      <div className="detail-card-foot">
+                        <span className="grow">installed in your stations folder</span>
+                        <Key size="sm" kind="danger" onClick={() => setAsk('uninstall')}>
+                          Uninstall…
                         </Key>
-                      </span>
+                      </div>
+                    )}
+                    {isRemote && isCustomHubPst(st) && (
+                      <div className="detail-card-foot">Custom .pst stations are read-only on a remote hub.</div>
                     )}
                   </div>
-                  <dl className="facts2">
-                    <dt>{isCustomHubPst(st) ? 'File' : 'Folder'}</dt>
-                    <dd title={st.path}>{isRemote ? st.path : home(st.path)}</dd>
-                    {st.size !== undefined && (
-                      <>
-                        <dt>Size</dt>
-                        <dd>{formatBytes(st.size)}</dd>
-                      </>
-                    )}
-                    {st.modifiedAt && (
-                      <>
-                        <dt>Modified</dt>
-                        <dd>{st.modifiedAt.slice(0, 16).replace('T', ' ')}</dd>
-                      </>
-                    )}
-                  </dl>
-                  {!hubActive && st.kind === 'custom-pst' && (
-                    <div className="detail-card-foot">
-                      <span className="grow">installed in your stations folder</span>
-                      <Key size="sm" kind="danger" onClick={() => setAsk('uninstall')}>
-                        Uninstall…
-                      </Key>
-                    </div>
-                  )}
-                  {isRemote && isCustomHubPst(st) && (
-                    <div className="detail-card-foot">Custom .pst stations are read-only on a remote hub.</div>
-                  )}
-                </div>
+                )}
               </div>
             </div>
           </section>

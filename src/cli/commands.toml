@@ -468,8 +468,8 @@ group = "Hubs"
 [[command]]
 id = "hub.remove"
 name = "hub remove"
-args = "<hub>"
-desc = "Take a hub off the list; its files stay on disk"
+args = "<hub> [--dry-run] [--yes]"
+desc = "Take a hub off the list; its files stay on disk. The packages only it brought go too, on a yes"
 group = "Hubs"
 
 # ── Paperboat ──

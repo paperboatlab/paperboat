@@ -44,6 +44,7 @@ import {bridge} from './bridge.ts';
 import {Apps} from './Apps.tsx';
 import {useUpdates} from './Updates.tsx';
 import {VersionButton} from './VersionButton.tsx';
+import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
 import type {AutoUpdate} from './update.ts';
 import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
 import {useScreenshot} from '@paperboatlab/ui/annotate';
@@ -78,6 +79,7 @@ const first: Goto = {
   hubs: query.get('hubs') === '1' || undefined,
 };
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+const UNSEEN = {visibility: 'hidden'} as const;
 
 export function App({settings: loaded}: {settings: LoadedSettings}) {
   const {scope, scopeKey, recentHubs, client, localClient, connectivity, authRequired, localHubMissing, localHubNotHub, connectRecent} =
@@ -96,7 +98,12 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const [hubManagerOpen, setHubManagerOpen] = useState(() => Boolean(first.hubs));
   const [search, setSearch] = useState(false);
   const [line, setLine] = useState<string | null>(null); // a command for the Console to fill in
-  const [about, setAbout] = useState<{paperboat: string; channel: string; daemon: {version: string} | null} | null>(null);
+  const [about, setAbout] = useState<{
+    paperboat: string;
+    channel: string;
+    daemon: {version: string} | null;
+    release_page?: string | null;
+  } | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [settings, setSettings] = useState<string | null>(null); // the page Settings is open on
   const toChannel = useRef(false); // Settings was opened by the channel part of the version button
@@ -141,10 +148,19 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     }
   }, [daemon, show]);
 
-  const loadAbout = useCallback(
-    () => void localClient.run('about').then(j => j.state === 'done' && setAbout(j.result as typeof about)),
-    [localClient],
-  );
+  // asked again after whatever can change it, the answers come in any order: an older one never replaces a newer one, and
+  // each is taken as `about` says it, not after the lists `run` reads again (pb#788)
+  const abouts = useRef({asked: 0, taken: 0});
+  const loadAbout = useCallback(() => {
+    const n = ++abouts.current.asked;
+    void localClient.run('about', {
+      onDone: j => {
+        if (j.state !== 'done' || n < abouts.current.taken) return;
+        abouts.current.taken = n;
+        setAbout(j.result as typeof about);
+      },
+    });
+  }, [localClient]);
   useEffect(loadAbout, [loadAbout]);
   const shownNow = useRef(toasts);
   shownNow.current = toasts;
@@ -210,6 +226,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     picked?.focus({focusVisible: true} as FocusOptions);
   }, [settings]);
   const openAbout = () => (loadAbout(), setAboutOpen(true));
+  const releaseNotes = releasePage(about?.release_page, PAPERBOAT_REPO); // the installed version's page on GitHub (#750)
   const openDocs = () => bridge().openDocs(about?.paperboat ?? PAPERBOAT_VERSION);
 
   // Screenshot and annotate (the kit's, in Ctrl K): the window to the clipboard or annotated; no folder to save into.
@@ -446,13 +463,28 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
                               {value: 'beta', label: 'Beta'},
                               {value: 'dev', label: 'Dev'},
                             ]}
-                            onChange={ch => void localAct(`channel ${ch}`, `Channel ${ch}`, {quiet: true}).then(loadAbout)}
+                            onChange={ch => void localAct(`channel ${ch}`, `Channel ${ch}`, {quiet: true, onDone: loadAbout})}
                           />
                         </SettingRow>
+                        {/* what no answer has said yet holds its room, unseen: nothing moves when it comes (pb#788) */}
                         <SettingRow
                           label="Version"
-                          hint={about ? `paperboat ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : undefined}
+                          hint={
+                            <span style={about ? undefined : UNSEEN}>
+                              paperboat {about?.paperboat ?? PAPERBOAT_VERSION} · paperboatd{' '}
+                              {about ? (about.daemon?.version ?? 'not running') : PAPERBOAT_VERSION}
+                            </span>
+                          }
                         >
+                          <Key
+                            size="sm"
+                            kind="quiet"
+                            icon="link-external"
+                            style={releaseNotes ? undefined : UNSEEN}
+                            onClick={() => releaseNotes && void window.open(releaseNotes, '_blank', 'noreferrer')}
+                          >
+                            Release notes
+                          </Key>
                           <Key size="sm" icon="cloud-download" onClick={checkUpdates}>
                             Check for updates
                           </Key>
