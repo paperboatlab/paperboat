@@ -20,10 +20,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ (github.ref_type == 'tag' || github.event_name == 'merge_group') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # a Launcher e2e test that fails at random (twice on main, between passing runs): off a pull request's run, in `linux-slow`
-  E2E_AT_RANDOM: "channels: beta offers the newest release"
-
 jobs:
   # `npm run check`, as run before a commit: format (Biome, clang-format), lint (Biome) and the TypeScript type check.
   # Lint warnings are a baseline to work down and don't fail it; errors do.
@@ -464,7 +460,7 @@ jobs:
       - name: launcher e2e on Electron against build/paperboat, half ${{ matrix.shard }}
         run: |
           npm run build -w @paperboat/launcher
-          npm run e2e -w @paperboat/launcher -- --shard=${{ matrix.shard }}/2 --grep-invert "$E2E_AT_RANDOM"  # its own Xvfb, in the sandbox
+          npm run e2e -w @paperboat/launcher -- --shard=${{ matrix.shard }}/2  # its own Xvfb, in the sandbox
   # the container tests in two halves of about the same time (20 minutes together)
   linux-container:
     name: linux containers (${{ matrix.shard }}/2)
@@ -527,7 +523,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/images.tar
           key: ${{ steps.images.outputs.cache-primary-key }}
-  # What runs against the build and is too long, or fails at random, for a pull request.
+  # What runs against the build and is too long for a pull request.
   linux-slow:
     name: linux slow
     if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
@@ -548,26 +544,13 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
-      - id: build
-        run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+      - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       # the pbr service streams a 300 MB results file as columns frames with flat memory (paperboat#587)
       - name: pbr service, a 300 MB file
         run: scripts/sandbox.sh -- build/tests/paperboat_pbr_service_tests "[large]"
-      # from here each runs whatever failed before it, so that one failure doesn't hide another
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      - name: the launcher e2e test that fails at random
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          npm run build -w @paperboat/launcher
-          npm run e2e -w @paperboat/launcher -- --grep "$E2E_AT_RANDOM"
       # a one-hour run is drawn whole and zoomed within its limits (paperboat#589). They are a Release build's: a build
-      # folder and a ccache of its own, apart from the Debug ones above and the other jobs'
+      # folder and a ccache of its own, apart from the Debug ones above and the other jobs'. It runs whatever failed
+      # before it, so that one failure doesn't hide another
       - id: ccache-release
         if: ${{ !cancelled() }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
