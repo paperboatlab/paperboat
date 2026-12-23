@@ -2,7 +2,7 @@
 
 Keep the files of a project together with their history, and share them.
 
-A hub is an ordinary folder that Paperboat knows by name. It holds whatever the project needs: notes, scripts, models, flows, measurements. Two things set it apart from other folders. Every app can open it, so the script you save in Julix is there in Malachite and Simplicial. And it keeps its history: every time you save in Malachite, the hub records a version, and you can bring back one file or everything as it was.
+A hub is an ordinary folder that Paperboat knows by name. It holds whatever the project needs: notes, scripts, models, flows, measurements. Two things set it apart from other folders. Every app can open it, so the script you save in Julix is there in Malachite and Simplicial. And it keeps its history: while Malachite has the hub open, it records versions of the files, and you can bring back one file or everything as it was.
 
 Make one hub for each project or course. Nothing is locked in: the files stay plain files, and you can copy, back up or open them with any program. Hubs come with [Malachite](pb:malachite/index), so install it first.
 

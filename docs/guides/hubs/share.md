@@ -1,47 +1,73 @@
 # Share a hub
 
-Share a hub when someone else should use it from their browser. It is served on this computer only, on `127.0.0.1:30470`, with one sign-in.
+When you share a hub, other people work in it from their browser, with nothing to install. They see your files, edit notes, scripts, models and flows together with you, and see who has which file open. The hub stays on your computer, and it is shared for as long as the command runs.
 
 > [!note] Picture: paperboat-share-hub
-> **Shows:** the shared hub in the browser after signing in.
-> **State:** as above, signed in as Mei; the page that lists the hub's apps.
+> **Shows:** a shared hub in the browser of a guest.
+> **State:** the hub **Furuta Lab** with the folder `arm-motor`, shared with `paperboat share`; opened in two browsers, by Mei and by Tomas, both with the note `arm-motor.md` open in Malachite.
 > **Crop:** the browser page.
-> **Alt:** The page of the shared hub Furuta Lab with its apps.
-> **Caption:** After signing in, the guest chooses an app. The files are yours, on your computer.
+> **Alt:** Malachite in a browser with the note arm-motor open and, in the bar, the disc of a second person.
+> **Caption:** Tomas sees the hub of Mei in his browser. The disc in the bar shows that both have the note open.
 
 ## Before you start
 
-You need Malachite and Simplicial installed, and Node.js 22.18 or newer. Julix and Articula are shared too if installed and their versions support sharing.
+Malachite and Simplicial must be [[guides/install/add-an-app|installed]], because they serve the hub. Julix and Articula are shared as well when you have them.
 
-> [!warning] Running code
-> With `--run-code`, anyone who signs in can run any code on this computer as your user. Give the code only to people you trust with this computer.
+A shared hub answers on this computer only, at `127.0.0.1`. Guests reach it through an SSH connection, a safe tunnel into your computer. So each guest needs a login here, or on a server where you keep the hub and share it from.
 
-## Steps
+## Share it
 
-1. In a terminal, run `paperboat share <hub folder>`.
-2. Note the **Developer code**. A terminal shows it spoken; otherwise the command says which file holds it.
-3. Give the other person an SSH login on this computer. On their own computer they run:
+Type `paperboat share` with the hub's folder. The command goes on running; {kbd}`Ctrl C` ends the sharing with everything it started.
+
+```text
+$ paperboat share ~/Documents/paperboat/"Furuta Lab"
+Shared hub http://127.0.0.1:30470/h/h_my0nhgz65d3f7adb/
+Developer code <five groups of five letters>
+```
+
+Every guest needs two things: the address after *Shared hub* and the developer code. The code stays the same the next time you share this hub. Capitals, dashes and spaces don't matter when a guest types it.
+
+## Let a guest in
+
+1. The guest opens the tunnel on their own computer and leaves it running:
 
    ```sh
-   ssh -N -L 30470:127.0.0.1:30470 <user>@<this computer>
+   ssh -N -L 30470:127.0.0.1:30470 mei@lab-computer
    ```
 
-4. Give them the address the command printed, `http://127.0.0.1:30470/h/<hub id>/`, and the code.
+   `mei@lab-computer` stands for the login and the name of your computer.
+2. They open the address in a browser. The page asks for the **Code** and **Your name**.
+3. After **Continue**, Malachite opens on the hub. A click on a flow opens it in Simplicial, and {kbd}`Alt A` lists all the apps.
 
-## What you see when it worked
+A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher to the hub]] instead of using a browser. A sign-in lasts a week.
 
-The page asks for the code and a display name, then shows the hub's apps. A sign-in lasts a week.
+## Let guests run code
 
-## Variations
+Guests read and change files, check models and run flows. Scripts, cells and simulations of models run for them only when you share with `--run-code`:
 
-- **Run code.** Add `--run-code` to let guests run Julia and Modelica. Example hubs refuse it.
-- **Another port.** Set `PAPERBOAT_SHARE_PORT`.
+```text
+$ paperboat share ~/Documents/paperboat/"Furuta Lab" --run-code
+Shared hub http://127.0.0.1:30470/h/h_my0nhgz65d3f7adb/
+Running code is on: anyone who signs in can run any code on this computer, as your user.
+Give the code only to people you trust with this computer.
+Developer code <five groups of five letters>
+```
 
-## If it doesn't work
+> [!warning] Only for people you trust with the computer
+> Code that a guest runs can read, change and delete all your files, not only those of the hub.
 
-- The page is refused through a proxy or a tunnel with its own address: the share answers only to `127.0.0.1:30470`. Forward the same port, as above.
-- *Julix is not shared. Update Julix to share it.*: update that app.
+One Julia runs for the whole hub, so everybody sees the same variables and who started a run. An example that is open read-only can't be shared with `--run-code`.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| *Julix is not shared. Update Julix to share it.* | The installed version can't share yet. [[guides/install/update\|Update the app]] |
+| *Choose a registered hub folder.* | The folder isn't a hub, or it isn't on your list. [[guides/hubs/create\|Make or add it]] first |
+| *address already in use* | Another hub is shared at the moment, or a program holds port 30470. Set another port with `PAPERBOAT_SHARE_PORT=30480 paperboat share …`, and use it in the tunnel too |
+| The browser gets no page at an address of your own, such as a proxy's | The share answers to `127.0.0.1` and its port only. Use the tunnel, with the same port at both ends |
 
 ## See also
 
-- [Connect to a remote hub](connect-remote.md)
+- **Topics:** [[guides/hubs/connect-remote|Connect to a remote hub]], [[guides/hubs/organise|Rename, move or remove a hub]]
+- **Reference:** [[reference/commands|Commands]]

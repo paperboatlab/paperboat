@@ -1,36 +1,53 @@
 # Connect to a remote hub
 
-Use this to work on a hub that someone else shares.
+A remote hub is a hub that somebody else shares from their computer or from a server. Connect the Launcher to it, and its apps open in windows on your desktop as if the files were here. The files stay on the other computer, and the code runs there too.
+
+You need the address of the hub and its developer code from the person who shares it. [[guides/hubs/share|Share a hub]] shows their side.
 
 > [!note] Picture: paperboat-connect-remote-dialog
-> **Shows:** the dialog Connect to remote hub.
-> **State:** the address `https://hub.example.org/h/furuta-lab`, the label `Furuta Lab (lab server)`, a code (dots) and the name Mei typed.
+> **Shows:** the dialog Connect to remote hub, filled in.
+> **State:** the address `https://hub.example.org/h/furuta-lab`, the label `Furuta Lab (lab server)`, the made-up code `amber-comet-delta` and the name Mei typed.
 > **Crop:** the dialog.
-> **Alt:** The dialog with an address, a label, a developer code and a name.
-> **Caption:** Paste the address you were given. The label is only for your own list.
+> **Alt:** The dialog with the address, a label, the developer code and a name.
+> **Caption:** The label is only for your own list. The name is what the others see.
 
-## Steps
+## Connect
 
-1. Click the hub pill in the Launcher.
-2. Press **Connect to remote hub…**.
-3. Paste the hub's address, for example `https://host/h/<hub id>`.
-4. Type a label (or leave it empty), the developer code and the name the others see.
+1. In the Launcher, click the button in the middle of the bar. In the Hubs window press **Connect to remote hub…**, the last of the three keys above the list.
+2. Paste the address. It ends in `/h/` and the hub's number or name.
+3. Type a label for your list, or leave it empty.
+4. Type the developer code. A field for your name appears below it.
 5. Press **Connect**.
 
-## What you see when it worked
+The hub is now under **Remote hubs** in the list and in use: the bar shows its name and address. If the other person gave you an SSH tunnel, open it first, and use the address with `127.0.0.1`.
 
-The hub is under **Remote hubs** and its pages open. Each app card opens the app on the remote hub.
+## Work in it
 
-## Variations
+**Open** on the **Apps** page opens an app on the remote hub. You see in the window's bar who else is there. Several people can type in one note or script at a time.
 
-- **Sign in again**: **Sign in…**. **Try again** retries a failed connection.
-- **Forget it**: **Forget…** removes the saved address from your computer. Nothing on the server changes.
+Everything that would change the other computer is off in the Launcher: installing and removing apps and packages, stopping runtimes, renaming stations. The **Console** runs only commands that read:
 
-## If it doesn't work
+| Command | What it shows |
+| --- | --- |
+| `about` | The versions on the server |
+| `app list`, `runtime list`, `station list`, `example list` | What is there |
+| `runtime ps` | What computes for this hub |
+| `package status`, `package check` | The packages of this hub |
+| `hub show` | What the hub holds |
 
-- On a remote hub, install, stop and update are off, and the Console runs only commands that read.
+## Leave it
+
+**Close hub** in the Hubs window goes back to your own computer; the hub stays in the list. **Forget…** removes the saved address. Nothing changes on the server.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| **Sign in…** appears on the hub | The sign-in is over after a week, or the code has changed. Press it and type the code again |
+| The hub doesn't answer | The other person has stopped sharing, or the tunnel is closed. Then press **Try again** |
+| *Julix isn't shared on this hub* | The app isn't installed there, or its version can't share |
 
 ## See also
 
-- [Share a hub](share.md)
-- [Hubs](../../concepts/hubs.md)
+- **Topics:** [[guides/hubs/share|Share a hub]], [[guides/hubs/open|Open and close a hub]]
+- **Reference:** [[reference/launcher#connect-to-remote-hub|The dialog Connect to remote hub]]
