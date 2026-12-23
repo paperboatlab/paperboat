@@ -669,12 +669,12 @@ function Developer({
   const {scopeKey, scopeEpoch} = useHubScope();
   const apps = useStore(client, s => s.apps);
   // who takes a kind, named once: the app, the runtime, or Paperboat itself
-  const who = (by: string) =>
-    by === 'paperboat'
-      ? 'Paperboat'
-      : by.startsWith('runtime ')
-        ? `${by.slice('runtime '.length)} runtime`
-        : apps.find(a => a.name === by)?.label || by;
+  const who = (by: string) => {
+    if (by === 'paperboat') return 'Paperboat';
+    const [what, name] = by.split(' ');
+    if (what === 'runtime') return `${name} runtime`;
+    return apps.find(a => a.name === name)?.label || name;
+  };
   const epochRef = useRef(scopeEpoch);
   epochRef.current = scopeEpoch;
   const [doctor, setDoctor] = useState<{problems: DoctorFinding[]; fixed: string[]} | null>(null);
