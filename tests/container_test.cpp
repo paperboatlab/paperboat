@@ -828,6 +828,30 @@ TEST_CASE("module build: a copy of the sources read-only, as the user; the modul
   CHECK((!fs::exists(d.root / "home" / "tmp") || fs::is_empty(d.root / "home" / "tmp")));
 }
 
+TEST_CASE("module build: a link that stays in the station's folder is followed, and so is a folder reached through one", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  fake_build_runtime(d.extra, stand_in_image());
+  d.start();
+  const fs::path station = a_station(d);
+  fs::create_directories(station / "src");
+  fs::rename(station / "main.cpp", station / "src" / "main.cpp");
+  fs::create_symlink("src/main.cpp", station / "main.cpp");  // a file
+  fs::rename(station / "domain", station / "shared");
+  fs::create_directory_symlink("shared", station / "domain");  // domain/ itself
+  fs::create_symlink(station / "src" / "main.cpp", station / "shared" / "again.cpp");  // named from the root
+  const auto built = [&](const fs::path& given) {
+    const auto r = module_build(d, {given.string(), "--to", (d.root / "out").string()});
+    INFO(given << ": " << r.stderr_text << d.log());
+    REQUIRE(r.exit_code == 0);
+    std::ifstream m(d.root / "out" / "station.wasm");  // the stand-in's module is the main.cpp it was given
+    CHECK(std::string(std::istreambuf_iterator<char>(m), {}) == "int main() { return 0; }\n");
+  };
+  built(station);
+  fs::create_directory_symlink(station, d.root / "through");
+  built(d.root / "through");
+}
+
 // paperboat#452: the web part of each toolkit the module links, which the image bundles beside the toolkit's library,
 // goes to the paperboat home as web-parts/<name>@<version>/, where the app that runs the module (Simplicial's page
 // server) lists it, as an installed toolkit's; an earlier one of that version is replaced, the module's folder holds none.

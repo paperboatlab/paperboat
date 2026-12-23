@@ -39,7 +39,6 @@ struct HubConfig {
   std::string keep = kDefaultKeep;  // 90d | 1y | always
   std::string ignore = kDefaultIgnore;
   int schema = kSchema;
-  bool inherit_user = true;
   std::string notice;  // not empty: hub.toml isn't strict TOML, and only its top-level settings were read (why)
 };
 
