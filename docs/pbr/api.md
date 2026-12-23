@@ -233,6 +233,21 @@ when its file has changed, so what is copied in or removed from outside is seen 
 `GET kinds` answers `{ kinds: [registry entry] }` and `GET kinds/{kind}` one entry: the kind's registry file as JSON
 (section 5). `GET limits` answers the limits (section 6).
 
+### 2.9 The command line
+
+`paperboat pbr <command>` asks the same routes, through paperboatd's service when it runs and else in its own process;
+`--json` prints a route's answer.
+
+| Command | Routes |
+| --- | --- |
+| `pbr inspect <file>`, `pbr check <file>`, `pbr kinds` | `head`, `parts`, `state`, `edits`; `check`; `kinds` |
+| `pbr edit <file> --title <text> --description <text>` | `PATCH file` |
+| `pbr edit <file> --ops <ops.json> [--summary <text>]` | `POST edit`; the file (or `-`, the input) holds the `ops` array |
+| `pbr edit <file> --undo [<edit>]` | `POST undo` |
+| `pbr find [<folder>] [--deep] [--kind] [--app] [--source] [--state] [--since] [--until] [--edited]` | `GET find` |
+
+Every change takes `--note`, and its mark names `paperboat` as the app. A file under `.paperboat/` is not changed.
+
 ## 3. The edit mark in the API
 
 The ops, the words of a `summary`, what a subset keeps and the undo records are in [results.md](results.md)

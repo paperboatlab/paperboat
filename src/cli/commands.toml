@@ -401,6 +401,20 @@ name = "pbr kinds"
 desc = "The .pbr kinds Paperboat knows, from the kinds registry"
 group = "Paperboat"
 
+[[command]]
+id = "pbr.edit"
+name = "pbr edit"
+args = "<file.pbr> (--title <text> | --description <text> | --ops <ops.json> | --undo [<edit>]) [--note <text>] [--summary <text>]"
+desc = "Change a results file, leaving an edit mark, or undo a change"
+group = "Paperboat"
+
+[[command]]
+id = "pbr.find"
+name = "pbr find"
+args = "[<folder>] [--deep] [--kind <kind>] [--app <app>] [--source <path>] [--state <state>] [--since <time>] [--until <time>] [--edited]"
+desc = "The .pbr files in a folder, newest first"
+group = "Paperboat"
+
 # ── Hubs (owned by paperboat; metadata lives in .paperboat/hub.toml) ──
 [[command]]
 id = "hub.list"
