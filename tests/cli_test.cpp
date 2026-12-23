@@ -3115,6 +3115,16 @@ std::string slurp(const fs::path& f) {
   ss << in.rdbuf();
   return ss.str();
 }
+// A package's manifest goes where the package goes (a shared hub's people read it, a .pbpkg carries it): it names neither
+// the folder it was made in, nor where its files came from, nor the home.
+void names_no_place(const fs::path& package, std::vector<fs::path> places) {
+  const std::string text = slurp(package / "paperboat-package.toml");
+  REQUIRE_FALSE(text.empty());
+  places.push_back(kHome);
+  if (const char* home = std::getenv("HOME"); home && *home) places.emplace_back(home);
+  for (const auto& p : places)
+    for (const auto& at : {p, fs::weakly_canonical(p)}) CHECK_THAT(text, !ContainsSubstring(at.string()));  // macOS: /var is /private/var
+}
 json addons(const std::string& kind = "") {
   std::vector<std::string> args = {"addon", "list", "--json"};
   if (!kind.empty()) args.insert(args.begin() + 2, kind);
@@ -4542,6 +4552,7 @@ TEST_CASE("package new: a manifest to start from, that reads", "[cli][package-in
   const auto j = json::parse(cli({"package", "info", "--from", (to / "mytools").string(), "--json"}).stdout_text);
   CHECK(j["name"] == "mytools");
   CHECK(j["version"] == "0.1.0");
+  names_no_place(to / "mytools", {to});
   CHECK(cli({"package", "new", "mytools", "--to", to.string()}).exit_code == 2);  // never over one that is there
   CHECK(cli({"package", "new", "My Tools", "--to", to.string()}).exit_code == 2);
 }
@@ -5964,12 +5975,16 @@ TEST_CASE("package make: your files grouped by the kind that takes them, a manif
   CHECK(j["addons"][0]["name"] == "mytools");
   CHECK(j["addons"][1]["kind"] == "runtime");
   CHECK(j["addons"][1]["name"] == "tinyrt");
+  names_no_place(pkg, {to, mine});
 
-  r = cli({"package", "install", "--from", pkg.string()});
+  // the manifest's own command, run in the folder; what is recorded is the folder
+  r = cli({"package", "install", "--from", "."}, {}, {}, pkg);
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   CHECK_THAT(slurp(log), ContainsSubstring("kit install mytools --path " + (pkg / "demo-kit").string()));
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt"));
+  for (const auto& row : json::parse(cli({"package", "list", "--json"}).stdout_text))
+    if (row["name"] == "mytools") CHECK(fs::path(row["source"].get<std::string>()).filename() == "mytools");
   REQUIRE(cli({"package", "remove", "mytools"}).ok());
   remove_app("demo");
 }
@@ -6129,6 +6144,8 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   CHECK(t["name"].value_or(std::string()) == "Pump study");
   CHECK(t["packages"]["mytools"]["path"].value_or(std::string()) == "packages/mytools");
   CHECK(t["packages"]["other"]["path"].value_or(std::string()) == "packages/other");
+  names_no_place(hub / "packages" / "mytools", {hub, mine});
+  names_no_place(hub / "packages" / "other", {hub, mine});
   // the hub's check sees them
   const json c = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
   REQUIRE(c.size() == 2);
