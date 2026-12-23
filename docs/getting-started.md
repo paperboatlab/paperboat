@@ -38,8 +38,8 @@ Julix opens in its own window, on its Start page. The Start page is the same in 
 ## 5. Open a folder and write a script
 
 1. Press **Open folder…** and choose an empty folder.
-2. Press **New script** ({kbd}`Ctrl N`).
-3. Type this line:
+2. Press {kbd}`Ctrl N`, keep the name `untitled.jl` and press **Create**.
+3. Below the lines already there, type this line:
 
    ```julia
    y = [sin(t) for t in 0:0.1:10]
