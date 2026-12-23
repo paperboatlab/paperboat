@@ -13,6 +13,12 @@ Use this for a toolkit, a set of libraries, examples or anything an index offers
 
 A notification says what was installed. It is now on **Installed**.
 
+> [!note] Screenshot placeholder: paperboat-packages-available
+> **Shows:** the Packages page on Available with one package chosen.
+> **State:** the search field holds "control"; the control toolkit is chosen and not installed.
+> **Label:** 1 Available; 2 the search field; 3 the package list; 4 what it brings; 5 Install.
+> **Crop:** whole window 1440x900. Light and dark.
+
 ## Variations
 
 - **In a terminal.** `paperboat package search <text>`, then `paperboat package install <name>`. `--dry-run` shows the plan. `<name>@<range>` picks a version; `--pre` allows pre-releases.

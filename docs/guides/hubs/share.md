@@ -20,6 +20,12 @@ You need Malachite and Simplicial installed, and Node.js 22.18 or newer. Julix a
 
 The page asks for the code and a display name, then shows the hub's apps. A sign-in lasts a week.
 
+> [!note] Screenshot placeholder: paperboat-hubs-share-terminal
+> **Shows:** a terminal after paperboat share, then the sign-in page in a browser.
+> **State:** a hub with Malachite and Simplicial shared, without --run-code.
+> **Label:** 1 the address; 2 the developer code; 3 the sign-in form.
+> **Crop:** the two windows side by side. Light and dark.
+
 ## Variations
 
 - **Run code.** Add `--run-code` to let guests run Julia and Modelica. Example hubs refuse it.

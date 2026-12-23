@@ -14,6 +14,12 @@ Use this to reuse your own scripts, models or blocks, or to share them.
 
 The package folder is made. With install on, a notification offers **Save as .pbpkg**, one file to share.
 
+> [!note] Screenshot placeholder: paperboat-packages-make-dialog
+> **Shows:** the Make a package dialog.
+> **State:** a folder with two .jl files and one .csv is chosen; the name is my-tools; Install it for me now is on.
+> **Label:** 1 the folder; 2 the file list with the greyed .csv; 3 Name; 4 License; 5 It becomes.
+> **Crop:** the dialog. Light and dark.
+
 ## Variations
 
 - **In a terminal.** `paperboat package make <name> <file>… [--to <folder> | --hub <hub folder>] [--license <spdx>]`. Add `--dry-run` to write nothing.

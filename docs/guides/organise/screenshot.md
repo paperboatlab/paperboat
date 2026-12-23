@@ -14,6 +14,12 @@ Take a picture of an app window, mark it up and copy or save it.
 
 The picture is on the clipboard, or in `screenshots/` of the open folder with a scene file beside it.
 
+> [!note] Screenshot placeholder: paperboat-organise-annotate-window
+> **Shows:** the annotate window over a dimmed app.
+> **State:** the Julix window captured, with one number and one arrow placed.
+> **Label:** 1 the tools; 2 the marks list; 3 Copy; 4 Save; 5 Retake.
+> **Crop:** whole window 1440x900. Light and dark.
+
 ## Variations
 
 - **Quick copy.** Choose **Screenshot the window to the clipboard**: no dialog.

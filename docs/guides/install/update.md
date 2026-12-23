@@ -15,6 +15,12 @@ Do this to get the newest version on your channel.
 
 **About** shows the new versions.
 
+> [!note] Screenshot placeholder: paperboat-install-update-restart
+> **Shows:** the Restart for Paperboat dialog.
+> **State:** an update has just been installed while one app is running.
+> **Label:** 1 the list of what a restart ends; 2 Restart now; 3 When none run; 4 Cancel.
+> **Crop:** the dialog. Light and dark.
+
 ## Variations
 
 - **In a terminal.** `paperboat update` says if there is a newer version. `paperboat update --install` downloads the packages, checks each against the release's SHA-256 and installs them. `paperboat app update <app>` updates one app.

@@ -11,6 +11,12 @@ Use this to go from one app to another on the same folder or hub.
 
 The window turns into the other app, or a new window opens, as your setting says.
 
+> [!note] Screenshot placeholder: paperboat-organise-file-preview
+> **Shows:** the preview of another app's file over Julix.
+> **State:** a hub open in Julix; a .psf file clicked in Files with the setting Preview first.
+> **Label:** 1 the file name; 2 read only; 3 Open in Simplicial; 4 Close.
+> **Crop:** whole window 1440x900. Light and dark.
+
 ## Variations
 
 - **Click another app's file** in Files. It first shows as a preview with **Open in <app>**, unless your setting is **Straight to the app**.
