@@ -1,0 +1,3 @@
+kind,name,value,type,unit,path,description
+parameter,motor.J,0.0125,f64,kg.m2,,Inertia
+parameter,motor.k,0.05,f64,,,Motor constant

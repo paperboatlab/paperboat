@@ -1,0 +1,54 @@
+format = "paperboat"
+kind = "results"
+version = "1.0"
+kind_version = "1.0"
+state = "complete"
+created = 2026-12-09T12:00:00Z
+title = "Motor"
+
+[origin]
+app = "simplicial"
+
+[[part]]
+path = "parameters.csv"
+type = "text/csv"
+bytes = 131
+sha256 = "514130977328fd249e73e142e8552d80d7e32fb9a0f160d9fea748cfa557c3d0"
+role = "parameters"
+
+[[part]]
+path = "tables/main.csv"
+type = "text/csv"
+bytes = 134
+sha256 = "a34b81abd605afa827b7804a3b792e3b8a9edfeb4c48acff7aebdcc105526cf6"
+role = "table"
+
+[results.run]
+status = "finished"
+start = 0.0
+stop = 0.5
+
+[[results.table]]
+id = "main"
+part = "tables/main.csv"
+kind = "variable"
+rows = 6
+
+[[results.signal]]
+id = "motor.w"
+table = "main"
+unit = "rad/s"
+display_unit = "rpm"
+description = "Angular velocity"
+
+[[results.signal]]
+id = "motor.i"
+table = "main"
+unit = "A"
+description = "Current"
+
+[[results.signal]]
+id = "motor.tau"
+table = "main"
+unit = "N.m"
+description = "Torque, the current negated"
