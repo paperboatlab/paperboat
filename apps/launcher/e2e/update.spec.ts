@@ -165,6 +165,7 @@ test('settings: automatic updates are off until asked, and never install on thei
   const auto = settings.getByRole('radiogroup', {name: 'Automatic updates'});
   await expect(auto.getByRole('radio', {name: 'Off'})).toBeChecked();
   await expect(settings).toContainText('Nothing installs on its own');
+  await expect(settings).toContainText('Off: still looks for a newer version, only to show it on the version button');
   await shot('settings');
   await page.keyboard.press('Escape');
 });
