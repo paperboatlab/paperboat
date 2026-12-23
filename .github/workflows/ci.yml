@@ -388,7 +388,7 @@ jobs:
         run: scripts/changed-test.sh  # what picks the jobs a pull request runs, with macOS's paste
       # --no-upgrade: the image has g++-14 and podman, and upgrading the compiler once took 14 minutes on a slow mirror.
       # The jobs that share the linux ccache install alike, so they build with one compiler
-      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev python3-scipy  # the system json: no download (pb#218); scipy reads the MAT export back (pb#589)
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - uses: ./.github/actions/cmake-downloads
       - if: matrix.shard == 1
         run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
@@ -401,6 +401,12 @@ jobs:
       # with Wasmtime's C API: the precompile cache's module host and its tests (pb#300)
       - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       - run: scripts/test.sh -d yes --order rand --rng-seed ${{ github.run_number }} --shard-count ${{ strategy.job-total }} --shard-index ${{ strategy.job-index }}
+      # scipy reads the MAT export back (pb#589): installed in one shard alone, which runs that case whether or not its
+      # share of the cases had it, and fails there without scipy
+      - if: matrix.shard == 1
+        run: |
+          sudo apt-get install -y --no-upgrade python3-scipy
+          REQUIRE_SCIPY=1 scripts/sandbox.sh -- build/tests/paperboat_pbr_tests -d yes "[scipy]"
       - if: ${{ !cancelled() }}
         run: ccache -s
       - if: ${{ always() && matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.ccache.outcome == 'success' }}
