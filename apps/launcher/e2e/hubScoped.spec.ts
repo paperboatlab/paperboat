@@ -10,7 +10,7 @@
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import {createRequire} from 'node:module';
 import type {AddressInfo} from 'node:net';
@@ -635,11 +635,13 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(true);
   expect(existsSync(join(hubA, 'stations', 'valve.pst'))).toBe(false);
 
-  await page.getByRole('button', {name: 'Delete…'}).click();
-  const delDlg = page.getByRole('dialog', {name: /Delete stations\/valve-v2\.pst/});
-  await delDlg.getByRole('button', {name: 'Delete'}).click();
+  await page.getByRole('button', {name: 'Move to trash…'}).click();
+  const delDlg = page.getByRole('dialog', {name: /Move stations\/valve-v2\.pst to the trash/});
+  await delDlg.getByRole('button', {name: 'Move to trash'}).click();
   await expect(stationsList).not.toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(false);
+  const trash = join(hubA, '.paperboat', 'trash');
+  expect(readdirSync(trash).map(id => existsSync(join(trash, id, 'stations', 'valve-v2.pst')))).toEqual([true]);
 
   // 3. Packages page: no bar of its own (the hub's name stands in the top bar); what is installed for the user is listed.
   await page.keyboard.press('Alt+3');

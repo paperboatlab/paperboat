@@ -118,7 +118,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     } catch (e) {
       show({
         ...toast('launcher.msg.station-file-failed', {
-          action: `Delete ${target.relPath}`,
+          action: `Move ${target.relPath} to the trash`,
           error: e instanceof Error ? e.message : String(e),
         }),
       });
@@ -273,7 +273,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                       Rename…
                     </Key>
                     <Key kind="danger" icon="trash" onClick={() => setAsk('uninstall')}>
-                      Delete…
+                      Move to trash…
                     </Key>
                   </>
                 )}
@@ -382,9 +382,9 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
             isCustomHubPst(st)
               ? {
                   help: HELP['uninstall-station'],
-                  title: `Delete ${st.relPath ?? st.name}?`,
-                  note: `Removes ${st.relPath ?? st.name} from ${scope.kind === 'local' ? scope.hub.name : 'this hub'}.`,
-                  ok: 'Delete',
+                  title: `Move ${st.relPath ?? st.name} to the trash?`,
+                  note: `It goes to the trash of ${scope.kind === 'local' ? scope.hub.name : 'this hub'}: Malachite can restore it.`,
+                  ok: 'Move to trash',
                   danger: true,
                   run: () => void deleteHubPst(st),
                 }

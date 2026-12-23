@@ -286,7 +286,7 @@
     {
       "id": "launcher.msg.station-deleted",
       "kind": "message",
-      "title": "Deleted {station}"
+      "title": "Moved {station} to the trash"
     },
     {
       "id": "launcher.msg.station-file-failed",

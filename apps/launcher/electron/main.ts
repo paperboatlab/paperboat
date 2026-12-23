@@ -30,12 +30,10 @@ import {fileURLToPath} from 'node:url';
 import {
   CliError,
   cliTransport,
-  deleteHubPstFile,
   discoverHubPstFiles,
   matchSavedRemoteHub,
   parseRemoteHubUrl,
   remoteHubPartition,
-  renameHubPstFile,
   type RemoteHubConnection,
 } from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
@@ -45,6 +43,7 @@ import {displayMediaGrant} from './displayMedia.ts';
 import {closeHubsOver, overDrawn, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
+import {renameHubStation, trashHubStation} from './hubStations.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
@@ -723,14 +722,14 @@ ipcMain.handle('hub:stations:rename', (e, hubPath: unknown, oldRelPath: unknown,
   const checked = validateOpenHubFolder(hubPath);
   if (!checked.ok) throw new Error(checked.message);
   if (typeof oldRelPath !== 'string' || typeof newRelPath !== 'string') throw new Error('Invalid station path');
-  return renameHubPstFile(checked.path, oldRelPath, newRelPath);
+  return renameHubStation(checked.path, oldRelPath, newRelPath);
 });
 ipcMain.handle('hub:stations:delete', (e, hubPath: unknown, relPath: unknown) => {
   launcherOnly(e);
   const checked = validateOpenHubFolder(hubPath);
   if (!checked.ok) throw new Error(checked.message);
   if (typeof relPath !== 'string') throw new Error('Invalid station path');
-  deleteHubPstFile(checked.path, relPath);
+  trashHubStation(checked.path, relPath);
   return {ok: true};
 });
 // after an update (pb#61): the new bundle starts once this one has quit; quitting closes every window as the

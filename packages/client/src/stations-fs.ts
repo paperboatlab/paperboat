@@ -1,17 +1,6 @@
 // Node-only hub metadata, overview fallback, and file-wise custom `.pst` station discovery.
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  unlinkSync,
-  writeFileSync,
-  type Dirent,
-  type Stats,
-} from 'node:fs';
-import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {existsSync, lstatSync, readdirSync, readFileSync, realpathSync, type Dirent, type Stats} from 'node:fs';
+import {basename, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {
   HUB_META_DIR,
   HUB_TOML_NAME,
@@ -32,22 +21,6 @@ function toPosix(p: string): string {
 function insideRoot(candidate: string, root: string): boolean {
   const rel = relative(root, candidate);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
-
-function parseIgnoreTokens(ignore: string): string[] {
-  return ignore
-    .split(/[\s,]+/)
-    .map(t => t.trim().replace(/^\/+/, '').replace(/\/+$/, ''))
-    .filter(Boolean);
-}
-
-function matchesIgnore(relPath: string, name: string, tokens: readonly string[]): boolean {
-  for (const tok of tokens) {
-    if (tok === name || tok === relPath || relPath.startsWith(`${tok}/`)) return true;
-    if (tok.startsWith('*.') && name.endsWith(tok.slice(1))) return true;
-    if (tok.endsWith('*') && (name.startsWith(tok.slice(0, -1)) || relPath.startsWith(tok.slice(0, -1)))) return true;
-  }
-  return false;
 }
 
 /** What a hub ignores when its hub.toml says nothing: Malachite's default, which `paperboat hub new` writes too. */
@@ -160,7 +133,7 @@ export function discoverHubPstFiles(
 ): DiscoveredPstStation[] {
   const resolved = resolveHubRoot(hubRoot);
   const root = resolved.ok ? resolved.root : realpathSync(resolve(hubRoot));
-  const ignoreTokens = parseIgnoreTokens(opts.ignore ?? (resolved.ok ? resolved.meta.ignore : ''));
+  const ignored = hubIgnoreTest(opts.ignore ?? (resolved.ok ? resolved.meta.ignore : ''), false);
   const maxDepth = opts.maxDepth ?? 8;
   const maxFiles = opts.maxFiles ?? 500;
   const includeAbs = opts.includeAbsolutePath ?? true;
@@ -180,8 +153,7 @@ export function discoverHubPstFiles(
       if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
       const full = join(dir, entry.name);
       const rel = toPosix(relative(root, full));
-      if (matchesIgnore(rel, entry.name, ignoreTokens)) continue;
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || ignored(rel, entry.isDirectory())) continue;
       if (entry.isDirectory()) {
         walk(full, depth + 1);
       } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.pst')) {
@@ -205,66 +177,6 @@ export function discoverHubPstFiles(
   };
   walk(root, 0);
   return out;
-}
-
-function validateRelativePstPath(hubRoot: string, relPath: string): {root: string; target: string; cleanRel: string} {
-  const checked = resolveHubRoot(hubRoot);
-  if (!checked.ok) throw new Error(`Not a valid hub (${checked.reason})`);
-  const cleanRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!cleanRel || cleanRel.includes('\0') || !cleanRel.toLowerCase().endsWith('.pst')) {
-    throw new Error('Station path must be a relative .pst file inside the hub');
-  }
-  const parts = cleanRel.split('/');
-  if (parts.some(p => !p || p === '.' || p === '..' || p.startsWith('.') || SKIP_DIRS.has(p))) {
-    throw new Error('Station path may not escape the hub or enter hidden folders');
-  }
-  const target = resolve(checked.root, ...parts);
-  if (!insideRoot(target, checked.root)) throw new Error('Station path escapes the hub');
-  return {root: checked.root, target, cleanRel: parts.join('/')};
-}
-
-/** Delete a custom `.pst` station file inside a hub (refuses symlinks and paths outside hub root). */
-export function deleteHubPstFile(hubRoot: string, relPath: string): void {
-  const {root, target, cleanRel} = validateRelativePstPath(hubRoot, relPath);
-  let st: Stats;
-  try {
-    st = lstatSync(target);
-  } catch {
-    throw new Error(`Station not found: ${cleanRel}`);
-  }
-  if (st.isSymbolicLink() || !st.isFile()) throw new Error(`Refusing to delete non-regular station file: ${cleanRel}`);
-  const real = realpathSync(target);
-  if (!insideRoot(real, root)) throw new Error('Station path escapes the hub');
-  unlinkSync(real);
-}
-
-/** Rename or move a custom `.pst` station file inside a hub (refuses overwrite, symlinks, and escapes). */
-export function renameHubPstFile(hubRoot: string, oldRelPath: string, newRelPath: string): DiscoveredPstStation {
-  const {root, target: oldTarget, cleanRel: oldClean} = validateRelativePstPath(hubRoot, oldRelPath);
-  const {target: newTarget, cleanRel: newClean} = validateRelativePstPath(hubRoot, newRelPath);
-  let st: Stats;
-  try {
-    st = lstatSync(oldTarget);
-  } catch {
-    throw new Error(`Station not found: ${oldClean}`);
-  }
-  if (st.isSymbolicLink() || !st.isFile()) throw new Error(`Refusing to rename non-regular station file: ${oldClean}`);
-  const realOld = realpathSync(oldTarget);
-  if (!insideRoot(realOld, root)) throw new Error('Station path escapes the hub');
-  if (oldClean !== newClean && existsSync(newTarget)) throw new Error(`Station already exists: ${newClean}`);
-  mkdirSync(dirname(newTarget), {recursive: true});
-  const realNewParent = realpathSync(dirname(newTarget));
-  if (!insideRoot(realNewParent, root)) throw new Error('Station destination escapes the hub');
-  writeFileSync(newTarget, readFileSync(realOld));
-  if (realOld !== newTarget) unlinkSync(realOld);
-  const nextSt = lstatSync(newTarget);
-  return {
-    name: basename(newTarget).slice(0, -4),
-    relPath: newClean,
-    path: newTarget,
-    size: nextSt.size,
-    modifiedAt: nextSt.mtime.toISOString(),
-  };
 }
 
 const MEDIA_EXTS = [
