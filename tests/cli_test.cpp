@@ -35,6 +35,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/ioctl.h>
 #include <poll.h>
 #include <sys/wait.h>
 #include <sys/ioctl.h>
@@ -117,6 +118,14 @@ TEST_CASE("help lists every command of the registry", "[cli]") {
   CHECK(n > 20);
   const auto j = json::parse(cli({"help", "--json"}).stdout_text);
   CHECK(j.size() == reg["command"].as_array()->size());  // the TUI's own commands too
+}
+
+TEST_CASE("share says what --run-code gives", "[cli]") {
+  const auto help = cli({"help", "share"});
+  REQUIRE(help.ok());
+  CHECK_THAT(help.stdout_text, ContainsSubstring("paperboat share <hub folder> [--run-code]\n"));
+  CHECK_THAT(help.stdout_text, ContainsSubstring("\n  --run-code  Guests may run code: Julia and Modelica, any code on this computer, as your user.\n"));
+  CHECK(cli({"share"}).exit_code == 2);
 }
 
 TEST_CASE("aliases are the same command", "[cli]") {
@@ -792,6 +801,26 @@ TEST_CASE("app check: an app adds to a word of paperboat's own only for a kind i
   INFO(i.stdout_text << i.stderr_text);
   CHECK(i.ok());
   CHECK(cli({"app", "uninstall", "hoster"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+// Malachite's `hub site` beside paperboat's `hub list` (P9): the app claims no word by it
+TEST_CASE("app check: a command under a word of paperboat's own needs no listing; one that is the word does", "[cli]") {
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path dir = app_folder("sited", 47268, "", "sited-go");
+  const auto with = [&](const std::string& name) {
+    std::ofstream(dir / "commands.toml") << "cli = \"bin/serve\"\n[[command]]\nid = \"sited.go\"\nname = \"sited-go\"\n"
+                                         << "[[command]]\nid = \"sited.extra\"\nname = \"" << name << "\"\n";
+    const auto r = cli({"app", "check", dir.string(), "--json"});
+    INFO(name << r.stdout_text << r.stderr_text);
+    return json::parse(r.stdout_text)["problems"];
+  };
+  CHECK(with("hub site") == json::array());
+  const json word = with("update");
+  REQUIRE(word.size() == 1);
+  CHECK_THAT(word[0].get<std::string>(), ContainsSubstring("lacks 'update'"));
   fs::remove_all(kHome);
 }
 
@@ -6653,6 +6682,151 @@ TEST_CASE("hub restore refuses a version that writes a link or a path that isn't
   }
 }
 
+namespace {
+
+// Each setting of a repository that names a program: how a repository gets it ($MARK is the program, which only makes the file
+// $OUT/ran; $F the repository's own file), and the plain git that shows it is live. `init` in place of a plain `git init` and commit.
+struct RepoSetting {
+  const char *name, *init, *give, *shows;
+};
+const RepoSetting kRepoSettings[] = {
+    {"a file system monitor", "", "git config core.fsmonitor \"$MARK\"", "git status"},
+    {"hooks", "",
+     "mkdir -p \"$OUT/hooks\"; for h in pre-commit prepare-commit-msg commit-msg post-commit post-index-change reference-transaction pre-auto-gc post-checkout post-merge; do cp \"$MARK\" .git/hooks/$h; cp \"$MARK\" \"$OUT/hooks/$h\"; done; git config core.hooksPath \"$OUT/hooks\"",
+     "git commit -q --allow-empty -m two"},
+    {"a clean filter", "", "git config filter.x.clean \"$MARK\"; echo '*.md filter=x' > .gitattributes", "echo more >> $F; git add -A || true"},
+    {"a smudge filter", "", "git config filter.x.smudge \"$MARK\"; echo '*.md filter=x' > .gitattributes", "rm $F; git checkout -q -- $F"},
+    {"a process filter", "", "git config filter.x.process \"$MARK\"; echo '*.md filter=x' > .gitattributes", "echo more >> $F; git add -A || true"},
+    {"a text conversion", "", "git config diff.x.textconv \"$MARK\"; echo '*.md diff=x' > .gitattributes", "echo more >> $F; git diff"},
+    {"an external diff", "", "git config diff.external \"$MARK\"", "echo more >> $F; git diff"},
+    // git starts a pager only on a terminal: `git var` says which program it would start there
+    {"a pager", "", "for k in core.pager pager.log pager.diff pager.status pager.commit; do git config $k \"$MARK\"; done", "sh -c \"$(git var GIT_PAGER)\""},
+    {"aliases", "", "for a in st add status commit log diff init ls-files cat-file rev-parse; do git config alias.$a \"!'$MARK'\"; done", "git st"},
+    {"included files", "",
+     "printf '[core]\\n\\tfsmonitor = %s\\n' \"$MARK\" > \"$HUB/more.cfg\"; git config include.path \"$HUB/more.cfg\"; git config 'includeIf.gitdir:**.path' \"$HUB/more.cfg\"",
+     "git status"},
+    {"a work tree set elsewhere", "",
+     "mkdir -p \"$OUT/elsewhere\"; echo x > \"$OUT/elsewhere/elsewhere.md\"; git config core.worktree \"$OUT/elsewhere\"; git config core.fsmonitor \"$MARK\"",
+     "git status"},
+    {"a .git that is a file", "git init -q -b main --separate-git-dir=\"$OUT/apart.git\"; git add -A; git commit -q -m one",
+     "test -f .git; git config core.fsmonitor \"$MARK\"", "git status"},
+    {"a submodule",
+     "mkdir -p \"$OUT/source\"; echo one > \"$OUT/source/i.md\"; git -C \"$OUT/source\" init -q -b main; git -C \"$OUT/source\" add -A; git -C \"$OUT/source\" commit -q -m one; "
+     "git init -q -b main; git add -A; git commit -q -m one; git -c protocol.file.allow=always submodule add -q \"$OUT/source\" inner; git commit -q -m inner",
+     "git -C inner config core.fsmonitor \"$MARK\"; git config diff.submodule diff; git config submodule.recurse true; git config status.submoduleSummary true", "git status"},
+};
+
+// `script` in sh in `cwd`, git as the person runs it there.
+void as_the_person(const fs::path& cwd, const fs::path& out, const fs::path& hub, const std::string& script) {
+  const std::string clean =
+      "for k in $(env | sed -n 's/^\\(GIT_[A-Za-z0-9_]*\\)=.*/\\1/p'); do unset $k; done; export GIT_CONFIG_NOSYSTEM=1 "
+      "GIT_AUTHOR_NAME=Ada GIT_AUTHOR_EMAIL=ada@lab GIT_COMMITTER_NAME=Ada GIT_COMMITTER_EMAIL=ada@lab; set -e; ";
+  const auto r = ProcessRunner::run_sync({"sh", "-c", clean + script}, cwd,
+                                         {{"MARK", (out / "mark.sh").string()}, {"OUT", out.string()}, {"HUB", hub.string()}, {"F", cwd == hub ? "n.md" : "s.md"}},
+                                         std::chrono::seconds(30));
+  INFO(script << "\n"
+              << r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+}
+
+}  // namespace
+
+TEST_CASE("hub history and restore: no setting of a repository in or around the hub is used", "[cli][hub-cli][hub-safe]") {
+  int i = 0;
+  for (const RepoSetting& s : kRepoSettings)
+    for (const bool nested : {false, true}) {
+      INFO(s.name << (nested ? ", in a repository in the hub" : ", in the hub's own repository"));
+      const HubSlate slate;
+      const HubFx h = make_hub("own-git-" + std::to_string(i++));
+      const fs::path out = h.base, ran = out / "ran", repo = nested ? h.dir / "sub" : h.dir;
+      put(out / "mark.sh", "#!/bin/sh\n: > '" + ran.string() + "'\n");
+      fs::permissions(out / "mark.sh", fs::perms::owner_all);
+      put(h.dir / "n.md", "one\n");
+      put(h.dir / "sub" / "s.md", "one\n");
+      as_the_person(repo, out, h.dir, *s.init ? s.init : "git init -q -b main; git add -A; git commit -q -m one");
+      const std::string v1 = save_version(h, "One");  // as Malachite 0.14 and before recorded it
+      as_the_person(repo, out, h.dir, s.give);
+      fs::remove(ran);
+      as_the_person(repo, out, h.dir, s.shows);
+      REQUIRE(fs::exists(ran));  // the setting is live: a plain git runs the program
+      fs::remove(ran);
+      put(h.dir / "n.md", "two\n");
+      put(h.dir / "sub" / "s.md", "two\n");
+
+      CHECK_FALSE(versions_of(h).empty());
+      CHECK_FALSE(fs::exists(ran));
+      const auto file = cli({"hub", "restore", h.id, v1, "n.md"});
+      INFO(file.stderr_text);
+      CHECK(file.ok());
+      CHECK_FALSE(fs::exists(ran));
+      const auto whole = cli({"hub", "restore", h.id, v1});
+      INFO(whole.stderr_text);
+      CHECK(whole.ok());
+      CHECK_FALSE(fs::exists(ran));
+      CHECK(slurp(h.dir / "n.md") == "one\n");  // the version's bytes
+      // a repository of its own keeps its files to itself; the hub's own repository changes nothing of what is kept
+      CHECK(slurp(h.dir / "sub" / "s.md") == (nested ? "two\n" : "one\n"));
+      CHECK_FALSE(fs::exists(h.dir / "elsewhere.md"));
+    }
+}
+
+TEST_CASE("hub restore: a repository made since the version is left to itself; no GIT_ variable and no git in the hub decide anything", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("own-git-env");
+  const fs::path out = h.base, ran = out / "ran", mark = out / "mark.sh", away = out / "away";
+  put(mark, "#!/bin/sh\n: > '" + ran.string() + "'\n");
+  fs::permissions(mark, fs::perms::owner_all);
+  put(h.dir / "n.md", "one\n");
+  const std::string v1 = save_version(h, "One");
+
+  put(h.dir / "fresh" / "f.md", "f\n");
+  as_the_person(h.dir / "fresh", out, h.dir, "git init -q -b main; git add -A; git commit -q -m one; git config core.fsmonitor \"$MARK\"");
+  put(h.dir / "empty" / "e.md", "e\n");
+  as_the_person(h.dir / "empty", out, h.dir, "git init -q -b main; git config core.fsmonitor \"$MARK\"");  // with no commit yet
+  for (const char* f : {"git", "bin/git"}) {
+    put(h.dir / f, "#!/bin/sh\nexec '" + mark.string() + "'\n");
+    fs::permissions(h.dir / f, fs::perms::owner_all);
+  }
+  put(h.dir / "n.md", "two\n");
+
+  const char* path = std::getenv("PATH");
+  const auto r = cli({"hub", "restore", h.id, v1, "n.md"}, {},
+                     {{"PATH", ".:bin:" + (h.dir / "bin").string() + ":" + (path ? path : "/usr/bin:/bin")},
+                      {"GIT_DIR", away.string()},
+                      {"GIT_WORK_TREE", away.string()},
+                      {"GIT_INDEX_FILE", (away / "index").string()},
+                      {"GIT_OBJECT_DIRECTORY", (away / "objects").string()},
+                      {"GIT_EXTERNAL_DIFF", mark.string()},
+                      {"GIT_CONFIG_PARAMETERS", "'core.fsmonitor'='" + mark.string() + "'"}},
+                     h.dir);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK_FALSE(fs::exists(ran));
+  CHECK_FALSE(fs::exists(away));
+  CHECK(slurp(h.dir / "n.md") == "one\n");
+  CHECK(slurp(h.dir / "fresh" / "f.md") == "f\n");
+  // neither folder is in any version
+  CHECK(hub_git(h, {"ls-tree", "--name-only", "HEAD", "--", "fresh", "empty"}).stdout_text.empty());
+}
+
+TEST_CASE("hub restore: a version a Git LFS filter made restores the file, not its pointer", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("own-git-lfs");
+  put(h.dir / "run.bin", "the first run\n");
+  save_version(h, "One");  // the folder and the history's Git are there
+  // what such a version holds, and where the filter keeps the bytes
+  const std::string oid = "0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100";
+  const fs::path kept = kHome / "hubs" / h.id / "git" / "lfs" / "objects" / "0f" / "0e" / oid;
+  put(kept, "the bytes the filter kept\n");
+  put(h.dir / "run.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:" + oid + "\nsize 26\n");
+  const std::string pointer = save_version(h, "Pointer");
+  put(h.dir / "run.bin", "the latest run\n");
+  const auto r = cli({"hub", "restore", h.id, pointer, "run.bin"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(h.dir / "run.bin") == "the bytes the filter kept\n");
+}
+
 TEST_CASE("hub history waits for the lock Malachite's History holds, and takes over one nobody holds", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("lock");
@@ -7824,7 +7998,289 @@ void index_entry(const fs::path& root, const std::string& name, const std::strin
       << "source = { git = \"https://example.org/" << name << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
 }
 
+void component_entry(const fs::path& root, const std::string& package, const std::string& package_version, const std::string& kind,
+                     const std::string& component, const std::string& component_version = "1.0.0") {
+  fs::create_directories(root / "packages" / package);
+  std::ofstream(root / "packages" / package / (package_version + ".toml"))
+      << "paperboat-package = 1\n[package]\nname = \"" << package << "\"\nversion = \"" << package_version
+      << "\"\ndescription = \"A package containing " << component << "\"\n"
+      << "[[addon]]\nkind = \"" << kind << "\"\nname = \"" << component << "\"\ndescription = \"The " << component
+      << " component\"\nsource = { git = \"https://example.org/" << component << ".git\", tag = \"v" << component_version << "\", commit = \""
+      << std::string(40, '1') << "\" }\n";
+}
+
+void package_index_entry(const fs::path& root, const std::string& package, const std::string& version, const std::string& addons) {
+  fs::create_directories(root / "packages" / package);
+  std::ofstream(root / "packages" / package / (version + ".toml"))
+      << "paperboat-package = 1\n[package]\nname = \"" << package << "\"\nversion = \"" << version
+      << "\"\nlabel = \"Demo package\"\ndescription = \"A package with related app packages\"\n"
+      << addons;
+}
+
+fs::path direct_component_app() {
+  const fs::path log = handler_app("demo-kit"), app = kHome / "apps" / "demo", bin = app / "bin" / "demo";
+  std::ofstream(app / "commands.toml") << "cli = \"bin/demo\"\n[[command]]\nid = \"demo.kit.install\"\nname = \"kit install\"\n"
+                                          "args = \"<kit>[@<version>] | <folder>\"\ndesc = \"Install one kit\"\ngroup = \"Toolkits\"\n";
+  std::ofstream(bin) << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\n"
+                                                                         "if [ \"$4\" = --json ]; then printf '{\"installed\":\"%s\"}\\n' \"$3\"; fi\n"
+                                                                         "if [ \"$4\" = --path ]; then cp -R \"$5\" '"
+                     << kHome.string() << "/demo-got-'\"$3\"; fi\n"
+                                          "exit 0\n";
+  fs::permissions(bin, fs::perms::owner_all);
+  return log;
+}
+
+std::string installable_offer_index(const fs::path& index) {
+  const fs::path tree = kHome / "offer-archive";
+  fs::remove_all(tree);
+  fs::create_directories(tree / "kit-suite" / "kit-a");
+  fs::create_directories(tree / "kit-suite" / "kit-b");
+  std::ofstream(tree / "kit-suite" / "kit-a" / "kit.toml") << "name = \"kit-a\"\n";
+  std::ofstream(tree / "kit-suite" / "kit-b" / "kit.toml") << "name = \"kit-b\"\n";
+  const std::string sha = publish("kit-suite.tar.gz", tree, {"kit-suite"});
+  package_index_entry(index, "demo-suite", "1.0.0",
+                      url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") +
+                          url_addon("demo-kit", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
+  return sha;
+}
+
 }  // namespace
+
+TEST_CASE("direct app component installs report package offers without prompting when there is no TTY", "[cli][index][package-offer]") {
+  const fs::path log = direct_component_app();
+
+  const fs::path data = kHome / "offer-data", index = index_folder("offers");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers\"\nsource = \"" << index.generic_string() << "\"\n";
+  component_entry(index, "demo-suite", "1.0.0", "demo-kit", "kit-a");
+  CHECK_THAT(cli({"help", "kit", "install"}, data).stdout_text, ContainsSubstring("[--yes | --only]"));
+
+  const auto direct = cli({"kit", "install", "kit-a"}, data);
+  REQUIRE(direct.ok());
+  CHECK_THAT(direct.stderr_text, ContainsSubstring("demo-suite"));
+  CHECK(slurp(log) == "kit install kit-a\n");
+
+  const auto machine = cli({"kit", "install", "kit-a", "--json"}, data);
+  INFO(machine.stdout_text << machine.stderr_text);
+  REQUIRE(machine.ok());
+  CHECK(json::parse(machine.stdout_text)["offers"][0]["package"] == "demo-suite");
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a --json"));
+  remove_app("demo");
+}
+
+TEST_CASE("direct component offers preserve standalone paths and managed ownership", "[cli][index][package-offer]") {
+  const fs::path log = direct_component_app();
+  const fs::path data = kHome / "offer-direct-data", index = index_folder("offers");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers\"\nsource = \"" << index.generic_string() << "\"\n";
+  component_entry(index, "demo-suite", "1.0.0", "demo-kit", "kit-a");
+
+  const std::string calls_before = slurp(log);
+  auto r = cli({"kit", "install", "kit-a", "--only"}, data);
+  REQUIRE(r.ok());
+  CHECK(r.stderr_text.empty());
+  CHECK(packages_installed().empty());
+  CHECK(slurp(log) == calls_before + "kit install kit-a\n");
+
+  r = cli({"kit", "install", "not-indexed"}, data);
+  REQUIRE(r.ok());
+  CHECK(r.stderr_text.empty());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install not-indexed\n"));
+
+  const fs::path local = kHome / "local-kit";
+  fs::create_directories(local);
+  r = cli({"kit", "install", local.string()}, data);
+  REQUIRE(r.ok());
+  CHECK(r.stderr_text.empty());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install " + local.string()));
+
+  const std::string pinned = "https://example.org/remote-kit.git@0123456789abcdef0123456789abcdef01234567";
+  r = cli({"kit", "install", pinned}, data);
+  REQUIRE(r.ok());
+  CHECK(r.stderr_text.empty());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install " + pinned));
+
+  const fs::path package = package_folder("managed-offer", kKit);
+  REQUIRE(cli({"package", "install", "--from", package.string()}).ok());
+  const json managed = json::parse(cli({"package", "offer", "demo-kit", "kit-a", "--json"}, data).stdout_text);
+  CHECK(managed["already_installed"] == true);
+  CHECK(managed["installed_by"] == json::array({"managed-offer"}));
+  CHECK(managed["offers"].empty());
+  const std::string managed_calls = slurp(log);
+  r = cli({"kit", "install", "kit-a"}, data);
+  REQUIRE(r.ok());
+  CHECK(slurp(log) == managed_calls);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("managed-offer"));
+  CHECK(packages_installed().size() == 1);
+  REQUIRE(cli({"package", "remove", "managed-offer"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("direct component offers respect kind and component version collisions", "[cli][index][package-offer]") {
+  direct_component_app();
+  const fs::path data = kHome / "offer-collision-data", index = index_folder("offers");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers\"\nsource = \"" << index.generic_string() << "\"\n";
+  component_entry(index, "demo-suite", "1.0.0", "demo-kit", "kit-a", "1.0.0");
+  component_entry(index, "demo-suite", "2.0.0", "demo-kit", "kit-a", "2.0.0");
+  component_entry(index, "other-kind", "9.0.0", "demo-lib", "kit-a", "1.0.0");
+
+  auto r = cli({"kit", "install", "kit-a@1.0.0", "--json"}, data);
+  REQUIRE(r.ok());
+  json offers = json::parse(r.stdout_text)["offers"];
+  REQUIRE(offers.size() == 1);
+  CHECK(offers[0]["package"] == "demo-suite");
+  CHECK(offers[0]["version"] == "1.0.0");
+  CHECK(offers[0]["contents"][0]["kind"] == "demo-kit");
+  CHECK(offers[0]["contents"][0]["name"] == "kit-a");
+  const json lookup = json::parse(cli({"package", "offer", "demo-kit", "kit-a@1.0.0", "--json"}, data).stdout_text);
+  CHECK(lookup["kind"] == "demo-kit");
+  CHECK(lookup["range"] == "1.0.0");
+  CHECK(lookup["already_installed"] == false);
+  CHECK(lookup["offers"] == offers);
+  CHECK(packages_installed().empty());
+  CHECK_THAT(cli({"package", "offer", "demo-kit", "not-indexed"}, data).stdout_text,
+             ContainsSubstring("no Paperboat package contains demo-kit not-indexed"));
+
+  r = cli({"kit", "install", "kit-a", "--json"}, data);
+  REQUIRE(r.ok());
+  offers = json::parse(r.stdout_text)["offers"];
+  REQUIRE(offers.size() == 1);
+  CHECK(offers[0]["package"] == "demo-suite");
+  CHECK(offers[0]["version"] == "2.0.0");
+  remove_app("demo");
+}
+
+TEST_CASE("the runtime package add command reports the same package lookup for a direct component", "[cli][index][package-offer]") {
+  libs_runtime(true, kNative);
+  const fs::path runtime = kHome / "src" / "libs.runtime.toml";
+  REQUIRE(cli({"addon", "add", "runtime", runtime.string()}, {}, kNative).ok());
+
+  const fs::path data = kHome / "offer-runtime-data", index = index_folder("offers");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers\"\nsource = \"" << index.generic_string() << "\"\n";
+  package_index_entry(index, "demo-suite", "0.1.0",
+                      "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Fixture\", version = \"1.2.0\" }\n");
+
+  const auto direct = cli({"package", "add", "libsrt", "Foo@1.2.0", "--json"}, data, kNative);
+  INFO(direct.stdout_text << direct.stderr_text);
+  REQUIRE(direct.ok());
+  const json result = json::parse(direct.stdout_text);
+  REQUIRE(result["offers"].size() == 1);
+  CHECK(result["offers"][0]["package"] == "demo-suite");
+  CHECK(record("Foo")["owner"] == "loose");
+  CHECK(record("Foo")["version"] == "1");  // the fixture runtime reports the version it lists, as the real handler does
+  REQUIRE(cli({"addon", "remove", "demo-lib", "Foo"}, {}, kNative).ok());
+  CHECK(cli({"daemon", "stop"}).ok());  // it was started on this test's own data folder
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}, {}, kNative).ok());
+}
+
+TEST_CASE("every package that holds the part is installed on a yes; without one only what was asked by name", "[cli][index][package-offer]") {
+  const fs::path log = direct_component_app();
+  const fs::path data = kHome / "offer-many-data", index = index_folder("offers-many");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-many\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+  package_index_entry(index, "demo-suite-b", "1.0.0",
+                      url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + url_addon("demo-kit", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
+
+  auto r = cli({"kit", "install", "kit-a", "--json"}, data, web());
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["offers"].size() == 2);
+  CHECK(json::parse(r.stdout_text)["offer_choice"] == "only");
+  CHECK(packages_installed().empty());
+  r = cli({"kit", "install", "kit-a"}, data, web());
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-suite, demo-suite-b"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("--yes"));
+  CHECK(packages_installed().empty());
+
+  const std::string calls_before = slurp(log);
+  r = cli({"kit", "install", "kit-a", "--yes", "--json"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const json done = json::parse(r.stdout_text);
+  CHECK(done["offer_choice"] == "package");
+  REQUIRE(done["packages"].size() == 2);
+  CHECK(done["packages"][0]["name"] == "demo-suite");
+  CHECK(done["packages"][1]["name"] == "demo-suite-b");
+  CHECK(packages_installed().size() == 2);
+  CHECK(slurp(log) != calls_before);  // the app installed each package's kits, not the one typed beside them
+  REQUIRE(cli({"package", "remove", "demo-suite-b"}).ok());
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
+
+  // one of them fails: the ones before it stay installed
+  package_index_entry(index, "demo-suite-b", "1.0.1",
+                      url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") +
+                          url_addon("demo-kit", "kit-c", "kit-suite.tar.gz", std::string(64, '0'), "kit-b"));
+  r = cli({"kit", "install", "kit-a", "--yes", "--json"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  const json failed = json::parse(r.stdout_text);
+  CHECK_THAT(failed["error"].get<std::string>(), ContainsSubstring("SHA-256"));
+  REQUIRE(failed["packages"].size() == 1);
+  CHECK(failed["packages"][0]["name"] == "demo-suite");
+  REQUIRE(packages_installed().size() == 1);
+  CHECK(packages_installed()[0]["name"] == "demo-suite");
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("a direct app component offer preserves a missing app command error", "[cli][index][package-offer]") {
+  direct_component_app();
+  const fs::path data = kHome / "offer-missing-app-data", index = index_folder("offers");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers\"\nsource = \"" << index.generic_string() << "\"\n";
+  component_entry(index, "demo-suite", "1.0.0", "demo-kit", "kit-a");
+  fs::remove(kHome / "apps" / "demo" / "bin" / "demo");
+
+  const auto failed = cli({"kit", "install", "kit-a"}, data);
+  CHECK(failed.exit_code == 1);
+  CHECK_THAT(failed.stderr_text, ContainsSubstring("could not start"));
+  CHECK(packages_installed().empty());
+  remove_app("demo");
+}
+
+TEST_CASE("at a terminal one question takes every package that holds the part, a no nothing, another answer nothing",
+          "[cli][index][package-offer][tty]") {
+  direct_component_app();
+  const fs::path data = kHome / "offer-tty-data", index = index_folder("offers-tty");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-tty\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+
+  auto terminal = cli_tty({"kit", "install", "kit-a"}, data, "\n");
+  INFO(terminal.stdout_text << terminal.stderr_text);
+  REQUIRE(terminal.exit_code == 0);
+  CHECK_THAT(terminal.stdout_text, ContainsSubstring("Install the whole package? [Y/n]"));
+  CHECK(packages_installed().size() == 1);
+  CHECK(record("kit-a")["owner"] == "demo-suite");
+  CHECK(record("kit-b")["owner"] == "demo-suite");
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
+
+  package_index_entry(index, "demo-suite-b", "1.0.0",
+                      url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + url_addon("demo-kit", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
+  terminal = cli_tty({"kit", "install", "kit-a"}, data, "y\n");
+  INFO(terminal.stdout_text << terminal.stderr_text);
+  REQUIRE(terminal.exit_code == 0);
+  CHECK_THAT(terminal.stdout_text, ContainsSubstring("Install them all? [Y/n]"));
+  CHECK_THAT(terminal.stdout_text, ContainsSubstring("demo-suite 1.0.0"));
+  CHECK_THAT(terminal.stdout_text, ContainsSubstring("demo-suite-b 1.0.0"));
+  CHECK(packages_installed().size() == 2);
+  REQUIRE(cli({"package", "remove", "demo-suite-b"}).ok());
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
+
+  for (const std::string answer : {"n\n", "2\n"}) {
+    fs::remove(kHome / "demo.log");
+    terminal = cli_tty({"kit", "install", "kit-a"}, data, answer);
+    INFO(terminal.stdout_text << terminal.stderr_text);
+    CHECK(terminal.exit_code == (answer == "n\n" ? 1 : 2));
+    CHECK_THAT(terminal.stdout_text, ContainsSubstring(answer == "n\n" ? "was not installed" : "isn't a choice"));
+    CHECK(packages_installed().empty());
+    CHECK_FALSE(fs::exists(kHome / "demo.log"));
+  }
+  remove_app("demo");
+}
 
 // QA's N2 and N3 (simplicial#282's re-check, with the real CLI). N2: a package's add-on that an app installs (a toolkit)
 // was recorded with no version, and check took an empty version for a checkout, which fits any range: control 0.3.0
@@ -8151,6 +8607,20 @@ TEST_CASE("index add, list, remove; search and provides read every index", "[cli
   REQUIRE(cli({"index", "remove", "lab"}).ok());
   CHECK(json::parse(cli({"index", "list", "--json"}).stdout_text).empty());
   CHECK(cli({"index", "remove", "lab"}).exit_code == 2);
+}
+
+// An index's CI adds the index and fails on anything said: an entry that doesn't read has to be said (">=0.13" is no range)
+TEST_CASE("index add says which entries it skips, and adds the rest", "[cli][index]") {
+  const fs::path lab = index_folder("short");
+  index_entry(lab, "control", "0.3.0", "\"lqr\"");
+  std::ofstream(lab / "packages" / "control" / "0.3.0.toml")
+      << "paperboat-package = 1\n[package]\nname = \"control\"\nversion = \"0.3.0\"\npaperboat = \">=0.13\"\n";
+  const auto r = cli({"index", "add", "short", lab.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat: index short: packages/control/0.3.0.toml doesn't read"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("'>=0.13' isn't a version range"));
+  REQUIRE(cli({"index", "remove", "short"}).ok());
 }
 
 TEST_CASE("index add refuses what isn't an index; a git index is cloned and updated", "[cli][index]") {
@@ -8627,6 +9097,86 @@ TEST_CASE("a signed index: its signature checked against the recorded key; an en
   index_entry(plain, "control", "0.3.0", "\"lqr\"");
   CHECK_THAT(cli({"index", "add", "plain", plain.string(), "--key", pub}).stderr_text, ContainsSubstring("isn't signed"));
   CHECK(cli({"index", "add", "plain", plain.string(), "--key", "not a key"}).exit_code == 2);
+}
+
+TEST_CASE("a package offer comes only from an entry its index's signature covers", "[cli][index][package-offer]") {
+  direct_component_app();
+  const fs::path idx = index_folder("offers-signed"), key = kHome / "keys" / "offers-signed";
+  const std::string pub = test_key(key);
+  component_entry(idx, "demo-suite", "1.0.0", "demo-kit", "kit-a");
+  REQUIRE(sign(idx, key).ok());
+  REQUIRE(cli({"index", "add", "offers-signed", idx.string(), "--key", pub}).ok());
+  component_entry(idx, "demo-extra", "1.0.0", "demo-kit", "kit-x");  // added after signing
+
+  json found = json::parse(cli({"package", "offer", "demo-kit", "kit-a", "--json"}).stdout_text);
+  REQUIRE(found["offers"].size() == 1);
+  CHECK(found["offers"][0]["index"] == "offers-signed");
+  found = json::parse(cli({"package", "offer", "demo-kit", "kit-x", "--json"}).stdout_text);
+  CHECK(found["offers"].empty());
+  REQUIRE(cli({"index", "remove", "offers-signed"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("a part a package leaves out on this system is neither offered nor taken for installed", "[cli][index][package-offer]") {
+  const fs::path log = direct_component_app(), data = kHome / "offer-left-out-data", index = index_folder("offers-left-out");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-left-out\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string left_out = "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-b\"\noptional = true\nhost = \">=99.0.0\"\nsource = { path = \"kits/kit-a\" }\n";
+  package_index_entry(index, "demo-suite", "1.0.0",
+                      "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-c\"\noptional = true\nhost = \">=99.0.0\"\n"
+                      "source = { git = \"https://example.org/kit-c.git\", tag = \"v1.0.0\", commit = \"" +
+                          std::string(40, '1') + "\" }\n");
+  CHECK(json::parse(cli({"package", "offer", "demo-kit", "kit-c", "--json"}, data).stdout_text)["offers"].empty());
+
+  const fs::path package = package_folder("part-left-out", kKit + left_out);
+  auto r = cli({"package", "install", "--from", package.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(cli({"package", "offer", "demo-kit", "kit-b", "--json"}, data).stdout_text)["already_installed"] == false);
+  r = cli({"kit", "install", "kit-b"}, data);
+  REQUIRE(r.ok());
+  CHECK(r.stderr_text.empty());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-b\n"));
+  REQUIRE(cli({"package", "remove", "part-left-out"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("an installed package is not offered again, whatever a newer version adds", "[cli][index][package-offer]") {
+  direct_component_app();
+  const fs::path data = kHome / "offer-again-data", index = index_folder("offers-again");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-again\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+  const auto installed = cli({"package", "install", "demo-suite"}, data, web());
+  INFO(installed.stderr_text);
+  REQUIRE(installed.ok());
+  package_index_entry(index, "demo-suite", "2.0.0",
+                      url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + url_addon("demo-kit", "kit-z", "kit-suite.tar.gz", sha, "kit-b"));
+  const json found = json::parse(cli({"package", "offer", "demo-kit", "kit-z", "--json"}, data).stdout_text);
+  CHECK(found["already_installed"] == false);
+  CHECK(found["offers"].empty());
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("an app's install is handed over as typed when nothing is offered or taken", "[cli][index][package-offer]") {
+  direct_component_app();
+  const fs::path data = kHome / "offer-exec-data", index = index_folder("offers-exec"), parent = kHome / "demo-parent";
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-exec\"\nsource = \"" << index.generic_string() << "\"\n";
+  component_entry(index, "demo-suite", "1.0.0", "demo-kit", "kit-a");
+  // what started the app: paperboat hands over (the test is its parent), it doesn't wait on a child
+  std::ofstream(kHome / "apps" / "demo" / "bin" / "demo") << "#!/bin/sh\nps -o command= -p $PPID > '" << parent.string() << "'\n";
+  for (const std::vector<std::string>& words : {std::vector<std::string>{"kit", "install", "not-indexed"},
+                                                {"kit", "install", "kit-a"},
+                                                {"kit", "install", "kit-a", "--only"},
+                                                {"kit", "install", "kit-a", "--yes", "--only"}}) {
+    fs::remove(parent);
+    REQUIRE(cli(words, data).ok());
+    CHECK_THAT(slurp(parent), ContainsSubstring("paperboat_cli_tests"));
+  }
+  CHECK(packages_installed().empty());
+  remove_app("demo");
 }
 
 TEST_CASE("an index that declares its key is trusted on first add; one that declares signing with no key recorded is refused", "[cli][index]") {
@@ -9785,6 +10335,51 @@ TEST_CASE("scripts/check_index.py: an app's builds per platform, each archive ch
   r = check_index(idx);
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("an app add-on is its release's archive (a url source with its sha256, or one per platform)"));
+  fs::remove_all(kHome);
+}
+
+// What an app's release attaches for the index's pull request (P9): written from its own archives, nothing typed by hand
+TEST_CASE("scripts/index_entry.py: an app release's archives become its index entry, which the index's check passes", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path idx = index_folder("apps-entry");
+  const fs::path rel = app_release("demoapp", "1.0.0", 30475);
+  std::ofstream(rel / "app.toml", std::ios::app) << "description = \"An app from the index\"\n";
+  std::ofstream(rel / "examples" / "hello" / "example.toml", std::ios::app) << "description = \"Says hello\"\n";
+  const std::string release = "furutalab/demoapp/releases/download/v1.0.0/";
+  publish(release + "demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  publish(release + "demoapp-1.0.0-darwin-arm64.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  const auto make = [&] {
+    const fs::path at = kWeb / "example.org" / release;
+    return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/index_entry.py", idx.string(),
+                                    "linux-x86_64=" + (at / "demoapp-1.0.0.tar.gz").string(), "darwin-arm64=" + (at / "demoapp-1.0.0-darwin-arm64.tar.gz").string(),
+                                    "--repo", "https://example.org/furutalab/demoapp.git", "--license", "MIT", "--requires", ">=0.9.0",
+                                    "--paperboat", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"},
+                                   {}, {}, std::chrono::seconds(60));
+  };
+  auto r = make();
+  INFO(out_of(r));
+  REQUIRE(r.ok());
+  const fs::path at = idx / "packages" / "demoapp" / "1.0.0";
+  CHECK(slurp(at / "app.toml") == slurp(rel / "app.toml"));
+  r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.ok());
+  // and paperboat reads it, the app and its example, without a word
+  const auto data = kHome / "data";
+  REQUIRE(cli({"index", "add", "entry", idx.string()}, data).ok());
+  r = cli({"package", "search", "hello", "--json"}, data);
+  CHECK(r.stderr_text.empty());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp"));
+
+  // an app.toml paperboat refuses: said, and nothing written
+  fs::remove_all(idx / "packages");
+  std::ofstream(rel / "app.toml", std::ios::app) << "colour = \"teal\"\n";
+  publish(release + "demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  publish(release + "demoapp-1.0.0-darwin-arm64.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
+  r = make();
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("colour"));
+  CHECK_FALSE(fs::exists(idx / "packages"));
   fs::remove_all(kHome);
 }
 

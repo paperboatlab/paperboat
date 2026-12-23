@@ -1,6 +1,8 @@
 // A remote hub that can't be shown: each cause in its own words with one key that helps, never a network's or a server's
 // code on the page; and one that only asks for a sign-in is there, its pill a neutral "sign in" in the list, beside the
 // name and in the top bar. The codes are the ones Chromium and the share gateway answer with.
+// Then around it: a sign-in asked for the hub being connected, a refused code in words, a hub left before it answered,
+// and Apps when only its own request fails.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
@@ -44,6 +46,7 @@ const backends: http.Server[] = [];
 let port = 0;
 let locked = false; // the share asks for a sign-in again
 let breaks: RegExp | null = null; // the requests the server answers with a 500
+let holds: RegExp | null = null; // the requests the server leaves unanswered
 const code = 'abcde-fghij-klmno-pqrst-uvwxy';
 
 const listen = async (s: http.Server | https.Server, at = 0) => {
@@ -122,27 +125,26 @@ test.beforeAll(async () => {
     backends.push(s);
     return listen(s);
   };
-  const ports = {malachite: await backend(), simplicial: await backend()};
+  const hub = async (id: string, name: string) => ({
+    id,
+    name,
+    token: 'z'.repeat(64),
+    ports: {malachite: await backend(), simplicial: await backend()},
+    readCode: () => (locked ? null : code),
+    launcher: {root, scrubRoots: [root, home], runCli: async () => []},
+  });
   const probe = http.createServer();
   port = await listen(probe);
   await stop(probe);
-  server = gateway(
-    [
-      {
-        id: 'srv1',
-        name: 'Shared Lab',
-        token: 'z'.repeat(64),
-        ports,
-        readCode: () => (locked ? null : code),
-        launcher: {root, scrubRoots: [root, home], runCli: async () => []},
-      },
-    ],
-    `http://127.0.0.1:${port}`,
-  );
-  // a front on the real gateway that can answer 500, as a server whose own parts fail does
+  server = gateway([await hub('srv1', 'Shared Lab'), await hub('srv2', 'Second Lab')], `http://127.0.0.1:${port}`);
+  // a front on the real gateway that can answer 500, as a server whose own parts fail does, or not answer at all
   const [serve] = server.listeners('request') as http.RequestListener[];
   server.removeAllListeners('request');
-  server.on('request', (req, res) => (breaks?.test(req.url ?? '') ? void res.writeHead(500).end() : serve!(req, res)));
+  server.on('request', (req, res) => {
+    if (holds?.test(req.url ?? '')) return;
+    if (breaks?.test(req.url ?? '')) return void res.writeHead(500).end();
+    serve!(req, res);
+  });
   await listen(server, port);
 
   // a certificate of the test's own, which nothing trusts
@@ -283,4 +285,109 @@ test('an address that is not found and a certificate that is not trusted say whi
   await connect(`https://127.0.0.1:${(tls.address() as AddressInfo).port}/h/self`, 'Self Signed Lab');
   await says(CERTIFICATE, 'Try again');
   await closeHubs();
+});
+
+test('the sign-in window opens for the hub being connected, not for the one in use before', async () => {
+  const at = `http://127.0.0.1:${port}`;
+  await openHubs();
+  await dialog().getByRole('button', {name: 'Disconnect (use this machine)'}).click(); // whichever hub the test before left
+  await connect(`${at}/h/srv1`, 'Shared Lab', code); // the one in use before: it asks for nothing now
+  await expect(beside()).toHaveText('available');
+  const opened = app.waitForEvent('window', {timeout: 30_000});
+  await dialog().getByRole('button', {name: 'Connect to remote hub…'}).click();
+  const conn = page.getByRole('dialog', {name: 'Connect to remote hub'});
+  await conn.getByRole('textbox', {name: 'Remote hub URL'}).fill(`${at}/h/srv2`);
+  await conn.getByRole('textbox', {name: 'Label (optional)'}).fill('Second Lab');
+  await conn.getByRole('button', {name: 'Connect'}).click();
+  const signIn = await opened;
+  await expect.poll(() => signIn.url()).toContain('/h/srv2/auth/sign-in');
+  await app.evaluate(({BrowserWindow}) => {
+    for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().includes('/auth/sign-in')) w.close();
+  });
+  await expect(conn).toHaveCount(0);
+  await says(SIGN_IN, 'Sign in…');
+  await closeHubs();
+});
+
+test('a hub left before it answered is "saved" again, not "connecting" for good', async () => {
+  await openHubs();
+  await connect(`http://127.0.0.1:${port}/h/srv2`, 'Second Lab', code); // in use, so the other row goes by its own probe
+  holds = /\/h\/srv1\/api\/launcher\/overview/;
+  await row('Shared Lab').click();
+  await expect(row('Shared Lab').locator('.pill')).toHaveText('connecting');
+  await row('Second Lab').click();
+  await expect(row('Shared Lab').locator('.pill')).toHaveText('saved');
+  holds = null;
+  await closeHubs();
+});
+
+test('Apps says so when only its own request fails, in the words of the other pages', async () => {
+  await openHubs();
+  await connect(`http://127.0.0.1:${port}/h/srv1`, 'Shared Lab', code);
+  await dialog().getByRole('button', {name: 'Disconnect (use this machine)'}).click();
+  breaks = /\/api\/launcher\/apps/;
+  await dialog().getByRole('button', {name: 'Use this hub'}).click();
+  await expect(beside()).toHaveText('available');
+  await closeHubs();
+  await page.keyboard.press('Alt+1');
+  await expect(page.locator('main.pages').getByText(SERVER)).toBeVisible();
+  await expect(page.locator('main.pages .agrid')).toHaveCount(0);
+  await noCodes();
+  breaks = null;
+});
+
+test('a wrong developer code is said in words, with no number', async () => {
+  await openHubs();
+  await connect(`http://127.0.0.1:${port}/h/srv2`, 'Second Lab', 'wrong-wrong-wrong-wrong-wrong');
+  const toast = page.locator('.toast').filter({hasText: "Couldn't open Second Lab"});
+  await expect(toast).toContainText("That code isn't right. Check it and try again.");
+  await expect(toast).not.toContainText(/401|Sign-in failed/);
+  await closeHubs();
+});
+
+// Shared Lab in use and available, whichever hub the test before left
+async function useSharedLab() {
+  await openHubs();
+  await dialog().getByRole('button', {name: 'Disconnect (use this machine)'}).click();
+  await connect(`http://127.0.0.1:${port}/h/srv1`, 'Shared Lab', code);
+  await expect(beside()).toHaveText('available');
+}
+
+test('connecting again to the hub in use, by its address, checks it again', async () => {
+  const again = () => connect(`http://127.0.0.1:${port}/h/srv1`, 'Shared Lab');
+  await useSharedLab();
+  breaks = /\/api\/launcher\//;
+  await again();
+  await says(SERVER, 'Try again');
+  await expect(beside()).toHaveText('unavailable');
+  breaks = null;
+  await again();
+  await expect(beside()).toHaveText('available');
+  await expect(dialog().getByRole('region', {name: 'File types'})).toBeVisible();
+  await closeHubs();
+});
+
+test('connecting again to the hub in use, from the recent list, checks it again', async () => {
+  // with the Hubs view shut, so the check seen is the connect's own
+  const again = async () => {
+    const pill = page.locator('header.bar .pb-hub-pill');
+    await pill.hover();
+    await page.mouse.move(10, 400);
+    await pill.hover();
+    await page
+      .getByRole('region', {name: 'Recently connected hubs'})
+      .getByRole('button', {name: /Shared Lab/})
+      .click();
+  };
+  await useSharedLab();
+  await closeHubs();
+  await page.keyboard.press('Alt+1');
+  breaks = /\/api\/launcher\//;
+  await again();
+  await expect(top()).toContainText('unavailable');
+  await expect(gate()).toContainText(SERVER);
+  breaks = null;
+  await again();
+  await expect(top()).toHaveText('available');
+  await expect(gate()).toHaveCount(0);
 });
