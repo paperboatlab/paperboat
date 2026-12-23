@@ -6,11 +6,14 @@
 #include "paperboat/control.hpp"
 #include "service.hpp"
 
+#include "../pbr/internal.hpp"  // Sha256
+
 #include <httplib.h>
 
 #include <unistd.h>
 
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <optional>
@@ -75,13 +78,29 @@ class Client {
     return ask({.method = method, .route = route, .query = std::move(query), .headers = {{"paperboat-pbr", "0"}}, .body = body.dump()});
   }
 
-  // An export's bytes, as they are.
-  std::string fetch(const std::string& route, std::map<std::string, std::string> query) {
+  // An export's bytes, handed to `sink` as they come and checked against the hash that follows them: a refusal, a
+  // stream cut short or a missing or wrong hash throws. Returns how many they were.
+  std::uint64_t fetch(const std::string& route, std::map<std::string, std::string> query, const pbrd::Write& sink) {
     pbrd::Request request{.method = "GET", .route = route, .query = std::move(query)};
     if (!root_.empty()) request.query["root"] = root_;
-    const pbrd::Response r = call(request);
-    if (r.status != 200) refuse(route, r.body);
-    return r.read_all();
+    pbr::Sha256 hash;
+    std::uint64_t bytes = 0;
+    const pbrd::Write counted = [&](std::string_view s) {
+      hash.add(s);
+      bytes += s.size();
+      return sink(s);
+    };
+    std::string sent;
+    if (socket_) {
+      sent = receive(request, counted);
+    } else {
+      const pbrd::Response r = alone_.handle(request);
+      if (r.status != 200) refuse(route, r.body);
+      for (const auto& [k, v] : r.stream(counted))
+        if (k == "Paperboat-Hash") sent = v;
+    }
+    if (sent != "sha256:" + hash.hex()) throw std::runtime_error("the export did not arrive whole: its hash is missing or wrong");
+    return bytes;
   }
   // A file sent as the body, for POST import.
   ojson upload(const std::string& route, std::map<std::string, std::string> query, std::string body, const std::string& type) {
@@ -116,11 +135,41 @@ class Client {
     throw std::runtime_error(e.value("message", "the pbr service refused " + route));
   }
 
-  pbrd::Response call(const pbrd::Request& r) {
-    if (!socket_) return alone_.handle(r);
+  // GET through the socket, a 200 answer's body handed to `sink` as it comes: the hash that followed it, "" when none.
+  std::string receive(const pbrd::Request& r, const pbrd::Write& sink) {
+    httplib::Client http = over_socket();
+    int status = 0;
+    std::string refused;
+    const httplib::Result res = http.Get(
+        "/pbr/0/" + r.route, httplib::Params(r.query.begin(), r.query.end()), httplib::Headers{},
+        [&](const httplib::Response& head) {
+          status = head.status;
+          return true;
+        },
+        [&](const char* data, std::size_t n) {
+          if (status == 200) return sink({data, n});
+          refused.append(data, n);
+          return true;
+        });
+    if (!res) unanswered(res);
+    if (status != 200) refuse(r.route, refused);
+    return res->get_trailer_value("Paperboat-Hash");
+  }
+
+  httplib::Client over_socket() const {
     httplib::Client http(*socket_);
     http.set_address_family(AF_UNIX);
     http.set_read_timeout(std::chrono::seconds(120));
+    return http;
+  }
+
+  [[noreturn]] void unanswered(const httplib::Result& res) const {
+    throw std::runtime_error("the pbr service on " + *socket_ + " didn't answer: " + httplib::to_string(res.error()));
+  }
+
+  pbrd::Response call(const pbrd::Request& r) {
+    if (!socket_) return alone_.handle(r);
+    httplib::Client http = over_socket();
     httplib::Headers headers;
     std::string type = "application/json";
     for (const auto& [k, v] : r.headers)
@@ -132,7 +181,7 @@ class Client {
                           : r.method == "POST"  ? http.Post(asked, headers, r.body, type)
                           : r.method == "PATCH" ? http.Patch(asked, headers, r.body, type)
                                                 : http.Delete(path, headers);
-    if (!res) throw std::runtime_error("the pbr service on " + *socket_ + " didn't answer: " + httplib::to_string(res.error()));
+    if (!res) unanswered(res);
     pbrd::Response out;
     out.status = res->status;
     out.body = res->body;
@@ -348,17 +397,21 @@ std::string extension_of(const fs::path& file) {
   return e;
 }
 
-// Writes `file` whole or not at all.
-void write_file(const fs::path& file, const std::string& bytes) {
+// Writes `file` whole or not at all: `fill` writes a part file beside it, which takes its name once that returns.
+void write_file(const fs::path& file, const std::function<void(std::ostream&)>& fill) {
   const fs::path part = file.parent_path() / ("." + std::to_string(::getpid()) + ".export");
   std::ofstream out(part, std::ios::binary | std::ios::trunc);
-  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-  out.close();
   std::error_code ec;
-  if (out.good()) fs::rename(part, file, ec);
-  if (!out.good() || ec) {
+  try {
+    if (out) fill(out);
+    out.close();
+    if (out.good()) fs::rename(part, file, ec);
+    if (!out.good() || ec) throw std::runtime_error("cannot write " + file.string());
+  } catch (...) {
+    const bool full = !out.good();  // a write that failed stops the stream: that is what went wrong
     fs::remove(part, ec);
-    throw std::runtime_error("cannot write " + file.string());
+    if (full) throw std::runtime_error("cannot write " + file.string());
+    throw;
   }
 }
 
@@ -376,14 +429,20 @@ int export_file(Client& c, const std::string& path, const std::string& file, con
   for (const auto& [flag, key] : {std::pair{"--signals", "signals"}, std::pair{"--from", "from"}, std::pair{"--to", "to"}})
     if (opt.contains(flag)) query[key] = opt.at(flag);
   if (as == "pbr") query["app"] = "paperboat";
-  const std::string bytes = c.fetch("export", std::move(query));
+  auto into = [&](std::ostream& to) {
+    return c.fetch("export", query, [&to](std::string_view s) {
+      to.write(s.data(), static_cast<std::streamsize>(s.size()));
+      return to.good();
+    });
+  };
   if (out.empty()) {
-    std::cout.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    into(std::cout);
     return 0;
   }
-  write_file(out, bytes);
-  if (json_out) std::cout << ojson{{"path", out.string()}, {"bytes", bytes.size()}}.dump(2) << "\n";
-  else std::cout << opt.at("--out") << ": " << bytes.size() << " bytes\n";
+  std::uint64_t bytes = 0;
+  write_file(out, [&](std::ostream& to) { bytes = into(to); });
+  if (json_out) std::cout << ojson{{"path", out.string()}, {"bytes", bytes}}.dump(2) << "\n";
+  else std::cout << opt.at("--out") << ": " << bytes << " bytes\n";
   return 0;
 }
 

@@ -2946,24 +2946,73 @@ TEST_CASE("pbr service: paperboat pbr convert and export, alone and through pape
     CHECK(r.stderr_text.find("no signal none") != std::string::npos);
     CHECK(cli({"pbr", "export", "in/step.pbr", "--out", ".paperboat/x.csv"}).exit_code == 1);
     CHECK_FALSE(fs::exists(hub / ".paperboat/x.csv"));
+    CHECK(cli({"pbr", "export", "in/step.pbr", "--signals", "none", "--out", "none.csv"}).exit_code == 1);
+    CHECK_FALSE(fs::exists(hub / "none.csv"));
+    for (const auto& entry : fs::directory_iterator(hub)) CHECK(entry.path().extension() != ".export");
     for (const std::vector<std::string>& wrong : std::vector<std::vector<std::string>>{
              {"pbr", "export"}, {"pbr", "export", "in/step.pbr", "--out"}, {"pbr", "convert"}})
       CHECK(cli(wrong).exit_code == 2);
     for (const fs::path& made : {hub / "in/step.pbr", hub / "u.csv", hub / "step.mat", hub / "part.pbr", hub / "runs/motor.pbr"})
       fs::remove(made);
   };
-  SECTION("alone: no paperboatd") { both(); }
-  SECTION("through paperboatd's service") {
+  const fs::path pbr_sock = dir.path / "run/pbr.sock";
+  auto start = [&] {
     fs::create_directories(dir.path / "run");
     const int pid = paperboat::ProcessRunner::run_detached(
         {(kBin / "paperboatd").string(), "--state", (dir.path / "state").string(), "--idle-exit", "0"}, {}, env,
         dir.path / "daemon.log");
     REQUIRE(pid > 0);
-    for (int i = 0; i < 100 && !fs::exists(dir.path / "run/pbr.sock"); ++i) std::this_thread::sleep_for(100ms);
-    CHECK(fs::exists(dir.path / "run/pbr.sock"));
-    both();
+    for (int i = 0; i < 100 && !fs::exists(pbr_sock); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(fs::exists(pbr_sock));
+    return pid;
+  };
+  auto stop = [](int pid) {
     ::kill(pid, SIGTERM);
     ::waitpid(pid, nullptr, 0);
+  };
+  SECTION("alone: no paperboatd") { both(); }
+  SECTION("through paperboatd's service") {
+    const int pid = start();
+    both();
+    stop(pid);
+  }
+  // what the service itself never sends, from a stand-in on its socket
+  SECTION("an export that does not arrive whole leaves nothing") {
+    const int pid = start();
+    fs::remove(pbr_sock);
+    httplib::Server stand_in;
+    stand_in.set_address_family(AF_UNIX);
+    stand_in.Post("/pbr/0/roots", [](const httplib::Request&, httplib::Response& res) {
+      res.set_content(R"({"root":"r"})", "application/json");
+    });
+    stand_in.Delete("/pbr/0/roots/r", [](const httplib::Request&, httplib::Response&) {});
+    stand_in.Get("/pbr/0/export", [](const httplib::Request& req, httplib::Response& res) {
+      const std::string how = req.get_param_value("signals");
+      res.set_header("Trailer", "Paperboat-Hash");
+      res.set_chunked_content_provider("text/csv", [how](std::size_t, httplib::DataSink& sink) {
+        sink.write("t (s),u\n", 8);
+        if (how == "cut") return false;
+        if (how == "unhashed") sink.done();
+        else sink.done_with_trailer({{"Paperboat-Hash", "sha256:" + pbr::sha256_hex(how == "whole" ? "t (s),u\n" : "")}});
+        return true;
+      });
+    });
+    REQUIRE(stand_in.bind_to_port(pbr_sock.string(), 80));
+    std::thread serving([&] { stand_in.listen_after_bind(); });
+    spit(hub / "in/step.pbr", "");
+    for (const std::string how : {"cut", "unhashed", "wrong"}) {
+      const auto r = cli({"pbr", "export", "in/step.pbr", "--signals", how, "--out", "u.csv"});
+      INFO(how << ": " << r.stderr_text);
+      CHECK(r.exit_code == 1);
+      CHECK_FALSE(fs::exists(hub / "u.csv"));
+      for (const auto& entry : fs::directory_iterator(hub)) CHECK(entry.path().extension() != ".export");
+      CHECK(cli({"pbr", "export", "in/step.pbr", "--signals", how}).exit_code == 1);  // to the output too
+    }
+    CHECK(cli({"pbr", "export", "in/step.pbr", "--signals", "whole", "--out", "u.csv"}).exit_code == 0);
+    CHECK(slurp(hub / "u.csv") == "t (s),u\n");
+    stand_in.stop();
+    serving.join();
+    stop(pid);
   }
 }
 
