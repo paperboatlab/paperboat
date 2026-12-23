@@ -30,12 +30,7 @@ const again = (...more: string[]) =>
   new Promise<number | null>(done =>
     spawn(createRequire(import.meta.url)('electron') as string, args(...more), {env, stdio: 'ignore'}).on('exit', done),
   );
-// the rail's item: the bar has a Runtimes key of the same name
-const on = (label: string) =>
-  expect(page.getByRole('navigation', {name: 'Launcher pages'}).getByRole('button', {name: label, exact: true})).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
+const on = (label: string) => expect(page.getByRole('button', {name: label, exact: true})).toHaveAttribute('aria-current', 'page');
 
 const listed = () => (existsSync(join(home, 'listed')) ? readFileSync(join(home, 'listed'), 'utf8').split('\n').length - 1 : 0);
 
@@ -81,7 +76,7 @@ test('Runtimes reads its list again back from another window, and opened again: 
     () => page.evaluate(() => void dispatchEvent(new Event('focus'))),
     async () => {
       await page.getByRole('button', {name: 'Apps', exact: true}).click();
-      await page.getByRole('navigation', {name: 'Launcher pages'}).getByRole('button', {name: 'Runtimes', exact: true}).click();
+      await page.getByRole('button', {name: 'Runtimes', exact: true}).click();
     },
   ]) {
     const before = listed();

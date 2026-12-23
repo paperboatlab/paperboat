@@ -45,6 +45,7 @@ import {makeAct} from './act.ts';
 import {bridge} from './bridge.ts';
 import {Apps} from './Apps.tsx';
 import {useUpdates} from './Updates.tsx';
+import {VersionButton} from './VersionButton.tsx';
 import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
 import type {AutoUpdate} from './update.ts';
 import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
@@ -109,6 +110,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   } | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [settings, setSettings] = useState<string | null>(null); // the page Settings is open on
+  const toChannel = useRef(false); // Settings was opened by the channel part of the version button
   const notes = useToasts();
   const {toasts, show, dismiss} = notes;
   const act = useMemo(() => makeAct(client, show), [client, show]);
@@ -215,7 +217,18 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     {id: 'console', label: 'Console', icon: 'a-console'},
   ];
   const pages = base.map((p, i) => ({...p, keys: `Alt ${i + 1}`}));
-  const checkUpdates = () => void updates.check(true);
+  const checkUpdates = () => void updates.check('asked');
+  const openChannel = () => {
+    toChannel.current = true;
+    setSettings('launcher');
+  };
+  // the channel's selector, with its ring; after the window took its own first focus, as a parent's effect does
+  useEffect(() => {
+    if (!settings || !toChannel.current) return;
+    toChannel.current = false;
+    const picked = document.querySelector<HTMLElement>('[aria-label="Update channel"] [aria-checked="true"]');
+    picked?.focus({focusVisible: true} as FocusOptions);
+  }, [settings]);
   const openAbout = () => (loadAbout(), setAboutOpen(true));
   const releaseNotes = releasePage(about?.release_page, PAPERBOAT_REPO); // the installed version's page on GitHub (#750)
   const openDocs = () => bridge().openDocs(about?.paperboat ?? PAPERBOAT_VERSION);
@@ -336,25 +349,9 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             />
           </div>
           <span className="bend">
-            {page === 'apps' && (
-              <>
-                {about && (
-                  <span className="tag launcher-version" data-bar-fold="1">
-                    paperboat {about.paperboat} · {about.channel}
-                  </span>
-                )}
-                <Key
-                  className="launcher-update"
-                  icon="cloud-download"
-                  title="Check for updates"
-                  aria-label="Check for updates"
-                  onClick={checkUpdates}
-                >
-                  <span className="bar-label">Check for updates</span>
-                </Key>
-              </>
-            )}
+            {page === 'apps' && <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />}
             <RuntimesKey
+              name="Running runtimes" // the rail has the page called Runtimes
               runtimes={state.runtimes ? rows : undefined}
               scope={scope.kind === 'none' ? 'this computer' : 'this hub'}
               error={state.errors.runtimes ?? state.errors.instances}
