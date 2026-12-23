@@ -515,7 +515,9 @@ ResultsWriter::TableRows& ResultsWriter::open_table(const std::string& table_id,
   rows->out_ = &w_->append(path, "text/csv", "table");
   Row header(ids.begin(), ids.end());
   *rows->out_ << format_row(header);
+  rows->out_->flush();
   auto& out = *(tables_[table_id] = std::move(rows));
+  set_version();  // A stopped run must declare what its signals need.
   w_->manifest = manifest_to_write();
   w_->write_manifest();
   return out;
@@ -546,8 +548,7 @@ void ResultsWriter::table(const std::string& table_id, const std::vector<Column>
   tables_[table_id] = std::move(rows);
 }
 
-void ResultsWriter::source(const std::string& path, std::string_view data, const std::string& copied,
-                           const std::string& role) {
+Value& ResultsWriter::source_entry(const std::string& path, const std::string& role) {
   Value& sources = manifest_.get_or_add("source", Value::array());
   Value* entry = nullptr;
   for (auto& s : sources.items())
@@ -559,6 +560,12 @@ void ResultsWriter::source(const std::string& path, std::string_view data, const
     sources.push_back(std::move(s));
     entry = &sources.items().back();
   }
+  return *entry;
+}
+
+void ResultsWriter::source(const std::string& path, std::string_view data, const std::string& copied,
+                           const std::string& role) {
+  Value* entry = &source_entry(path, role);
   entry->set("sha256", "sha256:" + sha256_hex(data));
   entry->set("bytes", static_cast<std::int64_t>(data.size()));
   const bool fits = is_utf8(data) && copied_ + data.size() <= copy_limit_;
@@ -574,6 +581,19 @@ void ResultsWriter::source(const std::string& path, std::string_view data, const
   }
 }
 
+void ResultsWriter::source_file(const std::string& path, const std::filesystem::path& file, const std::string& role) {
+  if (std::filesystem::file_size(file) <= copy_limit_) return source(path, open_file(file)->read_all(), {}, role);
+  Sha256 h;
+  std::int64_t n = 0;
+  auto in = open_file(file);
+  char buf[1 << 16];
+  while (const std::size_t got = in->read(buf, sizeof buf)) h.add(buf, got), n += static_cast<std::int64_t>(got);
+  Value& entry = source_entry(path, role);
+  entry.set("sha256", "sha256:" + h.hex());
+  entry.set("bytes", n);
+  entry.erase("copied");
+}
+
 void ResultsWriter::add(const std::string& path, std::string_view data, const std::string& type,
                         const std::string& role) {
   if (role == "source" && holds_key(data)) {
@@ -583,22 +603,46 @@ void ResultsWriter::add(const std::string& path, std::string_view data, const st
   w_->add(path, data, type, role);
 }
 
+void ResultsWriter::append(const std::string& path, std::string_view data) {
+  auto& f = w_->append(path, media_type(path), {});
+  f.write(data.data(), static_cast<std::streamsize>(data.size()));
+  f.flush();
+  if (!f) throw Error("cannot write " + path);
+}
+
 void ResultsWriter::events(const std::vector<Event>& rows) {
-  event_signals_ = std::any_of(rows.begin(), rows.end(), [](const Event& e) { return e.signal.has_value(); });
-  set_version();
-  if (event_signals_) {
+  const bool named = std::any_of(rows.begin(), rows.end(), [](const Event& e) { return e.signal.has_value(); });
+  const bool column_added = named && !event_signals_;
+  if (column_added) {
+    event_signals_ = true;
+    set_version();
     w_->manifest = manifest_to_write();
     w_->write_manifest();  // A stopped run must declare 1.1 before the signal column appears.
   }
   auto& f = w_->append("events.csv", "text/csv", "events");
-  Row header(kEventsHeader.begin(), kEventsHeader.end());
-  if (event_signals_) header.emplace_back("signal");
-  f << format_row(header);
-  for (const auto& e : rows) {
+  auto put = [&](const Event& e) {
     Row row = {e.t ? Cell(format_double(*e.t)) : Cell(), e.kind, e.name, e.value, e.note};
     if (event_signals_) row.push_back(e.signal);
     f << format_row(row);
+  };
+  const bool begun = std::exchange(events_begun_, true);
+  if (begun && column_added) {  // the column comes to the rows written before it
+    f.flush();
+    std::filesystem::resize_file(w_->folder() / "events.csv", 0);
+    f.seekp(0);
   }
+  if (!begun || column_added) {
+    Row header(kEventsHeader.begin(), kEventsHeader.end());
+    if (event_signals_) header.emplace_back("signal");
+    f << format_row(header);
+    for (const auto& e : events_) put(e);
+    events_.clear();
+  }
+  for (const auto& e : rows) {
+    put(e);
+    if (!event_signals_) events_.push_back(e);
+  }
+  f.flush();
 }
 
 void ResultsWriter::parameters(const std::vector<Parameter>& rows) {
@@ -802,6 +846,7 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
     }
   }
   make_doubles(manifest);
+  if (!subset.saved.empty()) manifest.get_or_add("origin", Value::table()).set("saved", subset.saved);
 
   // what is written anew: the kept tables that lose a column or rows, events.csv in a range, parameters.csv's rows
   std::set<std::string> anew, gone;

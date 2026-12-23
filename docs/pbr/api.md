@@ -124,7 +124,7 @@ answers 422 `version`.
 
 | Route | Answers |
 | --- | --- |
-| `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range`, its hash checked as it streams (`Paperboat-Hash` trailer) |
+| `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range` (one range; several get the whole part), its hash checked as it streams (`Paperboat-Hash` trailer) |
 | `GET results/signals?path=` | `{ tables: [{ id, kind, unit, rows, first, last }], signals: [{ id, name, unit, display_unit, path, description, type, shape, columns, interpolation, table }] }`: `first` and `last` are the table's first and last `t` (`null` for no rows), `columns` the signal's column ids (element columns of a vector or matrix, in order) |
 | `GET results/rows?path=&table=&columns=&from=&to=&rows=&as=` | the exact rows of a table, `t` always first, then `columns` (comma-separated ids, default all): `from`/`to` an inclusive time range, or `rows=a-b` the rows `a` up to `b` (0-based); `as=columns` (default) or `csv` |
 | `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned |
@@ -145,7 +145,20 @@ Views, the title, the solver and the run come with `manifest`.
 | `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries] }`; then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer |
 | `POST write/{id}/results/events`, `POST write/{id}/results/parameters`, `POST write/{id}/results/log` | `{ rows: [object] }`, as `records` gives them; the log is kept as container.md 4.5 says, with secrets removed (4.2) |
 | `POST write/{id}/finish` | `{ manifest }` the last changes (the run's status and times, views, title); then every hash, the canonical manifest, the zip, one rename; then the retention rule. Answers the head |
-| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped` |
+| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), so a writer whose run makes nothing through a long step sends one in time; the time the computer sleeps does not count |
+
+A write and its id belong to the root it was started in.
+
+- `POST write` requires `manifest.origin.app`. In a `name`, what a path may not hold becomes `-`. A file already at
+  `path` stays as it is until `finish` replaces it; a path being written, or holding a stopped write, answers 409.
+- The service writes the manifest, `tables/`, `events.csv`, `parameters.csv`, `log.csv`, `edits/` and
+  `signatures/` itself: `part` and `append` refuse them, and a binary part (422). What `part` puts under `sources/`
+  is a source, checked for keys as one; `append` refuses it.
+- `source` answers `{ path, sha256, bytes, copied }`, `results/table` `{ table, columns }` (the columns `rows`
+  takes, in order) and `results/rows` `{ table, rows }`, the rows written so far. A batch of rows is written whole or
+  not at all; a columns frame holds every column of its table.
+- In `finish`'s `manifest`, tables are merged key by key, a `[[source]]` entry joins the one of its `path`, and
+  everything else is replaced.
 
 **The file for each run and the last 20.** After an `auto` file finishes, the service deletes the oldest `auto`
 files of the same app and primary source in that folder past the kind's `retention` (20 for results, owner's answer).
@@ -159,6 +172,12 @@ target and `undo` take `If-Match: "<etag>"`, the manifest's hash as `manifest` g
 read answers 412 `hash`, one being written 409 `conflict`. The caller names itself in every body:
 `app` (required) and `app_version`; the service adds `at`, `via` and `by` (the computer's user and host name,
 `user@host`) and, later, `account`. Every answer carries the new `ETag`.
+
+A key that a body or an op does not take answers 422 `invalid`: a mistyped one would otherwise change nothing,
+silently. Changes to one file made through the service are made one after another, each to what the last one left.
+A file a stopped write left answers 409 `conflict` too. A `PATCH` or an `edit` that changes nothing answers
+`{ edit: 0, mark: null }`. `subset` writes over a file at `to.path` as a save does, never over its source, and a
+`to.name` is made a file name as a write's is.
 
 | Route | Does |
 | --- | --- |
