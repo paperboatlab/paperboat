@@ -682,7 +682,7 @@ TEST_CASE("pbr: a change that changes nothing writes nothing; an empty title rem
   same.views = std::vector<pbr::Value>{};
   CHECK(pbr::patch_results(file, file, same) == 0);
   CHECK(slurp(file) == before);
-  CHECK(fs::last_write_time(file) == written);
+  CHECK((fs::last_write_time(file) == written));  // libc++ can't print a file time
   pbr::ResultsPatch none;
   none.title = "";
   CHECK(pbr::patch_results(file, file, none) == 1);
@@ -832,6 +832,15 @@ TEST_CASE("pbr: some of a results file, its signals and its time, the rest kept 
     for (const auto& [p, status] : r.check()) CHECK(status == "ok");
   }
 
+  SECTION("the parameters left out, part and all") {
+    const fs::path bare = tmp.path / "bare.pbr";
+    pbr::subset_results(whole, bare, {.parameters = false});
+    const auto r = pbr::Results::open(bare);
+    CHECK(!r.container.has("parameters.csv"));
+    CHECK(r.manifest().at("edit").items().at(0).at("summary").as_string() ==
+          "Subset of whole.pbr: x, v, u; no parameters");
+  }
+
   SECTION("a time range, and parameters' kinds left out") {
     const fs::path part = tmp.path / "part.pbr";
     pbr::subset_results(whole, part, {.range = std::pair{0.5, 1.0}, .drop_parameters = {"variable", "prop"}});
@@ -858,6 +867,8 @@ TEST_CASE("pbr: some of a results file, its signals and its time, the rest kept 
     const auto params = r.parameters();
     REQUIRE(params.size() == 1);
     CHECK(params[0].kind == "setting");
+    const auto& mark = r.manifest().at("edit").items().at(0);
+    CHECK(mark.at("summary").as_string() == "Subset of whole.pbr: x, v, u; t 0.5 to 1; fewer parameters");
     const auto& run = r.manifest().at("results").at("run");
     CHECK(run.at("start").as_double() == 0.5);
     CHECK(run.at("stop").as_double() == 1.0);

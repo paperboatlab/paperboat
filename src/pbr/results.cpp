@@ -853,7 +853,8 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
           first = false;
         }
       if (range) summary += "; t " + format_double(range->first) + " to " + format_double(range->second);
-      if (no_parameters || fewer_parameters) summary += "; no parameters";
+      if (no_parameters) summary += "; no parameters";
+      else if (fewer_parameters) summary += "; fewer parameters";
       Value made_from;
       made_from.set("path", from);
       made_from.set("manifest", "sha256:" + sha256_hex(c.read(std::string(kManifest))));

@@ -224,8 +224,8 @@ edit never changes a `t` column and never makes a table's rows out of time order
 give is the words above, `1 value` for one and `n values` for more, the ops' words joined with `; `. A `meta` mark's
 is `Changed ` and what it changed, joined with `, `: `title`, `description`, `views`, `<app> extension`, `name of
 motor.w` (a merged mark names each once, in the order first changed). A subset's is `Subset of <path>: <signal
-ids, joined with ", ">`, then `; t <from> to <to>` when it has a range, then `; no parameters` when it left the
-parameters out. An undo's is `Undid edit <n>`.
+ids, joined with ", ">`, then `; t <from> to <to>` when it has a range, then `; no parameters` when it left
+`parameters.csv` out, or `; fewer parameters` when it dropped only some of its rows. An undo's is `Undid edit <n>`.
 
 **The marks' spans** (`spans`): for each table an edit changed, from the smallest to the largest `t` among the rows
 it changed, replaced, deleted or put back (read from the rows as they were for a deleted row, else as they are
