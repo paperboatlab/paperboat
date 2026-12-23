@@ -220,6 +220,18 @@ const answer = (...paths: string[]) =>
     dialog.showOpenDialog = (async () => ({canceled: false, filePaths: [queue.shift()!]})) as typeof dialog.showOpenDialog;
   }, paths);
 
+test('Install from Git or disk…: a .pbpkg is chosen with the file dialog, not typed', async () => {
+  await page.getByRole('button', {name: 'Packages', exact: true}).click();
+  await page.getByRole('button', {name: 'Install from Git or disk…'}).click();
+  const d = page.getByRole('dialog', {name: 'Install from Git or disk'});
+  await answer(join(home, 'tools.pbpkg'));
+  await d.getByRole('button', {name: 'Choose a file…'}).click();
+  await expect(d.getByRole('textbox', {name: 'Folder, file or Git URL'})).toHaveValue(join(home, 'tools.pbpkg'));
+  // the two keys leave the path its own line
+  expect((await d.getByRole('textbox', {name: 'Folder, file or Git URL'}).boundingBox())!.width).toBeGreaterThan(300);
+  await d.getByRole('button', {name: 'Cancel'}).click();
+});
+
 test("Make a package…: a folder's selected files, preview, output and save", async () => {
   const work = join(home, 'work'),
     made = join(home, 'made');
@@ -342,7 +354,7 @@ test("From your hubs: a hub's package in its own group, with the hub's name; it 
   await group.locator('.pp-row', {hasText: 'inventorykit'}).click();
   const bay = page.locator('.bay');
   await expect(bay).toContainText('From hub Inventory study');
-  await expect(bay).toContainText('updates with the hub');
+  await expect(bay.locator('.pp-hub-badge')).toHaveAttribute('title', 'It lives in the hub Inventory study: it updates with the hub');
   await expect(bay).toContainText('unverified');
   await expect(bay).toContainText('hub:Inventory study packages/inventorykit');
   await expect(bay).toContainText(', when the hub opened');

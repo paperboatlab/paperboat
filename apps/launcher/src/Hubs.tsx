@@ -1,6 +1,6 @@
 // Hub Manager (paperboat#16, paperboat#732): manages local hubs (`paperboat hub …`) and saved remote
 // hub connections, sets the Launcher's global active `HubScope`, and renders the Hub Overview
-// (`Location` + `Open in file explorer` + `HubOverview` 5-category pie chart and recent modifications).
+// (`Location` + `Reveal folder` + `HubOverview` 5-category pie chart and recent modifications).
 
 import {useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent} from 'react';
 import {
@@ -13,6 +13,7 @@ import {
   Pill,
   Spinner,
   Tabs,
+  formatBytes,
   useDismiss,
   usePanelFit,
   type Ask,
@@ -22,7 +23,6 @@ import {
   HubHead,
   HubOverview,
   HubSettings,
-  HubStats,
   PLACE_NAMES,
   hubStatus,
   hubTrouble,
@@ -42,8 +42,10 @@ import {makeAct, type Show} from './act.ts';
 import type {Bridge} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
+import {useReveal} from './reveal.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
+import {localDay, localMinute} from './when.ts';
 
 /** `hub list --json` */
 interface HubInfo {
@@ -85,7 +87,6 @@ interface Version {
 type Selection = {kind: 'local'; id: string} | {kind: 'remote'; url: string};
 type RemoteProbe = {connectivity: HubConnectivity; authRequired: boolean; error?: string};
 
-const when = (t: string) => t.slice(0, 16).replace('T', ' ');
 /** The folder is gone: `missing` without what says it is there (notHub, problem). */
 const gone = (h: HubInfo) => Boolean(h.missing && !h.notHub && !h.problem);
 /** The kit's Hub, with why it can't be used: the kit says it (hubTrouble), "isn't a hub" or the problem before "can't find the folder". */
@@ -158,7 +159,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const [ask, setAsk] = useState<Ask | null>(null);
   const [removing, setRemoving] = useState<{hub: HubInfo; note?: string; removal: Removal} | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
-  const [openingFolder, setOpeningFolder] = useState(false);
+  const [revealing, reveal] = useReveal();
   const [rev, setRev] = useState(0);
   // over an app's window: that app as `app list` names it, whether this computer has it, and the remote hub that does not
   // share it. A name the list doesn't have is a remote page's own word: it is shown nowhere and goes into no command
@@ -417,17 +418,11 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     await followActive(x, off, true);
   }
 
-  async function openFolder(hubPath: string) {
-    setOpeningFolder(true);
-    try {
-      const res = await bridge().openFolder(hubPath);
-      if (!res.ok) {
-        show({...toast('launcher.msg.open-folder-failed', {error: res.message ?? 'Unknown error'})});
-      }
-    } finally {
-      setOpeningFolder(false);
-    }
-  }
+  const openFolder = (hubPath: string) =>
+    reveal(
+      () => bridge().openFolder(hubPath),
+      why => show({...toast('launcher.msg.open-folder-failed', {error: why})}),
+    );
 
   async function signInRemoteHub(r: RemoteHubConnection) {
     const ok = await signInRemote(r);
@@ -482,7 +477,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
         showName={false}
         icon="hub"
         width={LIST}
-        count={list ? `${totalCount} known` : ''}
+        count={list ? `${totalCount} hub${totalCount === 1 ? '' : 's'}` : ''}
         tools={
           <>
             <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={newHub} />
@@ -606,16 +601,11 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
             <HubHead
               name={selectedLocal.name}
               status={isLocalActive(selectedLocal) ? {state: 'live', label: 'active'} : undefined}
-              facts={[
-                selectedLocal.place === 'local' ? 'this computer' : PLACE_NAMES[selectedLocal.place],
-                selectedLocal.shown,
-                ...(shown ? [`hub format ${shown.schema}`] : []),
-                ...(unlisted ? ['this app is not installed on this computer'] : []),
-              ]}
+              facts={unlisted ? ['this app is not installed on this computer'] : []}
             >
               {isLocalActive(selectedLocal) ? (
                 <Key size="sm" onClick={() => void (over ? goThere(selectedLocal.name, {kind: 'none'}) : disconnect())}>
-                  {over ? 'Close hub' : 'Disconnect (use this machine)'}
+                  Close hub
                 </Key>
               ) : notHere && here.name && !unusable(selectedLocal) ? (
                 <Key size="sm" kind="primary" onClick={() => void run(`app install ${here.name}`, `Installing ${here.label}`)}>
@@ -655,7 +645,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       {selectedLocal.notHub
                         ? `${selectedLocal.shown} is there, but it has no hub settings (.paperboat/hub.toml).`
                         : `${selectedLocal.shown} is there, but its hub.toml can't be read.`}{' '}
-                      Take it off the list. Open in file explorer stays disabled.
+                      Take it off the list.
                     </p>
                     <div className="detail-card-foot">
                       <Key size="sm" onClick={() => void askRemove(selectedLocal)}>
@@ -671,8 +661,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       <b className="bad">Can't find the folder</b>
                     </div>
                     <p className="pad">
-                      {selectedLocal.shown} was moved or deleted. Point the hub at where it is now, or take it off the list. Open in file
-                      explorer stays disabled until the folder is found.
+                      {selectedLocal.shown} was moved or deleted. Point the hub at where it is now, or take it off the list.
                     </p>
                     <div className="detail-card-foot">
                       <Key size="sm" onClick={() => void move(selectedLocal)}>
@@ -698,28 +687,30 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
 
                 {tab === 'overview' && shown && (
                   <>
-                    <HubStats holds={shown.holds} />
                     <div className="detail-card">
                       <div className="detail-card-head">
                         <b>Location</b>
                         {cli && <code className="hub-cmd">paperboat hub show {shown.name}</code>}
+                        {!unusable(selectedLocal) && (
+                          <span className="detail-end">
+                            <Key
+                              size="sm"
+                              kind="quiet"
+                              icon="folder-opened"
+                              busy={revealing}
+                              disabled={revealing}
+                              onClick={() => void openFolder(shown.path)}
+                            >
+                              Reveal folder
+                            </Key>
+                          </span>
+                        )}
                       </div>
                       <dl className="facts2">
                         <dt>Folder</dt>
-                        <dd className="hub-location-dd">
-                          <span className="hub-location-path" title={shown.path}>
-                            {shown.shown}
-                          </span>
-                          <Key
-                            size="sm"
-                            icon="folder-opened"
-                            busy={openingFolder}
-                            disabled={unusable(selectedLocal) || openingFolder}
-                            onClick={() => void openFolder(shown.path)}
-                          >
-                            Open in file explorer
-                          </Key>
-                        </dd>
+                        <dd title={shown.path}>{shown.shown}</dd>
+                        <dt>On disk</dt>
+                        <dd>{formatBytes(shown.holds.bytes)}</dd>
                         <dt>History</dt>
                         <dd>
                           {versions ? (
@@ -731,8 +722,10 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                         </dd>
                         <dt>Made</dt>
                         <dd>
-                          {shown.created.slice(0, 10)} by {shown.author || 'unknown'}
+                          {localDay(shown.created)} by {shown.author || 'unknown'}
                         </dd>
+                        <dt title="The layout of the hub's folder">Format</dt>
+                        <dd title="The layout of the hub's folder">{shown.schema}</dd>
                       </dl>
                     </div>
                     <HubOverview
@@ -765,7 +758,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                     )}
                     {versions?.map((v, i) => (
                       <div key={v.id} className="hub-ver">
-                        <time>{when(v.time)}</time>
+                        <time>{localMinute(v.time)}</time>
                         <span>
                           {v.what}
                           <small>{v.author}</small>
@@ -776,7 +769,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                             onClick={() =>
                               setAsk({
                                 help: HELP['restore-version'],
-                                title: `Restore ${only || `all of ${selectedLocal.name}`} as it was ${when(v.time)}?`,
+                                title: `Restore ${only || `all of ${selectedLocal.name}`} as it was ${localMinute(v.time)}?`,
                                 note: 'The current version stays in the history; you can come back to it.',
                                 ok: 'Restore',
                                 run: () =>
@@ -854,11 +847,11 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                   <HubHead
                     name={selectedRemote.name}
                     status={remotePill(probe) ?? {state: 'live', label: over && active ? 'active' : 'available'}}
-                    facts={['remote', host, ...(notShared ? [notShared] : [])]}
+                    facts={notShared ? [notShared] : []}
                   >
                     {active ? (
                       <Key size="sm" onClick={() => void (over ? goThere(selectedRemote.name, {kind: 'none'}) : disconnect())}>
-                        {over ? 'Close hub' : 'Disconnect (use this machine)'}
+                        Close hub
                       </Key>
                     ) : (
                       <Key
@@ -890,18 +883,19 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                   </HubHead>
                   <div className="scroll">
                     <div className="dbody">
-                      {remoteOverview && <HubStats holds={remoteOverview.holds} />}
                       <div className="detail-card">
                         <div className="detail-card-head">
                           <b>Location</b>
                         </div>
                         <dl className="facts2">
-                          <dt>Server</dt>
-                          <dd className="hub-location-dd">
-                            <span className="hub-location-path">remote · {host}</span>
-                          </dd>
                           <dt>Address</dt>
                           <dd title={selectedRemote.url}>{selectedRemote.url}</dd>
+                          {remoteOverview && (
+                            <>
+                              <dt>On disk</dt>
+                              <dd>{formatBytes(remoteOverview.holds.bytes)}</dd>
+                            </>
+                          )}
                         </dl>
                         <div className="detail-card-foot">Remote hubs live on the server.</div>
                       </div>
@@ -1054,7 +1048,7 @@ function ConnectRemoteDialog({
         <input
           name="remote-url"
           aria-label="Remote hub URL"
-          placeholder="https://hub.example.org/h/my-hub or http://127.0.0.1:30470/h/my-hub"
+          placeholder="https://hub.example.org/h/my-hub"
           value={url}
           onChange={e => setUrl(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && canSubmit && void submit()}

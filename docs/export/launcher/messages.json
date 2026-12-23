@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "launcher",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "messages": [
     {
       "id": "launcher.msg.command-running",
@@ -394,19 +394,6 @@
       },
       "meaning": "The app's window stays on its hub: the hub chosen in the Hubs window over it can't be opened in this app.",
       "fix": "Read the reason, then choose another hub, or open this one from the Hubs window of the Launcher."
-    },
-    {
-      "id": "launcher.msg.station-created",
-      "level": "done",
-      "from": "page",
-      "title": "Created {station}",
-      "detail": "{path}",
-      "params": {
-        "station": "the station name",
-        "path": "its relative path in the hub"
-      },
-      "meaning": "The custom .pst station file was created in the active hub.",
-      "fix": "Nothing to do."
     },
     {
       "id": "launcher.msg.station-renamed",

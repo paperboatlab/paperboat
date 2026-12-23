@@ -3115,6 +3115,16 @@ std::string slurp(const fs::path& f) {
   ss << in.rdbuf();
   return ss.str();
 }
+// A package's manifest goes where the package goes (a shared hub's people read it, a .pbpkg carries it): it names neither
+// the folder it was made in, nor where its files came from, nor the home.
+void names_no_place(const fs::path& package, std::vector<fs::path> places) {
+  const std::string text = slurp(package / "paperboat-package.toml");
+  REQUIRE_FALSE(text.empty());
+  places.push_back(kHome);
+  if (const char* home = std::getenv("HOME"); home && *home) places.emplace_back(home);
+  for (const auto& p : places)
+    for (const auto& at : {p, fs::weakly_canonical(p)}) CHECK_THAT(text, !ContainsSubstring(at.string()));  // macOS: /var is /private/var
+}
 json addons(const std::string& kind = "") {
   std::vector<std::string> args = {"addon", "list", "--json"};
   if (!kind.empty()) args.insert(args.begin() + 2, kind);
@@ -4384,6 +4394,7 @@ TEST_CASE("for every folder, the adds are checked on a scratch copy first; a con
 }
 
 TEST_CASE("an add-on waiting for its kind installs when an app that takes it is installed", "[cli][package-install]") {
+  remove_app("demo");  // no app takes demo-kit yet, whatever ran before
   // the app, as a checkout `app install --from` links: its cli logs what it is asked, its addons.toml declares demo-kit
   const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data";
   fs::create_directories(src / "bin");
@@ -4427,6 +4438,7 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
 // written and waited for good: doctor said to install the package again, install said it was installed, and --fix did
 // nothing. Now the failed install takes out what it wrote, its record keeps why, doctor says it, and --fix tries again.
 TEST_CASE("a waiting add-on whose install fails when its kind comes: taken out, said by doctor, installed by --fix", "[cli][package-install]") {
+  remove_app("demo");  // no app takes demo-kit yet, whatever ran before
   const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data", kits = kHome / "demo-kits";
   const fs::path broken = kHome / "demo-broken";  // while it is there, an install writes half the kit, then fails
   fs::create_directories(src / "bin");
@@ -4540,6 +4552,7 @@ TEST_CASE("package new: a manifest to start from, that reads", "[cli][package-in
   const auto j = json::parse(cli({"package", "info", "--from", (to / "mytools").string(), "--json"}).stdout_text);
   CHECK(j["name"] == "mytools");
   CHECK(j["version"] == "0.1.0");
+  names_no_place(to / "mytools", {to});
   CHECK(cli({"package", "new", "mytools", "--to", to.string()}).exit_code == 2);  // never over one that is there
   CHECK(cli({"package", "new", "My Tools", "--to", to.string()}).exit_code == 2);
 }
@@ -5962,12 +5975,16 @@ TEST_CASE("package make: your files grouped by the kind that takes them, a manif
   CHECK(j["addons"][0]["name"] == "mytools");
   CHECK(j["addons"][1]["kind"] == "runtime");
   CHECK(j["addons"][1]["name"] == "tinyrt");
+  names_no_place(pkg, {to, mine});
 
-  r = cli({"package", "install", "--from", pkg.string()});
+  // the manifest's own command, run in the folder; what is recorded is the folder
+  r = cli({"package", "install", "--from", "."}, {}, {}, pkg);
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   CHECK_THAT(slurp(log), ContainsSubstring("kit install mytools --path " + (pkg / "demo-kit").string()));
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt"));
+  for (const auto& row : json::parse(cli({"package", "list", "--json"}).stdout_text))
+    if (row["name"] == "mytools") CHECK(fs::path(row["source"].get<std::string>()).filename() == "mytools");
   REQUIRE(cli({"package", "remove", "mytools"}).ok());
   remove_app("demo");
 }
@@ -6127,6 +6144,8 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   CHECK(t["name"].value_or(std::string()) == "Pump study");
   CHECK(t["packages"]["mytools"]["path"].value_or(std::string()) == "packages/mytools");
   CHECK(t["packages"]["other"]["path"].value_or(std::string()) == "packages/other");
+  names_no_place(hub / "packages" / "mytools", {hub, mine});
+  names_no_place(hub / "packages" / "other", {hub, mine});
   // the hub's check sees them
   const json c = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
   REQUIRE(c.size() == 2);
@@ -6304,6 +6323,7 @@ TEST_CASE("hub remove: the packages only this hub brought go on a yes; what anot
   REQUIRE(cli({"package", "remove", "sharedkit"}).ok());
   REQUIRE(cli({"package", "remove", "yourkit"}).ok());
   REQUIRE(cli({"hub", "remove", other.string()}).ok());
+  remove_app("demo");
 }
 
 TEST_CASE("hub remove --yes: one that can't be removed stays and is named; the hub still leaves the list", "[cli][hub-packages]") {
@@ -6334,6 +6354,7 @@ TEST_CASE("hub remove --yes: one that can't be removed stays and is named; the h
   CHECK(status_of("freekit").is_null());
   std::ofstream(bin) << whole;
   REQUIRE(cli({"package", "remove", "stuckkit"}).ok());
+  remove_app("demo");
 }
 
 TEST_CASE("package install --hub: recorded from the hub, kept through an update; a clash and a gone hub said", "[cli][hub-packages]") {

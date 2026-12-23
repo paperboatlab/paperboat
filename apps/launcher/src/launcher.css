@@ -74,9 +74,11 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .screen { background: var(--surface-screen); color: var(--text-on-screen); font: var(--size-2xs)/1.6 var(--font-mono); border-radius: var(--radius-md); padding: 10px var(--space-3); margin: 0; white-space: pre-wrap; overflow: auto; max-height: 320px; }
 .screen.tall { max-height: 60vh; min-height: 200px; }
 .screen .d { color: var(--text-on-screen-muted); }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gutter); }
-.facts2 { display: grid; grid-template-columns: 120px 1fr; gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
-.facts2 dt { color: var(--text-muted); } .facts2 dd { margin: 0; font: var(--size-2xs) var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--gutter); }  /* one column where two would cut their values */
+.item-row-name small.runs-as { white-space: normal; }  /* "uses this computer's Python 3.15" is read whole, on two lines */
+td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a long path wraps, never widens the table */
+.facts2 { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
+.facts2 dt { color: var(--text-muted); } .facts2 dd { margin: 0; font: var(--size-2xs) var(--font-mono); overflow-wrap: anywhere; }  /* a value is read whole: it wraps, never cut */
 .checks { padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: 7px; }
 .checks div { display: flex; gap: var(--space-2); align-items: center; }
 /* words, then what does it: the flag goes under its words where both don't fit on a line, and never breaks */
@@ -126,14 +128,14 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .complete b { font: 500 var(--size-xs) var(--font-mono); }
 .complete .menu-item[aria-selected="true"] { background: var(--surface-sunken); }
 
-/* a list's keys (Stations) */
-.list-keys { display: flex; gap: 6px; padding: var(--space-2) var(--space-3) 0; flex-wrap: wrap; }
 /* Hubs (paperboat#16): the versions */
 .hub-ver { display: grid; grid-template-columns: 130px 1fr auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
 .hub-ver:last-child { border-bottom: 0; }
 .hub-ver time { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .hub-ver small { display: block; font-size: var(--size-2xs); color: var(--text-muted); }
 .hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
+/* a hub's name has no tags under it; the row stays away unless it warns */
+.hubs-ws .detail-tags:empty { display: none; }
 /* the Hubs window, an app window's shell (the kit's .frame): the dialog's head is the bar, the hub list a side panel flat on the
    frame, and the hub's view the one panel in the bay (the well), its tabs in the panel's head */
 .dialog.tall.hubs-dialog { width: min(1060px, calc(100vw / var(--page-zoom, 1) - 32px)); height: min(780px, calc(100vh / var(--page-zoom, 1) - 64px)); overflow: hidden; }
@@ -154,8 +156,6 @@ body:has(.over-keys) { background: transparent; }
 }
 /* the legend stays beside the pie where a scrollbar takes its share of the card */
 .hubs-ws .pb-hub-legend { flex-basis: 140px; }
-.hub-location-dd { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; white-space: normal; }
-.hub-location-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
 /* a remote hub that can't be shown, in one line: what happened and the key that helps */
 .remote-trouble { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--space-4); }
 .remote-trouble p { margin: 0; flex: 1 1 240px; font-size: var(--size-sm); }
@@ -174,8 +174,8 @@ body:has(.over-keys) { background: transparent; }
 .pp-find > input { width: 100%; box-sizing: border-box; }
 .pp-index { margin: 0; padding: var(--space-2) var(--space-2) 0; }
 .pp-desc { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--size-sm); line-height: 1.5; }
-.pp-from { display: flex; gap: var(--space-2); }
-.pp-from > input { flex: 1; min-width: 0; }
+.pp-from { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.pp-from > input { flex: 1 1 100%; min-width: 0; }  /* a line of its own: beside two keys a path had no room */
 .page-keys { display: inline-flex; gap: var(--space-2); }
 .page-keys:empty { display: none; }
 .packages-page .foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2); }

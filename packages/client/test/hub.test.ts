@@ -18,7 +18,6 @@ import {join} from 'node:path';
 import {
   HUB_META_DIR,
   HUB_TOML_NAME,
-  createHubPstFile,
   createScopedClient,
   deleteHubPstFile,
   discoverHubPstFiles,
@@ -93,16 +92,14 @@ test('discoverHubPstFiles finds custom .pst stations and skips hidden/ignored/sy
     ],
   );
 
-  const created = createHubPstFile(hub, 'stations/controller.pst', 'data');
-  assert.equal(created.relPath, 'stations/controller.pst');
+  writeFileSync(join(hub, 'stations', 'controller.pst'), 'data');
   const renamed = renameHubPstFile(hub, 'stations/controller.pst', 'stations/pid.pst');
   assert.equal(renamed.relPath, 'stations/pid.pst');
   assert.equal(renamed.name, 'pid');
   assert.throws(() => renameHubPstFile(hub, 'stations/pid.pst', 'pump.pst'));
   assert.throws(() => renameHubPstFile(hub, 'stations/pid.pst', '../escape.pst'));
-  assert.throws(() => createHubPstFile(hub, '../escape.pst', 'bad'));
-  assert.throws(() => createHubPstFile(hub, `${HUB_META_DIR}/bad.pst`, 'bad'));
-  assert.throws(() => createHubPstFile(hub, 'stations/not-pst.txt', 'bad'));
+  assert.throws(() => renameHubPstFile(hub, 'stations/pid.pst', `${HUB_META_DIR}/bad.pst`));
+  assert.throws(() => deleteHubPstFile(hub, '../escape.pst'));
   deleteHubPstFile(hub, 'stations/pid.pst');
   assert.throws(() => deleteHubPstFile(hub, 'escape.pst'));
 });

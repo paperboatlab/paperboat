@@ -5,11 +5,16 @@
 #                     (core::Session, serve, main) and never computes with it
 #   <dir>/toml-<sha>  the toml++ CMakeLists.txt pins, which the SDK and Paperboat's build both compile: the host
 #                     links both, and two releases of it can't share a binary
-#   <dir>/modules     with the tests (not --sdk-only): Simplicial's test station (engine/tests/module-station) and
-#                     tests/station-host/hungry, nan and files built as station.wasm, with Simplicial's pinned wasi-sdk
+#   <dir>/simplicial-abi2, simplicial-abi3  with the tests: released Simplicials whose modules the host still runs
+#   <dir>/modules     with the tests (not --sdk-only): Simplicial's test station (engine/tests/module-station), of the
+#                     pin and of the two released ones, and tests/station-host/hungry, nan, files and page-data built
+#                     as station.wasm, with Simplicial's pinned wasi-sdk
 # and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
 set -euo pipefail
-SIMPLICIAL_COMMIT=e7960951e041b6ce2185eef5ed1a61f0be888ae7  # v0.11.0, authenticated station transport for shared hubs
+SIMPLICIAL_COMMIT=303bc56e3901df357da069276f19db411554ee4a  # main after simplicial#677: From series, To series, page data
+# the released modules the tests run beside the pin's: station ABI 2, and ABI 3 before pb_page_data
+SIMPLICIAL_ABI2_COMMIT=ae058b73e7b4eb7a368fdab40527a9860aeb7f7d  # v0.4.1: core::set_schema_keys, simplicial#442
+SIMPLICIAL_ABI3_COMMIT=e7960951e041b6ce2185eef5ed1a61f0be888ae7  # v0.11.0
 here=$(cd "$(dirname "$0")/.." && pwd)
 dir=${1:?usage: scripts/station_host_sdk.sh <dir> [--sdk-only]}
 sdk_only=${2:-}
@@ -52,12 +57,15 @@ with_retries() {
   done
 }
 
-if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT" ]; then
-  rm -rf "$src"
-  git init -q "$src"
-  git -C "$src" fetch -q --depth 1 https://github.com/paperboatlab/simplicial "$SIMPLICIAL_COMMIT"
-  git -C "$src" checkout -q FETCH_HEAD
-fi
+checkout() {  # <folder> <commit>: Simplicial at that commit
+  if [ "$(git -C "$1" rev-parse HEAD 2>/dev/null || true)" != "$2" ]; then
+    rm -rf "$1"
+    git init -q "$1"
+    git -C "$1" fetch -q --depth 1 https://github.com/paperboatlab/simplicial "$2"
+    git -C "$1" checkout -q FETCH_HEAD
+  fi
+}
+checkout "$src" "$SIMPLICIAL_COMMIT"
 
 if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT $toml_sha" ]; then
   rm -rf "$dir/sdk" "$dir/sdk-build"
@@ -74,8 +82,12 @@ if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT $toml_
 fi
 args=(-DPAPERBOAT_SIMPLICIAL_SDK="$dir/sdk" -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS="$toml_src")
 
+abi2=$dir/simplicial-abi2 abi3=$dir/simplicial-abi3
+checkout "$abi2" "$SIMPLICIAL_ABI2_COMMIT"
+checkout "$abi3" "$SIMPLICIAL_ABI3_COMMIT"
+
 if [ "$sdk_only" != --sdk-only ]; then
-  stamp="$SIMPLICIAL_COMMIT $(cat "$here"/tests/station-host/*/main.cpp "$here"/tests/station-host/*/domain/* | sha256sum | cut -d' ' -f1)"
+  stamp="$SIMPLICIAL_COMMIT $SIMPLICIAL_ABI2_COMMIT $SIMPLICIAL_ABI3_COMMIT $(cat "$here"/tests/station-host/*/main.cpp "$here"/tests/station-host/*/domain/* | sha256sum | cut -d' ' -f1)"
   if [ "$(cat "$dir/modules.stamp" 2>/dev/null || true)" != "$stamp" ]; then
     eval "$("$src/scripts/wasm_toolchain.sh" "$dir/wasm-tools")"
     export WASI_SDK_PREFIX
@@ -84,12 +96,20 @@ if [ "$sdk_only" != --sdk-only ]; then
     with_retries "$src/scripts/build_station_module.sh" "$here/tests/station-host/hungry" "$dir/modules/hungry"
     with_retries "$src/scripts/build_station_module.sh" "$here/tests/station-host/nan" "$dir/modules/nan"
     with_retries "$src/scripts/build_station_module.sh" "$here/tests/station-host/files" "$dir/modules/files"
+    with_retries "$src/scripts/build_station_module.sh" "$here/tests/station-host/page-data" "$dir/modules/page-data"
+    with_retries "$abi2/scripts/build_station_module.sh" "$abi2/engine/tests/module-station" "$dir/modules/module-station-abi2"
+    with_retries "$abi3/scripts/build_station_module.sh" "$abi3/engine/tests/module-station" "$dir/modules/module-station-abi3"
     echo "$stamp" > "$dir/modules.stamp"
   fi
   args+=(-DPAPERBOAT_TEST_STATION_MODULE="$dir/modules/module-station/station.wasm"
          -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$src/engine/tests/module-station/descriptor.toml"
          -DPAPERBOAT_TEST_HUNGRY_MODULE="$dir/modules/hungry/station.wasm"
          -DPAPERBOAT_TEST_NAN_MODULE="$dir/modules/nan/station.wasm"
-         -DPAPERBOAT_TEST_FILES_MODULE="$dir/modules/files/station.wasm")
+         -DPAPERBOAT_TEST_FILES_MODULE="$dir/modules/files/station.wasm"
+         -DPAPERBOAT_TEST_PAGE_DATA_MODULE="$dir/modules/page-data/station.wasm"
+         -DPAPERBOAT_TEST_ABI2_MODULE="$dir/modules/module-station-abi2/station.wasm"
+         -DPAPERBOAT_TEST_ABI2_DESCRIPTOR="$abi2/engine/tests/module-station/descriptor.toml"
+         -DPAPERBOAT_TEST_ABI3_MODULE="$dir/modules/module-station-abi3/station.wasm"
+         -DPAPERBOAT_TEST_ABI3_DESCRIPTOR="$abi3/engine/tests/module-station/descriptor.toml")
 fi
 printf '%s\n' "${args[@]}"
