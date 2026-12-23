@@ -71,7 +71,7 @@
       "page": "General",
       "section": "Other apps",
       "label": "Keep the previous app running",
-      "hint": "Minutes the app a window morphed away from keeps running, so switching back is quick. 0 stops it at once; a day at most",
+      "hint": "Minutes the app a window showed before keeps running, so switching back is quick. 0 stops it at once; a day at most",
       "applies": "now"
     },
     {

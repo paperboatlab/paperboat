@@ -354,7 +354,7 @@ test("From your hubs: a hub's package in its own group, with the hub's name; it 
   await group.locator('.pp-row', {hasText: 'inventorykit'}).click();
   const bay = page.locator('.bay');
   await expect(bay).toContainText('From hub Inventory study');
-  await expect(bay).toContainText('updates with the hub');
+  await expect(bay.locator('.pp-hub-badge')).toHaveAttribute('title', 'It lives in the hub Inventory study: it updates with the hub');
   await expect(bay).toContainText('unverified');
   await expect(bay).toContainText('hub:Inventory study packages/inventorykit');
   await expect(bay).toContainText(', when the hub opened');
@@ -432,7 +432,7 @@ test('what a package brings the apps is app packages, under their app: the names
   const card = page.locator('.detail-card', {hasText: 'App packages'});
   await expect(card.locator('.detail-card-head b')).toHaveText('App packages');
   await expect(card.locator('.count')).toHaveText('5');
-  await expect(card.locator('thead th').first()).toHaveText('Targets');
+  await expect(card.locator('thead th').first()).toHaveText('For');
   const goes = card.locator('tbody tr td:first-child');
   // the app's file-tree mark, then toolkits, Julia packages, Modelica packages; Python's and a kind nothing takes keep their words
   await expect(goes).toHaveText([
