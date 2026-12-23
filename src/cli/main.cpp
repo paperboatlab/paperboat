@@ -2743,14 +2743,22 @@ int toolkit_info(Args& a) {
 // The examples: $PAPERBOAT_EXAMPLES_DIR, a paperboat-examples checkout beside this one (a dev build), else GitHub's
 // copy of the default branch, kept in <home>/cache/examples and asked for again after a day (--refresh: now).
 // GitHub out of reach: the last copy, asked for again the next day.
+void test_hold(const std::string& step);
 fs::path examples_root(bool refresh) {
   if (const char* d = std::getenv("PAPERBOAT_EXAMPLES_DIR"); d && *d) return d;
   std::error_code ec;
   if (const fs::path s = paths::exe_dir().parent_path().parent_path() / "paperboat-examples"; fs::exists(s / "golden.py", ec)) return s;
   const fs::path cache = paths::home() / "cache", kept = cache / "examples", fresh = cache / ".examples.new", tgz = cache / ".examples.tar.gz";
-  const auto at = fs::last_write_time(kept, ec);
-  if (!ec && !refresh && fs::file_time_type::clock::now() - at < std::chrono::hours(24)) return kept;
+  const auto current = [&] {
+    const auto at = fs::last_write_time(kept, ec);
+    return !ec && fs::file_time_type::clock::now() - at < std::chrono::hours(24);
+  };
+  if (!refresh && current()) return kept;
   try {
+    // one fetch at a time, across processes: they share the download and the folder it unpacks into (pb#814). A call
+    // that waited takes what the other fetched.
+    const FileLock fetching(cache / "examples.lock");
+    if (!refresh && current()) return kept;
     const std::string body = github_get("paperboatlab/paperboat-examples/tarball");
     fs::remove_all(fresh, ec);
     fs::create_directories(fresh);
@@ -2758,6 +2766,7 @@ fs::path examples_root(bool refresh) {
     const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
     fs::remove(tgz, ec);
     if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", "the examples"}, {"error", paperboat::text::one_line(x.stderr_text)}});
+    test_hold("examples-unpacked");
     fs::remove_all(kept, ec);
     fs::rename(fresh, kept);
   } catch (const std::exception& e) {
