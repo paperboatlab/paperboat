@@ -43,7 +43,7 @@ test.beforeAll(async () => {
   // a pull held back is never made: the test looks at the wait, not at a download
   writeFileSync(
     held,
-    `#!/bin/sh\nf="${slowDir}/$1_$2"; [ "$1_$2" = package_info ] && echo "$4" >> "${slowDir}/info-calls"; [ -e "$f" ] && sleep "$(cat "$f")"\n[ "$1_$2" = runtime_pull ] && [ -e "$f" ] && exit 1\nexec "${bin}" "$@"\n`,
+    `#!/bin/sh\nf="${slowDir}/$1_$2"; [ "$1_$2" = package_info ] && echo "$4" >> "${slowDir}/info-calls"; [ -e "$f" ] && sleep "$(cat "$f")"\n[ "$1_$2" = runtime_pull ] && [ -e "$f" ] && exit 1\n[ "$1_$2" = runtime_list ] && [ -e "${slowDir}/engine" ] && { "${bin}" "$@" | python3 -I "${slowDir}/engine"; exit; }\nexec "${bin}" "$@"\n`,
   );
   chmodSync(held, 0o755);
   slow('runtime list', 4); // the first thing the Runtimes page asks: the first test looks at the wait
@@ -698,15 +698,28 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   await omc.click();
   await expect(omc).toContainText("can't run here");
   await expect(page.getByRole('button', {name: /^Download/})).toHaveCount(0);
-  // a download's wait, at the head of one that runs here (held back, then made: natively there is nothing to fetch)
+  // nor what runs on this computer's own program: there is nothing to fetch
   await page.locator('.item-row', {hasText: 'demo'}).click();
-  const head = page.getByRole('region', {name: 'demo 1.0'});
+  await expect(page.getByRole('region', {name: 'demo 1.0'})).toBeVisible();
+  await expect(page.getByRole('button', {name: /^Download/})).toHaveCount(0);
+  // with a container engine (made up, in the list alone) omc has its key and its wait (held back, and never made); the
+  // list is read again on coming back to the window
+  writeFileSync(
+    join(slowDir, 'engine'),
+    'import json, sys\nd = json.load(sys.stdin)\nd["order"] = ["podman", *d["order"]]\n' +
+      'for r in d["runtimes"]:\n    if r["name"] == "omc": r["backends"]["podman"] = {"usable": True, "ready": False}\n' +
+      'print(json.dumps(d))\n',
+  );
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
   slow('runtime pull', 3);
-  await head.getByRole('button', {name: 'Download again'}).click();
-  await expect(head.getByRole('button', {name: 'Downloading…'})).toHaveAttribute('aria-busy', 'true');
-  await expect(head.locator('.spinner')).toBeVisible();
+  await omc.getByRole('button', {name: 'Download'}).click();
+  await expect(omc.getByRole('button', {name: 'Downloading…'})).toHaveAttribute('aria-busy', 'true');
+  await expect(omc.locator('.spinner')).toBeVisible();
   slow('runtime pull', null);
-  await expect(head.getByRole('button', {name: 'Download again'})).toBeVisible({timeout: 15_000});
+  await expect(omc.getByRole('button', {name: 'Download', exact: true})).toBeVisible({timeout: 15_000});
+  await omc.click();
+  await expect(page.locator('.detail-head').getByRole('button', {name: 'Download', exact: true})).toBeVisible();
+  rmSync(join(slowDir, 'engine'));
   kernels.end();
 });
 
