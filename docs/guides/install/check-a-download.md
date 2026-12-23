@@ -1,30 +1,52 @@
 # Check a download
 
-Do this before you install a downloaded file, if you want proof that Paperboat's release workflow built it.
+Before you install a downloaded file you can find out two things: that it arrived whole, and that Paperboat's own release workflow built it. The packages carry no signature of their own, so your package manager can't check this for you.
 
-## Steps
+You don't need this page for updates. `paperboat update --install` and the Launcher compare every file with its checksum before they install it.
 
-1. Install the [GitHub CLI](https://cli.github.com/).
-2. Run, with your file's name:
+## Compare the checksums
 
-   ```sh
-   gh attestation verify paperboat-cli-*.x86_64.rpm --repo paperboatlab/paperboat \
-     --signer-workflow paperboatlab/paperboat/.github/workflows/package.yml
-   ```
+A checksum is a number worked out from every byte of a file. Each [release](https://github.com/paperboatlab/paperboat/releases) has a file `SHA256SUMS` with the checksums of all its files. Download it into the folder of the packages, then type there:
 
-## What you see when it worked
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+```
 
-The command prints the workflow and the commit that built the file. It fails for a file any other workflow made.
+Each file that is there and whole gets a line:
 
-## Variations
+```text
+paperboat-cli_0.13.1-1_amd64.deb: OK
+paperboat-devel_0.13.1-1_amd64.deb: OK
+paperboat-launcher_0.13.1-1_amd64.deb: OK
+```
 
-- **Checksums.** Each release lists the SHA-256 of its files in `SHA256SUMS`: `sha256sum -c SHA256SUMS --ignore-missing`.
+On a Mac the command is `shasum -a 256 -c SHA256SUMS --ignore-missing`. A line that ends in `FAILED` means that the file isn't the one of the release. Download it again.
 
-## If it doesn't work
+## Check who built it
 
-The packages themselves are not signed. If the check fails, download the file again from the [releases page](https://github.com/paperboatlab/paperboat/releases).
+A checksum from the same page as the file doesn't tell you who made the two. For that, GitHub keeps a signed record of each file: which workflow built it, and from which commit. The [GitHub CLI](https://cli.github.com/) compares a file with its record. Sign in once with `gh auth login`, then type, for each of your files:
+
+```sh
+gh attestation verify paperboat-cli_*_amd64.deb --repo paperboatlab/paperboat \
+  --signer-workflow paperboatlab/paperboat/.github/workflows/package.yml
+```
+
+The end of its answer names the workflow and the release:
+
+```text
+✓ Verification succeeded!
+
+The following 1 attestation matched the policy criteria
+
+- Attestation #1
+  - Build repo:..... paperboatlab/paperboat
+  - Build workflow:. .github/workflows/package.yml@refs/tags/v0.13.1
+  - Signer repo:.... paperboatlab/paperboat
+  - Signer workflow: .github/workflows/package.yml@refs/tags/v0.13.1
+```
+
+The command fails for a file that was built anywhere else, even by another workflow of Paperboat.
 
 ## See also
 
-- [Install on Linux](linux.md)
-- [Install on a Mac](macos.md)
+- **Topics:** [[guides/install/linux|Install on Linux]], [[guides/install/macos|Install on a Mac]], [[guides/install/update|Update Paperboat and the apps]]

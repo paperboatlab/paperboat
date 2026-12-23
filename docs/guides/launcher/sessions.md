@@ -1,6 +1,6 @@
 # See and stop what runs
 
-Use this when something is still running, or an app misbehaves.
+A session is one app running on one folder. Each app you open starts one, and the table **Active sessions** on the **Apps** page lists them. It is the place to look when a window is lost, when an app doesn't answer, or before you shut the computer down.
 
 > [!note] Picture: paperboat-sessions-table
 > **Shows:** the Active sessions table with two sessions.
@@ -9,27 +9,40 @@ Use this when something is still running, or an app misbehaves.
 > **Alt:** Two sessions, Simplicial and Julix, each with its address and the keys Open, Restart, Logs and Stop.
 > **Caption:** One row for each app that is open.
 
-## Steps
+## Use the keys of a row
 
-1. Press {kbd}`Alt 1` for **Apps**.
-2. Look under **Active sessions**.
-3. Press **Logs** to read the last 200 lines of a session.
-4. Press **Stop** to end it, or **Restart** to start it again. **Stop all** ends every session.
+| Key | What it does |
+| --- | --- |
+| **Open** | Shows the app's window again |
+| **Restart** | Ends the session and starts it on the same folder |
+| **Logs** | Shows the last 200 lines the app wrote. Read them when an app fails without saying why |
+| **Stop** | Ends the session with everything it started |
 
-## What you see when it worked
+**Stop all**, above the table, ends every session. Save your work first: a session that is stopped from here doesn't ask about unsaved files.
 
-The row leaves the table. When none are left it says *Nothing is running.*
+## See what computes
 
-## Variations
+An app's window and the Julia, Python or OpenModelica that computes for it are two separate programs. That's why you can stop a long computation without closing the app. The key **Running runtimes** in the bar shows how many of them run on every page; press it for the list, and there **Interrupt** to stop a computation. The [[guides/launcher/runtimes|Runtimes page]] shows them with their use of processor and memory.
 
-- **In a terminal.** `paperboat session list`, `paperboat session logs <session>`, `paperboat session stop <session>|--all`.
-- **Runtimes.** A session's kernels and stations are on the **Runtimes** page ([Manage runtimes](runtimes.md)).
+## Do it in a terminal
 
-## If it doesn't work
+```text
+$ paperboat session list
+SESSION      APP    URL                      UP  FOLDER
+julix-30473  julix  http://127.0.0.1:30473/  1m  /home/mei/pendulum
+$ paperboat session stop julix-30473
+stopped julix-30473
+```
 
-Stopping a session ends its app server and everything that server started. Unsaved work in that app window is lost, so save first.
+`paperboat session logs <session>` prints what the app writes and goes on as more comes; {kbd}`Ctrl C` ends it. `paperboat session stop --all` ends everything.
+
+## Tips
+
+- Turning a window into another app, with the [[guides/organise/switch-app|app switcher]], keeps the first app running for ten minutes, so that you can come back to it at once. **Active sessions** still lists it meanwhile.
+- When you quit the Launcher, the app windows close and their sessions end. Closing only the Launcher's own window leaves them open.
 
 ## See also
 
-- [Sessions](../../concepts/sessions.md)
-- [Troubleshooting](../../troubleshooting.md)
+- **Topics:** [[guides/launcher/runtimes|Manage runtimes]], [[guides/launcher/manage-apps|Manage apps]]
+- **Concepts:** [[concepts/sessions|Sessions]]
+- **Reference:** [[reference/launcher#apps|The Apps page]], [[troubleshooting|Troubleshooting]]

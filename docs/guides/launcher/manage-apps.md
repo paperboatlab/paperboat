@@ -1,6 +1,6 @@
 # Manage apps
 
-Use the **Apps** page when you want to open, update or remove an app.
+The **Apps** page of the Launcher has a card for each app. The card tells you which version you have and what it computes with, and has the keys that open, stop, update and remove the app.
 
 > [!note] Picture: paperboat-manage-apps-more
 > **Shows:** the card of an installed app with its More menu open.
@@ -9,28 +9,65 @@ Use the **Apps** page when you want to open, update or remove an app.
 > **Alt:** The card of Julix, marked running, with the More menu open.
 > **Caption:** What you need less often is in the More menu of a card.
 
-## Steps
+## Read a card
 
-1. Press {kbd}`Alt 1` for **Apps**.
-2. On the app's card, press **Open**. To open it on a hub, use that hub first ([Open a hub](../hubs/open.md)).
-3. When a card has **Update to X**, press it to update.
-4. To remove an app, open **More** and choose **Uninstall <App> (your projects stay)**.
+| On the card | What it tells you |
+| --- | --- |
+| The words beside the mark | *running* while the app is open. An app you don't have says *available*, *in the index*, *no release yet* or *no build* |
+| **From** | Where the app comes from: its page on GitHub, a [[guides/packages/index-add\|package index]], a file, or your own checkout |
+| **Version** or **Package** | The version you have. An arrow with a second version means that a newer one is out |
+| **Runtimes** | What the app computes with, and how it runs here: `julia 1.11.9 · ready` in a container, or `this computer's Julia 1.11` without one |
 
-## What you see when it worked
+## Open an app
 
-The app opens in a window of its own and its card says *running*. A notification tells you when an install or update ends.
+Press **Open**. The app opens in a window of its own, on its Start page, where you choose a folder to work in. If a [[concepts/hubs|hub]] is in use, the app skips the Start page and opens in the hub. An app that is open already comes to the front.
 
-## Variations
+In a terminal you name the folder, and the window opens in it:
 
-- **In a terminal.** `paperboat app list`, `paperboat app open <app> [<folder>]`, `paperboat app update <app>`, `paperboat app uninstall <app>`.
-- **A results file.** On Linux, choose Paperboat Launcher under your file manager's **Open with** for a `.pbr` file, or run `paperboat-launcher <file.pbr>`: the app that wrote it opens it.
+```text
+$ paperboat app open julix ~/pendulum
+started julix-30473 on /home/mei/pendulum · http://127.0.0.1:30473/
+```
 
-## If it doesn't work
+The address at the end is where the app runs on your computer. You can open it in a browser too, but only the app's own window has your system's file dialogs.
 
-- **Open** is off: a remote hub is in use, so install, stop and update are off. Choose **Disconnect (use this machine)** in the Hubs window.
-- The app says Node.js is missing: install Node.js 22.18 or newer.
+## Stop an app
+
+**Stop** on the card ends the app in every folder it is open in. To end it in one folder only, use its row under [[guides/launcher/sessions|Active sessions]]. Closing the app's window has the same effect, after the app has asked what to do with unsaved work.
+
+## Update or remove an app
+
+The **Update** key is there when a newer version is out on your [[guides/install/channel|update channel]]; [[guides/install/update|Update Paperboat and the apps]] has the details. To remove an app, choose {menu}`More > Uninstall Julix (your projects stay)`. The **More** menu also links to the release notes of your version and of the newer one.
+
+## Open a results file
+
+A run saved by one of the apps is a file that ends in `.pbr`. On Linux, open it from your file manager with **Paperboat Launcher**, or type:
+
+```sh
+paperboat-launcher step-response.pbr
+```
+
+The Launcher opens it in the app that wrote it, and in another app that can show it when that one isn't installed.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `paperboat app list` | Lists the apps with their state and version |
+| `paperboat app open <app> [<folder>]` | Opens an app, in a folder if you name one |
+| `paperboat app stop <app>` | Ends every session of an app |
+| `paperboat app update <app>` | Updates an app |
+| `paperboat app uninstall <app>` | Removes an app |
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| **Install** is greyed out and there is no **More** menu | A remote hub is in use, and its apps belong to the server. Press **Close hub** in the **Hubs** window to go back to your own computer. |
+| *julix needs Node.js 22.18 or newer* | Julix and Malachite run on Node.js. The message ends with the command that installs it. |
+| An app isn't on the page | The page has the apps of Paperboat Lab and of the package indexes you added. Add the index that has it, or install it from a file. |
 
 ## See also
 
-- [Install an app](../install/add-an-app.md)
-- [See and stop what runs](sessions.md)
+- **Topics:** [[guides/install/add-an-app|Install an app]], [[guides/launcher/sessions|See and stop what runs]], [[guides/hubs/open|Open a hub]]
+- **Reference:** [[reference/launcher#apps|The Apps page]], [[reference/commands|Commands]]

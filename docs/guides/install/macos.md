@@ -1,53 +1,84 @@
 # Install on a Mac
 
-Do this once, on a Mac with Apple silicon and macOS 14 or newer.
+Paperboat runs on a Mac with Apple silicon and macOS 14 or newer. You install two files, one for the command line and one for the Launcher, then two programs that Paperboat works with. The two files together are about 145 MB.
 
-The package and the disk image are not notarized. Files you download in a browser are quarantined, and macOS says they cannot be opened or are damaged until you clear that (step 2 and step 5).
+## Download the two files
 
-## Steps
+Take both from the [download page](https://paperboatlab.org/download/), or from one of the [releases on GitHub](https://github.com/paperboatlab/paperboat/releases).
 
-1. Download `paperboat-<version>-Darwin.pkg` and `paperboat-launcher-<version>-arm64.dmg` from the [download page](https://paperboatlab.org/download/) or the [releases page](https://github.com/paperboatlab/paperboat/releases).
-2. In the folder where you saved them, clear the quarantine:
+| File | What it brings |
+| --- | --- |
+| `paperboat-<version>-Darwin.pkg` | The command `paperboat`, and the service behind it |
+| `paperboat-launcher-<version>-arm64.dmg` | The Launcher, where you install and open the apps |
 
-   ```sh
-   cd ~/Downloads  # or the folder where you saved the files
-   xattr -c paperboat-*.pkg paperboat-launcher-*.dmg
-   ```
+If you want proof that the files are the published ones, [[guides/install/check-a-download|check the download]] before you go on.
 
-3. Open the `.pkg` to install the command line into `/usr/local`.
-4. Open the `.dmg` and drag **paperboat-launcher** to Applications.
-5. Clear the quarantine of the copied app:
+## Let macOS open them
 
-   ```sh
-   xattr -cr /Applications/paperboat-launcher.app
-   ```
+The two files aren't notarized: Apple hasn't looked at them. macOS puts a quarantine mark on such a file when a browser downloads it, and then says that the file can't be opened or is damaged. Remove the mark in a terminal:
 
-6. Install Node.js 22.18 or newer: `brew install node`, or the installer from [nodejs.org](https://nodejs.org/).
-7. Install podman, and make its machine once:
+```sh
+cd ~/Downloads  # or the folder where you saved the files
+xattr -c paperboat-*.pkg paperboat-launcher-*.dmg
+```
 
-   ```sh
-   brew install podman
-   paperboat runtime machine init
-   ```
+Files that you fetch with `curl` or `gh`, and those of a later `paperboat update`, don't get the mark. The two lines do no harm to them.
 
-Only files downloaded in a browser are quarantined; files fetched with `curl`, `gh release download` or `paperboat update` are not, and the `xattr` lines are safe on either. git comes with Xcode's command line tools (`xcode-select --install`) or `brew install git`.
+## Install the command line
 
-## What you see when it worked
+Open the `.pkg`. The installer shows a welcome, a read-me and the licence, and asks for your password. It puts everything into `/usr/local` and changes nothing else on your Mac.
 
-**paperboat-launcher** opens from Applications, and `paperboat about` prints the version.
+## Install the Launcher
 
-## Variations
+1. Open the `.dmg` and drag **paperboat-launcher** to **Applications**.
+2. The copy has a quarantine mark of its own. Remove it:
 
-- **Colima instead of podman.** Paperboat uses a running Colima through docker.
-- **Docker Desktop.** It is expected to work like Colima, but it is not tested.
+```sh
+xattr -cr /Applications/paperboat-launcher.app
+```
 
-## If it doesn't work
+## Add Node.js and Podman
 
-- A folder outside your home folder is refused by a runtime: podman's machine does not share it. The message says how to share it.
-- `node` or `brew` is installed but not found: the CLI and the Launcher also look in `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/podman/bin` and Docker's folder.
+Malachite, Julix and Paperboat's terminal interface run on Node.js 22.18 or newer. Julia, Python and OpenModelica run in containers, closed boxes that bring everything they need, and Podman runs those. With [Homebrew](https://brew.sh/) you get both:
+
+```sh
+brew install node podman
+paperboat runtime machine init
+```
+
+On a Mac, containers need a small Linux computer that runs inside yours, a machine. The second line makes it, once. It downloads 936 MB and takes 11 GB of disk. From then on Paperboat starts the machine when an app needs it, which takes about ten seconds, and stops it again when nothing uses it.
+
+You can leave the second line out. The Launcher then says on its **Runtimes** page that *Podman needs its virtual machine*, with the key **Make the machine**, which does the same.
+
+Without Homebrew, take the installers of [Node.js](https://nodejs.org/) and [Podman](https://podman.io/). Paperboat finds both, wherever these installers put them.
+
+Paperboat also uses git, to read the lists of packages you can install. If `git --version` finds nothing, `xcode-select --install` brings it.
+
+## Open the Launcher
+
+Open **paperboat-launcher** from Applications. The command works in every terminal: `paperboat about` prints the versions that are installed.
+
+The next step is to [[guides/install/add-an-app|install an app]].
+
+## Keep your projects in your home folder
+
+The machine sees the files in your home folder. A project elsewhere, on an external disk for example, can't be read by the Julia that runs in it. The app then says so, and the message gives the commands that share the folder with the machine.
+
+## Use Colima or Docker Desktop
+
+Paperboat also works with [Colima](https://github.com/abiosoft/colima). When Podman isn't there and Colima runs, Paperboat reaches it with the `docker` command. Docker Desktop is expected to work in the same way, but isn't tested.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| macOS says that the file can't be opened or is damaged | The quarantine mark is still there. Repeat the `xattr` line for the file, and for the Launcher in Applications. |
+| *Podman needs its virtual machine (a 936 MB download)* | Press **Make the machine** on the notification, or type `paperboat runtime machine init`. |
+| *julix is installed, but to open it needs Node.js 22.18 or newer* | Node.js is missing or too old. The message ends with the command that installs it. |
+| *The paperboat command is older than the Launcher* | Only one of the two files was replaced. Press **Update the CLI** on the notification. |
 
 ## See also
 
-- [Runtimes and containers](../../concepts/runtimes.md)
-- [Install an app](add-an-app.md)
-- [Troubleshooting](../../troubleshooting.md)
+- **Topics:** [[guides/install/add-an-app|Install an app]], [[guides/install/update|Update Paperboat and the apps]], [[guides/install/uninstall|Uninstall Paperboat or an app]]
+- **Concepts:** [[concepts/runtimes|Runtimes and containers]]
+- **Reference:** [[reference/requirements|System requirements]]

@@ -1,6 +1,6 @@
 # Run a command in the Console
 
-Use the Console when you want a `paperboat` command and no terminal.
+Everything the Launcher does is a `paperboat` command, and a few things are a command only. The **Console** page runs them without a terminal. You leave out the word `paperboat`.
 
 > [!note] Picture: paperboat-console-output
 > **Shows:** the Console after two commands.
@@ -10,26 +10,26 @@ Use the Console when you want a `paperboat` command and no terminal.
 > **Alt:** The Console with the output of two commands and completions for a third.
 > **Caption:** Commands are typed without the word `paperboat`.
 
-## Steps
+## Type a command
 
-1. Open **Console** in the rail.
-2. Type a command without the word `paperboat`, for example `app list`.
-3. Press **Run**.
+Open **Console** and type, for example, `app list`. While you type, a list shows the commands that begin like that, and the rest of the first one stands in grey after the cursor.
 
-## What you see when it worked
+| Key | What it does |
+| --- | --- |
+| {kbd}`Tab` | Takes the choice of the list. For an app, a session or a runtime the list has the real names |
+| {kbd}`↓` {kbd}`↑` | Move in the list. On an empty line {kbd}`↑` brings back earlier commands |
+| {kbd}`Enter` | Runs the command, as **Run** does |
+| {kbd}`Esc` | Empties the line |
 
-The command and its output appear above the line.
+What the command prints appears above the line. `help` lists every command, `help app install` explains one, and `clear` empties the page.
 
-## Variations
+If a hub is in use, the commands about packages work in that hub, as the rest of the Launcher does. In a remote hub only commands that read something run.
 
-- {kbd}`Tab` completes a word. {kbd}`↑` and {kbd}`↓` go through earlier commands.
-- Press {kbd}`Ctrl K` and choose a command. One that needs a value is put on the Console's line for you to finish.
+## Start from the command search
 
-## If it doesn't work
-
-With a remote hub in use, only commands that read run.
+Press {kbd}`Ctrl K` anywhere in the Launcher and type a few letters of what you want, such as `history`. A command that needs nothing more runs at once. One that needs a name or a folder is put on the Console's line, and you type the rest.
 
 ## See also
 
-- [Commands](../../reference/commands.md)
-- [Use the command line](../terminal/command-line.md)
+- **Topics:** [[guides/terminal/command-line|Use the command line]]
+- **Reference:** [[reference/commands|Commands]], [[reference/launcher#console|The Console page]]

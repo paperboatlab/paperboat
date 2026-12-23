@@ -1,28 +1,65 @@
 # Install an app
 
-Do this to add Simplicial, Malachite, Julix or Articula.
+Paperboat's apps install one by one, so you only have the ones you use. An app brings the runtimes it computes with. A runtime is Julia, Python or OpenModelica in a version that Paperboat has tested, ready to run.
 
-## Steps
+## Install from the Launcher
 
-1. Open the Launcher and press {kbd}`Alt 1` for **Apps**.
-2. On the app's card, press **Install**.
+1. Open the Launcher and press {kbd}`Alt 1` for the **Apps** page.
+2. Press **Install** on the app's card.
 
-## What you see when it worked
+A notification follows the download and ends with *Installed Julix*. The card now has the key **Open**. On Linux the app also gets an entry of its own in your applications menu, so you can open it without the Launcher.
 
-A notification says the app is installed, and its card has an **Open** key. The runtimes the app uses are installed with it.
+The first app that computes with Julia takes the longest, because Julia comes with it. A runtime that is there already isn't downloaded again.
 
-## Variations
+| App | What it is for | Download | Runtimes it brings |
+| --- | --- | --- | --- |
+| [[apps/simplicial\|Simplicial]] | Block diagrams that run | 25 MB | None. Python and Julia come when a station first needs them |
+| [[apps/articula\|Articula]] | Models in Modelica | 10 MB | OpenModelica, 290 MB |
+| [[apps/julix\|Julix]] | Scripts in Julia | 7 MB | Julia, 320 MB |
+| [[apps/malachite\|Malachite]] | Notes that compute | 13 MB | Julia, 320 MB, and Python, 45 MB |
 
-- **In a terminal.** `paperboat app install <app>`, for example `paperboat app install julix`. `<app>@<version>` installs one version.
-- **From a checkout.** To run your own copy of an app's source, choose **Install from a folder…** in the card's **More** menu, or run `paperboat app install <app> --from <folder>`. It updates with your git, not with Paperboat.
-- **From a file.** A `.pbpkg` or a folder installs through [Install from Git or disk](../packages/from-git-or-disk.md). The card says *unverified*.
+## Install in a terminal
 
-## If it doesn't work
+`paperboat app install` does the same. With an `@` and a version you get that version instead of the newest one.
 
-- The card says **no release yet** or **no build**: there is no version to install for your system on your channel. See [Change the update channel](channel.md).
-- The app installs but says Node.js is missing: install Node.js 22.18 or newer. Julix and Malachite need it.
+```sh
+paperboat app install julix
+paperboat app install julix@0.9.3
+```
+
+`paperboat app list` shows which apps there are, and which you have:
+
+```text
+$ paperboat app list
+APP         STATE      VERSION  FROM
+malachite   available  0.15.4   github.com/paperboatlab/malachite
+julix       installed  0.10.0   github.com/paperboatlab/julix
+articula    available  0.10.0   github.com/paperboatlab/articula
+simplicial  available  0.13.1   github.com/paperboatlab/simplicial
+```
+
+## Install an app from a file or a folder
+
+Somebody may give you an app as a package, a file that ends in `.pbpkg`. Install it with [[guides/packages/from-git-or-disk|Install from Git or disk]]. Its card then says *unverified*, because nobody but the sender vouches for it.
+
+If you work on an app yourself, Paperboat can run it from its source folder. Choose {menu}`More > Install from a folder…` on the card, or name the folder in a terminal:
+
+```sh
+paperboat app install julix --from ~/src/julix
+```
+
+What you build in that folder is what opens. You update it with git, and Paperboat leaves it alone.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| The card says **no release yet** or **no build** | There is no version of the app on your update channel, or none for your computer. [[guides/install/channel\|Another channel]] may have one. |
+| *julix is installed, but to open it needs Node.js 22.18 or newer* | Julix and Malachite run on Node.js. The message ends with the command that installs it. |
+| `julia@1.11` *not pulled* | Julia couldn't be downloaded. The app is installed all the same, and Paperboat tries again when the app first needs Julia. |
 
 ## See also
 
-- [Manage apps](../launcher/manage-apps.md)
-- [The apps](../../apps/index.md)
+- **Topics:** [[guides/launcher/manage-apps|Open, update and remove apps]], [[guides/install/update|Update Paperboat and the apps]], [[guides/install/uninstall|Uninstall Paperboat or an app]]
+- **Concepts:** [[concepts/runtimes|Runtimes and containers]]
+- **Reference:** [[reference/commands|Commands]]

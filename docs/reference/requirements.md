@@ -1,30 +1,48 @@
 # System requirements
 
-## System
+What a computer needs to run Paperboat and its apps.
 
-| System | Needs |
+## Systems
+
+| System | Versions |
 | --- | --- |
-| Linux | x86_64, glibc 2.38 or newer and a recent libstdc++ (GCC 13.2 for the rpm, GCC 14 for the deb): Fedora 40 or newer, Ubuntu 24.04 or newer, Debian 13 or newer |
-| Mac | macOS 14 or newer, Apple silicon |
-| Windows | Not supported |
+| Linux, on a 64-bit Intel or AMD processor | Fedora 40, Ubuntu 24.04 or Debian 13, and every newer version of them |
+| Mac, with Apple silicon | macOS 14 or newer |
+| Windows | Paperboat has no version for Windows |
 
-Ubuntu 22.04 and Debian 12 are too old: their package manager refuses the packages.
+The packages need glibc 2.38 or newer, and the C++ library of GCC 13.2 (`.rpm`) or GCC 14 (`.deb`). Ubuntu 22.04 and Debian 12 are too old: their package manager refuses the packages.
 
 ## Programs
 
-| Program | Needed for |
+| Program | What needs it | How it comes |
+| --- | --- | --- |
+| Podman, or Docker | Running Julia, Python and OpenModelica in containers, and building C++ stations | You install it. On a Mac, [Colima](https://github.com/abiosoft/colima) works too |
+| Node.js 22.18 or newer | Malachite, Julix, the terminal interface and `paperboat share` | You install it. Fedora 42 and newer have it; for Ubuntu and Debian, [[guides/install/linux#ubuntu-and-debian\|Install on Linux]] says where to get it |
+| git | Reading the lists of packages, and packages that come from a repository | The Linux packages bring it. On a Mac, `xcode-select --install` does |
+
+Without Podman or Docker, Paperboat uses the Julia, Python and OpenModelica that are installed on your computer. [[concepts/runtimes|Runtimes and containers]] explains the difference.
+
+## Download sizes
+
+| Part | Size |
 | --- | --- |
-| Node.js 22.18 or newer | Malachite, Julix, the terminal interface and `paperboat share` |
-| git | Indexes and packages from repositories. The Linux packages install it |
-| podman or docker | Running Julia, Python and OpenModelica in containers, and building C++ station modules |
+| Paperboat, three `.rpm` files | 110 MB |
+| Paperboat, three `.deb` files | 130 MB |
+| Paperboat on a Mac, two files | 145 MB |
+| Podman's machine, on a Mac only | 936 MB, and 11 GB on the disk |
+| Simplicial, Malachite, Julix, Articula | 5 to 25 MB each |
+| Julia, for Julix and Malachite | 320 MB, and 1.1 GB on the disk |
+| OpenModelica, for Articula | 290 MB, and 1.7 GB on the disk |
+| Python, for Malachite | 45 MB, and 125 MB on the disk |
+| The tools that build C++ stations | 310 MB, and 1 GB on the disk |
 
-Without a container engine, runtimes use the Julia, Python or OpenModelica on your `PATH`.
+Each runtime is downloaded once and shared by all apps.
 
-## Packages
+## Networks
 
-A release has three packages for each Linux system: `paperboat-cli` (the command line and the daemon `paperboatd`, with the runtimes and registries), `paperboat-devel` (headers and the CMake package; the CLI needs it) and `paperboat-launcher`. On a Mac, one `.pkg` holds the command line and development files, and a `.dmg` holds the Launcher.
+Paperboat needs the internet to install and to update, and works without it otherwise. It downloads from GitHub, from GitHub's container registry (`ghcr.io`) and from Docker Hub (`docker.io`). Packages of Julia and Python come from the servers those languages use.
 
 ## See also
 
-- [Install on Linux](../guides/install/linux.md)
-- [Install on a Mac](../guides/install/macos.md)
+- **Topics:** [[guides/install/linux|Install on Linux]], [[guides/install/macos|Install on a Mac]]
+- **Concepts:** [[concepts/runtimes|Runtimes and containers]]
