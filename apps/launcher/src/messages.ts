@@ -164,6 +164,17 @@ export const MESSAGES = msg([
     fix: 'Nothing to do.',
   },
   {
+    id: 'launcher.msg.app-releases-late',
+    level: 'warning',
+    from: 'page',
+    title: 'New app releases not checked',
+    detail: '{why}',
+    params: {why: 'GitHub out of reach or at its limit, and when it is asked again'},
+    meaning:
+      "GitHub didn't answer whether the apps have a newer release, so the cards show what was last read. The bell says it once, until a check works.",
+    fix: 'Nothing to do: it asks again at the time said.',
+  },
+  {
     id: 'launcher.msg.update-check-failed',
     level: 'error',
     from: 'page',

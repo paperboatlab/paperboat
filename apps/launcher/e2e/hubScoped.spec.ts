@@ -51,7 +51,7 @@ test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
 let page: Page;
 let shareServer: ReturnType<typeof gateway>;
-let backendServers: http.Server[] = [];
+const backendServers: http.Server[] = [];
 let remoteUrl = '';
 const shareCode = 'abcde-fghij-klmno-pqrst-uvwxy';
 let remoteAuthLocked = false;
@@ -588,11 +588,12 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
 
   // 1. Apps page: Open launches Demo on `hubA`, and sessions filter to `hubA`.
   await page.keyboard.press('Alt+1');
-  await expect(page.locator('.phead')).toContainText('Pump Study · local');
+  await expect(page.locator('.phead')).toHaveCount(0); // the hub's name stands in the top bar
   await page.locator('.acard.app-demo').getByRole('button', {name: 'Open'}).click();
   const appWin = await app.waitForEvent('window');
   // its row has no folder while a hub is open: every session listed is in that hub
   await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody b')).toHaveText('Demo');
   const open = JSON.parse(cli('session', 'list', '--json')) as {project: string}[];
   expect(open.map(s => realpathSync(s.project))).toContain(realpathSync(hubA));
   await appWin.close();
