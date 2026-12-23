@@ -138,9 +138,12 @@ class ResultsWriter {
   // sources/<path>, a package's file under the package's path less .pst).
   void source(const std::string& path, std::string_view data, const std::string& copied = {},
               const std::string& role = {});
+  // The same of a file on this disk, which is not read whole when it is too big to copy in.
+  void source_file(const std::string& path, const std::filesystem::path& file, const std::string& role = {});
   // Any other part, whole: an app's own under extensions/<app>/ (container.md 5.2).
   void add(const std::string& path, std::string_view data, const std::string& type, const std::string& role = {});
-  void events(const std::vector<Event>& rows);
+  void append(const std::string& path, std::string_view data);  // bytes at the end of a text part, begun if need be
+  void events(const std::vector<Event>& rows);                  // more may follow
   void parameters(const std::vector<Parameter>& rows);  // a value that isn't text is spelt as its type; more may follow
   void log(const std::vector<LogLine>& rows);           // more may follow
   void close(Form form = Form::zip);
@@ -152,6 +155,7 @@ class ResultsWriter {
                                         const std::vector<Column>* columns);
   void set_version();
   Value manifest_to_write();  // manifest_, the solver's settings less their secrets
+  Value& source_entry(const std::string& path, const std::string& role);  // its [[source]], added when there is none
   std::ofstream& log_out();   // log.csv, begun
   void log_line(const std::string& wall, const std::string& line);
   void cut_log();  // log.csv as its first lines, what was left out and its last lines
@@ -169,7 +173,8 @@ class ResultsWriter {
   std::vector<std::string> not_copied_;      // the sources that hold a key
   Value manifest_;
   bool caller_kind_version_ = false;
-  bool event_signals_ = false;
+  bool event_signals_ = false, events_begun_ = false;
+  std::vector<Event> events_;  // those written without a signal column, should a later one need it
   std::size_t copy_limit_, copied_ = 0;
   std::unique_ptr<Writer> w_;
   std::map<std::string, std::unique_ptr<TableRows>> tables_;

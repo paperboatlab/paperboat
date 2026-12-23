@@ -1,0 +1,36 @@
+#pragma once
+// The files being written (api.md 2.3): POST write starts one, a ResultsWriter in its folder .<name>.writing/, and the
+// routes under write/{id} feed it until finish makes the zip. One nobody feeds for `kIdle` is left as a crash leaves
+// it: the folder stays, readable, stopped (container.md 1.6).
+#include "service.hpp"
+
+#include <chrono>
+#include <map>
+#include <memory>
+#include <mutex>
+
+namespace paperboat::pbrd {
+
+class Writes {
+ public:
+  using Time = AwakeClock::time_point;
+  static constexpr std::chrono::minutes kIdle{10};
+
+  Writes();
+  ~Writes();  // what is unfinished is left stopped
+
+  Response start(const Root& root, const std::string& root_id, const ojson& body, const Limits& limits);
+  Response feed(const Root& root, const Request& request, const Limits& limits);  // a route under write/{id}
+  bool writing(const std::filesystem::path& folder) const;                        // is this folder one being written?
+  std::size_t unfinished() const;
+  void expire(Time now);
+
+ private:
+  struct Write;
+  std::shared_ptr<Write> find(const std::string& id, const Root& root);
+  void drop(const std::string& id);
+  mutable std::mutex mutex_;
+  std::map<std::string, std::shared_ptr<Write>> writes_;
+};
+
+}  // namespace paperboat::pbrd

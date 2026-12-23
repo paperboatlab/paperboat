@@ -6,12 +6,15 @@
 //   paperboat::pbrd::Service s;
 //   auto r = s.handle({.method = "GET", .route = "head", .query = {{"root", "r1"}, {"path", "runs/x.pbr"}}});
 //
-// This stage serves reading (api.md 2.1, 2.2, 2.8, the roots of 1.2 and the limits of 6). A route that writes keeps
-// its guards (Paperboat-Pbr, a read-only root, If-Match) and answers 501 until its stage.
+// It serves reading (api.md 2.1, 2.2, 2.8, the roots of 1.2 and the limits of 6) and writing a file as it is made
+// (2.3). A route that changes a saved file keeps its guards (Paperboat-Pbr, a read-only root, If-Match) and answers
+// 501 until it is built.
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -79,9 +82,23 @@ struct Limits {
   ojson json() const;
 };
 
+// A clock that stands still while the computer sleeps, so that a run a sleep came in the middle of is not taken for one
+// nobody feeds. Linux's CLOCK_MONOTONIC does; libc++'s steady_clock on a Mac is CLOCK_MONOTONIC_RAW, which goes on.
+struct AwakeClock {
+  using duration = std::chrono::nanoseconds;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = std::chrono::time_point<AwakeClock>;
+  static constexpr bool is_steady = true;
+  static time_point now() noexcept;
+};
+
+class Writes;  // the files being written (writes.hpp)
+
 class Service {
  public:
   explicit Service(std::string version = "0.0.0-dev");
+  ~Service();
 
   Response handle(const Request& request);
 
@@ -89,6 +106,11 @@ class Service {
   std::string add_root(const std::filesystem::path& dir, bool write = false,
                        std::vector<std::string> readonly_paths = {});
   void drop_root(const std::string& id);
+
+  // Files started and not finished: paperboatd does not retire while there is one. expire() leaves those nobody fed
+  // for ten minutes as stopped; the helper calls it as time goes by.
+  std::size_t unfinished() const;
+  void expire(AwakeClock::time_point now = AwakeClock::now());
 
   const Limits& limits() const { return limits_; }
   const std::string& version() const { return version_; }
@@ -102,6 +124,7 @@ class Service {
   std::map<std::string, Root> roots_;
   int next_root_ = 0;
   std::string instance_;  // told apart from the roots of an earlier helper: ids carry it
+  std::unique_ptr<Writes> writes_;
 };
 
 // The kinds registry's files as JSON (api.md 5): GET kinds' entries, in the registry's order.
