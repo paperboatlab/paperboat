@@ -124,6 +124,11 @@
       "title": "{title}"
     },
     {
+      "id": "launcher.msg.package-has-it",
+      "kind": "message",
+      "title": "{name} is already installed"
+    },
+    {
       "id": "launcher.msg.command-done",
       "kind": "message",
       "title": "{title}"
