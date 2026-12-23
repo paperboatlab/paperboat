@@ -13,8 +13,8 @@ import {
   Key,
   Notifications,
   PaperboatLogo,
-  Pill,
   Rail,
+  RuntimesKey,
   Search,
   Segmented,
   SettingRow,
@@ -39,6 +39,7 @@ import {
 } from '@paperboatlab/ui';
 import {HubButton} from '@paperboatlab/ui/hub';
 import {useStore} from '@paperboat/client/react';
+import {runtimeRows} from './runtimesKey.ts';
 import type {Goto} from '../electron/bridge.ts';
 import {makeAct} from './act.ts';
 import {bridge} from './bridge.ts';
@@ -194,7 +195,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     {id: 'apps', label: 'Apps', icon: 'a-apps', count: state.sessions.length ? 'live' : undefined},
     ...(stations ? [{id: 'stations', label: 'Stations', icon: 'a-stations'} as RailItem] : []),
     {id: 'packages', label: 'Packages', icon: 'a-toolkits'},
-    {id: 'runtimes', label: 'Runtimes', icon: 'a-runtimes', count: state.instances.length || undefined},
+    {id: 'runtimes', label: 'Runtimes', icon: 'a-runtimes'},
     {id: 'console', label: 'Console', icon: 'a-console'},
   ];
   const pages = base.map((p, i) => ({...p, keys: `Alt ${i + 1}`}));
@@ -287,7 +288,12 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     return () => removeEventListener('keydown', onKey);
   }, [pages, about]);
 
-  const running = state.instances.filter(l => l.state === 'running' || l.state === 'starting').length;
+  const rows = runtimeRows(
+    state.instances,
+    state.runtimes?.runtimes ?? [],
+    a => state.apps.find(x => x.name === a)?.label ?? a,
+    scope.kind === 'remote' ? undefined : id => void act(`runtime interrupt ${id}`, `Interrupting ${id}`),
+  );
   return (
     <DocsScope docs={docsAt()}>
       <div className="win frame">
@@ -332,7 +338,13 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
               </>
             )}
             <span id="page-keys" className="page-keys" />
-            {page === 'runtimes' && <Pill state={running ? 'live' : 'idle'} label={running ? `${running} running` : 'nothing running'} />}
+            <RuntimesKey
+              runtimes={state.runtimes ? rows : undefined}
+              scope={scope.kind === 'none' ? 'this computer' : 'this hub'}
+              error={state.errors.runtimes ?? state.errors.instances}
+              footer={state.runtimes && !rows.length ? <span>None running. An app starts one when it needs it.</span> : undefined}
+              onOpenChange={open => void (open && client.refresh({instances: true}))}
+            />
             <Notifications {...notes} />
             <WindowKeys />
           </span>

@@ -170,8 +170,8 @@ test.afterAll(async () => {
 });
 
 test('runtimes: while paperboatd is asked for them, the folding paper stands beside its words', async () => {
-  await page.getByRole('button', {name: 'Runtimes', exact: true}).click();
-  const asking = page.locator('.empty-state', {hasText: 'asking paperboatd'});
+  await page.getByRole('navigation', {name: 'Launcher pages'}).getByRole('button', {name: 'Runtimes', exact: true}).click();
+  const asking = page.locator('.empty-state', {hasText: 'reading the runtimes'});
   await expect(asking.locator('.spinner')).toBeVisible();
   // it draws: the kit's turn runs (an animation that isn't `none`), in an accent that shows on the page
   expect(
@@ -421,13 +421,21 @@ test('a failure says why: no release to install', async () => {
 test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await page.keyboard.press('Alt+3');
   await expect(page.locator('.item-row', {hasText: 'julia'})).toBeVisible();
-  await expect(page.locator('.backends')).toContainText('native');
+  await expect(page.locator('.backends')).toContainText('this computer');
   await page.locator('.item-row', {hasText: 'demo'}).click();
   await expect(page.locator('.detail-name')).toContainText('demo');
+  // what only describes it shows on the name; that it is unsigned stays in view
+  await expect(page.getByRole('tooltip')).toBeHidden();
+  await page.locator('.detail-name').hover();
+  await expect(page.getByRole('tooltip')).toContainText(/sessions|stations|commands/);
+  await expect(page.locator('.detail-head .pb-name-tags > .tag')).toHaveText('unsigned');
+  // the hint lies over the tabs while the pointer is on the name: move away, as a person would
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole('tooltip')).toBeHidden();
   await page.getByRole('tab', {name: /Image/}).click();
   await expect(page.locator('.facts2')).toContainText('paperboat-runtime/0');
   // natively there is no sandbox: the card says so, and draws none of a container's checks
-  const isolation = page.locator('.detail-card', {has: page.locator('.detail-card-head b', {hasText: 'Isolation'})});
+  const isolation = page.locator('.detail-card', {has: page.locator('.detail-card-head b', {hasText: 'Sandbox'})});
   await expect(isolation).toContainText('Runs on this computer without a sandbox');
   await expect(isolation).not.toContainText(/No network|Read-only|capabilities|not root|approve/);
   await shot('runtimes');
@@ -524,6 +532,19 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await page.getByRole('tab', {name: /Running/}).click();
   const card = page.locator('.dbody .detail-card').first();
   await expect(card.locator('table.table tbody tr')).toHaveCount(3);
+  // the bar's runtimes key counts them, and its peek has a row for each, with who uses it
+  const key = page.locator('header.bar .runtimes-key > button');
+  await expect(key).toHaveAccessibleName('Runtimes: 3 sessions, running');
+  await key.click();
+  const peek = page.getByRole('dialog', {name: 'Runtimes'});
+  await expect(peek.locator('.runtime')).toHaveCount(3);
+  await expect(peek).toContainText('julix-e2e-held');
+  await expect(peek.getByRole('button', {name: 'Interrupt'})).toHaveCount(3);
+  await page.keyboard.press('Escape');
+  await expect(peek).toHaveCount(0);
+  // the rail counts no runtimes
+  const item = page.getByRole('navigation', {name: 'Launcher pages'}).getByRole('button', {name: 'Runtimes', exact: true});
+  await expect(item.locator('.rail-count')).toHaveCount(0);
   // the kit's .table (paperboat-ui#169): the head in muted sans over a hairline; the launcher keeps no table style of its own
   expect(
     await card
@@ -562,11 +583,9 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
         await expect.poll(() => page.evaluate(() => innerWidth), at).toBeCloseTo(width, -1);
         await expect.poll(() => page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0); // nothing scrolls the page sideways
         expect(await page.locator('.held-wrap').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0); // nor the table in its card
-        const [c, tabs, title] = await Promise.all(
-          [card, page.locator('.bay .tabs'), card.locator('.detail-card-head b')].map(l => l.boundingBox()),
-        );
+        const [c, tabs, head] = await Promise.all([card, page.locator('.bay .tabs'), card.locator('thead')].map(l => l.boundingBox()));
         expect(inside(c, tabs), `${at}: the card within the page`).toBe(true);
-        expect(inside(title, c), `${at}: the title`).toBe(true);
+        expect(inside(head, c), `${at}: the table's head`).toBe(true);
         for (const row of await card.locator('tbody tr').all()) {
           const [cell, name, up, keys] = await Promise.all(
             [row.locator('td').first(), row.locator('.owner b'), row.locator('.owner time'), row.locator('.acts')].map(l =>
@@ -673,14 +692,14 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   await expect(prune).toContainText('Removing…');
   slow('runtime prune', null);
   await expect(prune).toContainText('Remove unused', {timeout: 15_000});
-  // a runtime that isn't pulled: its Pull key, in the catalog and at the head (held back, and never made)
+  // a runtime that isn't downloaded: its key, in the list and at the head (held back, and never made)
   const omc = page.locator('.item-row', {hasText: 'omc'});
   slow('runtime pull', 3);
-  await omc.getByRole('button', {name: 'Pull'}).click();
-  await expect(omc.getByRole('button', {name: 'Pulling…'})).toHaveAttribute('aria-busy', 'true');
+  await omc.getByRole('button', {name: 'Download'}).click();
+  await expect(omc.getByRole('button', {name: 'Downloading…'})).toHaveAttribute('aria-busy', 'true');
   await expect(omc.locator('.spinner')).toBeVisible();
   slow('runtime pull', null);
-  await expect(omc.getByRole('button', {name: 'Pull'})).toBeVisible({timeout: 15_000});
+  await expect(omc.getByRole('button', {name: 'Download', exact: true})).toBeVisible({timeout: 15_000});
   kernels.end();
 });
 
