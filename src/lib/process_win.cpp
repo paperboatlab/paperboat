@@ -406,13 +406,15 @@ ProcessResult ProcessRunner::run_sync(const std::vector<std::string>& args, cons
 }
 
 int ProcessRunner::run_stream(const std::vector<std::string>& args, const fs::path& cwd, const Env& env,
-                              ProcessOutputCallback on_output, std::stop_token stop) {
+                              ProcessOutputCallback on_output, std::stop_token stop, bool forward_signals) {
   if (args.empty()) return -1;
   Child child;
   if (!spawn_piped(args, cwd, env, child)) return -1;
 
-  g_active_job.store(child.job);
-  SetConsoleCtrlHandler(on_ctrl, TRUE);
+  if (forward_signals) {
+    g_active_job.store(child.job);
+    SetConsoleCtrlHandler(on_ctrl, TRUE);
+  }
 
   int exit_code = -1;
   bool reaped = false;
@@ -448,8 +450,10 @@ int ProcessRunner::run_stream(const std::vector<std::string>& args, const fs::pa
     TerminateJobObject(child.job, 143);  // stragglers; the main process already has its status
   }
 
-  g_active_job.store(nullptr);
-  SetConsoleCtrlHandler(on_ctrl, FALSE);
+  if (forward_signals) {
+    g_active_job.store(nullptr);
+    SetConsoleCtrlHandler(on_ctrl, FALSE);
+  }
   release(child);
   return reaped ? exit_code : -1;
 }

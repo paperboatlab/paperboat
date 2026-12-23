@@ -137,6 +137,33 @@ TEST_CASE("process: run_stream ends its child when asked to stop") {
   CHECK(std::chrono::steady_clock::now() - start < 10s);
 }
 
+#ifndef _WIN32
+// #203: paperboatd streams on its clients' threads (a pull), where swapping the process's handlers raced
+TEST_CASE("process: run_stream leaves the signal handlers alone") {
+  struct sigaction before{}, during{};
+  sigaction(SIGINT, nullptr, &before);
+  ProcessRunner::run_stream(sh("echo x", ""), {}, {}, [&](std::string_view, std::string_view) { sigaction(SIGINT, nullptr, &during); });
+  CHECK(during.sa_handler == before.sa_handler);
+}
+
+TEST_CASE("process: run_stream passes a SIGINT to its child when asked, and puts the handler back") {
+  struct sigaction before{}, after{};
+  sigaction(SIGINT, nullptr, &before);
+  std::vector<std::string> lines;
+  const int code = ProcessRunner::run_stream(
+      sh("trap 'echo interrupted; sleep 0.3; exit 3' INT; echo ready; for i in $(seq 100); do sleep 0.1; done; exit 9", ""), {}, {},
+      [&](std::string_view, std::string_view line) {
+        lines.emplace_back(line);
+        if (line == "ready") std::raise(SIGINT);
+      },
+      {}, /*forward_signals=*/true);
+  CHECK(code == 3);
+  CHECK(lines == std::vector<std::string>{"ready", "interrupted"});
+  sigaction(SIGINT, nullptr, &after);
+  CHECK(after.sa_handler == before.sa_handler);
+}
+#endif
+
 TEST_CASE("process: run_detached logs to a file, and a detached process can be found and killed") {
   const fs::path log = fs::temp_directory_path() / "pb_process_detached.log";
   fs::remove(log);

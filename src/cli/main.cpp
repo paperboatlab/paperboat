@@ -4719,7 +4719,7 @@ int run_handler(const KindHandler& h, const std::vector<std::string>& words, con
     if (line.find_first_not_of(" \t\r") == std::string_view::npos) return;
     handler_said.emplace_back(line);
     if (handler_said.size() > 2) handler_said.erase(handler_said.begin());
-  });
+  }, {}, /*forward_signals=*/true);
 }
 
 // What the handler said last (its last two lines), for a failure's why: the app's own error, not only its exit code
@@ -8947,7 +8947,7 @@ std::pair<int, std::string> run_installer(const std::vector<std::string>& argv, 
     std::cerr << l << "\n";
     said.emplace_back(l);
     if (said.size() > 12) said.pop_front();
-  });
+  }, {}, /*forward_signals=*/true);
   std::string tail;
   for (const auto& l : said) tail += l + "\n";
   return {code, tail};
