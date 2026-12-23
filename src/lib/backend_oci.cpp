@@ -181,6 +181,15 @@ class OciBackend final : public Backend {
     return a;
   }
 
+  // podman on Linux has no daemon: it looks its helpers up on our PATH (docker's daemon and a Mac's machine look on
+  // theirs). runc says a command missing inside the container the same way, and names the container process.
+  std::string missing_program(const std::string& words) const override {
+    static const std::regex re(R"re(exec: "([^"/]+)": executable file not found in \$PATH)re");
+    std::smatch m;
+    if (engine_ != "podman" || machines_ || words.find("container process") != std::string::npos || !std::regex_search(words, m, re)) return "";
+    return m[1].str();
+  }
+
   bool can_run(const Manifest& m) const override { return !m.image_ref.empty(); }
 
   bool has_image(const Manifest& m) override {

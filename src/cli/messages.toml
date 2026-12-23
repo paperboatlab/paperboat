@@ -1912,6 +1912,13 @@ meaning = "A runtime runs in podman or docker, or natively with its own program 
 fix = "Do what the message says: start the engine that is installed, or install podman, or the runtime's own program. Then try again."
 
 [[message]]
+id = "paperboat.msg.not-on-path"
+title = "paperboatd didn't find {program} on its PATH: run `paperboat daemon stop`, then try again"
+params = { program = "the program podman needs (pasta, newuidmap)" }
+meaning = "podman needs a program that isn't on paperboatd's PATH. paperboatd keeps the PATH of whatever first started it, such as a build script or an editor's task."
+fix = "Run paperboat daemon stop, which ends what runs in it, then your command again from a terminal. If it says the same, install the program."
+
+[[message]]
 id = "paperboat.msg.runtimes-running"
 title = "{running} in paperboatd: it keeps running"
 params = { running = "how many runtimes run" }
