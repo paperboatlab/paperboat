@@ -166,6 +166,8 @@ jobs:
           # main.cjs loads from the asar. The container has neither user namespaces nor CAP_SYS_ADMIN, so no
           # sandbox can start there (a desktop has them); Chromium wants --no-sandbox, as root anyway.
           [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # the CLI's version (pb#145)
+          # and it is never Node, whatever the environment asks (Electron's fuses, electron-builder.cjs, #205)
+          [ "$(ELECTRON_RUN_AS_NODE=1 paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]
           # an update runs the old package's %postun last but for %posttrans: the link the CLI finds it by stays
           dnf -y reinstall apps/launcher/release/paperboat-launcher-*.rpm
           test -x /usr/bin/paperboat-launcher

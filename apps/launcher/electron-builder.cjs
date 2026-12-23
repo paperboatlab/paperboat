@@ -30,6 +30,10 @@ module.exports = {
   directories: {output: 'release'},
   files: ['dist/**/*', '!**/*.map', '!**/icon.icns', 'package.json'],
   extraResources: [{from: '../../LICENSE', to: 'LICENSE'}],
+  // Electron's fuses (#205): the packaged program is the Launcher, whatever its caller's environment says: never Node
+  // (ELECTRON_RUN_AS_NODE), no NODE_OPTIONS, and no app folder beside app.asar takes its place. --inspect stays on:
+  // the release journeys, paperboat's and each app's, drive the packaged Launcher through it (journeys/lib.ts).
+  electronFuses: {runAsNode: false, enableNodeOptionsEnvironmentVariable: false, onlyLoadAppFromAsar: true},
   linux: {
     target: [
       {target: 'rpm', arch: 'x64'},
