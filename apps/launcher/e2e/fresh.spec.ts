@@ -92,13 +92,13 @@ test('opening the Launcher shows a release published since the last ask', async 
 
 test('Check for updates shows one published after that', async () => {
   publish('0.7.0', '0.6.0', '0.5.1');
-  await page.getByRole('button', {name: 'Check for updates'}).click();
+  await page.locator('header.bar .launcher-check').click();
   await expect(updateKey()).toHaveText('Update to 0.7.0');
 });
 
 test('GitHub out of reach: the card keeps the list it has', async () => {
   renameSync(gh, `${gh}-away`);
-  await page.getByRole('button', {name: 'Check for updates'}).click();
+  await page.locator('header.bar .launcher-check').click();
   await expect(page.locator('.toast').last()).toContainText(/couldn.t|reach|check/i);
   await expect(updateKey()).toHaveText('Update to 0.7.0');
 });
