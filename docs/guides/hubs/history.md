@@ -16,7 +16,7 @@ The files are as they were. The version you left stays in the history, so you ca
 ## Variations
 
 - **In a terminal.** `paperboat hub history <hub> [<path>]`, then `paperboat hub restore <hub> <version> [<path>]`.
-- **In Malachite.** Its History shows a file's earlier versions beside the note ([Malachite](pb:malachite/history)).
+- **In Malachite.** Its History shows a file's earlier versions beside the note ([Malachite](pb:malachite/guides/organise/restore-a-version)).
 
 ## If it doesn't work
 

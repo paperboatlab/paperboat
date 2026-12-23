@@ -35,7 +35,7 @@ In a Paperboat window the menu also has **Reveal in file manager**. While a fold
 
 **In a narrow window** the keys shrink to their pictures, and the menus fold into one **Menu** key, which {kbd}`Alt` alone or {kbd}`F10` opens. Point at a key to read its name.
 
-The rest is the app's: [Julix](pb:julix/reference/interface#the-bar), [Malachite](pb:malachite/getting-started), [Articula](pb:articula/workbench#the-window), [Simplicial](pb:simplicial/user_manual).
+The rest is the app's: [Julix](pb:julix/reference/interface#the-bar), [Malachite](pb:malachite/getting-started), [Articula](pb:articula/reference/interface#the-window), [Simplicial](pb:simplicial/reference/interface).
 
 ## Start
 
@@ -94,7 +94,7 @@ The files of the folder or the hub, as a tree, in a panel at the left of Julix, 
 
 **In Simplicial**, {kbd}`Ctrl Shift E` (or the well's picture) opens the files in a card over the canvas, and choosing a file or {kbd}`Esc` closes it. There you open files and make a package from several; **⋯** has **Collapse all**. You create, rename, move and delete files in another app or in your file manager.
 
-Each app's own: [Julix](pb:julix/reference/interface#files), [Malachite](pb:malachite/getting-started), [Articula](pb:articula/workbench#files-and-library), [Simplicial](pb:simplicial/getting_started#files).
+Each app's own: [Julix](pb:julix/reference/interface#files), [Malachite](pb:malachite/getting-started), [Articula](pb:articula/reference/interface#files), [Simplicial](pb:simplicial/reference/interface#open-from-the-hub).
 
 ## Trash
 
@@ -108,11 +108,11 @@ Open it from {menu}`Files > ⋯ > Trash (n)…`. It lists what is in it, newest 
 How long things stay depends on what is open:
 
 - **In a folder**, each app has its own trash and keeps things 30 days: Julix in `.julix/trash/`, Articula in `.articula/trash/`.
-- **In a hub**, the apps share one trash, `.paperboat/trash/`, so Malachite shows what you moved there from Julix. It keeps things as long as the hub is set to: 90 days, a year, or until you empty it ([the hub's settings](pb:malachite/hubs#the-hub-s-settings)).
+- **In a hub**, the apps share one trash, `.paperboat/trash/`, so Malachite shows what you moved there from Julix. It keeps things as long as the hub is set to: 90 days, a year, or until you empty it ([the hub's settings](pb:malachite/reference/hub-settings)).
 
 What is older goes when the folder or the hub opens. An example has no trash.
 
-Malachite shows the trash in the Files panel itself, where **Back to the hub** returns to the files ([the trash in Malachite](pb:malachite/notes#the-trash)); Julix and Articula open a dialog ([the trash in Julix](pb:julix/reference/interface#trash)). Simplicial moves nothing to the trash and has no list of it.
+Malachite shows the trash in the Files panel itself, where **Back to the hub** returns to the files ([the trash in Malachite](pb:malachite/reference/interface#trash-panel)); Julix and Articula open a dialog ([the trash in Julix](pb:julix/reference/interface#trash)). Simplicial moves nothing to the trash and has no list of it.
 
 ## Switch app
 
@@ -149,7 +149,7 @@ The tab's menu also closes tabs (**Close**, **Close others**, **Close to the rig
 
 To open every file in a tab of its own, turn off {menu}`Settings > Editor > Preview tabs`; it applies to the three apps. Julix and Malachite keep at most 12 tabs, and close the leftmost one that is saved and not pinned to make room; Articula has no limit.
 
-Each app's own: [Julix](pb:julix/reference/interface#script), [Malachite](pb:malachite/notes#tabs-and-previews), [Articula](pb:articula/workbench#files-and-library).
+Each app's own: [Julix](pb:julix/reference/interface#script), [Malachite](pb:malachite/reference/interface#note), [Articula](pb:articula/reference/interface#files).
 
 ## See also
 
