@@ -1731,3 +1731,131 @@ TEST_CASE("pbr: Import › CSV refuses a CSV without its times, and writes nothi
   CHECK_THROWS_AS(pbr::import_csv(csv_of(""), file), pbr::Error);
   CHECK(fs::is_empty(tmp.path));
 }
+
+namespace {
+
+// The kit's signals of Export › MAT (test/pbr/resultsExport.test.ts), each on a table of its own, with its parameters
+// and, beside them, a text signal and an i64 and a bool with a missing cell.
+fs::path mat_run(const fs::path& dir) {
+  const double nan = std::nan(""), inf = std::numeric_limits<double>::infinity();
+  auto signal = [](const std::string& id, const std::string& table, const std::string& unit = {},
+                   const std::string& type = {}) {
+    pbr::Value s;
+    s.set("id", id);
+    s.set("table", table);
+    if (!unit.empty()) s.set("unit", unit);
+    if (!type.empty()) s.set("type", type);
+    return s;
+  };
+  pbr::Value results, manifest;
+  results.set("signal", pbr::Value::array({signal("motor.w", "a", "rad/s"), signal("ctrl.u", "b", "V"), signal("1st", "c"),
+                                           signal("motor_w", "d"), signal("s", "a", "", "text"),
+                                           signal("n", "e", "µm", "i64"), signal("on", "e", "", "bool")}));
+  manifest.set("results", results);
+  pbr::ResultsWriter w(dir / "mat.pbr", manifest);
+  auto& a = w.open_table("a", {"t", "motor.w", "s"});
+  const double times[] = {0, 0.5, 1, 1}, speeds[] = {-0.0, nan, 2.5, inf};
+  for (int i = 0; i < 4; ++i) a.append({times[i], speeds[i], std::string("x")});
+  auto& b = w.open_table("b", {"t", "ctrl.u"});
+  b.append({0.0, 12.0});
+  b.append({1.0, 7.0});
+  w.open_table("c", {"t", "1st"}).append({0.0, 1.0});
+  w.open_table("d", {"t", "motor_w"});
+  auto& e = w.open_table("e", {"t", "n", "on"});
+  e.append({0.0, std::int64_t{-3}, true});
+  e.append({1.0, std::monostate{}, false});
+  e.append({2.0, std::int64_t{5}, std::monostate{}});
+  w.parameters({{.kind = "parameter", .name = "motor.J", .value = 0.0125, .type = "f64"},
+                {.kind = "setting", .name = "solver", .value = std::string("rk45"), .type = "text"}});
+  w.close();
+  return dir / "mat.pbr";
+}
+
+std::string mat_of(const fs::path& file, pbr::Export what = {}) {
+  std::string out;
+  what.created = "2026-12-09T12:00:00Z";
+  pbr::export_mat(pbr::Results::open(file), what, [&](std::string_view s) {
+    out += s;
+    return true;
+  });
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("pbr: Export › MAT writes a MATLAB v7 file, each variable compressed", "[pbr][convert]") {
+  TempDir tmp;
+  const fs::path file = mat_run(tmp.path);
+  const std::string mat = mat_of(file);
+  CHECK(mat.starts_with("MATLAB 5.0 MAT-file, Platform: paperboat, Created on: 2026-12-09T12:00:00Z"));
+  REQUIRE(mat.size() > 128);
+  CHECK(mat.substr(124, 4) == std::string("\x00\x01IM", 4));
+  auto u32 = [&](std::size_t at) {
+    std::uint32_t x = 0;
+    for (int k = 0; k < 4; ++k) x |= std::uint32_t{static_cast<unsigned char>(mat.at(at + static_cast<std::size_t>(k)))} << (8 * k);
+    return x;
+  };
+  std::size_t variables = 0, at = 128;
+  for (; at < mat.size(); at += 8 + u32(at + 4), ++variables) CHECK(u32(at) == 15);
+  CHECK(at == mat.size());
+  CHECK(variables == 7);  // motor.w, ctrl.u, 1st, motor_w, n, on and the parameters: the text signal is left out
+  CHECK_THROWS_WITH(mat_of(file, {.signals = {"s"}}), "s is text: a MAT file's signals are numbers");
+  CHECK_THROWS_WITH(mat_of(file, {.signals = {"none"}}), "no signal none");
+}
+
+TEST_CASE("pbr: Export › MAT reads back in SciPy", "[pbr][convert]") {
+  const char* env = std::getenv("PYTHON");
+  const std::string python = env && *env ? env : "python3";
+  if (std::system(("\"" + python + "\" -c \"import scipy.io\" >/dev/null 2>&1").c_str()) != 0) {
+#ifdef __linux__
+    if (std::getenv("CI")) FAIL("CI installs SciPy");
+#endif
+    SKIP("SciPy is not installed");
+  }
+  TempDir tmp, scripts;
+  const fs::path file = mat_run(tmp.path);
+  std::ofstream(scripts.path / "read.py") << R"py(
+import json, sys, math
+import numpy, scipy.io
+m = scipy.io.loadmat(sys.argv[1], squeeze_me=True, struct_as_record=False)
+def num(x):
+    x = float(x)
+    if math.isnan(x): return "NaN"
+    if math.isinf(x): return "Inf" if x > 0 else "-Inf"
+    if x == 0 and math.copysign(1, x) < 0: return "-0"
+    return x
+def arr(a): return [num(v) for v in numpy.atleast_1d(a)]
+def text(x): return x if isinstance(x, str) else "".join(str(c) for c in x.ravel())
+out = {}
+for k, v in m.items():
+    if k.startswith("__"): continue
+    if k == "parameters":
+        out[k] = {f: (getattr(v, f) if isinstance(getattr(v, f), str) else num(getattr(v, f))) for f in v._fieldnames}
+    else:
+        out[k] = {"fields": list(v._fieldnames), "time": arr(v.time), "values": arr(v.values), "unit": text(v.unit)}
+print(json.dumps(out))
+)py";
+  auto read = [&](const pbr::Export& what) {
+    std::ofstream(tmp.path / "run.mat", std::ios::binary) << mat_of(file, what);
+    const std::string command = "\"" + python + "\" -I \"" + (scripts.path / "read.py").string() + "\" \"" +
+                                (tmp.path / "run.mat").string() + "\" > \"" + (tmp.path / "out.json").string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    return read_json<json>(tmp.path / "out.json");
+  };
+  auto variable = [](const json& time, const json& values, const std::string& unit) {
+    return json{{"fields", {"time", "values", "unit"}}, {"time", time}, {"values", values}, {"unit", unit}};
+  };
+  const json all = read({});
+  CHECK(all == json{{"motor_w", variable({0, 0.5, 1, 1}, {"-0", "NaN", 2.5, "Inf"}, "rad/s")},
+                    {"ctrl_u", variable({0, 1}, {12, 7}, "V")},
+                    {"x1st", variable({0}, {1}, "")},
+                    {"motor_w_2", variable(json::array(), json::array(), "")},
+                    {"n", variable({0, 1, 2}, {-3, "NaN", 5}, "µm")},
+                    {"on", variable({0, 1, 2}, {1, 0, "NaN"}, "")},
+                    {"parameters", {{"motor_J", 0.0125}, {"solver", "rk45"}}}});
+  // the columns asked, in the order asked, over the range
+  const json some = read({.signals = {"on", "motor.w"}, .from = 0.5, .to = 1});
+  CHECK(some.at("on") == variable({1}, {0}, ""));
+  CHECK(some.at("motor_w") == variable({0.5, 1, 1}, {"NaN", 2.5, "Inf"}, "rad/s"));
+  CHECK(some.size() == 3);  // and the parameters
+}
