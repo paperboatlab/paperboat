@@ -52,6 +52,15 @@ std::string fragment_of(Value fragment, const Value& was, const std::vector<Chan
 int meta_mark(const Container& c, Value& manifest, const Value& was, const std::vector<Changed>& changed,
               const Change& change, std::map<std::string, NewPart>& parts);
 
+// ---- what a writer leaves out: what looks like a key, token or password (container.md 5.6; secrets.cpp) ----
+
+inline constexpr std::string_view kRemoved = "[removed]";
+// Replaces each in `text` with kRemoved and returns how many. `open`: a private key block has begun and not ended,
+// which goes on over the lines of a log.
+int remove_secrets(std::string& text, bool& open);
+int remove_secrets(std::string& value, const std::string& name);  // of a setting, all of it when its name says so
+bool holds_key(std::string_view text);  // a private key or a token: a source that is then not copied
+
 // A value as a cell of its type; nullopt for missing (results.cpp).
 Cell to_cell(const Datum& d, const std::string& type);
 
