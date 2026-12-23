@@ -537,7 +537,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(card.locator('table.table tbody tr')).toHaveCount(3);
   // the bar's runtimes key counts them, and its peek has a row for each, with who uses it
   const key = page.locator('header.bar .runtimes-key > button');
-  await expect(key).toHaveAccessibleName('Runtimes: 3 sessions, running');
+  await expect(key).toHaveAccessibleName('Running runtimes: 3 sessions, running');
   await key.click();
   const peek = page.getByRole('dialog', {name: 'Runtimes'});
   await expect(peek.locator('.runtime')).toHaveCount(3);
