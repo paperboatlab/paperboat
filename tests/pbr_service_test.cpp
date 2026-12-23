@@ -2,9 +2,11 @@
 // in this process, as `paperboat pbr …` does with no daemon, and over HTTP on the socket of a paperboat-pbr of its own;
 // every read fixture through the service gives what the library gives alone; the limits and the path rules; paperboatd
 // starting, watching and stopping it; the CLI. "[large]" (hidden): a 300 MB file streamed with flat memory.
+#include <paperboat/pbr/convert.hpp>
 #include <paperboat/pbr/pbr.hpp>
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/control.hpp>
+#include <paperboat/paths.hpp>
 #include <paperboat/process.hpp>
 #include <paperboat/sandbox.hpp>
 
@@ -318,13 +320,6 @@ std::vector<std::pair<std::string, fs::path>> api_cases() {
   return out;
 }
 
-// The routes later stages serve (paperboat#588, #589): a step on one is left out when the service says 501, and every
-// step after a write left out too. Any other route answering 501 fails.
-bool later(const std::string& method, const std::string& route) {
-  if (method != "GET") return route == "export" || route == "import";
-  return route == "export" || route == "find" || route == "events";
-}
-
 // When a case's step makes its change, as its answer or the manifest read after it says: the service is given that time.
 std::string case_at(const json& c, std::size_t step) {
   const json& answer = c["steps"][step]["response"];
@@ -341,30 +336,16 @@ std::string case_at(const json& c, std::size_t step) {
   return {};
 }
 
-// Runs a case's steps; `run` makes one call, `before` sets up each step. Answers how many steps were left for a later
-// stage.
-int run_case(const json& c, const std::function<Answer(const Call&)>& run, const std::string& root,
-             const std::function<void(std::size_t)>& before = {}) {
-  int left = 0;
-  bool wrote = false;
+// Runs a case's steps; `run` makes one call, `before` sets up each step.
+void run_case(const json& c, const std::function<Answer(const Call&)>& run, const std::string& root,
+              const std::function<void(std::size_t)>& before = {}) {
   std::string last_id;
   for (std::size_t i = 0; i < c["steps"].size(); ++i) {
     const auto& step = c["steps"][i];
     const Call call = call_of(step["request"], root, last_id);
     INFO("step " << i << ": " << call.method << " " << call.route);
-    if (wrote) {
-      ++left;
-      continue;
-    }
     if (before) before(i);
     const Answer got = run(call);
-    if (got.status == 501) {
-      INFO(got.body);
-      CHECK(later(call.method, call.route));
-      ++left;
-      if (call.method != "GET") wrote = true;
-      continue;
-    }
     check_answer(step["response"], got);
     try {
       const auto j = json::parse(got.body);
@@ -372,13 +353,7 @@ int run_case(const json& c, const std::function<Answer(const Call&)>& run, const
     } catch (...) {
     }
   }
-  return left;
 }
-
-// The cases this stage serves whole: every step answered as the case says.
-const std::set<std::string> kWhole = {"check", "edit-data", "edit-twice", "edit-whole", "edits", "errors", "find", "head",
-                                      "hello", "kinds", "manifest", "patch", "read-only", "state", "state-stale",
-                                      "subset", "undo", "write-live"};
 
 // The cases that leave a mark, which says who made it and when: run in this process, where a test can say both.
 const std::set<std::string> kMarks = {"edit-data", "edit-twice", "edit-whole", "patch", "subset", "undo"};
@@ -540,9 +515,7 @@ long kib(int pid, const std::string& field) {
 }  // namespace
 
 TEST_CASE("pbr service: the API cases, in this process and over pbr.sock", "[pbr-service]") {
-  std::set<std::string> names;
-  for (const auto& [name, dir] : api_cases()) names.insert(name);
-  for (const auto& name : kWhole) CHECK(names.contains(name));
+  REQUIRE_FALSE(api_cases().empty());
   Helper helper;
   for (const auto& [name, dir] : api_cases()) {
     const json c = json::parse(slurp(dir / "case.json"));
@@ -564,9 +537,8 @@ TEST_CASE("pbr service: the API cases, in this process and over pbr.sock", "[pbr
                                                      .body = json{{"dir", root.path.string()}, {"write", c["root"].value("write", false)}}.dump()});
         REQUIRE(reg.status == 200);
         const std::string id = json::parse(reg.body)["root"];
-        const int left = run_case(c, http ? std::function<Answer(const Call&)>([&](const Call& x) { return over_http(helper.socket, x); }) : std::function<Answer(const Call&)>([&](const Call& x) { return in_process(alone, x); }),
-                                  id, [&](std::size_t step) { alone.stamp({service.value("by", std::string()), case_at(c, step)}); });
-        if (kWhole.contains(name)) CHECK(left == 0);
+        run_case(c, http ? std::function<Answer(const Call&)>([&](const Call& x) { return over_http(helper.socket, x); }) : std::function<Answer(const Call&)>([&](const Call& x) { return in_process(alone, x); }),
+                 id, [&](std::size_t step) { alone.stamp({service.value("by", std::string()), case_at(c, step)}); });
       }
     }
   }
@@ -3368,6 +3340,211 @@ TEST_CASE("pbr service: the difference of large tables is the same from their co
   }
   CHECK(fs::is_regular_file(cache / pbr::sha256_hex(csv) / "index.json"));
   CHECK(fs::is_regular_file(cache / pbr::sha256_hex(other) / "index.json"));
+}
+
+namespace {
+
+// The kit's signals of Export › CSV (test/pbr/resultsImport.test.ts) that are on two time bases.
+void traces(const fs::path& file) {
+  fs::create_directories(file.parent_path());
+  const double nan = std::nan(""), inf = std::numeric_limits<double>::infinity();
+  auto signal = [](const std::string& id, const std::string& table) {
+    pbr::Value s;
+    s.set("id", id);
+    s.set("table", table);
+    return s;
+  };
+  pbr::Value w = signal("motor.w", "a"), u = signal("u", "b"), results, manifest;
+  w.set("unit", "rad/s");
+  u.set("name", "say, \"u\"");
+  results.set("signal", pbr::Value::array({w, u}));
+  manifest.set("title", "Motor Step — v2 (é)");
+  manifest.set("results", results);
+  pbr::ResultsWriter out(file, manifest);
+  auto& a = out.open_table("a", {"t", "motor.w"});
+  const double times[] = {0, 0.5, 1, 1, 1.5}, speeds[] = {-0.0, nan, 2, 3, inf};
+  for (int i = 0; i < 5; ++i) a.append({times[i], speeds[i]});
+  auto& b = out.open_table("b", {"t", "u"});
+  b.append({0.0, -inf});
+  b.append({1.0, 1e-300});
+  b.append({2.0, 5.0});
+  out.close();
+}
+
+// the kit's golden text of those two
+const std::string kTraces = "t (s),motor.w (rad/s),\"say, \"\"u\"\"\"\n0,-0,-Inf\n0.5,NaN,\n1,2,1e-300\n1,3,\n1.5,Inf,\n2,,5\n";
+
+}  // namespace
+
+TEST_CASE("pbr service: Export downloads CSV, MAT and a smaller .pbr, named by the file's title", "[pbr-service]") {
+  Writing w;
+  w.service.stamp({"me@host", "2026-12-09T12:00:00Z"});
+  traces(w.root.path / "runs/traces.pbr");
+  auto get = [&](std::map<std::string, std::string> query) {
+    query["path"] = "runs/traces.pbr";
+    return w.call("GET", "export", {}, std::move(query));
+  };
+
+  const Answer csv = get({{"as", "csv"}, {"signals", "motor.w,u"}});
+  REQUIRE(csv.status == 200);
+  CHECK(csv.body == kTraces);
+  CHECK(csv.headers.at("content-type") == "text/csv; charset=utf-8");
+  CHECK(csv.headers.at("content-disposition") ==
+        "attachment; filename=\"motor-step-v2-__.csv\"; filename*=UTF-8''motor-step-v2-%C3%A9.csv");
+  CHECK(csv.trailers.at("paperboat-hash") == "sha256:" + pbr::sha256_hex(kTraces));
+  CHECK(get({{"as", "csv"}, {"signals", "motor.w"}, {"from", "0.5"}, {"to", "1"}}).body ==
+        "t (s),motor.w (rad/s)\n0.5,NaN\n1,2\n1,3\n");
+
+  // MAT: the bytes the library writes, which SciPy reads in its own test
+  const Answer mat = get({{"as", "mat"}});
+  REQUIRE(mat.status == 200);
+  std::string made;
+  pbr::Export what;
+  what.created = "2026-12-09T12:00:00Z";
+  pbr::export_mat(pbr::Results::open(w.root.path / "runs/traces.pbr"), what, [&](std::string_view s) {
+    made += s;
+    return true;
+  });
+  CHECK(mat.body == made);
+  CHECK(mat.headers.at("content-type") == "application/x-matlab-data");
+  CHECK(mat.trailers.at("paperboat-hash") == "sha256:" + pbr::sha256_hex(made));
+
+  const Answer part = get({{"as", "pbr"}, {"signals", "motor.w"}, {"from", "0.5"}, {"to", "1"}});
+  INFO(part.body.substr(0, 200));
+  REQUIRE(part.status == 200);
+  CHECK(part.headers.at("content-disposition").find("motor-step-v2-%C3%A9-detail.pbr") != std::string::npos);
+  CHECK(part.trailers.at("paperboat-hash") == "sha256:" + pbr::sha256_hex(part.body));
+  TempDir tmp;
+  spit(tmp.path / "part.pbr", part.body);
+  const auto cut = pbr::Results::open(tmp.path / "part.pbr");
+  CHECK(cut.series("motor.w").t == std::vector<double>{0.5, 1, 1});
+  CHECK_FALSE(cut.signal("u"));
+  CHECK(pbr::marks(cut.container.manifest).size() == 1);
+  CHECK(get({{"as", "pbr"}}).status == 200);  // the whole file is a copy
+  const fs::path scratch = paperboat::paths::home() / "cache" / "pbr" / "exports";
+  CHECK((!fs::exists(scratch) || fs::is_empty(scratch)));
+
+  CHECK(get({{"as", "xlsx"}}).status == 422);
+  CHECK(get({{"as", "csv"}, {"signals", "none"}}).status == 404);
+  CHECK(get({{"as", "csv"}, {"from", "2"}, {"to", "1"}}).status == 422);
+  CHECK(get({{"as", "pbr"}, {"from", "0.5"}}).status == 422);
+  CHECK(w.refused("GET", "export", "no file", {}, {{"path", "none.pbr"}, {"as", "csv"}}) == 404);
+}
+
+TEST_CASE("pbr service: Export writes into the folder, by a path or a name, never over its source", "[pbr-service]") {
+  Writing w;
+  traces(w.root.path / "runs/traces.pbr");
+  const std::string source = slurp(w.root.path / "runs/traces.pbr");
+  auto body = [](const std::string& as, const ojson& target, const ojson& more = ojson::object()) {
+    ojson b = {{"path", "runs/traces.pbr"}, {"as", as}, {"target", target}};
+    b.update(more);
+    return b.dump();
+  };
+
+  const json written = w.ok("POST", "export", body("csv", {{"path", "exports/traces.csv"}}, {{"signals", {"motor.w", "u"}}}));
+  CHECK(written["path"] == "exports/traces.csv");
+  CHECK(written["bytes"] == kTraces.size());
+  CHECK(written["sha256"] == "sha256:" + pbr::sha256_hex(kTraces));
+  CHECK(slurp(w.root.path / "exports/traces.csv") == kTraces);
+
+  const json named = w.ok("POST", "export", body("mat", {{"name", "Motor"}, {"dir", "exports"}}));
+  const std::string first = named["path"];
+  CHECK(first.starts_with("exports/Motor "));
+  CHECK(first.ends_with(".mat"));
+  CHECK(w.ok("POST", "export", body("mat", {{"name", "Motor"}, {"dir", "exports"}}))["path"] != first);
+  CHECK(slurp(w.root.path / first).starts_with("MATLAB 5.0 MAT-file"));
+
+  const json subset = w.ok("POST", "export",
+                           body("pbr", {{"path", "exports/u.pbr"}}, {{"app", "a"}, {"signals", {"u"}}, {"from", 1}, {"to", 2}}));
+  CHECK(subset["path"] == "exports/u.pbr");
+  CHECK(subset["origin"]["saved"] == "user");
+  CHECK(pbr::Results::open(w.root.path / "exports/u.pbr").series("u").t == std::vector<double>{1, 2});
+
+  CHECK(w.refused("POST", "export", "ends .csv", body("csv", {{"path", "exports/traces.txt"}})) == 400);
+  CHECK(w.refused("POST", "export", "no signal", body("csv", {{"path", "x.csv"}}, {{"signals", {"none"}}})) == 404);
+  CHECK(w.refused("POST", "export", "takes no", body("csv", {{"path", "x.csv"}}, {{"parameters", false}})) == 422);
+  CHECK(w.refused("POST", "export", "not its source", body("pbr", {{"path", "runs/traces.pbr"}}, {{"app", "a"}})) == 422);
+  CHECK(w.call("POST", "export", body("csv", {{"path", "../out.csv"}})).status == 400);
+  CHECK(w.call("POST", "export", body("csv", {{"path", ".paperboat/out.csv"}})).status == 400);
+  const std::string mine = w.service.add_root(w.root.path, true, {"exports"});
+  CHECK(w.call("POST", "export", body("csv", {{"path", "exports/other.csv"}}), {{"root", mine}}).status == 403);
+  CHECK(w.call("POST", "export", body("csv", {{"name", "n"}, {"dir", "exports"}}), {{"root", mine}}).status == 403);
+  const std::string read = w.service.add_root(w.root.path);
+  CHECK(w.call("POST", "export", body("csv", {{"path", "x.csv"}}), {{"root", read}}).status == 403);
+  CHECK_FALSE(fs::exists(w.root.path / "x.csv"));
+  CHECK_FALSE(fs::exists(w.root.path / "exports/other.csv"));
+  for (const auto& e : fs::directory_iterator(w.root.path / "exports"))  // nothing half-written is left
+    CHECK_FALSE(e.path().filename().string().starts_with("."));
+  CHECK(slurp(w.root.path / "runs/traces.pbr") == source);
+}
+
+TEST_CASE("pbr service: Import makes a .pbr of a CSV, uploaded or from the folder, or writes nothing", "[pbr-service]") {
+  Writing w;
+  const std::string csv = "t (s),motor.w (rad/s),i\n0,0,1\n0.5,1.5,2\n1,2.5,3\n";
+  const json head = w.ok("POST", "import", csv,
+                         {{"as", "csv"}, {"target", "runs/bench.pbr"}, {"title", "Bench"}, {"app", "julix"}, {"units", R"({"i":"A"})"}},
+                         "text/csv");
+  CHECK(head["path"] == "runs/bench.pbr");
+  CHECK(head["title"] == "Bench");
+  CHECK(head["origin"]["app"] == "julix");
+  const auto made = pbr::Results::open(w.root.path / "runs/bench.pbr");
+  CHECK(made.signal("i")->string_or("unit") == "A");
+  CHECK(made.series("motor.w").t == std::vector<double>{0, 0.5, 1});
+
+  spit(w.root.path / "in/step.csv", csv);
+  const json from = w.ok("POST", "import", {}, {{"as", "csv"}, {"target", "runs/step.pbr"}, {"from", "in/step.csv"}});
+  CHECK(from["title"] == "step");
+  CHECK(pbr::Results::open(w.root.path / "runs/step.pbr").series("motor.w").t == std::vector<double>{0, 0.5, 1});
+
+  // a CSV that is not one leaves the file that was there as it was
+  const std::string was = slurp(w.root.path / "runs/bench.pbr");
+  CHECK(w.refused("POST", "import", "comes before", "t,x\n1,0\n0,1\n", {{"as", "csv"}, {"target", "runs/bench.pbr"}},
+                  "text/csv") == 422);
+  CHECK(slurp(w.root.path / "runs/bench.pbr") == was);
+  CHECK(w.refused("POST", "import", "comes before", "t,x\n1,0\n0,1\n", {{"as", "csv"}, {"target", "runs/new.pbr"}},
+                  "text/csv") == 422);
+  CHECK_FALSE(fs::exists(w.root.path / "runs/new.pbr"));
+  CHECK_FALSE(fs::exists(w.root.path / "runs/.new.pbr.writing"));
+
+  CHECK(w.refused("POST", "import", "body", {}, {{"as", "csv"}, {"target", "runs/a.pbr"}}) == 422);
+  CHECK(w.refused("POST", "import", "body", csv, {{"as", "csv"}, {"target", "runs/a.pbr"}, {"from", "in/step.csv"}},
+                  "text/csv") == 422);
+  CHECK(w.refused("POST", "import", "ends .pbr", csv, {{"as", "csv"}, {"target", "runs/a.csv"}}, "text/csv") == 400);
+  CHECK(w.refused("POST", "import", "as is", csv, {{"as", "xml"}, {"target", "runs/a.pbr"}}, "text/csv") == 422);
+  CHECK(w.refused("POST", "import", "units", csv, {{"as", "csv"}, {"target", "runs/a.pbr"}, {"units", "[1]"}},
+                  "text/csv") == 422);
+  CHECK(w.call("POST", "import", {}, {{"as", "csv"}, {"target", "runs/a.pbr"}, {"from", "../x.csv"}}).status == 400);
+  CHECK(w.call("POST", "import", csv, {{"as", "csv"}, {"target", "../a.pbr"}}, "text/csv").status == 400);
+  const std::string read = w.service.add_root(w.root.path);
+  CHECK(w.call("POST", "import", csv, {{"root", read}, {"as", "csv"}, {"target", "runs/a.pbr"}}, "text/csv").status == 403);
+  CHECK_FALSE(fs::exists(w.root.path / "runs/a.pbr"));
+}
+
+TEST_CASE("pbr service: Import makes a .pbr of OpenModelica's results, and CSV and MAT go over pbr.sock", "[pbr-service]") {
+  Helper helper;
+  TempDir root;
+  fs::create_directories(root.path / "in");
+  fs::copy_file(fs::path(PBR_IMPORT) / "om_res.mat", root.path / "in/om_res.mat");
+  fs::copy_file(fs::path(PBR_IMPORT) / "motor_init.xml", root.path / "in/motor_init.xml");
+  const std::map<std::string, std::string> pbr0 = {{"Paperboat-Pbr", "0"}};
+  const Answer reg = over_http(helper.socket, {.method = "POST", .route = "roots", .headers = pbr0, .body = json{{"dir", root.path.string()}, {"write", true}}.dump()});
+  REQUIRE(reg.status == 200);
+  const std::string id = json::parse(reg.body)["root"];
+
+  const Answer uploaded = over_http(helper.socket, {.method = "POST", .route = "import", .query = {{"root", id}, {"as", "mat"}, {"target", "runs/up.pbr"}}, .headers = pbr0, .body = slurp(root.path / "in/om_res.mat"), .type = "application/octet-stream"});
+  INFO(uploaded.body);
+  REQUIRE(uploaded.status == 200);
+  const Answer from = over_http(helper.socket, {.method = "POST", .route = "import", .query = {{"root", id}, {"as", "mat"}, {"target", "runs/om.pbr"}, {"from", "in/om_res.mat"}, {"init", "in/motor_init.xml"}}, .headers = pbr0});
+  INFO(from.body);
+  REQUIRE(from.status == 200);
+  const auto r = pbr::Results::open(root.path / "runs/om.pbr");
+  CHECK(r.manifest().at("results").at("model").as_string() == "Motor");
+  CHECK(r.table("changes"));
+
+  const Answer csv = over_http(helper.socket, {.route = "export", .query = {{"root", id}, {"path", "runs/om.pbr"}, {"as", "csv"}, {"signals", "motor.i"}, {"to", "0.125"}}});
+  CHECK(csv.status == 200);
+  CHECK(csv.body == "t (s),motor.i (A)\n0,10\n0.125,6.5\n");
+  CHECK(get_or(csv.trailers, "paperboat-hash") == "sha256:" + pbr::sha256_hex(csv.body));
 }
 
 TEST_CASE("pbr service: a one-hour run is drawn whole within seconds and zoomed in milliseconds", "[.][large][pbr-service]") {

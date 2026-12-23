@@ -18,10 +18,6 @@ namespace fs = std::filesystem;
 namespace pbr = paperboat::pbr;
 using pbr::Value;
 
-namespace {
-
-// ---- what a caller sends ----
-
 // A body or an op with a key it does not take is refused: a mistyped one would otherwise change nothing, silently.
 void only(const ojson& body, std::initializer_list<std::string_view> keys, const std::string& what) {
   for (const auto& [k, v] : body.items())
@@ -32,6 +28,10 @@ const ojson& list_of(const ojson& j, const char* key) {
   if (!j.contains(key) || !j[key].is_array()) invalid(std::string(key) + " is a list");
   return j[key];
 }
+
+namespace {
+
+// ---- what a caller sends ----
 
 // Who asks and what they say of it; the service says who writes, when and for whom.
 pbr::Change change_of(const ojson& body, const Stamp& stamp, const std::string& version) {
@@ -170,6 +170,19 @@ pbr::ResultsOp op_of(const ojson& op, const pbr::Results& res) {
 
 // ---- the file ----
 
+// After a change: its mark's number and the mark, and the file's new ETag.
+Response changed(const Root& root, const std::string& path, const Limits& limits, int n) {
+  const File f = open_file(root, path, limits);
+  ojson mark = nullptr;
+  for (const auto& m : pbr::marks(f.c->manifest))
+    if (m.n == n && m.entry) mark = value_json(*m.entry);
+  Response out = json_answer({{"edit", n}, {"mark", mark}});
+  add_etag(out, f);
+  return out;
+}
+
+}  // namespace
+
 bool is_there(const fs::path& p) {
   std::error_code ec;
   return fs::exists(fs::symlink_status(p, ec));
@@ -195,19 +208,6 @@ File results_file(const Root& root, const std::string& path, const Limits& limit
 }
 
 void add_etag(Response& out, const File& f) { out.headers.emplace_back("ETag", "\"" + etag(*f.c) + "\""); }
-
-// After a change: its mark's number and the mark, and the file's new ETag.
-Response changed(const Root& root, const std::string& path, const Limits& limits, int n) {
-  const File f = open_file(root, path, limits);
-  ojson mark = nullptr;
-  for (const auto& m : pbr::marks(f.c->manifest))
-    if (m.n == n && m.entry) mark = value_json(*m.entry);
-  Response out = json_answer({{"edit", n}, {"mark", mark}});
-  add_etag(out, f);
-  return out;
-}
-
-}  // namespace
 
 std::shared_ptr<std::mutex> lock_of(const fs::path& file) {
   static std::mutex guard;
