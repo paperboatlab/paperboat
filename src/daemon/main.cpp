@@ -210,41 +210,68 @@ pid_t spawn_pbr(int child_end) {
   const int r = ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), environ);
   posix_spawn_file_actions_destroy(&actions);
   posix_spawnattr_destroy(&attr);
+  if (r != 0) errno = r;
   return r == 0 ? pid : -1;
+}
+
+// The helper on a socket pair of its own, this daemon's end of which is `end`; -1 (errno) when it cannot be started.
+pid_t start_helper(int& end) {
+  int sv[2];
+  if (posix::socketpair_cloexec(sv) != 0) return -1;
+  const int child_end = ::fcntl(sv[1], F_DUPFD_CLOEXEC, 10);  // never 3 itself, which dup2 would leave close-on-exec
+  ::close(sv[1]);
+  const pid_t pid = child_end < 0 ? -1 : spawn_pbr(child_end);
+  const int why = errno;
+  if (child_end >= 0) ::close(child_end);
+  if (pid <= 0) ::close(sv[0]);
+  else end = sv[0];
+  errno = why;
+  return pid;
+}
+
+// Before the next start of a helper that keeps failing: a second longer each time, 30 at most.
+void pause_pbr(int failures, const std::atomic<bool>& stopping) {
+  for (int i = 0; i < std::min(failures, 30) * 10 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
 }
 
 void broadcast(const json& event);  // below, to every client that subscribed
 
 void watch_pbr(const std::atomic<bool>& stopping) {
   int failures = 0;
+  bool said_cannot = false;
   while (!stopping) {
-    int sv[2];
-    if (posix::socketpair_cloexec(sv) != 0) {
-      log("pbr service: no socket pair: " + std::string(std::strerror(errno)));
-      return;
-    }
-    const int child_end = ::fcntl(sv[1], F_DUPFD_CLOEXEC, 10);  // never 3 itself, which dup2 would leave close-on-exec
-    ::close(sv[1]);
     const long long started = now_s();
-    const pid_t pid = spawn_pbr(child_end);
-    ::close(child_end);
+    int end = -1;
+    const pid_t pid = start_helper(end);
     if (pid <= 0) {
-      ::close(sv[0]);
-      log("pbr service: cannot start " + g_pbr.exe.string());
-      return;
+      if (!said_cannot) log("pbr service: cannot start " + g_pbr.exe.string() + " (" + std::strerror(errno) + "): trying again");
+      said_cannot = true;
+      pause_pbr(++failures, stopping);
+      continue;
     }
+    said_cannot = false;
     g_pbr.pid = pid;
-    g_pbr.fd = sv[0];
+    g_pbr.fd = end;
     // a stop that came before pid and fd were set found nothing to stop: stop it here, or this read never ends
     if (stopping) {
-      ::shutdown(sv[0], SHUT_RDWR);
+      ::shutdown(end, SHUT_RDWR);
       ::kill(pid, SIGTERM);
     }
     // up once its socket is there; told how many connections it has open from then on
     std::string buf;
     char chunk[256];
+    int status = 0;
+    bool reaped = false;
     for (;;) {
-      const ssize_t n = ::read(sv[0], chunk, sizeof chunk);
+      // The pair ends when the helper does, unless another process holds a copy of the helper's end (one started just
+      // as the pair was made: a Mac cannot make it close-on-exec at once). So its exit is asked for too.
+      pollfd from{end, POLLIN, 0};
+      if (::poll(&from, 1, 500) <= 0) {
+        reaped = ::waitpid(pid, &status, WNOHANG) != 0;
+        if (reaped) break;
+        continue;
+      }
+      const ssize_t n = ::read(end, chunk, sizeof chunk);
       if (n <= 0) break;
       if (!g_pbr.up && fs::exists(g_pbr.socket)) g_pbr.up = true;
       buf.append(chunk, static_cast<std::size_t>(n));
@@ -259,14 +286,21 @@ void watch_pbr(const std::atomic<bool>& stopping) {
         }
       }
     }
+    // Its connections count as none from here, however long they had been quiet, but what they served comes back to the
+    // next one: the whole idle time starts again, before the count drops. Not for one that keeps dying at once, which
+    // would hold this daemon for ever.
+    const bool at_once = now_s() - started < 10;
+    if (!at_once || failures == 0) g_last_activity = now_s();
     g_pbr.up = false;
     g_pbr.clients = 0;
     g_pbr.fd = -1;
-    ::close(sv[0]);
+    ::close(end);
     // gone: by our stop, or on its own (a crash), when it is started again, less often each time it fails at once
-    int status = 0;
-    for (int i = 0; i < 50 && ::waitpid(pid, &status, WNOHANG) == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    if (::waitpid(pid, &status, WNOHANG) == 0) {
+    for (int i = 0; i < 50 && !reaped; ++i) {
+      reaped = ::waitpid(pid, &status, WNOHANG) != 0;
+      if (!reaped) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!reaped) {
       ::kill(pid, SIGKILL);
       ::waitpid(pid, &status, 0);
     }
@@ -275,8 +309,8 @@ void watch_pbr(const std::atomic<bool>& stopping) {
     log("pbr service: paperboat-pbr ended (" +
         (WIFSIGNALED(status) ? "signal " + std::to_string(WTERMSIG(status)) : "exit " + std::to_string(WEXITSTATUS(status))) +
         "): starting it again");
-    failures = now_s() - started < 10 ? failures + 1 : 0;
-    for (int i = 0; i < std::min(failures, 30) * 10 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    failures = at_once ? failures + 1 : 0;
+    pause_pbr(failures, stopping);
   }
 }
 
