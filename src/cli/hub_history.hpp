@@ -42,13 +42,20 @@ class History {
     int code = -1;
     std::string out, err;
   };
+  struct Folders {
+    std::vector<std::string> links, others;
+  };
   std::string git(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env = {}) const;
   Run exec(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env, const std::string* input) const;
   std::string batch(const std::vector<std::string>& args, const std::string& input) const;
+  void guard(const std::vector<std::pair<std::string, std::string>>& kept);
   bool has_head() const;
   void excludes() const;
   std::vector<std::string> always() const;
-  void add(const std::vector<std::string>& args) const;
+  void drop(const std::vector<std::string>& paths) const;
+  Folders folders(bool untracked) const;
+  void add(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env = {}, const std::string* input = nullptr) const;
+  std::vector<std::string> add_all() const;
   void stage() const;
   bool commit(const std::string& what) const;  // a version of what is staged, said as `what`; false when nothing is
   std::string head_id() const;
@@ -57,7 +64,7 @@ class History {
   void checkout(const std::string& id, const std::string& under) const;
 
   fs::path root_, git_dir_, lock_dir_;
-  std::string id_, author_, ignore_;
+  std::string id_, author_, ignore_, program_, empty_tree_;
   bool ok_ = false;
 };
 

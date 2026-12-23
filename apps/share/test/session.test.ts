@@ -11,7 +11,7 @@ import {join} from 'node:path';
 import {provision, runningStations, takeBindings, type PackageStation} from '../src/station.ts';
 import {StationLifecycle} from '../src/station-lifecycle.ts';
 import {gateway} from '../src/gateway.ts';
-import {grantFor, type Julix} from '../src/julix.ts';
+import type {Julix} from '../src/julix.ts';
 
 async function start(
   t: import('node:test').TestContext,
@@ -27,11 +27,13 @@ async function start(
 ) {
   const host = '127.0.0.1';
   const revoked: string[] = [];
+  const told: Told[] = [];
   const upgrades: http.IncomingMessage[] = [];
   async function backend() {
     const server = http
       .createServer((req, res) => {
         if (req.url === '/_paperboat/revoke') {
+          if (req.headers['x-paperboat-station-token']) return hear(told, req, res);
           revoked.push(String(req.headers['x-paperboat-gateway']));
           res.end();
           return;
@@ -71,7 +73,7 @@ async function start(
   let lookup: Parameters<Julix['bind']>[0] = () => undefined;
   const julix: Julix | undefined = mount
     ? {
-        files: ['one.jl'],
+        scripts: () => ['one.jl'],
         port: await backend(),
         token: 'x'.repeat(64),
         bind: fn => {
@@ -110,8 +112,25 @@ async function start(
     assert.equal(reply.headers.get('location'), '/h/a/simplicial/?open=Private.psf');
     return reply.headers.get('set-cookie')!.split(';')[0];
   };
-  return {origin, base, login, post, a, revoked, upgrades, lookup};
+  return {origin, base, login, post, a, revoked, told, upgrades, lookup};
 }
+type Told = {token: string; length: string | undefined; body: unknown};
+/** A station's end of a sign-out: what it was told, and with which token. */
+function hear(told: Told[], req: http.IncomingMessage, res: http.ServerResponse) {
+  let body = '';
+  req
+    .on('data', part => {
+      body += part;
+    })
+    .on('end', () => {
+      const token = String(req.headers['x-paperboat-station-token']);
+      told.push({token, length: req.headers['content-length'], body: JSON.parse(body)});
+      res.end();
+    });
+}
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 100 && !done(); i++) await delay(10);
+};
 test('a private return link and a single authenticated identity in both apps', async t => {
   const {base, origin, login, post, a} = await start(t);
   const cookie = await login();
@@ -169,7 +188,7 @@ test('only an authenticated same-origin note socket reaches the designated hub',
   assert.equal(upgrades.length, 1);
 });
 test('rotation closes active streams and notifies both backends', async t => {
-  const {base, a, login, revoked} = await start(t);
+  const {base, a, login, revoked, told} = await start(t);
   const cookie = await login();
   const stream = await fetch(base + '/malachite/events', {headers: {cookie}, signal: AbortSignal.timeout(5000)});
   a.readCode = () => 't'.repeat(25);
@@ -177,6 +196,11 @@ test('rotation closes active streams and notifies both backends', async t => {
   await assert.rejects(stream.text(), /terminated|closed/);
   for (let i = 0; i < 50 && revoked.length !== 2; i++) await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(revoked, [a.token, a.token]);
+  await until(() => told.length > 0);
+  assert.deepEqual(
+    told.map(x => x.token),
+    [a.token],
+  );
 });
 test('expired sessions cannot access either app', async t => {
   const {base, login} = await start(t, 1);
@@ -190,16 +214,6 @@ test('a wrong code grants no session and never echoes the code', async t => {
   assert.equal(r.status, 401);
   assert.equal(r.headers.has('set-cookie'), false);
   assert.doesNotMatch(await r.text(), /WRONGSECRET|outside.invalid/);
-});
-
-test('only an exact launcher grant enables Julix and execution is separate', () => {
-  const grant = {root: '/hub', hub: 'a', files: ['one.jl']};
-  const parse = (overrides: object) => grantFor(JSON.stringify({...grant, ...overrides}), '/hub', 'a');
-  assert.equal(grantFor(undefined, '/hub', 'a'), undefined);
-  assert.deepEqual(parse({}), {files: grant.files, execute: false});
-  assert.deepEqual(parse({execute: 'full-workspace'}), {files: grant.files, execute: true});
-  for (const change of [{root: '/other'}, {hub: 'b'}, {files: []}, {files: [42]}, {execute: true}, {execute: 'yes'}, {role: 'owner'}])
-    assert.throws(() => parse(change));
 });
 
 test('Julix sessions and upgrades belong to their hub and are revoked together', async t => {
@@ -275,10 +289,13 @@ test('hub switches and presence use one identity, the mounted apps and the same 
 
 async function stationEndpoint(t: import('node:test').TestContext, token: string) {
   const received: string[] = [];
+  const heard: http.IncomingHttpHeaders[] = [];
+  const told: Told[] = [];
   const sockets = new Set<import('node:stream').Duplex>();
-  const server = http.createServer();
+  const server = http.createServer((req, res) => (req.url === '/_paperboat/revoke' ? hear(told, req, res) : res.writeHead(404).end()));
   server.on('upgrade', (req, socket) => {
     received.push(String(req.headers['x-paperboat-station-token'] ?? ''));
+    heard.push(req.headers);
     if (req.headers['x-paperboat-station-token'] !== token) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
@@ -299,7 +316,7 @@ async function stationEndpoint(t: import('node:test').TestContext, token: string
     server.closeAllConnections();
     server.close();
   });
-  return {port: (server.address() as AddressInfo).port, received};
+  return {port: (server.address() as AddressInfo).port, received, heard, told};
 }
 
 function closeWebSocket(socket: import('node:stream').Duplex) {
@@ -399,6 +416,8 @@ function fakeRuntime(home: string, log: string) {
   const station = join(home, 'bin', 'paperboat-station');
   const signalLog = log + '.signals';
   const readerLog = log + '.readers';
+  const envLog = log + '.env';
+  const shareHome = join(home, 'cache', 'shares', 'one');
   mkdirSync(join(app, 'bin'), {recursive: true});
   mkdirSync(join(home, 'bin'), {recursive: true});
   writeFileSync(
@@ -431,11 +450,11 @@ else unpack();
   );
   writeFileSync(
     station,
-    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);const token=process.env.PAPERBOAT_STATION_TOKEN;fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');process.on('SIGTERM',()=>{fs.appendFileSync(${JSON.stringify(signalLog)},String(process.pid)+'\\n');setTimeout(()=>process.exit(0),100);});const server=http.createServer((req,res)=>{if(!token||req.headers['x-paperboat-station-token']!==token){res.writeHead(403).end();return;}if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{if(!token||req.headers['x-paperboat-station-token']!==token){socket.end('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n');return;}const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.on('data',data=>{if((data[0]&15)===8)socket.end(Buffer.from([0x88,0x02,0x03,0xe8]));});socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
+    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);const token=process.env.PAPERBOAT_STATION_TOKEN;fs.appendFileSync(${JSON.stringify(envLog)},JSON.stringify(process.env)+'\\n');fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');process.on('SIGTERM',()=>{fs.appendFileSync(${JSON.stringify(signalLog)},String(process.pid)+'\\n');setTimeout(()=>process.exit(0),100);});const server=http.createServer((req,res)=>{if(!token||req.headers['x-paperboat-station-token']!==token){res.writeHead(403).end();return;}if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{if(!token||req.headers['x-paperboat-station-token']!==token){socket.end('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n');return;}const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.on('data',data=>{if((data[0]&15)===8)socket.end(Buffer.from([0x88,0x02,0x03,0xe8]));});socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
   );
   chmodSync(engine, 0o755);
   chmodSync(station, 0o755);
-  return {app, engine, station, signalLog, readerLog};
+  return {app, engine, station, signalLog, readerLog, envLog, shareHome};
 }
 
 test('operator bindings are consumed before child processes inherit the environment', () => {
@@ -445,6 +464,59 @@ test('operator bindings are consumed before child processes inherit the environm
   const legacy = {PAPERBOAT_SHARE_STATION: 'old configuration'} as NodeJS.ProcessEnv;
   assert.throws(() => takeBindings(legacy), /replaced/);
   assert.equal(legacy.PAPERBOAT_SHARE_STATION, undefined);
+});
+
+test('a station hears who opens its socket, and is told when they sign out, however the socket ended', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'shared-station-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  writeFileSync(join(root, 'one.pst'), 'synthetic package');
+  const token = randomBytes(32).toString('hex');
+  const endpoint = await stationEndpoint(t, token);
+  const metadata = {name: 'synthetic-one', version: '1.0', sha256: createHash('sha256').update('synthetic package').digest('hex')};
+  const grant = {root, hub: 'a', path: 'one.pst', port: endpoint.port, token, ...metadata};
+  const packages = await provision(JSON.stringify([grant]), root, 'a');
+  const {base, origin, post, a, upgrades, told} = await start(t, undefined, false, packages);
+  const name = 'Zoë 李';
+  const signedIn = await post('/auth/sign-in', new URLSearchParams({name, code: a.readCode()!}));
+  const cookie = signedIn.headers.get('set-cookie')!.split(';')[0];
+  const forged = {'x-paperboat-session-id': 'forged', 'x-paperboat-person-name': 'forged', 'x-paperboat-station-token': 'forged'};
+  const connect = (port: number) =>
+    new Promise<void>(resolve => {
+      const headers = {...forged, cookie, origin, upgrade: 'websocket', connection: 'upgrade'};
+      const key = {'sec-websocket-key': randomBytes(16).toString('base64'), 'sec-websocket-version': '13'};
+      http
+        .get(base + '/simplicial/ws/station/' + port, {headers: {...headers, ...key}})
+        .on('upgrade', (_, socket) => {
+          socket.destroy(); // a lost network: the station isn't told anything by this
+          resolve();
+        })
+        .on('response', response => {
+          response.resume();
+          resolve();
+        })
+        .on('error', () => resolve());
+    });
+  await connect(a.station);
+  await connect(endpoint.port);
+  const [scratchpad] = upgrades,
+    [packaged] = endpoint.heard;
+  const id = String(scratchpad.headers['x-paperboat-session-id']);
+  assert.match(id, /^[a-f0-9]{64}$/);
+  for (const headers of [scratchpad.headers, packaged]) {
+    assert.equal(headers['x-paperboat-session-id'], id);
+    assert.equal(decodeURIComponent(String(headers['x-paperboat-person-name'])), name);
+    assert.equal(headers['x-paperboat-person-color'], '1');
+    assert.equal(headers.cookie, undefined);
+  }
+  assert.equal(scratchpad.headers['x-paperboat-station-token'], a.token);
+  assert.equal(packaged['x-paperboat-station-token'], token);
+  assert.equal(told.length + endpoint.told.length, 0);
+  await post('/auth/sign-out', new URLSearchParams(), cookie);
+  await until(() => told.length > 0 && endpoint.told.length > 0);
+  // the body's length is said: a station's server reads no chunked body
+  const said = {length: String(JSON.stringify({sessionId: id}).length), body: {sessionId: id}};
+  assert.deepEqual(told, [{token: a.token, ...said}]);
+  assert.deepEqual(endpoint.told, [{token, ...said}]);
 });
 
 test('two approved stations stay isolated from the default scratchpad', async t => {
@@ -602,7 +674,7 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
   const clearStation = (path: string) => {
     hubRows = hubRows.map(row => (row.path === path ? {kind: 'file', path} : row));
   };
-  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app);
+  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app, runtime.shareHome);
   t.after(async () => {
     await stations.close();
     if (previousTmp === undefined) delete process.env.TMPDIR;
@@ -653,6 +725,13 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
   const twoPort = ((await twoStarted.json()) as {port: number}).port;
   assert.notEqual(twoPort, onePort);
   assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 2);
+  // a host keeps its runs in the share's folder, and gets nothing else of the gateway's environment
+  for (const line of readFileSync(runtime.envLog, 'utf8').trim().split('\n')) {
+    const env = JSON.parse(line) as NodeJS.ProcessEnv;
+    assert.equal(env.PAPERBOAT_HOME, runtime.shareHome);
+    assert.equal(env.HOME, undefined);
+    assert.equal(env.TMPDIR, undefined);
+  }
   const active = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
     path?: string;
     port: number;
@@ -802,7 +881,7 @@ test('a full hub protects connected stations and coalesces starts while reclaimi
     makePst(root, `${name}.pst`, name, '1.0', false, true, i < 2 ? 400 : 0);
     return {kind: 'file', path: `${name}.pst`, station: {name, version: '1.0'}};
   });
-  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app);
+  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app, runtime.shareHome);
   t.after(async () => {
     await stations.close();
     rmSync(root, {recursive: true, force: true});

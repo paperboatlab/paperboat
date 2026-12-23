@@ -6,6 +6,7 @@
 #
 #   name     the words after `paperboat`
 #   args     usage of the arguments (<required>, [optional], a|b choices)
+#   flags    a line for each flag that needs saying, under the command's own help
 #   desc     one line: lists describe what they show, actions start with a verb; sentence case, no full stop
 #   group    Apps | Examples | Sessions | Stations | Toolkits | Runtimes | Packages | Paperboat
 #   alias    other words for the same command (a plural that lists)
@@ -228,7 +229,7 @@ group = "Packages"
 [[command]]
 id = "package.add"
 name = "package add"
-args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--dry-run]"
+args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--dry-run] [--yes | --only]"
 desc = "Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit); the new form is addon add"
 group = "Packages"
 
@@ -303,6 +304,13 @@ desc = "Which packages provide a block, a module or a library"
 group = "Packages"
 
 [[command]]
+id = "package.offer"
+name = "package offer"
+args = "<kind> <name>[@<version>]"
+desc = "Which packages contain one app package, and what each brings"
+group = "Packages"
+
+[[command]]
 id = "index.list"
 name = "index list"
 alias = ["indexes"]
@@ -353,7 +361,7 @@ group = "Packages"
 [[command]]
 id = "addon.add"
 name = "addon add"
-args = "<kind> <folder>|<git url>[@<tag>|@<commit>]|<file>|<name>[@<version>] [--name <name>] [--dry-run]"
+args = "<kind> <folder>|<git url>[@<tag>|@<commit>]|<file>|<name>[@<version>] [--name <name>] [--dry-run] [--yes | --only]"
 desc = "Add one app package, with no package: a toolkit, a runtime package, a library"
 group = "Packages"
 
@@ -509,8 +517,9 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.share"
 name = "share"
-args = "<hub folder>"
+args = "<hub folder> [--run-code]"
 desc = "Serve a shared hub on loopback with one sign-in for its apps"
+flags = ["--run-code  Guests may run code: Julia and Modelica, any code on this computer, as your user."]
 group = "Paperboat"
 
 [[command]]

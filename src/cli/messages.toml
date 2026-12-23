@@ -1938,3 +1938,68 @@ title = "cannot keep {file} in {folder}: {error}"
 params = { file = "the plugin's file name", folder = "paperboat's plugin cache folder", error = "what the system said" }
 meaning = "A prebuilt plugin was downloaded and checked, but could not be moved into paperboat's cache."
 fix = "Check that the paperboat home is writable and has free space, then install again."
+
+# ── one app package installed on its own, that a package holds (paperboat#534) ──
+
+[[message]]
+id = "paperboat.msg.component-offer-one"
+title = "{kind} {name} is in package {package} {version}; it brings {contents}. Install the whole package? [Y/n]"
+params = { kind = "the app package's kind", name = "the app package", package = "the package", version = "the package version", contents = "every app package and dependency it brings" }
+meaning = "An app package you install on its own belongs to this package, which is what gets installed."
+fix = "Answer yes to install the package, or no to install nothing."
+
+[[message]]
+id = "paperboat.msg.component-offer-many"
+title = "{kind} {name} is in these packages:\n{packages}\nInstall them all? [Y/n]"
+params = { kind = "the app package's kind", name = "the app package", packages = "each package, its version and contents" }
+meaning = "More than one package holds this app package; all of them are installed together."
+fix = "Answer yes to install them all, or no to install nothing."
+
+[[message]]
+id = "paperboat.msg.component-offer-no-terminal"
+title = "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes to install the package(s), or --only."
+params = { kind = "the app package's kind", name = "the app package", packages = "the packages containing it" }
+meaning = "The app package is part of one or more packages, but this command has no terminal to ask at."
+fix = "Run it at a terminal to be asked, use --yes, install a package by name, or use --only to keep just the app package."
+
+[[message]]
+id = "paperboat.msg.component-already-in-package"
+title = "{kind} {name} is already in installed package(s) {packages}; nothing more was installed."
+params = { kind = "the app package's kind", name = "the app package", packages = "the installed packages that own it" }
+meaning = "The app package already belongs to an installed package, so installing it on its own would take it from that package."
+fix = "Nothing to do: update or remove the package that owns it."
+
+[[message]]
+id = "paperboat.msg.component-offer-declined"
+title = "{kind} {name} was not installed"
+params = { kind = "the app package's kind", name = "the app package" }
+meaning = "You said no to the package(s) that hold it, so nothing was installed."
+fix = "Run the command again when you want it."
+
+[[message]]
+id = "paperboat.msg.component-offer-input-ended"
+title = "no answer for the {kind} {name} package offer"
+params = { kind = "the app package's kind", name = "the app package" }
+meaning = "The package offer's input ended before the user answered."
+fix = "Run the command again in a terminal and answer y or n, or use --yes or --only."
+
+[[message]]
+id = "paperboat.msg.component-offer-bad-choice"
+title = "'{answer}' isn't a choice for the package offer"
+params = { answer = "the answer typed" }
+meaning = "The answer wasn't yes or no."
+fix = "Run the command again and answer y or n."
+
+[[message]]
+id = "paperboat.msg.component-offer-name"
+title = "'{source}' isn't an app package's name for a package offer"
+params = { source = "the value given to package offer" }
+meaning = "package offer only looks a name up: an app package's name, with a version range if you want one."
+fix = "Run paperboat package offer <kind> <name>[@<version>] --json."
+
+[[message]]
+id = "paperboat.msg.component-offer-none"
+title = "no Paperboat package contains {kind} {name}"
+params = { kind = "the app package's kind", name = "the app package" }
+meaning = "None of the trusted indexes has a package that holds this app package at this version."
+fix = "Install it on its own, or check its name and version."

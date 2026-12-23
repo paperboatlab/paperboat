@@ -247,17 +247,17 @@ export function Packages({
         createPortal(
           <>
             <Key icon="add" onClick={() => setFrom(true)}>
-              Install from Git or disk…
+              <span className="bar-label">Install from Git or disk…</span>
             </Key>
             <Key icon="package" onClick={() => setMaking(true)}>
-              Make a package…
+              <span className="bar-label">Make a package…</span>
             </Key>
             <Key
               icon="cloud-download"
               disabled={!updates.length}
               onClick={() => void run('package update', `Updating ${plural(updates.length, 'package')}`)}
             >
-              Update all ({updates.length})
+              <span className="bar-label">Update all ({updates.length})</span>
             </Key>
           </>,
           barKeys,

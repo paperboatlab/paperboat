@@ -4,8 +4,8 @@
 // [--title <t>]` (what `paperboat app open` runs) opens an app's window in the running Launcher; `--page <page>
 // [--runtime <name>]` (`paperboat launcher`: an app's Manage runtimes…) opens or focuses the Launcher's window on
 // that page. A results file (`paperboat-launcher x.pbr`, the desktop's Open with) opens in the app that wrote it
-// (results.ts). A remote hub's app window looks like a local one, and its page gets only the window's keys
-// (remote-preload.ts). No logic of its own.
+// (results.ts). A remote hub's app window looks like a local one, its page gets only the window's keys
+// (remote-preload.ts), and it stays on its hub and off this computer (remote-reach.ts). No logic of its own.
 
 import {
   app,
@@ -37,6 +37,7 @@ import {
   parseRemoteHubUrl,
   remoteHubPartition,
   renameHubPstFile,
+  type RemoteHubConnection,
 } from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import {pbrHead} from '@paperboatlab/ui/pbr';
@@ -44,6 +45,7 @@ import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts'
 import {displayMediaGrant} from './displayMedia.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
 import {mayAsk} from './permissions.ts';
+import {mayReach} from './remote-reach.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
 import {withToolDirs} from './toolDirs.ts';
 
@@ -94,10 +96,11 @@ const stopStreams = (contents: number) => {
 };
 const launcherPage = join(__dirname, 'renderer', 'index.html');
 const appPages = new Set<number>(); // webContents ids of the apps' windows
-const remoteAppPages = new Set<number>(); // webContents ids of remote hub app windows (no local FS IPC)
+const remoteAppPages = new Map<number, RemoteHubConnection>(); // remote hub app windows (no local FS IPC): id → its hub
 const isLocal = isLocalAppUrl;
 // what leaves for the browser or mail client: never file:, smb: or a custom handler a page (or sites.json) names
 const external = (url: string) => /^(https?|mailto):/i.test(url) && void shell.openExternal(url);
+const PRESSES: ReadonlySet<string> = new Set(['mouseDown', 'keyDown', 'rawKeyDown', 'gestureTap']); // a person's own
 const fileOf = (url: string) => {
   try {
     return url.startsWith('file:') ? fileURLToPath(url) : '';
@@ -257,7 +260,7 @@ function zoom(w: BrowserWindow, asked: number) {
   if (width < least && !w.isMaximized()) w.setSize(least, height);
 }
 
-function window(url: string, opts: {title: string; app?: boolean; partition?: string; remote?: boolean; query?: Record<string, string>}) {
+function window(url: string, opts: {title: string; app?: boolean; remote?: RemoteHubConnection; query?: Record<string, string>}) {
   const desktop = process.env.CHROME_DESKTOP,
     entry = opts.app && !opts.remote ? entryOf(appOf(opts.title)) : null;
   if (entry) process.env.CHROME_DESKTOP = entry;
@@ -274,7 +277,7 @@ function window(url: string, opts: {title: string; app?: boolean; partition?: st
     ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 16, y: 22}} : {}),
     webPreferences: {
       preload: join(__dirname, opts.remote ? 'remote-preload.cjs' : opts.app ? 'app-preload.cjs' : 'preload.cjs'),
-      ...(opts.partition ? {partition: opts.partition} : {}),
+      ...(opts.remote ? {partition: remoteHubPartition(opts.remote.id)} : {}),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -289,7 +292,8 @@ function window(url: string, opts: {title: string; app?: boolean; partition?: st
   if (opts.app && opts.remote) {
     const id = w.webContents.id;
     appPages.add(id);
-    remoteAppPages.add(id);
+    remoteAppPages.set(id, opts.remote);
+    confine(w.webContents.session);
     w.on('closed', () => {
       appPages.delete(id);
       remoteAppPages.delete(id);
@@ -335,33 +339,38 @@ function window(url: string, opts: {title: string; app?: boolean; partition?: st
       if (close) e.preventDefault();
     });
   }
+  // A remote hub's page sends nothing to the browser or the mail program by itself: only right after a real click or
+  // key in its window (5 s, as long as a browser counts one), one for each. Any other page's links just go
+  let pressed = 0;
+  if (opts.remote) w.webContents.on('input-event', (_e, input) => PRESSES.has(input.type) && (pressed = Date.now()));
+  const leave = (url: string) => {
+    if (opts.remote) {
+      if (Date.now() - pressed > 5000) return;
+      pressed = 0;
+    }
+    external(url);
+  };
+  // a remote hub's window stays on that hub: another one, on the same server too, is not the page's to open
+  const onItsHub = (url: string) => !!opts.remote && !!matchSavedRemoteHub(url, [opts.remote]);
   // links leave for the browser; a page only navigates within itself. An app's link to a local page (Malachite's
   // Open in Simplicial: window.open(url, label)) is another app's page: a Paperboat window, named by the frame name
   w.webContents.setWindowOpenHandler(({url, frameName}) => {
     if (opts.app && !opts.remote && isLocal(url) && frameName && frameName !== '_blank') window(url, {title: frameName, app: true});
-    else if (opts.app && opts.remote) {
-      const target = allowedAppWindowTarget(url, hubStateStore().read().remoteHubs);
-      if (target?.kind === 'remote' && target.partition === opts.partition)
-        window(url, {
-          title: frameName && frameName !== '_blank' ? frameName : opts.title,
-          app: true,
-          remote: true,
-          partition: target.partition,
-        });
-      else external(url);
-    } else external(url);
+    else if (opts.app && onItsHub(url))
+      window(url, {title: frameName && frameName !== '_blank' ? frameName : opts.title, app: true, remote: opts.remote});
+    else leave(url);
     return {action: 'deny'};
   });
   // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere. An app's
   // window may go to another app's local page (a morph, paperboat-ui#116), as it may open one (above)
   let going = home; // where a navigation is going: a redirect may stay on its page, never go off it (pb#180)
   w.webContents.on('will-navigate', e => {
-    const allowedRemote = opts.app && opts.remote && allowedAppWindowTarget(e.url, hubStateStore().read().remoteHubs)?.kind === 'remote';
-    if (!samePage(home, e.url) && !(opts.app && !opts.remote && isLocal(e.url)) && !allowedRemote) e.preventDefault(), external(e.url);
+    const stays = opts.remote ? onItsHub(e.url) : samePage(home, e.url) || (opts.app && isLocal(e.url));
+    if (!stays) e.preventDefault(), leave(e.url);
     else going = e.url;
   });
   w.webContents.on('will-redirect', e => {
-    if (!samePage(home, e.url) && !samePage(going, e.url)) e.preventDefault();
+    if (opts.remote ? !onItsHub(e.url) : !samePage(home, e.url) && !samePage(going, e.url)) e.preventDefault();
   });
   void (url.startsWith('http') ? w.loadURL(url) : w.loadFile(url, {query: opts.query}));
   return w;
@@ -558,7 +567,7 @@ ipcMain.on('pb:window', (e, url: string, title: string) => {
   const target = allowedAppWindowTarget(url, hubStateStore().read().remoteHubs);
   if (!target) return;
   if (target.kind === 'local') window(url, {title, app: true});
-  else window(url, {title, app: true, remote: true, partition: target.partition});
+  else window(url, {title, app: true, remote: target.hub});
 });
 ipcMain.handle('app:open-folder', async (e, hubPath: unknown): Promise<OpenFolderResult> => {
   launcherOnly(e);
@@ -635,13 +644,7 @@ ipcMain.handle('hub:remote:sign-in', async (e, hubUrl: string, title?: string): 
   const parsed = parseRemoteHubUrl(hubUrl);
   if (!parsed) return false;
   const saved = hubStateStore().saveRemoteHub({url: parsed.url, name: title});
-  const part = remoteHubPartition(saved.id);
-  const w = window(`${parsed.url}/auth/sign-in`, {
-    title: title || saved.name || 'Sign in',
-    app: true,
-    remote: true,
-    partition: part,
-  });
+  const w = window(`${parsed.url}/auth/sign-in`, {title: title || saved.name || 'Sign in', app: true, remote: saved});
   return new Promise(resolve => {
     let done = false;
     const finish = (ok: boolean) => {
@@ -781,6 +784,16 @@ ipcMain.on('app:reveal', (e, path: unknown) => {
   if (remoteAppPages.has(e.sender.id)) return;
   if (typeof path === 'string' && isAbsolute(path)) shell.showItemInFolder(path);
 });
+
+// A remote hub's session, before its first page loads: what its requests may reach (remote-reach.ts). A request of
+// no window is the Launcher's own (hub:remote:fetch) or a page's worker's: it may reach the hubs the person saved
+function confine(s: BrowserSession) {
+  s.webRequest.onBeforeRequest((d, done) => {
+    const own = remoteAppPages.get(d.webContentsId ?? -1);
+    const hubs = (own ? [own] : hubStateStore().read().remoteHubs).map(h => h.url);
+    done({cancel: !mayReach(d.url, hubs)});
+  });
+}
 
 // What a page may ask of the system (permissions.ts), set on every session as it is made: a remote hub's is guarded
 // before its first page loads, its sign-in page too
