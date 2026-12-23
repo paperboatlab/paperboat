@@ -729,6 +729,7 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
   for (const line of readFileSync(runtime.envLog, 'utf8').trim().split('\n')) {
     const env = JSON.parse(line) as NodeJS.ProcessEnv;
     assert.equal(env.PAPERBOAT_HOME, runtime.shareHome);
+    assert.equal(env.PAPERBOAT_STATION_ROOT, root); // told the shared hub
     assert.equal(env.HOME, undefined);
     assert.equal(env.TMPDIR, undefined);
   }

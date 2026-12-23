@@ -131,8 +131,16 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   if(NOT PAPERBOAT_SDK_TOML STREQUAL PAPERBOAT_TOML_SHA256)
     message(FATAL_ERROR "paperboat-station requires an SDK built with this build's toml++: scripts/station_host_sdk.sh")
   endif()
+  # The host reads .pbr files with the SDK's library, so with its headers: an imported target's include path is a
+  # system one, which Paperboat's newer include/paperboat/pbr would otherwise come before.
+  set(PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/station-sdk-pbr-headers")
+  foreach(header pbr.hpp results.hpp)
+    configure_file("${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/${header}"
+                   "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}/paperboat/pbr/${header}" COPYONLY)
+  endforeach()
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
+  target_include_directories(paperboat-station BEFORE PRIVATE "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}")
   install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
   # What it links in, with their licences beside it: Wasmtime (Apache-2.0 WITH LLVM-exception), and Simplicial's SDK
   # (GPL-3.0-only) with its own (SUNDIALS, Boost.Math, pocketfft, IXWebSocket; scripts/station_host_sdk.sh)

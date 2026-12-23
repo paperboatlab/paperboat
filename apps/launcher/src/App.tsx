@@ -78,6 +78,7 @@ const first: Goto = {
   hubs: query.get('hubs') === '1' || undefined,
 };
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+const UNSEEN = {visibility: 'hidden'} as const;
 
 export function App({settings: loaded}: {settings: LoadedSettings}) {
   const {scope, scopeKey, recentHubs, client, localClient, connectivity, authRequired, localHubMissing, localHubNotHub, connectRecent} =
@@ -145,10 +146,19 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     }
   }, [daemon, show]);
 
-  const loadAbout = useCallback(
-    () => void localClient.run('about').then(j => j.state === 'done' && setAbout(j.result as typeof about)),
-    [localClient],
-  );
+  // asked again after whatever can change it, the answers come in any order: an older one never replaces a newer one, and
+  // each is taken as `about` says it, not after the lists `run` reads again (pb#788)
+  const abouts = useRef({asked: 0, taken: 0});
+  const loadAbout = useCallback(() => {
+    const n = ++abouts.current.asked;
+    void localClient.run('about', {
+      onDone: j => {
+        if (j.state !== 'done' || n < abouts.current.taken) return;
+        abouts.current.taken = n;
+        setAbout(j.result as typeof about);
+      },
+    });
+  }, [localClient]);
   useEffect(loadAbout, [loadAbout]);
   const shownNow = useRef(toasts);
   shownNow.current = toasts;
@@ -457,23 +467,28 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
                               {value: 'beta', label: 'Beta'},
                               {value: 'dev', label: 'Dev'},
                             ]}
-                            onChange={ch => void localAct(`channel ${ch}`, `Channel ${ch}`, {quiet: true}).then(loadAbout)}
+                            onChange={ch => void localAct(`channel ${ch}`, `Channel ${ch}`, {quiet: true, onDone: loadAbout})}
                           />
                         </SettingRow>
+                        {/* what no answer has said yet holds its room, unseen: nothing moves when it comes (pb#788) */}
                         <SettingRow
                           label="Version"
-                          hint={about ? `paperboat ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : undefined}
+                          hint={
+                            <span style={about ? undefined : UNSEEN}>
+                              paperboat {about?.paperboat ?? PAPERBOAT_VERSION} · paperboatd{' '}
+                              {about ? (about.daemon?.version ?? 'not running') : PAPERBOAT_VERSION}
+                            </span>
+                          }
                         >
-                          {releaseNotes && (
-                            <Key
-                              size="sm"
-                              kind="quiet"
-                              icon="link-external"
-                              onClick={() => void window.open(releaseNotes, '_blank', 'noreferrer')}
-                            >
-                              Release notes
-                            </Key>
-                          )}
+                          <Key
+                            size="sm"
+                            kind="quiet"
+                            icon="link-external"
+                            style={releaseNotes ? undefined : UNSEEN}
+                            onClick={() => releaseNotes && void window.open(releaseNotes, '_blank', 'noreferrer')}
+                          >
+                            Release notes
+                          </Key>
                           <Key size="sm" icon="cloud-download" onClick={checkUpdates}>
                             Check for updates
                           </Key>
