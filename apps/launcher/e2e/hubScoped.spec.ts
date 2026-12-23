@@ -597,7 +597,7 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   expect(open.map(s => realpathSync(s.project))).toContain(realpathSync(hubA));
   await appWin.close();
 
-  // 2. Stations page: shows Pump Study's `.pst` (`pump`) + create/rename/delete `.pst` file-wise.
+  // 2. Stations page: shows Pump Study's `.pst` (`pump`) + rename/delete `.pst` file-wise.
   await page.keyboard.press('Alt+2');
   const stationsList = page.getByRole('listbox', {name: 'Stations'});
   await expect(stationsList).toContainText('pump');
@@ -615,14 +615,16 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await expect.poll(() => app.evaluate(() => (globalThis as {openedFolders?: string[]}).openedFolders)).toEqual([join(hubA, 'stations')]);
   expect(await app.evaluate(() => (globalThis as {revealed?: string[]}).revealed)).toEqual([]);
   await expect(page.getByRole('button', {name: 'Reveal folder'})).toBeEnabled();
-  await page.getByRole('button', {name: 'New station…'}).click();
-  const newDlg = page.getByRole('dialog', {name: 'New hub station (.pst)'});
-  await newDlg.getByRole('textbox', {name: 'Station path'}).fill('stations/valve.pst');
-  await newDlg.getByRole('button', {name: 'Create'}).click();
-  await expect(stationsList).toContainText('valve');
-  expect(existsSync(join(hubA, 'stations', 'valve.pst'))).toBe(true);
-
+  // no key makes a station (`paperboat new` does): one put in the hub is listed on the next look
+  await expect(page.getByRole('button', {name: /New station/})).toHaveCount(0);
+  writeFileSync(join(hubA, 'stations', 'valve.pst'), '{"station":"valve"}');
+  await page.keyboard.press('Alt+1');
+  await page.keyboard.press('Alt+2');
   await stationsList.getByRole('option', {name: /valve/}).click();
+  // its kind is on its name, and it has no About card: its name and its file say it all
+  await expect(page.locator('.bay .detail-card-head b')).toHaveText(['Location']);
+  await page.locator('.bay .detail-name').hover();
+  await expect(page.locator('.bay').getByRole('tooltip')).toContainText('Hub .pst');
   await page.getByRole('button', {name: 'Rename…'}).click();
   const renDlg = page.getByRole('dialog', {name: 'Rename station'});
   await renDlg.getByRole('textbox', {name: 'New station path'}).fill('stations/valve-v2.pst');

@@ -64,7 +64,6 @@ export interface Bridge {
   hubRemoteSignIn(hubUrl: string, title?: string): Promise<boolean>;
   /** File-wise custom `.pst` station discovery and management inside a local hub. */
   hubStationsList(hubPath: string): Promise<unknown>;
-  hubStationCreate(hubPath: string, relPath: string, content?: string): Promise<unknown>;
   hubStationRename(hubPath: string, oldRelPath: string, newRelPath: string): Promise<unknown>;
   hubStationDelete(hubPath: string, relPath: string): Promise<{ok: boolean}>;
   /** `fn` on every `--page <page> [--runtime <name>]` or `--hubs` a second start hands the running Launcher; returns stop. */

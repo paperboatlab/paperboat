@@ -370,7 +370,12 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   await expect(page.locator('.detail-name')).toHaveText('02-cart-pole');
   // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised
   await expect(page.getByRole('listbox', {name: 'Stations'}).getByRole('option', {selected: true})).toContainText('02-cart-pole');
-  await expect(page.locator('.detail-tags')).toContainText('ws://127.0.0.1:8766');
+  // its language and kind are on its name; its address is where it is
+  await expect(page.locator('.bay').getByRole('tooltip')).toBeHidden();
+  await page.locator('.bay .detail-name').hover();
+  await expect(page.locator('.bay').getByRole('tooltip')).toContainText('Installed');
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.facts2')).toContainText('ws://127.0.0.1:8766');
   // where the station's folder is: its card says Location
   await expect(page.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
   await expect(page.getByText('Where it is')).toHaveCount(0);
