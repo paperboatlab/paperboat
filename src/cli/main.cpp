@@ -168,7 +168,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state"};
+const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state", "--as", "--signals", "--out", "--init"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -9028,11 +9028,15 @@ int pbr_command(Args& a) {
   std::size_t most = sub == "kinds" ? 0 : 1;
   if (sub == "edit" && a.has("--undo")) most = 2;  // the edit to undo
   if (a.pos.size() < least || a.pos.size() > most) throw usage();
+  std::vector<const char*> valued;  // flags that each take a value
+  if (sub == "edit") valued = {"--title", "--description", "--note", "--summary", "--ops"};
+  if (sub == "export") valued = {"--as", "--signals", "--from", "--to", "--out"};
+  if (sub == "convert") valued = {"--out", "--init", "--title"};
+  for (const char* flag : valued)
+    if (const auto at = std::ranges::find(a.raw, flag);
+        at != a.raw.end() && (at + 1 == a.raw.end() || (at + 1)->starts_with("--")))
+      throw usage();
   if (sub == "edit") {
-    for (const char* flag : {"--title", "--description", "--note", "--summary", "--ops"})  // each takes a value
-      if (const auto at = std::ranges::find(a.raw, flag);
-          at != a.raw.end() && (at + 1 == a.raw.end() || (at + 1)->starts_with("--")))
-        throw usage();
     // one change, one mark
     const bool meta = a.has("--title") || a.has("--description");
     if (static_cast<int>(meta) + static_cast<int>(a.has("--ops")) + static_cast<int>(a.has("--undo")) != 1) throw usage();
@@ -9775,7 +9779,9 @@ const std::map<std::string, Handler>& handlers() {
       {"pbr.check", pbr_command},
       {"pbr.kinds", pbr_command},
       {"pbr.edit", pbr_command},
-      {"pbr.find", pbr_command}};
+      {"pbr.find", pbr_command},
+      {"pbr.export", pbr_command},
+      {"pbr.convert", pbr_command}};
   return h;
 }
 
