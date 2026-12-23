@@ -12,14 +12,16 @@ import {
   type Client,
   type Lease,
   type Runtime,
+  type RuntimeList,
 } from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
 import type {Act, Show} from './act.ts';
 import {toast} from './docs.ts';
 import {EngineStatus} from './EngineStatus.tsx';
+import {containerChecks, isolationTag} from './isolation.ts';
 import {expectEvent, runtimePackage, settle} from './notes.ts';
-import {runsAs} from './runsAs.ts';
+import {runsAs, runsOn} from './runsAs.ts';
 import {lateWords} from './update.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
@@ -239,7 +241,7 @@ export function Runtimes({
                     scopeEpoch={scopeEpoch}
                   />
                 )}
-                {view === 'image' && <Image act={act} rt={rt} work={work} working={working} remote={isRemote} />}
+                {view === 'image' && <Image act={act} rt={rt} runs={runtimes} work={work} working={working} remote={isRemote} />}
                 {view === 'events' && <Events events={scopedEvents} remote={isRemote} />}
               </div>
             </div>
@@ -376,13 +378,7 @@ function Running({
                         {remote ? '–' : st ? st.pids < 0 ? '–' : st.pids : <Spinner size={12} label="reading processes" />}
                       </td>
                       <td>
-                        {(l.weakened as string[] | undefined)?.length ? (
-                          <Tag ask title="Approved by you">
-                            {'+\u00a0' + (l.weakened as string[]).join(', ')}
-                          </Tag>
-                        ) : (
-                          <Tag>{l.backend === 'native' ? 'native' : 'sandboxed'}</Tag>
-                        )}
+                        <Isolation lease={l} />
                       </td>
                       <td>
                         {!remote && (
@@ -632,19 +628,32 @@ function Packages({
   );
 }
 
+function Isolation({lease}: {lease: Lease}) {
+  const {text, title, ask} = isolationTag(lease);
+  return (
+    <Tag ask={ask} title={title}>
+      {text}
+    </Tag>
+  );
+}
+
 function Image({
   act,
   rt,
+  runs,
   work,
   working,
   remote,
 }: {
   act: Act;
   rt: Runtime;
+  runs: RuntimeList;
   work: ReturnType<typeof useWorking>['work'];
   working: (id: string) => boolean;
   remote?: boolean;
 }) {
+  const on = runsOn(rt, runs.order);
+  const engine = runs.backends.find(b => b.name === on);
   const img = image(rt);
   const limits = (rt.limits ?? {}) as {memory?: string; cpus?: number | string; pids?: number};
   const backends = Object.entries(rt.backends ?? {})
@@ -681,26 +690,34 @@ function Image({
         <div className="detail-card">
           <div className="detail-card-head">
             <b>Isolation</b>
-            <span className="label">what every runtime gets</span>
+            {on && on !== 'native' && <span className="label">in a {on === 'docker' ? 'Docker' : 'Podman'} container</span>}
           </div>
           <div className="checks">
-            {[
-              ['No network', '--network=none'],
-              ['Read-only system, scratch in memory', '--read-only'],
-              ['No capabilities, no new privileges', '--cap-drop=all'],
-              ['Runs as you, not root', 'rootless'],
-              ['Project read-only; packages in their own volume', '/work/project:ro'],
-            ].map(([t, c]) => (
-              <div key={c}>
-                <Icon name="check" />
-                {t}
-                <code>{c}</code>
+            {on === 'native' ? (
+              <div>
+                <Icon name="warning" />
+                Runs on {remote ? "the hub's server" : 'this computer'} without a sandbox
               </div>
-            ))}
-            <div className="muted">
-              <Icon name="shield" />
-              More only when an app asks and you approve<code>network · devices · gpu</code>
-            </div>
+            ) : on ? (
+              <>
+                {containerChecks(!!engine?.rootless, !!packagesOf(rt)).map(([t, c]) => (
+                  <div key={c}>
+                    <Icon name="check" />
+                    {t}
+                    <code>{c}</code>
+                  </div>
+                ))}
+                <div className="muted">
+                  <Icon name="shield" />
+                  An app can also ask for devices or the GPU
+                </div>
+              </>
+            ) : (
+              <div className="muted">
+                <Icon name="warning" />
+                Nothing {remote ? "on the hub's server" : 'on this computer'} can run it yet
+              </div>
+            )}
           </div>
         </div>
       </div>
