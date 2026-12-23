@@ -20,6 +20,7 @@ import {
   PinnedNote,
   UsedBy,
   kindLabel,
+  packageSummary,
   packageTabs,
   searchPackages,
   updatable,
@@ -88,11 +89,10 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
   });
 }
 
-/** A row's second line: the version, its app packages and its examples. */
+/** A row's second line, in the kit's words ("the app", what waits, "1 app package"), its examples counted apart. */
 function rowWords(p: Item) {
   const examples = p.addons.filter(a => a.kind === 'example').length;
-  const others = p.addons.length - examples;
-  return [p.version, others && plural(others, 'app package'), examples && plural(examples, 'example')].filter(Boolean).join(' · ');
+  return packageSummary({...p, addons: p.addons.filter(a => a.kind !== 'example'), examples: examples || undefined});
 }
 
 export function Packages({
