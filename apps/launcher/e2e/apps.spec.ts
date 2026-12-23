@@ -241,7 +241,9 @@ test("a card's package opens on the Packages page, the packages with an app firs
   const head = page.locator('section.panel[aria-label="patio"] .tag');
   await expect(head.filter({hasText: 'App · Patio'})).toHaveCount(1);
   await expect(head.filter({hasText: 'Free · MIT'})).toHaveCount(1);
-  await expect(head.filter({hasText: 'lab · unsigned'})).toHaveCount(1);
+  // its index on the name; that it is unsigned stays in view
+  await expect(head.filter({hasText: /^lab$/})).toHaveCount(1);
+  await expect(page.locator('section.panel[aria-label="patio"] .pb-name-tags > .tag')).toHaveText('unsigned');
   await shot('packages');
   await page.getByRole('button', {name: 'Open on the Apps page'}).click();
   await expect(page.locator('.acard.app-patio')).toBeVisible();
