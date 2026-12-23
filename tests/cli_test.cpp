@@ -3446,6 +3446,22 @@ TEST_CASE("addon add runtime: a runtime.toml file joins the catalog; remove take
   CHECK_FALSE(fs::exists(kHome / "runtimes" / "x"));
 }
 
+// #478: a running paperboatd knew only the runtimes there when it started
+TEST_CASE("addon add runtime while paperboatd runs: the next command knows it, and remove takes it from it", "[cli][addon]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  const fs::path file = kHome / "src" / "late.runtime.toml";
+  fs::create_directories(file.parent_path());
+  std::ofstream(file) << "name = \"latert\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n";
+  const auto listed = [&] { return cli({"runtime", "list"}, {}, env).stdout_text; };
+  CHECK_THAT(listed(), !ContainsSubstring("latert"));  // paperboatd runs before the runtime is there
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
+  CHECK_THAT(listed(), ContainsSubstring("latert@0.1.0"));
+  REQUIRE(cli({"addon", "remove", "runtime", "latert"}).ok());
+  CHECK_THAT(listed(), !ContainsSubstring("latert"));
+  CHECK(cli({"daemon", "stop"}).ok());
+}
+
 // ── doctor and the old words (pb#254) ──
 
 TEST_CASE("package doctor: the record against what each handler says is installed; --fix makes them agree", "[cli][addon]") {
