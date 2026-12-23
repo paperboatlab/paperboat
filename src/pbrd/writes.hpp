@@ -13,7 +13,7 @@ namespace paperboat::pbrd {
 
 class Writes {
  public:
-  using Time = std::chrono::steady_clock::time_point;
+  using Time = AwakeClock::time_point;
   static constexpr std::chrono::minutes kIdle{10};
 
   Writes();

@@ -273,10 +273,15 @@ RowsOfData frame_rows(const std::string& body, const std::vector<std::string>& i
         !head["columns"].is_array())
       invalid("a columns frame's line is { columns, rows }");
     const std::uint64_t n = head["rows"].get<std::uint64_t>();
-    if (n > body.size() / 8) invalid("a columns frame is cut short");  // t alone takes 8 bytes a row
-    const std::size_t first = out.size(), rows = static_cast<std::size_t>(n);
-    out.resize(first + rows, std::vector<pbr::Datum>(ids.size()));
+    // the line is checked whole, and the bytes it promises counted, before a row is made: a few bytes must not ask for
+    // the memory of a table's worth of rows
+    struct Column {
+      std::size_t i, width;
+      bool missing_some;
+    };
+    std::vector<Column> columns;
     std::set<std::size_t> seen;
+    std::size_t each = 0, masks = 0;  // bytes a row, and columns with a mask
     for (const auto& c : head["columns"]) {
       if (!c.is_object()) invalid("a column of a frame is { id, type }");
       const std::string id = text_of(c, "id"), type = text_of(c, "type");
@@ -286,9 +291,19 @@ RowsOfData frame_rows(const std::string& body, const std::vector<std::string>& i
       if (!seen.insert(i).second) invalid("column " + id + " is twice in a frame");
       if (type != types[i]) invalid("column " + id + " is " + types[i] + ", not " + type);
       if (type == "text") invalid("column " + id + " is text, which no frame carries: send text/csv");
-      const std::size_t width = type == "bool" ? 1 : 8;
+      columns.push_back({i, type == "bool" ? std::size_t{1} : std::size_t{8}, c.contains("missing") && c["missing"] == true});
+      each += columns.back().width;
+      masks += columns.back().missing_some ? 1 : 0;
+    }
+    if (seen.size() != ids.size()) invalid("a frame holds every column of the table");
+    const std::size_t left = body.size() - at;
+    if (n > left / each || n * each + masks * ((n + 7) / 8) > left) invalid("a columns frame is cut short");
+
+    const std::size_t first = out.size(), rows = static_cast<std::size_t>(n);
+    out.resize(first + rows, std::vector<pbr::Datum>(ids.size()));
+    for (const auto& [i, width, missing_some] : columns) {
+      const std::string& type = types[i];
       const auto* values = take(rows * width);
-      const bool missing_some = c.contains("missing") && c["missing"] == true;
       const auto* mask = missing_some ? take((rows + 7) / 8) : nullptr;
       for (std::size_t r = 0; r < rows; ++r) {
         if (mask && (mask[r / 8] >> (r % 8) & 1u)) continue;
@@ -300,7 +315,6 @@ RowsOfData frame_rows(const std::string& body, const std::vector<std::string>& i
         else d = std::bit_cast<double>(bits);
       }
     }
-    if (seen.size() != ids.size()) invalid("a frame holds every column of the table");
   }
   return out;
 }
@@ -374,7 +388,7 @@ Response Writes::start(const Root& root, const std::string& root_id, const ojson
   if (there(write->folder))
     throw ApiError(409, "conflict", path + ": a write that stopped left it: open it, or remove it first");
   write->w = std::make_unique<pbr::ResultsWriter>(target, std::move(manifest));
-  write->fed = std::chrono::steady_clock::now();
+  write->fed = AwakeClock::now();
 
   std::random_device entropy;
   char id[18];
@@ -390,7 +404,7 @@ std::shared_ptr<Writes::Write> Writes::find(const std::string& id, const Root& r
   const auto it = writes_.find(id);
   // a write is its root's: another folder's caller does not reach it
   if (it == writes_.end() || it->second->root != root.dir) missing("no write " + id);
-  it->second->fed = std::chrono::steady_clock::now();
+  it->second->fed = AwakeClock::now();
   return it->second;
 }
 

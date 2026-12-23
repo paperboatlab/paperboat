@@ -1413,6 +1413,47 @@ TEST_CASE("pbr service: the helper's address space is capped", "[pbr-service]") 
     CHECK(over_http(helper.socket, {.route = "hello"}).status == 200);
   }
 }
+
+TEST_CASE("pbr service: a columns frame's rows are not made before its bytes are counted", "[pbr-service]") {
+  // a cap that the rows these frames promise would not fit under: made first, they end the request with another error
+  Helper helper({{"PAPERBOAT_PBR_AS_BYTES", std::to_string(std::uint64_t{1} << 30)}});
+  TempDir root;
+  auto call = [&](const std::string& route, const std::string& body, std::map<std::string, std::string> query = {},
+                  const std::string& type = "application/json") {
+    return over_http(helper.socket, {.method = "POST",
+                                     .route = route,
+                                     .query = std::move(query),
+                                     .headers = {{"Paperboat-Pbr", "0"}},
+                                     .body = body,
+                                     .type = type});
+  };
+  const std::string rid = json::parse(call("roots", json{{"dir", root.path.string()}, {"write", true}}.dump()).body)["root"];
+  const pbrd::ojson manifest = {{"created", "2026-12-09T14:42:09Z"}, {"origin", {{"app", "simplicial"}}}, {"results", pbrd::ojson::object()}};
+  const Answer started =
+      call("write", pbrd::ojson{{"kind", "results"}, {"manifest", manifest}, {"path", "r.pbr"}}.dump(), {{"root", rid}});
+  INFO(started.body);
+  REQUIRE(started.status == 200);
+  const std::string id = json::parse(started.body)["id"];
+  pbrd::ojson signals = pbrd::ojson::array(), columns = pbrd::ojson::array({{{"id", "t"}, {"type", "f64"}}});
+  for (int i = 0; i < 31; ++i) {
+    const std::string name = "x" + std::to_string(i);
+    signals.push_back({{"id", name}});
+    columns.push_back({{"id", name}, {"type", "f64"}});
+  }
+  REQUIRE(call("write/" + id + "/results/table", pbrd::ojson{{"table", {{"id", "main"}}}, {"signals", signals}}.dump(),
+               {{"root", rid}})
+              .status == 200);
+
+  const std::size_t rows = 2'000'000;
+  const std::string bytes(rows * 8, '\0');  // enough for one column, not for 32
+  for (const auto& [listed, says] : {std::pair{pbrd::ojson::array(), "every column"}, std::pair{columns, "cut short"}}) {
+    const Answer a = call("write/" + id + "/results/rows", pbrd::ojson{{"columns", listed}, {"rows", rows}}.dump() + "\n" + bytes,
+                          {{"root", rid}, {"table", "main"}}, "application/vnd.paperboat.columns");
+    INFO(a.body);
+    CHECK(a.status == 422);
+    CHECK(a.body.find(says) != std::string::npos);
+  }
+}
 #endif
 
 #ifdef __linux__
@@ -1741,9 +1782,9 @@ TEST_CASE("pbr service: a file being written reads as it grows; dropped it is go
   CHECK(w.refused("POST", "write", "is being written",
                   ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "runs/live.pbr"}}.dump()) == 409);
 
-  w.service.expire(std::chrono::steady_clock::now() + 9min);
+  w.service.expire(pbrd::AwakeClock::now() + 9min);
   w.rows(id, "2,3\n");  // fed: nine idle minutes are not ten
-  w.service.expire(std::chrono::steady_clock::now() + 11min);
+  w.service.expire(pbrd::AwakeClock::now() + 11min);
   CHECK(w.service.unfinished() == 0);
   CHECK(w.ok("GET", "head", {}, {{"path", "runs/live.pbr"}})["state"] == "stopped");
   CHECK(w.ok("GET", "results/signals", {}, {{"path", "runs/live.pbr"}})["tables"][0]["rows"] == 3);

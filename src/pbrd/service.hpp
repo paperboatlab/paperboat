@@ -82,6 +82,17 @@ struct Limits {
   ojson json() const;
 };
 
+// A clock that stands still while the computer sleeps, so that a run a sleep came in the middle of is not taken for one
+// nobody feeds. Linux's CLOCK_MONOTONIC does; libc++'s steady_clock on a Mac is CLOCK_MONOTONIC_RAW, which goes on.
+struct AwakeClock {
+  using duration = std::chrono::nanoseconds;
+  using rep = duration::rep;
+  using period = duration::period;
+  using time_point = std::chrono::time_point<AwakeClock>;
+  static constexpr bool is_steady = true;
+  static time_point now() noexcept;
+};
+
 class Writes;  // the files being written (writes.hpp)
 
 class Service {
@@ -99,7 +110,7 @@ class Service {
   // Files started and not finished: paperboatd does not retire while there is one. expire() leaves those nobody fed
   // for ten minutes as stopped; the helper calls it as time goes by.
   std::size_t unfinished() const;
-  void expire(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+  void expire(AwakeClock::time_point now = AwakeClock::now());
 
   const Limits& limits() const { return limits_; }
   const std::string& version() const { return version_; }

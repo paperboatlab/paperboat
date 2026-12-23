@@ -20,6 +20,7 @@
 #include <set>
 
 #include <sys/stat.h>
+#include <time.h>  // clock_gettime, for AwakeClock
 
 #include "../pbr/internal.hpp"  // the kinds registry's files, embedded with the library
 
@@ -637,7 +638,17 @@ ojson registry() {
 Service::~Service() = default;
 
 std::size_t Service::unfinished() const { return writes_->unfinished(); }
-void Service::expire(std::chrono::steady_clock::time_point now) { writes_->expire(now); }
+AwakeClock::time_point AwakeClock::now() noexcept {
+  timespec t{};
+#ifdef __APPLE__
+  ::clock_gettime(CLOCK_UPTIME_RAW, &t);
+#else
+  ::clock_gettime(CLOCK_MONOTONIC, &t);
+#endif
+  return time_point(std::chrono::seconds(t.tv_sec) + std::chrono::nanoseconds(t.tv_nsec));
+}
+
+void Service::expire(AwakeClock::time_point now) { writes_->expire(now); }
 
 Service::Service(std::string version) : version_(std::move(version)), writes_(std::make_unique<Writes>()) {
   std::random_device entropy;
