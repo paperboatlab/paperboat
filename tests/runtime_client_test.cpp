@@ -1,5 +1,6 @@
 // RuntimeClient against a stand-in runtime of this test's own: a socket that says what a broken one would.
 
+#include "../src/lib/posix.hpp"
 #include "paperboat/runtime.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -23,10 +24,13 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// A frame's four bytes of length, then what there is of its body.
+// A frame's four bytes of length, then what there is of its body, in one send that raises no SIGPIPE: the client may
+// have shut the socket by then.
 void send_frame(int fd, std::uint32_t length, const std::string& body = "") {
-  if (::write(fd, &length, 4) != 4) return;
-  if (::write(fd, body.data(), body.size()) != static_cast<ssize_t>(body.size())) return;
+  std::string frame(4, '\0');
+  std::memcpy(frame.data(), &length, 4);
+  frame += body;
+  ::send(fd, frame.data(), frame.size(), MSG_NOSIGNAL);
 }
 
 // Listens as a runtime does, takes one connection and gives it to `serve`.
@@ -45,7 +49,7 @@ struct StandIn {
     REQUIRE(::bind(listening, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
     REQUIRE(::listen(listening, 1) == 0);
     runtime = std::thread([this, serve] {
-      const int c = ::accept(listening, nullptr, nullptr);
+      const int c = posix::accept_cloexec(listening);  // on a Mac, a socket that raises no SIGPIPE either
       serve(c);
       ::close(c);
     });
