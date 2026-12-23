@@ -1626,7 +1626,7 @@ std::string exported(const fs::path& file, const pbr::Export& what = {}) {
 
 // The kit's signals of Export › CSV (test/pbr/resultsImport.test.ts), each on a table of its own.
 fs::path traces(const fs::path& dir) {
-  const double nan = std::nan(""), inf = std::numeric_limits<double>::infinity();
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
   auto signal = [](const std::string& id, const std::string& table) {
     pbr::Value s;
     s.set("id", id);
