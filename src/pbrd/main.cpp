@@ -5,8 +5,9 @@
 //
 //   paperboat-pbr --socket PATH [--parent FD] [--version]
 //
-// --parent: a socket to paperboatd. The service says on it how many connections it has open ("clients N\n"), which
-// paperboatd counts against its idle exit; when paperboatd goes, the socket closes and the service stops.
+// --parent: a socket to paperboatd. The service says on it how many clients it has ("clients N\n": its open
+// connections and its unfinished writes), which paperboatd counts against its idle exit; when paperboatd goes, the
+// socket closes and the service stops.
 #include "service.hpp"
 
 #include <atomic>
@@ -44,11 +45,13 @@ void log(const std::string& line) { std::cerr << "paperboat-pbr: " << line << st
 int g_parent = -1;
 std::atomic<int> g_clients{0};
 std::mutex g_report;
+Service* g_service = nullptr;
 
 void report() {
   if (g_parent < 0) return;
   std::lock_guard lock(g_report);
-  const std::string line = "clients " + std::to_string(g_clients.load()) + "\n";
+  const std::size_t writes = g_service ? g_service->unfinished() : 0;
+  const std::string line = "clients " + std::to_string(static_cast<std::size_t>(g_clients.load()) + writes) + "\n";
   [[maybe_unused]] const auto n = ::write(g_parent, line.data(), line.size());
 }
 
@@ -202,10 +205,11 @@ int main(int argc, char** argv) {
   cap_memory();
 
   Service service(PAPERBOAT_VERSION);
+  g_service = &service;
   httplib::Server server;
   server.set_address_family(AF_UNIX);
   server.new_task_queue = [] { return new Threads; };
-  server.set_payload_max_length(static_cast<std::size_t>(service.limits().json_bytes));
+  server.set_payload_max_length(static_cast<std::size_t>(service.limits().upload_bytes));  // JSON is held to its own
   auto handler = [&service](const httplib::Request& req, httplib::Response& res) { serve(service, req, res); };
   server.Get(R"(/.*)", handler);
   server.Post(R"(/.*)", handler);
@@ -243,6 +247,18 @@ int main(int argc, char** argv) {
     }).detach();
     report();
   }
+  // a write nobody feeds is let go, and paperboatd hears of it
+  std::thread([&service] {
+    std::size_t told = 0;
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::seconds(5));
+      service.expire();
+      if (const std::size_t n = service.unfinished(); n != told) {
+        told = n;
+        report();
+      }
+    }
+  }).detach();
   log("serving " + std::string(paperboat::pbrd::kProtocol) + " on " + socket);
   server.listen_after_bind();
   ::unlink(socket.c_str());

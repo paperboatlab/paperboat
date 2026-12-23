@@ -1,5 +1,6 @@
 // The pbr service's routes (docs/pbr/api.md): reading. Every answer is built here, whoever carries it.
-#include "service.hpp"
+#include "shared.hpp"
+#include "writes.hpp"
 
 #include <paperboat/paths.hpp>
 #include <paperboat/pbr/pbr.hpp>
@@ -28,16 +29,21 @@ namespace fs = std::filesystem;
 namespace pbr = paperboat::pbr;
 using pbr::Value;
 
-namespace {
-
 // ---- errors (api.md 1.4) ----
 
-struct ApiError : std::runtime_error {
-  ApiError(int s, std::string c, const std::string& m, std::string p = {})
-      : std::runtime_error(m), status(s), code(std::move(c)), part(std::move(p)) {}
-  int status;
-  std::string code, part;
-};
+void missing(const std::string& m, const std::string& part) { throw ApiError(404, "missing", m, part); }
+void invalid(const std::string& m, const std::string& part) { throw ApiError(422, "invalid", m, part); }
+
+Response json_answer(const ojson& j, int status) {
+  Response r;
+  r.status = status;
+  r.headers.emplace_back("Content-Type", "application/json");
+  // a path that is not UTF-8 is in no JSON: its bytes are replaced, never an exception with an empty 500 (S2)
+  r.body = j.dump(-1, ' ', false, ojson::error_handler_t::replace);
+  return r;
+}
+
+namespace {
 
 // A part that inflates past what it may: a zip bomb stops here (api.md 6).
 using Limit = pbr::LimitError;  // the library's too, for a row past `row_bytes`
@@ -46,18 +52,6 @@ using Limit = pbr::LimitError;  // the library's too, for a row past `row_bytes`
 thread_local bool t_limit = false;
 // The folder of the request's root, so a message never says where it is on this disk (S3 of the QA nits on 0.9.0).
 thread_local std::string t_root_dir;
-
-[[noreturn]] void missing(const std::string& m, const std::string& part = {}) { throw ApiError(404, "missing", m, part); }
-[[noreturn]] void invalid(const std::string& m, const std::string& part = {}) { throw ApiError(422, "invalid", m, part); }
-
-Response json_answer(const ojson& j, int status = 200) {
-  Response r;
-  r.status = status;
-  r.headers.emplace_back("Content-Type", "application/json");
-  // a path that is not UTF-8 is in no JSON: its bytes are replaced, never an exception with an empty 500 (S2)
-  r.body = j.dump(-1, ' ', false, ojson::error_handler_t::replace);
-  return r;
-}
 
 // A message without the root's folder: "cannot open ./runs/a.pbr", not where on this disk that is (S3).
 std::string without_root(std::string m) {
@@ -173,7 +167,21 @@ std::vector<std::string> split_columns(const std::string& s) {
   return out;
 }
 
-std::string query(const Request& r, const std::string& key, const std::string& fallback = {}) {
+}  // namespace
+
+ojson json_body(const Request& r, const Limits& limits) {
+  if (r.body.size() > limits.json_bytes) throw ApiError(413, "limit", "a request's JSON is over its limit");
+  ojson body;
+  try {
+    body = r.body.empty() ? ojson::object() : ojson::parse(r.body);
+  } catch (const ojson::exception&) {
+    invalid("the body is not JSON");
+  }
+  if (!body.is_object()) invalid("the body is not a JSON object");
+  return body;
+}
+
+std::string query(const Request& r, const std::string& key, const std::string& fallback) {
   const auto it = r.query.find(key);
   return it == r.query.end() ? fallback : it->second;
 }
@@ -186,6 +194,8 @@ std::string required(const Request& r, const std::string& key) {
 
 // ---- paths beneath a root (api.md 1.2) ----
 
+namespace {
+
 bool is_link(const fs::path& p) {
   struct stat st{};
   return ::lstat(p.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
@@ -196,9 +206,9 @@ bool exists_plain(const fs::path& p) {
   return ::lstat(p.c_str(), &st) == 0;
 }
 
-// The file `path` names in `root`: by the container's path rules, beneath the root, never through a link nor a hidden
-// name, but the writing folder of a file that is being written or was left by a crash (container.md 1.6).
-fs::path resolve(const Root& root, const std::string& path, std::uint64_t path_bytes, bool must_exist = true) {
+}  // namespace
+
+fs::path resolve(const Root& root, const std::string& path, std::uint64_t path_bytes, bool must_exist) {
   if (path.empty()) throw ApiError(400, "path", "no path given");
   if (path.size() > path_bytes) throw ApiError(400, "path", path + ": longer than " + std::to_string(path_bytes) + " bytes");
   if (const auto why = pbr::path_problem(path)) throw ApiError(400, "path", path + ": " + *why);
@@ -233,6 +243,8 @@ bool under(const std::string& path, const std::vector<std::string>& dirs) {
 
 // ---- a container, opened for one request ----
 
+namespace {
+
 void map_library_error(const std::exception& e) {
   if (const auto* r = dynamic_cast<const pbr::Refused*>(&e)) {
     if (r->reason == "version") throw ApiError(422, "version", r->what());
@@ -243,11 +255,7 @@ void map_library_error(const std::exception& e) {
   if (dynamic_cast<const fs::filesystem_error*>(&e)) throw ApiError(500, "io", e.what());
 }
 
-struct File {
-  std::string path;  // as asked
-  fs::path at;       // on disk
-  std::shared_ptr<pbr::Container> c;
-};
+}  // namespace
 
 File open_file(const Root& root, const std::string& path, const Limits& limits) {
   File f{path, resolve(root, path, limits.path_bytes), nullptr};
@@ -269,6 +277,8 @@ File open_file(const Root& root, const std::string& path, const Limits& limits) 
     throw ApiError(413, "limit", path + ": more than " + std::to_string(limits.entries) + " entries");
   return f;
 }
+
+namespace {
 
 // A part's bytes, never more than it may hold: its listed size in a complete file, else as many as the zip says it
 // holds, at most `inflate_ratio` times its packed size (api.md 6).
@@ -399,7 +409,9 @@ bool is_results(const pbr::Container& c) { return c.opens == pbr::Opens::kind &&
                      (app.empty() ? std::string() : "; open it in " + app));
 }
 
-ojson head_json(const File& f) {
+}  // namespace
+
+ojson head_json(const File& f, bool live) {
   const pbr::Container& c = *f.c;
   const Value* kf = c.opens == pbr::Opens::kind ? kind_file(c.kind) : nullptr;
   ojson h;
@@ -409,7 +421,7 @@ ojson head_json(const File& f) {
   h["label"] = kf ? kf->string_or("label", c.kind) : c.kind;
   h["icon"] = kf ? kf->string_or("icon", "file") : "file";
   if (const Value* t = c.manifest.find("title"); t && t->is_string()) h["title"] = t->as_string();
-  h["state"] = state_word(c);
+  h["state"] = live ? "writing" : state_word(c);
   h["created"] = string_or_null(c.manifest, "created");
   h["version"] = c.version;
   h["kind_version"] = c.kind_version;
@@ -431,6 +443,8 @@ ojson head_json(const File& f) {
   h["bytes"] = bytes_on_disk(f.at);
   return h;
 }
+
+namespace {
 
 // ---- results: tables and their columns ----
 
@@ -620,7 +634,12 @@ ojson registry() {
 
 // A root's id carries what this service instance is: after the helper restarts its roots are gone, and a caller that
 // kept "r1" would have asked another caller's folder (S4 of the QA nits on 0.9.0).
-Service::Service(std::string version) : version_(std::move(version)) {
+Service::~Service() = default;
+
+std::size_t Service::unfinished() const { return writes_->unfinished(); }
+void Service::expire(std::chrono::steady_clock::time_point now) { writes_->expire(now); }
+
+Service::Service(std::string version) : version_(std::move(version)), writes_(std::make_unique<Writes>()) {
   std::random_device entropy;
   char nonce[9];
   std::snprintf(nonce, sizeof nonce, "%08x", entropy());
@@ -673,6 +692,7 @@ Response Service::route(const Request& r) {
   const std::string& m = r.method;
   const std::string& route = r.route;
   const bool get = m == "GET" || m == "HEAD";
+  expire();
 
   // A write from a page carries Paperboat-Pbr: 0, so a form or a link from another site can't make one (api.md 1).
   if (!get) {
@@ -681,15 +701,7 @@ Response Service::route(const Request& r) {
       throw ApiError(403, "refused", "a " + m + " must carry the header Paperboat-Pbr: 0");
   }
   ojson body;
-  auto parse_body = [&] {
-    if (r.body.size() > limits_.json_bytes) throw ApiError(413, "limit", "a request's JSON is over its limit");
-    try {
-      body = r.body.empty() ? ojson::object() : ojson::parse(r.body);
-    } catch (const ojson::exception&) {
-      invalid("the body is not JSON");
-    }
-    if (!body.is_object()) invalid("the body is not a JSON object");
-  };
+  auto parse_body = [&] { body = json_body(r, limits_); };
   auto the_root = [&]() -> Root {
     const std::string id = query(r, "root");
     if (id.empty()) missing("no root given: register a folder with POST roots and pass root=");
@@ -753,7 +765,7 @@ Response Service::route(const Request& r) {
     return json_answer(ojson::object());
   }
 
-  // ---- routes that write: their guards now, their work in stage 15 and 16 ----
+  // ---- routes that write (2.3 to 2.5): their guards, then their work ----
   static const std::set<std::pair<std::string, std::string>> writes = {
       {"POST", "write"},
       {"PATCH", "file"},
@@ -782,6 +794,11 @@ Response Service::route(const Request& r) {
       if (im->second != "\"" + etag(*f.c) + "\"" && im->second != etag(*f.c))
         throw ApiError(412, "hash", query(r, "path") + " changed since it was read");
     }
+    if (m == "POST" && route == "write") {
+      if (body.is_null()) parse_body();  // a path= in the query is not the body's
+      return writes_->start(rt, query(r, "root"), body, limits_);
+    }
+    if (route.starts_with("write/")) return writes_->feed(rt, r, limits_);
     throw ApiError(501, "refused", m + " " + route + " is not served yet (paperboat#588)");
   }
 
@@ -793,7 +810,8 @@ Response Service::route(const Request& r) {
     for (const auto& p : body["paths"]) {
       const std::string path = p.is_string() ? p.get<std::string>() : std::string();
       try {
-        heads.push_back(head_json(open_file(rt, path, limits_)));
+        const File f = open_file(rt, path, limits_);
+        heads.push_back(head_json(f, writes_->writing(f.at)));
       } catch (const std::exception& e) {  // one file's trouble (a disk error too) is its own entry, not the listing's
         ApiError found(500, "io", e.what());
         try {
@@ -934,7 +952,7 @@ Response Service::route(const Request& r) {
   const File f = open_file(rt, path, limits_);
   const pbr::Container& c = *f.c;
 
-  if (route == "head") return json_answer(head_json(f));
+  if (route == "head") return json_answer(head_json(f, writes_->writing(f.at)));
 
   if (route == "manifest") {
     Response out;
@@ -984,7 +1002,7 @@ Response Service::route(const Request& r) {
 
   if (route == "state") {
     ojson s;
-    s["state"] = state_word(c);
+    s["state"] = writes_->writing(f.at) ? "writing" : state_word(c);
     std::string stale = "none";
     const Value* primary = nullptr;
     const Value* kf = kind_file(c.kind);

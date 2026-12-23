@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <csignal>
+#include <ctime>
 #include <fstream>
 #include <cstring>
 #include <functional>
@@ -88,9 +89,12 @@ struct Helper {
     for (int i = 0; i < 100 && !fs::exists(socket); ++i) std::this_thread::sleep_for(50ms);
     REQUIRE(fs::exists(socket));
   }
-  ~Helper() {
-    ::kill(pid, SIGTERM);
+  ~Helper() { stop(SIGTERM); }
+  void stop(int signal) {
+    if (pid <= 0) return;  // never a kill of 0 or -1, which is every process of the group or the user
+    ::kill(pid, signal);
     ::waitpid(pid, nullptr, 0);
+    pid = 0;
   }
 };
 
@@ -312,7 +316,7 @@ std::vector<std::pair<std::string, fs::path>> api_cases() {
 // The routes later stages serve (paperboat#588, #589): a step on one is left out when the service says 501, and every
 // step after a write left out too. Any other route answering 501 fails.
 bool later(const std::string& method, const std::string& route) {
-  if (method != "GET") return true;
+  if (method != "GET") return route != "write" && !route.starts_with("write/");
   return route == "results/thin" || route == "results/difference" || route == "compare" || route == "export" ||
          route == "find" || route == "events";
 }
@@ -349,7 +353,7 @@ int run_case(const json& c, const std::function<Answer(const Call&)>& run, const
 }
 
 // The cases this stage serves whole: every step answered as the case says.
-const std::set<std::string> kWhole = {"check", "edits", "errors", "head", "hello", "kinds", "manifest", "read-only", "state", "state-stale"};
+const std::set<std::string> kWhole = {"check", "edits", "errors", "head", "hello", "kinds", "manifest", "read-only", "state", "state-stale", "write-live"};
 
 // ---- columns frames (api.md 1.3) ----
 
@@ -923,6 +927,16 @@ struct Daemon {
     for (int i = 0; i < 100 && !(fs::exists(pbr_sock) && serving()); ++i) std::this_thread::sleep_for(100ms);
     REQUIRE(serving());
   }
+  // asks it to go if nothing holds it: false when it says it is busy
+  bool stop_if_idle() const {
+    try {
+      paperboat::ControlClient c(sock, false);
+      c.call("shutdown", {{"if_idle", true}});
+      return true;
+    } catch (...) {
+      return false;
+    }
+  }
   bool exited(int timeout_s) {
     for (int i = 0; i < timeout_s * 10; ++i) {
       if (::waitpid(pid, nullptr, WNOHANG) == pid) return true;
@@ -992,23 +1006,45 @@ TEST_CASE("pbr service: paperboatd does not retire while a pbr connection is ope
   const int held = connect_to(d.pbr_sock);
   REQUIRE(held >= 0);
   std::this_thread::sleep_for(500ms);  // the helper has told paperboatd
-  auto stop_if_idle = [&] {
-    try {
-      paperboat::ControlClient c(d.sock, false);
-      c.call("shutdown", {{"if_idle", true}});
-      return true;
-    } catch (...) {
-      return false;
-    }
-  };
-  CHECK_FALSE(stop_if_idle());  // a reading client is not cut off
+  CHECK_FALSE(d.stop_if_idle());  // a reading client is not cut off
   CHECK(alive(d.pid));
   CHECK(d.serving());
   ::close(held);
   // closed, the helper tells paperboatd, and it may go
   bool stopped = false;
   for (int i = 0; i < 50 && !stopped; ++i) {
-    stop_if_idle();
+    d.stop_if_idle();
+    stopped = d.exited(1);
+  }
+  CHECK(stopped);
+}
+
+TEST_CASE("pbr service: paperboatd does not retire while a file is being written", "[pbr-service]") {
+  Daemon d;
+  d.wait_serving();
+  TempDir root;
+  auto post = [&](const std::string& route, const std::string& body, std::map<std::string, std::string> query = {}) {
+    // each call its own connection, closed at once: between them only the unfinished write holds paperboatd
+    const Answer a = over_http(d.pbr_sock, {.method = "POST",
+                                            .route = route,
+                                            .query = std::move(query),
+                                            .headers = {{"Paperboat-Pbr", "0"}},
+                                            .body = body});
+    INFO(a.body);
+    REQUIRE(a.status == 200);
+    return json::parse(a.body);
+  };
+  const std::string rid = post("roots", json{{"dir", root.path.string()}, {"write", true}}.dump())["root"];
+  const std::string id = post("write",
+                              R"({"kind":"results","manifest":{"origin":{"app":"a"}},"path":"r.pbr"})",
+                              {{"root", rid}})["id"];
+  std::this_thread::sleep_for(500ms);  // the helper has told paperboatd
+  CHECK_FALSE(d.stop_if_idle());
+  CHECK(alive(d.pid));
+  post("write/" + id + "/finish", "{}", {{"root", rid}});
+  bool stopped = false;
+  for (int i = 0; i < 50 && !stopped; ++i) {
+    d.stop_if_idle();
     stopped = d.exited(1);
   }
   CHECK(stopped);
@@ -1460,3 +1496,473 @@ TEST_CASE("pbr service: a 300 MB file streamed with flat memory", "[.][large][pb
   CHECK(peak - before < 64 * 1024);  // the file is 300 MB; the service holds a frame at a time
 }
 #endif
+
+// ---- writing a file as it is made (api.md 2.3) ----
+
+namespace {
+
+using pbrd::ojson;
+
+// One caller of a service in this process, with one root it may write.
+struct Writing {
+  TempDir root;
+  pbrd::Service service{"test"};
+  std::string rid = service.add_root(root.path, true);
+
+  Answer call(const std::string& method, const std::string& route, const std::string& body = {},
+              std::map<std::string, std::string> query = {}, const std::string& type = "application/json") {
+    if (!query.contains("root")) query["root"] = rid;
+    return in_process(service, {.method = method,
+                                .route = route,
+                                .query = query,
+                                .headers = {{"Paperboat-Pbr", "0"}, {"Content-Type", type}},
+                                .body = body,
+                                .type = type});
+  }
+  json ok(const std::string& method, const std::string& route, const std::string& body = {},
+          std::map<std::string, std::string> query = {}, const std::string& type = "application/json") {
+    const Answer a = call(method, route, body, std::move(query), type);
+    INFO(method << " " << route << ": " << a.body);
+    REQUIRE(a.status == 200);
+    return json::parse(a.body);
+  }
+  // an error's status, its message checked for `says`
+  int refused(const std::string& method, const std::string& route, const std::string& says, const std::string& body = {},
+              std::map<std::string, std::string> query = {}, const std::string& type = "application/json") {
+    const Answer a = call(method, route, body, std::move(query), type);
+    INFO(method << " " << route << ": " << a.body);
+    CHECK(a.body.find(says) != std::string::npos);
+    return a.status;
+  }
+  static ojson manifest() {
+    return {{"created", "2026-12-09T14:42:09Z"}, {"origin", {{"app", "simplicial"}}}, {"results", ojson::object()}};
+  }
+  std::string start(const std::string& path, const ojson& given = manifest()) {
+    return ok("POST", "write", ojson{{"kind", "results"}, {"manifest", given}, {"path", path}}.dump())["id"];
+  }
+  // one table `main` of one signal `x`
+  void table(const std::string& id) {
+    ok("POST", "write/" + id + "/results/table",
+       R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})");
+  }
+  void rows(const std::string& id, const std::string& csv) {
+    ok("POST", "write/" + id + "/results/rows", csv, {{"table", "main"}}, "text/csv");
+  }
+};
+
+double from_bits(const std::string& hex) { return std::bit_cast<double>(std::stoull(hex, nullptr, 16)); }
+
+// A write fixture's values as a caller of the service sends them: a double as a number, a time as its text.
+ojson plain(const ojson& j) {
+  if (j.is_object()) {
+    if (j.size() == 1 && j.contains("f64")) return from_bits(j["f64"].get<std::string>());
+    if (j.size() == 1 && j.contains("datetime")) return j["datetime"];
+    ojson o = ojson::object();
+    for (const auto& [k, v] : j.items()) o[k] = plain(v);
+    return o;
+  }
+  if (j.is_array()) {
+    ojson a = ojson::array();
+    for (const auto& x : j) a.push_back(plain(x));
+    return a;
+  }
+  return j;
+}
+
+// A fixture's table as the rows route takes it: columns frames, which carry every double bit for bit, or CSV for a
+// table with text.
+std::pair<std::string, std::string> rows_body(const std::vector<std::string>& ids, const std::vector<std::string>& types,
+                                              const ojson& columns) {
+  const std::size_t n = columns.at("t").size();
+  if (std::find(types.begin(), types.end(), "text") != types.end()) {
+    std::string csv;
+    for (std::size_t r = 0; r < n; ++r) {
+      pbr::Row row;
+      for (std::size_t i = 0; i < ids.size(); ++i) {
+        const ojson& v = columns.at(ids[i]).at(r);
+        if (v.is_null()) row.emplace_back(std::nullopt);
+        else if (types[i] == "f64") row.emplace_back(pbr::format_double(from_bits(v.get<std::string>())));
+        else if (types[i] == "bool") row.emplace_back(v.get<bool>() ? "1" : "0");
+        else row.emplace_back(v.get<std::string>());
+      }
+      csv += pbr::format_row(row);
+    }
+    return {"text/csv", csv};
+  }
+  ojson head = {{"columns", ojson::array()}, {"rows", n}};
+  std::string data;
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    std::string values, mask((n + 7) / 8, '\0');
+    bool missing = false;
+    for (std::size_t r = 0; r < n; ++r) {
+      const ojson& v = columns.at(ids[i]).at(r);
+      std::uint64_t bits_ = 0;
+      if (v.is_null()) {
+        missing = true;
+        mask[r / 8] = static_cast<char>(static_cast<unsigned char>(mask[r / 8]) | (1u << (r % 8)));
+      } else if (types[i] == "f64") {
+        bits_ = std::stoull(v.get<std::string>(), nullptr, 16);
+      } else if (types[i] == "i64") {
+        bits_ = static_cast<std::uint64_t>(std::stoll(v.get<std::string>()));
+      } else {
+        bits_ = v.get<bool>() ? 1 : 0;
+      }
+      for (int k = 0; k < (types[i] == "bool" ? 1 : 8); ++k) values.push_back(static_cast<char>((bits_ >> (8 * k)) & 0xFF));
+    }
+    ojson column = {{"id", ids[i]}, {"type", types[i]}};
+    if (missing) column["missing"] = true, values += mask;
+    head["columns"].push_back(column);
+    data += values;
+  }
+  return {"application/vnd.paperboat.columns", head.dump() + "\n" + data};
+}
+
+// The file holds the fixture's manifest and parts, byte for byte.
+void check_fixture(const fs::path& file, const std::string& fixture) {
+  const fs::path folder = kFixtures / "write" / fixture / "folder";
+  const auto c = pbr::Container::open(file);
+  std::set<std::string> want, got;
+  for (const auto& e : fs::recursive_directory_iterator(folder))
+    if (e.is_regular_file()) want.insert(e.path().lexically_relative(folder).generic_string());
+  for (const auto& [p, part] : c.parts) got.insert(p);
+  got.insert("manifest.toml");
+  CHECK(got == want);
+  for (const auto& p : want) {
+    INFO(p);
+    REQUIRE(got.contains(p));
+    CHECK(c.read(p) == slurp(folder / p));
+  }
+}
+
+}  // namespace
+
+TEST_CASE("pbr service: every results file a write fixture makes is the same bytes made through the routes",
+          "[pbr-service]") {
+  // edit, undo and subset change a saved file (their own routes); rewrite leaves no mark, binary-part is not results
+  for (const std::string name : {"blanks", "changes", "container-minimal", "events", "made-of", "minimal", "numbers",
+                                 "series", "two-rates", "types"}) {
+    DYNAMIC_SECTION(name) {
+      const ojson given = ojson::parse(slurp(kFixtures / "write" / name / "input.json"));
+      ojson manifest = plain(given.at("manifest"));
+      manifest.erase("kind");
+      manifest.erase("kind_version");
+      const ojson tables = manifest["results"].value("table", ojson::array());
+      const ojson signals = manifest["results"].value("signal", ojson::array());
+      manifest["results"].erase("table");
+      manifest["results"].erase("signal");
+      Writing w;
+      const std::string id = w.start("out.pbr", manifest);
+      const ojson sources = given.value("sources", ojson::array()), parts = given.value("parts", ojson::array());
+      for (const auto& s : sources) {
+        const std::string path = s.at("path");
+        fs::create_directories((w.root.path / path).parent_path());
+        spit(w.root.path / path, s.at("text").get<std::string>());
+        w.ok("POST", "write/" + id + "/source", {}, {{"from", path}});
+      }
+      for (const auto& t : tables) {
+        ojson declared = t, own = ojson::array();
+        declared.erase("part");
+        declared.erase("rows");
+        for (const auto& s : signals)
+          if (s.at("table") == t.at("id")) own.push_back(s);
+        const std::string table = t.at("id");
+        const json made = w.ok("POST", "write/" + id + "/results/table",
+                               ojson{{"table", declared}, {"signals", own}}.dump());
+        const auto ids = made.at("columns").get<std::vector<std::string>>();
+        std::pair<std::string, std::string> body;
+        if (given.contains("tables")) {
+          std::vector<std::string> types;
+          for (const auto& column : ids) {
+            std::string type = "f64";
+            for (const auto& s : own)
+              if (s.at("id") == column.substr(0, column.find('['))) type = s.value("type", "f64");
+            types.push_back(type);
+          }
+          body = rows_body(ids, types, given.at("tables").at(table));
+        } else {  // the container writer's case gives the part's text: its rows, less the header
+          const std::string text = parts.at(0).at("text");
+          body = {"text/csv", text.substr(text.find('\n') + 1)};
+        }
+        w.ok("POST", "write/" + id + "/results/rows", body.second, {{"table", table}}, body.first);
+      }
+      for (const std::string records : {"events", "parameters", "log"})
+        if (given.contains(records)) {
+          ojson rows = plain(given.at(records));
+          for (auto& row : rows)  // a record's t is its bits, bare
+            if (row.contains("t") && row["t"].is_string()) row["t"] = from_bits(row["t"].get<std::string>());
+          w.ok("POST", "write/" + id + "/results/" + records, ojson{{"rows", rows}}.dump());
+        }
+      w.ok("POST", "write/" + id + "/finish");
+      check_fixture(w.root.path / "out.pbr", name);
+      CHECK_FALSE(fs::exists(w.root.path / ".out.pbr.writing"));
+    }
+  }
+}
+
+TEST_CASE("pbr service: a new file is named by its name and the time, a taken name numbered", "[pbr-service]") {
+  std::tm utc{};
+  utc.tm_year = 126, utc.tm_mon = 11, utc.tm_mday = 9, utc.tm_hour = 14, utc.tm_min = 42, utc.tm_sec = 9;
+  const std::time_t at = ::timegm(&utc);
+  std::tm local{};
+  ::localtime_r(&at, &local);
+  char buf[32];
+  std::strftime(buf, sizeof buf, "%Y-%m-%d %H-%M", &local);
+  const std::string stamp = buf;
+
+  Writing w;
+  auto begin = [&](const std::string& name, const ojson& extra = ojson::object()) {
+    ojson body = {{"kind", "results"}, {"manifest", Writing::manifest()}, {"name", name}};
+    body.update(extra);
+    return w.ok("POST", "write", body.dump());
+  };
+  const json first = begin("Motor step");
+  CHECK(first["path"] == "runs/Motor step " + stamp + ".pbr");
+  CHECK(begin("Motor step")["path"] == "runs/Motor step " + stamp + " (2).pbr");  // the first is still being written
+  w.ok("POST", "write/" + first["id"].get<std::string>() + "/finish");
+  CHECK(begin("Motor step")["path"] == "runs/Motor step " + stamp + " (3).pbr");
+  CHECK(begin("a/b: c?", {{"dir", ""}})["path"] == "a-b- c- " + stamp + ".pbr");
+  CHECK(begin(". .hidden. ", {{"dir", "kept"}})["path"] == "kept/hidden " + stamp + ".pbr");
+  // a file for each run: the app saved it by itself
+  const json run = begin("Run", {{"auto", true}});
+  const json head = w.ok("POST", "write/" + run["id"].get<std::string>() + "/finish");
+  CHECK(head["origin"]["saved"] == "auto");
+}
+
+TEST_CASE("pbr service: a file being written reads as it grows; dropped it is gone, left alone it stays stopped",
+          "[pbr-service]") {
+  Writing w;
+  const std::string id = w.start("runs/live.pbr");
+  w.table(id);
+  w.rows(id, "0,1\n1,2\n");
+  CHECK(w.service.unfinished() == 1);
+  CHECK(w.ok("GET", "head", {}, {{"path", "runs/live.pbr"}})["state"] == "writing");
+  CHECK(w.ok("GET", "state", {}, {{"path", "runs/live.pbr"}})["state"] == "writing");
+  CHECK(w.ok("GET", "results/signals", {}, {{"path", "runs/live.pbr"}})["tables"][0]["rows"] == 2);
+  CHECK(w.refused("POST", "write", "is being written",
+                  ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "runs/live.pbr"}}.dump()) == 409);
+
+  w.service.expire(std::chrono::steady_clock::now() + 9min);
+  w.rows(id, "2,3\n");  // fed: nine idle minutes are not ten
+  w.service.expire(std::chrono::steady_clock::now() + 11min);
+  CHECK(w.service.unfinished() == 0);
+  CHECK(w.ok("GET", "head", {}, {{"path", "runs/live.pbr"}})["state"] == "stopped");
+  CHECK(w.ok("GET", "results/signals", {}, {{"path", "runs/live.pbr"}})["tables"][0]["rows"] == 3);
+  CHECK(w.refused("POST", "write/" + id + "/results/rows", "no write", "3,4\n", {{"table", "main"}}, "text/csv") == 404);
+  CHECK(w.refused("POST", "write", "a write that stopped",
+                  ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "runs/live.pbr"}}.dump()) == 409);
+
+  const std::string dropped = w.start("runs/dropped.pbr");
+  w.table(dropped);
+  CHECK(w.ok("DELETE", "write/" + dropped) == json::object());
+  CHECK_FALSE(fs::exists(w.root.path / "runs/.dropped.pbr.writing"));
+  CHECK(w.refused("GET", "head", "no file", {}, {{"path", "runs/dropped.pbr"}}) == 404);
+
+  // a file that was there stays as it was until the new one is whole
+  spit(w.root.path / "old.pbr", "what was there");
+  const std::string over = w.start("old.pbr");
+  w.table(over);
+  w.rows(over, "0,1\n");
+  CHECK(slurp(w.root.path / "old.pbr") == "what was there");
+  w.ok("POST", "write/" + over + "/finish");
+  CHECK(pbr::Results::open(w.root.path / "old.pbr").series("x").t.size() == 1);
+}
+
+TEST_CASE("pbr service: a write whose service is killed leaves a readable stopped folder", "[pbr-service]") {
+  TempDir root;
+  spit(root.path / "run.pbr", "what was there");
+  Helper helper;
+  auto post = [&](const std::string& route, const std::string& body, std::map<std::string, std::string> query = {},
+                  const std::string& type = "application/json") {
+    const Answer a = over_http(helper.socket, {.method = "POST",
+                                               .route = route,
+                                               .query = std::move(query),
+                                               .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = body,
+                                               .type = type});
+    INFO(a.body);
+    REQUIRE(a.status == 200);
+    return json::parse(a.body);
+  };
+  const std::string rid = post("roots", json{{"dir", root.path.string()}, {"write", true}}.dump())["root"];
+  const std::string id = post("write", ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "run.pbr"}}.dump(),
+                              {{"root", rid}})["id"];
+  post("write/" + id + "/results/table", R"({"table":{"id":"main"},"signals":[{"id":"x"}]})", {{"root", rid}});
+  post("write/" + id + "/results/rows", "0,1\n1,2\n2,3\n", {{"root", rid}, {"table", "main"}}, "text/csv");
+  helper.stop(SIGKILL);
+  const auto left = pbr::Results::open(root.path / ".run.pbr.writing");
+  CHECK(left.stopped());
+  CHECK(left.series("x").t == std::vector<double>{0, 1, 2});
+  CHECK(slurp(root.path / "run.pbr") == "what was there");
+}
+
+TEST_CASE("pbr service: rows of CSV or columns frames, a batch taken whole or not at all", "[pbr-service]") {
+  Writing w;
+  const std::string id = w.start("r.pbr");
+  const json made = w.ok("POST", "write/" + id + "/results/table",
+                         R"({"table":{"id":"main","dt":1},"signals":[{"id":"n","type":"i64"},{"id":"on","type":"bool"}]})");
+  CHECK(made["columns"] == json({"t", "n", "on"}));
+  const std::map<std::string, std::string> main = {{"table", "main"}};
+  const std::string route = "write/" + id + "/results/rows";
+  CHECK(w.ok("POST", route, "0.50,7,1\n1,,0", main, "text/csv")["rows"] == 2);  // no last newline needed
+  CHECK(w.refused("POST", route, "row 2, column n", "2,1,1\n3,x,0\n", main, "text/csv") == 422);
+  CHECK(w.refused("POST", route, "t is missing", "2,1,1\n,1,0\n", main, "text/csv") == 422);
+  CHECK(w.refused("POST", route, "cells", "2,1\n", main, "text/csv") == 422);
+  CHECK(w.refused("POST", route, "text/csv or", "2,1,1\n", main) == 422);
+  CHECK(w.refused("POST", route, "cut short",
+                  R"({"columns":[{"id":"t","type":"f64"},{"id":"n","type":"i64"},{"id":"on","type":"bool"}],"rows":2})"
+                  "\n",
+                  main, "application/vnd.paperboat.columns") == 422);
+  const std::string one = R"({"columns":[{"id":"t","type":"f64"}],"rows":0})", other =
+                                                                                   R"({"columns":[{"id":"n","type":"f64"}],"rows":0})";
+  CHECK(w.refused("POST", route, "every column", one + "\n", main, "application/vnd.paperboat.columns") == 422);
+  CHECK(w.refused("POST", route, "is i64, not f64", other + "\n", main, "application/vnd.paperboat.columns") == 422);
+  CHECK(w.refused("POST", route, "no table", "2,1,1\n", {{"table", "other"}}, "text/csv") == 404);
+  CHECK(w.refused("POST", "write/" + id + "/results/table", "already declared",
+                  R"({"table":{"id":"main"},"signals":[]})") == 422);
+  CHECK(w.refused("POST", "write/" + id + "/results/table", "twice", R"({"table":{"id":"two"},"signals":[{"id":"n"}]})") ==
+        422);
+  CHECK(w.refused("POST", "write/" + id + "/results/table", "names its part", R"({"table":{"id":"../x"},"signals":[]})") ==
+        422);
+  CHECK(w.ok("POST", route, "2,3,1\n", main, "text/csv")["rows"] == 3);  // only the good batches are in
+  w.ok("POST", "write/" + id + "/finish");
+  const auto file = pbr::Results::open(w.root.path / "r.pbr");
+  CHECK(file.container.read("tables/main.csv") == "t,n,on\n0.5,7,1\n1,,0\n2,3,1\n");
+  CHECK(file.table("main")->at("dt").as_double() == 1.0);
+}
+
+TEST_CASE("pbr service: events, parameters and log come in as many batches as the run makes them", "[pbr-service]") {
+  Writing w;
+  const std::string id = w.start("r.pbr");
+  w.table(id);
+  const std::string results = "write/" + id + "/results/";
+  w.ok("POST", results + "events", R"({"rows":[{"t":0,"kind":"start","name":"sim"}]})");
+  CHECK(w.refused("POST", results + "events", "no column", R"({"rows":[{"when":0}]})") == 422);
+  w.ok("POST", results + "events", R"({"rows":[{"t":1,"kind":"hit","name":"wall","signal":"x"}]})");
+  w.ok("POST", results + "events", R"({"rows":[{"t":2,"kind":"stop"}]})");
+  w.ok("POST", results + "parameters", R"({"rows":[{"kind":"parameter","name":"k","value":"2.50","type":"f64"}]})");
+  w.ok("POST", results + "parameters",
+       R"({"rows":[{"name":"n","value":3},{"name":"on","value":true},{"name":"api_token","value":"abcdefgh12345678"}]})");
+  w.ok("POST", results + "log",
+       R"({"rows":[{"wall":"2026-12-09T14:42:10Z","t":0.5,"level":"info","source":"sim","text":"password=hunter22"}]})");
+  w.ok("POST", results + "log", R"({"rows":[{"level":"info","text":"done"}]})");
+  w.ok("POST", "write/" + id + "/finish");
+  const auto file = pbr::Results::open(w.root.path / "r.pbr");
+  CHECK(file.container.read("events.csv") == "t,kind,name,value,note,signal\n0,start,sim,,,\n1,hit,wall,,,x\n2,stop,,,,\n");
+  CHECK(file.container.kind_version == "1.1");
+  CHECK(file.container.read("parameters.csv") ==
+        "kind,name,value,type,unit,path,description\nparameter,k,2.5,f64,,,\n,n,3,i64,,,\n,on,1,bool,,,\n"
+        ",api_token,[removed],text,,,\n");
+  const std::string log = file.container.read("log.csv");
+  CHECK(log.find("hunter22") == std::string::npos);
+  CHECK(log.find("2 secrets removed") != std::string::npos);
+}
+
+TEST_CASE("pbr service: parts and sources, and what only the service writes refused", "[pbr-service]") {
+  Writing w;
+  fs::create_directories(w.root.path / "flows");
+  spit(w.root.path / "flows/a.psf", "flow\n");
+  spit(w.root.path / "flows/key.py", "k = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'\n");
+  spit(w.root.path / "flows/big.csv", std::string(pbr::kCopyLimit + 1, 'a'));
+  fs::create_symlink("a.psf", w.root.path / "flows/link.psf");
+  const std::string id = w.start("r.pbr");
+  w.table(id);
+  const std::string write = "write/" + id;
+  const json a = w.ok("POST", write + "/source", {}, {{"from", "flows/a.psf"}, {"role", "flow"}});
+  CHECK(a["copied"] == "sources/flows/a.psf");
+  CHECK(a["bytes"] == 5);
+  CHECK(a["sha256"] == "sha256:" + pbr::sha256_hex("flow\n"));
+  CHECK(w.ok("POST", write + "/source", {}, {{"from", "flows/key.py"}})["copied"].is_null());  // it holds a token
+  const json big = w.ok("POST", write + "/source", {}, {{"from", "flows/big.csv"}});
+  CHECK(big["copied"].is_null());
+  CHECK(big["bytes"] == pbr::kCopyLimit + 1);
+  CHECK(w.refused("POST", write + "/source", "symbolic link", {}, {{"from", "flows/link.psf"}}) == 400);
+  CHECK(w.refused("POST", write + "/source", "no file", {}, {{"from", "flows/none.psf"}}) == 404);
+  CHECK(w.refused("POST", write + "/source", "not a file", {}, {{"from", "flows"}}) == 400);
+
+  const std::map<std::string, std::string> note = {{"part", "extensions/julix/note.md"}};
+  w.ok("PUT", write + "/part", "one\n", note, "text/markdown");
+  w.ok("POST", write + "/append", "two\n", note, "text/markdown");
+  w.ok("POST", write + "/append", "a\n", {{"part", "extensions/julix/trace.txt"}}, "text/plain");
+  w.ok("POST", write + "/append", "b\n", {{"part", "extensions/julix/trace.txt"}}, "text/plain");
+  for (const std::string part : {"manifest.toml", "edits/1.json", "tables/main.csv", "events.csv", "log.csv",
+                                 "parameters.csv", "signatures/a"}) {
+    INFO(part);
+    CHECK(w.refused("PUT", write + "/part", "written", "x\n", {{"part", part}}) == 422);
+  }
+  CHECK(w.refused("PUT", write + "/part", "binary", std::string("\xff\x00", 2), {{"part", "extensions/a/b"}}) == 422);
+  CHECK(w.refused("PUT", write + "/part", "written", "x\n", {{"part", "extensions/a/b"}, {"role", "table"}}) == 422);
+  CHECK(w.refused("PUT", write + "/part", "..", "x\n", {{"part", "../b"}}) == 400);
+  // under sources/ it is a source, and one that holds a token is not copied; nor is one written in pieces
+  w.ok("PUT", write + "/part", slurp(w.root.path / "flows/key.py"), {{"part", "sources/other.py"}}, "text/plain");
+  CHECK(w.refused("POST", write + "/append", "copied whole", "x\n", {{"part", "sources/other.py"}}) == 422);
+
+  // finish's sources go by path into what the service recorded
+  w.ok("POST", write + "/finish", R"({"manifest":{"title":"Run","source":[{"path":"flows/a.psf","role":"model"}]}})");
+  const auto file = pbr::Results::open(w.root.path / "r.pbr");
+  CHECK(file.manifest().string_or("title") == "Run");
+  CHECK(file.container.read("extensions/julix/note.md") == "one\ntwo\n");
+  CHECK(file.container.read("extensions/julix/trace.txt") == "a\nb\n");
+  CHECK_FALSE(file.container.has("sources/flows/key.py"));
+  CHECK_FALSE(file.container.has("sources/other.py"));
+  CHECK(file.container.read("log.csv").find("flows/key.py not copied") != std::string::npos);
+  const auto& sources = file.manifest().at("source").items();
+  REQUIRE(sources.size() == 3);
+  CHECK(sources[0].string_or("role") == "model");
+  CHECK(sources[0].string_or("copied") == "sources/flows/a.psf");
+  CHECK_FALSE(sources[1].contains("copied"));
+  for (const auto& [p, how] : file.check()) CHECK(how == "ok");
+}
+
+TEST_CASE("pbr service: a write is refused where it may not be, and is its root's alone", "[pbr-service]") {
+  Writing w;
+  auto starts = [&](const ojson& over, const std::string& says) {
+    ojson body = {{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "r.pbr"}};
+    body.update(over);
+    return w.refused("POST", "write", says, body.dump());
+  };
+  CHECK(starts({{"kind", "station"}}, "written by its app") == 422);
+  CHECK(starts({{"manifest", {{"results", ojson::object()}}}}, "origin.app") == 422);
+  for (const std::string key : {"format", "kind", "version", "kind_version", "state", "part", "edit"}) {
+    ojson manifest = Writing::manifest();
+    manifest[key] = "x";
+    CHECK(starts({{"manifest", manifest}}, "manifest." + key) == 422);
+  }
+  ojson declared = Writing::manifest();
+  declared["results"]["table"] = ojson::array();
+  CHECK(starts({{"manifest", declared}}, "results/table") == 422);
+  ojson when = Writing::manifest();
+  when["created"] = "yesterday";
+  CHECK(starts({{"manifest", when}}, "is a time") == 422);
+  ojson none = Writing::manifest();
+  none["title"] = nullptr;
+  CHECK(starts({{"manifest", none}}, "null") == 422);
+  CHECK(starts({{"name", "x"}}, "a path, or a name") == 422);
+  CHECK(starts({{"spool", "simplicial"}}, "paperboat#588") == 501);
+  CHECK(starts({{"path", ".paperboat/r.pbr"}}, "hidden") == 400);
+  CHECK(starts({{"path", "../r.pbr"}}, "..") == 400);
+  CHECK(starts({{"path", "r.txt"}}, "ends .pbr") == 400);
+  fs::create_directory(w.root.path / "folder.pbr");
+  CHECK(starts({{"path", "folder.pbr"}}, "is a folder") == 409);
+  TempDir outside;
+  fs::create_directory_symlink(outside.path, w.root.path / "out");
+  CHECK(starts({{"path", "out/r.pbr"}}, "symbolic link") == 400);
+  CHECK(fs::is_empty(outside.path));
+
+  const ojson body = {{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "kept/r.pbr"}};
+  const std::string read_only = w.service.add_root(w.root.path, false);
+  CHECK(w.refused("POST", "write", "read-only", body.dump(), {{"root", read_only}}) == 403);
+  const std::string some = w.service.add_root(w.root.path, true, {"kept"});
+  CHECK(w.refused("POST", "write", "read-only path", body.dump(), {{"root", some}}) == 403);
+  ojson named = body;
+  named.erase("path");
+  named["name"] = "r";
+  named["dir"] = "kept";
+  CHECK(w.refused("POST", "write", "read-only path", named.dump(), {{"root", some}}) == 403);
+  CHECK_FALSE(fs::exists(w.root.path / "kept"));
+
+  const std::string id = w.start("mine.pbr");
+  TempDir other;
+  const std::string theirs = w.service.add_root(other.path, true);
+  CHECK(w.refused("DELETE", "write/" + id, "no write", {}, {{"root", theirs}}) == 404);
+  CHECK(w.service.unfinished() == 1);
+}

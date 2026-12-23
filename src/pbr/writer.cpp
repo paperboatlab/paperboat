@@ -75,7 +75,13 @@ Writer::Writer(const fs::path& target, Value manifest_, const Kind* kind, Writin
   if (fs::exists(folder_))
     throw Error(folder_.string() + " is there: a write that stopped. Open it (it reads as a container) or remove it");
   fs::create_directories(folder_);
-  write_manifest();
+  try {
+    write_manifest();
+  } catch (...) {  // nothing was written: no folder stays to stand in the way of the next write
+    std::error_code ec;
+    fs::remove_all(folder_, ec);
+    throw;
+  }
 }
 
 Writer::~Writer() {
@@ -145,9 +151,11 @@ std::ofstream& Writer::append(const std::string& path, const std::string& type, 
                               const Value& extra) {
   auto it = open_.find(path);
   if (it == open_.end()) {
-    it = open_.emplace(path, std::ofstream(file(path), std::ios::binary | std::ios::trunc)).first;
+    // a part already added whole goes on where it ends
+    const bool begun = parts_.contains(path);
+    it = open_.emplace(path, std::ofstream(file(path), std::ios::binary | (begun ? std::ios::app : std::ios::trunc))).first;
     if (!it->second) throw Error("cannot write " + path);
-    entry(path, type, role, extra);
+    if (!begun) entry(path, type, role, extra);
   }
   return it->second;
 }
