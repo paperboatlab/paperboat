@@ -83,8 +83,9 @@ void write_file(const fs::path& file, std::string_view bytes, const WriteOptions
 inline void write_whole(const fs::path& file, const std::string& text) { write_file(file, text); }
 
 // A lock between processes: a folder made by mkdir, holding the owner's pid (Malachite's fileLock.ts, which takes the same
-// folders): one left by a process that died, or older than two minutes, is taken over; held again by this process, it is
-// not waited for twice; where the disk has no room for it, the work goes on without.
+// folders): one left by a process that died is taken over, never one whose owner still runs, however long it works; it is
+// waited for up to two minutes, said on stderr after two seconds, then refused (HubError, exit 1). Held again by this
+// process, it is not waited for twice; where the disk has no room for it, the work goes on without.
 class DirLock {
  public:
   explicit DirLock(const fs::path& dir);
