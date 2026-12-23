@@ -8,10 +8,12 @@
 #include <paperboat/process.hpp>
 #include <paperboat/sandbox.hpp>
 
+#include "columns.hpp"
 #include "service.hpp"
 #include "../src/lib/posix.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -1148,7 +1150,7 @@ namespace {
 // A results file whose parts are `parts` (path to bytes), each listed by what it really holds: a table "main" of the
 // signal x in tables/main.csv, and any other part a file may carry.
 fs::path file_of(const fs::path& root, const std::string& name, const std::map<std::string, std::string>& parts,
-                 const std::map<std::string, std::string>& unlisted = {}) {
+                 const std::map<std::string, std::string>& unlisted = {}, const std::string& lie = {}) {
   TempDir scratch;
   const fs::path folder = scratch.path / "folder";
   std::string manifest =
@@ -1157,7 +1159,7 @@ fs::path file_of(const fs::path& root, const std::string& name, const std::map<s
   for (const auto& [path, bytes] : parts) {
     spit(folder / path, bytes);
     manifest += "[[part]]\npath = \"" + path + "\"\ntype = \"text/csv\"\nbytes = " + std::to_string(bytes.size()) +
-                "\nsha256 = \"" + pbr::sha256_hex(bytes) + "\"\nrole = \"" +
+                "\nsha256 = \"" + (lie.empty() ? pbr::sha256_hex(bytes) : lie) + "\"\nrole = \"" +
                 (path.starts_with("tables/") ? "table" : path.substr(0, path.find('.'))) + "\"\n\n";
   }
   for (const auto& [path, bytes] : unlisted) spit(folder / path, bytes);  // in the file, not in its manifest
@@ -2993,4 +2995,243 @@ TEST_CASE("pbr service: thin keeps each bucket's first, lowest, highest and last
   CHECK(refused({{"buckets", "2"}, {"to", "Inf"}}, "not a time") == 422);
   CHECK(refused({{"buckets", "2"}, {"columns", "what"}}, "what is text") == 422);
   CHECK(refused({{"buckets", "2"}, {"columns", "none"}}, "no column none") == 404);
+}
+
+namespace {
+
+// A table past the cache's threshold: t in steps with each tenth sample twice, x with a NaN and nothing now and then.
+std::string large_table(std::size_t rows) {
+  std::string csv = "t,x\n";
+  for (std::size_t i = 0; i < rows; ++i) {
+    const std::size_t step = i - i / 10;  // every tenth row is at its neighbour's t
+    csv += std::to_string(step) + ".5,";
+    if (i % 997 == 3) csv += "NaN";
+    else if (i % 701 != 5) csv += std::to_string(static_cast<long long>((i * 2654435761u) % 100003) - 50000) + ".25";
+    csv += "\n";
+  }
+  return csv;
+}
+
+// What thin answers, as each column's (t, value) cells.
+std::map<std::string, std::vector<std::pair<std::string, std::string>>> points(const std::string& body) {
+  std::map<std::string, std::vector<std::pair<std::string, std::string>>> out;
+  for (const Frame& f : frames(body)) {
+    const std::string column = f.head["for"];
+    for (std::size_t r = 0; r < f.head["rows"].get<std::size_t>(); ++r)
+      out[column].emplace_back(f.cells.at("t")[r], f.cells.at(column)[r]);
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("pbr service: a large table is thinned from its column cache as its CSV says", "[pbr-service]") {
+  TempDir home, root;
+  const std::string csv = large_table(400'000);
+  REQUIRE(csv.size() > (std::size_t{4} << 20));
+  file_of(root.path, "big.pbr", {{"tables/main.csv", csv}});
+  file_of(root.path, "lies.pbr", {{"tables/main.csv", csv}}, {}, std::string(64, 'a'));
+  std::string falls = csv;
+  falls.insert(falls.find('\n', 200) + 1, "0,1\n");  // a t that falls is nothing to search
+  file_of(root.path, "falls.pbr", {{"tables/main.csv", falls}});
+  const fs::path cache = home.path / "cache/pbr/columns";
+  fs::create_directories(cache.parent_path());
+  std::ofstream(cache) << "in the way";  // no cache can be made: every answer is read from the CSV
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const Answer reg = over_http(helper.socket, {.method = "POST",
+                                               .route = "roots",
+                                               .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = json{{"dir", root.path.string()}}.dump()});
+  const std::string id = json::parse(reg.body)["root"];
+  auto thin = [&](const std::string& file, std::map<std::string, std::string> query) {
+    query.insert({{"root", id}, {"path", file}, {"table", "main"}});
+    const Answer a = over_http(helper.socket, {.route = "results/thin", .query = query});
+    INFO(a.body.substr(0, 200));
+    REQUIRE(a.status == 200);
+    return points(a.body);
+  };
+  const std::vector<std::map<std::string, std::string>> asked = {
+      {{"buckets", "1"}},
+      {{"buckets", "7"}},
+      {{"buckets", "1000"}},
+      {{"buckets", "8192"}},
+      {{"buckets", "333"}, {"from", "1234.5"}, {"to", "98765.5"}},
+      {{"buckets", "4"}, {"from", "17"}, {"to", "81.5"}},
+      {{"buckets", "5"}, {"from", "9.5"}, {"to", "9.5"}},
+      {{"buckets", "3"}, {"from", "1e9"}}};
+  // at: on a sample, on one of two, between two, on a NaN and on nothing, at the ends and past them
+  auto at = [&](const std::string& when, const std::string& side) {
+    const Answer a = over_http(helper.socket,
+                               {.route = "results/at",
+                                .query = {{"root", id}, {"path", "big.pbr"}, {"t", when}, {"side", side}}});
+    INFO(a.body);
+    REQUIRE(a.status == 200);
+    return json::parse(a.body);
+  };
+  const std::vector<std::string> times = {"-1", "0.5", "3.5", "3.75", "5.5", "5.75", "9.5",
+                                          "12", "1402", "360000.5", "360001", "inf"};
+  std::vector<std::pair<json, json>> was;
+  std::vector<decltype(points(""))> read;
+  for (const auto& q : asked) read.push_back(thin("big.pbr", q));
+  for (const auto& when : times) was.emplace_back(at(when, "left"), at(when, "right"));
+  CHECK(over_http(helper.socket, {.route = "results/at", .query = {{"root", id}, {"path", "big.pbr"}, {"t", "nan"}}})
+            .status == 422);
+  CHECK(was[7].first["values"]["x"].is_number());
+  CHECK(was[6].first["values"]["x"] != was[6].second["values"]["x"]);
+  CHECK(read[0].at("x").size() == 3);  // one bucket: the first row is also the lowest; the highest and the last
+  CHECK(fs::is_regular_file(cache));
+
+  fs::remove(cache);
+  for (std::size_t i = 0; i < asked.size(); ++i) {
+    INFO("query " << i);
+    CHECK(thin("big.pbr", asked[i]) == read[i]);
+  }
+  for (std::size_t i = 0; i < times.size(); ++i) {
+    INFO("at " << times[i]);
+    CHECK(at(times[i], "left") == was[i].first);
+    CHECK(at(times[i], "right") == was[i].second);
+  }
+  const fs::path kept = cache / pbr::sha256_hex(csv);
+  REQUIRE(fs::is_regular_file(kept / "index.json"));
+  CHECK(fs::file_size(kept / "t") == 400'000 * 8);
+  // a part that is not what its hash says is read, never kept under that name
+  CHECK(thin("lies.pbr", asked[1]) == read[1]);
+  CHECK(!fs::exists(cache / std::string(64, 'a')));
+  // the pass is given up near the start, its reading threads far from the end: the CSV answers, and nothing is kept
+  (void)thin("falls.pbr", asked[1]);
+  CHECK(!fs::exists(cache / pbr::sha256_hex(falls)));
+  CHECK(std::distance(fs::directory_iterator(cache), fs::directory_iterator()) == 1);
+}
+
+TEST_CASE("pbr service: first looks at one table at once make its cache once", "[pbr-service]") {
+  TempDir home, root;
+  const std::string csv = large_table(400'000);
+  file_of(root.path, "big.pbr", {{"tables/main.csv", csv}});
+  file_of(root.path, "falls.pbr", {{"tables/main.csv", csv + "0,1\n"}});  // t falls at the very end
+  const fs::path cache = home.path / "columns";
+  // four looks at once: how many got a cache, and how many folders one was made in meanwhile
+  auto looks = [&](const std::string& file) {
+    std::set<std::string> folders;
+    std::atomic<bool> done{false};
+    std::thread watch([&] {
+      while (!done) {
+        std::error_code ec;
+        for (fs::directory_iterator it(cache, ec), end; !ec && it != end; it.increment(ec))
+          if (const std::string name = it->path().filename().string(); name.find('.') != std::string::npos)
+            folders.insert(name);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+    });
+    std::atomic<int> got{0};
+    std::vector<std::thread> four;
+    for (int i = 0; i < 4; ++i)
+      four.emplace_back([&] {
+        const pbr::Container c = pbr::Container::open(root.path / file);
+        if (pbrd::Columns::of(cache, c, "tables/main.csv", {{"x", "f64"}}, {"x"}, pbrd::Limits{})) ++got;
+      });
+    for (auto& look : four) look.join();
+    done = true;
+    watch.join();
+    return std::pair{got.load(), folders.size()};
+  };
+  CHECK(looks("big.pbr") == std::pair{4, std::size_t{1}});
+  CHECK(looks("falls.pbr") == std::pair{0, std::size_t{1}});  // one that is not to be kept is tried once, not four times
+}
+
+TEST_CASE("pbr service: a service that starts clears what a stopped one left of a cache", "[pbr-service]") {
+  TempDir home;
+  const fs::path cache = home.path / "cache/pbr/columns";
+  const std::string whole(64, 'a'), half(64, 'b'), going(64, 'c');
+  spit(cache / whole / "index.json", "{}");
+  spit(cache / (half + ".123") / "c0", "half");        // stopped while it was made
+  spit(cache / (half + ".456") / "index.json", "{}");  // stopped before it had its name
+  spit(cache / going / "t", "x");                       // stopped while it was removed
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  REQUIRE(over_http(helper.socket, {.route = "hello"}).status == 200);
+  CHECK(fs::exists(cache / whole / "index.json"));
+  CHECK_FALSE(fs::exists(cache / (half + ".123")));
+  CHECK_FALSE(fs::exists(cache / (half + ".456")));
+  CHECK_FALSE(fs::exists(cache / going));
+}
+
+TEST_CASE("pbr service: the column caches least lately used go first past their cap", "[pbr-service]") {
+  TempDir dir;
+  const auto now = fs::file_time_type::clock::now();
+  for (const auto& [name, age] : {std::pair{"old", 3}, std::pair{"newer", 2}, std::pair{"new", 1}, std::pair{"mine", 4}}) {
+    spit(dir.path / name / "c0", std::string(1000, 'x'));
+    spit(dir.path / name / "index.json", "{}");
+    fs::last_write_time(dir.path / name / "index.json", now - std::chrono::hours(age));
+  }
+  spit(dir.path / "making" / "c0", std::string(1000, 'x'));  // no index yet: another request's, left alone
+  pbrd::trim_columns(dir.path, dir.path / "mine", 2100);
+  CHECK(!fs::exists(dir.path / "old"));
+  CHECK(!fs::exists(dir.path / "newer"));
+  CHECK(fs::exists(dir.path / "new"));
+  CHECK(fs::exists(dir.path / "mine"));
+  CHECK(fs::exists(dir.path / "making"));
+}
+
+// Stage 16's measure (paperboat#589): the results format's one-hour run, 1 kHz and ten signals, drawn whole the first
+// time within seconds, and each zoom after that faster than the eye notices. Run by name: [large].
+TEST_CASE("pbr service: a one-hour run is drawn whole within seconds and zoomed in milliseconds", "[.][large][pbr-service]") {
+  TempDir home, root;
+  constexpr std::size_t kRows = 3'600'000;
+  {
+    TempDir scratch;
+    const fs::path folder = scratch.path / "folder";
+    std::string csv = "t";
+    for (int s = 0; s < 10; ++s) csv += ",x" + std::to_string(s);
+    csv += "\n";
+    char cell[32];
+    for (std::size_t i = 0; i < kRows; ++i) {
+      const double t = static_cast<double>(i) / 1000;
+      csv.append(cell, static_cast<std::size_t>(std::snprintf(cell, sizeof cell, "%.12g", t)));
+      for (int s = 0; s < 10; ++s)
+        csv.append(cell, static_cast<std::size_t>(std::snprintf(cell, sizeof cell, ",%.12g", std::sin(t * (s + 1)) * (s + 1))));
+      csv += "\n";
+    }
+    std::string manifest =
+        "format = \"paperboat\"\nkind = \"results\"\nversion = \"1.0\"\nkind_version = \"1.0\"\nstate = \"complete\"\n"
+        "created = 2026-12-09T14:42:09Z\n\n[origin]\napp = \"simplicial\"\n\n[[part]]\npath = \"tables/main.csv\"\n"
+        "type = \"text/csv\"\nbytes = " +
+        std::to_string(csv.size()) + "\nsha256 = \"" + pbr::sha256_hex(csv) +
+        "\"\nrole = \"table\"\n\n[[results.table]]\nid = \"main\"\npart = \"tables/main.csv\"\nkind = \"variable\"\n";
+    for (int s = 0; s < 10; ++s) manifest += "\n[[results.signal]]\nid = \"x" + std::to_string(s) + "\"\ntable = \"main\"\n";
+    spit(folder / "tables/main.csv", csv);
+    spit(folder / "manifest.toml", manifest);
+    WARN("CSV bytes: " << csv.size());
+    pbr::zip_folder(folder, root.path / "hour.pbr");
+  }
+  WARN("zipped bytes: " << fs::file_size(root.path / "hour.pbr"));
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const Answer reg = over_http(helper.socket, {.method = "POST",
+                                               .route = "roots",
+                                               .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = json{{"dir", root.path.string()}}.dump()});
+  const std::string id = json::parse(reg.body)["root"];
+  auto thin = [&](std::map<std::string, std::string> query) {
+    query.insert({{"root", id}, {"path", "hour.pbr"}, {"table", "main"}});
+    const auto began = std::chrono::steady_clock::now();
+    const Answer a = over_http(helper.socket, {.route = "results/thin", .query = query});
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began);
+    REQUIRE(a.status == 200);
+    REQUIRE(!a.body.empty());
+    return took.count();
+  };
+  const auto first = thin({{"buckets", "2000"}});
+  WARN("first view: " << first << " ms");
+  CHECK(first < 30'000);
+  for (const auto& [from, to] : {std::pair{"0", "3600"}, std::pair{"100", "1900"}, std::pair{"1000", "1060"},
+                                 std::pair{"2500.5", "2501"}}) {
+    const auto took = thin({{"buckets", "2000"}, {"from", from}, {"to", to}});
+    WARN("zoom " << from << " to " << to << ": " << took << " ms");
+    CHECK(took < 100);
+  }
+  const auto began = std::chrono::steady_clock::now();
+  CHECK(over_http(helper.socket,
+                  {.route = "results/at", .query = {{"root", id}, {"path", "hour.pbr"}, {"t", "3599.0005"}}})
+            .status == 200);
+  const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began);
+  WARN("at, near the end: " << took.count() << " ms");
+  CHECK(took.count() < 100);
 }

@@ -244,6 +244,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   ::chmod(socket.c_str(), 0600);
+  service.tidy();  // it is the one service now: nothing else is making what it finds half made
 
   // stops when asked, and when paperboatd is gone (its end of --parent closes)
   sigset_t sigs;
