@@ -72,10 +72,11 @@ struct DiskFull : HubError {
 // ── what the verbs and the Launcher's hub files share (hub.cpp, hub_history.cpp, main.cpp) ──
 
 // A file as it must be written: its new bytes in a temporary file beside it (same folder, so the rename is one file system's),
-// every write, the flush and the close checked, the file and then its folder synced, and only then renamed over the old
-// one. Any failure removes the temporary file, leaves the old file whole and says why in words (HubError, exit 1). A link
-// in the file's place is replaced, never written through; a file with no write permission is refused. `mode` is the new
-// file's (else the old file's, else the umask's); `before_rename` runs once the bytes are safe, to make room.
+// every write, the flush and the close checked and the file synced, and only then renamed over the old one; then its folder
+// is synced. A failure up to the rename removes the temporary file, leaves the old file whole and says why in words
+// (HubError, exit 1). A link in the file's place is replaced, never written through; a file with no write permission is
+// refused. `mode` is the new file's (else the old file's, else the umask's); `before_rename` runs once the bytes are safe,
+// to make room.
 struct WriteOptions {
   std::optional<mode_t> mode;
   std::function<void()> before_rename;

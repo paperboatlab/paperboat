@@ -7373,6 +7373,24 @@ TEST_CASE("hub files are written whole or not at all: a write that fails leaves 
   }
 }
 
+#ifdef PAPERBOAT_TEST_NO_FOLDER_SYNC
+// #752: the file is in place once it is renamed over the old one: a folder that can't be synced then is not a failed save
+TEST_CASE("a saved file is not said to have failed when its folder can't be synced afterwards", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("nofoldersync");
+  const std::vector<std::pair<std::string, std::string>> broken = {{"LD_PRELOAD", PAPERBOAT_TEST_NO_FOLDER_SYNC}};
+  const auto r = cli({"hub", "rename", h.id, "Pendulum"}, {}, broken);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["name"] == "Pendulum");
+  const auto set = cli({"settings", "set", R"({"scale": 1.5})"}, {}, broken);
+  INFO(set.stderr_text);
+  CHECK(set.ok());
+  CHECK(json::parse(cli({"settings"}).stdout_text)["scale"] == 1.5);
+  fs::remove(kHome / "settings.json");
+}
+#endif
+
 TEST_CASE("hub rename and config: a value is written as typed, or refused in words", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   struct Machine {  // the machine a log is written under, for every call below

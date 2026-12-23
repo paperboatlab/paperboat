@@ -117,12 +117,12 @@ void write_file(const fs::path& to, std::string_view data, const WriteOptions& o
     ::unlink(tmp.c_str());
     failed(name, err);
   }
-  // the rename itself on disk too: a crash after it leaves the new file, never a name with nothing behind it
+  // the rename itself on disk too: a crash after it leaves the new file, never a name with nothing behind it. The file is in
+  // place by now, so a folder that can't be synced is not a file that wasn't saved: no failure is said
   const std::string dir = to.parent_path().empty() ? "." : to.parent_path().string();
   if (const int d = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); d >= 0) {
-    const int r = ::fsync(d), e = errno;
+    (void)::fsync(d);
     ::close(d);
-    if (r != 0 && e != EINVAL && e != ENOTSUP && e != EBADF) failed(name, e);
   }
 }
 
