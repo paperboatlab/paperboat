@@ -1757,26 +1757,55 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
   fs::remove_all(kHome);
 }
 
-// The precompile cache (pb#300): a module no run loaded for 30 days goes with the volumes of deleted projects
-TEST_CASE("runtime prune: cached modules unused for 30 days too", "[cli]") {
+// The precompile cache (pb#300): a module no run loaded for 30 days goes with the volumes of deleted projects. Each
+// thing says its own reason (pb#373).
+TEST_CASE("runtime prune: cached modules unused for 30 days too, each thing removed with its own reason", "[cli]") {
   const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
   const fs::path dir = kHome / "cache" / "modules" / "48.0.11" / "x86_64-0123456789abcdef";
   fs::create_directories(dir);
   const fs::path old = dir / (std::string(64, 'a') + ".cwasm"), used = dir / (std::string(64, 'b') + ".cwasm");
   std::ofstream(old) << "old", std::ofstream(used) << "used";
   fs::last_write_time(old, fs::file_time_type::clock::now() - std::chrono::hours(24 * 31));
+  const fs::path temp = dir / ("." + std::string(64, 'c') + ".cwasm.tmp-1");
+  std::ofstream(temp) << "half";
+  fs::last_write_time(temp, fs::file_time_type::clock::now() - std::chrono::hours(25));
+  // package volumes: of a project that is gone, a project's own that a shared one replaced, and a container's part
+  // kept beside a volume that is gone
+  const fs::path deps = kHome / "state" / "deps" / "julia-1", project = kHome / "proj", deleted = kHome / "deleted";
+  const auto volume = [&](const char* name, const fs::path& of) {
+    fs::create_directories(deps / name);
+    std::ofstream(deps / name / "project.txt") << of.string() << "\n";
+    return (deps / name).string();
+  };
+  fs::create_directories(project);
+  fs::create_directories(deps / "shared");
+  const std::string orphan = volume("0rphan", deleted), replaced = volume("0ld", project),
+                    part = (kHome / "state" / "deps-linux" / "julia-1" / "part").string();
+  fs::create_directories(part);
 
   const auto dry = cli({"runtime", "prune", "--dry-run", "--json"}, {}, env);
   REQUIRE(dry.ok());
   const auto j = json::parse(dry.stdout_text);
-  REQUIRE(j["modules"].size() == 1);
-  CHECK(j["modules"][0]["path"] == old.string());
-  CHECK(j["modules"][0]["bytes"] == 3);
+  std::map<std::string, std::string> reasons;
+  for (const char* list : {"removed", "modules"})
+    for (const auto& x : j[list]) reasons[x["path"].get<std::string>()] = x.value("reason", "");
+  CHECK(reasons == std::map<std::string, std::string>{{orphan, "gone"},
+                                                      {replaced, "replaced by the shared volume"},
+                                                      {part, "its volume is gone"},
+                                                      {old.string(), "unused for 30 days"},
+                                                      {temp.string(), "a temp file left by a run that stopped"}});
   CHECK(fs::exists(old));
 
+  const std::vector<std::string> lines = {orphan + " (" + deleted.string() + " is gone)",
+                                          replaced + " (replaced by the shared volume)",
+                                          part + " (its volume is gone)",
+                                          old.string() + " (a module no run used for 30 days)",
+                                          temp.string() + " (a temp file left by a run that stopped)"};
+  const auto would = cli({"runtime", "prune", "--dry-run"}, {}, env);
+  for (const auto& line : lines) CHECK_THAT(would.stdout_text, ContainsSubstring("would remove " + line));
   const auto r = cli({"runtime", "prune"}, {}, env);
   REQUIRE(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("removed " + old.string() + " (a module no run used for 30 days)"));
+  for (const auto& line : lines) CHECK_THAT(r.stdout_text, ContainsSubstring("removed " + line));
   CHECK_FALSE(fs::exists(old));
   CHECK(fs::exists(used));
   CHECK(cli({"daemon", "stop"}).ok());

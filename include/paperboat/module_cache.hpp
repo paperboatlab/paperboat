@@ -68,6 +68,7 @@ void forget(const fs::path& root, const Key& k);  // one Wasmtime refused, befor
 struct Removed {
   fs::path path;
   std::uintmax_t bytes = 0;
+  bool temp = false;  // a writer's temp file, not a module
 };
 // The .cwasm files unused for `unused` (whatever their Wasmtime: JulixBase's may be another version), temp files a
 // writer left a day ago, and the folders that leaves empty. Nothing when there is no cache.

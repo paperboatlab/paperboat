@@ -1928,7 +1928,7 @@ json Manager::prune(bool dry_run) {
     const fs::path path = v["path"].get<std::string>();
     const bool replaced = fs::exists(path.parent_path() / "shared", ec) && !path.filename().string().ends_with("-ro");
     if (v.value("shared", false) || (v["exists"].get<bool>() && !replaced) || in_use.contains(path.string())) continue;
-    removed.push_back({{"path", v["path"]}, {"project", v["project"]}});
+    removed.push_back({{"path", v["path"]}, {"project", v["project"]}, {"reason", v["exists"].get<bool>() ? "replaced by the shared volume" : "gone"}});
     if (!dry_run) fs::remove_all(v["path"].get<std::string>(), ec), fs::remove_all(linux_beside(path), ec);  // and its venv-linux
   }
   // a container's part kept beside a volume that is gone (<state>/deps-linux/<runtime>/<volume>)
@@ -1937,7 +1937,7 @@ json Manager::prune(bool dry_run) {
       const fs::path volume = options_.state / "deps" / runtime.path().filename() / vol.path().filename();
       if (fs::exists(volume, ec) && !std::ranges::any_of(removed, [&](const json& r) { return r["path"] == volume.string(); })) continue;
       if (std::ranges::any_of(removed, [&](const json& r) { return r["path"] == volume.string(); })) continue;  // said above
-      removed.push_back({{"path", vol.path().string()}, {"project", ""}});
+      removed.push_back({{"path", vol.path().string()}, {"project", ""}, {"reason", "its volume is gone"}});
       if (!dry_run) fs::remove_all(vol.path(), ec);
     }
   return {{"removed", removed}, {"dry_run", dry_run}};
