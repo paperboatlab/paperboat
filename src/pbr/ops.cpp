@@ -251,20 +251,17 @@ class Plan {
   void add(const SetSignal& op) {
     Value* signal = find_signal(op.signal);
     if (!signal) throw Invalid("there is no signal " + op.signal);
-    std::string keys;
+    Renamed renamed{ops_.size(), op.signal, {}};
     for (const auto& [key, text] : {std::pair{"name", op.name}, std::pair{"unit", op.unit},
                                     std::pair{"display_unit", op.display_unit},
                                     std::pair{"description", op.description}}) {
       if (!text) continue;
-      const Value* old = signal->find(key);
-      if (text->empty() ? !old : old && *old == Value(*text)) continue;
       if (text->empty()) signal->erase(key);
       else signal->set(key, *text);
-      keys += (keys.empty() ? "" : ", ") + std::string(key);
-      named_.push_back({{"results", "signal"}, std::string(key) + " of " + op.signal});
+      renamed.keys.emplace_back(key);
     }
     ops_.emplace_back();
-    if (!keys.empty()) ops_.back().word = "Changed " + keys + " of " + op.signal;
+    renamed_.push_back(std::move(renamed));
   }
   void add(const SetParameter& op) {
     load_parameters();
@@ -553,6 +550,34 @@ class Plan {
     return static_cast<std::size_t>(it - t.columns.begin());
   }
 
+  // set_signal's words wait for the last op: only the keys that differ then are named, each once.
+  void name_renamed() {
+    const Value* section = c_.manifest.find("results");
+    const Value* was = section ? section->find("signal") : nullptr;
+    const auto entry = [](const Value* signals, const std::string& id) -> const Value* {
+      if (signals && signals->is_array())
+        for (const auto& e : signals->items())
+          if (e.is_table() && e.string_or("id") == id) return &e;
+      return nullptr;
+    };
+    std::set<std::string> said;
+    for (const auto& r : renamed_) {
+      const Value* before = entry(was, r.signal);
+      const Value* after = entry(&signals_, r.signal);
+      if (!after) continue;  // a later op removed it
+      std::string keys;
+      for (const auto& key : r.keys) {
+        const Value* a = before ? before->find(key) : nullptr;
+        const Value* b = after->find(key);
+        if (a && b ? *a == *b : !a && !b) continue;
+        if (!said.insert(key + " of " + r.signal).second) continue;
+        keys += (keys.empty() ? "" : ", ") + key;
+        named_.push_back({{"results", "signal"}, key + " of " + r.signal});
+      }
+      if (!keys.empty()) ops_[r.op].word = "Changed " + keys + " of " + r.signal;
+    }
+  }
+
   // The type of the signal a column is of; a t column, or one no signal names, is not changed.
   std::string column_type(const Table& t, const std::string& column) const {
     if (column != "t")
@@ -678,6 +703,13 @@ class Plan {
   std::vector<Row> parameters_;
   std::map<std::string, std::optional<NewPart>> extras_;  // nullopt: removed
   std::map<std::string, NewPart> copies_;                 // the kept copies of extra parts
+  // a set_signal: the op it is, and the keys it set
+  struct Renamed {
+    std::size_t op;
+    std::string signal;
+    std::vector<std::string> keys;
+  };
+  std::vector<Renamed> renamed_;
   std::vector<Changed> named_;                            // set_signal's keys, as a meta mark names them
   std::vector<std::pair<KeyPath, std::optional<Value>>> keys_back_;  // an undo's; nullopt: removed
 };
@@ -799,6 +831,7 @@ bool data_differs(const Value& was, const Value& now) {
 
 int Plan::write(const fs::path& source, const fs::path& target, const std::string& words, int undoes,
                 const Change& change, Form form) {
+  name_renamed();
   const Value was = again_manifest(c_);
   Value manifest = was;
   const auto listed = listed_parts(c_);

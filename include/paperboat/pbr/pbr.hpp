@@ -210,7 +210,6 @@ struct Kind {
   int major = 1, minor = 0;
   std::set<std::string> roles;
   std::set<std::string> primary_roles;
-  std::set<std::string> data_roles;   // the parts whose change is a change to the data (container.md 2.8)
   std::set<std::string> extra_roles;  // the parts an edit may add and remove
   std::map<KeyPath, std::vector<std::string>> keys;
   std::set<std::string> inline_keys;

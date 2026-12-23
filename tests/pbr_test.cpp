@@ -1457,3 +1457,17 @@ TEST_CASE("pbr: a subset has nothing to undo", "[pbr][edit]") {
   CHECK_THROWS_AS(undo(some), pbr::Conflict);
   CHECK_THROWS_AS(undo(some, 1), pbr::Conflict);  // the source's edit, whose values the subset may not have
 }
+
+TEST_CASE("pbr: a signal's key set and set back is not named", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  CHECK(edit(file, {pbr::SetSignal{.signal = "x", .name = "A"}, pbr::SetSignal{.signal = "v", .name = "B"},
+                    pbr::SetSignal{.signal = "x", .name = ""}, pbr::SetSignal{.signal = "v", .name = "C"}}) == 1);
+  CHECK(edit(file, {pbr::SetSignal{.signal = "x", .unit = "m"}, pbr::SetSignal{.signal = "x", .unit = ""}}) == 0);
+  CHECK(edit(file, {pbr::SetSignal{.signal = "x", .name = "A"}, pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {0}}, .value = 5.0},
+                    pbr::SetSignal{.signal = "x", .name = ""}}) == 2);
+  const auto r = pbr::Results::open(file);
+  CHECK(mark_of(r, 1).at("summary").as_string() == "Changed name of v");
+  CHECK(mark_of(r, 2).at("summary").as_string() == "Set 1 value of x");
+}
