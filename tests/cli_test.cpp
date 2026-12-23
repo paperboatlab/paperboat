@@ -1907,6 +1907,19 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK(fs::exists(seen));
   ProcessRunner::kill_pgid(fake);
   fs::remove(known);
+  // only a socket of this user's own is asked (pb#103): not a link left at the known path, though a Launcher of ours
+  // answers behind it
+  const fs::path behind = kHome / "behind.sock";
+  const int linked = fake_at(behind);
+  fs::create_symlink(behind, known);
+  fs::remove(seen);
+  const auto before = requests().size();
+  REQUIRE(cli({"app", "open", "demo", p1.string()}, data, {with_stub}).ok());
+  CHECK(requests().size() == before);
+  for (int i = 0; i < 50 && !(fs::exists(seen) && fs::file_size(seen) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  CHECK(fs::exists(seen));  // the Launcher is run instead
+  ProcessRunner::kill_pgid(linked);
+  fs::remove(known);
 
   // a Launcher whose start dies at once (a runner's: no usable sandbox): the browser, said so
   fs::remove(browsed);
