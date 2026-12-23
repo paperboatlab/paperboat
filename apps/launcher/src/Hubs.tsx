@@ -1,6 +1,6 @@
 // Hub Manager (paperboat#16, paperboat#732): manages local hubs (`paperboat hub …`) and saved remote
 // hub connections, sets the Launcher's global active `HubScope`, and renders the Hub Overview
-// (`Location` + `Open in file explorer` + `HubOverview` 5-category pie chart and recent modifications).
+// (`Location` + `Reveal folder` + `HubOverview` 5-category pie chart and recent modifications).
 
 import {useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent} from 'react';
 import {
@@ -43,6 +43,7 @@ import type {Bridge} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
 import {counted} from './hubCounts.ts';
+import {useReveal} from './reveal.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
 import {localDay, localMinute} from './when.ts';
@@ -159,7 +160,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const [ask, setAsk] = useState<Ask | null>(null);
   const [removing, setRemoving] = useState<{hub: HubInfo; note?: string; removal: Removal} | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
-  const [openingFolder, setOpeningFolder] = useState(false);
+  const [revealing, reveal] = useReveal();
   const [rev, setRev] = useState(0);
   // over an app's window: that app as `app list` names it, whether this computer has it, and the remote hub that does not
   // share it. A name the list doesn't have is a remote page's own word: it is shown nowhere and goes into no command
@@ -418,17 +419,11 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     await followActive(x, off, true);
   }
 
-  async function openFolder(hubPath: string) {
-    setOpeningFolder(true);
-    try {
-      const res = await bridge().openFolder(hubPath);
-      if (!res.ok) {
-        show({...toast('launcher.msg.open-folder-failed', {error: res.message ?? 'Unknown error'})});
-      }
-    } finally {
-      setOpeningFolder(false);
-    }
-  }
+  const openFolder = (hubPath: string) =>
+    reveal(
+      () => bridge().openFolder(hubPath),
+      why => show({...toast('launcher.msg.open-folder-failed', {error: why})}),
+    );
 
   async function signInRemoteHub(r: RemoteHubConnection) {
     const ok = await signInRemote(r);
@@ -656,7 +651,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       {selectedLocal.notHub
                         ? `${selectedLocal.shown} is there, but it has no hub settings (.paperboat/hub.toml).`
                         : `${selectedLocal.shown} is there, but its hub.toml can't be read.`}{' '}
-                      Take it off the list. Open in file explorer stays disabled.
+                      Take it off the list.
                     </p>
                     <div className="detail-card-foot">
                       <Key size="sm" onClick={() => void askRemove(selectedLocal)}>
@@ -672,8 +667,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       <b className="bad">Can't find the folder</b>
                     </div>
                     <p className="pad">
-                      {selectedLocal.shown} was moved or deleted. Point the hub at where it is now, or take it off the list. Open in file
-                      explorer stays disabled until the folder is found.
+                      {selectedLocal.shown} was moved or deleted. Point the hub at where it is now, or take it off the list.
                     </p>
                     <div className="detail-card-foot">
                       <Key size="sm" onClick={() => void move(selectedLocal)}>
@@ -704,23 +698,24 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       <div className="detail-card-head">
                         <b>Location</b>
                         {cli && <code className="hub-cmd">paperboat hub show {shown.name}</code>}
+                        {!unusable(selectedLocal) && (
+                          <span className="detail-end">
+                            <Key
+                              size="sm"
+                              kind="quiet"
+                              icon="folder-opened"
+                              busy={revealing}
+                              disabled={revealing}
+                              onClick={() => void openFolder(shown.path)}
+                            >
+                              Reveal folder
+                            </Key>
+                          </span>
+                        )}
                       </div>
                       <dl className="facts2">
                         <dt>Folder</dt>
-                        <dd className="hub-location-dd">
-                          <span className="hub-location-path" title={shown.path}>
-                            {shown.shown}
-                          </span>
-                          <Key
-                            size="sm"
-                            icon="folder-opened"
-                            busy={openingFolder}
-                            disabled={unusable(selectedLocal) || openingFolder}
-                            onClick={() => void openFolder(shown.path)}
-                          >
-                            Open in file explorer
-                          </Key>
-                        </dd>
+                        <dd title={shown.path}>{shown.shown}</dd>
                         <dt>History</dt>
                         <dd>
                           {versions ? (
@@ -898,9 +893,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                         </div>
                         <dl className="facts2">
                           <dt>Server</dt>
-                          <dd className="hub-location-dd">
-                            <span className="hub-location-path">remote · {host}</span>
-                          </dd>
+                          <dd>remote · {host}</dd>
                           <dt>Address</dt>
                           <dd title={selectedRemote.url}>{selectedRemote.url}</dd>
                         </dl>
