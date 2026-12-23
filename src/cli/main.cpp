@@ -366,16 +366,20 @@ std::string other_version(const json& v) {
 std::string runtimes_words(std::size_t n) { return std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run"); }
 
 // Stop paperboatd and wait until it is gone, or has let go of its lock (exited, not yet reaped), so that the next
-// client starts a new one. if_idle: only when nothing runs in it. Returns how many runtimes run in the one it left
-// running (0: it stopped, or none was running).
-std::size_t stop_paperboatd(Args& a, bool if_idle) {
+// client starts a new one. if_idle: only when nothing runs in it. restart: the next one starts at once, so a podman
+// machine the old one started stays up for it. Returns how many runtimes run in the one it left running (0: it stopped,
+// or none was running).
+std::size_t stop_paperboatd(Args& a, bool if_idle, bool restart = false) {
   pid_t pid = 0;
   try {
     ControlClient c(a.socket(), false);
     pid = c.call("hello")["pid"].get<pid_t>();
     // paperboatd refuses the stop itself when a runtime runs in it
+    json args = json::object();
+    if (if_idle) args["if_idle"] = true;
+    if (restart) args["keep_machine"] = true;
     try {
-      c.call("shutdown", if_idle ? json{{"if_idle", true}} : json::object());
+      c.call("shutdown", args);
     } catch (const ControlError&) {
       if (!if_idle) throw;
       return std::max<std::size_t>(1, running_in(c.call("ps")));
@@ -404,7 +408,7 @@ std::unique_ptr<ControlClient> current_daemon(Args& a) {
   }
   if (v.empty() || v == PAPERBOAT_VERSION) return c;
   c.reset();
-  if (const auto n = stop_paperboatd(a, true))
+  if (const auto n = stop_paperboatd(a, true, true))
     std::cerr << "paperboatd " << v << " still runs, not " << PAPERBOAT_VERSION << " as this paperboat: " << runtimes_words(n)
               << " in it; paperboat daemon stop restarts it and ends " << (n == 1 ? "that runtime" : "them") << "\n";
   return std::make_unique<ControlClient>(a.socket());

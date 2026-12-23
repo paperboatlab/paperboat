@@ -436,6 +436,17 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
                                    : std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run");
       throw said::error("paperboat.msg.runtimes-running", {{"running", what}});
     }
+    // The podman machine paperboatd started goes with it, as at its idle exit (pb#703): no session starts from here,
+    // its runtimes end first, and a machine something else uses stays. keep_machine: a restart, whose next paperboatd
+    // takes it over.
+    if (!args.value("keep_machine", false)) {
+      {
+        std::lock_guard lock(g_retire_mutex);
+        g_retiring = true;
+      }
+      m.stop_all();
+      if (const std::string done = m.stop_started_machine(); !done.empty()) log(done);
+    }
     stop_daemon();
     return json::object();
   }
