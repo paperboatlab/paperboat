@@ -687,6 +687,13 @@ meaning = "A file couldn't be written."
 fix = "Check that the folder is writable and there is room on the disk."
 
 [[message]]
+id = "paperboat.msg.source-leads-out"
+title = "{file} is a link that leads out of the station's folder: a module build takes files of that folder alone"
+params = { file = "the link, from the station's folder" }
+meaning = "main.cpp or something in domain/ is a link to a place outside the station's folder."
+fix = "Put the file itself in the station's folder, or point the link at one inside it."
+
+[[message]]
 id = "paperboat.msg.cant-copy-sources"
 title = "can't copy the station's sources to {path}: {error}"
 params = { path = "where they go", error = "why" }
