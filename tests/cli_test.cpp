@@ -11227,7 +11227,8 @@ TEST_CASE("a signed index's packages-2/ is under its signature as packages/ is: 
   };
   const auto later = [&](const std::string& shape) {
     fs::create_directories(idx / "packages-2" / "later");
-    std::ofstream(idx / "packages-2" / "later" / "2.0.0.toml") << "paperboat-package = 2\n" << shape;
+    std::ofstream(idx / "packages-2" / "later" / "2.0.0.toml") << "paperboat-package = 2\n"
+                                                               << shape;
   };
   index_entry(idx, "control", "1.0.0", "\"lqr\"");
   second("optimization", "\"qp\"");
