@@ -21,8 +21,8 @@ test("a container's checks: its engine's user mapping, and packages only where t
   const words = (rootless: boolean, packages: boolean) => containerChecks(rootless, packages).map(c => c.join(' '));
   assert.ok(words(true, false).includes('Runs as you, not root rootless'));
   assert.ok(words(false, false).includes('Runs as you, not root --user')); // a rootful docker isn't "rootless"
-  assert.ok(words(true, true).some(w => w.includes('packages in their own volume')));
-  assert.ok(!words(true, false).some(w => w.includes('packages')));
+  assert.ok(words(true, true).includes('Packages in their own volume')); // a line of its own, with no flag
+  assert.ok(!words(true, false).some(w => /packages/i.test(w)));
   // what an app may ask for is said where it is checked
   for (const [text, flag] of containerChecks(true, false)) {
     if (flag === '--network=none' || flag === '/work/project:ro') assert.match(text, /unless an app asks/);

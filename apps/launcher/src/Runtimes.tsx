@@ -701,10 +701,12 @@ function Image({
             ) : on ? (
               <>
                 {containerChecks(!!engine?.rootless, !!packagesOf(rt)).map(([t, c]) => (
-                  <div key={c}>
+                  <div key={t}>
                     <Icon name="check" />
-                    {t}
-                    <code>{c}</code>
+                    <span className="check">
+                      <span>{t}</span>
+                      {c && <code>{c}</code>}
+                    </span>
                   </div>
                 ))}
                 <div className="muted">
