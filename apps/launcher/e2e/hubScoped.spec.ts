@@ -565,8 +565,9 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.locator('.agrid')).not.toContainText('A demo app');
 
   // Opening Malachite opens isolated remote partition window!
+  const opening = app.waitForEvent('window'); // before the click: the window can be there before it returns
   await page.locator('.acard.app-malachite').getByRole('button', {name: 'Open'}).click();
-  const remoteWin = await app.waitForEvent('window');
+  const remoteWin = await opening;
   await expect(remoteWin).toHaveTitle('Malachite remote');
   await remoteWin.close();
 
