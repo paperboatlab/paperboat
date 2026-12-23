@@ -2076,6 +2076,55 @@ TEST_CASE("app list's FROM column is the address of an app's repository", "[cli]
   fs::remove_all(kHome);
 }
 
+// Release notes (#750): `app list` names the pages on GitHub of the releases a card may name, what is installed and each
+// channel's newest; `about` this version's, from the releases kept, with no request.
+TEST_CASE("app list and about name the pages of the releases on GitHub", "[cli]") {
+  const fs::path data = kHome / "data", gh = kHome / "github", releases = gh / "repos" / "x" / "demo" / "releases";
+  const std::string nightly = "1.1.1-nightly.202612130215.g1a2b3c4", page = "https://github.com/x/demo/releases/tag/";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  fs::create_directories(releases.parent_path());
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47220\n";
+  json all = json::array();
+  for (const auto& [tag, version] : std::vector<std::pair<std::string, std::string>>{
+           {"nightly", nightly}, {"v1.1.0", "1.1.0"}, {"v1.0.0", "1.0.0"}, {"v0.9.0", "0.9.0"}})
+    all.push_back({{"tag_name", tag}, {"name", version}, {"html_url", page + tag}, {"assets", json::array()}});
+  std::ofstream(releases) << all.dump();
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}};
+  const auto pages = [&] {
+    const auto r = cli({"app", "list", "--json", "--refresh"}, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text)[0]["release_pages"];
+  };
+  const json newest = {{"1.1.0", page + "v1.1.0"}, {nightly, page + "nightly"}};
+  CHECK(pages() == newest);  // not installed: each channel's newest only
+  fs::create_directories(kHome / "apps");
+  const auto installed = [&](const std::string& version) { std::ofstream(kHome / "apps" / "demo.toml") << "version = \"" << version << "\"\n"; };
+  installed("1.0.0");
+  json both = newest;
+  both["1.0.0"] = page + "v1.0.0";
+  CHECK(pages() == both);
+  installed("0.8.0");  // no release of that version is listed: no page
+  CHECK(pages() == newest);
+  installed("1.1.1-nightly.202612120215.g0000000");  // an older night's: the nightly's page is another build's
+  CHECK(pages() == newest);
+
+  const auto about = [&] {
+    const auto r = cli({"about", "--json"});  // its GitHub is nowhere: what is kept is all it reads
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+  CHECK(about()["release_page"] == nullptr);  // no list of Paperboat's kept
+  const std::string mine = about()["paperboat"], own = "https://github.com/paperboatlab/paperboat/releases/tag/v" + mine;
+  fs::create_directories(kHome / "cache" / "releases");
+  std::ofstream(kHome / "cache" / "releases" / "paperboatlab_paperboat.json")
+      << json{{{"tag_name", "v99.0.0"}, {"html_url", "newer"}}, {{"tag_name", "v" + mine}, {"html_url", own}}}.dump();
+  CHECK(about()["release_page"] == own);
+  fs::remove_all(kHome);
+}
+
 // pb#415: a release's archive is the one for this machine, `<app>-<version>-<os>-<cpu>.tar.gz`; the plain name of the
 // releases before is Linux x86_64's only. A release with none for this machine is refused before any download.
 TEST_CASE("app install from a release takes the archive for this machine, never another's", "[cli]") {
