@@ -259,13 +259,15 @@ part. Any other edit of the table, however much it replaces, keeps only the repl
 `restore` puts the kept copy back and keeps, as `cells` records, the cells that differ from it, so the redo is
 small when the edits since changed little (`write/undo-whole`). At most one `restore` of a part in a file.
 
-**A subset** (a new file from a file: some signals, a time range, with the parameters or without) is made like this:
+**A subset** (a new file from a file: some signals, a time range, with the parameters or without) that leaves
+nothing out is a copy, with no mark of its own. One that does is made like this:
 every table with a kept signal is kept with `t` and the kept signals' columns in their order, and its rows with
 `from <= t <= to` (all rows without a range); a table with none is left out with its part; `rows` is the new count.
 `events.csv` keeps its rows in the range (and when it has a `signal` column, leaves out per-signal events whose
 `signal` is not among the kept signals; run-wide events with no `signal` stay), `parameters.csv` stays unless the
 subset says without, and `log.csv`,
-`sources/`, `[[source]]`, `[[component]]`, `[[seed]]` and the rest stay as they are. A view keeps the kept signals
+`sources/`, `[[source]]`, `[[component]]`, `[[seed]]` and the rest stay as they are (a `[results.run]`
+the file has gets the range as its `start` and `stop`; a file without one gets none). A view keeps the kept signals
 in `signals`, `hidden` and `display_units`, and goes if none is left. The mark is `what = "subset"`, `spans` the
 range for each table kept (none without a range), the source's marks are kept without their `undo` (container.md 5.7),
 and `created` is the subset's own time (`write/subset`).

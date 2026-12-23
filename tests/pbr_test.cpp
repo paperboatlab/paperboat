@@ -308,13 +308,52 @@ std::optional<double> opt_double(const ojson& row, const char* key) {
   return from_bits(row[key].get<std::string>());
 }
 
+// Who a write case's change is by: the writer of input.json, the app and note of the change itself.
+pbr::Change change_of(const ojson& given, const ojson& what) {
+  pbr::Change by;
+  by.app = what.at("app").get<std::string>();
+  by.app_version = what.value("app_version", "");
+  by.note = what.value("note", "");
+  by.via = given.at("writer").at("via").get<std::string>();
+  by.by = given.at("writer").at("by").get<std::string>();
+  by.at = given.at("writer").at("at").at("datetime").get<std::string>();
+  return by;
+}
+
 void write_case(const fs::path& c, const fs::path& out, pbr::Form form) {
   const auto given = read_json<ojson>(c / "input.json");
-  if (fs::exists(c / "source")) {  // a rewrite
-    pbr::ResultsEdit edit;
-    if (given.contains("title")) edit.title = given["title"].get<std::string>();
-    if (given.contains("add_view")) edit.add_view = from_json(given["add_view"]);
-    pbr::rewrite_results(c / (form == pbr::Form::folder ? "source" : "source.pbr"), out, edit, form);
+  const fs::path source = c / (form == pbr::Form::folder ? "source" : "source.pbr");
+  if (given.contains("patch")) {
+    const auto& what = given["patch"];
+    pbr::ResultsPatch patch;
+    if (what.contains("title")) patch.title = what["title"].get<std::string>();
+    if (what.contains("description")) patch.description = what["description"].get<std::string>();
+    if (what.contains("views")) patch.views = from_json(what["views"]).items();
+    CHECK(pbr::patch_results(source, out, patch, change_of(given, what), form) > 0);
+    return;
+  }
+  if (given.contains("subset")) {
+    const auto& what = given["subset"];
+    pbr::ResultsSubset subset;
+    subset.signals = what.at("signals").get<std::vector<std::string>>();
+    subset.range = std::pair{from_bits(what.at("range")[0]["f64"].get<std::string>()),
+                             from_bits(what.at("range")[1]["f64"].get<std::string>())};
+    subset.parameters = what.value("parameters", true);
+    subset.change = change_of(given, what);
+    subset.from = what.at("from").at("path").get<std::string>();
+    pbr::subset_results(source, out, subset, form);
+    return;
+  }
+  if (fs::exists(c / "source")) {  // a rewrite: what is changed, and the rest kept
+    pbr::rewrite(
+        source, out,
+        [&](pbr::Value& m) {
+          m.set("title", given.at("title").get<std::string>());
+          m.get_or_add("results", pbr::Value::table())
+              .get_or_add("view", pbr::Value::array())
+              .push_back(from_json(given.at("add_view")));
+        },
+        {}, form);
     return;
   }
   const pbr::Value manifest = from_json(given["manifest"]);
@@ -490,8 +529,7 @@ TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {
   int n = 0;
   for (const auto& [name, c] : cases("write")) {
     const auto given = read_json<json>(c / "input.json");
-    if (given.contains("edit") || given.contains("patch") || given.contains("undo") || given.contains("subset"))
-      continue;  // container 1.1's edit mark: this library does not write it yet (stage 12's cases)
+    if (given.contains("edit") || given.contains("undo")) continue;  // data edits and their undo: not written yet
     const auto want = files_of(c / "folder");
     for (const auto form : {pbr::Form::folder, pbr::Form::zip}) {
       const std::string form_name = form == pbr::Form::folder ? "folder" : "zip";
@@ -518,7 +556,7 @@ TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {
     }
     ++n;
   }
-  CHECK(n >= 11);
+  CHECK(n >= 13);
 }
 
 TEST_CASE("pbr: a writer appends rows as it goes, and a crash leaves a readable folder", "[pbr]") {
@@ -559,6 +597,169 @@ TEST_CASE("pbr: a writer appends rows as it goes, and a crash leaves a readable 
   for (const auto& [p, status] : r.check()) CHECK(status == "ok");
 }
 
+namespace {
+
+// A small results file with a title, two signals and a parameter, saved at `path`.
+void write_small(const fs::path& path, pbr::Form form = pbr::Form::zip) {
+  pbr::Value m;
+  m.set("created", pbr::Value::datetime("2026-12-09T14:42:09Z"));
+  m.set("title", "A run");
+  pbr::Value x, v, results;
+  x.set("id", "x");
+  x.set("table", "main");
+  v.set("id", "v");
+  v.set("table", "main");
+  results.set("signal", pbr::Value::array({x, v}));
+  m.set("results", results);
+  pbr::ResultsWriter w(path, m);
+  auto& main = w.open_table("main", {"t", "x", "v"});
+  for (int i = 0; i < 4; ++i) main.append({i * 0.5, i * 1.0, i * 2.0});
+  w.parameters({{.kind = "variable", .name = "k", .value = 2.0}});
+  w.close(form);
+}
+
+std::vector<std::string> hidden_in(const fs::path& folder) {
+  std::vector<std::string> names;
+  for (const auto& e : fs::directory_iterator(folder))
+    if (e.path().filename().string().front() == '.') names.push_back(e.path().filename().string());
+  return names;
+}
+
+pbr::Change by(const std::string& app, const std::string& who, const std::string& at) {
+  pbr::Change c;
+  c.app = app;
+  c.by = who;
+  c.at = at;
+  return c;
+}
+
+}  // namespace
+
+TEST_CASE("pbr: meta changes in a row by one app and person are one mark that keeps the oldest values", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  pbr::ResultsPatch patch;
+  patch.title = "First";
+  CHECK(pbr::patch_results(file, file, patch, by("articula", "a@one", "2026-12-14T10:00:00Z")) == 1);
+  patch.title = "Second";
+  patch.description = "Words";
+  CHECK(pbr::patch_results(file, file, patch, by("articula", "a@one", "2026-12-14T11:00:00Z")) == 1);
+  {
+    const auto r = pbr::Results::open(file);
+    CHECK(r.manifest().at("version").as_string() == "1.1");
+    CHECK(r.manifest().at("title").as_string() == "Second");
+    const auto marks = pbr::marks(r.manifest());
+    REQUIRE(marks.size() == 1);
+    CHECK(marks[0].what == "meta");
+    CHECK(!pbr::edited(marks));  // a title or a description does not make a file Edited
+    CHECK(marks[0].entry->at("summary").as_string() == "Changed title, description");
+    CHECK(marks[0].entry->at("at").as_string() == "2026-12-14T11:00:00Z");
+    CHECK(marks[0].entry->at("via").as_string().starts_with("c++"));  // a library alone
+    CHECK(r.container.read("edits/1/manifest.toml") == "absent = [\"description\"]\ntitle = \"A run\"\n");
+    for (const auto& [part, status] : r.check()) CHECK(status == "ok");
+  }
+  // another person, or another app, gets a mark of their own
+  patch.title = "Third";
+  CHECK(pbr::patch_results(file, file, patch, by("articula", "b@two", "2026-12-14T12:00:00Z")) == 2);
+  patch.title = "Fourth";
+  CHECK(pbr::patch_results(file, file, patch, by("simplicial", "b@two", "2026-12-14T13:00:00Z")) == 3);
+  const auto r = pbr::Results::open(file);
+  CHECK(r.container.read("edits/2/manifest.toml") == "title = \"Second\"\n");
+  CHECK(r.container.read("edits/3.ndjson") == "{\"do\":\"manifest\",\"from\":\"edits/3/manifest.toml\"}\n");
+  CHECK(hidden_in(tmp.path).empty());
+}
+
+TEST_CASE("pbr: a change that changes nothing writes nothing; an empty title removes it", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  const std::string before = slurp(file);
+  const auto written = fs::last_write_time(file);
+  pbr::ResultsPatch same;
+  same.title = "A run";
+  same.description = "";
+  same.views = std::vector<pbr::Value>{};
+  CHECK(pbr::patch_results(file, file, same) == 0);
+  CHECK(slurp(file) == before);
+  CHECK(fs::last_write_time(file) == written);
+  pbr::ResultsPatch none;
+  none.title = "";
+  CHECK(pbr::patch_results(file, file, none) == 1);
+  const auto r = pbr::Results::open(file);
+  CHECK(!r.manifest().contains("title"));
+  CHECK(r.container.read("edits/1/manifest.toml") == "title = \"A run\"\n");
+  // who and when, filled in
+  const auto& mark = r.manifest().at("edit").items().at(0);
+  CHECK(mark.at("app").as_string() == "script");
+  CHECK((mark.at("by").as_string() == "unknown" || mark.at("by").as_string().find('@') != std::string::npos));
+  CHECK(mark.at("at").as_string().ends_with("Z"));
+}
+
+TEST_CASE("pbr: a saved file written again is not held up by a folder a stopped write left", "[pbr][edit]") {
+  TempDir tmp;
+  for (const auto form : {pbr::Form::zip, pbr::Form::folder}) {
+    DYNAMIC_SECTION((form == pbr::Form::zip ? "zip" : "folder")) {
+      const fs::path file = tmp.path / "a.pbr";
+      write_small(file, form);
+      fs::create_directories(tmp.path / ".a.pbr.writing");  // a run of the same name that stopped
+      fs::permissions(file, fs::perms::owner_all, fs::perm_options::replace);
+      pbr::ResultsPatch patch;
+      patch.title = "Kept";
+      CHECK(pbr::patch_results(file, file, patch, {}, form) == 1);
+      CHECK(pbr::Results::open(file).manifest().at("title").as_string() == "Kept");
+      CHECK(fs::is_directory(file) == (form == pbr::Form::folder));
+      CHECK(fs::status(file).permissions() == fs::perms::owner_all);  // who may read it stays
+      CHECK(hidden_in(tmp.path) == std::vector<std::string>{".a.pbr.writing"});  // the stopped run's is left alone
+    }
+  }
+}
+
+TEST_CASE("pbr: a file still being written is not changed", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  pbr::Value m;
+  m.set("created", pbr::Value::datetime("2026-12-09T14:42:09Z"));
+  pbr::Value results;
+  results.set("signal", pbr::Value::array());
+  m.set("results", results);
+  pbr::ResultsWriter w(tmp.path / "run.pbr", m);
+  pbr::ResultsPatch patch;
+  patch.title = "No";
+  CHECK_THROWS_AS(pbr::patch_results(tmp.path / ".run.pbr.writing", tmp.path / "b.pbr", patch), pbr::Error);
+  CHECK(!fs::exists(tmp.path / "b.pbr"));
+  w.abort();
+}
+
+TEST_CASE("pbr: a subset that keeps everything is a copy, with no mark of its own", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr", copy = tmp.path / "b.pbr";
+  write_small(file);
+  pbr::ResultsPatch patch;
+  patch.title = "Kept";
+  pbr::patch_results(file, file, patch);
+  pbr::subset_results(file, copy, {.signals = std::vector<std::string>{"x", "v"}, .drop_parameters = {"setting"}});
+  const auto r = pbr::Results::open(copy);
+  CHECK(pbr::marks(r.manifest()).size() == 1);
+  CHECK(r.container.has("edits/1.ndjson"));
+  CHECK(r.manifest().at("edit").items().at(0).contains("undo"));
+  CHECK(r.manifest().at("created").as_string() == "2026-12-09T14:42:09Z");
+  // one signal left out: its own mark, and what the earlier one replaced is gone
+  const fs::path some = tmp.path / "c.pbr";
+  pbr::subset_results(file, some, {.signals = std::vector<std::string>{"x"}});
+  const auto s = pbr::Results::open(some);
+  const auto marks = pbr::marks(s.manifest());
+  REQUIRE(marks.size() == 2);
+  CHECK(marks[1].what == "subset");
+  CHECK(pbr::edited(marks));
+  CHECK(marks[1].entry->at("summary").as_string() == "Subset of a.pbr: x");
+  CHECK(!marks[1].entry->contains("spans"));
+  CHECK(!s.manifest().at("edit").items().at(0).contains("undo"));
+  CHECK(!s.container.has("edits/1.ndjson"));
+  CHECK(s.parameters().size() == 1);
+}
+
 TEST_CASE("pbr: some of a results file, its signals and its time, the rest kept as it was", "[pbr]") {
   TempDir tmp;
   const fs::path whole = tmp.path / "whole.pbr";
@@ -585,6 +786,9 @@ TEST_CASE("pbr: some of a results file, its signals and its time, the rest kept 
   only_u.set("name", "u alone");
   only_u.set("signals", pbr::Value::array({pbr::Value("u")}));
   results.set("view", pbr::Value::array({view, only_u}));
+  pbr::Value finished;
+  finished.set("status", "finished");
+  results.set("run", finished);
   m.set("results", results);
   {
     pbr::ResultsWriter w(whole, m);
