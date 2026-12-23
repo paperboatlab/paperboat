@@ -11324,6 +11324,49 @@ std::string app_version(const std::string& app) {
 }
 }  // namespace
 
+TEST_CASE("package update: what can't be downloaded or installed changes nothing: the old version stays, an adopted app too", "[cli][app][index-apps]") {
+  wipe_home();
+  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab");
+  release_install(data, "demoapp", "1.0.0", 30475);  // then adopted: nothing of its archive is in the cache
+  app_entry(lab, "demoapp", "1.0.0", 30475);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  REQUIRE(cli({"package", "doctor", "--fix"}, data, web()).ok());
+  const auto unchanged = [&] {
+    CHECK(fs::is_regular_file(kHome / "apps" / "demoapp" / "stamp"));  // never taken out, not even to put back
+    CHECK(packages_installed()[0]["version"] == "1.0.0");
+    CHECK(record("demoapp")["owner"] == "demoapp");
+  };
+  // a new version that needs a package that isn't here
+  app_entry(lab, "demoapp", "1.1.0", 30475);
+  const fs::path entry = lab / "packages" / "demoapp" / "1.1.0.toml";
+  const std::string asked = slurp(entry);
+  replace_in(entry, "[[addon]]", "[dependencies]\nabsent = \"^1.0.0\"\n[[addon]]");
+  fs::remove_all(kWeb);  // offline: neither the new archive nor the old one can be fetched
+  auto r = cli({"package", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("needs package absent"));
+  unchanged();
+  // a new version whose archive can't be downloaded, by either command
+  std::ofstream(entry) << asked;
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "update", "demoapp"}, {"app", "update", "demoapp"}}) {
+    r = cli(args, data, web());
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK_FALSE(r.ok());
+    CHECK_THAT(r.stderr_text, ContainsSubstring("demoapp 1.0.0 is as it was"));
+    unchanged();
+  }
+  CHECK(cli({"package", "doctor"}, data).ok());
+  // online again: it updates
+  app_entry(lab, "demoapp", "1.1.0", 30475);
+  r = cli({"package", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed()[0]["version"] == "1.1.0");
+  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp" / "stamp"));
+  wipe_home();
+}
+
 TEST_CASE("package install: a release's copy at another version gives way to the package's, all or nothing", "[cli][app][index-apps]") {
   wipe_home();
   const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";

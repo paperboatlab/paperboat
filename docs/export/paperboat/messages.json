@@ -2706,6 +2706,20 @@
       "fix": "Read why, and try again."
     },
     {
+      "id": "paperboat.msg.update-not-fetched",
+      "level": "error",
+      "from": "server",
+      "title": "{package} {version} couldn't be fetched ({error}); {package} {was} is as it was",
+      "params": {
+        "package": "the package",
+        "version": "the new version",
+        "error": "why",
+        "was": "the version you have"
+      },
+      "meaning": "Part of the newer version couldn't be downloaded or didn't match its checksum. Nothing was changed.",
+      "fix": "Read why, and try again."
+    },
+    {
       "id": "paperboat.msg.comes-with-app",
       "level": "error",
       "from": "server",

@@ -1164,6 +1164,11 @@
       "title": "{package} {version} failed ({error}); {package} {was} is back"
     },
     {
+      "id": "paperboat.msg.update-not-fetched",
+      "kind": "message",
+      "title": "{package} {version} couldn't be fetched ({error}); {package} {was} is as it was"
+    },
+    {
       "id": "paperboat.msg.comes-with-app",
       "kind": "message",
       "title": "{package} comes with {app}: it goes when {app} goes"
