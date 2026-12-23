@@ -442,6 +442,10 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
   throw said::error("paperboat.msg.unknown-op", {{"op", op}});
 }
 
+// A request is one line. A client whose line passes this is dropped: one with no end grew paperboatd's memory without
+// bound (#199). What the CLI and the apps send is far under it.
+constexpr std::size_t kLongestLine = std::size_t{1} << 20;
+
 void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daemon_id) {
   std::string buf;
   char chunk[16384];
@@ -477,6 +481,10 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
       }
       --g_in_flight;
       g_last_activity = now_s();
+    }
+    if (buf.size() > kLongestLine) {
+      log("a client's request line passes 1 MiB: the client is dropped");
+      break;
     }
   }
   m.drop_client(c->id);  // a client that goes away releases what it held

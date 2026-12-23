@@ -1516,6 +1516,39 @@ TEST_CASE("daemon stop: paperboatd is gone in moments", "[cli]") {
   fs::remove_all(kHome);
 }
 
+#ifndef _WIN32
+// #199: a client that sent no newline grew paperboatd's memory without bound
+TEST_CASE("paperboatd drops a client whose request line passes 1 MiB, and serves the others", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, env).ok());  // starts it
+  const std::string sock = (kHome / "run" / "control.sock").string();
+  sockaddr_un sa{};
+  sa.sun_family = AF_UNIX;
+  REQUIRE(sock.size() < sizeof sa.sun_path);
+  std::memcpy(sa.sun_path, sock.c_str(), sock.size() + 1);
+  const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  REQUIRE(::connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  const timeval wait{10, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+  const auto pipe_was = std::signal(SIGPIPE, SIG_IGN);  // it closes while the line is still being written
+  const std::string chunk(64 * 1024, 'x');
+  int error = 0;
+  for (int i = 0; i < 64 && !error; ++i)  // 4 MiB at most, never a newline
+    if (::write(fd, chunk.data(), chunk.size()) < 0) error = errno;
+  if (!error) {
+    char c = 0;
+    const ssize_t r = ::read(fd, &c, 1);
+    error = r == 0 ? EPIPE : r < 0 ? errno : 0;  // kept: nothing comes, and the read times out
+  }
+  CHECK((error == EPIPE || error == ECONNRESET));
+  ::close(fd);
+  std::signal(SIGPIPE, pipe_was);
+  CHECK(cli({"runtime", "list", "--json"}, {}, env).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+}
+#endif
+
 // A runtime that runs natively (a Mac's sessions and packages, pb#1; or PAPERBOAT_BACKENDS=native) has no image to pull:
 // `runtime pull` named the image as pulled, though nothing was fetched
 TEST_CASE("runtime pull: natively it says there is no image to pull", "[cli]") {
