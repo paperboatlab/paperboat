@@ -9492,7 +9492,13 @@ int with_report(Args& a, const Handler& run) {
   // reported as its own (the Launcher's Developer tab, read again after Repair, said a terminal's install was its)
   if (a.cmd->id == "package.doctor" && !a.has("--fix")) return run(a);
   // held from before the record is read until after its report: the whole command (NEW-3)
-  const WriteLock writing(command_words(a), true);
+  std::optional<WriteLock> writing;
+  try {
+    writing.emplace(command_words(a), true);
+  } catch (const Failure& f) {  // another command holds it: a refusal as any other, and told as one (pb#360)
+    if (refusable(a.cmd->id)) report_refusal(a, f.what());
+    throw;
+  }
   const auto before = recorded();
   const auto finish = [&](int code, const std::string& why) {
     const auto after = recorded();

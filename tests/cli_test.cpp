@@ -10045,6 +10045,31 @@ TEST_CASE("packages.changed and packages.failed reach a subscriber, from the CLI
   fs::remove_all(kHome);
 }
 
+// pb#360: refused because another command is changing packages, which only its own terminal heard of
+TEST_CASE("a command refused while another changes packages sends packages.failed too", "[cli][package-events]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("tools", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "native"}}).ok());  // starts paperboatd
+  Listener l(kHome / "run" / "control.sock");
+
+  const fs::path go = kHome / "go-remove", lock = kHome / "packages" / "write.lock";
+  auto remove = std::async(std::launch::async, [&] { return cli({"package", "remove", "tools"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "remove:" + go.string()}}); });
+  for (int i = 0; i < 200 && slurp(lock).find("package remove") == std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  CHECK(cli({"addon", "add", "demo-kit", "kit-b"}, {}, {{"PAPERBOAT_FROM", "launcher"}}).exit_code == 2);
+  const json e = l.next();
+  std::ofstream(go) << "";  // whatever it sent, the remove is let go before anything is checked
+  CHECK(remove.get().ok());
+  REQUIRE(e.is_object());
+  CHECK(e["event"] == "packages.failed");
+  CHECK(e["package"] == "kit-b");
+  CHECK_THAT(e["why"].get<std::string>(), ContainsSubstring("paperboat package remove tools is running"));
+  CHECK(e["from"] == "launcher");
+  CHECK(cli({"daemon", "stop"}).ok());
+  remove_app("demo");
+  fs::remove_all(kHome);
+}
+
 // ── packages that come with an app (RFC §8, pb#258): the app's [packages] in apps.toml, exact versions ──
 
 TEST_CASE("an app's packages: installed with it at its version, refused to remove or update, gone with it", "[cli][app-pins]") {
