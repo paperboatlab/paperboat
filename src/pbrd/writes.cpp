@@ -38,13 +38,10 @@ struct Writes::Write {
   Time fed;  // guarded by Writes::mutex_
 };
 
-namespace {
-
 // ---- what a caller sends ----
 
-// A manifest's value from JSON. A time is a string here; make_times() makes one of it where the kind has a time.
-Value from_json(const ojson& j, int depth = 0) {
-  if (depth > 32) invalid("the manifest is nested too deep");
+Value from_json(const ojson& j, int depth) {
+  if (depth > 32) invalid("the body is nested too deep");
   if (j.is_boolean()) return j.get<bool>();
   if (j.is_number_unsigned() && j.get<std::uint64_t>() > std::uint64_t{std::numeric_limits<std::int64_t>::max()})
     invalid("a number past what the manifest holds: " + j.dump());
@@ -64,6 +61,18 @@ Value from_json(const ojson& j, int depth = 0) {
   invalid("null has no place in a manifest");
 }
 
+std::string text_of(const ojson& j, const char* key, const std::string& fallback) {
+  if (!j.contains(key)) return fallback;
+  if (!j[key].is_string()) invalid(std::string(key) + " is text");
+  return j[key].get<std::string>();
+}
+
+fs::path writing_folder(const fs::path& target) {
+  return target.parent_path() / ("." + target.filename().string() + ".writing");
+}
+
+namespace {
+
 bool is_time(const std::string& s) {
   constexpr std::string_view shape = "dddd-dd-ddTdd:dd:dd";
   if (s.size() < shape.size() + 1 || s.back() != 'Z') return false;
@@ -74,12 +83,16 @@ bool is_time(const std::string& s) {
   return rest.empty() || (rest.size() > 1 && rest[0] == '.' && std::all_of(rest.begin() + 1, rest.end(), digit));
 }
 
+}  // namespace
+
 void make_time(Value& table, const std::string& key) {
   Value* v = table.find(key);
   if (!v || v->is_datetime()) return;
   if (!v->is_string() || !is_time(v->as_string())) invalid(key + " is a time, as 2026-12-09T14:42:09Z");
   *v = Value::datetime(v->as_string());
 }
+
+namespace {
 
 void make_times(Value& manifest) {
   make_time(manifest, "created");
@@ -131,12 +144,6 @@ void merge_manifest(Value& into, Value from) {
     from.erase("source");
   }
   merge(into, from);
-}
-
-std::string text_of(const ojson& j, const char* key, const std::string& fallback = {}) {
-  if (!j.contains(key)) return fallback;
-  if (!j[key].is_string()) invalid(std::string(key) + " is text");
-  return j[key].get<std::string>();
 }
 
 std::optional<std::string> cell_of(const ojson& row, const char* key) {
@@ -195,10 +202,6 @@ std::string local_stamp(const std::string& time) {
   char b[32];
   std::strftime(b, sizeof b, "%Y-%m-%d %H-%M", &local);
   return b;
-}
-
-fs::path writing_folder(const fs::path& target) {
-  return target.parent_path() / ("." + target.filename().string() + ".writing");
 }
 
 bool there(const fs::path& p) {
@@ -363,16 +366,8 @@ Response Writes::start(const Root& root, const std::string& root_id, const ojson
   const std::string name = text_of(body, "name");
   if (path.empty() == name.empty()) invalid("write takes a path, or a name");
   std::lock_guard lock(mutex_);  // one name is taken at a time
-  if (!name.empty()) {
-    const std::string dir = text_of(body, "dir", "runs");
-    const std::string stem = (dir.empty() ? std::string() : dir + "/") + file_name(name) + " " +
-                             local_stamp(manifest.at("created").as_string());
-    for (int n = 1; path.empty(); ++n) {
-      const std::string candidate = stem + (n > 1 ? " (" + std::to_string(n) + ")" : "") + ".pbr";
-      const fs::path at = root.dir / fs::path(candidate);
-      if (!there(at) && !there(writing_folder(at))) path = candidate;
-    }
-  }
+  if (!name.empty())
+    path = free_path(root, text_of(body, "dir", "runs"), name, manifest.at("created").as_string());
   if (!path.ends_with(".pbr")) throw ApiError(400, "path", path + ": a results file ends .pbr");
   (void)resolve(root, path, limits.path_bytes, false);  // beneath the root, through no link, no hidden name
   if (under(path, root.readonly_paths)) throw ApiError(403, "refused", path + " is in a read-only path");
@@ -395,6 +390,29 @@ Response Writes::start(const Root& root, const std::string& root_id, const ojson
   std::snprintf(id, sizeof id, "w%08x%08x", static_cast<unsigned>(entropy()), static_cast<unsigned>(entropy()));
   writes_[id] = std::move(write);
   return json_answer({{"id", id}, {"path", path}, {"root", root_id}});
+}
+
+std::string Writes::free_path(const Root& root, const std::string& dir, const std::string& name,
+                              const std::string& created) const {
+  const std::string stem = (dir.empty() ? std::string() : dir + "/") + file_name(name) + " " + local_stamp(created);
+  for (int n = 1;; ++n) {
+    std::string path = stem + (n > 1 ? " (" + std::to_string(n) + ")" : "") + ".pbr";
+    const fs::path at = root.dir / fs::path(path);
+    if (!there(at) && !there(writing_folder(at)) && !reserved_.contains(at)) return path;
+  }
+}
+
+std::string Writes::reserve(const Root& root, const std::string& dir, const std::string& name,
+                            const std::string& created) {
+  std::lock_guard lock(mutex_);
+  std::string path = free_path(root, dir, name, created);
+  reserved_.insert(root.dir / fs::path(path));
+  return path;
+}
+
+void Writes::release(const Root& root, const std::string& path) {
+  std::lock_guard lock(mutex_);
+  reserved_.erase(root.dir / fs::path(path));
 }
 
 // ---- feeding it ----

@@ -173,6 +173,12 @@ read answers 412 `hash`, one being written 409 `conflict`. The caller names itse
 `app` (required) and `app_version`; the service adds `at`, `via` and `by` (the computer's user and host name,
 `user@host`) and, later, `account`. Every answer carries the new `ETag`.
 
+A key that a body or an op does not take answers 422 `invalid`: a mistyped one would otherwise change nothing,
+silently. Changes to one file made through the service are made one after another, each to what the last one left.
+A file a stopped write left answers 409 `conflict` too. A `PATCH` or an `edit` that changes nothing answers
+`{ edit: 0, mark: null }`. `subset` writes over a file at `to.path` as a save does, never over its source, and a
+`to.name` is made a file name as a write's is.
+
 | Route | Does |
 | --- | --- |
 | `PATCH file?path=` | `{ app, app_version, title, description, views, extensions: { <app>: {…} }, note }`: any of them; `views` and an `extensions` entry replace what was, an empty title or description removes it. A `meta` mark; a change that changes nothing writes nothing. Answers `{ edit: n, mark }` |

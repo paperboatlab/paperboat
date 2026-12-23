@@ -846,6 +846,7 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
     }
   }
   make_doubles(manifest);
+  if (!subset.saved.empty()) manifest.get_or_add("origin", Value::table()).set("saved", subset.saved);
 
   // what is written anew: the kept tables that lose a column or rows, events.csv in a range, parameters.csv's rows
   std::set<std::string> anew, gone;
