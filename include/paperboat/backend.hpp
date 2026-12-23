@@ -13,7 +13,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace paperboat {
@@ -97,6 +99,16 @@ struct Stats {
   long long pids = -1;
 };
 
+// The engine didn't find a program it needs on paperboatd's PATH, which is that of whatever first started paperboatd
+// (pb#388). what() is the sentence the user reads (the catalogue's paperboat.msg.not-on-path); `detail` the engine's words.
+struct NotOnPath : std::runtime_error {
+  NotOnPath(const std::string& program_, std::string detail_)
+      : std::runtime_error("paperboatd didn't find " + program_ + " on its PATH: run `paperboat daemon stop`, then try again"),
+        program(program_),
+        detail(std::move(detail_)) {}
+  std::string program, detail;
+};
+
 class Backend {
  public:
   virtual ~Backend() = default;
@@ -136,6 +148,8 @@ class Backend {
   }
   // The image's CPU as the engine has it ("amd64"); "" when unknown. Compared with Availability::arch: emulated or not.
   virtual std::string image_arch(const Manifest&) { return ""; }
+  // The program that `words`, a failure of this engine, say it didn't find on this process's PATH ("pasta"); "" else.
+  virtual std::string missing_program(const std::string& /*words*/) const { return ""; }
 
   // Machines (paperboat#1): an engine that runs in a VM of its own that paperboatd may start (podman machine on a Mac).
   // nullopt: this engine has none to manage here (docker, podman on Linux) or the program isn't there; a Machine with

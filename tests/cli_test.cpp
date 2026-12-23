@@ -10385,7 +10385,33 @@ TEST_CASE("every message the CLI says is in its catalogue, and its {values} fill
   CHECK(said::words("paperboat.msg.no-session", {{"session", "julix-8080"}}) == "no session named julix-8080; paperboat session list shows them");
   CHECK(said::words("paperboat.msg.no-session") == "no session named {session}; paperboat session list shows them");  // a miss shows
   CHECK_THROWS(said::words("paperboat.msg.no-such-message"));
+  // the library says it itself in events, paperboatd from the catalogue: the same words
+  CHECK(said::words("paperboat.msg.not-on-path", {{"program", "pasta"}}) == NotOnPath("pasta", "").what());
 }
+
+#ifdef __linux__
+// #388: a Mac's podman runs in a machine, whose PATH is its own
+TEST_CASE("paperboatd says which program podman didn't find on its PATH, and what to do", "[cli]") {
+  const fs::path bin = kHome / "bare-podman";
+  fs::create_directories(bin);
+  std::ofstream(bin / "podman") << "#!/bin/sh\n"
+                                   "case \"$1\" in\n"
+                                   "  info) echo '{\"host\":{\"security\":{}},\"version\":{}}' ;;\n"
+                                   "  run) echo 'exec: \"pasta\": executable file not found in $PATH' >&2; exit 127 ;;\n"
+                                   "  ps) echo '[]' ;;\n"
+                                   "esac\n";
+  fs::permissions(bin / "podman", fs::perms::owner_all);
+  const std::string path = std::getenv("PATH");
+  const auto r = cli({"package", "list", "julia", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "podman"}, {"PATH", bin.string() + ":" + path}});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  auto e = json::parse(r.stdout_text);
+  CHECK(e["error"] == "paperboatd didn't find pasta on its PATH: run `paperboat daemon stop`, then try again");
+  CHECK(e["msg"] == "paperboat.msg.not-on-path");
+  CHECK(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+}
+#endif
 
 // ── apps through the index (P9 PR 4, pb#261): an app is a package; its app.toml beside the entry ──
 

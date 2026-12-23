@@ -464,6 +464,51 @@ TEST_CASE("a failed start is reported and leaves nothing behind", "[manager]") {
   CHECK(rig.manager->acquire(rig.req(), 1)["state"] == "running");  // and the next one works
 }
 
+// #388: a paperboatd started from a bare PATH failed later runs with podman's own words alone ("could not find pasta")
+TEST_CASE("a program podman didn't find on paperboatd's PATH is said, with what to do", "[manager]") {
+  const fs::path dir = temp_dir("pb-manager-standin-");
+  std::ofstream(dir / "podman") << "#!/bin/sh\n"
+                                   "case \"$1\" in\n"
+                                   "  info) echo '{\"host\":{\"security\":{}},\"version\":{}}' ;;\n"
+                                   "  run) echo 'Error: could not find pasta, the network namespace can'\\''t be configured: '"
+                                   "'exec: \"pasta\": executable file not found in $PATH' >&2; exit 127 ;;\n"
+                                   "  ps) echo '[]' ;;\n"
+                                   "esac\n";
+  fs::permissions(dir / "podman", fs::perms::owner_all);
+  Catalog c;
+  Manifest julia = manifest("julia");
+  julia.mounts["lib"] = "/opt/pb";
+  c.add(julia);
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(make_oci_backend("podman", (dir / "podman").string(), false, /*machines=*/false));
+  ManagerOptions o;
+  o.system = "linux";
+  o.daemon_id = "boot:42";
+  o.state = dir / "state";
+  o.backend_order = {"podman"};
+  std::vector<json> events;
+  Manager manager(std::move(c), std::move(b), o, [&](const json& e) { events.push_back(e); });
+  const std::string sentence = "paperboatd didn't find pasta on its PATH: run `paperboat daemon stop`, then try again";
+  CHECK_THROWS_WITH(manager.acquire({.runtime = "julia"}, 1), sentence);
+  CHECK(std::ranges::any_of(events, [&](const json& e) { return e["event"] == "runtime.failed" && e["error"] == sentence; }));
+  CHECK(manager.empty());
+  fs::remove_all(dir);
+}
+
+TEST_CASE("only a program podman looks up on our PATH counts as not on it", "[manager]") {
+  const auto podman = make_oci_backend("podman", "/usr/bin/podman", false, /*machines=*/false);
+  CHECK(podman->missing_program("Error: command required for rootless mode with multiple IDs: exec: \"newuidmap\": "
+                                "executable file not found in $PATH") == "newuidmap");
+  // inside the container: runc's words, and crun's
+  CHECK(podman->missing_program("Error: runc: runc create failed: unable to start container process: exec: \"julia\": "
+                                "executable file not found in $PATH") == "");
+  CHECK(podman->missing_program("Error: crun: executable file `julia` not found in $PATH: No such file or directory") == "");
+  CHECK(podman->missing_program("Error: could not find \"netavark\" in one of [/usr/libexec/podman]") == "");
+  const std::string words = "exec: \"pasta\": executable file not found in $PATH";
+  CHECK(make_oci_backend("docker", "/usr/bin/docker", false, false)->missing_program(words) == "");  // its daemon's PATH
+  CHECK(make_oci_backend("podman", "/usr/bin/podman", true, /*machines=*/true)->missing_program(words) == "");  // the VM's
+}
+
 TEST_CASE("errors a user can act on", "[manager]") {
   Rig rig;
   CHECK_THROWS_WITH(rig.manager->acquire(rig.req("nope"), 1), ContainsSubstring("known: julia@1.0.0"));

@@ -895,6 +895,12 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
       if (error.find("statfs " + folder.string() + ":") != std::string::npos)
         error = not_shared(m->name + " " + m->version, backend->name(), {folder}, backend->machine_shares());
   }
+  // a helper the engine didn't find (its download's or its start's failure): what to do, not the engine's words (pb#388)
+  std::optional<NotOnPath> missing;
+  if (const std::string program = backend->missing_program(error); !program.empty()) {
+    missing.emplace(program, error);
+    error = missing->what();
+  }
   lock.lock();
   Lease& done = *leases_.at(spec.labels["paperboat.lease"]);
   if (!error.empty()) {
@@ -914,6 +920,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
       later.flush();
       return acquire_once(req, client, true);
     }
+    if (missing) throw *missing;
     throw std::runtime_error(error);
   }
   done.instance = instance;
@@ -1783,6 +1790,7 @@ json Manager::pull(const std::string& runtime, const std::string& backend, Proce
   const auto r = b->pull(*m, progress);
   if (!r.ok()) {
     emit({{"event", "runtime.pull_failed"}, {"runtime", m->id()}, {"backend", b->name()}, {"error", r.stderr_text}});
+    if (const std::string program = b->missing_program(r.stderr_text); !program.empty()) throw NotOnPath(program, r.stderr_text);
     throw std::runtime_error("pull of " + m->image() + " failed: " + r.stderr_text);
   }
   emit({{"event", "runtime.pulled"}, {"runtime", m->id()}, {"backend", b->name()}, {"digest", m->image_digest}});

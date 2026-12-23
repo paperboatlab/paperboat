@@ -1354,6 +1354,11 @@
       "title": "{runtime} can't run here, as {why}"
     },
     {
+      "id": "paperboat.msg.not-on-path",
+      "kind": "message",
+      "title": "paperboatd didn't find {program} on its PATH: run `paperboat daemon stop`, then try again"
+    },
+    {
       "id": "paperboat.msg.runtimes-running",
       "kind": "message",
       "title": "{running} in paperboatd: it keeps running"
