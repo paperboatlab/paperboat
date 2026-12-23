@@ -34,37 +34,13 @@ std::string this_person() {
   return user.empty() || host.empty() ? "unknown" : user + "@" + host;
 }
 
-// One key a meta change changed: where it is in the manifest, and the word a mark's summary names it by.
-struct Changed {
-  KeyPath path;
-  std::string word;
-};
-
-const Value* find_at(const Value& table, const KeyPath& path) {
-  const Value* v = &table;
-  for (const auto& key : path) {
-    if (!v->is_table()) return nullptr;
-    v = v->find(key);
-    if (!v) return nullptr;
-  }
-  return v;
-}
-
-// Sets the key at `path`, the tables on the way added.
-void set_at(Value& table, const KeyPath& path, Value value) {
-  Value* v = &table;
-  for (std::size_t i = 0; i + 1 < path.size(); ++i) v = &v->get_or_add(path[i], Value::table());
-  v->set(path.back(), std::move(value));
-}
-
-// Removes the key at `path`, and the tables on the way that it leaves empty.
-void erase_at(Value& table, const KeyPath& path, std::size_t from = 0) {
+void erase_from(Value& table, const KeyPath& path, std::size_t from) {
   if (from + 1 == path.size()) {
     table.erase(path[from]);
     return;
   }
   if (Value* v = table.find(path[from]); v && v->is_table()) {
-    erase_at(*v, path, from + 1);
+    erase_from(*v, path, from + 1);
     if (v->size() == 0) table.erase(path[from]);
   }
 }
@@ -98,9 +74,41 @@ std::string changed_summary(const std::string& summary, const std::vector<Change
   return out;
 }
 
-// The meta mark for `changed`, whose old values are `was`'s: the last mark's when that is a meta mark of the same app
-// and person, which then keeps the oldest values of both (container.md 2.8), else a new one. `parts` gets the undo
-// parts to write. Returns the mark's number.
+}  // namespace
+
+const Value* find_at(const Value& table, const KeyPath& path) {
+  const Value* v = &table;
+  for (const auto& key : path) {
+    if (!v->is_table()) return nullptr;
+    v = v->find(key);
+    if (!v) return nullptr;
+  }
+  return v;
+}
+
+void set_at(Value& table, const KeyPath& path, Value value) {
+  Value* v = &table;
+  for (std::size_t i = 0; i + 1 < path.size(); ++i) v = &v->get_or_add(path[i], Value::table());
+  v->set(path.back(), std::move(value));
+}
+
+void erase_at(Value& table, const KeyPath& path) { erase_from(table, path, 0); }
+
+std::string fragment_of(Value fragment, const Value& was, const std::vector<Changed>& changed, const Kind* kind) {
+  Value absent = fragment.find("absent") ? *fragment.find("absent") : Value::array();
+  for (const auto& ch : changed) {
+    const std::string name = dotted(ch.path);
+    const bool recorded = find_at(fragment, ch.path) || std::any_of(absent.items().begin(), absent.items().end(),
+                                                                    [&](const Value& v) { return v == Value(name); });
+    if (recorded) continue;
+    if (const Value* old = find_at(was, ch.path)) set_at(fragment, ch.path, *old);
+    else absent.push_back(name);
+  }
+  if (absent.size() > 0) fragment.set("absent", std::move(absent));
+  return dump_fragment(fragment, kind);
+}
+
+// A meta mark merged with the one before keeps the oldest values of both (container.md 2.8).
 int meta_mark(const Container& c, Value& manifest, const Value& was, const std::vector<Changed>& changed,
               const Change& change, std::map<std::string, NewPart>& parts) {
   Value& edits = manifest.get_or_add("edit", Value::array());
@@ -123,18 +131,8 @@ int meta_mark(const Container& c, Value& manifest, const Value& was, const std::
   }
   const std::size_t n = merge ? edits.size() : edits.size() + 1;
 
-  Value absent = fragment.find("absent") ? *fragment.find("absent") : Value::array();
-  for (const auto& ch : changed) {
-    const std::string name = dotted(ch.path);
-    const bool recorded = find_at(fragment, ch.path) || std::any_of(absent.items().begin(), absent.items().end(),
-                                                                    [&](const Value& v) { return v == Value(name); });
-    if (recorded) continue;
-    if (const Value* old = find_at(was, ch.path)) set_at(fragment, ch.path, *old);
-    else absent.push_back(name);
-  }
-  if (absent.size() > 0) fragment.set("absent", std::move(absent));
   parts[record_path(n)] = {record(kept_path(n)), "application/x-ndjson", "undo"};
-  parts[kept_path(n)] = {dump_fragment(fragment, c.kind_spec), "application/toml", "undo"};
+  parts[kept_path(n)] = {fragment_of(std::move(fragment), was, changed, c.kind_spec), "application/toml", "undo"};
 
   if (merge) {
     Value& e = edits.items()[n - 1];
@@ -153,8 +151,6 @@ int meta_mark(const Container& c, Value& manifest, const Value& was, const std::
   }
   return static_cast<int>(n);
 }
-
-}  // namespace
 
 Change filled(Change change) {
   if (change.app.empty()) change.app = "script";

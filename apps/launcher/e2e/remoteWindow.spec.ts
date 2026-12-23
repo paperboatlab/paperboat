@@ -54,6 +54,17 @@ const openWindow = async (path: string) => {
   return w;
 };
 const strip = (w: Page) => w.locator('paperboat-strip');
+/** A key of the strip that closes its own window: the window can be gone while the click is still under way. */
+async function closing(w: Page, name: string) {
+  const closed = w.waitForEvent('close');
+  await strip(w)
+    .getByRole('button', {name})
+    .click()
+    .catch((e: unknown) => {
+      if (!String(e).includes('has been closed')) throw e;
+    });
+  await closed;
+}
 const keys = (w: Page) =>
   strip(w)
     .locator('button')
@@ -138,9 +149,7 @@ test("a page that draws no window keys gets the Launcher's, above it", async () 
   await w.reload();
   await expect(strip(w)).toHaveCount(1);
   if (process.platform === 'darwin') return void (await w.close());
-  const closed = w.waitForEvent('close');
-  await strip(w).getByRole('button', {name: 'Close'}).click();
-  await closed;
+  await closing(w, 'Close');
 });
 
 test('the sign-in page has Cancel beside the keys', async () => {
@@ -153,12 +162,7 @@ test('the sign-in page has Cancel beside the keys', async () => {
   expect(await keys(w)).toEqual(['Cancel', ...windowKeys]);
   // no scroll bar for the strip
   expect(await w.evaluate(() => document.scrollingElement!.scrollHeight - innerHeight)).toBeLessThanOrEqual(0);
-  const closed = w.waitForEvent('close');
-  await strip(w)
-    .getByRole('button', {name: 'Cancel'})
-    .click()
-    .catch(() => {}); // the window goes with the click, which may still be under way
-  await closed;
+  await closing(w, 'Cancel');
 });
 
 test("a page that fails to load still has the window's keys", async () => {

@@ -169,6 +169,74 @@ struct ResultsPatch {
 int patch_results(const std::filesystem::path& source, const std::filesystem::path& target, const ResultsPatch& patch,
                   const Change& change = {}, Form form = Form::zip);
 
+// Which rows of a table an edit means: these (0-based, below the header), or every row with from <= t <= to.
+struct RowSelection {
+  std::vector<std::size_t> rows = {};
+  std::optional<std::pair<double, double>> range = {};
+};
+
+// The operations an edit is made of (results.md "Edits"). A table is named by its id, a column by its header
+// (motor.w, pos[2]). An edit never changes a `t` column.
+struct SetCells {
+  std::string table, column;
+  RowSelection at = {};
+  std::vector<Datum> values = {};  // one for each row, in the rows' order; or `value` for every one of them
+  std::optional<Datum> value = {};
+};
+struct ClearCells {  // to missing
+  std::string table, column;
+  RowSelection at = {};
+};
+struct DeleteRows {
+  std::string table;
+  RowSelection at = {};
+};
+struct AddSignal {  // its columns at the table's end
+  std::string table;
+  Value signal = {};                            // its [[results.signal]] entry
+  std::vector<std::vector<Datum>> values = {};  // each row's elements, row-major; one for a scalar
+};
+struct RemoveSignal {
+  std::string signal;
+};
+struct SetSignal {  // the keys given are set, an empty one removed
+  std::string signal;
+  std::optional<std::string> name = {}, unit = {}, display_unit = {}, description = {};
+};
+struct SetParameter {  // the value of parameters.csv's row of this name
+  std::string name;
+  Datum value = {};
+};
+struct PutPart {  // an extra part (a note, an attachment) added or replaced
+  std::string path, type, role, text;
+};
+struct RemovePart {
+  std::string path;
+};
+using ResultsOp = std::variant<SetCells, ClearCells, DeleteRows, AddSignal, RemoveSignal, SetSignal, SetParameter,
+                               PutPart, RemovePart>;
+
+struct ResultsEdit {
+  std::vector<ResultsOp> ops = {};
+  std::string summary = {};  // by default the ops' words (results.md "Edits")
+};
+// `source` written as `target` (the same path is fine) with the ops made, in their order, in one rewrite that leaves
+// one mark (container.md 2.8): `data` when a table, a parameter, a signal or a unit changed, else `parts` or `meta`.
+// What it replaced is kept in edits/ so it can be undone; the first edit to replace more than half of a table keeps
+// that table whole instead. Returns the mark's number, 0 when nothing differs (and then a `target` that is the source
+// is not written). Invalid for an op that can't apply, and then nothing is written; a file still being written, or
+// stopped, is refused.
+int edit_results(const std::filesystem::path& source, const std::filesystem::path& target, const ResultsEdit& edit,
+                 const Change& change = {}, Form form = Form::zip);
+
+// `source` written as `target` (the same path is fine) with what mark `mark` replaced put back, or with `mark` 0 what
+// the newest mark in force that is not an undo replaced. It leaves a mark of its own (`undo`), so undoing that one is
+// a redo (container.md 2.8). Returns the new mark's number. Invalid when there is no such mark; Conflict when it may
+// not be undone or a part has changed since; and then nothing is written. A file still being written, or stopped, is
+// refused.
+int undo_results(const std::filesystem::path& source, const std::filesystem::path& target, int mark = 0,
+                 const Change& change = {}, Form form = Form::zip);
+
 // Some of a results file: the paperboat-ui kit's resultsSubset (Export › Results), and Simplicial's Save results.
 struct ResultsSubset {
   std::optional<std::vector<std::string>> signals = {};  // the signals kept, by id; nullopt: every one

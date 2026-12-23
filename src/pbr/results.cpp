@@ -311,11 +311,6 @@ std::string cell_text(const Datum& d, const std::string& type) {
   throw Error("a value that is not " + type);
 }
 
-Cell to_cell(const Datum& d, const std::string& type) {
-  if (std::holds_alternative<std::monostate>(d)) return std::nullopt;
-  return cell_text(d, type);
-}
-
 std::string source_copy(const std::string& path) {
   std::string out = "sources/";
   std::size_t start = 0;
@@ -339,6 +334,11 @@ bool uses_results_1_1(const Value& manifest) {
 }
 
 }  // namespace
+
+Cell to_cell(const Datum& d, const std::string& type) {
+  if (std::holds_alternative<std::monostate>(d)) return std::nullopt;
+  return cell_text(d, type);
+}
 
 void make_doubles(Value& m) {
   Value* section = m.find("results");

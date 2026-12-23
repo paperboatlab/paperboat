@@ -220,7 +220,12 @@ below the header, or a time range `from` to `to` (inclusive), which selects ever
 | `put_part` (`path`, `type`, `role`, `text`), `remove_part` (`path`) | an extra part; `role` one of the kind's `extra_roles` | `Added part notes/spike.md`, `Replaced part …`, `Removed part …` |
 
 An op's values are the table's own: a number as the column's type says (container.md 3.3), `null` for missing; an
-edit never changes a `t` column and never makes a table's rows out of time order. A `summary` the caller doesn't
+edit never changes a `t` column and never makes a table's rows out of time order. An op that selects no row,
+names a row twice, or puts or removes a part the edit already changed can't apply; a `set_signal` with an empty
+value removes the key. Only the keys that differ once every op is made are named. An edit that leaves everything as it
+was leaves no mark. One of only quiet changes is
+`parts` when it adds, replaces or removes an extra part, else `meta`; a `meta` edit with a `summary` of its own is
+a mark of its own. A `summary` the caller doesn't
 give is the words above, `1 value` for one and `n values` for more, the ops' words joined with `; `. A `meta` mark's
 is `Changed ` and what it changed, joined with `, `: `title`, `description`, `views`, `<app> extension`, `name of
 motor.w` (a merged mark names each once, in the order first changed). A subset's is `Subset of <path>: <signal
@@ -231,7 +236,8 @@ ids, joined with ", ">`, then `; t <from> to <to>` when it has a range, then `; 
 it changed, replaced, deleted or put back (read from the rows as they were for a deleted row, else as they are
 after). An edit that adds or removes a signal changes every row of its table. A table with no rows has none.
 
-**What an edit keeps.** The undo records (container.md 2.8) in `edits/<n>.ndjson`, written in the reverse order
+**What an edit keeps.** A replaced or removed extra part is kept in `edits/<n>/<its path>` and put back by a
+`put`. The undo records (container.md 2.8) in `edits/<n>.ndjson`, written in the reverse order
 of the ops they put back; a table kept whole has its one `restore` after the others, and the `manifest` record
 comes last. The records of this kind, every `part` a table's or `parameters.csv`'s path, cells as the column's text
 (a double spelt as container.md 3.3), `null` for a missing cell, `""` for an empty text. A list of rows (`rows`

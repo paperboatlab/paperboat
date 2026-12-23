@@ -221,6 +221,40 @@ TEST_CASE("module build takes a C++ station's folder (pb#300)", "[cli]") {
   CHECK_THAT(cli({"module", "build"}).stderr_text, ContainsSubstring("which station folder?"));
 }
 
+TEST_CASE("module build takes files of the station's folder alone: a link that leads out is refused by name", "[cli]") {
+  const fs::path lab = kHome / "links-out";
+  fs::create_directories(lab / "far");
+  std::ofstream(lab / "outside.hpp") << "#pragma once\n";
+  std::ofstream(lab / "far" / "other.hpp") << "#pragma once\n";
+  // each way out: main.cpp, a file of domain/, a folder in it, domain/ itself, and one met through a link that stays in
+  struct Way {
+    const char* name;
+    const char* link;
+    fs::path to;
+    const char* said;
+  };
+  for (const auto& w : {Way{"main", "main.cpp", lab / "outside.hpp", "main.cpp"}, Way{"file", "domain/model.hpp", "../../outside.hpp", "domain/model.hpp"},
+                        Way{"folder", "domain/more", "../../far", "domain/more"}, Way{"domain", "domain", lab / "far", "domain"},
+                        Way{"through", "parts/model.hpp", "../../outside.hpp", "domain/parts/model.hpp"}}) {
+    const fs::path station = lab / w.name;
+    fs::create_directories(station);
+    if (std::string(w.link) != "main.cpp") std::ofstream(station / "main.cpp") << "int main() {}\n";
+    if (std::string(w.link) != "domain") fs::create_directories(station / "domain");
+    if (std::string(w.name) == "through") {
+      fs::create_directories(station / "parts");
+      fs::create_directory_symlink("../parts", station / "domain" / "parts");
+    }
+    fs::create_symlink(w.to, station / w.link);
+    const auto r = cli({"module", "build", station.string()});
+    INFO(w.name << ": " << r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(std::string(w.said) + " is a link that leads out of the station's folder"));
+    CHECK_FALSE(fs::exists(station / "build-wasm"));
+  }
+  CHECK((!fs::exists(kHome / "tmp") || fs::is_empty(kHome / "tmp")));  // nothing of the copy is left
+  fs::remove_all(lab);
+}
+
 // Simplicial's QA B2: a module built in the r2 build image counted as current after an upgrade to r3, as nothing said
 // which image built it. `module toolkits` names the digest of the image a build uses now, and `module build` writes the
 // one it built in to station.wasm.json, so Simplicial builds a module from another image again.

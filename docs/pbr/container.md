@@ -342,9 +342,9 @@ The keys, in this order (a writer keeps unknown keys, 5.1):
   under its 1 MiB: the earlier mark's `at`, `app_version` and `via` take the later edit's, its `summary` names
   every key changed, and its undo part keeps the oldest values (below).
 
-**Undo.** Every mark but a `subset` can be undone, and an undo is itself a mark (`what = "undo"`), so it keeps
-what it replaced too and can be undone (a redo). A mark is *in force* unless a later mark in force names it in
-`undoes`. A mark can be undone when it is in force and every mark after it that is in force is an undo; an undo
+**Undo.** Every mark but a `subset` and one without `undo` can be undone, and an undo is itself a mark
+(`what = "undo"`), so it keeps what it replaced too and can be undone (a redo). A mark is *in force* unless a later
+mark in force names it in `undoes`. A mark can be undone when it is in force and every mark after it that is in force is an undo; an undo
 can be undone when no mark after it is in force. A writer refuses (`conflict`) anything else, and anything whose
 parts no longer have the hash `after` says. Nothing is ever deleted: the marks and the `edits/` parts stay, so
 the run's own data can always be rebuilt by undoing every edit, newest first.
@@ -356,7 +356,7 @@ undo. Each object starts with `do`, the kind's spec lists the ones it has; the c
 | Object | Does |
 | --- | --- |
 | `{"do":"restore","part":P,"from":F}` | replaces the part `P` with the kept copy `F` (an `edits/<n>/…` part: the part as it was before the edit) |
-| `{"do":"put","part":P,"from":F,"type":T,"role":R}` | puts back a part the edit removed, from the kept copy `F` |
+| `{"do":"put","part":P,"from":F,"type":T,"role":R}` | puts back a part the edit removed or replaced, with the type and role it had, from the kept copy `F` |
 | `{"do":"remove","part":P}` | removes a part the edit added |
 | `{"do":"manifest","from":F}` | puts back the manifest keys the edit changed, from the kept fragment `F` |
 

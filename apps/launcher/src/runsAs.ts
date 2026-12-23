@@ -10,19 +10,21 @@ import type {Runtime} from '@paperboat/client/browser';
 // host's program there. PAPERBOAT_BACKENDS=native leaves native alone in it, whatever engines are here.
 const ORDER = ['podman', 'docker', 'native']; // paperboatd's own, when it doesn't say
 
-export function runsAs(r: Runtime, order: string[] = ORDER): string {
-  for (const name of order) {
+export function runsOn(r: Runtime, order: string[] = ORDER): string | undefined {
+  return order.find(name => {
     const b = r.backends?.[name];
-    if (!b || b.sessions === false || !b.usable) continue;
-    if (name === 'native') {
-      if (!b.ready) continue;
-      return b.version ? `${b.version} · native` : 'native';
-    }
-    if (b.ready) return `${r.version} · ready`;
-    if (b.starts_machine) return `${r.version} · starts its machine`; // whether its image is there isn't known
-    return `${r.version} · not pulled`;
-  }
-  return `${r.version} · no backend`;
+    return b && b.sessions !== false && b.usable && (name !== 'native' || b.ready);
+  });
+}
+
+export function runsAs(r: Runtime, order: string[] = ORDER): string {
+  const name = runsOn(r, order);
+  const b = name ? r.backends[name] : undefined;
+  if (!b) return `${r.version} · no backend`;
+  if (name === 'native') return b.version ? `${b.version} · native` : 'native';
+  if (b.ready) return `${r.version} · ready`;
+  if (b.starts_machine) return `${r.version} · starts its machine`; // whether its image is there isn't known
+  return `${r.version} · not pulled`;
 }
 
 /** An app card's runtime ("python@3.12"): what runs it here, as runsAs says; as the app pins it until paperboatd said. */
