@@ -141,7 +141,10 @@ test('the Board: run the pendulum, drag θ and Figure 1 to a Board, split, pin, 
   const page = await openFolder(launcher, await open('julix'), dir);
   if (/nightly/.test(version)) test.skip(!(await page.locator('.bar .board-key').count()), `Julix ${version} was built before the Board`);
   await expect(page.locator('.bar .board-key')).toBeVisible();
-  await expect(page.getByRole('region', {name: 'Console'})).not.toContainText('Julia is starting', {timeout: warm() ? 300_000 : 900_000});
+  // Julix calls its console REPL from 0.10.0
+  await expect(page.getByRole('region', {name: /^(Console|REPL)$/})).not.toContainText('Julia is starting', {
+    timeout: warm() ? 300_000 : 900_000,
+  });
 
   // run it: the Figure pane appears by itself with Figure 1, θ and ω are in the Variables tab
   await page.getByRole('treeitem', {name: 'pendulum.jl'}).click();
