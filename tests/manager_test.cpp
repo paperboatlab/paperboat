@@ -2036,7 +2036,10 @@ TEST_CASE("exec transport: a relaying backend's session is reached through its r
   o.ipc = fs::path("/tmp") / ("pb-relay-ipc-" + std::to_string(::getpid()));  // short enough for a socket, as paperboatd's
   Manager manager(std::move(c), std::move(b), o);
 
-  const json lease = manager.acquire({.runtime = "relayed", .mode = "session"}, 1);
+  AcquireRequest asked;
+  asked.runtime = "relayed";
+  asked.mode = "session";
+  const json lease = manager.acquire(asked, 1);
   CHECK(podman.relayed.begin()->second);
   const fs::path outer = fs::path(lease["ipc"].get<std::string>()) / "runtime.sock";
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -2079,7 +2082,9 @@ TEST_CASE("exec transport: a relaying backend's session is reached through its r
   ::close(listen_fd);
   CHECK_FALSE(fs::exists(outer));
 
-  const json exec = manager.acquire({.runtime = "relayed", .mode = "exec", .command = {"true"}}, 2);
+  asked.mode = "exec";
+  asked.command = {"true"};
+  const json exec = manager.acquire(asked, 2);
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
   CHECK_FALSE(fs::exists(fs::path(exec["ipc"].get<std::string>()) / "runtime.sock"));  // an exec lease has no socket
   manager.release(exec["id"], 2);
