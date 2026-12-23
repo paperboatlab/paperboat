@@ -308,13 +308,84 @@ std::optional<double> opt_double(const ojson& row, const char* key) {
   return from_bits(row[key].get<std::string>());
 }
 
+// Who a write case's change is by: the writer of input.json, the app and note of the change itself.
+pbr::Change change_of(const ojson& given, const ojson& what) {
+  pbr::Change by;
+  by.app = what.at("app").get<std::string>();
+  by.app_version = what.value("app_version", "");
+  by.note = what.value("note", "");
+  by.via = given.at("writer").at("via").get<std::string>();
+  by.by = given.at("writer").at("by").get<std::string>();
+  by.at = given.at("writer").at("at").at("datetime").get<std::string>();
+  return by;
+}
+
+// An edit's value and rows as a write case gives them.
+pbr::Datum given_datum(const ojson& v) {
+  if (v.is_null()) return {};
+  if (v.is_object()) return from_bits(v.at("f64").get<std::string>());
+  if (v.is_boolean()) return v.get<bool>();
+  if (v.is_number_integer()) return v.get<std::int64_t>();
+  return v.get<std::string>();
+}
+
+pbr::ResultsOp given_op(const ojson& op) {
+  const std::string name = op.at("op").get<std::string>();
+  pbr::RowSelection at;
+  if (op.contains("rows")) at.rows = op["rows"].get<std::vector<std::size_t>>();
+  if (name == "set") {
+    pbr::SetCells set{.table = op.at("table"), .column = op.at("column"), .at = at};
+    for (const auto& v : op.at("values")) set.values.push_back(given_datum(v));
+    return set;
+  }
+  if (name == "clear") return pbr::ClearCells{.table = op.at("table"), .column = op.at("column"), .at = at};
+  if (name == "delete_rows") return pbr::DeleteRows{.table = op.at("table"), .at = at};
+  FAIL("a write case's op this test does not know: " << name);
+  return pbr::RemovePart{};
+}
+
 void write_case(const fs::path& c, const fs::path& out, pbr::Form form) {
   const auto given = read_json<ojson>(c / "input.json");
-  if (fs::exists(c / "source")) {  // a rewrite
+  const fs::path source = c / (form == pbr::Form::folder ? "source" : "source.pbr");
+  if (given.contains("patch")) {
+    const auto& what = given["patch"];
+    pbr::ResultsPatch patch;
+    if (what.contains("title")) patch.title = what["title"].get<std::string>();
+    if (what.contains("description")) patch.description = what["description"].get<std::string>();
+    if (what.contains("views")) patch.views = from_json(what["views"]).items();
+    CHECK(pbr::patch_results(source, out, patch, change_of(given, what), form) > 0);
+    return;
+  }
+  if (given.contains("edit")) {
+    const auto& what = given["edit"];
     pbr::ResultsEdit edit;
-    if (given.contains("title")) edit.title = given["title"].get<std::string>();
-    if (given.contains("add_view")) edit.add_view = from_json(given["add_view"]);
-    pbr::rewrite_results(c / (form == pbr::Form::folder ? "source" : "source.pbr"), out, edit, form);
+    edit.summary = what.value("summary", "");
+    for (const auto& op : what.at("ops")) edit.ops.push_back(given_op(op));
+    CHECK(pbr::edit_results(source, out, edit, change_of(given, what), form) > 0);
+    return;
+  }
+  if (given.contains("subset")) {
+    const auto& what = given["subset"];
+    pbr::ResultsSubset subset;
+    subset.signals = what.at("signals").get<std::vector<std::string>>();
+    subset.range = std::pair{from_bits(what.at("range")[0]["f64"].get<std::string>()),
+                             from_bits(what.at("range")[1]["f64"].get<std::string>())};
+    subset.parameters = what.value("parameters", true);
+    subset.change = change_of(given, what);
+    subset.from = what.at("from").at("path").get<std::string>();
+    pbr::subset_results(source, out, subset, form);
+    return;
+  }
+  if (fs::exists(c / "source")) {  // a rewrite: what is changed, and the rest kept
+    pbr::rewrite(
+        source, out,
+        [&](pbr::Value& m) {
+          m.set("title", given.at("title").get<std::string>());
+          m.get_or_add("results", pbr::Value::table())
+              .get_or_add("view", pbr::Value::array())
+              .push_back(from_json(given.at("add_view")));
+        },
+        {}, form);
     return;
   }
   const pbr::Value manifest = from_json(given["manifest"]);
@@ -490,8 +561,7 @@ TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {
   int n = 0;
   for (const auto& [name, c] : cases("write")) {
     const auto given = read_json<json>(c / "input.json");
-    if (given.contains("edit") || given.contains("patch") || given.contains("undo") || given.contains("subset"))
-      continue;  // container 1.1's edit mark: this library does not write it yet (stage 12's cases)
+    if (given.contains("undo")) continue;  // an edit's undo: not written yet
     const auto want = files_of(c / "folder");
     for (const auto form : {pbr::Form::folder, pbr::Form::zip}) {
       const std::string form_name = form == pbr::Form::folder ? "folder" : "zip";
@@ -518,7 +588,7 @@ TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {
     }
     ++n;
   }
-  CHECK(n >= 11);
+  CHECK(n >= 16);
 }
 
 TEST_CASE("pbr: a writer appends rows as it goes, and a crash leaves a readable folder", "[pbr]") {
@@ -559,6 +629,331 @@ TEST_CASE("pbr: a writer appends rows as it goes, and a crash leaves a readable 
   for (const auto& [p, status] : r.check()) CHECK(status == "ok");
 }
 
+namespace {
+
+// A small results file with a title, two signals and a parameter, saved at `path`.
+void write_small(const fs::path& path, pbr::Form form = pbr::Form::zip) {
+  pbr::Value m;
+  m.set("created", pbr::Value::datetime("2026-12-09T14:42:09Z"));
+  m.set("title", "A run");
+  pbr::Value x, v, results;
+  x.set("id", "x");
+  x.set("table", "main");
+  v.set("id", "v");
+  v.set("table", "main");
+  results.set("signal", pbr::Value::array({x, v}));
+  m.set("results", results);
+  pbr::ResultsWriter w(path, m);
+  auto& main = w.open_table("main", {"t", "x", "v"});
+  for (int i = 0; i < 4; ++i) main.append({i * 0.5, i * 1.0, i * 2.0});
+  w.parameters({{.kind = "variable", .name = "k", .value = 2.0}});
+  w.close(form);
+}
+
+std::vector<std::string> hidden_in(const fs::path& folder) {
+  std::vector<std::string> names;
+  for (const auto& e : fs::directory_iterator(folder))
+    if (e.path().filename().string().front() == '.') names.push_back(e.path().filename().string());
+  return names;
+}
+
+pbr::Change by(const std::string& app, const std::string& who, const std::string& at) {
+  pbr::Change c;
+  c.app = app;
+  c.by = who;
+  c.at = at;
+  return c;
+}
+
+}  // namespace
+
+TEST_CASE("pbr: meta changes in a row by one app and person are one mark that keeps the oldest values", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  pbr::ResultsPatch patch;
+  patch.title = "First";
+  CHECK(pbr::patch_results(file, file, patch, by("articula", "a@one", "2026-12-14T10:00:00Z")) == 1);
+  patch.title = "Second";
+  patch.description = "Words";
+  CHECK(pbr::patch_results(file, file, patch, by("articula", "a@one", "2026-12-14T11:00:00Z")) == 1);
+  {
+    const auto r = pbr::Results::open(file);
+    CHECK(r.manifest().at("version").as_string() == "1.1");
+    CHECK(r.manifest().at("title").as_string() == "Second");
+    const auto marks = pbr::marks(r.manifest());
+    REQUIRE(marks.size() == 1);
+    CHECK(marks[0].what == "meta");
+    CHECK(!pbr::edited(marks));  // a title or a description does not make a file Edited
+    CHECK(marks[0].entry->at("summary").as_string() == "Changed title, description");
+    CHECK(marks[0].entry->at("at").as_string() == "2026-12-14T11:00:00Z");
+    CHECK(marks[0].entry->at("via").as_string().starts_with("c++"));  // a library alone
+    CHECK(r.container.read("edits/1/manifest.toml") == "absent = [\"description\"]\ntitle = \"A run\"\n");
+    for (const auto& [part, status] : r.check()) CHECK(status == "ok");
+  }
+  // another person, or another app, gets a mark of their own
+  patch.title = "Third";
+  CHECK(pbr::patch_results(file, file, patch, by("articula", "b@two", "2026-12-14T12:00:00Z")) == 2);
+  patch.title = "Fourth";
+  CHECK(pbr::patch_results(file, file, patch, by("simplicial", "b@two", "2026-12-14T13:00:00Z")) == 3);
+  const auto r = pbr::Results::open(file);
+  CHECK(r.container.read("edits/2/manifest.toml") == "title = \"Second\"\n");
+  CHECK(r.container.read("edits/3.ndjson") == "{\"do\":\"manifest\",\"from\":\"edits/3/manifest.toml\"}\n");
+  CHECK(hidden_in(tmp.path).empty());
+}
+
+TEST_CASE("pbr: a change that changes nothing writes nothing; an empty title removes it", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  const std::string before = slurp(file);
+  const auto written = fs::last_write_time(file);
+  pbr::ResultsPatch same;
+  same.title = "A run";
+  same.description = "";
+  same.views = std::vector<pbr::Value>{};
+  CHECK(pbr::patch_results(file, file, same) == 0);
+  CHECK(slurp(file) == before);
+  CHECK((fs::last_write_time(file) == written));  // libc++ can't print a file time
+  pbr::ResultsPatch none;
+  none.title = "";
+  CHECK(pbr::patch_results(file, file, none) == 1);
+  const auto r = pbr::Results::open(file);
+  CHECK(!r.manifest().contains("title"));
+  CHECK(r.container.read("edits/1/manifest.toml") == "title = \"A run\"\n");
+  // who and when, filled in
+  const auto& mark = r.manifest().at("edit").items().at(0);
+  CHECK(mark.at("app").as_string() == "script");
+  CHECK((mark.at("by").as_string() == "unknown" || mark.at("by").as_string().find('@') != std::string::npos));
+  CHECK(mark.at("at").as_string().ends_with("Z"));
+}
+
+TEST_CASE("pbr: a saved file written again is not held up by a folder a stopped write left", "[pbr][edit]") {
+  TempDir tmp;
+  for (const auto form : {pbr::Form::zip, pbr::Form::folder}) {
+    DYNAMIC_SECTION((form == pbr::Form::zip ? "zip" : "folder")) {
+      const fs::path file = tmp.path / "a.pbr";
+      write_small(file, form);
+      fs::create_directories(tmp.path / ".a.pbr.writing");  // a run of the same name that stopped
+      fs::permissions(file, fs::perms::owner_all, fs::perm_options::replace);
+      pbr::ResultsPatch patch;
+      patch.title = "Kept";
+      CHECK(pbr::patch_results(file, file, patch, {}, form) == 1);
+      CHECK(pbr::Results::open(file).manifest().at("title").as_string() == "Kept");
+      CHECK(fs::is_directory(file) == (form == pbr::Form::folder));
+      CHECK(fs::status(file).permissions() == fs::perms::owner_all);  // who may read it stays
+      CHECK(hidden_in(tmp.path) == std::vector<std::string>{".a.pbr.writing"});  // the stopped run's is left alone
+    }
+  }
+}
+
+TEST_CASE("pbr: a file still being written is not changed", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  pbr::Value m;
+  m.set("created", pbr::Value::datetime("2026-12-09T14:42:09Z"));
+  pbr::Value results;
+  results.set("signal", pbr::Value::array());
+  m.set("results", results);
+  pbr::ResultsWriter w(tmp.path / "run.pbr", m);
+  pbr::ResultsPatch patch;
+  patch.title = "No";
+  CHECK_THROWS_AS(pbr::patch_results(tmp.path / ".run.pbr.writing", tmp.path / "b.pbr", patch), pbr::Error);
+  CHECK(!fs::exists(tmp.path / "b.pbr"));
+  w.abort();
+}
+
+TEST_CASE("pbr: a subset that keeps everything is a copy, with no mark of its own", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr", copy = tmp.path / "b.pbr";
+  write_small(file);
+  pbr::ResultsPatch patch;
+  patch.title = "Kept";
+  pbr::patch_results(file, file, patch);
+  pbr::subset_results(file, copy, {.signals = std::vector<std::string>{"x", "v"}, .drop_parameters = {"setting"}});
+  const auto r = pbr::Results::open(copy);
+  CHECK(pbr::marks(r.manifest()).size() == 1);
+  CHECK(r.container.has("edits/1.ndjson"));
+  CHECK(r.manifest().at("edit").items().at(0).contains("undo"));
+  CHECK(r.manifest().at("created").as_string() == "2026-12-09T14:42:09Z");
+  // one signal left out: its own mark, and what the earlier one replaced is gone
+  const fs::path some = tmp.path / "c.pbr";
+  pbr::subset_results(file, some, {.signals = std::vector<std::string>{"x"}});
+  const auto s = pbr::Results::open(some);
+  const auto marks = pbr::marks(s.manifest());
+  REQUIRE(marks.size() == 2);
+  CHECK(marks[1].what == "subset");
+  CHECK(pbr::edited(marks));
+  CHECK(marks[1].entry->at("summary").as_string() == "Subset of a.pbr: x");
+  CHECK(!marks[1].entry->contains("spans"));
+  CHECK(!s.manifest().at("edit").items().at(0).contains("undo"));
+  CHECK(!s.container.has("edits/1.ndjson"));
+  CHECK(s.parameters().size() == 1);
+}
+
+namespace {
+
+// One edit of `file` in place, by the same person each time.
+int edit(const fs::path& file, std::vector<pbr::ResultsOp> ops, const std::string& summary = {}) {
+  return pbr::edit_results(file, file, {.ops = std::move(ops), .summary = summary},
+                           by("articula", "a@one", "2026-12-14T10:00:00Z"));
+}
+
+const pbr::Value& mark_of(const pbr::Results& r, std::size_t n) { return r.manifest().at("edit").items().at(n - 1); }
+
+std::vector<std::string> strings_of(const pbr::Value& list) {
+  std::vector<std::string> out;
+  for (const auto& v : list.items()) out.push_back(v.as_string());
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("pbr: an edit keeps what it replaced, in the reverse order of its ops", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);  // t 0, 0.5, 1, 1.5; x 0..3; v 0, 2, 4, 6; k = 2
+
+  // a value for every row of a time range, one row deleted, a parameter
+  CHECK(edit(file, {pbr::SetCells{.table = "main", .column = "x", .at = {.range = std::pair{0.5, 1.0}}, .value = 9.0},
+                    pbr::DeleteRows{.table = "main", .at = {.rows = {0}}},
+                    pbr::SetParameter{.name = "k", .value = 3.5}}) == 1);
+  {
+    const auto r = pbr::Results::open(file);
+    CHECK(mark_of(r, 1).at("what").as_string() == "data");
+    CHECK(mark_of(r, 1).at("summary").as_string() == "Set 2 values of x; Deleted 1 row of main; Set parameter k");
+    CHECK(strings_of(mark_of(r, 1).at("parts")) == std::vector<std::string>{"parameters.csv", "tables/main.csv"});
+    CHECK(mark_of(r, 1).at("spans").items().at(0).at("from").as_double() == 0.0);  // the deleted row's t too
+    CHECK(mark_of(r, 1).at("spans").items().at(0).at("to").as_double() == 1.0);
+    CHECK(r.table("main")->at("rows").as_int() == 3);
+    CHECK(r.parameters().at(0).value == pbr::Datum(std::string("3.5")));
+    CHECK(r.container.read("edits/1.ndjson") ==
+          "{\"do\":\"cells\",\"part\":\"parameters.csv\",\"column\":\"value\",\"rows\":[0],\"was\":[\"2\"]}\n"
+          "{\"do\":\"rows\",\"part\":\"tables/main.csv\",\"at\":[0],\"rows\":[[\"0\",\"0\",\"0\"]]}\n"
+          "{\"do\":\"cells\",\"part\":\"tables/main.csv\",\"column\":\"x\",\"rows\":[1,2],\"was\":[\"1\",\"2\"]}\n"
+          "{\"do\":\"manifest\",\"from\":\"edits/1/manifest.toml\"}\n");
+    for (const auto& [part, status] : r.check()) CHECK(status == "ok");
+  }
+
+  // a signal added and another removed: every row changes
+  pbr::Value w;
+  w.set("id", "w");
+  w.set("shape", pbr::Value::array({pbr::Value(std::int64_t{2})}));
+  CHECK(edit(file, {pbr::AddSignal{.table = "main", .signal = w, .values = {{1.0, 2.0}, {3.0, {}}, {5.0, 6.0}}},
+                    pbr::RemoveSignal{.signal = "v"}}) == 2);
+  {
+    const auto r = pbr::Results::open(file);
+    CHECK(mark_of(r, 2).at("what").as_string() == "data");
+    CHECK(mark_of(r, 2).at("summary").as_string() == "Added signal w; Removed signal v");
+    const auto columns = r.columns("main");
+    REQUIRE(columns.size() == 4);
+    CHECK(columns[2].id == "w[1]");
+    CHECK(columns[3].values[1] == pbr::Datum());
+    CHECK(r.container.read("edits/2.ndjson") ==
+          "{\"do\":\"column\",\"part\":\"tables/main.csv\",\"column\":\"v\",\"at\":2,\"was\":[\"2\",\"4\",\"6\"]}\n"
+          "{\"do\":\"drop\",\"part\":\"tables/main.csv\",\"column\":\"w[2]\"}\n"
+          "{\"do\":\"drop\",\"part\":\"tables/main.csv\",\"column\":\"w[1]\"}\n"
+          "{\"do\":\"manifest\",\"from\":\"edits/2/manifest.toml\"}\n");
+    CHECK(mark_of(r, 2).at("spans").items().at(0).at("from").as_double() == 0.5);
+    for (const auto& [part, status] : r.check()) CHECK(status == "ok");
+  }
+
+  // a unit is data with no part changed; three rows in a row are written as a run
+  CHECK(edit(file, {pbr::SetSignal{.signal = "x", .unit = "mm"}}) == 3);
+  CHECK(edit(file, {pbr::ClearCells{.table = "main", .column = "x", .at = {.rows = {2, 0, 1}}}}, "Gap") == 4);
+  const auto r = pbr::Results::open(file);
+  CHECK(mark_of(r, 3).at("what").as_string() == "data");
+  CHECK(mark_of(r, 3).at("summary").as_string() == "Changed unit of x");
+  CHECK(!mark_of(r, 3).contains("parts"));
+  CHECK(!mark_of(r, 3).contains("spans"));
+  CHECK(mark_of(r, 4).at("summary").as_string() == "Gap");
+  CHECK(r.container.read("edits/4.ndjson") ==
+        "{\"do\":\"cells\",\"part\":\"tables/main.csv\",\"column\":\"x\",\"rows\":[[0,2]],\"was\":[\"9\",\"9\",\"3\"]}\n");
+  CHECK(hidden_in(tmp.path).empty());
+}
+
+TEST_CASE("pbr: an extra part and a signal's name are quiet edits", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  CHECK(edit(file, {pbr::PutPart{.path = "notes/spike.md", .type = "text/markdown", .role = "note", .text = "one\n"}}) == 1);
+  CHECK(edit(file, {pbr::PutPart{.path = "notes/spike.md", .type = "text/markdown", .role = "note", .text = "two\n"}}) == 2);
+  const std::string twice = slurp(file);  // put again as it is: nothing changes
+  CHECK(edit(file, {pbr::PutPart{.path = "notes/spike.md", .type = "text/markdown", .role = "note", .text = "two\n"}}) == 0);
+  CHECK(slurp(file) == twice);
+  CHECK(edit(file, {pbr::RemovePart{.path = "notes/spike.md"}}) == 3);
+  {
+    const auto r = pbr::Results::open(file);
+    CHECK(mark_of(r, 1).at("what").as_string() == "parts");
+    CHECK(mark_of(r, 1).at("summary").as_string() == "Added part notes/spike.md");
+    CHECK(strings_of(mark_of(r, 1).at("before")) == std::vector<std::string>{""});
+    CHECK(mark_of(r, 2).at("summary").as_string() == "Replaced part notes/spike.md");
+    CHECK(mark_of(r, 3).at("summary").as_string() == "Removed part notes/spike.md");
+    CHECK(strings_of(mark_of(r, 3).at("after")) == std::vector<std::string>{""});
+    CHECK(!r.container.has("notes/spike.md"));
+    CHECK(r.container.read("edits/2/notes/spike.md") == "one\n");
+    CHECK(r.container.read("edits/3/notes/spike.md") == "two\n");
+    CHECK(r.container.read("edits/1.ndjson") == "{\"do\":\"remove\",\"part\":\"notes/spike.md\"}\n");
+    CHECK(r.container.read("edits/3.ndjson") ==
+          "{\"do\":\"put\",\"part\":\"notes/spike.md\",\"from\":\"edits/3/notes/spike.md\","
+          "\"type\":\"text/markdown\",\"role\":\"note\"}\n");
+    CHECK(!pbr::edited(pbr::marks(r.manifest())));
+  }
+  // a name is a meta mark, one with a title changed just before by the same person
+  pbr::ResultsPatch patch;
+  patch.title = "Kept";
+  CHECK(pbr::patch_results(file, file, patch, by("articula", "a@one", "2026-12-14T09:00:00Z")) == 4);
+  CHECK(edit(file, {pbr::SetSignal{.signal = "x", .name = "Position"}}) == 4);
+  const auto r = pbr::Results::open(file);
+  CHECK(mark_of(r, 4).at("summary").as_string() == "Changed title, name of x");
+  CHECK(r.container.read("edits/4/manifest.toml").starts_with("title = \"A run\"\n\n[[results.signal]]\n"));
+  CHECK(r.signal("x")->at("name").as_string() == "Position");
+}
+
+TEST_CASE("pbr: an edit that can't apply, or changes nothing, writes nothing", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  const std::string before = slurp(file);
+  const pbr::RowSelection first{.rows = {0}};
+  pbr::Value x;
+  x.set("id", "x");
+  pbr::Value labelled;  // one label for two elements
+  labelled.set("id", "w");
+  labelled.set("shape", pbr::Value::array({pbr::Value(std::int64_t{2})}));
+  labelled.set("labels", pbr::Value::array({pbr::Value("a")}));
+  const pbr::SetCells fine{.table = "main", .column = "x", .at = first, .value = 5.0};
+  const std::vector<pbr::ResultsOp> wrong = {
+      pbr::SetCells{.table = "main", .column = "t", .at = first, .value = 1.0},
+      pbr::SetCells{.table = "main", .column = "y", .at = first, .value = 1.0},
+      pbr::SetCells{.table = "other", .column = "x", .at = first, .value = 1.0},
+      pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {4}}, .value = 1.0},
+      pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {1, 1}}, .value = 1.0},
+      pbr::SetCells{.table = "main", .column = "x", .at = {.range = std::pair{5.0, 6.0}}, .value = 1.0},
+      pbr::SetCells{.table = "main", .column = "x", .at = first, .values = {1.0, 2.0}},
+      pbr::SetCells{.table = "main", .column = "x", .at = first},
+      pbr::SetCells{.table = "main", .column = "x", .at = first, .value = std::string("text")},
+      pbr::AddSignal{.table = "main", .signal = x, .values = {{1.0}, {1.0}, {1.0}, {1.0}}},
+      pbr::AddSignal{.table = "main", .signal = labelled, .values = {{1.0, 1.0}, {1.0, 1.0}, {1.0, 1.0}, {1.0, 1.0}}},
+      pbr::RemoveSignal{.signal = "y"},
+      pbr::SetParameter{.name = "none", .value = 1.0},
+      pbr::PutPart{.path = "tables/main.csv", .type = "text/csv", .role = "note", .text = ""},
+      pbr::PutPart{.path = "edits/1.ndjson", .type = "text/plain", .role = "note", .text = ""},
+      pbr::PutPart{.path = "notes/a.md", .type = "text/markdown", .role = "table", .text = ""},
+      pbr::RemovePart{.path = "parameters.csv"},
+  };
+  for (std::size_t i = 0; i < wrong.size(); ++i) {
+    INFO("op " << i);
+    CHECK_THROWS_AS(edit(file, {fine, wrong[i]}), pbr::Invalid);
+  }
+  CHECK(edit(file, {pbr::SetCells{.table = "main", .column = "x", .at = first, .value = 0.0}}) == 0);
+  CHECK(edit(file, {pbr::SetSignal{.signal = "x", .unit = ""}}) == 0);
+  CHECK(edit(file, {}) == 0);
+  CHECK(slurp(file) == before);
+  CHECK(hidden_in(tmp.path).empty());
+}
+
 TEST_CASE("pbr: some of a results file, its signals and its time, the rest kept as it was", "[pbr]") {
   TempDir tmp;
   const fs::path whole = tmp.path / "whole.pbr";
@@ -585,6 +980,9 @@ TEST_CASE("pbr: some of a results file, its signals and its time, the rest kept 
   only_u.set("name", "u alone");
   only_u.set("signals", pbr::Value::array({pbr::Value("u")}));
   results.set("view", pbr::Value::array({view, only_u}));
+  pbr::Value finished;
+  finished.set("status", "finished");
+  results.set("run", finished);
   m.set("results", results);
   {
     pbr::ResultsWriter w(whole, m);
@@ -628,6 +1026,15 @@ TEST_CASE("pbr: some of a results file, its signals and its time, the rest kept 
     for (const auto& [p, status] : r.check()) CHECK(status == "ok");
   }
 
+  SECTION("the parameters left out, part and all") {
+    const fs::path bare = tmp.path / "bare.pbr";
+    pbr::subset_results(whole, bare, {.parameters = false});
+    const auto r = pbr::Results::open(bare);
+    CHECK(!r.container.has("parameters.csv"));
+    CHECK(r.manifest().at("edit").items().at(0).at("summary").as_string() ==
+          "Subset of whole.pbr: x, v, u; no parameters");
+  }
+
   SECTION("a time range, and parameters' kinds left out") {
     const fs::path part = tmp.path / "part.pbr";
     pbr::subset_results(whole, part, {.range = std::pair{0.5, 1.0}, .drop_parameters = {"variable", "prop"}});
@@ -654,6 +1061,8 @@ TEST_CASE("pbr: some of a results file, its signals and its time, the rest kept 
     const auto params = r.parameters();
     REQUIRE(params.size() == 1);
     CHECK(params[0].kind == "setting");
+    const auto& mark = r.manifest().at("edit").items().at(0);
+    CHECK(mark.at("summary").as_string() == "Subset of whole.pbr: x, v, u; t 0.5 to 1; fewer parameters");
     const auto& run = r.manifest().at("results").at("run");
     CHECK(run.at("start").as_double() == 0.5);
     CHECK(run.at("stop").as_double() == 1.0);

@@ -219,6 +219,40 @@ TEST_CASE("module build takes a C++ station's folder (pb#300)", "[cli]") {
   CHECK_THAT(cli({"module", "build"}).stderr_text, ContainsSubstring("which station folder?"));
 }
 
+TEST_CASE("module build takes files of the station's folder alone: a link that leads out is refused by name", "[cli]") {
+  const fs::path lab = kHome / "links-out";
+  fs::create_directories(lab / "far");
+  std::ofstream(lab / "outside.hpp") << "#pragma once\n";
+  std::ofstream(lab / "far" / "other.hpp") << "#pragma once\n";
+  // each way out: main.cpp, a file of domain/, a folder in it, domain/ itself, and one met through a link that stays in
+  struct Way {
+    const char* name;
+    const char* link;
+    fs::path to;
+    const char* said;
+  };
+  for (const auto& w : {Way{"main", "main.cpp", lab / "outside.hpp", "main.cpp"}, Way{"file", "domain/model.hpp", "../../outside.hpp", "domain/model.hpp"},
+                        Way{"folder", "domain/more", "../../far", "domain/more"}, Way{"domain", "domain", lab / "far", "domain"},
+                        Way{"through", "parts/model.hpp", "../../outside.hpp", "domain/parts/model.hpp"}}) {
+    const fs::path station = lab / w.name;
+    fs::create_directories(station);
+    if (std::string(w.link) != "main.cpp") std::ofstream(station / "main.cpp") << "int main() {}\n";
+    if (std::string(w.link) != "domain") fs::create_directories(station / "domain");
+    if (std::string(w.name) == "through") {
+      fs::create_directories(station / "parts");
+      fs::create_directory_symlink("../parts", station / "domain" / "parts");
+    }
+    fs::create_symlink(w.to, station / w.link);
+    const auto r = cli({"module", "build", station.string()});
+    INFO(w.name << ": " << r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(std::string(w.said) + " is a link that leads out of the station's folder"));
+    CHECK_FALSE(fs::exists(station / "build-wasm"));
+  }
+  CHECK((!fs::exists(kHome / "tmp") || fs::is_empty(kHome / "tmp")));  // nothing of the copy is left
+  fs::remove_all(lab);
+}
+
 // Simplicial's QA B2: a module built in the r2 build image counted as current after an upgrade to r3, as nothing said
 // which image built it. `module toolkits` names the digest of the image a build uses now, and `module build` writes the
 // one it built in to station.wasm.json, so Simplicial builds a module from another image again.
@@ -581,6 +615,35 @@ TEST_CASE("app.toml: an installed app's own app.toml wins over its apps.toml ent
   CHECK(other.exit_code == 2);
   CHECK_THAT(other.stderr_text, ContainsSubstring("is demo's, not other's"));
   CHECK(cli({"app", "uninstall", "demo"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+namespace {
+std::string slurp(const fs::path& f);
+}
+
+// Before apps.toml goes: what it says of an installed app whose release had no app.toml is written into the app
+TEST_CASE("app.toml: an installed release that came with none gets one, and stays known with no apps.toml", "[cli]") {
+  const fs::path data = kHome / "data", checkout = kHome / "linked-src";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47261\nopens = [\"dmo\"]\n"
+                                    << "[[apps]]\nname = \"lacks\"\nlabel = \"Lacks\"\nlaunch = \"bin/serve\"\nport = 47262\nhosts = [\"template\"]\n"
+                                    << "[[apps]]\nname = \"linked\"\nlabel = \"Linked\"\nlaunch = \"bin/serve\"\nport = 47263\n";
+  for (const fs::path& dir : {kHome / "apps" / "demo", kHome / "apps" / "lacks", checkout}) {
+    fs::create_directories(dir / "bin");
+    std::ofstream(dir / "bin" / "serve") << "";
+  }
+  for (const char* n : {"demo", "lacks"}) std::ofstream(kHome / "apps" / (std::string(n) + ".toml")) << "version = \"1.0.0\"\n";  // as a release install leaves them
+  REQUIRE(cli({"app", "install", "linked", "--from", checkout.string()}, data).ok());
+  REQUIRE(cli({"app", "list"}, data).ok());
+  CHECK(slurp(kHome / "apps" / "demo" / "app.toml").starts_with("# Written by Paperboat"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / "lacks" / "app.toml"));  // its release has no `template` kind: apps.toml still stands for it
+  CHECK_FALSE(fs::exists(checkout / "app.toml"));                  // a checkout is yours
+  std::ofstream(data / "apps.toml") << "";
+  const json demo = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demo");
+  CHECK(demo["label"] == "Demo");
+  CHECK(demo["opens"] == json::array({"dmo"}));
+  CHECK(cli({"app", "check", (kHome / "apps" / "demo").string()}, data).ok());
   fs::remove_all(kHome);
 }
 
@@ -10567,7 +10630,7 @@ void wipe_home() {
 fs::path release_apps(const std::string& app, int port) {
   const fs::path data = kHome / "data";
   fs::create_directories(data);
-  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"" << app << "\"\nrepo = \"x/" << app << "\"\nlaunch = \"bin/serve\"\nport = " << port << "\n";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"" << app << "\"\nlabel = \"" << app << "\"\nrepo = \"x/" << app << "\"\nlaunch = \"bin/serve\"\nport = " << port << "\n";
   return data;
 }
 // `app install` of <app> <version> from its GitHub release: its folder, its marker with the version, no record. The

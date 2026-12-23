@@ -1,5 +1,15 @@
 // Writing a container (container.md 1.6, 2.5, 5.1): the folder form while it writes, then the zip or the folder.
+#include <cstdio>
+#include <random>
 #include <system_error>
+
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#elif defined(__APPLE__)
+#include <stdio.h>  // renamex_np
+#endif
 
 #include "internal.hpp"
 
@@ -22,16 +32,46 @@ std::pair<std::string, std::uint64_t> hash_file(const fs::path& file) {
   return {h.hex(), n};
 }
 
+// Where a saved file is written again: hidden beside it, its own for each write, and short enough for any name.
+fs::path again_folder(const fs::path& target) {
+  std::string name = target.filename().string();
+  if (name.size() > 200) name = sha256_hex(name).substr(0, 16);
+  std::random_device random;
+  char id[9];
+  std::snprintf(id, sizeof id, "%08x", static_cast<unsigned>(random()));
+  return target.parent_path() / ("." + name + ".rewriting-" + id);
+}
+
+// Swaps two folders in one step, where the system and the file system can.
+bool exchange([[maybe_unused]] const fs::path& a, [[maybe_unused]] const fs::path& b) {
+#if defined(__linux__) && defined(SYS_renameat2)
+  constexpr unsigned kRenameExchange = 2;
+  return ::syscall(SYS_renameat2, AT_FDCWD, a.c_str(), AT_FDCWD, b.c_str(), kRenameExchange) == 0;
+#elif defined(__APPLE__)
+  return ::renamex_np(a.c_str(), b.c_str(), RENAME_SWAP) == 0;
+#else
+  return false;
+#endif
+}
+
+// A file written again keeps who may read and write it.
+void keep_permissions(const fs::path& was, const fs::path& now) {
+  std::error_code ec;
+  const auto status = fs::status(was, ec);
+  if (!ec && fs::exists(status)) fs::permissions(now, status.permissions(), ec);
+}
+
 }  // namespace
 
-Writer::Writer(const fs::path& target, Value manifest_, const Kind* kind)
-    : manifest(std::move(manifest_)), kind_(kind) {
+Writer::Writer(const fs::path& target, Value manifest_, const Kind* kind, Writing writing)
+    : manifest(std::move(manifest_)), kind_(kind), writing_(writing) {
   target_ = fs::absolute(target);
   if (!manifest.contains("kind") || !manifest.contains("kind_version"))
     throw Error("a manifest needs its kind and kind_version");
   manifest.erase("part");
   if (!kind_) kind_ = find_kind(manifest.at("kind").as_string());
-  folder_ = target_.parent_path() / ("." + target_.filename().string() + ".writing");
+  folder_ = writing_ == Writing::again ? again_folder(target_)
+                                       : target_.parent_path() / ("." + target_.filename().string() + ".writing");
   if (fs::exists(folder_))
     throw Error(folder_.string() + " is there: a write that stopped. Open it (it reads as a container) or remove it");
   fs::create_directories(folder_);
@@ -144,24 +184,49 @@ void Writer::close(Form form) {
     parts.push_back(std::move(full_entry));
   }
   write_manifest("complete", parts);
-  const fs::path parent = target_.parent_path();
-  const std::string name = target_.filename().string();
-  if (form == Form::folder) {
-    if (fs::is_directory(target_)) {  // a folder written again in place: the old one goes once the new is there
-      const fs::path old = parent / ("." + name + ".old");
-      fs::rename(target_, old);
-      fs::rename(folder_, target_);
-      fs::remove_all(old);
-    } else {
-      fs::rename(folder_, target_);
-    }
-  } else {
-    const fs::path zipping = parent / ("." + name + ".zipping");
-    zip_folder(folder_, zipping, types);
-    fs::rename(zipping, target_);
-    fs::remove_all(folder_);
+  try {
+    place(form, types);
+  } catch (...) {
+    if (writing_ == Writing::again) abort();  // nothing of it is worth keeping: the file is as it was
+    throw;
   }
   done_ = true;
+}
+
+void Writer::place(Form form, const std::map<std::string, std::string>& types) {
+  const fs::path parent = target_.parent_path();
+  const std::string name = target_.filename().string();
+  const bool again = writing_ == Writing::again;
+  if (form == Form::folder) {
+    if (again) keep_permissions(target_, folder_);
+    if (!fs::is_directory(target_)) {
+      fs::rename(folder_, target_);
+    } else if (again && exchange(folder_, target_)) {
+      fs::remove_all(folder_);  // what was there
+    } else {  // a folder written again in place: the old one goes once the new is there
+      const fs::path old = again ? fs::path(folder_.string() + ".old") : parent / ("." + name + ".old");
+      fs::rename(target_, old);
+      std::error_code ec;
+      fs::rename(folder_, target_, ec);
+      if (ec) {
+        fs::rename(old, target_);
+        throw fs::filesystem_error("rename", folder_, target_, ec);
+      }
+      fs::remove_all(old);
+    }
+    return;
+  }
+  const fs::path zipping = again ? fs::path(folder_.string() + ".zipping") : parent / ("." + name + ".zipping");
+  try {
+    zip_folder(folder_, zipping, types);
+    if (again) keep_permissions(target_, zipping);
+    fs::rename(zipping, target_);
+  } catch (...) {
+    std::error_code ec;
+    fs::remove(zipping, ec);
+    throw;
+  }
+  fs::remove_all(folder_);
 }
 
 void Writer::abort() {
@@ -172,41 +237,63 @@ void Writer::abort() {
   done_ = true;
 }
 
-void rewrite(const fs::path& source, const fs::path& target, const std::function<void(Value&)>& edit,
-             const std::map<std::string, std::string>& replace, Form form) {
-  const Container c = Container::open(source);
+Value again_manifest(const Container& c) {
   Value manifest = c.manifest;
-  std::map<std::string, Value> listed;
-  if (const Value* ps = manifest.find("part"); ps && ps->is_array())
-    for (const auto& p : ps->items())
-      if (p.is_table() && p.find("path") && p.at("path").is_string()) listed[p.at("path").as_string()] = p;
   manifest.erase("part");
   manifest.erase("format");
   manifest.erase("state");
-  if (edit) edit(manifest);
-  Writer w(target, manifest, c.kind_spec);
+  return manifest;
+}
+
+std::map<std::string, Value> listed_parts(const Container& c) {
+  std::map<std::string, Value> listed;
+  if (const Value* ps = c.manifest.find("part"); ps && ps->is_array())
+    for (const auto& p : ps->items())
+      if (p.is_table() && p.find("path") && p.at("path").is_string()) listed[p.at("path").as_string()] = p;
+  return listed;
+}
+
+Value entry_extra(const Value& entry) {
+  Value extra;
+  for (std::size_t i = 0; i < entry.size(); ++i) {
+    const auto& k = entry.keys()[i];
+    if (k != "path" && k != "type" && k != "role" && k != "bytes" && k != "sha256") extra.set(k, entry.items()[i]);
+  }
+  return extra;
+}
+
+void write_again(const Container& c, const fs::path& target, Value manifest,
+                 const std::map<std::string, NewPart>& parts, Form form) {
+  const auto listed = listed_parts(c);
+  Writer w(target, std::move(manifest), c.kind_spec, Writing::again);
   try {
     for (const auto& [path, part] : c.parts) {
-      if (replace.contains(path)) continue;
+      if (parts.contains(path)) continue;
       const auto it = listed.find(path);
       w.keep(path, c.read(path), it == listed.end() ? std::nullopt : std::optional<Value>(it->second));
     }
-    for (const auto& [path, data] : replace) {
-      const auto it = listed.find(path);
-      const Value old = it == listed.end() ? Value() : it->second;
-      Value extra;
-      for (std::size_t i = 0; i < old.size(); ++i) {
-        const auto& k = old.keys()[i];
-        if (k != "path" && k != "type" && k != "role" && k != "bytes" && k != "sha256") extra.set(k, old.items()[i]);
-      }
-      const std::string type = old.string_or("type");
-      w.add(path, data, type.empty() ? media_type(path) : type, old.string_or("role"), extra);
-    }
+    for (const auto& [path, p] : parts) w.add(path, p.data, p.type, p.role, p.extra);
   } catch (...) {
     w.abort();
     throw;
   }
   w.close(form);
+}
+
+void rewrite(const fs::path& source, const fs::path& target, const std::function<void(Value&)>& edit,
+             const std::map<std::string, std::string>& replace, Form form) {
+  const Container c = Container::open(source);
+  Value manifest = again_manifest(c);
+  if (edit) edit(manifest);
+  const auto listed = listed_parts(c);
+  std::map<std::string, NewPart> parts;
+  for (const auto& [path, data] : replace) {
+    const auto it = listed.find(path);
+    const Value old = it == listed.end() ? Value() : it->second;
+    const std::string type = old.string_or("type");
+    parts[path] = {data, type.empty() ? media_type(path) : type, old.string_or("role"), entry_extra(old)};
+  }
+  write_again(c, target, std::move(manifest), parts, form);
 }
 
 }  // namespace paperboat::pbr

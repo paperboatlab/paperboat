@@ -50,9 +50,11 @@ if(NOT DEFINED PAPERBOAT_LIB_TYPE)
 endif()
 add_library(paperboat_pbr ${PAPERBOAT_LIB_TYPE}
   container.cpp
+  edit.cpp
   kinds.cpp
   manifest.cpp
   numbers.cpp
+  ops.cpp
   results.cpp
   sha256.cpp
   text.cpp

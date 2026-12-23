@@ -296,6 +296,50 @@ void doubles(Value& v) {
   }
 }
 
+std::string cell_text(const Datum& d, const std::string& type) {
+  if (type == "f64") {
+    if (const auto* x = std::get_if<double>(&d)) return format_double(*x);
+    if (const auto* i = std::get_if<std::int64_t>(&d)) return format_double(static_cast<double>(*i));
+  } else if (type == "i64") {
+    if (const auto* i = std::get_if<std::int64_t>(&d)) return std::to_string(*i);
+    if (const auto* s = std::get_if<std::string>(&d)) return std::to_string(parse_i64(*s));
+  } else if (type == "bool") {
+    if (const auto* b = std::get_if<bool>(&d)) return *b ? "1" : "0";
+  } else {
+    if (const auto* s = std::get_if<std::string>(&d)) return *s;
+  }
+  throw Error("a value that is not " + type);
+}
+
+std::string source_copy(const std::string& path) {
+  std::string out = "sources/";
+  std::size_t start = 0;
+  for (;;) {
+    const auto slash = path.find('/', start);
+    std::string name = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+    if (slash != std::string::npos) {
+      if (name.size() > 4 && name.ends_with(".pst")) name.resize(name.size() - 4);
+      out += name + "/";
+      start = slash + 1;
+    } else {
+      return out + name;
+    }
+  }
+}
+
+bool uses_results_1_1(const Value& manifest) {
+  for (const Value* s : items(manifest, "signal"))
+    if (s->contains("start_date") || s->contains("labels")) return true;
+  return false;
+}
+
+}  // namespace
+
+Cell to_cell(const Datum& d, const std::string& type) {
+  if (std::holds_alternative<std::monostate>(d)) return std::nullopt;
+  return cell_text(d, type);
+}
+
 void make_doubles(Value& m) {
   Value* section = m.find("results");
   if (!section || !section->is_table()) return;
@@ -312,42 +356,6 @@ void make_doubles(Value& m) {
     for (auto* item : list)
       if (item->is_table())
         if (Value* x = item->find(key)) doubles(*x);
-  }
-}
-
-std::string cell_text(const Datum& d, const std::string& type) {
-  if (type == "f64") {
-    if (const auto* x = std::get_if<double>(&d)) return format_double(*x);
-    if (const auto* i = std::get_if<std::int64_t>(&d)) return format_double(static_cast<double>(*i));
-  } else if (type == "i64") {
-    if (const auto* i = std::get_if<std::int64_t>(&d)) return std::to_string(*i);
-    if (const auto* s = std::get_if<std::string>(&d)) return std::to_string(parse_i64(*s));
-  } else if (type == "bool") {
-    if (const auto* b = std::get_if<bool>(&d)) return *b ? "1" : "0";
-  } else {
-    if (const auto* s = std::get_if<std::string>(&d)) return *s;
-  }
-  throw Error("a value that is not " + type);
-}
-
-Cell to_cell(const Datum& d, const std::string& type) {
-  if (std::holds_alternative<std::monostate>(d)) return std::nullopt;
-  return cell_text(d, type);
-}
-
-std::string source_copy(const std::string& path) {
-  std::string out = "sources/";
-  std::size_t start = 0;
-  for (;;) {
-    const auto slash = path.find('/', start);
-    std::string name = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
-    if (slash != std::string::npos) {
-      if (name.size() > 4 && name.ends_with(".pst")) name.resize(name.size() - 4);
-      out += name + "/";
-      start = slash + 1;
-    } else {
-      return out + name;
-    }
   }
 }
 
@@ -377,14 +385,6 @@ std::string now_utc() {
                 static_cast<int>(hms.seconds().count()));
   return b;
 }
-
-bool uses_results_1_1(const Value& manifest) {
-  for (const Value* s : items(manifest, "signal"))
-    if (s->contains("start_date") || s->contains("labels")) return true;
-  return false;
-}
-
-}  // namespace
 
 void ResultsWriter::TableRows::append(const std::vector<Datum>& row) {
   if (row.size() != ids_.size())
@@ -609,32 +609,7 @@ void ResultsWriter::close(Form form) {
 
 void ResultsWriter::abort() { w_->abort(); }
 
-void rewrite_results(const std::filesystem::path& source, const std::filesystem::path& target, const ResultsEdit& edit,
-                     Form form) {
-  rewrite(
-      source, target,
-      [&](Value& m) {
-        if (edit.title) m.set("title", *edit.title);
-        if (edit.description) m.set("description", *edit.description);
-        Value& section = m.get_or_add("results", Value::table());
-        if (edit.views) section.set("view", Value::array(*edit.views));
-        if (edit.add_view) section.get_or_add("view", Value::array()).push_back(*edit.add_view);
-        make_doubles(m);
-      },
-      {}, form);
-}
-
 namespace {
-
-// A part's [[part]] entry less what the writer fills in again (its bytes and hash), for a part written anew.
-Value entry_extra(const Value& entry) {
-  Value extra;
-  for (std::size_t i = 0; i < entry.size(); ++i) {
-    const auto& k = entry.keys()[i];
-    if (k != "path" && k != "type" && k != "role" && k != "bytes" && k != "sha256") extra.set(k, entry.items()[i]);
-  }
-  return extra;
-}
 
 std::optional<double> time_of(const Row& row, std::size_t at) {
   if (at >= row.size() || !row[at]) return std::nullopt;
@@ -686,14 +661,8 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
     tables.push_back(std::move(table));
   }
 
-  Value manifest = c.manifest;
-  std::map<std::string, Value> listed;
-  if (const Value* ps = manifest.find("part"); ps && ps->is_array())
-    for (const auto& p : ps->items())
-      if (p.is_table() && p.find("path") && p.at("path").is_string()) listed[p.at("path").as_string()] = p;
-  manifest.erase("part");
-  manifest.erase("format");
-  manifest.erase("state");
+  Value manifest = again_manifest(c);
+  const auto listed = listed_parts(c);
   if (Value* section = manifest.find("results"); section && section->is_table()) {
     const auto filtered = [&](std::string_view key, const auto& keep) {
       Value* list = section->find(key);
@@ -739,10 +708,9 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
       if (out.size() > 0) section->set("view", std::move(out));
       else section->erase("view");
     }
-    if (range) {
-      Value& run = section->get_or_add("run", Value::table());
-      run.set("start", range->first);
-      run.set("stop", range->second);
+    if (Value* run = section->find("run"); range && run && run->is_table()) {
+      run->set("start", range->first);
+      run->set("stop", range->second);
     }
   }
   make_doubles(manifest);
@@ -761,9 +729,24 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
       if (column_of(header, "signal") < header.size()) anew.insert("events.csv");
     }
   }
-  if (!subset.drop_parameters.empty() && c.parts.contains("parameters.csv")) anew.insert("parameters.csv");
+  const bool no_parameters = !subset.parameters && c.parts.contains("parameters.csv");
+  bool fewer_parameters = false;  // a row of a kind to drop is there
+  if (!no_parameters && !subset.drop_parameters.empty() && c.parts.contains("parameters.csv")) {
+    Rows rows = c.csv("parameters.csv");
+    const std::size_t ki = column_of(rows.header(), "kind");
+    Row row;
+    while (!fewer_parameters && rows.next(row))
+      fewer_parameters = ki < row.size() && row[ki] && subset.drop_parameters.contains(*row[ki]);
+  }
+  if (no_parameters) gone.insert("parameters.csv");
+  else if (fewer_parameters) anew.insert("parameters.csv");
+  // whether anything is left out: a subset that keeps everything is a copy, its marks and their undo parts with it
+  const bool cuts = !dropped.empty() || range || no_parameters || fewer_parameters;
+  if (cuts)
+    for (const auto& [path, part] : c.parts)
+      if (path.starts_with("edits/")) gone.insert(path);
 
-  Writer w(target, manifest, c.kind_spec);
+  Writer w(target, manifest, c.kind_spec, Writing::again);
   try {
     for (const auto& [path, part] : c.parts) {
       if (gone.contains(path) || anew.contains(path)) continue;
@@ -852,6 +835,45 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
         for (auto& e : list->items())
           if (e.is_table() && e.find("rows"))
             if (const auto it = counted.find(e.string_or("id")); it != counted.end()) e.set("rows", it->second);
+    if (cuts) {
+      // a new file, made from part of another (container.md 5.7): the source's marks without what they replaced,
+      // which was in rows this one may not have, and its own
+      if (Value* edits = w.manifest.find("edit"); edits && edits->is_array())
+        for (auto& e : edits->items())
+          if (e.is_table()) e.erase("undo");
+      const Change change = filled(subset.change);
+      w.manifest.set("created", Value::datetime(change.at));
+      const auto name = source.filename().u8string();
+      const std::string from = subset.from.empty() ? std::string(name.begin(), name.end()) : subset.from;
+      std::string summary = "Subset of " + from + ": ";
+      bool first = true;
+      for (const Value* s : items(c.manifest, "signal"))
+        if (const std::string id = s->string_or("id"); !dropped.contains(id)) {
+          summary += (first ? "" : ", ") + id;
+          first = false;
+        }
+      if (range) summary += "; t " + format_double(range->first) + " to " + format_double(range->second);
+      if (no_parameters) summary += "; no parameters";
+      else if (fewer_parameters) summary += "; fewer parameters";
+      Value made_from;
+      made_from.set("path", from);
+      made_from.set("manifest", "sha256:" + sha256_hex(c.read(std::string(kManifest))));
+      Value mark;
+      mark.set("what", "subset");
+      mark.set("summary", summary);
+      mark.set("from", std::move(made_from));
+      Value spans = Value::array();
+      for (const auto& t : tables)
+        if (const auto it = counted.find(t.id); range && it != counted.end() && it->second > 0) {
+          Value span;
+          span.set("table", t.id);
+          span.set("from", range->first);
+          span.set("to", range->second);
+          spans.push_back(std::move(span));
+        }
+      if (spans.size() > 0) mark.set("spans", std::move(spans));
+      add_mark(w.manifest, change, std::move(mark));
+    }
   } catch (...) {
     w.abort();
     throw;

@@ -769,18 +769,51 @@ std::optional<IndexApp> index_app(const std::string& app) {
   return std::nullopt;
 }
 
+// The first line of an app.toml paperboat wrote: it is not the release's own, so doctor doesn't hold it to the index's
+constexpr std::string_view kWrittenAppToml = "# Written by Paperboat: this release came with no app.toml.\n";
+
+// An installed app whose release came with no app.toml gets one, from `e` (the entry that stands for it now): what it is
+// stays known with no apps.toml and no index. Never into a checkout, which is yours; an entry this release can't bear (a
+// kind its addons.toml lacks) is left unwritten.
+void keep_app_toml(const std::string& app, const toml::table& e) {
+  const json inst = installed(app);
+  const fs::path dir = app_dir(app), file = dir / "app.toml";
+  std::error_code ec;
+  if (inst.is_null() || !inst["from"].get<std::string>().empty() || !fs::is_directory(fs::symlink_status(dir, ec)) ||
+      fs::exists(fs::symlink_status(file, ec)))
+    return;
+  toml::table t;
+  for (const auto k : kAppKeys)
+    if (const auto* n = e.get(k)) t.insert(k, *n);
+  try {
+    if (!app_manifest_problems(t, dir).empty()) return;
+  } catch (const std::exception&) {
+    return;
+  }
+  const fs::path fresh = dir / (".app.toml-" + std::to_string(::getpid()));  // whole or not at all: others read it
+  std::ofstream out(fresh);
+  out << kWrittenAppToml << t << "\n";
+  out.close();
+  if (out) fs::rename(fresh, file, ec);
+  fs::remove(fresh, ec);
+}
+
 // What an app is: an installed app's own app.toml, else its index's app.toml (P9), else its apps.toml entry. An
 // app.toml has no repo: while releases come from GitHub, its entry's stays.
 toml::table registry_entry(const std::string& app) {
   std::optional<toml::table> listed = listed_entry(app);
-  if (valid_addon_name(app) && !installed(app).is_null())
+  const bool here = valid_addon_name(app) && !installed(app).is_null();
+  if (here)
     if (auto own = app_manifest(app_dir(app))) {
       if (listed && (*listed)["repo"].is_string()) own->insert_or_assign("repo", *(*listed)["repo"].value<std::string>());
       return *own;
     }
-  if (auto from_index = index_app(app)) return from_index->entry;
-  if (listed) return *listed;
-  throw say("paperboat.msg.no-app", {{"app", app}}, 2);
+  std::optional<toml::table> e;
+  if (auto from_index = index_app(app)) e = std::move(from_index->entry);
+  else e = std::move(listed);
+  if (!e) throw say("paperboat.msg.no-app", {{"app", app}}, 2);
+  if (here) keep_app_toml(app, *e);
+  return *e;
 }
 
 // Every app: apps.toml's, each installed one's own app.toml winning, then the installed apps no entry lists. An app.toml
@@ -3651,6 +3684,31 @@ fs::path station_folder(Args& a) {
   return p;
 }
 
+bool path_within(const fs::path& inner, const fs::path& outer);
+
+// A module build takes files of the station's folder alone: `rel` in `station` copied to `to`, each link followed to a
+// place in the folder (`own`, its real path; the folder itself may be reached through a link) and to no other. `above`
+// holds the folders being copied, so that a link back to one of them ends.
+void copy_station_source(const fs::path& station, const fs::path& own, const fs::path& rel, const fs::path& to, std::set<fs::path>& above, std::error_code& ec) {
+  const fs::path real = fs::canonical(station / rel, ec);
+  if (ec) return;
+  if (!path_within(real, own)) throw say("paperboat.msg.source-leads-out", {{"file", rel.generic_string()}}, 2);
+  if (!fs::is_directory(real, ec)) {
+    if (!ec) fs::copy_file(real, to, ec);
+    return;
+  }
+  if (!above.insert(real).second) {
+    ec = std::make_error_code(std::errc::too_many_symbolic_link_levels);
+    return;
+  }
+  fs::create_directory(to, ec);
+  for (fs::directory_iterator it(real, ec), end; !ec && it != end; it.increment(ec)) {
+    const fs::path name = it->path().filename();
+    copy_station_source(station, own, rel / name, to / name, above, ec);
+  }
+  above.erase(real);
+}
+
 int module_build(Args& a) {
   const fs::path station = station_folder(a);
   if (!fs::is_directory(station)) throw say("paperboat.msg.no-folder", {{"path", station.string()}}, 2);
@@ -3660,6 +3718,29 @@ int module_build(Args& a) {
   if (!all.missing.empty()) throw missing_toolkits(station, all);
   const auto& kits = all.linked;
   const fs::path out = fs::absolute(a.has("--to") ? fs::path(a.get("--to")) : station / "build-wasm").lexically_normal();
+  // The lease builds a copy of what the module is made of, main.cpp and domain/ (what the sources hash reads; never
+  // build-wasm/), in Paperboat's own folder: a station in a FUSE-mounted cloud folder would lose podman's keep-id and
+  // build as root. It writes into a folder of its own beside it (a read-only project's work folder can't be inside
+  // it, and the default out, build-wasm/, is), then the two files move to out.
+  std::error_code ec;
+  const fs::path root = paths::home() / "tmp" / ("module-" + std::to_string(::getpid()));
+  const fs::path sources = root / "station", work = root / "out";
+  fs::remove_all(root, ec);
+  fs::create_directories(work, ec);
+  if (ec) throw say("paperboat.msg.cant-make", {{"path", work.string()}, {"error", ec.message()}});
+  struct Gone {
+    fs::path p;
+    ~Gone() {
+      std::error_code e;
+      fs::remove_all(p, e);
+    }
+  } gone{root};
+  fs::create_directories(sources, ec);
+  const fs::path own = ec ? fs::path() : fs::canonical(station, ec);
+  std::set<fs::path> above;
+  if (!ec) copy_station_source(station, own, "main.cpp", sources / "main.cpp", above, ec);
+  if (!ec && fs::is_directory(station / "domain")) copy_station_source(station, own, "domain", sources / "domain", above, ec);
+  if (ec) throw say("paperboat.msg.cant-copy-sources", {{"path", sources.string()}, {"error", ec.message()}});
   ControlClient& c = daemon(a);
   const json listed = c.call("runtimes.list");
   const json* rt = nullptr;
@@ -3680,27 +3761,6 @@ int module_build(Args& a) {
     }
     throw say("paperboat.msg.no-container");
   }
-  // The lease builds a copy of what the module is made of, main.cpp and domain/ (what the sources hash reads; never
-  // build-wasm/), in Paperboat's own folder: a station in a FUSE-mounted cloud folder would lose podman's keep-id and
-  // build as root. It writes into a folder of its own beside it (a read-only project's work folder can't be inside
-  // it, and the default out, build-wasm/, is), then the two files move to out.
-  std::error_code ec;
-  const fs::path root = paths::home() / "tmp" / ("module-" + std::to_string(::getpid()));
-  const fs::path sources = root / "station", work = root / "out";
-  fs::remove_all(root, ec);
-  fs::create_directories(work, ec);
-  if (ec) throw say("paperboat.msg.cant-make", {{"path", work.string()}, {"error", ec.message()}});
-  struct Gone {
-    fs::path p;
-    ~Gone() {
-      std::error_code e;
-      fs::remove_all(p, e);
-    }
-  } gone{root};
-  fs::create_directories(sources, ec);
-  if (!ec) fs::copy_file(station / "main.cpp", sources / "main.cpp", ec);
-  if (!ec && fs::is_directory(station / "domain")) fs::copy(station / "domain", sources / "domain", fs::copy_options::recursive, ec);
-  if (ec) throw say("paperboat.msg.cant-copy-sources", {{"path", sources.string()}, {"error", ec.message()}});
   if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
   // the toolkits it links, by name: the image's station_module finds them in its SDK (STATION_TOOLKITS). The station
   // sees PAPERBOAT_HAS_<TOOLKIT> for each, as its native CMakeLists.txt gives it (example 08 takes its OpenCV path by
@@ -6660,6 +6720,7 @@ std::vector<AppAdoption> apps_off_their_index() {
               // a release from before app.toml has none (QA of 0.6.0, N4): nothing differs, and nothing could mend it
               if (std::error_code aec; x.kind == "app" && !installed(x.name).is_null() && installed(x.name)["from"].get<std::string>().empty() &&
                                        fs::is_regular_file(app_dir(x.name) / "app.toml", aec) &&
+                                       !read_file(app_dir(x.name) / "app.toml").starts_with(kWrittenAppToml) &&
                                        read_file(app_dir(x.name) / "app.toml") != read_file(e.app_toml))
                 out.push_back({"app " + x.name + "'s app.toml isn't the one index " + index + " has for " + package + " " + version, false,
                                "paperboat package remove " + package + ", then install it again"});
