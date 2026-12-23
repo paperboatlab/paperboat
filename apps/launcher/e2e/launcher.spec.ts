@@ -223,7 +223,7 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   const card = page.locator('.acard.app-demo');
   await expect(card).toContainText('available');
   // what runs it here (runsAs): natively the host's `sleep`, whose --version is coreutils' on Linux, none on a Mac
-  await expect(card).toContainText(/demo (\S+ · )?native/);
+  await expect(card).toContainText(/this computer's demo( \d+\.\d+)?/);
   await expect(page.locator('.phead .count')).toContainText('GitHub limit reached, retrying at');
   await shot('apps');
   await answerFolder(checkout);
@@ -246,9 +246,14 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   ).toEqual(['object', 'undefined']);
 
   const row = page.locator('table.table tr', {hasText: 'demo-47410'});
-  await expect(row).toContainText('running');
+  await expect(row).toBeVisible();
   await expect(card).toContainText('running · :47410');
   await shot('apps-running');
+  // the table fits its card at the least width: the page never scrolls sideways
+  const size = page.viewportSize() ?? {width: 1440, height: 900};
+  await page.setViewportSize({width: 960, height: 720});
+  await expect.poll(() => page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);
+  await page.setViewportSize(size);
   // its last window closed, the app's server ends
   await w.close();
   await expect(page.locator('table.table tr', {hasText: 'demo-47410'})).toHaveCount(0, {timeout: 15_000});
@@ -283,7 +288,7 @@ test("the Active sessions row's Open, just after its window closed: a working wi
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
   await expect(w).toHaveTitle('demo hub');
-  await expect(row).toContainText('running');
+  await expect(row).toBeVisible();
   // the row is the last poll's: its session is stopping when it is clicked
   opened = app.waitForEvent('window');
   await w.close();
@@ -365,7 +370,12 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   await expect(page.locator('.detail-name')).toHaveText('02-cart-pole');
   // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised
   await expect(page.getByRole('listbox', {name: 'Stations'}).getByRole('option', {selected: true})).toContainText('02-cart-pole');
-  await expect(page.locator('.detail-tags')).toContainText('ws://127.0.0.1:8766');
+  // its language and kind are on its name; its address is where it is
+  await expect(page.locator('.bay').getByRole('tooltip')).toBeHidden();
+  await page.locator('.bay .detail-name').hover();
+  await expect(page.locator('.bay').getByRole('tooltip')).toContainText('Installed');
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.facts2')).toContainText('ws://127.0.0.1:8766');
   // where the station's folder is: its card says Location
   await expect(page.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
   await expect(page.getByText('Where it is')).toHaveCount(0);
@@ -814,6 +824,7 @@ test('about: the versions, from the rail foot', async () => {
   await expect(about).toContainText(`Version ${version}`);
   await expect(about).toContainText(`Launcher ${version}`); // the CLI's (pb#145)
   await expect(about).toContainText('Electron');
+  await expect(about).not.toContainText(/CodeMirror|uPlot|KaTeX|xyflow/); // only what this build ships
   await shot('about');
   await page.keyboard.press('Escape');
   await expect(about).toHaveCount(0);

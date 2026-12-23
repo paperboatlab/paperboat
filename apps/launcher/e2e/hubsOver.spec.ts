@@ -219,7 +219,7 @@ test("a remote hub's window: its hub is active and chosen, the Launcher's chosen
   await expect(page.locator('.detail-name')).toHaveText('Pump Study');
   await expect(page.locator('.detail-name-row [role="status"]')).toHaveText('active');
   await expect(page.locator('[aria-label="Remote hubs"]')).toContainText('active');
-  await expect(page.getByRole('button', {name: 'Open in file explorer'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Reveal folder'})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Use this hub'})).toHaveCount(0);
   expect(await chosen()).toEqual({kind: 'none'});
   // the list shows every hub of this computer and the saved ones; the page under it was given none of them
@@ -505,7 +505,11 @@ test("the window's hub taken off the list: the window stays on its files, and th
   const page = await opened();
   await page.getByRole('tab', {name: 'Settings'}).click();
   await page.getByRole('button', {name: 'Remove from the list'}).click();
-  await page.getByRole('dialog').last().getByRole('button', {name: 'Remove from the list'}).click();
+  // the dialog comes once the command line has said what goes: by its name, never the last one there is
+  await page
+    .getByRole('dialog', {name: /off the list/})
+    .getByRole('button', {name: 'Remove from the list'})
+    .click();
   await expect(page.getByText('Furuta Lab is off the list; its files stay in')).toBeVisible();
   expect(w.url()).toBe(was);
   await pressEscape(page);

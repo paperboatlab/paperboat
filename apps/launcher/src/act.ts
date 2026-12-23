@@ -4,7 +4,8 @@ import type {Toast} from '@paperboatlab/ui';
 import {cliHelp, toast} from './docs.ts';
 
 export type Show = (t: Omit<Toast, 'id'> & {id?: number}) => number;
-export type Act = (line: string, title: string, opts?: {quiet?: boolean}) => Promise<Job>;
+/** `onDone`: the command answered; the promise waits for the lists read after it too (client.run). */
+export type Act = (line: string, title: string, opts?: {quiet?: boolean; onDone?: () => void}) => Promise<Job>;
 
 const PAST: Record<string, string> = {
   Installing: 'Installed',
@@ -29,7 +30,7 @@ export const doneTitle = (title: string) => title.replace(/^[A-Z][a-z]+/, w => P
 export function makeAct(client: Client, show: Show): Act {
   return async (line, title, opts = {}) => {
     const id = opts.quiet ? undefined : show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
-    const job = await client.run(line, {text: true});
+    const job = await client.run(line, {text: true, onDone: opts.onDone});
     const said = String(job.result ?? '').trim();
     if (job.state === 'failed') show({id, ...toast('launcher.msg.command-failed', {title, error: job.error ?? ''}), ...cliHelp(job)});
     else if (!opts.quiet) show({id, ...toast('launcher.msg.command-done', {title: doneTitle(title), said: said || 'done'})});

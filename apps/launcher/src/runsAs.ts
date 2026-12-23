@@ -17,19 +17,29 @@ export function runsOn(r: Runtime, order: string[] = ORDER): string | undefined 
   });
 }
 
-export function runsAs(r: Runtime, order: string[] = ORDER): string {
+/** The program that runs a runtime natively, by the name people know it, with its version (major.minor). */
+function program(r: Runtime): string {
+  const name = ({julia: 'Julia', python: 'Python', omc: 'OpenModelica'} as Record<string, string>)[r.name] ?? r.name;
+  const version = r.backends.native?.version?.match(/^\d+(\.\d+)?/)?.[0];
+  return version ? `${name} ${version}` : name;
+}
+
+/** `whose`: "this computer's", or "the server's" for a remote hub's runtimes. */
+export function runsAs(r: Runtime, order: string[] = ORDER, whose = "this computer's"): string {
   const name = runsOn(r, order);
   const b = name ? r.backends[name] : undefined;
   if (!b) return `${r.version} · no backend`;
-  if (name === 'native') return b.version ? `${b.version} · native` : 'native';
+  if (name === 'native') return `uses ${whose} ${program(r)}`;
   if (b.ready) return `${r.version} · ready`;
   if (b.starts_machine) return `${r.version} · starts its machine`; // whether its image is there isn't known
   return `${r.version} · not pulled`;
 }
 
-/** An app card's runtime ("python@3.12"): what runs it here, as runsAs says; as the app pins it until paperboatd said. */
-export function runtimeTag(id: string, runtimes?: Runtime[], order?: string[]): string {
+/** An app card's runtime ("python@3.12"): what runs it here, as runsAs says; as the app pins it until paperboatd said.
+ *  Natively the program is the computer's own, so that is what it names: "this computer's Python 3.15". */
+export function runtimeTag(id: string, runtimes?: Runtime[], order?: string[], whose = "this computer's"): string {
   const [name, version] = id.split('@');
   const r = runtimes?.find(x => x.name === name);
-  return r ? `${name} ${runsAs(r, order)}` : `${name} ${version ?? ''}`.trim();
+  if (!r) return `${name} ${version ?? ''}`.trim();
+  return runsOn(r, order) === 'native' ? `${whose} ${program(r)}` : `${name} ${runsAs(r, order)}`;
 }
