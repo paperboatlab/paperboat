@@ -3041,21 +3041,21 @@ TEST_CASE("pbr service: thin keeps each bucket's first, lowest, highest and last
     }
     return out;
   };
-  auto x = [](std::initializer_list<std::pair<double, double>> points) {
+  auto x = [](std::initializer_list<std::pair<double, std::optional<double>>> points) {
     Points out;
-    for (const auto& [t, v] : points) out.emplace_back(t, bits(v));
+    for (const auto& [t, v] : points) out.emplace_back(t, v ? bits(*v) : "null");
     return out;
   };
   const double nan = std::numeric_limits<double>::quiet_NaN();
 
   auto one = thinned({{"buckets", "1"}});
   CHECK(one.size() == 3);  // the text column is not thinned
-  CHECK(one["x"] == x({{0, 1}, {2, -2}, {6, 9}, {7, 0}}));
+  CHECK(one["x"] == x({{0, 1}, {2, -2}, {5, std::nullopt}, {6, 9}, {7, 0}}));  // no value at t = 5: the line breaks
   CHECK(one["n"] == Points{{0, "0"}, {7, "7"}});
   CHECK(one["on"] == Points{{0, "false"}, {1, "true"}, {7, "false"}});
   // [0, 3.5) and [3.5, 7]: the NaN is the second's first sample, never its lowest or highest
   CHECK(thinned({{"buckets", "2"}, {"columns", "x"}})["x"] ==
-        x({{0, 1}, {1, 5}, {2, -2}, {3, 3}, {4, nan}, {6, 9}, {7, 0}}));
+        x({{0, 1}, {1, 5}, {2, -2}, {3, 3}, {4, nan}, {5, std::nullopt}, {6, 9}, {7, 0}}));
   // a sample on an edge is the upper bucket's: [1, 3), [3, 5), [5, 7]
   CHECK(thinned({{"buckets", "3"}, {"columns", "n"}, {"from", "1"}, {"to", "7"}})["n"] ==
         Points{{1, "1"}, {2, "2"}, {3, "3"}, {4, "4"}, {5, "5"}, {7, "7"}});
@@ -3162,7 +3162,8 @@ TEST_CASE("pbr service: a large table is thinned from its column cache as its CS
             .status == 422);
   CHECK(was[7].first["values"]["x"].is_number());
   CHECK(was[6].first["values"]["x"] != was[6].second["values"]["x"]);
-  CHECK(read[0].at("x").size() == 3);  // one bucket: the first row is also the lowest; the highest and the last
+  // one bucket: the first row is also the lowest; then the highest and the last, a break before each
+  CHECK(read[0].at("x").size() == 5);
   CHECK(fs::is_regular_file(cache));
 
   fs::remove(cache);
@@ -3456,6 +3457,43 @@ TEST_CASE("pbr service: the difference of large tables is the same from their co
   }
   CHECK(fs::is_regular_file(cache / pbr::sha256_hex(csv) / "index.json"));
   CHECK(fs::is_regular_file(cache / pbr::sha256_hex(other) / "index.json"));
+}
+
+// A line is broken where nobody measured: a gap far shorter than a bucket is one sample with no value, at its first t.
+TEST_CASE("pbr service: a long table's thinned trace breaks where cells are missing", "[pbr-service]") {
+  Writing w;
+  // x is t but for none at t = 200 000 to 200 002, in a table long enough for the column cache; whole has them all
+  std::string gapped = "t,x\n", whole = "t,x\n";
+  for (int i = 0; i < 400'000; ++i) {
+    const std::string t = std::to_string(i);
+    gapped += t + "," + (i >= 200'000 && i < 200'003 ? "" : t) + "\n";
+    whole += t + "," + t + "\n";
+  }
+  REQUIRE(gapped.size() > (std::size_t{4} << 20));
+  file_of(w.root.path, "gap.pbr", {{"tables/main.csv", gapped}});
+  file_of(w.root.path, "whole.pbr", {{"tables/main.csv", whole}});
+  // the samples with no value: each one's t, between samples that have one on both sides of the gap
+  auto breaks = [&](const std::string& route, std::map<std::string, std::string> query) {
+    query.insert({"buckets", "100"});
+    const Answer a = w.call("GET", route, {}, query);
+    INFO(route << ": " << a.body.substr(0, 200));
+    REQUIRE(a.status == 200);
+    const auto traced = points(a.body)["x"];
+    auto t = [&](std::size_t i) { return std::bit_cast<double>(std::stoull(traced.at(i).first, nullptr, 16)); };
+    std::vector<double> out;
+    for (std::size_t i = 0; i < traced.size(); ++i)
+      if (traced[i].second == "null") {
+        out.push_back(t(i));
+        CHECK(t(i - 1) < 200'000);
+        CHECK(t(i + 1) > 200'002);
+      }
+    return out;
+  };
+  const std::vector<double> once = {200'000};
+  CHECK(breaks("results/thin", {{"path", "gap.pbr"}, {"table", "main"}}) == once);
+  CHECK(breaks("results/thin", {{"path", "whole.pbr"}, {"table", "main"}}).empty());
+  CHECK(breaks("results/difference", {{"a", "gap.pbr"}, {"b", "whole.pbr"}, {"signal", "x"}}) == once);
+  CHECK(breaks("results/difference", {{"a", "whole.pbr"}, {"b", "gap.pbr"}, {"signal", "x"}}) == once);
 }
 
 // Stage 16's measure (paperboat#589): the results format's one-hour run, 1 kHz and ten signals, drawn whole the first

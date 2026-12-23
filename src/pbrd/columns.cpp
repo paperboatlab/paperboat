@@ -84,6 +84,23 @@ struct Column {
   bool there(std::uint64_t row) const {
     return !missing || !(static_cast<unsigned char>(mask.data()[row / 8]) >> (row % 8) & 1u);
   }
+  // The first row of [from, to) with no value, else `to`: a word of the mask at a time.
+  std::uint64_t first_missing(std::uint64_t from, std::uint64_t to) const {
+    if (!missing) return to;
+    while (from < to) {
+      if (from % 64 == 0 && to - from >= 64) {
+        std::uint64_t word;
+        std::memcpy(&word, mask.data() + from / 8, sizeof word);
+        if (word == 0) {
+          from += 64;
+          continue;
+        }
+      }
+      if (!there(from)) return from;
+      ++from;
+    }
+    return to;
+  }
   std::uint64_t bits(std::uint64_t row) const {
     if (type == Type::boolean) return static_cast<unsigned char>(values.data()[row]);
     std::uint64_t v = 0;
@@ -481,6 +498,7 @@ bool Columns::thin(const std::string& id, double from, double to, std::uint64_t 
   std::vector<std::uint64_t> starts;  // each level's first block, among all
   for (std::uint64_t at = 0; const std::uint64_t blocks : counts) starts.push_back(at), at += blocks;
 
+  std::optional<std::uint64_t> previous;  // the last row handed on
   while (a < end) {
     const std::uint64_t k = cut.of(data_->time(a));
     auto later = [&](double x) { return cut.of(x) > k; };
@@ -509,8 +527,15 @@ bool Columns::thin(const std::string& id, double from, double to, std::uint64_t 
       std::array<std::uint64_t, 4> kept = {first, found.low == kNone ? first : found.low,
                                            found.high == kNone ? first : found.high, last - 1};
       std::sort(kept.begin(), kept.end());
-      for (std::size_t i = 0; i < kept.size(); ++i)
-        if ((i == 0 || kept[i] != kept[i - 1]) && !take(data_->time(kept[i]), c.datum(kept[i]))) return false;
+      for (std::size_t i = 0; i < kept.size(); ++i) {
+        if (i > 0 && kept[i] == kept[i - 1]) continue;
+        if (previous) {
+          const std::uint64_t gap = c.first_missing(*previous + 1, kept[i]);
+          if (gap < kept[i] && !take(data_->time(gap), std::monostate{})) return false;
+        }
+        if (!take(data_->time(kept[i]), c.datum(kept[i]))) return false;
+        previous = kept[i];
+      }
     }
     a = b;
   }
