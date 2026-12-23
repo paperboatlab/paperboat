@@ -227,6 +227,8 @@ test('Install from Git or disk…: a .pbpkg is chosen with the file dialog, not 
   await answer(join(home, 'tools.pbpkg'));
   await d.getByRole('button', {name: 'Choose a file…'}).click();
   await expect(d.getByRole('textbox', {name: 'Folder, file or Git URL'})).toHaveValue(join(home, 'tools.pbpkg'));
+  // the two keys leave the path its own line
+  expect((await d.getByRole('textbox', {name: 'Folder, file or Git URL'}).boundingBox())!.width).toBeGreaterThan(300);
   await d.getByRole('button', {name: 'Cancel'}).click();
 });
 
