@@ -364,6 +364,11 @@ void write_case(const fs::path& c, const fs::path& out, pbr::Form form) {
     CHECK(pbr::edit_results(source, out, edit, change_of(given, what), form) > 0);
     return;
   }
+  if (given.contains("undo")) {
+    const auto& what = given["undo"];
+    CHECK(pbr::undo_results(source, out, what.at("edit").get<int>(), change_of(given, what), form) > 0);
+    return;
+  }
   if (given.contains("subset")) {
     const auto& what = given["subset"];
     pbr::ResultsSubset subset;
@@ -560,8 +565,6 @@ TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {
   TempDir tmp;
   int n = 0;
   for (const auto& [name, c] : cases("write")) {
-    const auto given = read_json<json>(c / "input.json");
-    if (given.contains("undo")) continue;  // an edit's undo: not written yet
     const auto want = files_of(c / "folder");
     for (const auto form : {pbr::Form::folder, pbr::Form::zip}) {
       const std::string form_name = form == pbr::Form::folder ? "folder" : "zip";
@@ -588,7 +591,7 @@ TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {
     }
     ++n;
   }
-  CHECK(n >= 16);
+  CHECK(n >= 18);
 }
 
 TEST_CASE("pbr: a writer appends rows as it goes, and a crash leaves a readable folder", "[pbr]") {
@@ -806,6 +809,26 @@ std::vector<std::string> strings_of(const pbr::Value& list) {
   std::vector<std::string> out;
   for (const auto& v : list.items()) out.push_back(v.as_string());
   return out;
+}
+
+int undo(const fs::path& file, int mark = 0) {
+  return pbr::undo_results(file, file, mark, by("articula", "a@one", "2026-12-14T11:00:00Z"));
+}
+
+// What a file holds apart from its history: every part an edit can change, and the manifest less the marks.
+struct Holds {
+  std::map<std::string, std::string> parts;
+  pbr::Value manifest;
+  bool operator==(const Holds&) const = default;
+};
+
+Holds holds(const fs::path& file) {
+  const auto r = pbr::Results::open(file);
+  Holds h{{}, r.manifest()};
+  for (const auto* key : {"edit", "part", "version", "kind_version"}) h.manifest.erase(key);
+  for (const auto& [path, part] : r.container.parts)
+    if (!path.starts_with("edits/")) h.parts[path] = r.container.read(path);
+  return h;
 }
 
 }  // namespace
@@ -1297,4 +1320,277 @@ TEST_CASE("pbr: a zip whose Zip64 extra field runs past its end is refused, neve
   REQUIRE(fs::file_size(f) == 104);
   CHECK_THROWS_MATCHES(pbr::Container::open(f), pbr::Error,
                        Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("a broken central directory")));
+}
+
+TEST_CASE("pbr: undo puts back what each edit replaced, and undoing the undo makes it again", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+
+  pbr::Value w;
+  w.set("id", "w");
+  w.set("shape", pbr::Value::array({pbr::Value(std::int64_t{2})}));
+  const std::vector<std::vector<pbr::ResultsOp>> edits = {
+      // cells by time range, rows deleted on both sides of a kept one, a parameter
+      {pbr::SetCells{.table = "main", .column = "x", .at = {.range = std::pair{0.5, 1.0}}, .value = 9.0},
+       pbr::DeleteRows{.table = "main", .at = {.rows = {0, 2}}}, pbr::SetParameter{.name = "k", .value = 3.5}},
+      // a vector added, a signal removed
+      {pbr::AddSignal{.table = "main", .signal = w, .values = {{1.0, 2.0}, {3.0, {}}}},
+       pbr::RemoveSignal{.signal = "v"}},
+      {pbr::SetSignal{.signal = "x", .unit = "mm", .description = "where it is"}},
+      {pbr::PutPart{.path = "notes/a.md", .type = "text/markdown", .role = "note", .text = "one\n"}},
+      {pbr::PutPart{.path = "notes/a.md", .type = "text/markdown", .role = "note", .text = "two\n"}},
+      {pbr::RemovePart{.path = "notes/a.md"}},
+      // every cell of the table: kept whole
+      {pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {0, 1}}, .value = 7.0},
+       pbr::ClearCells{.table = "main", .column = "w[1]", .at = {.rows = {0, 1}}},
+       pbr::ClearCells{.table = "main", .column = "w[2]", .at = {.rows = {0, 1}}}},
+      {pbr::DeleteRows{.table = "main", .at = {.rows = {0, 1}}}},
+  };
+
+  std::vector<Holds> was;
+  for (std::size_t i = 0; i < edits.size(); ++i) {
+    INFO("edit " << i);
+    was.push_back(holds(file));
+    const int made = edit(file, edits[i]);
+    const Holds now = holds(file);
+    CHECK(!(now == was.back()));
+
+    const int undone = undo(file);
+    CHECK(holds(file) == was.back());
+    {
+      const auto r = pbr::Results::open(file);
+      const auto& mark = mark_of(r, static_cast<std::size_t>(undone));
+      CHECK(mark.at("what").as_string() == "undo");
+      CHECK(mark.at("summary").as_string() == "Undid edit " + std::to_string(made));
+      CHECK(mark.at("undoes").as_int() == made);
+      CHECK(!pbr::marks(r.manifest())[static_cast<std::size_t>(made - 1)].in_force);
+      for (const auto& [part, status] : r.check()) CHECK(status == "ok");
+    }
+
+    undo(file, undone);  // a redo
+    CHECK(holds(file) == now);
+    CHECK(pbr::marks(pbr::Results::open(file).manifest())[static_cast<std::size_t>(made - 1)].undoable);
+    for (const auto& [part, status] : pbr::Results::open(file).check()) CHECK(status == "ok");
+  }
+
+  // back to the run as it was written, the newest edit first
+  for (std::size_t i = edits.size(); i-- > 0;) {
+    INFO("edit " << i);
+    undo(file);
+    CHECK(holds(file) == was[i]);
+  }
+  CHECK(!pbr::edited(pbr::marks(pbr::Results::open(file).manifest())));
+  CHECK_THROWS_AS(undo(file), pbr::Conflict);
+  CHECK(hidden_in(tmp.path).empty());
+}
+
+TEST_CASE("pbr: a title changed is undone and redone like data", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  const Holds was = holds(file);
+  pbr::patch_results(file, file, {.title = "Another", .description = "with one"},
+                     by("articula", "a@one", "2026-12-14T10:00:00Z"));
+  const Holds now = holds(file);
+  const int undone = undo(file);
+  CHECK(holds(file) == was);
+  undo(file, undone);
+  CHECK(holds(file) == now);
+}
+
+TEST_CASE("pbr: an undo that is not allowed writes nothing", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file, pbr::Form::folder);
+  CHECK_THROWS_AS(undo(file), pbr::Conflict);  // nothing to undo
+  const auto set = [&](double x) {
+    return pbr::edit_results(file, file, {.ops = {pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {0}}, .value = x}}},
+                             by("articula", "a@one", "2026-12-14T10:00:00Z"), pbr::Form::folder);
+  };
+  const auto back = [&](int mark) {
+    return pbr::undo_results(file, file, mark, by("articula", "a@one", "2026-12-14T11:00:00Z"), pbr::Form::folder);
+  };
+  set(5.0);
+  set(6.0);
+  const auto unchanged = [&](const auto& attempt) {
+    const auto before = files_of(file);
+    attempt();
+    CHECK(files_of(file) == before);
+    CHECK(hidden_in(tmp.path).empty());
+  };
+  unchanged([&] { CHECK_THROWS_AS(back(1), pbr::Conflict); });  // edit 2 first
+  unchanged([&] { CHECK_THROWS_AS(back(3), pbr::Invalid); });
+  CHECK(back(2) == 3);
+  unchanged([&] { CHECK_THROWS_AS(back(2), pbr::Conflict); });  // undone already
+  CHECK(back(1) == 4);
+  CHECK(back(4) == 5);                                          // a redo
+  unchanged([&] { CHECK_THROWS_AS(back(3), pbr::Conflict); });  // of the newest undo only (container.md 2.8)
+
+  // records this writer can't read
+  const fs::path records = file / "edits/5.ndjson";
+  const std::string good = slurp(records);
+  std::ofstream(records, std::ios::binary) << "{\"do\":\"reshape\",\"part\":\"tables/main.csv\"}\n";
+  unchanged([&] { CHECK_THROWS_AS(back(5), pbr::Conflict); });
+  for (const char* damaged :
+       {"not json\n", "{\"do\":\"cells\"}\n", "{\"do\":\"drop\",\"part\":\"tables/main.csv\",\"column\":\"t\"}\n",
+        "{\"do\":\"cells\",\"part\":\"tables/main.csv\",\"column\":\"x\",\"rows\":[[0,1000000000000]],\"was\":[]}\n"}) {
+    INFO(damaged);
+    std::ofstream(records, std::ios::binary | std::ios::trunc) << damaged;
+    unchanged([&] { CHECK_THROWS_AS(back(5), pbr::Error); });
+  }
+  std::ofstream(records, std::ios::binary | std::ios::trunc) << good;
+
+  // a part changed by a writer that left no mark
+  std::ofstream(file / "tables/main.csv", std::ios::binary | std::ios::app) << "2,4,8\n";
+  unchanged([&] { CHECK_THROWS_AS(back(5), pbr::Conflict); });
+}
+
+TEST_CASE("pbr: a subset has nothing to undo", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr", some = tmp.path / "b.pbr";
+  write_small(file);
+  edit(file, {pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {0}}, .value = 5.0}});
+  pbr::ResultsSubset subset;
+  subset.range = std::pair{0.0, 0.5};
+  pbr::subset_results(file, some, subset);
+  CHECK_THROWS_AS(undo(some), pbr::Conflict);
+  CHECK_THROWS_AS(undo(some, 1), pbr::Conflict);  // the source's edit, whose values the subset may not have
+}
+
+TEST_CASE("pbr: a signal's key set and set back is not named", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  CHECK(edit(file, {pbr::SetSignal{.signal = "x", .name = "A"}, pbr::SetSignal{.signal = "v", .name = "B"},
+                    pbr::SetSignal{.signal = "x", .name = ""}, pbr::SetSignal{.signal = "v", .name = "C"}}) == 1);
+  CHECK(edit(file, {pbr::SetSignal{.signal = "x", .unit = "m"}, pbr::SetSignal{.signal = "x", .unit = ""}}) == 0);
+  CHECK(edit(file, {pbr::SetSignal{.signal = "x", .name = "A"}, pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {0}}, .value = 5.0},
+                    pbr::SetSignal{.signal = "x", .name = ""}}) == 2);
+  const auto r = pbr::Results::open(file);
+  CHECK(mark_of(r, 1).at("summary").as_string() == "Changed name of v");
+  CHECK(mark_of(r, 2).at("summary").as_string() == "Set 1 value of x");
+}
+
+TEST_CASE("pbr: a long log keeps its first 10 000 lines and its last 1 000, and stays short on disk", "[pbr]") {
+  TempDir tmp;
+  const auto line = [](int i) {
+    return pbr::LogLine{.wall = "2026-12-09T14:42:" + std::to_string(10 + i / 1000) + "Z", .level = "info", .text = "line " + std::to_string(i)};
+  };
+  const auto written = [&](int lines) {
+    const fs::path file = tmp.path / (std::to_string(lines) + ".pbr");
+    pbr::ResultsWriter w(file);
+    std::size_t most = 0;
+    for (int i = 0; i < lines;) {
+      std::vector<pbr::LogLine> batch;
+      for (int end = std::min(lines, i + 700); i < end; ++i) batch.push_back(line(i));
+      w.log(batch);
+      most = std::max(most, static_cast<std::size_t>(std::ranges::count(slurp(tmp.path / ("." + file.filename().string() + ".writing") / "log.csv"), '\n')));
+    }
+    w.close();
+    CHECK(most <= 1 + 10'000 + 2'001);
+    const auto r = pbr::Results::open(file);
+    for (const auto& [part, status] : r.check()) CHECK(status == "ok");
+    return r.log();
+  };
+
+  const auto whole = written(11'000);
+  REQUIRE(whole.size() == 11'000);
+  CHECK(whole[10'000].text == "line 10000");
+
+  const auto cut = written(14'500);
+  REQUIRE(cut.size() == 11'001);
+  CHECK(cut[9'999].text == "line 9999");
+  CHECK(cut[10'000].text == "3500 lines left out");
+  CHECK(cut[10'000].wall == line(10'000).wall);
+  CHECK(!cut[10'000].t);
+  CHECK(cut[10'000].level == "info");
+  CHECK(cut[10'000].source == "log");
+  CHECK(cut[10'001].text == "line 13500");
+  CHECK(cut.back().text == "line 14499");
+}
+
+TEST_CASE("pbr: keys, tokens and passwords are left out, and the log says so", "[pbr]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  // made of pieces, so that no scanner takes this file for a leak
+  const std::string token = std::string("ghp_") + "Example0Example0Example0", model = std::string("sk-") + "proj-Example0Example0Example0",
+                    begin = std::string("-----BEGIN ") + "PRIVATE KEY-----", end = std::string("-----END ") + "PRIVATE KEY-----",
+                    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
+  const auto at = [](int second) { return "2026-12-09T14:42:1" + std::to_string(second) + "Z"; };
+  const auto said = [&](int second, const std::string& text) {
+    return pbr::LogLine{.wall = at(second), .level = "info", .source = "script", .text = text};
+  };
+  const std::vector<std::string> kept = {"a task-scheduler-of-the-controller-model ran", "token=3 of 8", "if password == nil", "Bearer of news",
+                                         "see https://example.org:8080/a@b", "secret=false",
+                                         "the npm_config_registry_and_some_other_long_setting_name is set",
+                                         "class sk-spinner-wave-rect-1-animation"};
+
+  pbr::Value solver;
+  solver.set("name", "Dopri5");
+  solver.set("options", "password=hunter2 verbose");
+  pbr::Value results, m;
+  results.set("solver", solver);
+  m.set("results", results);
+  pbr::ResultsWriter w(file, m);
+  std::vector<pbr::LogLine> lines = {said(0, "no key here")};
+  for (const auto& text : kept) lines.push_back(said(0, text));
+  lines.push_back(said(1, "cloning with " + token + " now"));
+  lines.push_back(said(2, "PGPASSWORD=\"two words\" psql"));
+  lines.push_back(said(2, "git clone https://someone:letmein@example.org/x.git"));
+  lines.push_back(said(2, "Authorization: Bearer abcdefghij0123456789.xyz"));
+  lines.push_back(said(3, begin));
+  lines.push_back(said(3, body));
+  lines.push_back(said(3, "another block's output, in between"));
+  w.log(lines);
+  w.log({said(4, body), said(4, end), said(4, "after the key")});  // the key goes on into the next batch
+  w.parameters({{.kind = "setting", .name = "llm.api_key", .value = std::string("anything at all")},
+                {.kind = "setting", .name = "note", .value = "use " + model}});
+  w.parameters({{.kind = "variable", .name = "k", .value = 2.0}});
+  w.source("models/run.py", "KEY = \"" + token + "\"\n");
+  w.source("models/clean.py", "password = input()\n");
+  pbr::Value uploaded;  // a copy a caller puts itself
+  uploaded.set("path", "models/up.py");
+  uploaded.set("copied", "sources/models/up.py");
+  w.manifest().get_or_add("source", pbr::Value::array()).push_back(uploaded);
+  w.add("sources/models/up.py", "KEY = \"" + token + "\"\n", "text/plain", "source");
+  w.close(pbr::Form::folder);
+
+  for (const auto& [path, data] : files_of(file)) {
+    INFO(path);
+    for (const std::string& secret : {token, model, body, std::string("two words"), std::string("letmein"), std::string("hunter2"),
+                                      std::string("abcdefghij0123456789"), std::string("anything at all")})
+      CHECK(data.find(secret) == std::string::npos);
+  }
+  CHECK(!fs::exists(file / "sources/models/run.py"));
+  CHECK(fs::exists(file / "sources/models/clean.py"));
+
+  const auto r = pbr::Results::open(file);
+  const auto log = r.log();
+  std::vector<std::string> texts;
+  for (const auto& l : log) texts.push_back(l.text.value_or(""));
+  for (const auto& text : kept) CHECK(std::ranges::count(texts, text) == 1);
+  CHECK(std::ranges::count(texts, "cloning with [removed] now") == 1);
+  CHECK(std::ranges::count(texts, "PGPASSWORD=\"[removed]\" psql") == 1);
+  CHECK(std::ranges::count(texts, "git clone https://someone:[removed]@example.org/x.git") == 1);
+  CHECK(std::ranges::count(texts, "Authorization: Bearer [removed]") == 1);
+  CHECK(std::ranges::count(texts, "another block's output, in between") == 1);
+  CHECK(std::ranges::count(texts, "after the key") == 1);
+  REQUIRE(log.size() >= 2);
+  CHECK(log[log.size() - 3].text == "models/run.py not copied: it holds what looks like a key");
+  CHECK(log[log.size() - 2].text == "sources/models/up.py not copied: it holds what looks like a key");
+  CHECK(!fs::exists(file / "sources/models/up.py"));
+  for (const auto& s : r.manifest().at("source").items())
+    CHECK(s.contains("copied") == (s.at("path").as_string() == "models/clean.py"));
+  CHECK(log.back().text == "8 secrets removed");  // the solver's, five in the log, two parameters
+  CHECK(log.back().source == "log");
+  CHECK(log.back().wall == at(1));
+  CHECK(r.parameters().at(0).value == pbr::Datum(std::string("[removed]")));
+  CHECK(r.parameters().at(1).value == pbr::Datum(std::string("use [removed]")));
+  CHECK(r.parameters().size() == 3);
+  CHECK(r.manifest().at("results").at("solver").at("options").as_string() == "password=[removed] verbose");
+
+  // an edit leaves them out too
+  pbr::edit_results(file, file, {.ops = {pbr::SetParameter{.name = "note", .value = token}}}, by("articula", "a@one", at(5)), pbr::Form::folder);
+  CHECK(pbr::Results::open(file).parameters().at(1).value == pbr::Datum(std::string("[removed]")));
 }

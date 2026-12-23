@@ -342,9 +342,9 @@ The keys, in this order (a writer keeps unknown keys, 5.1):
   under its 1 MiB: the earlier mark's `at`, `app_version` and `via` take the later edit's, its `summary` names
   every key changed, and its undo part keeps the oldest values (below).
 
-**Undo.** Every mark but a `subset` can be undone, and an undo is itself a mark (`what = "undo"`), so it keeps
-what it replaced too and can be undone (a redo). A mark is *in force* unless a later mark in force names it in
-`undoes`. A mark can be undone when it is in force and every mark after it that is in force is an undo; an undo
+**Undo.** Every mark but a `subset` and one without `undo` can be undone, and an undo is itself a mark
+(`what = "undo"`), so it keeps what it replaced too and can be undone (a redo). A mark is *in force* unless a later
+mark in force names it in `undoes`. A mark can be undone when it is in force and every mark after it that is in force is an undo; an undo
 can be undone when no mark after it is in force. A writer refuses (`conflict`) anything else, and anything whose
 parts no longer have the hash `after` says. Nothing is ever deleted: the marks and the `edits/` parts stay, so
 the run's own data can always be rebuilt by undoing every edit, newest first.
@@ -532,7 +532,16 @@ in a container proves who made it.
 ### 5.6 Never inside
 
 No key, token, password or credential, ever, in any part or key; no environment variable's value
-unless the kind names it. A kind that carries logs strips them, and says it did. (An edit mark's `by`,
+unless the kind names it. A kind that carries logs strips them, and says it did: a writer puts
+`[removed]` in place of each private key block (over as many log lines as it runs), token it knows by
+its prefix (GitHub, GitLab, OpenAI, Anthropic, AWS, Google, Slack, Stripe, Hugging Face, npm, PyPI, a
+JSON web token), password in a URL, bearer token, and value after `password=`, `passwd=`, `secret=`,
+`token=`, `api_key=` or `apikey=` (the last four from 8 characters), in log lines and setting values
+(`parameters.csv`, all of the value when its name ends in one of those words, and `[results.solver]`).
+The log's last line then says how many (`level` `info`, `source` `log`, `text` `<n> secrets removed`,
+`wall` the first such log line's, else `created`). A source that holds a private key or a token is
+listed with its hash and not copied, and a line `<path> not copied: it holds what looks like a key` says
+so. (An edit mark's `by`,
 `user@host`, is the person's name on purpose: owner, 2026-12-14.)
 
 ### 5.7 Leaving a mark (1.1)

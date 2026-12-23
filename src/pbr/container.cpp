@@ -293,7 +293,7 @@ std::vector<Mark> marks(const Value& manifest) {
   }
   for (std::size_t i = 0; i < out.size(); ++i) {
     Mark& m = out[i];
-    if (!m.in_force || m.what == "subset") continue;
+    if (!m.in_force || m.what == "subset" || !m.entry->is_table() || !m.entry->find("undo")) continue;
     bool ok = true;
     for (std::size_t j = i + 1; j < out.size(); ++j)
       if (out[j].in_force && (m.what == "undo" || out[j].what != "undo")) ok = false;
