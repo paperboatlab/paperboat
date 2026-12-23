@@ -1,0 +1,29 @@
+# Manage files
+
+## Steps
+
+1. Press {kbd}`Ctrl Shift E` to show Files and put the keyboard there.
+2. Use **New folder** or the new-file key in the head.
+3. Press {kbd}`F2` to rename the row.
+4. Drag a row onto a folder to move it.
+5. Press {kbd}`Del` to move it to the trash.
+
+## What you see when it worked
+
+The tree shows the change, and a notification offers **Undo**.
+
+## Variations
+
+- **Undo.** {kbd}`Ctrl Z` in the tree undoes the last file step, up to 50 steps; {kbd}`Ctrl Shift Z` redoes it.
+- **Choose several** with {kbd}`Ctrl` click, {kbd}`Shift` click, {kbd}`Space` or {kbd}`Ctrl A`, then choose **Make a package from these…**.
+- **The row's menu** (right click) has **Open**, **Rename…**, **Copy path** and **Move to trash**.
+- **Simplicial** shows files in a card over the canvas; create, rename and delete them in another app or your file manager.
+
+## If it doesn't work
+
+- In an example, which is read-only, the tree only opens files and copies paths.
+- Undo checks the disk first. If something is in the way, it says what and changes nothing.
+
+## See also
+
+- [The window: Files](../../reference/interface.md#files)
