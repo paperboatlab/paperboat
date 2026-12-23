@@ -37,7 +37,7 @@ let page: Page;
 
 test.beforeAll(async () => {
   for (const d of [data, join(checkout, 'bin'), hub]) mkdirSync(d, {recursive: true});
-  // a runtime nothing here can run: the longest words an app card's chip says ("… · no backend")
+  // a runtime nothing here can run: the longest words an app card's chip says ("… · can't run here")
   writeFileSync(
     join(home, 'runtimes/simulator.runtime.toml'),
     'name = "simulator"\nversion = "1.11.9"\nprotocol = "paperboat-runtime/0"\nmodes = ["session", "exec"]\n' +
@@ -264,7 +264,7 @@ test('every page at the smallest width: nothing leaves its card', async () => {
     await size(width);
     for (const name of ['Apps', 'Stations', 'Packages', 'Runtimes', 'Console']) {
       await open(name);
-      if (name === 'Apps') await expect(page.locator('.acard.app-bench .af .tag')).toHaveText('simulator 1.11.9 · no backend');
+      if (name === 'Apps') await expect(page.locator('.acard.app-bench .af .tag')).toHaveText("simulator 1.11.9 · can't run here");
       if (name === 'Packages') await page.locator('.pp-row', {hasText: 'pendulum'}).click();
       await expect.poll(pageFaults, `${name} at ${width} px`).toEqual([]);
     }
