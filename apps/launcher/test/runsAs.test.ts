@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import type {Runtime} from '@paperboat/client/browser';
-import {runsAs, runtimeTag} from '../src/runsAs.ts';
+import {runsAs, runsOn, runtimeTag} from '../src/runsAs.ts';
 
 const python = (backends: Runtime['backends']): Runtime => ({name: 'python', version: '3.12', modes: ['session'], backends});
 const no = {usable: false, ready: false};
@@ -69,4 +69,12 @@ test('native before podman: native when the host has the program, else podman', 
   const podman = {usable: true, ready: false, starts_machine: true};
   assert.equal(runsAs(python({podman, native: {usable: true, ready: true, version: '3.9.6'}}), ['native', 'podman']), '3.9.6 · native');
   assert.equal(runsAs(python({podman, native: no}), ['native', 'podman']), '3.12 · starts its machine');
+});
+
+test('what runs it, by name: the Isolation card draws a container only for a container', () => {
+  const native = {usable: true, ready: true};
+  assert.equal(runsOn(python({podman: {usable: true, ready: false}, native})), 'podman'); // pulled by the lease
+  assert.equal(runsOn(python({podman: no, docker: {usable: true, ready: true}, native})), 'docker');
+  assert.equal(runsOn(python({podman: no, docker: no, native})), 'native');
+  assert.equal(runsOn(python({podman: no, native: {usable: true, ready: false}})), undefined);
 });

@@ -731,8 +731,12 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                         </dd>
                         <dt>History</dt>
                         <dd>
-                          {versions ? `${versions.length} versions` : <Spinner size={12} label="reading the history" />} · kept{' '}
-                          {KEEP[shown.keep]}
+                          {versions ? (
+                            `${versions.length} version${versions.length === 1 ? '' : 's'}`
+                          ) : (
+                            <Spinner size={12} label="reading the history" />
+                          )}{' '}
+                          · kept {KEEP[shown.keep]}
                         </dd>
                         <dt>Made</dt>
                         <dd>
