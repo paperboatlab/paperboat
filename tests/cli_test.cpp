@@ -1539,7 +1539,9 @@ TEST_CASE("paperboatd drops a client whose request line passes 1 MiB, and serves
   if (!error) {
     char c = 0;
     const ssize_t r = ::read(fd, &c, 1);
-    error = r == 0 ? EPIPE : r < 0 ? errno : 0;  // kept: nothing comes, and the read times out
+    // a client that was kept gets nothing, and the read times out
+    if (r == 0) error = EPIPE;
+    else if (r < 0) error = errno;
   }
   CHECK((error == EPIPE || error == ECONNRESET));
   ::close(fd);
