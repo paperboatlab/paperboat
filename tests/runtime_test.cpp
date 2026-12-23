@@ -1101,6 +1101,81 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   CHECK(bad.exit_code == 2);
 }
 
+// pb#412: a later add moved a version that had been asked for (Pkg's tiered resolve), and the record still said it
+TEST_CASE("julia: a version added for every folder stays while later adds resolve (pb#412)", "[runtime]") {
+  if (const auto why = unusable("julia", "podman"); !why.empty()) SKIP(why);
+  Daemon d;
+  d.start();
+  const fs::path depot = d.state / "deps" / "julia-1-11" / "shared";
+  const auto git = [&](const fs::path& dir, std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t"});
+    const auto r = ProcessRunner::run_sync(args, {}, {}, 30s);
+    REQUIRE(r.ok());
+    return r.stdout_text;
+  };
+  // a registry of the test's own: PbDep at 1.0.0 and 1.1.0, and PbNewer, which needs PbDep 1.1
+  const std::string dep = "a1b2c3d4-0000-4000-8000-000000000412", newer = "a1b2c3d4-0000-4000-8000-000000000413";
+  const auto commit = [&](const std::string& name, const std::string& project) {
+    const fs::path dir = depot / "src" / name;
+    fs::create_directories(dir / "src");
+    std::ofstream(dir / "Project.toml") << project;
+    std::ofstream(dir / "src" / (name + ".jl")) << "module " << name << "\nend\n";
+    if (!fs::exists(dir / ".git")) git(dir, {"init", "-q"});
+    git(dir, {"add", "."});
+    git(dir, {"commit", "-q", "-m", "x"});
+    return git(dir, {"rev-parse", "HEAD^{tree}"}).substr(0, 40);
+  };
+  const std::string named = "name = \"PbDep\"\nuuid = \"" + dep + "\"\n";
+  const std::string one = commit("PbDep", named + "version = \"1.0.0\"\n"), two = commit("PbDep", named + "version = \"1.1.0\"\n");
+  const std::string needs = commit("PbNewer", "name = \"PbNewer\"\nuuid = \"" + newer + "\"\nversion = \"0.1.0\"\n[deps]\nPbDep = \"" + dep + "\"\n[compat]\nPbDep = \"1.1\"\n");
+  const fs::path reg = depot / "registries" / "PbLocal";
+  const auto entry = [&](const std::string& name, const std::string& uuid, const std::string& versions) {
+    fs::create_directories(reg / "P" / name);
+    std::ofstream(reg / "P" / name / "Package.toml") << "name = \"" << name << "\"\nuuid = \"" << uuid << "\"\nrepo = \"file:///work/deps/src/" << name << "\"\n";
+    std::ofstream(reg / "P" / name / "Versions.toml") << versions;
+  };
+  entry("PbDep", dep, "[\"1.0.0\"]\ngit-tree-sha1 = \"" + one + "\"\n[\"1.1.0\"]\ngit-tree-sha1 = \"" + two + "\"\n");
+  entry("PbNewer", newer, "[\"0.1.0\"]\ngit-tree-sha1 = \"" + needs + "\"\n");
+  std::ofstream(reg / "P" / "PbNewer" / "Deps.toml") << "[\"0\"]\nPbDep = \"" << dep << "\"\n";
+  std::ofstream(reg / "P" / "PbNewer" / "Compat.toml") << "[\"0\"]\nPbDep = \"1.1.0-1\"\n";
+  std::ofstream(reg / "Registry.toml") << "name = \"PbLocal\"\nuuid = \"a1b2c3d4-0000-4000-8000-0000000004aa\"\n[packages]\n"
+                                       << dep << " = { name = \"PbDep\", path = \"P/PbDep\" }\n"
+                                       << newer << " = { name = \"PbNewer\", path = \"P/PbNewer\" }\n";
+  const auto paperboat = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
+    args.insert(args.end(), {"--backend", "podman", "--socket", d.socket.string()});
+    return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+  };
+  const auto manifest = [&] {
+    std::stringstream ss;
+    ss << std::ifstream(depot / "environments" / "paperboat" / "Manifest.toml").rdbuf();
+    return ss.str();
+  };
+  auto r = paperboat({"addon", "add", "julia-package", "PbDep@1.0.0"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(manifest(), ContainsSubstring("version = \"1.0.0\""));
+  // one that needs a newer PbDep is refused, and the version asked for stays
+  r = paperboat({"addon", "add", "julia-package", "PbNewer"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("PbDep"));
+  CHECK_THAT(manifest(), ContainsSubstring("version = \"1.0.0\""));
+  CHECK_THAT(manifest(), !ContainsSubstring("PbNewer"));
+  // another version asked for takes its place, and what needs it then goes in
+  r = paperboat({"addon", "add", "julia-package", "PbDep@1.1.0"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(manifest(), ContainsSubstring("version = \"1.1.0\""));
+  r = paperboat({"addon", "add", "julia-package", "PbNewer"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  // and a pinned one is removed as any other
+  CHECK(paperboat({"addon", "remove", "julia-package", "PbNewer"}).ok());
+  CHECK(paperboat({"addon", "remove", "julia-package", "PbDep"}).ok());
+  CHECK_THAT(manifest(), !ContainsSubstring("PbDep"));
+}
+
 // pb#257, the user scope: `addon add julia-package` with no --project puts the package in @paperboat, once, and a
 // session in any folder (Julix's, Malachite's) loads it with `using`. Natively the depot is the same shared volume.
 TEST_CASE("julia: a package added for every folder loads in every folder's session (pb#257)", "[runtime]") {

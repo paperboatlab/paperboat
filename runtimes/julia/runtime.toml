@@ -59,8 +59,10 @@ shelf          = [
 writes_project = true
 run            = ["julia", "--startup-file=no", "-e", "{script}"]
 start          = '''import Pkg; Pkg.activate(ENV["PAPERBOAT_PROJECT"]; io=devnull); '''
-add            = '''Pkg.add(Pkg.PackageSpec(name="{name}")); '''
-add_version    = '''Pkg.add(Pkg.PackageSpec(name="{name}", version="{version}")); '''
+# A version that was asked for is pinned (pb#412): a later add resolves around it or is refused, and never moves it.
+# Adding it again frees it first: Pkg leaves a pinned package as it is, and says nothing
+add            = '''any(p -> p.name == "{name}" && p.is_pinned, values(Pkg.dependencies())) && Pkg.free("{name}"); Pkg.add(Pkg.PackageSpec(name="{name}")); '''
+add_version    = '''any(p -> p.name == "{name}" && p.is_pinned, values(Pkg.dependencies())) && Pkg.free("{name}"); Pkg.add(Pkg.PackageSpec(name="{name}", version="{version}")); Pkg.pin("{name}"); '''
 add_url        = '''Pkg.add(url="{name}"); '''
 # a package's git source (pb#260): the repository at the commit its manifest pins, never wherever its tag is now
 add_url_rev    = '''Pkg.add(url="{name}", rev="{version}"); '''
