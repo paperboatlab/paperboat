@@ -2866,6 +2866,39 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   fs::remove_all(kHome);
 }
 
+// pb#814: the calls that find no copy shared one folder to unpack into, so one of them found it gone. The first is held
+// there while two more ask; the tarball is taken away meanwhile, so a second fetch would fail.
+TEST_CASE("example list run several times at once on a new computer: all give the list, the examples fetched once (pb#814)", "[cli][examples]") {
+  if (fs::exists(fs::path(PAPERBOAT_BIN_DIR).parent_path().parent_path() / "paperboat-examples" / "golden.py")) SKIP("a paperboat-examples checkout is beside this one");
+  fs::remove_all(kHome);
+  const fs::path gh = kHome / "github", tgz = gh / "repos" / "paperboatlab" / "paperboat-examples" / "tarball", go = kHome / "go-examples";
+  const fs::path one = kHome / "src" / "x-1" / "simplicial" / "01-thermostat";
+  fs::create_directories(tgz.parent_path());
+  fs::create_directories(one);
+  std::ofstream(one / "example.toml") << "kind = \"simplicial\"\napp = \"simplicial\"\nname = \"01 Thermostat\"\n";
+  REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", (kHome / "src").string(), "x-1"}).ok());
+  const std::pair<std::string, std::string> api{"PAPERBOAT_GITHUB_API", "file://" + gh.string()};
+  const auto list = [&] { return cli({"example", "list", "--json"}, {}, {api}); };
+  auto first = std::async(std::launch::async, [&] {
+    return cli({"example", "list", "--json"}, {}, {api, {"PAPERBOAT_TEST_HOLD_AFTER", "examples-unpacked:" + go.string()}});
+  });
+  for (int i = 0; i < 400 && !fs::exists(go.string() + ".held"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  REQUIRE(fs::exists(go.string() + ".held"));
+  fs::remove(tgz);  // the first has its copy of it: only a second fetch would ask again
+  auto second = std::async(std::launch::async, list), third = std::async(std::launch::async, list);
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  std::ofstream(go) << "go\n";
+  for (auto* call : {&first, &second, &third}) {
+    const auto r = call->get();
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    const auto j = json::parse(r.stdout_text);
+    REQUIRE(j.size() == 1);
+    CHECK(j[0]["id"] == "simplicial/01-thermostat");
+  }
+  fs::remove_all(kHome);
+}
+
 // pb#94: `update --install` against a release of the test's own (file://), the install command run by a stand-in
 // that records it: nothing here asks for a password or installs anything.
 TEST_CASE("update --install: asks first, checks the SHA-256, installs the system's packages, a cancel changes nothing", "[cli]") {
