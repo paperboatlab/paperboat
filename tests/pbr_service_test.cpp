@@ -2477,3 +2477,202 @@ TEST_CASE("pbr service: find lists a folder's files by what their heads say", "[
   // an app's kept runs, none yet
   CHECK(w.ok("GET", "find", {}, {{"root", "spool:articula"}})["files"].empty());
 }
+
+// ---- watching them (api.md 4) ----
+
+namespace {
+
+// A reader of events that does the next thing as each event it waits for arrives, all on one thread. The first step is
+// the stream saying it watches. A stream gone quiet (ten seconds) or an event out of turn ends it.
+struct Script {
+  struct Step {
+    std::string event, path;
+    std::function<void(const json&)> then;
+  };
+  std::vector<Step> steps;
+  std::size_t at = 0;
+  std::string buffer = {}, stopped = {};
+
+  bool feed(std::string_view chunk) {
+    buffer += chunk;
+    for (auto end = buffer.find("\n\n"); end != std::string::npos && at < steps.size(); end = buffer.find("\n\n")) {
+      const std::string block = buffer.substr(0, end);
+      buffer.erase(0, end + 2);
+      std::string name = "watching";
+      json data = {{"path", ""}};
+      if (block != ": watching") {
+        const auto line = block.find("\ndata: ");
+        if (!block.starts_with("event: ") || line == std::string::npos) return stop("waiting, heard " + block);
+        name = block.substr(7, line - 7);
+        data = json::parse(block.substr(line + 7));
+      }
+      if (name != steps[at].event || data["path"] != steps[at].path) return stop("out of turn: " + block);
+      steps[at++].then(data);
+    }
+    return at < steps.size();
+  }
+  bool stop(std::string why) {
+    stopped = std::move(why);
+    return false;
+  }
+  void check() const {
+    INFO(stopped);
+    CHECK(at == steps.size());
+  }
+};
+
+void follow(Writing& w, Script& script, std::map<std::string, std::string> query) {
+  query.try_emplace("root", w.rid);
+  const pbrd::Response r = w.service.handle({.method = "GET", .route = "events", .query = query});
+  REQUIRE(r.status == 200);
+  REQUIRE(r.stream);
+  r.stream([&](std::string_view s) { return script.feed(s); });
+  script.check();
+}
+
+}  // namespace
+
+TEST_CASE("pbr service: a folder's watcher hears what becomes of its files", "[pbr-service]") {
+  Writing w;
+  fs::create_directory(w.root.path / "runs");
+  fs::create_directory(w.root.path / "flows");
+  std::ofstream(w.root.path / "flows/a.psf") << "one";
+  const ojson manifest = {
+      {"origin", {{"app", "simplicial"}}},
+      {"results", ojson::object()},
+      {"source", ojson::array({{{"path", "flows/a.psf"}, {"role", "flow"}, {"sha256", pbr::sha256_hex("one")}, {"bytes", 3}}})}};
+  std::string id;
+  auto starting = [&](const std::string& path) {
+    id = w.start(path, manifest);
+    w.table(id);
+  };
+  auto quiet = [](const json&) {};
+  Script script{{
+      {"watching", "", [&](const json&) { starting("runs/live.pbr"); }},
+      {"pbr.writing", "runs/live.pbr",
+       [&](const json& e) {
+         CHECK(e["root"] == w.rid);
+         CHECK(e["kind"] == "results");
+         w.rows(id, "0,0\n1,1\n");
+       }},
+      {"pbr.grew", "runs/live.pbr",
+       [&](const json& e) {
+         CHECK(e["tables"] == json::parse(R"([{"id":"main","rows":2,"t":1.0}])"));
+         w.rows(id, "2,4\n");
+       }},
+      {"pbr.grew", "runs/live.pbr",
+       [&](const json& e) {
+         CHECK(e["tables"][0]["rows"] == 3);
+         CHECK(e["tables"][0]["t"] == 2.0);
+         w.ok("POST", "write/" + id + "/finish");
+       }},
+      {"pbr.finished", "runs/live.pbr",
+       [&](const json&) { w.ok("PATCH", "file", R"({"app":"a","title":"T"})", {{"path", "runs/live.pbr"}}); }},
+      {"pbr.edited", "runs/live.pbr",
+       [&](const json& e) {
+         CHECK(e["n"] == 1);
+         CHECK(e["mark"]["what"] == "meta");
+         std::ofstream(w.root.path / "flows/a.psf") << "two, changed";
+       }},
+      {"pbr.stale", "runs/live.pbr", [&](const json&) { std::ofstream(w.root.path / "flows/a.psf") << "one"; }},
+      // what another program does is heard too
+      {"pbr.current", "runs/live.pbr",
+       [&](const json&) { fs::copy_file(w.root.path / "runs/live.pbr", w.root.path / "runs/copy.pbr"); }},
+      {"pbr.finished", "runs/copy.pbr", [&](const json&) { fs::remove(w.root.path / "runs/copy.pbr"); }},
+      {"pbr.removed", "runs/copy.pbr",
+       [&](const json& e) {
+         CHECK(e["reason"] == "user");
+         CHECK(e["kind"] == "results");
+         starting("runs/left.pbr");
+       }},
+      {"pbr.writing", "runs/left.pbr",
+       [&](const json&) { w.service.expire(pbrd::AwakeClock::now() + 11min); }},
+      {"pbr.stopped", "runs/left.pbr", quiet},
+  }};
+  follow(w, script, {{"dir", "runs"}});
+
+  CHECK(w.refused("GET", "events", "or a file", {}, {{"dir", "runs"}, {"path", "runs/live.pbr"}}) == 422);
+  CHECK(w.refused("GET", "events", "no file", {}, {{"dir", "none"}}) == 404);
+  CHECK(w.refused("GET", "events", "hidden", {}, {{"dir", ".paperboat"}}) == 400);
+}
+
+TEST_CASE("pbr service: one file is watched by its path, and retention says why a run went", "[pbr-service]") {
+  Writing w;
+  std::string id;
+  Script one{{
+      {"watching", "", [&](const json&) { finished(w, "x.pbr", second(1), {{"app", "a"}}); }},
+      // a run this small is written and finished between two looks
+      {"pbr.finished", "x.pbr", [](const json&) {}},
+  }};
+  follow(w, one, {{"path", "x.pbr"}});
+
+  auto start = [&](const std::string& path, int n) {
+    const ojson body = {{"kind", "results"},
+                        {"spool", "a"},
+                        {"keep", 1},
+                        {"path", path},
+                        {"manifest", {{"created", second(n)}, {"origin", {{"app", "a"}}}, {"results", ojson::object()}}}};
+    id = w.ok("POST", "write", body.dump(), {{"root", ""}})["id"];
+    w.ok("POST", "write/" + id + "/results/table",
+         R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})", {{"root", "spool:a"}});
+  };
+  auto finish = [&](const json&) { w.ok("POST", "write/" + id + "/finish", {}, {{"root", "spool:a"}}); };
+  Script spool{{
+      {"watching", "", [&](const json&) { start("a.pbr", 1); }},
+      {"pbr.writing", "a.pbr", finish},
+      {"pbr.finished", "a.pbr", [&](const json&) { start("b.pbr", 2); }},
+      {"pbr.writing", "b.pbr", finish},
+      {"pbr.removed", "a.pbr", [](const json& e) { CHECK(e["reason"] == "retention"); }},
+      {"pbr.finished", "b.pbr", [](const json&) {}},
+  }};
+  follow(w, spool, {{"root", "spool:a"}});
+}
+
+TEST_CASE("pbr service: a live run is followed over pbr.sock", "[pbr-service]") {
+  TempDir root;
+  fs::create_directory(root.path / "runs");
+  Helper helper;
+  auto call = [&](const std::string& route, const std::string& body, std::map<std::string, std::string> query,
+                  const std::string& type = "application/json") {
+    const Answer a = over_http(helper.socket, {.method = "POST",
+                                               .route = route,
+                                               .query = std::move(query),
+                                               .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = body,
+                                               .type = type});
+    CHECK(a.status == 200);
+    return json::parse(a.body);
+  };
+  const std::string rid = call("roots", json{{"dir", root.path.string()}, {"write", true}}.dump(), {})["root"];
+  std::string id;
+  auto rows = [&](const std::string& csv) {
+    call("write/" + id + "/results/rows", csv, {{"root", rid}, {"table", "main"}}, "text/csv");
+  };
+  Script script{{
+      {"watching", "",
+       [&](const json&) {
+         id = call("write", ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "runs/r.pbr"}}.dump(),
+                   {{"root", rid}})["id"];
+         call("write/" + id + "/results/table",
+              R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})", {{"root", rid}});
+       }},
+      {"pbr.writing", "runs/r.pbr", [&](const json&) { rows("0,0\n"); }},
+      {"pbr.grew", "runs/r.pbr",
+       [&](const json& e) {
+         CHECK(e["tables"][0]["rows"] == 1);
+         rows("0.5,1\n");
+       }},
+      {"pbr.grew", "runs/r.pbr",
+       [&](const json& e) {
+         CHECK(e["tables"][0]["t"] == 0.5);
+         call("write/" + id + "/finish", {}, {{"root", rid}});
+       }},
+      {"pbr.finished", "runs/r.pbr", [](const json&) {}},
+  }};
+  httplib::Client http(helper.socket.string());
+  http.set_address_family(AF_UNIX);
+  http.set_read_timeout(60s);
+  (void)http.Get("/pbr/0/events?root=" + rid + "&dir=runs",
+                 [&](const char* data, std::size_t n) { return script.feed({data, n}); });
+  script.check();
+}

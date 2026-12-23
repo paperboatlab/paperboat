@@ -261,6 +261,13 @@ Over `GET events` (Server-Sent Events, through the relay: `event: <name>` and on
 Files written through the service raise them at once. Files changed from outside (copied in, a Git pull, a script
 alone) are caught by watching the folders someone watches, so the index and the events stay right.
 
+`GET events` takes `dir`, a folder whose own `.pbr` files are watched (none deeper), or `path`, one file, there or not
+yet. The stream begins with a comment line, after which every change is told, and a quiet one has a comment every ten
+seconds. `pbr.grew` adds `tables`: `[{ id, rows, t }]`, `rows` all of each table so far and `t` the last row's;
+`pbr.edited` adds `n` and `mark`, `pbr.removed` `reason`. A file that appears whole, or is written again with no new
+mark, raises `pbr.finished`; one written and finished at once raises that alone. A writer other than the service is
+never told as stopped, as nothing says that it is.
+
 ## 5. The kinds registry
 
 One TOML file per kind, `docs/pbr/kinds/<kind>.toml`, installed to `share/paperboat/pbr/kinds/`; an app or a

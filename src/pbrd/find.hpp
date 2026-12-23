@@ -14,6 +14,10 @@ namespace paperboat::pbrd {
 
 class Writes;
 
+// The .pbr files of the folder `dir` of a root (empty, or ending in /), and with `deep` of the folders in it: no link
+// followed, no hidden folder entered. One being written, or left, is named as the file it will be.
+std::vector<std::string> pbr_files(const Root& root, const std::string& dir, bool deep);
+
 class Index {
  public:
   Response find(const Root& root, const Request& request, const Limits& limits, const Writes& writes);
