@@ -1579,6 +1579,58 @@ TEST_CASE("natively, a read-only project is sandboxed, or refused where it can't
   CHECK(rig.native->readonly.at(l["instance"].get<std::string>()));
 }
 
+#ifdef __linux__
+namespace {
+// What this process has read so far, by every read() (the page cache's too)
+long long bytes_read() {
+  std::ifstream io("/proc/self/io");
+  std::string key;
+  long long n = 0;
+  while (io >> key >> n)
+    if (key == "rchar:") return n;
+  return 0;
+}
+}  // namespace
+
+// The Launcher asks for a running instance's stats every 3 s, and both read far more than they needed (#201)
+TEST_CASE("natively, stats reads the instance's own processes and logs the end of its log", "[manager]") {
+  const fs::path dir = temp_dir("pb-manager-native-");
+  const Manifest m = manifest("julia");
+  LaunchSpec s;
+  s.manifest = &m;
+  s.mode = "exec";
+  s.command = {"sh", "-c", "sleep 30 & sleep 30 & wait"};
+  s.name = "pb-stats";
+  s.work = dir;
+  s.log = dir / "log.txt";
+  const auto native = make_native_backend(dir / "native");
+  native->start(s);
+  Stats stats;
+  for (int i = 0; i < 100 && stats.pids != 3; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    stats = native->stats(s.name);
+  }
+  CHECK(stats.pids == 3);  // the shell and both of what it started
+  long long before = bytes_read();
+  native->stats(s.name);
+  CHECK(bytes_read() - before < 8 * 1024);  // not the stat of every process there is
+
+  {  // a long log: 32 MiB with no line break, then five lines, the last one unfinished
+    std::ofstream log(s.log, std::ios::trunc | std::ios::binary);
+    log.seekp(32 << 20);
+    log << "\n1\n2\n3\n4\n5";
+  }
+  before = bytes_read();
+  CHECK(native->logs(s.name, 3) == "3\n4\n5\n");
+  CHECK(bytes_read() - before < 1 << 20);
+  CHECK(native->logs(s.name, 0).empty());
+  CHECK(native->logs(s.name, 100).ends_with("\n1\n2\n3\n4\n5\n"));
+  CHECK(native->logs(s.name, -1).size() == native->logs(s.name, 100).size());  // as before: all of it
+  native->stop(s.name);
+  fs::remove_all(dir);
+}
+#endif
+
 TEST_CASE("a read-only project's container: the project :ro, the work folder the working directory", "[manager]") {
   Manifest m = manifest("julia");
   m.mounts["lib"] = "/opt/pb";
