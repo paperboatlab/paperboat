@@ -71,8 +71,6 @@ struct AcquireRequest {
   // A user-scope lease only: a folder to install from (a package made from the user's files, paperboat#259), read-only at
   // mounts.source, $PAPERBOAT_SOURCE.
   fs::path source;
-  // Optional isolated hub id (inherit_user = false): isolates deps/user volumes to hub-<hub_id> instead of shared/user.
-  std::string hub_id;
   std::string backend;                  // "" = the manager's preference
   std::string owner;                    // "simplicial", "articula", "cli": shown in ps
   bool allow_unpinned = false;

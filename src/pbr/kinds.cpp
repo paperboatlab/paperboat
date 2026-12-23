@@ -58,7 +58,6 @@ Kind parse_kind(std::string_view toml) {
   k.minor = std::atoi(version.substr(dot + 1).c_str());
   for (auto& r : strings(file, "roles")) k.roles.insert(std::move(r));
   for (auto& r : strings(file, "primary_roles")) k.primary_roles.insert(std::move(r));
-  for (auto& r : strings(file, "data_roles")) k.data_roles.insert(std::move(r));
   for (auto& r : strings(file, "extra_roles")) k.extra_roles.insert(std::move(r));
   for (auto& i : strings(file, "inline")) k.inline_keys.insert(std::move(i));
   if (const Value* layout = file.find("layout")) {
