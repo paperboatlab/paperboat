@@ -3,7 +3,7 @@
 // - Centered top-bar Hub pill (`connect` / `<name> · local` / `<name> · <host> | <status>`) + hover recent hubs
 // - `--hubs` flag & Hub Manager modal (`dialogOpen()` blocks `Alt 1..5`)
 // - Its list: icon keys under their full names, the arrows, and the slim bar it folds to in a narrow window
-// - Hub Overview (#732: Location + `Open in file explorer` + 5-category pie chart + Recent modifications) in light/dark & wide/narrow
+// - Hub Overview (#732: Location + `Reveal folder` + 5-category pie chart + Recent modifications) in light/dark & wide/narrow
 // - Missing folder guard + rapid hub switch race guard
 // - Hub-scoped Apps, Stations (file-wise `.pst` CRUD), Packages, Runtimes, Console + remote zero-silent-fallback
 
@@ -317,15 +317,15 @@ test('Hub Manager opens from pill and --hubs, shows #732 Overview in light & dar
   await page.keyboard.press('Alt+3');
   await expect(page.getByRole('button', {name: 'Apps', exact: true})).toHaveAttribute('aria-current', 'page');
 
-  // Verify Hub Overview (#732): Location, Open in file explorer, pie chart, recent modifications.
+  // Verify Hub Overview (#732): Location, Reveal folder, pie chart, recent modifications.
   await expect(dialog.locator('.item-row', {hasText: 'Pump Study'})).toBeVisible();
   await dialog.locator('.item-row', {hasText: 'Pump Study'}).click();
   await expect(dialog.locator('.detail-card-head b', {hasText: 'Location'})).toBeVisible();
   await expect(dialog.getByText('Where it lives')).toHaveCount(0);
-  await expect(dialog.getByRole('button', {name: 'Open in file explorer'})).toBeVisible();
+  await expect(dialog.getByRole('button', {name: 'Reveal folder'})).toBeVisible();
   await expect(dialog.getByRole('button', {name: 'Open in Malachite'})).toHaveCount(0); // hubs belong to Paperboat, not to an app
 
-  // Verify `Open in file explorer` calls shell.openPath with canonical hub path (never reveal).
+  // Verify `Reveal folder` calls shell.openPath with canonical hub path (never reveal).
   await app.evaluate(({shell}) => {
     const g = globalThis as {openedFolders?: string[]; revealed?: string[]};
     g.openedFolders = [];
@@ -333,7 +333,7 @@ test('Hub Manager opens from pill and --hubs, shows #732 Overview in light & dar
     shell.openPath = (async (p: string) => (g.openedFolders!.push(p), '')) as typeof shell.openPath;
     shell.showItemInFolder = ((p: string) => void g.revealed!.push(p)) as typeof shell.showItemInFolder;
   });
-  await dialog.getByRole('button', {name: 'Open in file explorer'}).click();
+  await dialog.getByRole('button', {name: 'Reveal folder'}).click();
   await expect.poll(() => app.evaluate(() => (globalThis as {openedFolders?: string[]}).openedFolders)).toEqual([hubA]);
   expect(await app.evaluate(() => (globalThis as {revealed?: string[]}).revealed)).toEqual([]);
 
@@ -593,6 +593,20 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await page.keyboard.press('Alt+2');
   const stationsList = page.getByRole('listbox', {name: 'Stations'});
   await expect(stationsList).toContainText('pump');
+  // Reveal folder opens the folder a station file is in, with openPath: showItemInFolder can take 25 s on a cold Linux
+  await stationsList.getByRole('option', {name: /pump/}).click();
+  await app.evaluate(({shell}) => {
+    const g = globalThis as {openedFolders?: string[]; revealed?: string[]};
+    g.openedFolders = [];
+    g.revealed = [];
+    shell.openPath = (async (p: string) => (g.openedFolders!.push(p), '')) as typeof shell.openPath;
+    shell.showItemInFolder = ((p: string) => void g.revealed!.push(p)) as typeof shell.showItemInFolder;
+  });
+  await page.getByRole('button', {name: 'Reveal folder'}).click();
+  await expect(page.getByRole('button', {name: 'Reveal folder'})).toBeDisabled(); // the key shows it was pressed
+  await expect.poll(() => app.evaluate(() => (globalThis as {openedFolders?: string[]}).openedFolders)).toEqual([join(hubA, 'stations')]);
+  expect(await app.evaluate(() => (globalThis as {revealed?: string[]}).revealed)).toEqual([]);
+  await expect(page.getByRole('button', {name: 'Reveal folder'})).toBeEnabled();
   await page.getByRole('button', {name: 'New station…'}).click();
   const newDlg = page.getByRole('dialog', {name: 'New hub station (.pst)'});
   await newDlg.getByRole('textbox', {name: 'Station path'}).fill('stations/valve.pst');

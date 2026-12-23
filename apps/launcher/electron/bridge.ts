@@ -36,8 +36,8 @@ export interface Bridge {
   pickFolder(title: string): Promise<string | null>;
   /** A file the user picks (`types`: extensions without the dot), or null. */
   pickFile(types: string[], title: string): Promise<string | null>;
-  /** Show a file or folder in the system's file manager. */
-  reveal(path: string): void;
+  /** Open `path` in the system's file manager: the folder itself, or the one a file is in. */
+  revealFolder(path: string): Promise<OpenFolderResult>;
   /** The Hubs window over an app's window closes (its own page asks). */
   closeView(): void;
   /** That page has drawn: the Launcher puts it over the app's window. */
