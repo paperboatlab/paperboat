@@ -13,8 +13,13 @@ You need Malachite and Simplicial installed, and Node.js 22.18 or newer. Julix a
 
 1. In a terminal, run `paperboat share <hub folder>`.
 2. Note the **Developer code**. A terminal shows it spoken; otherwise the command says which file holds it.
-3. Make the port reachable to the people you share with, for example through your own tunnel.
-4. Give them the address `http://127.0.0.1:30470/h/<hub id>` (or your tunnel's address) and the code.
+3. Give the other person an SSH login on this computer. On their own computer they run:
+
+   ```sh
+   ssh -N -L 30470:127.0.0.1:30470 <user>@<this computer>
+   ```
+
+4. Give them the address the command printed, `http://127.0.0.1:30470/h/<hub id>/`, and the code.
 
 ## What you see when it worked
 
@@ -33,6 +38,7 @@ The page asks for the code and a display name, then shows the hub's apps. A sign
 
 ## If it doesn't work
 
+- The page is refused through a proxy or a tunnel with its own address: the share answers only to `127.0.0.1:30470`. Forward the same port, as above.
 - *Julix is not shared. Update Julix to share it.*: update that app.
 
 ## See also
