@@ -1,15 +1,21 @@
-// What every writer of a hub's files shares: a file written whole or not at all, the system's reasons in words, JSON that
-// never fails on a name's bytes. hub.cpp, hub_history.cpp and main.cpp (hub.toml's [packages]) write through here.
+// What every writer of a hub's files shares: a file written whole or not at all, a lock between processes, the system's
+// reasons in words, JSON that never fails on a name's bytes. hub.cpp, hub_history.cpp and main.cpp (hub.toml's [packages])
+// write through here.
 #include "hub.hpp"
 
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <fstream>
+#include <map>
 #include <system_error>
 
 namespace paperboat::hub {
@@ -65,6 +71,73 @@ namespace {
   throw HubError(said, 1);
 }
 }  // namespace
+
+// ── the lock ──
+
+namespace {
+
+bool disk_full(int e) { return e == ENOSPC || e == EDQUOT; }
+
+std::map<std::string, int>& held() {
+  static std::map<std::string, int> h;
+  return h;
+}
+
+bool alive(long pid) { return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM; }
+
+// A lock whose owner is gone (its pid isn't running), or that is older than two minutes, is nobody's.
+bool stale_lock(const fs::path& dir) {
+  struct stat st{};
+  if (::stat(dir.c_str(), &st) != 0) return false;  // gone meanwhile
+  if (std::time(nullptr) - st.st_mtime > 120) return true;
+  std::ifstream in(dir / "pid");
+  long pid = 0;
+  if (!(in >> pid)) return false;  // no pid yet: its owner is between mkdir and writing it
+  return pid != static_cast<long>(::getpid()) && !alive(pid);
+}
+
+}  // namespace
+
+DirLock::DirLock(const fs::path& dir) : key_(dir.string()) {
+  int& n = held()[key_];
+  if (n > 0) {
+    ++n;
+    return;
+  }
+  held().erase(key_);
+  std::error_code ec;
+  fs::create_directories(dir.parent_path(), ec);
+  if (ec) {
+    if (disk_full(ec.value())) return;  // no room for the lock: the work goes on without it
+    throw HubError("can't make " + dir.parent_path().string() + ": " + plain_errno(ec.value()), 1);
+  }
+  for (int wait = 5;; wait = std::min(wait * 2, 50)) {
+    if (::mkdir(dir.c_str(), 0777) == 0) break;
+    const int e = errno;
+    if (disk_full(e)) return;
+    if (e != EEXIST) throw HubError("can't lock " + dir.string() + ": " + plain_errno(e), 1);
+    if (stale_lock(dir)) {
+      fs::remove_all(dir, ec);
+      continue;
+    }
+    ::usleep(static_cast<useconds_t>(wait) * 1000);
+  }
+  std::ofstream(dir / "pid") << ::getpid();  // a lock without its pid is still a lock: it ages out
+  held()[key_] = 1;
+  owner_ = true;
+}
+
+DirLock::~DirLock() {
+  auto it = held().find(key_);
+  if (it == held().end()) return;
+  if (!owner_) {
+    --it->second;  // a lock this process held already
+    return;
+  }
+  held().erase(it);
+  std::error_code ec;
+  fs::remove_all(key_, ec);
+}
 
 void write_file(const fs::path& to, std::string_view data, const WriteOptions& o) {
   const std::string name = to.filename().string();

@@ -1,28 +1,13 @@
 #pragma once
 
 // A hub's history, as Malachite keeps it (server/history.ts): Git underneath, in $PAPERBOAT_HOME/hubs/<id>/git, never inside
-// the hub; one `git.lock` around every Git call, shared with every Malachite server; a restore that writes each file whole,
-// refuses a version that holds an unsafe path and keeps the version before it. `paperboat hub history` and `hub restore`
-// are this, and what Malachite's History tab shows is the same Git folder.
+// the hub; one `git.lock` (a DirLock) around every Git call, shared with every Malachite server; a restore that writes each
+// file whole, refuses a version that holds an unsafe path and keeps the version before it. `paperboat hub history` and
+// `hub restore` are this, and what Malachite's History tab shows is the same Git folder.
 
 #include "hub.hpp"
 
 namespace paperboat::hub {
-
-// The lock between processes, `<home>/hubs/<id>/git.lock` (Malachite's fileLock.ts): a folder made by mkdir, holding the
-// owner's pid; one left by a process that died, or older than two minutes, is taken over; held again by this process, it is
-// not waited for twice; where the disk has no room for it, the work goes on without.
-class GitLock {
- public:
-  explicit GitLock(const fs::path& dir);
-  ~GitLock();
-  GitLock(const GitLock&) = delete;
-  GitLock& operator=(const GitLock&) = delete;
-
- private:
-  std::string key_;
-  bool owner_ = false;
-};
 
 class History {
  public:

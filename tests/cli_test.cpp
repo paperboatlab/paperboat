@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -7144,6 +7145,77 @@ TEST_CASE("hub history waits for the lock Malachite's History holds, and takes o
   CHECK(cli({"hub", "restore", h.id, v1}).ok());
   CHECK_FALSE(fs::exists(lock));
   CHECK(cli({"hub", "restore", h.id, "abcdef1"}).exit_code == 2);
+  CHECK_FALSE(fs::exists(lock));
+}
+
+TEST_CASE("the lists of hubs and of trusted hubs keep every entry when commands run at once", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const fs::path base = kHome / "hub-safe-at-once";
+  std::error_code ec;
+  fs::remove_all(base, ec);
+  fs::create_directories(base);
+  const auto names = [] {
+    std::vector<std::string> out;
+    const auto r = cli({"hub", "list", "--json"});
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    for (const auto& h : json::parse(r.stdout_text)) out.push_back(h["name"].get<std::string>());
+    std::ranges::sort(out);
+    return out;
+  };
+  const auto at_once = [](const std::vector<std::vector<std::string>>& commands) {
+    std::vector<ProcessResult> results(commands.size());
+    std::vector<std::thread> threads;
+    for (std::size_t i = 0; i < commands.size(); ++i) threads.emplace_back([&, i] { results[i] = cli(commands[i]); });
+    for (auto& t : threads) t.join();
+    for (const auto& r : results) {
+      INFO(r.stderr_text);
+      CHECK(r.ok());
+    }
+  };
+
+  std::vector<std::vector<std::string>> make, take_off;
+  std::vector<std::string> all;
+  for (int i = 0; i < 8; ++i) {
+    all.push_back("Furuta " + std::to_string(i));
+    make.push_back({"hub", "new", all.back(), "--in", (base / std::to_string(i)).string()});
+    take_off.push_back({"hub", "remove", all.back(), "--yes"});
+  }
+  at_once(make);
+  CHECK(names() == all);
+  CHECK(trusted_hubs().size() == 8);
+  at_once(take_off);
+  CHECK(names().empty());
+  CHECK(trusted_hubs().empty());
+
+  // another writer in the middle of a change (a Malachite, which takes the same lock): the command waits for it, then
+  // changes the lists as that one left them
+  const fs::path lock = kHome / "hubs.lock";
+  const auto list_before = slurp(kHome / "hubs.toml");
+  const json trust_before = trusted_hubs();
+  fs::create_directories(lock);
+  std::ofstream(lock / "pid") << ::getpid();
+  std::atomic<bool> done = false;
+  ProcessResult made;
+  std::thread command([&] {
+    made = cli({"hub", "new", "Waited", "--in", (base / "waited").string()});
+    done = true;
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  CHECK_FALSE(done.load());
+  const fs::path other = base / "other";
+  fs::create_directories(other / ".paperboat");
+  std::ofstream(other / ".paperboat" / "hub.toml") << "id = \"hother\"\nname = \"Other\"\n";
+  std::ofstream(kHome / "hubs.toml") << list_before << "\n[[hub]]\nid = \"hother\"\npath = \"" << other.string() << "\"\nplace = \"local\"\n";
+  json hubs = trust_before;
+  hubs.push_back({{"id", "hother"}, {"path", other.string()}, {"at", 1}});
+  std::ofstream(kHome / "trusted-hubs.json") << json{{"version", 1}, {"hubs", hubs}, {"asked", json::array()}}.dump();
+  fs::remove_all(lock, ec);
+  command.join();
+  INFO(made.stderr_text);
+  REQUIRE(made.ok());
+  CHECK(names() == std::vector<std::string>{"Other", "Waited"});
+  CHECK(trusted_hubs().size() == 2);
   CHECK_FALSE(fs::exists(lock));
 }
 
