@@ -1,6 +1,6 @@
 # Examples and their checks
 
-An example is a folder with an `example.toml`. Every app opens it read-only, in place, and its Copy makes the user's own. Examples come from installed packages (the `example` add-on kind, [Packages](packages.md)) and, until it is retired, from paperboat-examples. `paperboat example check` runs an example headless and compares its results with the golden files checked in beside it, within tolerances. It is paperboat-examples' harness (`golden.py`), moved into paperboat with the format (pb#296), so a package's CI tests its own examples.
+An example is a folder with an `example.toml`. Every app opens it read-only, in place, and its Copy makes the user's own. Examples come from installed packages (the `example` add-on kind, [Packages](packages.md)) and, until it is retired, from paperboat-examples. `paperboat example check` runs an example headless and compares its results with the golden files checked in beside it, within tolerances. It is paperboat-examples' harness (`golden.py`), moved into paperboat with the format, so a package's CI tests its own examples.
 
 ## `example.toml`
 
@@ -30,7 +30,7 @@ tol = { x = 1e-3 }             # optional: an atol per result
 
 `kind`, `app`, `name` and `description` are required, on a pending example too: `example list` reads them. `dir`, `file` and `golden` are paths inside the example: relative, with no `..` part, not from `~`, and no `\`. One that isn't fails its check, so neither a run nor `--update` reaches outside the example.
 
-Commands are argument lists, run without a shell. In any word, `{dir}` is the check's folder and `{example}` the example's (absolute: to mount one in a container). `{repo}` is the folder its group is in (a paperboat-examples checkout, for its `tools/`). Any other `{<app>}` is that app's folder: `$<APP>_DIR` (`{simplicial}`: `$SIMPLICIAL_DIR`), else the installed app's. When neither is there, the check is skipped. So is one whose word names a path in that folder that isn't there (`{simplicial}/engine`: a checkout has it, an installed release doesn't), saying so and to set `$<APP>_DIR` to a checkout, rather than building against a folder that isn't there. A folder that is there but that a `cmake` command can't take, neither a CMake project (`CMakeLists.txt`) nor a package's config (`<Name>Config.cmake`), is skipped the same way: a Simplicial release's `engine/` holds only `toolkit/` (QA of 0.6.0, N7).
+Commands are argument lists, run without a shell. In any word, `{dir}` is the check's folder and `{example}` the example's (absolute: to mount one in a container). `{repo}` is the folder its group is in (a paperboat-examples checkout, for its `tools/`). Any other `{<app>}` is that app's folder: `$<APP>_DIR` (`{simplicial}`: `$SIMPLICIAL_DIR`), else the installed app's. When neither is there, the check is skipped. So is one whose word names a path in that folder that isn't there (`{simplicial}/engine`: a checkout has it, an installed release doesn't), saying so and to set `$<APP>_DIR` to a checkout, rather than building against a folder that isn't there. A folder that is there but that a `cmake` command can't take, neither a CMake project (`CMakeLists.txt`) nor a package's config (`<Name>Config.cmake`), is skipped the same way: a Simplicial release's `engine/` holds only `toolkit/`.
 
 | `output` | Results | Golden file |
 | --- | --- | --- |
@@ -57,3 +57,7 @@ Each check prints `ok`, `FAIL`, `skip` (a program in `requires`, or an app a com
 A folder named by its path is run in place, as a checkout is, and `--update` writes there. An installed or cached example, named by its id or by `--package`, is read-only: its checks run in a scratch copy (a new folder of its own in the temporary folder, made with `mkdtemp`) that is removed afterwards, and `--update` is refused (update the golden files in the package's own source, then release it).
 
 How each kind runs headless (a station's own `--run`, Julia scripts with `julia`, Modelica models with `omc` through a shim, a hub's notes with Malachite's index) is in paperboat-examples' `docs/golden.md`, while its groups are not yet in their apps' packages.
+
+## See also
+
+- [Develop](index.md)

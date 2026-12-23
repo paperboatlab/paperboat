@@ -26,7 +26,7 @@ An installed app can add commands of its own, such as Simplicial's `station` com
 | --- | --- |
 | `example list [--app <app>] [--package <package>] [--index] [--refresh]` | The examples, each with the app it opens in. Also `examples`. |
 | `example search <text> [--app <app>] [--index]` | The examples whose id, name, description, app or package has every word of the text (--index: packages you don't have too). |
-| `example check <example\|folder>… [--list] [--update] [--strict] [--package <package>]` | Run examples headless and compare their results with their golden files (example.toml's [[check]]s). |
+| `example check <example\|folder>… [--list] [--update] [--strict] [--package <package>]` | Run examples headless and compare their results with their golden files (the `[[check]]` tables of `example.toml`). |
 | `example open <example> [--to <folder>] [--no-open]` | Open an example where it is, in its app (--to: where its Copy goes). |
 | `example copy <example> --to <folder> [--open]` | Copy an example into a folder of yours (and open the copy). |
 

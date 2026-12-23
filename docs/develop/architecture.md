@@ -2,9 +2,6 @@
 
 The pieces of the platform and what talks to what: the `paperboat` CLI and its command registry, the Launcher and the terminal UI over the same client, `paperboatd` and its runtimes, and the apps' servers. The repository's [ARCHITECTURE.md](https://github.com/paperboatlab/paperboat/blob/main/ARCHITECTURE.md) is the map of the code (its folders, modules, and where to make a change); this page says how each part behaves.
 
-> [!note]
-> Diagram needed: `paperboat-architecture-light.svg` (and `-dark`): CLI, Launcher, TUI, paperboatd, runtimes, app servers, and the protocol on each arrow.
-
 ## The parts
 
 - `paperboat` (`src/cli`): every command is an entry of `src/cli/commands.toml`, embedded at build time; each installed app adds its own ([Configuration files](config.md)). Its refusals are its message catalogue, `src/cli/messages.toml`, embedded the same way and said by id (`src/cli/said.hpp`): `--json` prints the id as `msg` beside `error`, and the client reads it off its own stderr line in text mode (`PAPERBOAT_SAY_ID`), so the Launcher's toast of a failed command has Learn more on the message's page. `npm run docs:export -w @paperboat/launcher` writes the catalogue to `docs/export/paperboat/`.
@@ -48,7 +45,7 @@ Read from the apps and sessions section of `src/cli/main.cpp`; app servers are n
 - Its environment carries `PAPERBOAT_FROM=<app>`, `PAPERBOAT_USES` (the kinds it uses) and `PAPERBOAT_SESSION=<tag>`, new for each start ([APIs and protocols](api.md)).
 - The session is recorded in `<runtime dir>/sessions/<app>-<port>.json` with its tag, and its log beside it. A session whose process is gone is dropped when sessions are listed.
 - `session stop` (and `app stop`, `session restart`) ends the server's process group and every process of the user's started with its tag, so also what the server started in a session of its own. Those are found by their environment (`/proc/<pid>/environ`; `KERN_PROCARGS2` on macOS), and held by a pidfd on Linux, so a process that took a pid since is never signalled. Windows ends the server's process tree (`taskkill /T`).
-  - On macOS (27 and later), the kernel hides the environment of Apple's own binaries (`/bin/sh`, `/usr/bin/python3`, `/bin/sleep`), so the tag can't be read from them. A platform binary that a session starts in a process group of its own (`setsid`) is not found by its tag, and `session stop` doesn't end it. One in the server's process group is still ended with the group. A program that isn't Apple's (node, a station, Julia) is found as on Linux (paperboat#541).
+  - On macOS (27 and later), the kernel hides the environment of Apple's own binaries (`/bin/sh`, `/usr/bin/python3`, `/bin/sleep`), so the tag can't be read from them. A platform binary that a session starts in a process group of its own (`setsid`) is not found by its tag, and `session stop` doesn't end it. One in the server's process group is still ended with the group. A program that isn't Apple's (node, a station, Julia) is found as on Linux.
 - What must outlive a session never carries the tag: the Launcher and the browser that the CLI starts, a session started from a session (it gets its own), `paperboatd`, and what an app server opens for the user (a folder in the file manager).
 
 ## Installing apps
@@ -88,7 +85,7 @@ A GitHub token (`$GITHUB_TOKEN`, `$GH_TOKEN`, or `gh auth token`) is passed to c
 3. It checks each file's SHA-256 against GitHub's asset digest, else the release's `SHA256SUMS`; with neither, it refuses.
 4. Behind one password prompt, root copies each file into a folder of its own, checks it again there, and installs only the copies (`pkexec` around `dnf` or `apt-get`; on macOS `osascript` around `installer`, and the dmg's app copied over the Launcher's). A dismissed prompt is `cancelled: true`, with nothing changed.
 
-`--json` returns `installed`, `files` and `daemon`. `$PAPERBOAT_UPDATE_SYSTEM` and `$PAPERBOAT_UPDATE_RUNNER` are the tests' stand-ins. The Launcher's side is `apps/launcher/src/Updates.tsx`: it checks, offers **Update to \<version\>** by the channel's rule (`apps/launcher/src/channel.ts`, the same as the app cards' and as the CLI's `src/cli/channel.hpp`), then **Restart**, which stops an older `paperboatd` and relaunches after naming what that ends ([Install, channels and known limitations](../user/install.md)).
+`--json` returns `installed`, `files` and `daemon`. `$PAPERBOAT_UPDATE_SYSTEM` and `$PAPERBOAT_UPDATE_RUNNER` are the tests' stand-ins. The Launcher's side is `apps/launcher/src/Updates.tsx`: it checks, offers **Update to \<version\>** by the channel's rule (`apps/launcher/src/channel.ts`, the same as the app cards' and as the CLI's `src/cli/channel.hpp`), then **Restart**, which stops an older `paperboatd` and relaunches after naming what that ends ([Update Paperboat and the apps](../guides/install/update.md)).
 
 ## Packaging and releases
 
@@ -98,3 +95,7 @@ Read from `CMakeLists.txt` (`install`, CPack) and `.github/workflows/package.yml
 - A pre-release is the package release: `0.2.0-0.beta.1` sorts before the final's `0.2.0-1`.
 - The Launcher's packages (electron-builder, `apps/launcher/electron-builder.cjs`) require `paperboat-cli` of the same version: rpm and deb for x86\_64 into `/opt/paperboat-launcher/`, linked as `/usr/bin/paperboat-launcher`, and a dmg for Apple silicon.
 - CI builds them all, and a release also carries `SHA256SUMS`. A `v*` tag's release is published only after the user journeys (`journeys/`, `.github/workflows/journeys.yml`) pass on its packages with the newest apps. A fork's tag runs the whole gate and publishes nothing: that is how a change to the gate is tried.
+
+## See also
+
+- [Develop](index.md)

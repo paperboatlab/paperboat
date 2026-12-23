@@ -1,8 +1,8 @@
-# Results files in Python
+# Results in Python and C++
 
-A results file, `.pbr`, holds a run: its signals, events, parameters, log, and what made it. It is the `results` kind of the Paperboat container, a zip of plain text whose parts read the same unzipped in a folder. The specs are [docs/pbr/container.md](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/container.md) and [docs/pbr/results.md](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/results.md) (pb#500).
+A results file, `.pbr`, holds a run: its signals, events, parameters, log, and what made it. It is the `results` kind of the Paperboat container, a zip of plain text whose parts read the same unzipped in a folder. The specs are [docs/pbr/container.md](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/container.md) and [docs/pbr/results.md](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/results.md).
 
-Every app shows a results file, and it opens in the app that wrote it (its manifest's `origin.app`), else in the app you are in (from Paperboat 0.7.0). The Launcher, handed a `.pbr`, does the same: a script's results (`origin.app = "script"`) open in Julix, else the first installed app that has `pbr` in its `views` ([Configuration files](config.md)); with none installed, it says so. The details are in [docs/apps.md](https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md).
+Every app shows a results file, and it opens in the app that wrote it (its manifest's `origin.app`), else in the app you are in. The Launcher, handed a `.pbr`, does the same: a script's results (`origin.app = "script"`) open in Julix, else the first installed app that has `pbr` in its `views` ([Configuration files](config.md)); with none installed, it says so. The details are in [docs/apps.md](https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md).
 
 Python reads and writes it with `paperboat.results`, and any container with `paperboat.pbr`. Both use only the standard library, and they are on the Python runtime's path (`runtimes/python/lib/paperboat`), so every session imports them with nothing to install. Every double is written in the container's one spelling, so a run written here has the same bytes, and the same hashes, as the same run written by Simplicial, Julix or the kit.
 
@@ -99,3 +99,7 @@ scripts/pbr-fixtures.py pin tests/pbr <commit> --repo .     # take newer fixture
 ## Results files in C++
 
 The C++ library is `paperboat::pbr`: its headers are `include/paperboat/pbr/pbr.hpp` (any container) and `results.hpp` (the results kind), its source `src/pbr`. It ships in `paperboat-devel`, so `find_package(paperboat)` gives the target `paperboat::pbr`; Simplicial builds the same folder at a paperboat commit. It reads its kinds from the kinds registry, `docs/pbr/kinds/<kind>.toml` (installed to `share/paperboat/pbr/kinds/`), built into the library so it works alone. `tests/pbr_test.cpp` holds it to `docs/pbr/conformance` itself, byte for byte, in CI's `linux` job.
+
+## See also
+
+- [Develop](index.md)
