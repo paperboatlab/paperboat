@@ -6500,6 +6500,20 @@ fs::path kept_addon(const std::string& name, const std::string& version, const s
   return packages_root() / "src" / name / (version + "-addons") / (kind + "-" + flat_name(addon) + "-" + commit);
 }
 
+// A git add-on's folder (the repository, not its subdir) and the commit it is at: the copy kept beside its package's
+// source, else fetched at its pinned commit into `stage` (the caller's, removed with it) and kept there.
+std::pair<std::string, std::string> package_git_addon(const PackageManifest& p, const Addon& x, fs::path& stage) {
+  const fs::path kept = kept_addon(p.name, p.version, x.kind, x.name, x.source.commit);
+  std::error_code ec;
+  if (fs::is_directory(kept, ec)) return {kept.string(), x.source.commit};  // kept by an earlier install of this version at this commit: no fetch
+  stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + flat_name(x.name));
+  const std::string pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit);
+  fs::create_directories(kept.parent_path());
+  fs::copy(stage, kept, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  fs::remove_all(kept / ".git", ec);
+  return {stage.string(), pin};
+}
+
 void keep_source(const fs::path& dir, const std::string& name, const std::string& version) {
   const fs::path dest = kept_source(name, version);
   std::error_code ec;
@@ -6828,6 +6842,15 @@ std::vector<AppAdoption> apps_off_their_index() {
   return out;
 }
 
+// Every package `p` needs is installed, at a version that fits.
+void require_dependencies(const PackageManifest& p, const std::vector<toml::table>& installed) {
+  for (const auto& [dep, range] : p.dependencies) {
+    const auto it = std::ranges::find_if(installed, [&](const toml::table& r) { return r["name"].value_or(std::string()) == dep; });
+    if (it == installed.end() || !fits((*it)["version"].value_or(std::string()), range))
+      throw say("paperboat.msg.needs-package", {{"package", p.name}, {"dep", dep}, {"range", range}, {"have", it == installed.end() ? "" : " (" + (*it)["version"].value_or(std::string()) + " is installed)"}}, 2);
+  }
+}
+
 int package_install(Args& a) {
   if (!a.has("--dry-run")) heal_updates(a, true);
   if (!a.has("--dry-run"))  // apps installed from their releases, on the first package command (P9)
@@ -6852,6 +6875,10 @@ int package_install(Args& a) {
     dir = fs::absolute(from).lexically_normal();
     if (!dir.has_filename() && dir != dir.root_path()) dir = dir.parent_path();  // `--from .`: never recorded as <folder>/.
     source = dir.string();
+  } else if (a.has("fetched")) {  // `package update`'s clone of it, made before it took the old version out
+    dir = package_stage.p = a.get("fetched");
+    commit = a.get("fetched-commit");
+    refuse_links_out(dir, "repository");
   } else {
     const auto [url, tag] = git_tag(from);
     if (!valid_git_url(url) && !(url.starts_with("file:///") && url.find_first_of(" \t\n") == std::string::npos))
@@ -6907,11 +6934,7 @@ int package_install(Args& a) {
     for (const auto& pr : plan["problems"]) why += "\n  " + pr.get<std::string>();
     throw say("paperboat.msg.package-cant-install", {{"package", p.name}, {"version", p.version}, {"why", why}});
   }
-  for (const auto& [dep, range] : p.dependencies) {
-    const auto it = std::ranges::find_if(before.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == dep; });
-    if (it == before.packages.end() || !fits((*it)["version"].value_or(std::string()), range))
-      throw say("paperboat.msg.needs-package", {{"package", p.name}, {"dep", dep}, {"range", range}, {"have", it == before.packages.end() ? "" : " (" + (*it)["version"].value_or(std::string()) + " is installed)"}}, 2);
-  }
+  require_dependencies(p, before.packages);
 
   // what goes in for every folder, checked together on a scratch copy per runtime before anything is applied (§7)
   std::map<std::string, std::vector<PackageAdd>> for_everyone;
@@ -6974,19 +6997,7 @@ int package_install(Args& a) {
           src = x.source.git, pin = x.source.commit;
           recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
         } else if (x.source.type == "git") {
-          const fs::path kept = kept_addon(p.name, p.version, x.kind, x.name, x.source.commit);
-          std::error_code kec;
-          if (fs::is_directory(kept, kec)) {  // kept by an earlier install of this version at this commit: no fetch
-            src = kept.string(), pin = x.source.commit;
-          } else {
-            const fs::path stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + flat_name(x.name));
-            addon_stage.p = stage;
-            pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit);
-            src = stage.string();
-            fs::create_directories(kept.parent_path());
-            fs::copy(stage, kept, fs::copy_options::recursive | fs::copy_options::copy_symlinks, kec);
-            fs::remove_all(kept / ".git", kec);
-          }
+          std::tie(src, pin) = package_git_addon(p, x, addon_stage.p);
           src = in_subdir(src, x.source.subdir);
           recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag) + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
         } else if (x.source.type == "url") {  // an archive, fetched once for all its add-ons (P9)
@@ -7842,11 +7853,34 @@ json heal_updates(Args& a, bool fix) {
   return out;
 }
 
+// What installing `next` over the installed `name` would download, downloaded and checked while the old version is still
+// there: its add-ons that nothing else keeps (yours, or another package's) go with the old one and come in again.
+void fetch_ahead(const PackageManifest& next, const json& plan, const std::string& name) {
+  const auto rows = load_state();
+  for (std::size_t i = 0; i < next.addons.size(); ++i) {
+    const Addon& x = next.addons[i];
+    const json& step = plan["addons"][i];
+    const std::string state = step["state"].get<std::string>();
+    const bool kept = std::ranges::any_of(rows, [&](const toml::table& r) {
+      return same_addon(r, x.kind, x.name) && (!owned_by(r, name) || owners_of(r).size() > 1 || r["yours"].value_or(false));
+    });
+    if (state != "replace" && (kept || (state != "install" && state != "share" && state != "adopt"))) continue;
+    const bool by_runtime = !step["handler"].is_null() && step["handler"]["by"].get<std::string>().starts_with("runtime ");
+    if (x.source.type == "url") {
+      in_subdir(fetch_archive(x.source.url, x.source.sha256).string(), x.source.subdir, "archive");
+    } else if (x.source.type == "git" && !(by_runtime && x.source.subdir.empty())) {  // a whole repository the runtime fetches itself
+      Cleanup stage;
+      in_subdir(package_git_addon(next, x, stage.p).first, x.source.subdir);
+    }
+    if (!x.plugin.url.empty()) fetch_plugin(x.plugin.url, x.plugin.sha256);
+  }
+}
+
 // `package update [<package>…] [--pre] [--dry-run]`: each installed package to the newer version where it came from (a
 // folder's manifest, a repository's highest version tag, pre-releases only with --pre; a .pbpkg doesn't update).
-// Nothing is removed before the newer version is planned, every package that needs this one takes its version, and the
-// update is written down. Then the old one goes and the new one comes in; if that fails, the old one is put back from
-// its kept source.
+// Nothing is removed before the newer version is planned, every package that needs this one takes its version, what it
+// needs is installed, what it installs is downloaded and checked, and the update is written down. Then the old one goes
+// and the new one comes in; if that fails, the old one is put back from its kept source.
 int package_update(Args& a) {
   refuse_update_version(a);
   heal_updates(a, true);
@@ -7880,7 +7914,7 @@ int package_update(Args& a) {
     const std::string source = (*rec)["source"].value_or(std::string()), version = (*rec)["version"].value_or(std::string()),
                       commit = (*rec)["commit"].value_or(std::string());
     std::error_code ec;
-    std::string from;
+    std::string from, fetched_commit;
     std::optional<PackageManifest> next;
     Cleanup stage;
     if (source.ends_with(".pbpkg")) {
@@ -7911,7 +7945,8 @@ int package_update(Args& a) {
         continue;
       }
       stage.p = paths::home() / "cache" / "packages" / ("update-" + std::to_string(::getpid()));
-      fetch_git(url, newest, stage.p);
+      fetched_commit = fetch_git(url, newest, stage.p);
+      refuse_links_out(stage.p, "repository");
       from = url + "@" + newest, next = package_from(stage.p.string());
     }
     if (compare_versions(next->version, version) <= 0) {
@@ -7941,6 +7976,14 @@ int package_update(Args& a) {
       std::string why;
       for (const auto& pr : plan["problems"]) why += "\n  " + pr.get<std::string>();
       throw say("paperboat.msg.update-cant-install", {{"package", name}, {"next", next->version}, {"version", version}, {"why", why}});
+    }
+    require_dependencies(*next, s.packages);
+    try {
+      StdoutToStderr quiet;
+      fetch_ahead(*next, plan, name);
+    } catch (const std::exception& e) {
+      const auto* f = dynamic_cast<const Failure*>(&e);
+      throw say("paperboat.msg.update-not-fetched", {{"package", name}, {"version", next->version}, {"error", e.what()}, {"was", version}}, f && f->code ? f->code : 1);
     }
     fs::create_directories(update_journal(name).parent_path());
     const auto journal = [&](const char* step) {  // written whole before each step, so a cut-short update says where it stopped
@@ -7973,6 +8016,7 @@ int package_update(Args& a) {
     Args sub = a;
     sub.pos.clear();
     sub.opt = {{"--from", from}};
+    if (!fetched_commit.empty()) sub.opt["fetched"] = stage.p.string(), sub.opt["fetched-commit"] = fetched_commit;
     sub.json_out = false;
     try {
       StdoutToStderr quiet;

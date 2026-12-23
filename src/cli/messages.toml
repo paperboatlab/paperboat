@@ -1658,6 +1658,13 @@ meaning = "The update failed; the version you had is back."
 fix = "Read why, and try again."
 
 [[message]]
+id = "paperboat.msg.update-not-fetched"
+title = "{package} {version} couldn't be fetched ({error}); {package} {was} is as it was"
+params = { package = "the package", version = "the new version", error = "why", was = "the version you have" }
+meaning = "Part of the newer version couldn't be downloaded or didn't match its checksum. Nothing was changed."
+fix = "Read why, and try again."
+
+[[message]]
 id = "paperboat.msg.comes-with-app"
 title = "{package} comes with {app}: it goes when {app} goes"
 params = { package = "the package", app = "the app" }
