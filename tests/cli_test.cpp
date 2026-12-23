@@ -36,6 +36,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <poll.h>
 #include <sys/wait.h>
@@ -7368,6 +7369,71 @@ TEST_CASE("hub move across disks: copied with dates and modes, checked, then the
     REQUIRE(cli({"hub", "remove", h.id}).ok());
     fs::remove_all(far);
   }
+}
+
+// #752: the move went through and the packages' record didn't: it kept the old folder, and the command it said to run was
+// refused as "the folder it is in already"
+TEST_CASE("hub move: the list, the trust and the packages' record follow all together, or the hub stays where it was", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("moveall");
+  put(h.dir / "notes" / "a.md", "a\n");
+  const std::string was = fs::canonical(h.dir).string();
+  const fs::path record = kHome / "packages" / "installed.toml", to = h.base / "moved";
+  put(record, "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" + h.id + "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" + was + "\"\n");
+  const std::string record_before = slurp(record), list_before = slurp(kHome / "hubs.toml");
+  const json trust_before = trusted_hubs();
+  const auto untouched = [&](const fs::path& at) {
+    CHECK(slurp(at / "notes" / "a.md") == "a\n");
+    CHECK_FALSE(fs::exists(to));
+    CHECK(slurp(record) == record_before);
+    CHECK(slurp(kHome / "hubs.toml") == list_before);
+    CHECK(trusted_hubs() == trust_before);
+  };
+
+  // a package command holds the record: nothing moves
+  {
+    const int lock = ::open((kHome / "packages" / "write.lock").c_str(), O_RDWR | O_CREAT, 0644);
+    REQUIRE(lock >= 0);
+    REQUIRE(::flock(lock, LOCK_EX | LOCK_NB) == 0);
+    const auto busy = cli({"hub", "move", h.id, to.string()});
+    ::close(lock);
+    CHECK(busy.exit_code == 1);
+    CHECK_THAT(busy.stderr_text, ContainsSubstring("a package command is running"));
+    untouched(h.dir);
+  }
+
+  // a record that can't be written once the folder has moved (read-only; root writes it anyway): the folder goes back, or
+  // the copy made on another disk goes, and the original is there
+  if (::geteuid() != 0) {
+    fs::permissions(record, fs::perms::owner_read);
+    for (const bool other_disk : {false, true}) {
+      INFO("another disk: " << other_disk);
+      std::vector<std::pair<std::string, std::string>> env;
+      if (other_disk) env.emplace_back("PAPERBOAT_TEST_EXDEV", "1");
+      const auto failed = cli({"hub", "move", h.id, to.string()}, {}, env);
+      CHECK(failed.exit_code == 1);
+      CHECK_THAT(failed.stderr_text, ContainsSubstring("installed.toml is read-only"));
+      CHECK_THAT(failed.stderr_text, ContainsSubstring("it stays where it was"));
+      untouched(h.dir);
+    }
+
+    // moved by hand, then pointed at: the same, and the same command does it once the record can be written
+    fs::rename(h.dir, to);
+    const auto failed = cli({"hub", "move", h.id, to.string()});
+    CHECK(failed.exit_code == 1);
+    CHECK(slurp(kHome / "hubs.toml") == list_before);
+    CHECK(trusted_hubs() == trust_before);
+    fs::permissions(record, fs::perms::owner_read | fs::perms::owner_write);
+  } else {
+    fs::rename(h.dir, to);
+  }
+  const auto found = cli({"hub", "move", h.id, to.string()});
+  INFO(found.stderr_text);
+  REQUIRE(found.ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["path"] == fs::weakly_canonical(to).string());
+  CHECK(trusted_hubs()[0]["path"] == fs::canonical(to).string());
+  CHECK(toml::parse_file(record.string())["package"][0]["hub_path"].value_or(std::string()) == fs::weakly_canonical(to).string());
+  fs::remove(record);
 }
 
 TEST_CASE("hub files are written whole or not at all: a write that fails leaves the old file as it was", "[cli][hub-cli][hub-safe]") {

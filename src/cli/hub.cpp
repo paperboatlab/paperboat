@@ -529,7 +529,7 @@ std::vector<KnownHub> load_known() {
   return out;
 }
 
-void save_known(const std::vector<KnownHub>& list) {
+void save_known(const std::vector<KnownHub>& list, const std::function<void()>& before = {}) {
   std::ostringstream oss;
   oss << "# The hubs this machine knows: written by paperboat hub, read by every app and the Launcher.\n";
   for (const auto& k : list) {
@@ -540,10 +540,10 @@ void save_known(const std::vector<KnownHub>& list) {
         << "path = " << toml_quote(k.path) << "\n"
         << "place = " << toml_quote(k.place) << "\n";
   }
-  write_whole(hubs_list_file(), oss.str());
+  write_file(hubs_list_file(), oss.str(), {std::nullopt, before});
 }
 
-void remember_hub(const std::string& id, const fs::path& root) {
+void remember_hub(const std::string& id, const fs::path& root, const std::function<void()>& before = {}) {
   const DirLock lock(lists_lock());
   std::error_code ec;
   const fs::path canon = fs::weakly_canonical(fs::absolute(root), ec);
@@ -558,7 +558,7 @@ void remember_hub(const std::string& id, const fs::path& root) {
   }
   next.push_back({id, path_str, place_of(path_str)});
   std::ranges::sort(next, [](const KnownHub& a, const KnownHub& b) { return a.path < b.path; });
-  save_known(next);
+  save_known(next, before);
 }
 
 void forget_hub(const std::string& id) {
@@ -603,7 +603,9 @@ Trust read_trust() {
   return t;
 }
 
-void write_trust(const Trust& t) { write_whole(trust_file(), dump_json({{"version", 1}, {"hubs", t.hubs}, {"asked", t.asked}}, 2) + "\n"); }
+void write_trust(const Trust& t, const std::function<void()>& before = {}) {
+  write_file(trust_file(), dump_json({{"version", 1}, {"hubs", t.hubs}, {"asked", t.asked}}, 2) + "\n", {std::nullopt, before});
+}
 
 bool is_trusted(const std::string& id, const std::string& root) {
   const std::string at = canonical_folder(root);
@@ -641,7 +643,7 @@ void untrust_hub(const std::string& root) {
 }
 
 // A hub moved: its trust, and what it was asked, go with it from its old folder to its new one.
-void move_trust(const std::string& id, const std::string& from, const std::string& to) {
+void move_trust(const std::string& id, const std::string& from, const std::string& to, const std::function<void()>& before = {}) {
   const DirLock lock(lists_lock());
   Trust t = read_trust();
   const std::string was = canonical_folder(from), now = canonical_folder(to);
@@ -658,9 +660,12 @@ void move_trust(const std::string& id, const std::string& from, const std::strin
     if (here(a)) b["path"] = now, any = true;
     asked.push_back(b);
   }
-  if (!any) return;
+  if (!any) {
+    if (before) before();
+    return;
+  }
   t.hubs = hubs, t.asked = asked;
-  write_trust(t);
+  write_trust(t, before);
 }
 
 struct HubInfo {
@@ -1135,39 +1140,77 @@ bool move_folder(const fs::path& from, const fs::path& to, const std::string& na
   return true;
 }
 
-// The packages a hub installed remember the folder it was in (installed.toml's hub_path): a moved hub's records say where it is.
-// Held under the same write lock the package commands take, so none of them writes the file at the same time.
-void follow_package_records(const std::string& from, const std::string& to) {
-  const fs::path dir = paths::home() / "packages", file = dir / "installed.toml";
-  std::error_code ec;
-  if (!fs::is_regular_file(file, ec)) return;
-  const int lock = ::open((dir / "write.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-  if (lock < 0) throw HubError("the packages record can't be locked: " + plain_errno(errno), 1);
-  struct Closer {
-    int fd;
-    ~Closer() { ::close(fd); }
-  } closer{lock};
-  if (::flock(lock, LOCK_EX | LOCK_NB) != 0) throw HubError("a package command is running: wait for it, then paperboat hub move <hub> <folder> points the packages to the new folder", 1);
-  toml::table t;
-  try {
-    t = toml::parse_file(file.string());
-  } catch (const toml::parse_error& e) {
-    throw HubError(file.string() + " can't be read: " + std::string(e.description()), 1);
+// The packages a hub installed remember the folder it was in (installed.toml's hub_path). A move holds the record from before
+// the folder moves, under the write lock the package commands take: none of them writes it meanwhile, and a hub whose record
+// is taken doesn't move.
+class PackageRecords {
+ public:
+  explicit PackageRecords(const std::string& hub) : file_(paths::home() / "packages" / "installed.toml") {
+    std::error_code ec;
+    if (!fs::is_regular_file(file_, ec)) return;  // nothing recorded
+    lock_ = ::open((file_.parent_path() / "write.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (lock_ < 0) throw HubError("the packages record can't be locked: " + plain_errno(errno), 1);
+    if (::flock(lock_, LOCK_EX | LOCK_NB) != 0) {
+      ::close(lock_);
+      throw HubError(hub + " couldn't be moved: a package command is running · wait for it, then move it again", 1);
+    }
   }
-  bool changed = false;
-  if (auto* pk = t["package"].as_array())
-    for (auto& node : *pk)
-      if (auto* row = node.as_table())
-        if (const auto at = (*row)["hub_path"].value<std::string>(); at && (*at == from || canonical_folder(*at) == canonical_folder(from))) {
-          row->insert_or_assign("hub_path", to);
-          changed = true;
-        }
-  if (!changed) return;
-  std::ostringstream out;
-  out << "# What Paperboat packages and loose app packages installed, and where (pb#254). Written by paperboat: edit with\n"
-         "# `paperboat addon` and `paperboat package`.\n\n"
-      << t << "\n";
-  write_whole(file, out.str());
+  ~PackageRecords() {
+    if (lock_ >= 0) ::close(lock_);
+  }
+  PackageRecords(const PackageRecords&) = delete;
+  PackageRecords& operator=(const PackageRecords&) = delete;
+
+  // The records of what was installed from `from` say `to`.
+  void follow(const std::string& from, const std::string& to) const {
+    if (lock_ < 0) return;
+    toml::table t;
+    try {
+      t = toml::parse_file(file_.string());
+    } catch (const toml::parse_error& e) {
+      throw HubError(file_.string() + " can't be read: " + std::string(e.description()), 1);
+    }
+    bool changed = false;
+    if (auto* pk = t["package"].as_array())
+      for (auto& node : *pk)
+        if (auto* row = node.as_table())
+          if (const auto at = (*row)["hub_path"].value<std::string>(); at && (*at == from || canonical_folder(*at) == canonical_folder(from))) {
+            row->insert_or_assign("hub_path", to);
+            changed = true;
+          }
+    if (!changed) return;
+    std::ostringstream out;
+    out << "# What Paperboat packages and loose app packages installed, and where (pb#254). Written by paperboat: edit with\n"
+           "# `paperboat addon` and `paperboat package`.\n\n"
+        << t << "\n";
+    write_whole(file_, out.str());
+  }
+
+ private:
+  fs::path file_;
+  int lock_ = -1;
+};
+
+// What is kept for a hub (the list of hubs, its trust, the packages' record) says its new folder, all of it or none: each
+// file's new bytes are safe on disk before any of them takes the old one's place, so a full disk or a read-only file leaves
+// all three as they were.
+void follow_move(const std::string& listed_id, const std::string& hub_id, const std::string& from, const fs::path& to,
+                 const PackageRecords& records) {
+  remember_hub(listed_id, to, [&] { move_trust(hub_id, from, to.string(), [&] { records.follow(from, to.string()); }); });
+}
+
+// A move that what is kept for the hub couldn't follow is undone: the folder goes back, or the copy made on another disk goes.
+[[noreturn]] void undo_move(const std::string& name, const fs::path& from, const fs::path& to, bool copied, const std::string& why) {
+  const std::string stays = name + " couldn't be moved: " + why + " · it stays where it was";
+  std::error_code ec;
+  if (copied) {
+    fs::remove_all(to, ec);
+    throw HubError(ec ? stays + ", and a copy of it is left in " + tilde(to.string()) : stays, 1);
+  }
+  fs::rename(to, from, ec);
+  if (!ec) throw HubError(stays, 1);
+  // it can't go back: the list still names the old folder, so the hub is found again by pointing at it
+  throw HubError(name + " is at " + tilde(to.string()) + " now, but " + why + " · paperboat hub move " + name + " " + to.string() + " points to it", 1);
 }
 
 }  // namespace
@@ -1529,9 +1572,8 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       const auto cfg = peek_hub(to);
       if (!cfg || cfg->id != h.id) throw HubError(tilde(to.string()) + " is not " + h.name + " (its id differs)", 2);
       not_example(to);
-      remember_hub(h.id, to);
-      move_trust(h.id, h.path, to.string());
-      follow_package_records(h.path, to.string());
+      const PackageRecords records(h.name);
+      follow_move(h.id, h.id, h.path, to, records);
       if (json_out) {
         json out = info_json(h);
         out["path"] = to.string();
@@ -1562,20 +1604,12 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     std::string hub_id = h.id;
     if (h.problem.empty())
       if (const auto cfg = peek_hub(from); cfg && !cfg->id.empty()) hub_id = cfg->id;
+    const PackageRecords records(h.name);  // before anything moves
     const bool copied = move_folder(from, to, h.name);
-    const auto stale = [&](const std::string& what) {
-      return HubError(h.name + " is at " + tilde(to.string()) + " now, but " + what + " · paperboat hub move " + h.name + " " + to.string() + " points to it", 1);
-    };
     try {
-      remember_hub(h.id, to);
-    } catch (const HubError& e) {
-      throw stale("the list of hubs couldn't be updated (" + std::string(e.what()) + ")");
-    }
-    try {
-      move_trust(hub_id, from.string(), to.string());
-      follow_package_records(from.string(), to.string());
-    } catch (const HubError& e) {
-      throw stale("what is kept for it couldn't be moved with it (" + std::string(e.what()) + ")");
+      follow_move(h.id, hub_id, from.string(), to, records);
+    } catch (const std::exception& e) {
+      undo_move(h.name, from, to, copied, e.what());
     }
     if (copied) {
       std::error_code rc;
