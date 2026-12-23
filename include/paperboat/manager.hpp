@@ -81,6 +81,7 @@ struct AcquireRequest {
 
 struct Lease {
   std::string id, key, runtime, mode, owner, backend;
+  std::shared_ptr<const Manifest> manifest;  // as it was started: its runtime.toml may change or go meanwhile
   fs::path dir, project, work, deps, ipc;
   fs::path user;  // the runtime's user volume, read at mounts.user (none for a [deps] shared runtime: its deps is it)
   Policy policy;
@@ -218,7 +219,9 @@ class Manager {
   // Called with every instance the manager starts or stops: the cleaner keeps this list.
   std::function<void(const Instance&, const Backend&, bool started)> on_instance;
 
-  const Catalog& catalog() const { return catalog_; }
+  // The runtimes as their folders hold them now: read again when a manifest in one was added, removed or changed
+  // (#478). A Manifest* in it is good while the caller holds what this returned.
+  std::shared_ptr<const Catalog> catalog();
 
  private:
   // The first backend of the order (or `want`) that can run m; none: throws NoBackend. When it is native although an
@@ -301,7 +304,8 @@ class Manager {
     }
   };
 
-  Catalog catalog_;
+  std::shared_ptr<const Catalog> catalog_;  // under catalog_mutex_, held by itself; replaced, never changed
+  std::mutex catalog_mutex_;
   std::vector<std::unique_ptr<Backend>> backends_;
   std::map<std::string, Availability> availability_;  // one entry per backend from the constructor on: never grows
   mutable std::mutex availability_mutex_;              // last of all the locks: availability_ and engine_notes_

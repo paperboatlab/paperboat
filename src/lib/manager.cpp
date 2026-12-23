@@ -186,7 +186,7 @@ json to_json(const Lease& l) {
 }
 
 Manager::Manager(Catalog catalog, std::vector<std::unique_ptr<Backend>> backends, ManagerOptions options, EventSink events)
-    : catalog_(std::move(catalog)), backends_(std::move(backends)), options_(std::move(options)), events_(std::move(events)) {
+    : catalog_(std::make_shared<const Catalog>(std::move(catalog))), backends_(std::move(backends)), options_(std::move(options)), events_(std::move(events)) {
   for (auto& b : backends_) availability_[b->name()], refreshed_[b->name()];
   if (options_.probe_later) {
     probed_ = ready_ = false;
@@ -231,6 +231,15 @@ Manager::~Manager() {
 #ifndef _WIN32
   if (build_ && build_->lock >= 0) ::close(build_->lock);
 #endif
+}
+
+std::shared_ptr<const Catalog> Manager::catalog() {
+  std::lock_guard lock(catalog_mutex_);
+  if (catalog_->stale()) {
+    catalog_ = std::make_shared<const Catalog>(catalog_->reread());
+    for (const auto& e : catalog_->errors()) std::cerr << "paperboatd: runtime manifest skipped: " << e << std::endl;
+  }
+  return catalog_;
 }
 
 void Manager::emit(Event e) {
@@ -537,15 +546,16 @@ json Manager::acquire(const AcquireRequest& req, int client) { return acquire_on
 
 json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   wait_ready();  // the backends probed and the dead daemons' instances reaped (probe_later)
-  // a stopped podman machine first in the order is started before the lock: about 10 s (the catalog never changes)
+  // a stopped podman machine first in the order is started before the lock: about 10 s
   const bool building = !req.precompile.empty();  // an image's build: on an engine that is up, or not at all
-  if (const Manifest* first = catalog_.resolve(req.runtime); first && first->has_mode(req.mode) && !building) start_machines(*first, req.backend, req.mode);
+  const auto cat = catalog();  // this request's, whatever its folders hold by the end of it
+  if (const Manifest* first = cat->resolve(req.runtime); first && first->has_mode(req.mode) && !building) start_machines(*first, req.backend, req.mode);
   Later later{*this, {}};  // declared first: emits after the lock is let go
   std::unique_lock lock(mutex_);
-  const Manifest* m = catalog_.resolve(req.runtime);
+  const Manifest* m = cat->resolve(req.runtime);
   if (!m) {
     std::string known;
-    for (const auto& x : catalog_.all()) known += (known.empty() ? "" : ", ") + x.id();
+    for (const auto& x : cat->all()) known += (known.empty() ? "" : ", ") + x.id();
     throw std::runtime_error("unknown runtime \"" + req.runtime + "\" (known: " + (known.empty() ? "none" : known) + ")");
   }
   if (!m->has_mode(req.mode)) throw std::runtime_error(m->id() + " has no " + req.mode + " mode");
@@ -622,7 +632,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   }
 
   std::ostringstream key;
-  key << m->id() << '|' << req.mode << '|' << backend->name() << '|' << project.string() << '|' << to_json(req.policy).dump()
+  key << m->id() << '|' << m->image() << '|' << req.mode << '|' << backend->name() << '|' << project.string() << '|' << to_json(req.policy).dump()
       << (req.readonly ? "|readonly" : "") << (user ? "|user" : "")
       << (source.empty() ? "" : "|source:" + source.string());
   for (const auto& r : readonly_paths) key << "|ro:" << r;
@@ -684,6 +694,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   l.id = id.str();
   l.key = key.str();
   l.runtime = m->id();
+  l.manifest = std::shared_ptr<const Manifest>(cat, m);
   l.mode = req.mode;
   l.owner = req.owner.empty() ? "unknown" : req.owner;
   l.backend = backend->name();
@@ -1289,8 +1300,7 @@ void Manager::tick() {
         l->state = e.code == 0 && l->mode == "exec" ? "exited" : "failed";
         l->error = l->state == "exited" ? "" : l->runtime + " exited" + (e.code >= 0 ? " with code " + std::to_string(e.code) : "") + (e.code == 137 ? " (killed: out of memory or SIGKILL)" : "");
         if (e.code == kFolderNotShared && !l->checked.empty()) {
-          const Manifest* rm = catalog_.resolve(l->runtime);
-          const std::string rt = rm ? rm->name + " " + rm->version : l->runtime;
+          const std::string rt = l->manifest->name + " " + l->manifest->version;
           // an entry gone meanwhile (a lock file) is no unshared folder: said as it is
           std::string gone;
           for (const auto& entry : l->check_entries) {
@@ -1416,7 +1426,8 @@ bool Manager::start_build(const Wanted& w) {
   }
   b.since = options_.now();
   build_ = b;
-  const Manifest* m = catalog_.resolve(w.runtime);
+  const auto cat = catalog();
+  const Manifest* m = cat->resolve(w.runtime);
   AcquireRequest r;
   r.runtime = w.runtime;
   r.mode = "exec";
@@ -1571,7 +1582,8 @@ json Manager::runtimes() {
     starts[b->name()] = would_start(b->name(), *b);
   }
   json out = json::array();
-  for (const auto& m : catalog_.all()) {
+  const auto cat = catalog();
+  for (const auto& m : cat->all()) {
     json j = to_json(m);
     json on = json::object();
     for (auto& b : backends_) {
@@ -1602,7 +1614,7 @@ json Manager::runtimes() {
     out.push_back(std::move(j));
   }
   json errors = json::array();
-  for (const auto& e : catalog_.errors()) errors.push_back(e);
+  for (const auto& e : cat->errors()) errors.push_back(e);
   return {{"runtimes", out}, {"errors", errors}, {"order", options_.backend_order}};  // the order leases try them
 }
 
@@ -1683,10 +1695,10 @@ json Manager::cancel(const std::string& id, int client) {
     backend = l.backend;
     instance = l.instance;
     // the work folder as the runtime sees it: the host's natively, its mount in a container
-    const Manifest* m = catalog_.resolve(l.runtime);
-    work = backend == "native" ? l.work.string() : m && m->mounts.contains("work") ? m->mounts.at("work")
-                                                                                   : "";
-    if (m) keep = m->cancel_keep;
+    const Manifest& m = *l.manifest;
+    work = backend == "native" ? l.work.string() : m.mounts.contains("work") ? m.mounts.at("work")
+                                                                             : "";
+    keep = m.cancel_keep;
   }
   Backend* b = backend_named(backend);
   const auto stopped = b && !work.empty() ? b->cancel(instance, work, keep) : std::nullopt;
@@ -1775,7 +1787,8 @@ void Manager::reinterrupt() {
 
 json Manager::pull(const std::string& runtime, const std::string& backend, ProcessOutputCallback progress) {
   wait_probed();
-  const Manifest* m = catalog_.resolve(runtime);
+  const auto cat = catalog();
+  const Manifest* m = cat->resolve(runtime);
   if (!m) throw std::runtime_error("unknown runtime \"" + runtime + "\"");
   start_machines(*m, backend, "session");  // a stopped podman machine is started to pull into it, as for a session
   Backend* b = pick_backend(*m, backend, "session");

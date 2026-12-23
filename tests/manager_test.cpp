@@ -2828,3 +2828,46 @@ TEST_CASE("a background lease has the lowest priority and every limit of another
   CHECK(has(make_oci_backend("podman", "/usr/bin/podman")->command(s), "PAPERBOAT_PRECOMPILE=/work/deps/.paperboat-precompile-x"));
   fs::remove_all(s.deps);
 }
+
+// paperboatd read its runtime folders once: a runtime added while it ran was unknown until it restarted (#478)
+TEST_CASE("a runtime added, changed or removed in a folder is known to the next request", "[manager]") {
+  const fs::path dir = temp_dir("pb-manager-runtimes-");
+  const fs::path file = dir / "runtimes" / "tiny" / "runtime.toml";
+  const auto write = [&](const std::string& version) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file) << "name = \"tiny\"\nversion = \"" << version
+                        << "\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[image]\nref = \"example.org/tiny:1\"\n"
+                           "digest = \"sha256:"
+                        << std::string(64, 'a') << "\"\n";
+  };
+  Catalog c;
+  c.add_dir(dir / "runtimes");  // not there yet, as <home>/runtimes before a first `addon add runtime`
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman"));
+  ManagerOptions o;
+  o.system = "linux";
+  o.daemon_id = "boot:42";
+  o.state = dir / "state";
+  o.backend_order = {"podman"};
+  Manager m(std::move(c), std::move(b), o);
+  AcquireRequest r;
+  r.runtime = "tiny";
+  r.mode = "exec";
+  r.command = {"true"};
+  CHECK(m.runtimes()["runtimes"].empty());
+  CHECK_THROWS_WITH(m.acquire(r, 1), "unknown runtime \"tiny\" (known: none)");
+
+  write("1.0.0");
+  CHECK(m.acquire(r, 1)["runtime"] == "tiny@1.0.0");  // asked for first: no `runtime list` needed
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.0");
+
+  write("1.0.10");  // changed
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.10");
+
+  fs::remove_all(file.parent_path());
+  CHECK(m.runtimes()["runtimes"].empty());
+  CHECK_THROWS_WITH(m.acquire(r, 1), ContainsSubstring("unknown runtime \"tiny\""));
+  CHECK_NOTHROW(m.cancel(m.ps()[0]["id"], 1));  // what runs keeps the manifest it was started with
+  m.stop_all();
+  fs::remove_all(dir);
+}
