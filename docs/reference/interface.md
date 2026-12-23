@@ -64,7 +64,7 @@ The files of the folder or the hub, as a tree, in a panel at the left of Julix, 
 
 - **New script** in Julix, **New note** in Malachite, **New class…** in Articula;
 - **New folder** in Julix and Malachite, **New package…** in Articula;
-- **⋯**, the menu that holds the rest: **Collapse all**, which closes every folder, and what the app adds. In Julix and Articula that is **Undo**, **Redo** and **Trash (n)…**; in Malachite, **Important files only**, the **Order** of the files and **Trash**;
+- **⋯**, the menu that holds the rest: **Collapse all**, which closes every folder, and what the app adds. In Julix and Articula that is **Undo**, **Redo** and **Trash (n)…**; in Malachite, **All files**, the **Order** of the files and **Trash**;
 - the key that hides the panel.
 
 **Opening.** A click on a folder opens or closes it. A click on a file opens it in a [preview tab](#preview-tabs), and a double click keeps it open. A file that belongs to another app shows as a preview, or opens in its app ([Switch app](#switch-app)). The folders you leave open are open again next time.
