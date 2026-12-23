@@ -218,7 +218,7 @@ test("a remote hub's window: its hub is active and chosen, the Launcher's chosen
   await expect(page.locator('.detail-name')).toHaveText('Pump Study');
   await expect(page.locator('.detail-name-row [role="status"]')).toHaveText('active');
   await expect(page.locator('[aria-label="Remote hubs"]')).toContainText('active');
-  await expect(page.getByRole('button', {name: 'Open in file explorer'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Reveal folder'})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Use this hub'})).toHaveCount(0);
   expect(await chosen()).toEqual({kind: 'none'});
   // the list shows every hub of this computer and the saved ones; the page under it was given none of them

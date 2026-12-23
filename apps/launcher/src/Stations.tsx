@@ -11,6 +11,7 @@ import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
+import {useReveal} from './reveal.ts';
 import {localMinute} from './when.ts';
 
 type Lang = 'cpp' | 'python' | 'julia';
@@ -48,6 +49,12 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
   const [error, setError] = useState('');
   const [pick, setPick] = useState('');
   const [ask, setAsk] = useState<'new' | 'rename' | 'uninstall' | null>(null);
+  const [revealing, reveal] = useReveal();
+  const openFolder = (path: string) =>
+    reveal(
+      () => bridge().revealFolder(path),
+      why => show({...toast('launcher.msg.open-folder-failed', {error: why})}),
+    );
 
   const load = useCallback(() => {
     if (isRemote && connectivity !== 'available') return;
@@ -89,7 +96,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     if (!folder) return;
     const dir = `${folder}/${name}`;
     const j = await run(`new ${q(name)} --${lang} --dir ${q(dir)}`, `Making ${name}`);
-    if (j.state === 'done') bridge().reveal(dir);
+    if (j.state === 'done') void openFolder(dir);
   }
 
   async function createHubPst(relInput: string) {
@@ -355,7 +362,14 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                       <b>Location</b>
                       {!isRemote && st.path && (
                         <span className="detail-end">
-                          <Key size="sm" kind="quiet" icon="folder-opened" onClick={() => bridge().reveal(st.path)}>
+                          <Key
+                            size="sm"
+                            kind="quiet"
+                            icon="folder-opened"
+                            busy={revealing}
+                            disabled={revealing}
+                            onClick={() => void openFolder(st.path)}
+                          >
                             Reveal folder
                           </Key>
                         </span>
