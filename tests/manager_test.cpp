@@ -1482,6 +1482,34 @@ TEST_CASE("volumes lists the package volumes; prune removes those of projects th
   CHECK_FALSE(fs::exists(l["deps"].get<std::string>()));
 }
 
+TEST_CASE("prune keeps the volume of a project on a disk that isn't mounted (pb#202)", "[manager]") {
+  Rig rig;
+  const fs::path disk = rig.state / "disk";  // where a disk is mounted
+  fs::create_directories(disk / "proj");
+  auto r = rig.req("julia", "session");
+  r.project = disk / "proj";
+  const json l = rig.manager->acquire(r, 1);
+  rig.manager->release(l["id"], 1);
+  const fs::path record = fs::path(l["deps"].get<std::string>()) / "project.txt";
+  std::string project, mount;
+  {
+    std::ifstream f(record);
+    std::getline(f, project);
+    std::getline(f, mount);
+  }
+  CHECK_FALSE(mount.empty());
+  // the disk unmounted: where it was mounted is an empty folder, no mount point
+  std::ofstream(record) << project << "\n"
+                        << fs::canonical(disk).string() << "\n";
+  fs::remove_all(disk / "proj");
+  CHECK(rig.manager->prune(false)["removed"].empty());
+  fs::remove_all(disk);  // or the folder goes with it (/run/media, /Volumes)
+  CHECK(rig.manager->prune(false)["removed"].empty());
+  std::ofstream(record) << project << "\n";  // a volume from before the mount point was recorded
+  CHECK(rig.manager->prune(false)["removed"].empty());
+  CHECK(fs::exists(record));
+}
+
 // A user's machine never runs cosign (owner, pb#357): the pinned digest fixes the image's content, and the signer is
 // checked in CI when the digest is pinned (scripts/check_runtime_signers.py)
 TEST_CASE("a signed runtime is leased by its digest alone: no signature check on the user's machine", "[manager]") {
