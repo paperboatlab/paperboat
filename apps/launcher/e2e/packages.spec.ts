@@ -354,7 +354,7 @@ test("From your hubs: a hub's package in its own group, with the hub's name; it 
   await group.locator('.pp-row', {hasText: 'inventorykit'}).click();
   const bay = page.locator('.bay');
   await expect(bay).toContainText('From hub Inventory study');
-  await expect(bay).toContainText('updates with the hub');
+  await expect(bay.locator('.pp-hub-badge')).toHaveAttribute('title', 'It lives in the hub Inventory study: it updates with the hub');
   await expect(bay).toContainText('unverified');
   await expect(bay).toContainText('hub:Inventory study packages/inventorykit');
   await expect(bay).toContainText(', when the hub opened');

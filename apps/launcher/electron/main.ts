@@ -30,7 +30,6 @@ import {fileURLToPath} from 'node:url';
 import {
   CliError,
   cliTransport,
-  createHubPstFile,
   deleteHubPstFile,
   discoverHubPstFiles,
   matchSavedRemoteHub,
@@ -718,13 +717,6 @@ ipcMain.handle('hub:stations:list', (e, hubPath: unknown) => {
   const checked = validateOpenHubFolder(hubPath);
   if (!checked.ok) throw new Error(checked.message);
   return discoverHubPstFiles(checked.path, {includeAbsolutePath: true});
-});
-ipcMain.handle('hub:stations:create', (e, hubPath: unknown, relPath: unknown, content?: unknown) => {
-  launcherOnly(e);
-  const checked = validateOpenHubFolder(hubPath);
-  if (!checked.ok) throw new Error(checked.message);
-  if (typeof relPath !== 'string') throw new Error('Invalid station path');
-  return createHubPstFile(checked.path, relPath, typeof content === 'string' ? content : '');
 });
 ipcMain.handle('hub:stations:rename', (e, hubPath: unknown, oldRelPath: unknown, newRelPath: unknown) => {
   launcherOnly(e);

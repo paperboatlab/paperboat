@@ -128,14 +128,14 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .complete b { font: 500 var(--size-xs) var(--font-mono); }
 .complete .menu-item[aria-selected="true"] { background: var(--surface-sunken); }
 
-/* a list's keys (Stations) */
-.list-keys { display: flex; gap: 6px; padding: var(--space-2) var(--space-3) 0; flex-wrap: wrap; }
 /* Hubs (paperboat#16): the versions */
 .hub-ver { display: grid; grid-template-columns: 130px 1fr auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
 .hub-ver:last-child { border-bottom: 0; }
 .hub-ver time { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .hub-ver small { display: block; font-size: var(--size-2xs); color: var(--text-muted); }
 .hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
+/* a hub's name has no tags under it; the row stays away unless it warns */
+.hubs-ws .detail-tags:empty { display: none; }
 /* the Hubs window, an app window's shell (the kit's .frame): the dialog's head is the bar, the hub list a side panel flat on the
    frame, and the hub's view the one panel in the bay (the well), its tabs in the panel's head */
 .dialog.tall.hubs-dialog { width: min(1060px, calc(100vw / var(--page-zoom, 1) - 32px)); height: min(780px, calc(100vh / var(--page-zoom, 1) - 64px)); overflow: hidden; }

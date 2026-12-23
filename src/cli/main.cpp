@@ -5734,10 +5734,8 @@ int package_new(Args& a) {
   const std::string name = need_arg(a, "package name");
   const fs::path dir = out_folder(a) / name;
   const std::string text =
-      "# A Paperboat package (the technical manual's Packages page). Add one [[addon]] per piece; try it with\n"
-      "# `paperboat package install --from " +
-      dir.string() +
-      "`, share it with `paperboat package pack`.\n"
+      "# A Paperboat package (the technical manual's Packages page). Add one [[addon]] per piece; try it in this\n"
+      "# folder: `paperboat package install --from .`, share it with `paperboat package pack`.\n"
       "paperboat-package = 1\n\n[package]\nname        = \"" +
       name +
       "\"\nversion     = \"0.1.0\"\ndescription = \"\"\n"
@@ -5922,9 +5920,7 @@ int package_make(Args& a) {
   const std::string version = "0.1.0";  // a made package starts here; the --json answer says it, so no app assumes it
   std::string text =
       "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
-      "# page). Try it with `paperboat package install --from " +
-      dir.string() +
-      "`; share it with `paperboat package pack`.\n"
+      "# page). Try it in this folder: `paperboat package install --from .`; share it with `paperboat package pack`.\n"
       "paperboat-package = 1\n\n[package]\nname        = \"" +
       name + "\"\nversion     = \"" + version + "\"\n";
   text += a.has("--license") ? "license     = \"" + a.get("--license") + "\"\n" : "# license   = \"MIT\"\n";
@@ -6703,7 +6699,8 @@ int package_install(Args& a) {
     dir = package_stage.p = paths::home() / "cache" / "packages" / ("unpack-" + std::to_string(::getpid()));
     unpack(source, dir);
   } else if (fs::exists(from, ec)) {
-    dir = fs::absolute(from);
+    dir = fs::absolute(from).lexically_normal();
+    if (!dir.has_filename() && dir != dir.root_path()) dir = dir.parent_path();  // `--from .`: never recorded as <folder>/.
     source = dir.string();
   } else {
     const auto [url, tag] = git_tag(from);

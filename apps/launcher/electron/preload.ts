@@ -49,7 +49,6 @@ const bridge: Bridge = {
   hubRemoteFetch: (hubId, url, init) => ipcRenderer.invoke('hub:remote:fetch', hubId, url, init),
   hubRemoteSignIn: (hubUrl, title) => ipcRenderer.invoke('hub:remote:sign-in', hubUrl, title),
   hubStationsList: hubPath => ipcRenderer.invoke('hub:stations:list', hubPath),
-  hubStationCreate: (hubPath, relPath, content) => ipcRenderer.invoke('hub:stations:create', hubPath, relPath, content),
   hubStationRename: (hubPath, oldRelPath, newRelPath) => ipcRenderer.invoke('hub:stations:rename', hubPath, oldRelPath, newRelPath),
   hubStationDelete: (hubPath, relPath) => ipcRenderer.invoke('hub:stations:delete', hubPath, relPath),
   onSessions(fn) {

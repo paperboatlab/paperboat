@@ -223,29 +223,6 @@ function validateRelativePstPath(hubRoot: string, relPath: string): {root: strin
   return {root: checked.root, target, cleanRel: parts.join('/')};
 }
 
-/** Create a custom `.pst` station file inside a hub (refuses overwrite unless `overwrite: true`). */
-export function createHubPstFile(
-  hubRoot: string,
-  relPath: string,
-  content: string | Buffer = '',
-  opts: {overwrite?: boolean} = {},
-): DiscoveredPstStation {
-  const {root, target, cleanRel} = validateRelativePstPath(hubRoot, relPath);
-  if (existsSync(target) && !opts.overwrite) throw new Error(`Station already exists: ${cleanRel}`);
-  mkdirSync(dirname(target), {recursive: true});
-  const realParent = realpathSync(dirname(target));
-  if (!insideRoot(realParent, root)) throw new Error('Station parent directory escapes the hub');
-  writeFileSync(target, content);
-  const st = lstatSync(target);
-  return {
-    name: basename(target).slice(0, -4),
-    relPath: cleanRel,
-    path: target,
-    size: st.size,
-    modifiedAt: st.mtime.toISOString(),
-  };
-}
-
 /** Delete a custom `.pst` station file inside a hub (refuses symlinks and paths outside hub root). */
 export function deleteHubPstFile(hubRoot: string, relPath: string): void {
   const {root, target, cleanRel} = validateRelativePstPath(hubRoot, relPath);
