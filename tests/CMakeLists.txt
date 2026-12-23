@@ -60,6 +60,13 @@ target_link_libraries(paperboat_cli_tests PRIVATE paperboat::runtime tomlplusplu
 target_include_directories(paperboat_cli_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/cli)
 target_compile_definitions(paperboat_cli_tests PRIVATE PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_dependencies(paperboat_cli_tests paperboat paperboat_runtimes)
+# preloaded into paperboat by a test: a folder's fsync fails, as no disk of a test machine does on request
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(paperboat_test_no_folder_sync MODULE no_folder_sync.cpp)
+  target_link_libraries(paperboat_test_no_folder_sync PRIVATE paperboat_warnings ${CMAKE_DL_LIBS})
+  add_dependencies(paperboat_cli_tests paperboat_test_no_folder_sync)
+  target_compile_definitions(paperboat_cli_tests PRIVATE PAPERBOAT_TEST_NO_FOLDER_SYNC="$<TARGET_FILE:paperboat_test_no_folder_sync>")
+endif()
 catch_discover_tests(paperboat_cli_tests)
 
 # The precompile cache through Wasmtime: only with PAPERBOAT_WASMTIME (scripts/wasmtime.sh)

@@ -1208,7 +1208,7 @@
         "path": "the file",
         "error": "why"
       },
-      "meaning": "The settings couldn't be written; the file wasn't changed.",
+      "meaning": "A file couldn't be written; the one that was there wasn't changed.",
       "fix": "Check that the folder is writable and there is room on the disk."
     },
     {
@@ -1657,17 +1657,6 @@
       },
       "meaning": "A file Paperboat keeps (what is installed, your indexes) isn't one it can read.",
       "fix": "Fix it where the error says, or remove it: Paperboat starts afresh."
-    },
-    {
-      "id": "paperboat.msg.write-failed",
-      "level": "error",
-      "from": "server",
-      "title": "could not write {file}",
-      "params": {
-        "file": "the file"
-      },
-      "meaning": "A file couldn't be written.",
-      "fix": "Check that the folder is writable and there is room on the disk."
     },
     {
       "id": "paperboat.msg.cant-remove",

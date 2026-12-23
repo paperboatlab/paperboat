@@ -747,7 +747,7 @@ fix = "Check with paperboat runtime ps."
 id = "paperboat.msg.cant-write-kept"
 title = "can't write {path}: {error}; the file stays as it was"
 params = { path = "the file", error = "why" }
-meaning = "The settings couldn't be written; the file wasn't changed."
+meaning = "A file couldn't be written; the one that was there wasn't changed."
 fix = "Check that the folder is writable and there is room on the disk."
 
 [[message]]
@@ -1029,13 +1029,6 @@ title = "{file} can't be read ({error}): fix or remove it"
 params = { file = "the file", error = "why" }
 meaning = "A file Paperboat keeps (what is installed, your indexes) isn't one it can read."
 fix = "Fix it where the error says, or remove it: Paperboat starts afresh."
-
-[[message]]
-id = "paperboat.msg.write-failed"
-title = "could not write {file}"
-params = { file = "the file" }
-meaning = "A file couldn't be written."
-fix = "Check that the folder is writable and there is room on the disk."
 
 [[message]]
 id = "paperboat.msg.cant-remove"

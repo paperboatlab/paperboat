@@ -217,6 +217,16 @@ Failure say(std::string_view id, said::Values values = {}, int code = 1, json ex
 
 void print_json(const json& j) { std::cout << j.dump(2) << "\n"; }
 
+// A file written over another goes through the one checked writer (hub_io.cpp write_file): whole, or the old one stays as it
+// was, on a full disk too, and it is said.
+void write_whole(const fs::path& to, const std::string& text, const paperboat::hub::WriteOptions& options = {}) {
+  try {
+    paperboat::hub::write_file(to, text, options);
+  } catch (const paperboat::hub::HubError& e) {
+    throw say("paperboat.msg.cant-write-kept", {{"path", to.string()}, {"error", e.reason.empty() ? std::string(e.what()) : e.reason}});
+  }
+}
+
 std::size_t columns_of(const std::string& s) { return paperboat::text::columns(s); }
 
 // A plain table: columns padded to their widest cell.
@@ -794,12 +804,11 @@ void keep_app_toml(const std::string& app, const toml::table& e) {
   } catch (const std::exception&) {
     return;
   }
-  const fs::path fresh = dir / (".app.toml-" + std::to_string(::getpid()));  // whole or not at all: others read it
-  std::ofstream out(fresh);
+  std::ostringstream out;
   out << kWrittenAppToml << t << "\n";
-  out.close();
-  if (out) fs::rename(fresh, file, ec);
-  fs::remove(fresh, ec);
+  try {
+    write_whole(file, out.str());  // whole or not at all: others read it
+  } catch (const Failure&) {}
 }
 
 // What an app is: an installed app's own app.toml, else its index's app.toml (P9), else its apps.toml entry. An
@@ -946,15 +955,12 @@ json read_json(const fs::path& f) {
   } catch (...) { return nullptr; }
 }
 
-// Written beside it and renamed over it: another paperboat reading it at that moment (the Launcher polls app list from
-// two places) reads the old one or the new one, never an empty one it would take for no back-off.
+// Whole or not at all: another paperboat reading it at that moment (the Launcher polls app list from two places) reads the old
+// one or the new one, never an empty one it would take for no back-off. A cache: what can't be kept is asked for again.
 void put_json(const fs::path& f, const json& j) {
-  std::error_code ec;
-  fs::create_directories(f.parent_path(), ec);
-  const fs::path tmp = f.parent_path() / ("." + f.filename().string() + "." + std::to_string(::getpid()));
-  std::ofstream(tmp) << j.dump();
-  fs::rename(tmp, f, ec);
-  if (ec) fs::remove(tmp, ec);
+  try {
+    write_whole(f, j.dump());
+  } catch (const Failure&) {}
 }
 
 json sane_marker(json a) {  // a torn or hand-edited one is no state at all
@@ -4534,25 +4540,20 @@ State load_all() {
 void save_all(const State& s) {
   // the class closed (NEW-3): a command that writes the record without the write lock is this build's mistake
   if (writes_held() == 0) throw std::logic_error("installed.toml written without the packages write lock");
-  fs::create_directories(state_file().parent_path());
   toml::array addons, packages;
   for (const auto& r : s.addons) addons.push_back(r);
   for (const auto& r : s.packages) packages.push_back(r);
-  const fs::path tmp = state_file().string() + ".tmp";
-  {
-    std::ofstream out(tmp);
-    out << "# What Paperboat packages and loose app packages installed, and where (pb#254). Written by paperboat: edit with\n"
-           "# `paperboat addon` and `paperboat package`.\n\n"
-        << [&] {  // an empty list is left out, so the file is [[package]] and [[addon]] tables only
-             toml::table t;
-             if (!packages.empty()) t.insert("package", packages);
-             if (!addons.empty()) t.insert("addon", addons);
-             return t;
-           }()
-        << "\n";
-    if (!out) throw say("paperboat.msg.write-failed", {{"file", tmp.string()}});
-  }
-  fs::rename(tmp, state_file());  // whole or not at all
+  std::ostringstream out;
+  out << "# What Paperboat packages and loose app packages installed, and where (pb#254). Written by paperboat: edit with\n"
+         "# `paperboat addon` and `paperboat package`.\n\n"
+      << [&] {  // an empty list is left out, so the file is [[package]] and [[addon]] tables only
+           toml::table t;
+           if (!packages.empty()) t.insert("package", packages);
+           if (!addons.empty()) t.insert("addon", addons);
+           return t;
+         }()
+      << "\n";
+  write_whole(state_file(), out.str());
 }
 
 std::vector<toml::table> load_state() { return load_all().addons; }
@@ -6292,17 +6293,15 @@ std::int64_t seen_serial(const std::string& index) {
 }
 // Written by every read that sees a newer serial, so under its own lock, from a temp file of this process's own (pb#367:
 // two reads at once renamed one shared temp file away from each other). A serial only goes up.
-void write_whole(const fs::path& to, const std::string& text, const std::string& hold = {});
 void set_serial(const std::string& index, std::optional<std::int64_t> serial) {
   const FileLock writing(serials_file().string() + ".lock");
   std::error_code ec;
   toml::table t = fs::exists(serials_file(), ec) ? toml::parse_file(serials_file().string()) : toml::table{};
   if (serial) t.insert_or_assign(index, std::max(*serial, t[index].value_or(std::int64_t{0})));
   else t.erase(index);
-  std::ostringstream text;
-  text << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n"
-       << t << "\n";
-  write_whole(serials_file(), text.str(), "serial-written");
+  std::ostringstream out;
+  out << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n" << t << "\n";
+  write_whole(serials_file(), out.str(), {std::nullopt, [] { test_hold("serial-written"); }});
 }
 
 std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs::path& dir) {
@@ -7641,10 +7640,9 @@ void move_pin(Args& a, const toml::table& r, const std::string& version) {
   fs::create_directories(update_journal(name).parent_path());
   const PackageLock live(name);  // held while the move runs: refused while another command has it (pb#351)
   const auto journal = [&](const char* step) {
-    const fs::path tmp = update_journal(name).string() + ".tmp";
-    std::ofstream(tmp) << toml::table{{"name", name}, {"from", was}, {"to", version}, {"source", source}, {"commit", commit}, {"step", step}}
-                       << "\n";
-    fs::rename(tmp, update_journal(name));
+    std::ostringstream out;
+    out << toml::table{{"name", name}, {"from", was}, {"to", version}, {"source", source}, {"commit", commit}, {"step", step}} << "\n";
+    write_whole(update_journal(name), out.str());
   };
   journal("removing");
   in_update = true;
@@ -8014,10 +8012,9 @@ int package_update(Args& a) {
     }
     fs::create_directories(update_journal(name).parent_path());
     const auto journal = [&](const char* step) {  // written whole before each step, so a cut-short update says where it stopped
-      const fs::path tmp = update_journal(name).string() + ".tmp";
-      std::ofstream(tmp) << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit}, {"step", step}}
-                         << "\n";
-      fs::rename(tmp, update_journal(name));
+      std::ostringstream out;
+      out << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit}, {"step", step}} << "\n";
+      write_whole(update_journal(name), out.str());
     };
     toml::table from_hub;  // a hub's package stays recorded from its hub (paperboat#259)
     for (const char* k : {"hub", "hub_name", "hub_path"})
@@ -8859,30 +8856,6 @@ json read_settings(bool* broken = nullptr) {
   if (broken) *broken = !j.is_object() && text.find_first_not_of(" \t\r\n") != std::string::npos;
   return j.is_object() ? j : json::object();
 }
-// `text` to `to`, all of it or nothing: a temp file written, synced and closed, each checked, then renamed over. `hold`
-// names a test's stop between the two (test_hold).
-void write_whole(const fs::path& to, const std::string& text, const std::string& hold) {
-  const fs::path tmp = to.string() + "." + std::to_string(::getpid()) + ".tmp";
-  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-  bool ok = fd >= 0;
-  for (std::size_t at = 0; ok && at < text.size();) {
-    const ssize_t n = ::write(fd, text.data() + at, text.size() - at);
-    if (n < 0 && errno == EINTR) continue;
-    ok = n > 0;
-    if (ok) at += static_cast<std::size_t>(n);
-  }
-  ok = ok && ::fsync(fd) == 0;
-  const std::string why = std::strerror(errno);
-  if (fd >= 0 && ::close(fd) != 0) ok = false;
-  std::error_code ec;
-  if (ok && !hold.empty()) test_hold(hold);
-  if (ok) fs::rename(tmp, to, ec);
-  if (!ok || ec) {
-    const std::string error = ok ? ec.message() : why;  // before the remove, which clears `ec`
-    fs::remove(tmp, ec);
-    throw say("paperboat.msg.cant-write-kept", {{"path", to.string()}, {"error", error}});
-  }
-}
 int paperboat_settings(Args& a) {
   if (a.arg(0) == "set") {
     const std::string text = !a.arg(1).empty() ? a.arg(1) : std::string(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
@@ -8917,7 +8890,7 @@ int paperboat_settings(Args& a) {
       else s[k] = v;   // a value of any kind (the editor's own themes are a table): the kit's schema checks them
     s["version"] = 1;
     s["rev"] = (s.contains("rev") && s["rev"].is_number_integer() ? s["rev"].get<std::int64_t>() : 0) + 1;
-    write_whole(settings_file(), s.dump(2) + "\n");
+    write_whole(settings_file(), s.dump(2) + "\n", {0600, {}});
   } else if (!a.arg(0).empty()) {
     throw say("paperboat.msg.usage", {{"command", "settings"}, {"args", "[set [<json>]]"}}, 2);
   }

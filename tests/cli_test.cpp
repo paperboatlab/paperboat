@@ -3620,6 +3620,34 @@ TEST_CASE("addon add runtime while paperboatd runs: the next command knows it, a
   CHECK(cli({"daemon", "stop"}).ok());
 }
 
+// #752: the record was written through a stream checked before it was closed, so a disk that filled as the file was closed
+// left a cut record, and the command said it had worked
+TEST_CASE("installed.toml on a full disk: the record stays as it was, and the command says so", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "full-disk", record = kHome / "packages" / "installed.toml";
+  fs::create_directories(src);
+  fs::remove(record);
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());
+  // a few KiB of records: past what `ulimit -f 1` lets a process write, and less than a stream holds back until it is closed
+  {
+    std::ofstream more(record, std::ios::app);
+    for (int i = 0; i < 20; ++i)
+      more << "\n[[addon]]\nkind = 'demo-kit'\nname = 'kit-" << i << "'\nowner = 'loose'\nby = 'app demo'\nsource = '/nowhere/kit-" << i << "'\n";
+  }
+  const std::string before = slurp(record);
+  REQUIRE(before.size() > 1500);
+  const auto cut = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" addon remove demo-kit full-disk)");
+  INFO(cut.stdout_text << cut.stderr_text);
+  CHECK(cut.exit_code != 0);
+  CHECK_THAT(cut.stderr_text, ContainsSubstring("the file stays as it was"));
+  CHECK(slurp(record) == before);
+  for (const auto& e : fs::directory_iterator(record.parent_path())) CHECK(e.path().extension() != ".tmp");
+  REQUIRE(cli({"addon", "remove", "demo-kit", "full-disk"}).ok());  // with room again, it goes
+  CHECK(addons().size() == 20);
+  fs::remove(record);
+  remove_app("demo");
+}
+
 // ── doctor and the old words (pb#254) ──
 
 TEST_CASE("package doctor: the record against what each handler says is installed; --fix makes them agree", "[cli][addon]") {
@@ -7613,6 +7641,24 @@ TEST_CASE("hub files are written whole or not at all: a write that fails leaves 
     fs::permissions(toml_file, fs::perms::owner_read | fs::perms::owner_write);
   }
 }
+
+#ifdef PAPERBOAT_TEST_NO_FOLDER_SYNC
+// #752: the file is in place once it is renamed over the old one: a folder that can't be synced then is not a failed save
+TEST_CASE("a saved file is not said to have failed when its folder can't be synced afterwards", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("nofoldersync");
+  const std::vector<std::pair<std::string, std::string>> broken = {{"LD_PRELOAD", PAPERBOAT_TEST_NO_FOLDER_SYNC}};
+  const auto r = cli({"hub", "rename", h.id, "Pendulum"}, {}, broken);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["name"] == "Pendulum");
+  const auto set = cli({"settings", "set", R"({"scale": 1.5})"}, {}, broken);
+  INFO(set.stderr_text);
+  CHECK(set.ok());
+  CHECK(json::parse(cli({"settings"}).stdout_text)["scale"] == 1.5);
+  fs::remove(kHome / "settings.json");
+}
+#endif
 
 TEST_CASE("hub rename and config: a value is written as typed, or refused in words", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
