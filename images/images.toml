@@ -18,14 +18,15 @@ revision = 1
 base     = "docker.io/openmodelica/openmodelica:v1.27.1-minimal@sha256:ac9a0223e69b8055d444b42f58ccb9680342b56848c68b81385bf83d7c0ba824"
 
 # The build image (paperboat#300): its own recipe, and the engine's WebAssembly SDK built from simplicial at a pinned
-# commit (`simplicial`): main's until the release that carries station ABI 2 (W4, #301: Simplicial 0.4.0), then that
-# tag's commit. `version` is that engine's; the runtime manifest is runtimes/wasm-build/runtime.toml.
+# commit (`simplicial`): main's until the release that carries what the image needs from it (From series and To series,
+# julix#265: Simplicial 0.13.0), then that tag's commit. `version` is that engine's; the runtime manifest is
+# runtimes/wasm-build/runtime.toml.
 # `toolkits`: the optional toolkits the SDK carries for a station's module (pb#392), each at its release's commit (the
 # ones toolkits.toml pins), a toolkit after those it needs; their dependencies are simplicial's scripts/build_wasm_deps.sh's.
 [wasm-build]
-version    = "0.4.0-dev"
-revision   = 4
+version    = "0.13.0-dev"
+revision   = 1
 base       = "docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
 file       = "images/wasm-build.Containerfile"
-simplicial = "23dbb33a4bb76819a087809cc5b4806a82b58660"  # v0.4.0: W4's station ABI 2, the toolkits for modules and their web parts, and paperboat_add_toolkit_plugin for a toolkit's WebAssembly plugin (simplicial#412)
+simplicial = "1102be5970f77fcb7c3e8f4b0494eb314e5d0dbf"  # main after simplicial#691: station ABI 3, and the From series and To series blocks
 toolkits   = "optimization=4fb48b07af4a0797471ce548675a433bfa3111fd control=2683bf8346f6ea38716ce2775d3378432722e779 opencv=509bdabdfcbbf1dbe7736e626677b5aecbc47243"  # v0.1.1, v0.3.0, v0.2.2

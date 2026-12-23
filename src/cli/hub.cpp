@@ -363,9 +363,6 @@ std::optional<HubConfig> peek_hub(const fs::path& root) {
     c.keep = keep_of(t["keep"].value_or(std::string()));
     if (const auto ig = t["ignore"].value<std::string>()) c.ignore = *ig;
     c.schema = static_cast<int>(t["schema"].value_or(kSchema));
-    if (const auto* pk = t["packages"].as_table(); pk && pk->contains("inherit_user")) {
-      if (const auto* node = pk->get("inherit_user"); node && node->is_boolean()) c.inherit_user = node->value_or(true);
-    }
   } catch (const toml::parse_error& e) {
     // not strict TOML: what Malachite reads of it is read, and said
     const auto k = top_level_keys(text);
@@ -423,13 +420,6 @@ bool is_table_line(const std::string& l) {
   return i != std::string::npos && l[i] == '[';
 }
 
-bool is_packages_header(const std::string& l) {
-  std::size_t i = l.find_first_not_of(" \t");
-  if (i == std::string::npos || l.compare(i, 10, "[packages]") != 0) return false;
-  i = l.find_first_not_of(" \t", i + 10);
-  return i == std::string::npos || l[i] == '#' || l[i] == '\r' || l[i] == '\n';
-}
-
 // Whether the line sets `key` (`key = …`).
 bool sets_key(const std::string& l, const std::string& key) {
   std::size_t i = l.find_first_not_of(" \t");
@@ -439,39 +429,23 @@ bool sets_key(const std::string& l, const std::string& key) {
 }
 
 // The text with `key` set to `value_text` (TOML, already quoted): its line replaced where it is, else added after the last line of
-// the top-level keys (or of [packages]), the rest as it was written. Plain splicing: no part of a value is ever read as a pattern.
-std::string spliced(const std::string& text, const std::string& key, const std::string& value_text, bool in_packages) {
+// the top-level keys, the rest as it was written. Plain splicing: no part of a value is ever read as a pattern.
+std::string spliced(const std::string& text, const std::string& key, const std::string& value_text) {
   auto lines = split_lines(text);
   const std::string line = key + " = " + value_text + "\n";
-  std::size_t from = 0, to = lines.size();
-  if (in_packages) {
-    std::size_t header = lines.size();
-    for (std::size_t i = 0; i < lines.size(); ++i)
-      if (is_packages_header(lines[i])) {
-        header = i;
-        break;
-      }
-    if (header == lines.size()) {
-      lines.push_back(std::string(lines.empty() ? "" : "\n") + "[packages]\n");
-      lines.push_back(line);
-      return joined(lines);
+  std::size_t to = lines.size();
+  for (std::size_t i = 0; i < lines.size(); ++i)  // up to the first table
+    if (is_table_line(lines[i])) {
+      to = i;
+      break;
     }
-    from = to = header + 1;
-    while (to < lines.size() && !is_table_line(lines[to])) ++to;
-  } else {
-    for (std::size_t i = 0; i < lines.size(); ++i)  // up to the first table
-      if (is_table_line(lines[i])) {
-        to = i;
-        break;
-      }
-  }
-  for (std::size_t i = from; i < to; ++i)
+  for (std::size_t i = 0; i < to; ++i)
     if (sets_key(lines[i], key)) {
       lines[i] = line;
       return joined(lines);
     }
   std::size_t at = to;
-  while (at > from && trimmed(lines[at - 1]).empty()) --at;  // the blank line before the next table stays where it is
+  while (at > 0 && trimmed(lines[at - 1]).empty()) --at;  // the blank line before the next table stays where it is
   lines.insert(lines.begin() + static_cast<long>(at), line);
   return joined(lines);
 }
@@ -496,9 +470,9 @@ std::string normalised(const std::string& text, const HubConfig& c) {
 // One setting of hub.toml set to `value` as it is. The text of the file is spliced (never a regex built from, or replacing with, what
 // was typed); a file that isn't strict TOML is first rewritten as Malachite does when it saves; the result must parse and hold the value
 // read back, else nothing is written.
-void update_hub_key(const fs::path& root, const std::string& key, const std::string& value, bool is_bool = false) {
+void update_hub_key(const fs::path& root, const std::string& key, const std::string& value) {
   const fs::path file = config_path(root);
-  if (!is_bool && !valid_utf8(value)) throw HubError(key + " must be text in UTF-8", 2);
+  if (!valid_utf8(value)) throw HubError(key + " must be text in UTF-8", 2);
   std::string text = read_text(file);
   const auto parses = [&](const std::string& t, std::string* why) {
     try {
@@ -516,13 +490,8 @@ void update_hub_key(const fs::path& root, const std::string& key, const std::str
     text = normalised(text, *cfg);
     if (!parses(text, &why)) throw HubError("hub.toml isn't valid TOML (" + why + "): fix it, then change its settings", 2);
   }
-  text = spliced(text, key, is_bool ? value : toml_quote(value), key == "inherit_user");
-  bool ok = parses(text, &why);
-  if (ok) {
-    const toml::table t = toml::parse(text, file.string());
-    ok = key == "inherit_user" ? t["packages"]["inherit_user"].value<bool>() == std::optional<bool>(value == "true")
-                               : t[key].value<std::string>() == std::optional<std::string>(value);
-  }
+  text = spliced(text, key, toml_quote(value));
+  const bool ok = parses(text, &why) && toml::parse(text, file.string())[key].value<std::string>() == std::optional<std::string>(value);
   if (!ok) throw HubError("hub.toml has " + key + " laid out in a way this can't change safely (" + why + "): edit it by hand", 2);
   write_whole(file, text);
 }
@@ -1159,8 +1128,8 @@ bool move_folder(const fs::path& from, const fs::path& to, const std::string& na
 
 // The packages a hub installed remember the folder it was in (installed.toml's hub_path): a moved hub's records say where it is.
 // Held under the same write lock the package commands take, so none of them writes the file at the same time.
-void follow_package_records(const std::string& id, const std::string& from, const std::string& to) {
-  const fs::path dir = paths::home() / "hubs" / id / "packages", file = dir / "installed.toml";
+void follow_package_records(const std::string& from, const std::string& to) {
+  const fs::path dir = paths::home() / "packages", file = dir / "installed.toml";
   std::error_code ec;
   if (!fs::is_regular_file(file, ec)) return;
   const int lock = ::open((dir / "write.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
@@ -1357,7 +1326,6 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
       {"keep", cfg->keep},
       {"ignore", cfg->ignore},
       {"schema", cfg->schema},
-      {"inheritUser", cfg->inherit_user},
       {"place", place_of(canon.string())},
       // the totals line, as it always was: .md files, the runs straight under runs/ (a run of 30 files is one run), the .mo, .psf and
       // .pst files, and the overview's own files and bytes. The five categories are fileTypes, and are not repeated here.
@@ -1519,44 +1487,25 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     need_hub(h);
     const HubConfig cfg = config_of(h);
     if (pos.size() < 2) {
-      json out = {{"author", cfg.author}, {"keep", cfg.keep}, {"ignore", cfg.ignore}, {"inherit_user", cfg.inherit_user}};
+      json out = {{"author", cfg.author}, {"keep", cfg.keep}, {"ignore", cfg.ignore}};
       if (json_out) std::cout << dump_json(out) << "\n";
-      else print_table({"KEY", "VALUE"}, {{"author", cfg.author}, {"keep", cfg.keep}, {"ignore", cfg.ignore}, {"inherit_user", cfg.inherit_user ? "true" : "false"}});
+      else print_table({"KEY", "VALUE"}, {{"author", cfg.author}, {"keep", cfg.keep}, {"ignore", cfg.ignore}});
       return 0;
     }
     const std::string key = pos[1];
-    if (key != "author" && key != "keep" && key != "ignore" && key != "inherit_user")
-      throw HubError(key + " is not a hub setting: author, keep, ignore, inherit_user (keep: 90d | 1y | always)", 2);
-    const auto current_val = [&]() -> std::string {
-      if (key == "author") return cfg.author;
-      if (key == "keep") return cfg.keep;
-      if (key == "ignore") return cfg.ignore;
-      return cfg.inherit_user ? "true" : "false";
-    };
+    if (key != "author" && key != "keep" && key != "ignore")
+      throw HubError(key + " is not a hub setting: author, keep, ignore (keep: 90d | 1y | always)", 2);
+    const std::string from = key == "author" ? cfg.author : key == "keep" ? cfg.keep
+                                                                          : cfg.ignore;
     if (pos.size() < 3) {
-      if (json_out) {
-        if (key == "inherit_user") std::cout << dump_json(json{{key, cfg.inherit_user}}) << "\n";
-        else std::cout << dump_json(json{{key, current_val()}}) << "\n";
-      } else {
-        std::cout << current_val() << "\n";
-      }
+      if (json_out) std::cout << dump_json(json{{key, from}}) << "\n";
+      else std::cout << from << "\n";
       return 0;
     }
-    std::string value = pos[2];
-    const std::string from = current_val();
-    if (key == "inherit_user") {
-      if (value != "true" && value != "false") throw HubError("inherit_user must be true or false", 2);
-      if (from != value) {
-        update_hub_key(h.path, key, value, true);
-        log_event(h.path, cfg, "hub.config", {{"key", key}, {"from", from}, {"to", value}});
-      }
-    } else {
-      value = trimmed(value);
-      (void)set_setting(h, key, value);
-    }
+    const std::string value = trimmed(pos[2]);
+    (void)set_setting(h, key, value);
     if (json_out) {
-      if (key == "inherit_user") std::cout << dump_json(json{{key, value == "true"}}) << "\n";
-      else std::cout << dump_json(json{{key, value}}) << "\n";
+      std::cout << dump_json(json{{key, value}}) << "\n";
       return 0;
     }
     std::cout << key << "   " << from << " → " << value << "\n";
@@ -1573,7 +1522,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       not_example(to);
       remember_hub(h.id, to);
       move_trust(h.id, h.path, to.string());
-      if (valid_hub_id(h.id)) follow_package_records(h.id, h.path, to.string());
+      follow_package_records(h.path, to.string());
       if (json_out) {
         json out = info_json(h);
         out["path"] = to.string();
@@ -1615,7 +1564,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     }
     try {
       move_trust(hub_id, from.string(), to.string());
-      if (valid_hub_id(hub_id)) follow_package_records(hub_id, from.string(), to.string());
+      follow_package_records(from.string(), to.string());
     } catch (const HubError& e) {
       throw stale("what is kept for it couldn't be moved with it (" + std::string(e.what()) + ")");
     }

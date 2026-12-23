@@ -222,21 +222,21 @@ group = "Runtimes"
 [[command]]
 id = "package.list"
 name = "package list"
-args = "[<runtime>] [--hub <hub folder>]"
+args = "[<runtime>]"
 desc = "The Paperboat packages installed, or a runtime's packages (yours, or a hub's)"
 group = "Packages"
 
 [[command]]
 id = "package.add"
 name = "package add"
-args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--hub <hub folder>] [--dry-run] [--yes | --only]"
+args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--dry-run] [--yes | --only]"
 desc = "Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit); the new form is addon add"
 group = "Packages"
 
 [[command]]
 id = "package.remove"
 name = "package remove"
-args = "<package> | <runtime> <package> [--hub <hub folder>]"
+args = "<package> | <runtime> <package>"
 desc = "Remove a Paperboat package and its app packages (or a runtime package: addon remove)"
 group = "Packages"
 
@@ -264,7 +264,7 @@ group = "Packages"
 [[command]]
 id = "package.update"
 name = "package update"
-args = "[<package>…] [--hub <hub folder>] [--pre] [--dry-run]"
+args = "[<package>…] [--pre] [--dry-run]"
 desc = "Update packages to the newer version where each came from"
 group = "Packages"
 
@@ -306,7 +306,7 @@ group = "Packages"
 [[command]]
 id = "package.offer"
 name = "package offer"
-args = "<kind> <name>[@<version>] [--hub <hub folder>]"
+args = "<kind> <name>[@<version>]"
 desc = "Which packages contain one app package, and what each brings"
 group = "Packages"
 
@@ -341,7 +341,7 @@ group = "Packages"
 [[command]]
 id = "package.doctor"
 name = "package doctor"
-args = "[--hub <hub folder>] [--fix]"
+args = "[--fix]"
 desc = "Check that every app package is where its record says; --fix makes them agree, and installs for you what a folder had from before"
 group = "Packages"
 
@@ -349,14 +349,7 @@ group = "Packages"
 id = "package.status"
 name = "package status"
 args = "[--hub <hub folder>]"
-desc = "What is installed for you (or a hub): each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds"
-group = "Packages"
-
-[[command]]
-id = "package.hub-policy"
-name = "package hub-policy"
-args = "<hub> [--inherit-user true|false]"
-desc = "Show or set whether a hub inherits user-scope packages and runtime dependencies"
+desc = "What is installed for you: each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds"
 group = "Packages"
 
 [[command]]
@@ -448,7 +441,7 @@ group = "Hubs"
 id = "hub.config"
 name = "hub config"
 args = "<hub> [<key> [<value>]]"
-desc = "Show or change a hub setting (author, keep, ignore, inherit_user)"
+desc = "Show or change a hub setting (author, keep, ignore)"
 group = "Hubs"
 
 [[command]]

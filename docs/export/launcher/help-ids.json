@@ -274,6 +274,11 @@
       "title": "Couldn't open {app}"
     },
     {
+      "id": "launcher.msg.hub-not-opened",
+      "kind": "message",
+      "title": "Couldn't open {hub} here"
+    },
+    {
       "id": "launcher.msg.station-created",
       "kind": "message",
       "title": "Created {station}"
