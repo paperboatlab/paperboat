@@ -4,13 +4,14 @@ Use this to keep the scripts, models, flows and results of a study next to what 
 
 ## Steps
 
-1. Put the project's files in a hub, or make the folder a hub in Malachite.
-2. In Malachite, make a note for the study.
-3. Write what you did and why.
-4. On an empty line, type `![[` and choose a script. It shows as a run card.
-5. Embed the model (`.mo`), the flow or station, a `.csv` of results and a figure the same way.
-6. Link related notes with `[[`.
-7. Press **Run** on the script's card to redo the calculation where you describe it.
+1. Put the project's files in a hub ([Make a hub](../guides/hubs/create.md)). In the Launcher, on the Malachite card, press **Open**.
+2. Press {kbd}`Ctrl N`, type a title for the study and press {kbd}`Enter`.
+3. Below the title, write what you did and why.
+4. On an empty line, type `![[`, choose a `.jl` or `.py` script and press {kbd}`Enter`. It shows as a run card.
+5. In the same way, embed a `.mo` model (it shows its classes), a Simplicial flow or station (a drawing of its blocks), a `.csv` of results (a plot of its numbers) and a picture of a figure.
+6. To link another note, type `[[`, part of its name and {kbd}`Enter`.
+7. Press **Run** on the script's card. The script runs in the hub's session, in its own folder, and the result stays under the card.
+8. Press {kbd}`Ctrl S`. This saves the note and records a version of the hub.
 
 ## What you see when it worked
 

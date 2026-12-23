@@ -1,30 +1,48 @@
 # Design a controller in Julix
 
-Use this to take a model's linear form to Julia, design a state-feedback gain there, and put the gain back into the model. You need Articula and Julix, both on the same folder or hub.
+Use this to take a model's linear form to Julia, design a state-feedback gain there, and put the gain back into the model.
+
+## Before you start
+
+You need Articula and Julix on the same folder or hub, and a model with at least one state, one input and one output. This page takes it to be a model `Plant` saved in the top folder; use your model's name instead.
+
+Add the control package once, in a terminal:
+
+```sh
+paperboat addon add julia-package ControlSystemsBase
+```
 
 ## Steps
 
-1. In Articula, open the model, press {kbd}`Ctrl E` and choose **Linear model**.
-2. Set the operating point (parameter changes and the time), keep **Julia** and export. The file is `<model folder>/out/<model>-lin.jl`.
-3. Press {kbd}`Alt A` and go to Julix.
-4. In a script, `include` the file and call the function it defines to get the matrices `A`, `B`, `C` and `D`.
-5. Compute a gain `K` with the control packages you have added.
-6. Write it, row by row, to a TOML file:
+1. In Articula, open `Plant` and press {kbd}`Ctrl E`.
+2. Choose **Linear model**, keep the **Language** at **Julia**, give the operating point if it is not zero, and press **Export linear model**. This writes `out/Plant-lin.jl`.
+3. Press {kbd}`Alt A` and choose Julix.
+4. Press {kbd}`Ctrl N`, type `design.jl` as the **Name** and press **Create**.
+5. Replace what is in the script with:
 
    ```julia
-   using TOML
+   include("out/Plant-lin.jl")
+   n, m, p, x0, u0, A, B, C, D, states, inputs, outputs = linearized_model()
+
+   using ControlSystemsBase, LinearAlgebra, TOML
+   B = reshape(B, n, m)  # one input arrives as a vector
+   K = lqr(Continuous, A, B, Matrix(1.0I, n, n), Matrix(1.0I, m, m))
+
    open("gain.toml", "w") do io
        TOML.print(io, Dict("K" => [K[i, :] for i in axes(K, 1)]))
    end
+   println(states)
    ```
 
+6. Press {kbd}`F5`. The REPL prints the states' names in the order of the columns of `K`. The two identity matrices are the weights on the states and the inputs; change them to tune the design.
 7. Press {kbd}`Alt A` and go back to Articula.
-8. Choose {menu}`Model > Import > Linear model` and pick `gain.toml`. Check the preview, then import.
-9. Wire the block it adds, a gain with u = −K x, to the states and the input.
+8. Choose {menu}`Model > Import > Linear model`, choose `gain.toml` as the **File** and press **Import linear model**. A block `gain` appears, with no wires.
+9. Drag the signals that measure the states, in the printed order, to the input of `gain`, and drag from its output to the model's input. With more than one state, join them first with a `Multiplex` block from the Library ({kbd}`Ctrl B`).
+10. Press {kbd}`Ctrl S`, then {kbd}`Ctrl Shift C`.
 
 ## What you see when it worked
 
-The model has a `MatrixGain` block with your gain. Simulate it to see the closed loop, then export it as a station ([From a model to a flow](model-to-flow.md)).
+The model has a `MatrixGain` block holding −K, so that u = −K x. Press {kbd}`Ctrl R` to simulate the closed loop, then export it as a station ([From a model to a flow](model-to-flow.md)).
 
 ## Variations
 
