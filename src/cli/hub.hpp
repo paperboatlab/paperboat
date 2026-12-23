@@ -39,7 +39,6 @@ struct HubConfig {
   std::string keep = kDefaultKeep;  // 90d | 1y | always
   std::string ignore = kDefaultIgnore;
   int schema = kSchema;
-  bool inherit_user = true;
   std::string notice;  // not empty: hub.toml isn't strict TOML, and only its top-level settings were read (why)
 };
 
@@ -127,6 +126,17 @@ json compute_overview(const fs::path& root, std::size_t recent_limit = 20);
 
 // The hub's activity log line: Malachite's, appended to .paperboat/log/<machine>/<year-month>.jsonl.
 void log_event(const fs::path& root, const HubConfig& cfg, const std::string& action, const json& details = nullptr);
+
+// The hubs on your list, and the one a word names (its id, folder or name), as the hub verbs find it: what `hub remove`
+// (main.cpp, where the packages are) needs of them.
+struct Listed {
+  std::string id, name, path, shown;
+  json info;  // as --json says a hub
+};
+std::vector<Listed> listed_hubs();
+Listed listed_hub(const std::string& word);
+// Off the list and no longer trusted; its files stay.
+void forget_listed(const Listed& hub);
 
 // Dispatch `paperboat hub <verb> ...`. Returns process exit code.
 int run_command(const std::string& id, const std::vector<std::string>& pos, const std::string& in_dir,

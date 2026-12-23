@@ -30,16 +30,9 @@ export interface ScopedStatus {
   error?: string;
 }
 
-const HUB_FLAG_CMDS = new Set([
-  'package status',
-  'package install',
-  'package update',
-  'package remove',
-  'package doctor',
-  'package list',
-  'package add',
-  'runtime ps',
-]);
+// The commands that take the chosen hub: what it needs and brought, installing from its packages/ folder, its sessions.
+// A package is installed for the user, so listing, adding and removing take none
+const HUB_FLAG_CMDS = new Set(['package status', 'package install', 'runtime ps']);
 
 function needsHubFlag(argv: readonly string[]): boolean {
   if (argv.includes('--hub')) return false;

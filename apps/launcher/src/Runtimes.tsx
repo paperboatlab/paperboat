@@ -19,6 +19,7 @@ import type {Goto} from '../electron/bridge.ts';
 import type {Act, Show} from './act.ts';
 import {toast} from './docs.ts';
 import {EngineStatus} from './EngineStatus.tsx';
+import {PartOfferDialog, type Offer, type PartOffers} from './PartOffer.tsx';
 import {containerChecks, isolationTag} from './isolation.ts';
 import {expectEvent, runtimePackage, settle} from './notes.ts';
 import {backendWords, modeWords, needs, runsAs, runsOn} from './runsAs.ts';
@@ -30,8 +31,11 @@ import {Failure, RemoteGate} from './RemoteGate.tsx';
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
-const ready = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable && b.ready);
-const usable = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable);
+/** The backend that would run a runtime here, none when nothing can: what a Download key is about. */
+const runsIn = (r: Runtime, order?: string[]) => {
+  const name = runsOn(r, order);
+  return name ? r.backends[name] : undefined;
+};
 const alive = (l: Lease) => l.state !== 'exited' && l.state !== 'failed';
 
 /** What this page is waiting for, by name (`pull julia`, `interrupt <id>`): a key shows the kit's spinner and says what it is
@@ -141,6 +145,7 @@ export function Runtimes({
           <div className="item-list" role="listbox" aria-label="Runtimes">
             {list.map(r => {
               const n = instances.filter(l => l.runtime.startsWith(r.name + '@') && alive(l)).length;
+              const here = runsIn(r, runtimes.order);
               return (
                 <div key={r.name} className="item-row" onClick={() => setPick(r.name)} role="option" aria-selected={r === rt} tabIndex={0}>
                   <span className="item-mark">
@@ -148,13 +153,13 @@ export function Runtimes({
                   </span>
                   <span className="item-row-name">
                     <b>{r.name}</b>
-                    <small className="runs-as" title={runsOn(r, runtimes.order) ? undefined : needs(r, isRemote)}>
+                    <small className="runs-as" title={here ? undefined : needs(r, isRemote)}>
                       <RunsAs words={runsAs(r, runtimes.order, isRemote)} />
                     </small>
                   </span>
                   {n ? (
                     <Pill state="live" label={`${n} running`} />
-                  ) : !isRemote && !ready(r) && usable(r) ? (
+                  ) : !isRemote && here && !here.ready ? (
                     <Key
                       size="sm"
                       title={`paperboat runtime pull ${r.name}`}
@@ -215,14 +220,14 @@ export function Runtimes({
                 />
               </div>
               <span className="detail-end">
-                {!isRemote && usable(rt) && (
+                {!isRemote && runsIn(rt, runtimes.order) && (
                   <Key
                     title={`paperboat runtime pull ${rt.name}`}
                     busy={working(`pull ${rt.name}`)}
                     disabled={working(`pull ${rt.name}`)}
                     onClick={() => pull(rt.name)}
                   >
-                    {working(`pull ${rt.name}`) ? 'Downloading…' : ready(rt) ? 'Download again' : 'Download'}
+                    {working(`pull ${rt.name}`) ? 'Downloading…' : runsIn(rt, runtimes.order)?.ready ? 'Download again' : 'Download'}
                   </Key>
                 )}
               </span>
@@ -536,15 +541,33 @@ function Packages({
     return () => ac.abort();
   }, [client, rt.name, scopeEpoch]);
   useEffect(() => load(), [load]);
-  const change = async (op: 'add' | 'remove', pkg: string) => {
+  const [offer, setOffer] = useState<{name: string; offers: Offer[]} | null>(null);
+  // An add of an app package that packages of your indexes hold (paperboat#534): said when one has it installed, else
+  // asked first. Anything else (a repository, a name no package holds) is added as before
+  const add = async (pkg: string) => {
     const myEpoch = scopeEpoch;
-    const what = `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
+    setBusy(`adding ${pkg}`);
+    const kinds = await client.run('addon kinds');
+    const kind = (kinds.result as {kind: string; by: string}[] | null | undefined)?.find(k => k.by === `runtime ${rt.name}`)?.kind;
+    const looked = kind ? await client.run(`package offer ${kind} ${q(pkg)}`) : undefined;
+    if (epochRef.current !== myEpoch) return;
+    const found = looked?.state === 'done' ? (looked.result as PartOffers) : undefined;
+    if (!found?.already_installed && !found?.offers.length) return void change('add', pkg);
+    setBusy('');
+    if (found.already_installed) show(toast('launcher.msg.package-has-it', {name: pkg, packages: found.installed_by.join(', ')}));
+    else setOffer({name: pkg, offers: found.offers});
+  };
+  // `whole`: the packages that hold it, all of them, in the part's place (`--yes`)
+  const change = async (op: 'add' | 'remove', pkg: string, whole?: Offer[]) => {
+    const myEpoch = scopeEpoch;
+    const names = whole?.map(o => o.package).join(' and ');
+    const what = whole ? `installing ${names}` : `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
-    const line = `package ${op} ${rt.name} ${q(pkg)}`,
-      title = `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
+    const line = `package ${op} ${rt.name} ${q(pkg)}${whole ? ' --yes' : ''}`,
+      title = whole ? `Installing ${names}` : `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
     // one toast: what paperboatd says changed, in place of the command's own end
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
-    expectEvent(id, runtimePackage(op, title));
+    expectEvent(id, whole ? undefined : runtimePackage(op, title)); // a package's own words say what came
     const job = await client.run(line, {text: true});
     if (epochRef.current !== myEpoch) return;
     settle(id, job, show, title);
@@ -615,6 +638,16 @@ function Packages({
   };
   return (
     <div className="detail-card">
+      {offer && (
+        <PartOfferDialog
+          {...offer}
+          onClose={() => setOffer(null)}
+          onInstall={() => {
+            setOffer(null);
+            void change('add', offer.name, offer.offers);
+          }}
+        />
+      )}
       <PackagePanel
         runtime={null}
         busy={busy}
@@ -638,7 +671,7 @@ function Packages({
           items: reg.shelf,
           search,
           detail: reg.search ? detail : undefined,
-          add: name => void change('add', name),
+          add: name => void add(name),
           typeVersion: true,
         }}
       />

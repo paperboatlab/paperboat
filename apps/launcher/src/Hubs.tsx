@@ -44,6 +44,7 @@ import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
 import {useReveal} from './reveal.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
+import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
 import {localDay, localMinute} from './when.ts';
 
 /** `hub list --json` */
@@ -156,6 +157,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const [only, setOnly] = useState('');
   const [cli, setCli] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [removing, setRemoving] = useState<{hub: HubInfo; note?: string; removal: Removal} | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [revealing, reveal] = useReveal();
   const [rev, setRev] = useState(0);
@@ -400,9 +402,20 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     await followActive(x, j.state === 'done');
   }
 
-  async function removeHub(x: HubInfo) {
-    const j = await run(`hub remove ${x.id}`, `Removing ${x.name}`);
-    await followActive(x, j.state === 'done', true);
+  // what would go with it is asked of the CLI first; where it can't say, the hub leaves the list and nothing is removed
+  async function askRemove(x: HubInfo, note?: string) {
+    const removal = (await localClient.query(`hub remove ${x.id} --dry-run`).catch(() => ({brought: [], stays: []}))) as Removal;
+    setRemoving({hub: x, note, removal});
+  }
+
+  async function removeHub(x: HubInfo, packages: boolean) {
+    const j = await run(
+      `hub remove ${x.id}${packages ? ' --yes' : ''}`,
+      packages ? `Removing ${x.name} and its packages` : `Removing ${x.name}`,
+    );
+    // a package that couldn't be removed fails the command, and the hub has left the list all the same
+    const off = j.state === 'done' || !((await localClient.query('hub list')) as HubInfo[]).some(r => r.id === x.id);
+    await followActive(x, off, true);
   }
 
   const openFolder = (hubPath: string) =>
@@ -635,18 +648,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       Take it off the list.
                     </p>
                     <div className="detail-card-foot">
-                      <Key
-                        size="sm"
-                        onClick={() =>
-                          setAsk({
-                            help: HELP['remove-hub'],
-                            title: `Take ${selectedLocal.name} off the list?`,
-                            ok: 'Remove from the list',
-                            danger: true,
-                            run: () => void removeHub(selectedLocal),
-                          })
-                        }
-                      >
+                      <Key size="sm" onClick={() => void askRemove(selectedLocal)}>
                         Remove from the list
                       </Key>
                     </div>
@@ -665,18 +667,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       <Key size="sm" onClick={() => void move(selectedLocal)}>
                         Find folder…
                       </Key>
-                      <Key
-                        size="sm"
-                        onClick={() =>
-                          setAsk({
-                            help: HELP['remove-hub'],
-                            title: `Take ${selectedLocal.name} off the list?`,
-                            ok: 'Remove from the list',
-                            danger: true,
-                            run: () => void removeHub(selectedLocal),
-                          })
-                        }
-                      >
+                      <Key size="sm" onClick={() => void askRemove(selectedLocal)}>
                         Remove from the list
                       </Key>
                       {cli && <code>paperboat hub move {selectedLocal.id} &lt;folder&gt;</code>}
@@ -722,8 +713,12 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                         <dd>{formatBytes(shown.holds.bytes)}</dd>
                         <dt>History</dt>
                         <dd>
-                          {versions ? `${versions.length} versions` : <Spinner size={12} label="reading the history" />} · kept{' '}
-                          {KEEP[shown.keep]}
+                          {versions ? (
+                            `${versions.length} version${versions.length === 1 ? '' : 's'}`
+                          ) : (
+                            <Spinner size={12} label="reading the history" />
+                          )}{' '}
+                          · kept {KEEP[shown.keep]}
                         </dd>
                         <dt>Made</dt>
                         <dd>
@@ -824,14 +819,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       }
                       onMove={() => void move(selectedLocal)}
                       onRemove={() =>
-                        setAsk({
-                          help: HELP['remove-hub'],
-                          title: `Take ${selectedLocal.name} off the list?`,
-                          note: 'Paperboat forgets it; the folder and its files stay. Opening it again adds it back.',
-                          ok: 'Remove from the list',
-                          danger: true,
-                          run: () => void removeHub(selectedLocal),
-                        })
+                        void askRemove(selectedLocal, 'Paperboat forgets it; the folder and its files stay. Opening it again adds it back.')
                       }
                     />
                   </div>
@@ -954,6 +942,15 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
       </div>
 
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
+      {removing && (
+        <RemoveHubDialog
+          name={removing.hub.name}
+          note={removing.note}
+          removal={removing.removal}
+          onRemove={() => void removeHub(removing.hub, removing.removal.brought.length > 0)}
+          onClose={() => setRemoving(null)}
+        />
+      )}
       {connectOpen && (
         <ConnectRemoteDialog
           onClose={() => setConnectOpen(false)}

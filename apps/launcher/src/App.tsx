@@ -45,6 +45,7 @@ import {makeAct} from './act.ts';
 import {bridge} from './bridge.ts';
 import {Apps} from './Apps.tsx';
 import {useUpdates} from './Updates.tsx';
+import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
 import type {AutoUpdate} from './update.ts';
 import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
 import {useScreenshot} from '@paperboatlab/ui/annotate';
@@ -99,7 +100,12 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const [hubManagerOpen, setHubManagerOpen] = useState(() => Boolean(first.hubs));
   const [search, setSearch] = useState(false);
   const [line, setLine] = useState<string | null>(null); // a command for the Console to fill in
-  const [about, setAbout] = useState<{paperboat: string; channel: string; daemon: {version: string} | null} | null>(null);
+  const [about, setAbout] = useState<{
+    paperboat: string;
+    channel: string;
+    daemon: {version: string} | null;
+    release_page?: string | null;
+  } | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [settings, setSettings] = useState<string | null>(null); // the page Settings is open on
   const notes = useToasts();
@@ -201,6 +207,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const pages = base.map((p, i) => ({...p, keys: `Alt ${i + 1}`}));
   const checkUpdates = () => void updates.check(true);
   const openAbout = () => (loadAbout(), setAboutOpen(true));
+  const releaseNotes = releasePage(about?.release_page, PAPERBOAT_REPO); // the installed version's page on GitHub (#750)
   const openDocs = () => bridge().openDocs(about?.paperboat ?? PAPERBOAT_VERSION);
 
   // Screenshot and annotate (the kit's, in Ctrl K): the window to the clipboard or annotated; no folder to save into.
@@ -472,6 +479,16 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
                           label="Version"
                           hint={about ? `paperboat ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}` : undefined}
                         >
+                          {releaseNotes && (
+                            <Key
+                              size="sm"
+                              kind="quiet"
+                              icon="link-external"
+                              onClick={() => void window.open(releaseNotes, '_blank', 'noreferrer')}
+                            >
+                              Release notes
+                            </Key>
+                          )}
                           <Key size="sm" icon="cloud-download" onClick={checkUpdates}>
                             Check for updates
                           </Key>

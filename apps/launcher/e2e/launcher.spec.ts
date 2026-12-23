@@ -693,14 +693,20 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   await expect(prune).toContainText('Removing…');
   slow('runtime prune', null);
   await expect(prune).toContainText('Remove unused', {timeout: 15_000});
-  // a runtime that isn't downloaded: its key, in the list and at the head (held back, and never made)
+  // what nothing here runs (no container engine in the order, and no OpenModelica) is offered no download
   const omc = page.locator('.item-row', {hasText: 'omc'});
+  await omc.click();
+  await expect(omc).toContainText("can't run here");
+  await expect(page.getByRole('button', {name: /^Download/})).toHaveCount(0);
+  // a download's wait, at the head of one that runs here (held back, then made: natively there is nothing to fetch)
+  await page.locator('.item-row', {hasText: 'demo'}).click();
+  const head = page.getByRole('region', {name: 'demo 1.0'});
   slow('runtime pull', 3);
-  await omc.getByRole('button', {name: 'Download'}).click();
-  await expect(omc.getByRole('button', {name: 'Downloading…'})).toHaveAttribute('aria-busy', 'true');
-  await expect(omc.locator('.spinner')).toBeVisible();
+  await head.getByRole('button', {name: 'Download again'}).click();
+  await expect(head.getByRole('button', {name: 'Downloading…'})).toHaveAttribute('aria-busy', 'true');
+  await expect(head.locator('.spinner')).toBeVisible();
   slow('runtime pull', null);
-  await expect(omc.getByRole('button', {name: 'Download', exact: true})).toBeVisible({timeout: 15_000});
+  await expect(head.getByRole('button', {name: 'Download again'})).toBeVisible({timeout: 15_000});
   kernels.end();
 });
 

@@ -117,9 +117,10 @@ test("where runtimes run, in words, with the CLI's terms as hints", () => {
     detail: 'its programs, no sandbox',
     more: 'Read-only folders are held by Landlock',
   });
-  const podman = {name: 'podman', available: true, rootless: true, selinux: true, detail: '5.6.1'};
+  const podman = {name: 'podman', available: true, rootless: true, selinux: true, detail: 'podman 5.6.1'};
   assert.deepEqual(backendWords(podman), {name: 'podman', hint: undefined, detail: '5.6.1 · runs as you', more: 'rootless, SELinux on'});
   assert.equal(backendWords(podman, true).detail, '5.6.1 · not as root');
+  assert.equal(backendWords({...podman, name: 'docker', rootless: false, detail: 'docker 28.1.1'}).detail, '28.1.1');
   assert.deepEqual(backendWords({...podman, available: false, installed: true, reason: 'the machine is stopped'}), {
     name: 'podman',
     hint: undefined,
