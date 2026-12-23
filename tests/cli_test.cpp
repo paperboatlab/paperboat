@@ -221,6 +221,30 @@ TEST_CASE("module build takes a C++ station's folder (pb#300)", "[cli]") {
   CHECK_THAT(cli({"module", "build"}).stderr_text, ContainsSubstring("which station folder?"));
 }
 
+// pb#712: the first C++ station built on a Mac while podman's machine was stopped was refused, saying neither podman nor
+// docker is here. The build's lease starts the machine. podman is tests/stand_in_podman.sh.
+TEST_CASE("module build with podman's machine stopped starts it and builds (pb#712)", "[cli]") {
+#ifndef __APPLE__
+  SKIP("a podman machine is a Mac's");
+#endif
+  const fs::path own = kHome / "m712", bin = own / "bin", station = own / "station";
+  fs::create_directories(bin);
+  fs::create_directories(station);
+  fs::copy_file(PAPERBOAT_SOURCE_DIR "/tests/stand_in_podman.sh", bin / "podman", fs::copy_options::overwrite_existing);
+  fs::permissions(bin / "podman", fs::perms::owner_all);
+  std::ofstream(station / "main.cpp") << "int main() {}\n";
+  // a paperboatd of this test's own, which finds this podman and no docker
+  const std::vector<std::pair<std::string, std::string>> env = {
+      {"PAPERBOAT_HOME", own.string()}, {"PAPERBOAT_RUNTIME_DIR", (own / "run").string()}, {"PATH", bin.string() + ":/usr/bin:/bin"}};
+  const auto r = cli({"module", "build", station.string()}, {}, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK(fs::is_regular_file(station / "build-wasm" / "station.wasm"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("starting podman's machine podman-machine-default"));
+  CHECK(cli({"daemon", "stop"}, {}, env).ok());
+  fs::remove_all(own);
+}
+
 TEST_CASE("module build takes files of the station's folder alone: a link that leads out is refused by name", "[cli]") {
   const fs::path lab = kHome / "links-out";
   fs::create_directories(lab / "far");
