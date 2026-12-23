@@ -187,18 +187,18 @@ Removed: `user/index.md` (Home and the category pages replace it) and the old `u
 - Docker Desktop on a Mac is stated as untested.
 - From issue #580, not written here because they belong to the other apps' guides: the run pass on slots, `NumericBlock::state_into` / `set_state_from` and `Model::set_x_from` (Simplicial), vectors in Julix, Articula's editor settings, Malachite's screenshot link, views and "When Malachite stops".
 
-## 4. Screenshot placeholders (16)
+## 4. Screenshot placeholders (16, plus the example in `develop/writing-docs.md`)
 
 - `paperboat-getting-started-apps` (getting-started.md): the whole Launcher window on the Apps page, with the rail, the bar and the app cards.
 - `paperboat-getting-started-julix` (getting-started.md): the Julix window after the run.
-- `paperboat-install-update-restart` (guides/install/update.md): the Restart for Paperboat dialog.
-- `paperboat-hubs-history` (guides/hubs/history.md): the Hubs window on the History tab of a local hub.
-- `paperboat-hubs-share-terminal` (guides/hubs/share.md): a terminal after paperboat share, then the sign-in page in a browser.
-- `paperboat-packages-available` (guides/packages/install.md): the Packages page on Available with one package chosen.
-- `paperboat-packages-make-dialog` (guides/packages/make.md): the Make a package dialog.
-- `paperboat-organise-trash-dialog` (guides/organise/trash.md): the Trash dialog of an app in a folder.
-- `paperboat-organise-file-preview` (guides/organise/switch-app.md): the preview of another app's file over Julix.
-- `paperboat-organise-annotate-window` (guides/organise/screenshot.md): the annotate window over a dimmed app.
+- `paperboat-update-restart-dialog` (guides/install/update.md): the Restart for Paperboat dialog.
+- `paperboat-history-tab` (guides/hubs/history.md): the Hubs window on the History tab of a local hub.
+- `paperboat-share-terminal` (guides/hubs/share.md): a terminal after paperboat share, then the sign-in page in a browser.
+- `paperboat-install-packages-available` (guides/packages/install.md): the Packages page on Available with one package chosen.
+- `paperboat-make-dialog` (guides/packages/make.md): the Make a package dialog.
+- `paperboat-trash-dialog` (guides/organise/trash.md): the Trash dialog of an app in a folder.
+- `paperboat-switch-app-file-preview` (guides/organise/switch-app.md): the preview of another app's file over Julix.
+- `paperboat-screenshot-annotate-window` (guides/organise/screenshot.md): the annotate window over a dimmed app.
 - `paperboat-launcher-window` (reference/launcher.md): the whole Launcher window on Apps, with the rail expanded.
 - `paperboat-launcher-apps` (reference/launcher.md): the Apps page with its cards and the Active sessions table.
 - `paperboat-launcher-packages` (reference/launcher.md): the Packages page on Installed, with one package chosen.
@@ -230,7 +230,7 @@ Removed: `user/index.md` (Home and the category pages replace it) and the old `u
 
 ### Links to other apps
 
-All `pb:` links resolve to a file in the other apps' `docs/1.0.0` worktrees as of this run. Those branches were still being written: check them again after all five are merged.
+Checked with all five guides' `docs/1.0.0` exported together and `--guides` given: every `pb:` link written in a page, with its heading, resolves. The shared line that a `reference` block draws still links old Paperboat pages (below).
 
 ### Features not on main
 
@@ -241,3 +241,25 @@ No open-PR feature is documented. None of these open pull requests has a milesto
 - #803: undo an edit of a results file (`concepts/results.md`)
 - #800, #799: `paperboat share --run-code` with Simplicial's server, and which files `module build` takes
 - #736: app action metadata in the command registry (`reference/commands.md`)
+
+## Cross-check of the five guides
+
+Changed:
+
+- `concepts/hubs`: switching to another note also makes a version.
+- `concepts/results`, `develop/results`, `with-other-apps`: not every app shows a results file, and a Malachite note draws none (`shared/reader/embeds.ts` gives a name card).
+- `guides/packages/runtime-package`: a new package needs no restart in Julix or Malachite; an update or removal does.
+- `guides/packages/make`: **Install it for me now** is on by default (the kit's dialog), and the dialog's shared defaults are here now.
+- `reference/shortcuts`: Articula's Console key.
+- `workflows/model-to-flow`: the Linear station line was garbled.
+- `develop/packages`, `develop/toolkits`: links to Simplicial's old `technical_manual.html` now go to its 1.0.0 page.
+- Category pages use the contents list's labels, so titles no longer show twice. Eight placeholders renamed to `paperboat-<page>-<what>`.
+
+Not done: `main` has since moved to 68987eda6. #800 changes nothing in the pages. #799 makes `module build` refuse a link that leads out of the station's folder, with a new message (`paperboat.msg.source-leads-out`). Its export arrives with the merge of `main`; `develop/stations.md` could say the rule.
+
+**App bug (Malachite's reader, `shared/reader/reference.ts`), affects the four app guides:** the line a `reference` block writes about shared entries links `user/shortcuts`, `user/commands`, `user/settings` and `user/messages-launcher` in the Paperboat guide. At 1.0.0 those pages are `reference/...`, so 16 links (four in each app guide) lead nowhere on the site. The export's `--check` does not report them. No docs change can fix it without stand-in pages at the old addresses.
+
+To check by hand:
+
+- [ ] `guides/packages/runtime-package`: add a Julia package while Julix is open, then `using` it.
+- [ ] `guides/packages/make`: open the dialog and check its defaults.

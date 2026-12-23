@@ -10,7 +10,7 @@
 
 It is back where it was. If another file has the name now, it comes back as *name (restored)*.
 
-> [!note] Screenshot placeholder: paperboat-organise-trash-dialog
+> [!note] Screenshot placeholder: paperboat-trash-dialog
 > **Shows:** the Trash dialog of an app in a folder.
 > **State:** two files moved to the trash in this session.
 > **Label:** 1 a row with its old place; 2 Restore; 3 Delete forever; 4 Empty trash.

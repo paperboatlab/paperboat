@@ -40,7 +40,7 @@ The keys that are the same in every app, then the Launcher's own. Each app's own
 | {kbd}`Ctrl /` | The list of shortcuts; in an editor, comment or uncomment |
 | {kbd}`Esc` | Close the topmost dialog, menu or search |
 
-In Simplicial, {kbd}`` Ctrl ` `` shows the Console and {kbd}`Ctrl J` belongs to its own pages.
+In Simplicial and Articula, {kbd}`` Ctrl ` `` shows the Console. In Simplicial, {kbd}`Ctrl J` belongs to its own pages.
 
 ## Files tree
 

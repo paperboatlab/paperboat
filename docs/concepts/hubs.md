@@ -9,7 +9,7 @@ A project's files then find each other. A note can link a script or a model and 
 ## What it means in practice
 
 - Make one hub for each project.
-- Malachite records the history. While it has the hub open it saves a version when you press {kbd}`Ctrl S`, once the files have been still for two minutes, and when it closes the hub. The other apps record no versions: what they changed goes into Malachite's next one.
+- Malachite records the history. While it has the hub open it saves a version when you press {kbd}`Ctrl S` or switch to another note, once the files have been still for two minutes, and when it closes the hub. The other apps record no versions: what they changed goes into Malachite's next one.
 - The bar of each app names its hub. Each app keeps its own choice.
 - Hubs come with Malachite. Julix, Articula and Simplicial connect to a hub only when Malachite is installed; without it they work in plain folders. Malachite works in hubs only.
 - Paperboat knows a hub by the `id` in its settings, not by its place, so you can move or rename the folder.

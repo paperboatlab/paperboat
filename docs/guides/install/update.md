@@ -15,7 +15,7 @@ Do this to get the newest version on your channel.
 
 **About** shows the new versions.
 
-> [!note] Screenshot placeholder: paperboat-install-update-restart
+> [!note] Screenshot placeholder: paperboat-update-restart-dialog
 > **Shows:** the Restart for Paperboat dialog.
 > **State:** an update has just been installed while one app is running.
 > **Label:** 1 the list of what a restart ends; 2 Restart now; 3 When none run; 4 Cancel.

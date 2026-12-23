@@ -4,11 +4,13 @@ How to open folders and hubs, manage files, get back what you deleted, move betw
 
 ## Tasks
 
-- [Open your work](open-work.md): a folder, a hub or a file.
-- [Manage files](files.md): make, move, rename.
-- [Get back what you deleted](trash.md)
-- [Switch to another app](switch-app.md)
-- [Take a screenshot](screenshot.md)
+```toctree
+[[guides/organise/open-work|Open your work: a folder, a hub or a file]]
+[[guides/organise/files|Manage files: make, move, rename]]
+[[guides/organise/trash|Get back what you deleted]]
+[[guides/organise/switch-app|Switch to another app]]
+[[guides/organise/screenshot|Take a screenshot]]
+```
 
 ## Reference
 
@@ -17,11 +19,3 @@ How to open folders and hubs, manage files, get back what you deleted, move betw
 ## See also
 
 - [Guides](../index.md)
-
-```toctree
-[[open-work]]
-[[files]]
-[[trash]]
-[[switch-app]]
-[[screenshot]]
-```

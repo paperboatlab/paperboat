@@ -4,10 +4,12 @@ Everything the Launcher does, the `paperboat` command does with the same words. 
 
 ## Tasks
 
-- [Use the command line](command-line.md)
-- [Use the terminal interface](terminal-ui.md)
-- [Check a results file](check-results.md): `.pbr` files.
-- [Build a station module](build-module.md): a C++ station's `station.wasm`.
+```toctree
+[[guides/terminal/command-line|Use the command line]]
+[[guides/terminal/terminal-ui|Use the terminal interface]]
+[[guides/terminal/check-results|Check a results file: .pbr files]]
+[[guides/terminal/build-module|Build a station module: a C++ station's station.wasm]]
+```
 
 ## Reference
 
@@ -17,10 +19,3 @@ Everything the Launcher does, the `paperboat` command does with the same words. 
 ## See also
 
 - [Guides](../index.md)
-
-```toctree
-[[command-line]]
-[[terminal-ui]]
-[[check-results]]
-[[build-module]]
-```

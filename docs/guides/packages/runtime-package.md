@@ -11,7 +11,7 @@ Use this when your code needs a library.
 
 ## What you see when it worked
 
-The package is listed. In a running app or notebook, restart the session to use it.
+The package is listed. A running Julix or Malachite session takes up a new package with no restart. After an update or a removal, restart the session.
 
 ## Variations
 

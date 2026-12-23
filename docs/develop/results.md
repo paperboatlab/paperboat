@@ -2,7 +2,7 @@
 
 A results file, `.pbr`, holds a run: its signals, events, parameters, log, and what made it. It is the `results` kind of the Paperboat container, a zip of plain text whose parts read the same unzipped in a folder. The specs are [docs/pbr/container.md](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/container.md) and [docs/pbr/results.md](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/results.md).
 
-Every app shows a results file, and it opens in the app that wrote it (its manifest's `origin.app`), else in the app you are in. The Launcher, handed a `.pbr`, does the same: a script's results (`origin.app = "script"`) open in Julix, else the first installed app that has `pbr` in its `views` ([Configuration files](config.md)); with none installed, it says so. The details are in [docs/apps.md](https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md).
+A results file opens in the app that wrote it (its manifest's `origin.app`), else in the app you are in. The Launcher, handed a `.pbr`, does the same: a script's results (`origin.app = "script"`) open in Julix, else the first installed app that has `pbr` in its `views` ([Configuration files](config.md)); with none installed, it says so. The details are in [docs/apps.md](https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md).
 
 Python reads and writes it with `paperboat.results`, and any container with `paperboat.pbr`. Both use only the standard library, and they are on the Python runtime's path (`runtimes/python/lib/paperboat`), so every session imports them with nothing to install. Every double is written in the container's one spelling, so a run written here has the same bytes, and the same hashes, as the same run written by Simplicial, Julix or the kit.
 

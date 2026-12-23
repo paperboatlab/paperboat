@@ -4,14 +4,16 @@ A package brings toolkits, Julia or Python packages, Modelica libraries, example
 
 ## Tasks
 
-- [Add a Julia, Python or Modelica package](runtime-package.md)
-- [Install a Paperboat package](install.md): from an index.
-- [Install from Git or disk](from-git-or-disk.md): a folder, a `.pbpkg` file or a repository.
-- [Update and remove packages](update-remove.md)
-- [Open an example](examples.md)
-- [Make a package](make.md): from your own files.
-- [Add an index](index-add.md): another place to find packages.
-- [Repair packages](repair.md): when something is missing or stale.
+```toctree
+[[guides/packages/runtime-package|Add a Julia, Python or Modelica package]]
+[[guides/packages/install|Install a Paperboat package: from an index]]
+[[guides/packages/from-git-or-disk|Install from Git or disk: a folder, a .pbpkg file or a repository]]
+[[guides/packages/update-remove|Update and remove packages]]
+[[guides/packages/examples|Open an example]]
+[[guides/packages/make|Make a package: from your own files]]
+[[guides/packages/index-add|Add an index: another place to find packages]]
+[[guides/packages/repair|Repair packages: when something is missing or stale]]
+```
 
 ## Concepts
 
@@ -26,14 +28,3 @@ A package brings toolkits, Julia or Python packages, Modelica libraries, example
 ## See also
 
 - [Guides](../index.md)
-
-```toctree
-[[runtime-package]]
-[[install]]
-[[from-git-or-disk]]
-[[update-remove]]
-[[examples]]
-[[make]]
-[[index-add]]
-[[repair]]
-```

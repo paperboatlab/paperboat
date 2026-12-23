@@ -17,7 +17,7 @@ Versions are recorded by Malachite. A change made while it did not have the hub 
 
 The files are as they were. The version you left stays in the history, so you can come back to it.
 
-> [!note] Screenshot placeholder: paperboat-hubs-history
+> [!note] Screenshot placeholder: paperboat-history-tab
 > **Shows:** the Hubs window on the History tab of a local hub.
 > **State:** a hub with three saved versions; the field Only this file or folder holds a script path.
 > **Label:** 1 the History tab; 2 Only this file or folder; 3 a version row; 4 Restore.

@@ -19,7 +19,7 @@ The flow runs with the model's behaviour, and the parameters you turned on are p
 
 ## Variations
 
-- **Several models at one operating point:** choose **Linear station** to export the model linearised.
+- **A linear model:** choose **Linear station** to export the model linearised at an operating point.
 - **Try it before writing a file:** the notch's **⋯** menu in Articula has **Start in Simplicial** and then **Open in Simplicial**.
 - **Without Articula's menu:** the file appears on the Launcher's **Stations** page and in Simplicial.
 

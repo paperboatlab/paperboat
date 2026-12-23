@@ -20,7 +20,7 @@ Paperboat runs OpenModelica as the `omc` runtime, installs Modelica libraries, a
 
 ## Cell integration
 
-Files are linked between apps through the folder or hub: a Malachite note embeds a script, model, flow or results file and draws it ([Keep the trail in a note](workflows/keep-the-trail.md)). Clicking another app's file in an app shows a preview or opens the app ([Switch app](reference/interface.md#switch-app)).
+Files are linked between apps through the folder or hub: a Malachite note embeds a script, model or flow and draws it, and a results file as a card with its name ([Keep the trail in a note](workflows/keep-the-trail.md)). Clicking another app's file in an app shows a preview or opens the app ([Switch app](reference/interface.md#switch-app)).
 
 ## See also
 
