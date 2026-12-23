@@ -1173,6 +1173,8 @@ Response Service::route(const Request& r) {
                         {"version", version_},
                         {"container", {{"reads", "1.1"}, {"writes", "1.1"}}},
                         {"kinds", ks},
+                        // what an earlier service may not serve: a client asks before it offers one (api.md 2.1)
+                        {"features", ojson::array({"difference", "export", "import"})},
                         {"limits", limits_.json()}});
   }
   if (get && route == "limits") return json_answer(limits_.json());

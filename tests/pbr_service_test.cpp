@@ -3765,6 +3765,38 @@ TEST_CASE("pbr service: Import makes a .pbr of a CSV, uploaded or from the folde
   CHECK_FALSE(fs::exists(w.root.path / "runs/a.pbr"));
 }
 
+TEST_CASE("pbr service: an import given a name makes a new file, and writes over none", "[pbr-service]") {
+  Writing w;
+  const std::string csv = "t,x\n0,1\n1,2\n";
+  const std::map<std::string, std::string> named = {{"as", "csv"}, {"name", "bench"}, {"dir", "in"}};
+  const json one = w.ok("POST", "import", csv, named, "text/csv");
+  const std::string first = one["path"];
+  CHECK(one["title"] == "bench");
+  CHECK(first.starts_with("in/bench "));
+  CHECK(first.ends_with(".pbr"));
+  const std::string was = slurp(w.root.path / first);
+  const std::string second = w.ok("POST", "import", csv, named, "text/csv")["path"];
+  CHECK(second != first);
+  CHECK(pbr::Results::open(w.root.path / second).series("x").t == std::vector<double>{0, 1});
+  CHECK(slurp(w.root.path / first) == was);
+  // under runs/ unless dir says, and at the folder's top where it is empty
+  CHECK(w.ok("POST", "import", csv, {{"as", "csv"}, {"name", "a"}}, "text/csv")["path"].get<std::string>().starts_with(
+      "runs/a "));
+  CHECK(w.ok("POST", "import", csv, {{"as", "csv"}, {"name", "a"}, {"dir", ""}}, "text/csv")["path"].get<std::string>().starts_with("a "));
+
+  CHECK(w.refused("POST", "import", "target=, or name=", csv, {{"as", "csv"}}, "text/csv") == 422);
+  CHECK(w.refused("POST", "import", "target=, or name=", csv, {{"as", "csv"}, {"name", "a"}, {"target", "a.pbr"}},
+                  "text/csv") == 422);
+  CHECK(w.refused("POST", "import", "goes with name=", csv, {{"as", "csv"}, {"target", "a.pbr"}, {"dir", "in"}},
+                  "text/csv") == 422);
+  CHECK(w.call("POST", "import", csv, {{"as", "csv"}, {"name", "a"}, {"dir", "../up"}}, "text/csv").status == 400);
+  const std::string mine = w.service.add_root(w.root.path, true, {"exports"});
+  CHECK(w.call("POST", "import", csv, {{"root", mine}, {"as", "csv"}, {"name", "a"}, {"dir", "exports"}}, "text/csv")
+            .status == 403);
+  CHECK_FALSE(fs::exists(w.root.path / "exports"));
+  CHECK_FALSE(fs::exists(w.root.path / "a.pbr"));
+}
+
 TEST_CASE("pbr service: Import makes a .pbr of OpenModelica's results, and CSV and MAT go over pbr.sock", "[pbr-service]") {
   Helper helper;
   TempDir root;

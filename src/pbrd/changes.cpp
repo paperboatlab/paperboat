@@ -324,17 +324,8 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
   subset.saved = text_of(body, "saved");
   if (!subset.saved.empty() && subset.saved != "user" && subset.saved != "auto") invalid("saved is user or auto");
 
-  // a name is held until the file is there
-  struct Held {
-    Writes& names;
-    const Root& in;
-    std::string path = {};
-    ~Held() {
-      if (!path.empty()) names.release(in, path);
-    }
-  } reserved{writes, root};
-  if (!name.empty())
-    to = reserved.path = writes.reserve(root, text_of(body["to"], "dir", "runs"), name, subset.change.at);
+  NameHeld held_name(writes, root);
+  if (!name.empty()) to = held_name.take(text_of(body["to"], "dir", "runs"), name, subset.change.at);
   if (!to.ends_with(".pbr")) throw ApiError(400, "path", to + ": a results file ends .pbr");
   (void)resolve(root, to, limits.path_bytes, false);
   if (under(to, root.readonly_paths)) throw ApiError(403, "refused", to + " is in a read-only path");

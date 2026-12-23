@@ -54,4 +54,24 @@ class Writes {
   std::set<std::filesystem::path> reserved_;
 };
 
+// A new file's name by the naming rule, held from take() until this goes: the file is there by then, or was not made.
+class NameHeld {
+ public:
+  NameHeld(Writes& names, const Root& root) : names_(names), root_(root) {}
+  NameHeld(const NameHeld&) = delete;
+  NameHeld& operator=(const NameHeld&) = delete;
+  ~NameHeld() {
+    if (!path_.empty()) names_.release(root_, path_);
+  }
+  std::string take(const std::string& dir, const std::string& name, const std::string& created,
+                   const std::string& extension = ".pbr") {
+    return path_ = names_.reserve(root_, dir, name, created, extension);
+  }
+
+ private:
+  Writes& names_;
+  const Root& root_;
+  std::string path_;
+};
+
 }  // namespace paperboat::pbrd
