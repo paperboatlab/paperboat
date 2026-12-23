@@ -127,9 +127,23 @@ struct Pipes {
   int err = -1;
 };
 
-// Fork `args` in its own process group with stdout and stderr on pipes. Returns the child
+// The read end of a pipe that holds all of `text` and then ends, or -1. Written while nobody reads yet, so text that
+// does not fit fails here instead of waiting.
+int filled_pipe(const std::string& text) {
+  int fds[2];
+  if (posix::pipe_cloexec(fds) != 0) return -1;
+  fcntl(fds[1], F_SETFL, O_NONBLOCK);
+  const bool whole = write(fds[1], text.data(), text.size()) == static_cast<ssize_t>(text.size());
+  close(fds[1]);
+  if (whole) return fds[0];
+  close(fds[0]);
+  return -1;
+}
+
+// Fork `args` in its own process group with stdout and stderr on pipes, and `input`, if any, on stdin. Returns the child
 // pid and the read ends (non-blocking), or -1.
-pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, const Env& env, Pipes& pipes) {
+pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, const Env& env, const std::string& input,
+                  Pipes& pipes) {
   const Exec e(args, env);
   // close-on-exec: a child another thread forks meanwhile must not keep our write ends (we would wait for its end)
   int pipe_out[2];
@@ -140,9 +154,11 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     close(pipe_out[1]);
     return -1;
   }
+  const int in = input.empty() ? -1 : filled_pipe(input);
 
-  pid_t pid = fork();
+  pid_t pid = !input.empty() && in < 0 ? -1 : fork();
   if (pid < 0) {
+    if (in >= 0) close(in);
     close(pipe_out[0]);
     close(pipe_out[1]);
     close(pipe_err[0]);
@@ -155,6 +171,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     setpgid(0, 0);
     close(pipe_out[0]);
     close(pipe_err[0]);
+    if (in >= 0) dup2(in, STDIN_FILENO);  // `in` is never 0 itself: a free 0 went to the pipes above
     dup2(pipe_out[1], STDOUT_FILENO);
     dup2(pipe_err[1], STDERR_FILENO);
     close(pipe_out[1]);
@@ -162,6 +179,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     exec_child(e, cwd);
   }
 
+  if (in >= 0) close(in);
   close(pipe_out[1]);
   close(pipe_err[1]);
   fcntl(pipe_out[0], F_SETFL, O_NONBLOCK);
@@ -242,12 +260,13 @@ ProcessResult ProcessRunner::run_sync(
     const fs::path& cwd,
     const Env& env,
     std::chrono::milliseconds timeout,
-    int timeout_signal) {
+    int timeout_signal,
+    const std::string& input) {
   ProcessResult result;
   if (args.empty()) return result;
 
   Pipes pipes;
-  pid_t pid = spawn_piped(args, cwd, env, pipes);
+  pid_t pid = spawn_piped(args, cwd, env, input, pipes);
   if (pid < 0) {
     result.exit_code = -1;
     return result;
@@ -289,7 +308,7 @@ int ProcessRunner::run_stream(
   if (args.empty()) return -1;
 
   Pipes pipes;
-  pid_t pid = spawn_piped(args, cwd, env, pipes);
+  pid_t pid = spawn_piped(args, cwd, env, {}, pipes);
   if (pid < 0) return -1;
 
   g_active_child_pgid.store(pid);

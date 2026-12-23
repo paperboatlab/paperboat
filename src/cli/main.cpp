@@ -883,54 +883,42 @@ std::string github_slug(std::string repo) {
 }
 
 // A GitHub token, when there is one ($GITHUB_TOKEN, $GH_TOKEN, else the GitHub CLI's: `gh auth token`; never required),
-// as a header in a file only the user reads, for curl's -H @file: in its argv, ps would show it to anyone here.
-// Empty: no token. The file goes when paperboat exits.
-const fs::path& github_auth_header() {
-  static const struct Header {
-    fs::path file;
-    Header() {
-      std::string token;
-      for (const char* v : {"GITHUB_TOKEN", "GH_TOKEN"})
-        if (const char* t = std::getenv(v); t && *t) {
-          token = t;
-          break;
-        }
-      if (token.empty()) {
-        const auto r = ProcessRunner::run_sync({"gh", "auth", "token"}, {}, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}}, std::chrono::seconds(5));
-        if (r.ok()) token = r.stdout_text.substr(0, r.stdout_text.find_first_of("\r\n"));
+// as the header line curl reads on its stdin (-H @-): in its argv, ps would show it to anyone here, and a file of it
+// stayed behind a command killed while it asked (pb#206). Empty: no token. Looked up once.
+const std::string& github_auth_header() {
+  static const std::string header = [] {
+    std::string token;
+    for (const char* v : {"GITHUB_TOKEN", "GH_TOKEN"})
+      if (const char* t = std::getenv(v); t && *t) {
+        token = t;
+        break;
       }
-      if (token.empty()) return;
-      std::error_code ec;
-      fs::create_directories(paths::runtime_dir(), ec);
-      const fs::path f = paths::runtime_dir() / ("github-auth-" + std::to_string(::getpid()));
-      const int fd = ::open(f.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-      if (fd < 0) return;
-      const std::string line = "Authorization: Bearer " + token + "\n";
-      const bool whole = ::write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size());
-      ::close(fd);
-      if (whole) file = f;
-      else fs::remove(f, ec);
+    if (token.empty()) {
+      const auto r = ProcessRunner::run_sync({"gh", "auth", "token"}, {}, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}}, std::chrono::seconds(5));
+      if (r.ok()) token = r.stdout_text.substr(0, r.stdout_text.find_first_of("\r\n"));
     }
-    ~Header() {
-      std::error_code ec;
-      if (!file.empty()) fs::remove(file, ec);
-    }
-  } header;
-  return header.file;
+    return token.empty() ? token : "Authorization: Bearer " + token + "\n";
+  }();
+  return header;
 }
+
+struct Curl {
+  std::vector<std::string> args;
+  std::string input;  // its stdin: the token's header, or nothing
+};
 
 // curl asking GitHub's API for <api>/repos/<path> (`accept` picks the media type); $PAPERBOAT_GITHUB_API replaces the
 // API, a folder (file://) or a stub server in the tests. GitHub allows 60 anonymous asks an hour per address; a token
 // lifts it, sent only to GitHub's API (https only, redirects too) or the Enterprise one $PAPERBOAT_GITHUB_TOKEN_API names.
-std::vector<std::string> github_curl(const std::string& path, const std::string& accept) {
+Curl github_curl(const std::string& path, const std::string& accept) {
   const char* env = std::getenv("PAPERBOAT_GITHUB_API");
   const char* allowed = std::getenv("PAPERBOAT_GITHUB_TOKEN_API");
   const std::string github = "https://api.github.com", api = env && *env ? env : github;
-  std::vector<std::string> curl{"curl", "-sSL", "--max-time", "15", "-H", "Accept: " + accept};
-  if (api == github) curl.insert(curl.end(), {"--proto", "=https", "--proto-redir", "=https"});
-  if (api == github || (allowed && *allowed && api == allowed))
-    if (const fs::path& h = github_auth_header(); !h.empty()) curl.insert(curl.end(), {"-H", "@" + h.string()});
-  curl.push_back(api + "/repos/" + path);
+  Curl curl{.args = {"curl", "-sSL", "--max-time", "15", "-H", "Accept: " + accept}, .input = {}};
+  if (api == github) curl.args.insert(curl.args.end(), {"--proto", "=https", "--proto-redir", "=https"});
+  if (api == github || (allowed && *allowed && api == allowed)) curl.input = github_auth_header();
+  if (!curl.input.empty()) curl.args.insert(curl.args.end(), {"-H", "@-"});
+  curl.args.push_back(api + "/repos/" + path);
   return curl;
 }
 
@@ -993,10 +981,10 @@ struct GithubAnswer {
   std::time_t again = 0;
 };
 
-GithubAnswer github_ask(std::vector<std::string> curl) {
+GithubAnswer github_ask(Curl curl) {
   const std::time_t now = std::time(nullptr);
-  curl.insert(curl.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
-  const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::seconds(20));
+  curl.args.insert(curl.args.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
+  const auto r = ProcessRunner::run_sync(curl.args, {}, {}, std::chrono::seconds(20), SIGKILL, curl.input);
   GithubAnswer a;
   if (!r.ok()) return a;
   a.ran = true;
@@ -1073,7 +1061,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   if (down) return failed(false, now + 300, false);
 
   auto curl = github_curl(path, "application/vnd.github+json");
-  if (have && ask.contains("etag")) curl.insert(curl.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
+  if (have && ask.contains("etag")) curl.args.insert(curl.args.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
   const GithubAnswer r = github_ask(curl);
   if (!r.ran) return down = true, failed(false, now + 300);
   const int status = r.status;
