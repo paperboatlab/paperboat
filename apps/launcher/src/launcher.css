@@ -168,10 +168,10 @@ body:has(.over-keys) { background: transparent; }
 .remote-gate p { margin: 0; font-size: var(--size-sm); }
 .remote-gate-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center; margin-top: var(--space-2); }
 /* Packages (pb#258): the kit's packages parts, laid on the Launcher's list and detail frame */
-.packages-page { grid-template-columns: 400px 1fr; }
+.packages-page { grid-template-columns: 416px 1fr; }
 /* five tabs with counts fit the list column, two-digit counts too, beside the + (pb#327): 10 px apart, not the kit's 16 */
 .packages-page .tabs { gap: 10px; }
-.pp-tabs { display: flex; align-items: center; flex: none; padding-right: var(--space-2); border-bottom: 1px solid var(--line); }
+.pp-tabs { display: flex; align-items: center; flex: none; padding-right: var(--space-1); border-bottom: 1px solid var(--line); }
 .pp-tabs > .tabs { flex: 1; min-width: 0; border-bottom: 0; padding-right: 0; }  /* the + is what stands at the end */
 .pp-all { padding: var(--space-2) var(--space-2) 0; }
 .pp-find { padding: var(--space-2) var(--space-2) 0; }
