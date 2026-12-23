@@ -1,7 +1,7 @@
 # Packages: rpm and deb (x86_64) and a macOS .pkg (arm64). main builds and tests the rpm and deb; a v* tag builds and
 # tests them all and attaches them to the GitHub release. A pull request runs this only when it changes what makes the
 # packages (the paths below). macOS builds for a tag and by Run workflow alone: GitHub rarely has a Mac. Run workflow on
-# a branch builds them all, before a merge. Windows: see the issues labelled `packaging`.
+# a branch builds them all and runs the journeys on them, before a merge. Windows: see the issues labelled `packaging`.
 #   paperboat-cli   paperboat, paperboatd, paperboat-station (pb#301), runtimes, registries; Requires paperboat-devel
 #   paperboat-devel headers, libpaperboat_runtime.a, find_package(paperboat)
 #   paperboat-launcher the Launcher (electron-builder, apps/launcher/electron-builder.cjs); Requires paperboat-cli;
@@ -430,9 +430,10 @@ jobs:
         with: { name: macos-launcher-arm64, path: apps/launcher/release/*.dmg }
 
   # the packages as a user installs them, with the newest apps: no release is published until the user journeys pass
-  # (journeys/: every app's, the Launcher's), so a failure stops the release here
+  # (journeys/: every app's, the Launcher's), so a failure stops the release here. A run by hand (Run workflow) runs them on
+  # a branch's packages too, so that a failure shows before the tag; nothing is published from there
   journeys:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [rpm-x64, rpm-launcher-x64]
     permissions: { contents: read }
     uses: ./.github/workflows/journeys.yml
