@@ -222,7 +222,8 @@ below the header, or a time range `from` to `to` (inclusive), which selects ever
 An op's values are the table's own: a number as the column's type says (container.md 3.3), `null` for missing; an
 edit never changes a `t` column and never makes a table's rows out of time order. An op that selects no row,
 names a row twice, or puts or removes a part the edit already changed can't apply; a `set_signal` with an empty
-value removes the key. An edit that leaves everything as it was leaves no mark. One of only quiet changes is
+value removes the key. Only the keys that differ once every op is made are named. An edit that leaves everything as it
+was leaves no mark. One of only quiet changes is
 `parts` when it adds, replaces or removes an extra part, else `meta`; a `meta` edit with a `summary` of its own is
 a mark of its own. A `summary` the caller doesn't
 give is the words above, `1 value` for one and `n values` for more, the ops' words joined with `; `. A `meta` mark's

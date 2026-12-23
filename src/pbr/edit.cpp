@@ -34,21 +34,13 @@ std::string this_person() {
   return user.empty() || host.empty() ? "unknown" : user + "@" + host;
 }
 
-// Sets the key at `path`, the tables on the way added.
-void set_at(Value& table, const KeyPath& path, Value value) {
-  Value* v = &table;
-  for (std::size_t i = 0; i + 1 < path.size(); ++i) v = &v->get_or_add(path[i], Value::table());
-  v->set(path.back(), std::move(value));
-}
-
-// Removes the key at `path`, and the tables on the way that it leaves empty.
-void erase_at(Value& table, const KeyPath& path, std::size_t from = 0) {
+void erase_from(Value& table, const KeyPath& path, std::size_t from) {
   if (from + 1 == path.size()) {
     table.erase(path[from]);
     return;
   }
   if (Value* v = table.find(path[from]); v && v->is_table()) {
-    erase_at(*v, path, from + 1);
+    erase_from(*v, path, from + 1);
     if (v->size() == 0) table.erase(path[from]);
   }
 }
@@ -93,6 +85,14 @@ const Value* find_at(const Value& table, const KeyPath& path) {
   }
   return v;
 }
+
+void set_at(Value& table, const KeyPath& path, Value value) {
+  Value* v = &table;
+  for (std::size_t i = 0; i + 1 < path.size(); ++i) v = &v->get_or_add(path[i], Value::table());
+  v->set(path.back(), std::move(value));
+}
+
+void erase_at(Value& table, const KeyPath& path) { erase_from(table, path, 0); }
 
 std::string fragment_of(Value fragment, const Value& was, const std::vector<Changed>& changed, const Kind* kind) {
   Value absent = fragment.find("absent") ? *fragment.find("absent") : Value::array();

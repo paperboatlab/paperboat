@@ -229,6 +229,14 @@ struct ResultsEdit {
 int edit_results(const std::filesystem::path& source, const std::filesystem::path& target, const ResultsEdit& edit,
                  const Change& change = {}, Form form = Form::zip);
 
+// `source` written as `target` (the same path is fine) with what mark `mark` replaced put back, or with `mark` 0 what
+// the newest mark in force that is not an undo replaced. It leaves a mark of its own (`undo`), so undoing that one is
+// a redo (container.md 2.8). Returns the new mark's number. Invalid when there is no such mark; Conflict when it may
+// not be undone or a part has changed since; and then nothing is written. A file still being written, or stopped, is
+// refused.
+int undo_results(const std::filesystem::path& source, const std::filesystem::path& target, int mark = 0,
+                 const Change& change = {}, Form form = Form::zip);
+
 // Some of a results file: the paperboat-ui kit's resultsSubset (Export › Results), and Simplicial's Save results.
 struct ResultsSubset {
   std::optional<std::vector<std::string>> signals = {};  // the signals kept, by id; nullopt: every one
