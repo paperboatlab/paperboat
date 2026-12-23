@@ -432,7 +432,7 @@ test('what a package brings the apps is app packages, under their app: the names
   const card = page.locator('.detail-card', {hasText: 'App packages'});
   await expect(card.locator('.detail-card-head b')).toHaveText('App packages');
   await expect(card.locator('.count')).toHaveText('5');
-  await expect(card.locator('thead th').first()).toHaveText('Targets');
+  await expect(card.locator('thead th').first()).toHaveText('For');
   const goes = card.locator('tbody tr td:first-child');
   // the app's file-tree mark, then toolkits, Julia packages, Modelica packages; Python's and a kind nothing takes keep their words
   await expect(goes).toHaveText([

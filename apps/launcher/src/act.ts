@@ -13,7 +13,7 @@ const PAST: Record<string, string> = {
   Removing: 'Removed',
   Stopping: 'Stopped',
   Restarting: 'Restarted',
-  Pulling: 'Pulled',
+  Downloading: 'Downloaded',
   Adding: 'Added',
   Interrupting: 'Interrupted',
   Saving: 'Saved',
