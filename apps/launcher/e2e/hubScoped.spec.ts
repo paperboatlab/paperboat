@@ -78,7 +78,7 @@ test.beforeAll(async () => {
   // Demo app serving its project arg (so `app open demo <hub> --no-open` records the hub as session.project).
   writeFileSync(
     join(data, 'apps.toml'),
-    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47430\n',
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 27430\n',
   );
   writeFileSync(
     join(checkout, 'bin/serve'),
