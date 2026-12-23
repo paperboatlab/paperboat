@@ -14,7 +14,7 @@ While one command changes packages (install, update, remove, `addon add` or `rem
 paperboat: paperboat package update qa-crayons is running; try again when it is done
 ```
 
-Nothing changed: run it again later. Commands that only read (`list`, `status`, `check`, `doctor` without `--fix`, `--dry-run`, the Packages page) never wait. The lock goes with the process that holds it, so there is no stale lock to clear. A stuck command can be stopped with {kbd}`Ctrl C`; the next package command puts a cut-short update right.
+Nothing changed: run it again later. Commands that only read (`list`, `status`, `check`, `doctor` without `--fix`, `package install --dry-run`, the Packages page) are not refused. `addon add --dry-run` and `package add --dry-run` run the check an add runs, so they are refused like an add. The lock goes with the process that holds it, so there is no stale lock to clear. A stuck command can be stopped with {kbd}`Ctrl C`; the next package command puts a cut-short update right.
 
 ## Reading the indexes
 
@@ -42,13 +42,9 @@ A change also shows in the Launcher's bell and in the terminal interface, wherev
 
 `paperboat app update` also installs again, for the new version of the app, the app packages of the kinds it hosts (Simplicial's toolkits), and says so for each. One it cannot install again is said with why. `paperboat package doctor` reports an app package installed for another version of its app, and `--fix` installs it again. An app package with no record of the app version it went in for is not reported: when a toolkit does not load, remove its package and install it again.
 
-## Packages added to one folder
-
-A package added to a single folder stays there and keeps working there. `paperboat package doctor` lists each one; `paperboat package doctor --fix` (**Repair**) installs each for you and drops the folder's record, removing nothing from the folder. One that conflicts stays, and doctor says why; `paperboat addon remove <kind> <name> --project <folder>` lets it go.
-
 ## Adding a runtime package
 
-A check runs before anything is added; a package that would change the version of one you have is refused. A name the runtime's registry does not have, but that a package in the indexes brings, names that package (JulixPlot by name is `paperboat package install julixplot`). A check that is stopped before it ends changes nothing. A kind with nothing to check, such as a toolkit, refuses `--dry-run`.
+A check runs before anything is added; a package that would change the version of one you have is refused. When a package in the indexes brings what you add by name, `addon add` and `package add` first say what that package brings and ask whether to install it whole. `--yes` installs it, `--only` adds just what you named. With no terminal to ask at, they add just what you named and say which package has it. A check that is stopped before it ends changes nothing. A kind with nothing to check, such as a toolkit, refuses `--dry-run`.
 
 ## See also
 

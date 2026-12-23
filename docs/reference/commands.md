@@ -83,7 +83,7 @@ An installed app can add commands of its own, such as Simplicial's `station` com
 | `index add <name> <folder>\|<git url> [--key <ssh-ed25519 public key>]` | Add an index: a folder or a git repository of packages. |
 | `index remove <name>` | Remove an index you added. |
 | `index update [<name>]` | Fetch the indexes again. |
-| `package doctor [--hub <hub folder>] [--fix]` | Check that every app package is where its record says; --fix makes them agree, and installs for you what a folder had from before. |
+| `package doctor [--hub <hub folder>] [--fix]` | Check that every app package is where its record says; --fix makes them agree. |
 | `package status [--hub <hub folder>]` | What is installed for you (or a hub): each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds. |
 | `package hub-policy <hub> [--inherit-user true\|false]` | Show or set whether a hub inherits user-scope packages and runtime dependencies. |
 | `addon kinds` | The app package kinds installed apps and runtimes take, and where each goes. |

@@ -177,7 +177,7 @@ A checkout or a folder with a link that points outside it (`key -> ~/.ssh/id_ed2
 - an `addons.toml` it had to skip;
 - a package recorded twice ("qa-crayons has 2 records (0.2.0, 0.1.0)"): remove it, then install it again.
 - a package missing an add-on it asks for (read from its kept manifest, as an install plans it, so a paid, optional or skipped one isn't expected): "qa-crayons 0.2.0 asks for julia-package Crayons, which isn't recorded as its". When that add-on is loose at another version, it says so instead: "julia-package Crayons 4.1.1 is loose, but qa-crayons 0.2.0 asks for it at 4.1.0". Either way: remove the package, then install it again.
-- an app installed before 0.6.0 that its index package would adopt, one at a version no index has, and an index package's app whose `app.toml` isn't its index's (see "Apps from the index", below).
+- an app installed from its GitHub release that its index package would adopt, one at a version no index has, and an index package's app whose `app.toml` isn't its index's (see "Apps from the index", below).
 
 `--fix` adopts what is installed but not recorded (as `loose`), drops loose records with nothing behind them, installs the add-ons still waiting for a kind that is taken now, and installs again the add-ons installed for another version of their app. It never deletes an add-on. It never drops a record a package brought (it says to install the package again), nor one whose app's `addons.toml` it had to skip: those kinds are unknown for now, not gone. It exits 1 while something is left to fix, so a script can check it. A runtime's kind isn't checked: each project's own files (Julia's `Project.toml`), and the user scope's environment, say what they have.
 
@@ -216,10 +216,8 @@ An app can bring packages with it: they are the app's, not your choice. Its `app
 
 A runtime's kind (`julia-package`, `modelica-library`, `python-package`) installs **once for every folder** (pb#257; Python's since pb#158), as a toolkit does. `addon kinds` shows its scope as `user`.
 
-**User scope only** (the owner, 2026-12-06): a package is installed for you, in every folder, or not at all. `--project` is gone from `package install`, `update`, `add`, `remove` and `list` and from `addon add`, `remove` and `list`: given, it fails with the same command without it to type instead, quoted to paste as it is (`instead` in `--json`). `package folders` is gone. A folder's own Julia `Project.toml` is Julia's, not Paperboat's, and still comes first in that folder.
+**User scope only:** a package is installed for you, in every folder, or not at all. A folder's own Julia `Project.toml` is Julia's, not Paperboat's, and still comes first in that folder.
 
-- **What a folder had from before** stays on disk and keeps working: its package volume is still on its sessions' path, first. `package doctor` lists each add-on recorded in a folder, and `package doctor --fix` installs it for you from where it came (a git URL again, never the same name from General; through the check below, so one that conflicts stays as it was and is said) and drops the folder's record. A package's add-on stays the package's. Nothing in the folder is removed.
-- **Letting one go** that can't be installed for you: `paperboat addon remove <kind> <name> --project <dir>` (the only command that still takes `--project`, and only for a record from before) removes it from that folder and drops its record; a folder that is gone just loses the record (`runtime prune` removes its volume). A package's add-on goes with `package remove <package>`. Doctor's hint names the command.
 - **A runtime with no user scope** (someone else's `runtime.toml` without `user_start`): its kind can't be installed. `addon kinds` shows its scope as `none`; `addon add` refuses it, and a package's add-on of that kind is `skipped`.
 - **Where it goes:** each runtime has a user volume under paperboatd's state. The package scripts write it, in a lease of their own (`scope = "user"`). For omc every other lease reads it and never writes it. For Julia it is the shared depot, which every folder's (not read-only) session already has writable, so a folder's own code could change `@paperboat` too, as it could change the depot's packages before; an example's session can't.
 - **Julia:** the stacked environment `@paperboat` in the shared depot, with `JULIA_LOAD_PATH = "@:@paperboat:@v#.#:@stdlib"` (`@v#.#` is empty in the image; natively it keeps the host user's `~/.julia/environments/v1.11`, Revise and the like).
@@ -227,7 +225,7 @@ A runtime's kind (`julia-package`, `modelica-library`, `python-package`) install
 - **Checked first:** before anything goes in, the adds run on a scratch copy of what every folder has (for Julia, `Pkg` resolves them on a copy of `@paperboat`, without precompiling: the real add precompiles, and reuses what the check downloaded). For Python, pip resolves the adds with the user's top-level packages asked for again and everything the user has pinned, as a dry run (in a scratch venv when the user has none yet); pip's error and what caused it are the reason given. A dependency that conflicts refuses the add with the resolver's words, and nothing is changed. `package install` checks all of a package's add-ons of one runtime together, before any of its add-ons goes in. Julia's scratch copy sits beside `@paperboat`, so a made package's relative Manifest path resolves there too (#402), and each check first removes what a killed check left behind (#410). A check that ends without its verdict (killed, say) is not a conflict: the CLI says it *stopped before it finished*, with its exit code and signal, and changes nothing (exit 1). `addon add <runtime's kind> … --dry-run` (and `package add … --dry-run`) is this check alone: it adds nothing and writes no record; another kind has nothing to check and refuses `--dry-run` (exit 2) (#411, #413).
 - **A folder's own Julia environment wins in its folder:** a session's project comes first on the load path, so a `Project.toml` that pins another version of a package you have uses its own.
 - **Modelica (omc):** the user volume's `.openmodelica/libraries`, on `OPENMODELICALIBRARY` after the project's, read-only in sessions. Natively omc's own `~/.openmodelica/libraries` is already the user's.
-- **Records:** `installed.toml` records an add-on with no `project` (one with a `project` is from before, see above). `paperboat package list julia` lists your packages.
+- **Records:** `installed.toml` records each add-on. `paperboat package list julia` lists your packages.
 - **Packages:** `package install` sends a package's add-ons of such a kind to the user scope (`install … , for every folder` in the plan), and `package remove` takes them out again.
 
 ```text
@@ -364,11 +362,11 @@ An app is a package (P9, pb#261): every app in an index is paperboatlab's, and t
 - `app install <app>[@<range>]` installs the package that holds it, by name, as `package install` does: the app (a copy, never a link), its runtimes, its examples and the packages that come with it. An installed app is refused: `app update` it.
 - `app update <app>` is `package update` of its package; `app uninstall <app>` is `package remove` of it, with everything the package brought.
 - The hint for a word no command has (`app install <app>` adds it) and the file types each app opens read the index's `app.toml` too, before the app is installed.
-- `app list --json` adds, for each app: `package` (its package's name, or null), `source` (where it came from: `index`, `file` for a `.pbpkg`, `folder`, `checkout` for `app install --from`, `release` for an app from its GitHub release, installed from `apps.toml` or before 0.6.0; an app not installed is `index` or `apps.toml`), `index` (the index's name) and `signed` (its index has a key), and `icon`, the installed app's icon file (its `app.toml`'s `icon`, else its `icon.png`), or null. It also carries `views`, the file types the app opens without owning them (`["pbr"]`; an empty list when it has none), beside `opens`.
+- `app list --json` adds, for each app: `package` (its package's name, or null), `source` (where it came from: `index`, `file` for a `.pbpkg`, `folder`, `checkout` for `app install --from`, `release` for an app from its GitHub release, installed from `apps.toml`; an app not installed is `index` or `apps.toml`), `index` (the index's name) and `signed` (its index has a key), and `icon`, the installed app's icon file (its `app.toml`'s `icon`, else its `icon.png`), or null. It also carries `views`, the file types the app opens without owning them (`["pbr"]`; an empty list when it has none), beside `opens`.
 - An app from a `.pbpkg` (`package install --from <file>`), or from a repository fetched for the install, is copied into `<PAPERBOAT_HOME>/apps/<app>`, as one from an archive is: the folder it was unpacked or fetched into goes when the install ends. `app list` says "from a file · unverified". One from a package's folder (`package install --from <folder>`) is linked, as `app install --from` links a checkout, and says "your checkout".
 - `package doctor` says when an installed app's folder isn't there (a checkout moved or deleted): put it back, install it again, or `app uninstall` it.
 
-An app installed before 0.6.0, from its GitHub release (its folder and `<PAPERBOAT_HOME>/apps/<app>.toml`, no record), is adopted by its package, as toolkits were in P2 (P9 PR 6):
+An app installed from its GitHub release (its folder and `<PAPERBOAT_HOME>/apps/<app>.toml`, no record), is adopted by its package:
 
 - on the first `package install`, `update` or `remove`, and on `package doctor --fix`, an app an index has at the version installed is recorded and its package installed at that version, by name. The app is already there, so the package adopts it ("adopted app demoapp 1.0.0 into package demoapp (index lab): nothing was downloaded"); its examples, from the same archive, are taken from the app's own folder, handed to that install only and never put in the archive cache (which holds only checked downloads). A link out of them is refused. Nothing is downloaded or installed again. From then on it is the package's: `app uninstall` removes the package;
 - `package doctor` without `--fix` says which apps it would adopt;
@@ -376,7 +374,7 @@ An app installed before 0.6.0, from its GitHub release (its folder and `<PAPERBO
 - an app from a checkout (`app install --from`) stays yours, as it was, and so does one no index has;
 - `package doctor` says when an index package's app has an `app.toml` that isn't the one its index has for that version ("app demoapp's app.toml isn't the one index lab has for demoapp 1.0.0"): remove the package and install it again. An app from a release before `app.toml` has none, which is not said: no install of that version could give it one.
 
-An app no index has still installs from `apps.toml` and its GitHub release, as before. `apps.toml` is made from the index in 0.6.0, for older `paperboat`, and stays in 0.7.0.
+An app no index has still installs from `apps.toml` and its GitHub release, as before. `apps.toml` is made from the index.
 
 `package install <name>[@<range>]` installs from the indexes:
 
@@ -409,7 +407,7 @@ For apps (P9, pb#261) it checks, of every package with an `app` add-on:
 
 A `runtime` add-on's `runtime.toml` (from its archive or repository, in its `subdir`) must pin its image by `digest` and name its `signer`, and `scripts/check_runtime_signers.py` (cosign) must find the digest signed by it. A runtime add-on installs from a folder with its `runtime.toml` as from the file.
 
-`apps.toml` is made from the index for 0.6.0 the same way, for older `paperboat` and as the fallback when no index is cached: `scripts/apps_from_index.py <index>` writes each index app's entry from its `app.toml` (without `icon`) and its package's `repo`, and keeps the others as written. CI fails when they differ. It stays in 0.7.0.
+`apps.toml` is made from the index the same way, for older `paperboat` and as the fallback when no index is cached: `scripts/apps_from_index.py <index>` writes each index app's entry from its `app.toml` (without `icon`) and its package's `repo`, and keeps the others as written. CI fails when they differ.
 
 
 `package search <text>` lists the newest version of every package whose name, label, description, add-on names and descriptions, or `provides` has the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
@@ -455,7 +453,7 @@ Each package updates from where it came:
 
 A package whose newer version is no higher is left as it is ("is the newest"). Before anything is removed, the newer version must fit every installed package that needs this one (their `[dependencies]` range), and its plan must have no problems; otherwise it stays as it is.
 
-`--dry-run` shows the plan and changes nothing. A package's add-ons recorded in a folder from before user scope only stay in it: the newer version installs them into that folder. An update refuses when they are in more than one folder; `package doctor --fix` installs them for you first.
+`--dry-run` shows the plan and changes nothing.
 
 The update is written down (`<PAPERBOAT_HOME>/packages/updating/<name>.toml`) before anything is removed. Then the old version goes (as `package remove` would take it, keeping what other packages need and what you added yourself) and the new one is installed. If that fails, the old version is put back from its kept source, with its record as it was, and the error says so.
 
