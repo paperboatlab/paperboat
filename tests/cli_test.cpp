@@ -3422,6 +3422,34 @@ TEST_CASE("addon add runtime: a runtime.toml file joins the catalog; remove take
   CHECK_FALSE(fs::exists(kHome / "runtimes" / "x"));
 }
 
+// #752: the record was written through a stream checked before it was closed, so a disk that filled as the file was closed
+// left a cut record, and the command said it had worked
+TEST_CASE("installed.toml on a full disk: the record stays as it was, and the command says so", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "full-disk", record = kHome / "packages" / "installed.toml";
+  fs::create_directories(src);
+  fs::remove(record);
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());
+  // a few KiB of records: past what `ulimit -f 1` lets a process write, and less than a stream holds back until it is closed
+  {
+    std::ofstream more(record, std::ios::app);
+    for (int i = 0; i < 20; ++i)
+      more << "\n[[addon]]\nkind = 'demo-kit'\nname = 'kit-" << i << "'\nowner = 'loose'\nby = 'app demo'\nsource = '/nowhere/kit-" << i << "'\n";
+  }
+  const std::string before = slurp(record);
+  REQUIRE(before.size() > 1500);
+  const auto cut = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" addon remove demo-kit full-disk)");
+  INFO(cut.stdout_text << cut.stderr_text);
+  CHECK(cut.exit_code != 0);
+  CHECK_THAT(cut.stderr_text, ContainsSubstring("the file stays as it was"));
+  CHECK(slurp(record) == before);
+  for (const auto& e : fs::directory_iterator(record.parent_path())) CHECK(e.path().extension() != ".tmp");
+  REQUIRE(cli({"addon", "remove", "demo-kit", "full-disk"}).ok());  // with room again, it goes
+  CHECK(addons().size() == 20);
+  fs::remove(record);
+  remove_app("demo");
+}
+
 // ── doctor and the old words (pb#254) ──
 
 TEST_CASE("package doctor: the record against what each handler says is installed; --fix makes them agree", "[cli][addon]") {

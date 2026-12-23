@@ -61,8 +61,12 @@ std::string dump_json(const json& j, int indent) { return j.dump(indent, ' ', fa
 namespace {
 [[noreturn]] void failed(const std::string& name, int e, const char* did = "saved") {
   const std::string said = name + " couldn't be " + did + ": " + plain_errno(e);
-  if (e == ENOSPC || e == EDQUOT) throw DiskFull(said, 1);
-  throw HubError(said, 1);
+  const auto with_reason = [e](auto error) {
+    error.reason = plain_errno(e);
+    return error;
+  };
+  if (e == ENOSPC || e == EDQUOT) throw with_reason(DiskFull(said, 1));
+  throw with_reason(HubError(said, 1));
 }
 }  // namespace
 
@@ -71,7 +75,11 @@ void write_file(const fs::path& to, std::string_view data, const WriteOptions& o
   struct stat st{};
   std::optional<mode_t> kept;
   if (::lstat(to.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
-    if (!(st.st_mode & 0222)) throw HubError(name + " is read-only", 1);
+    if (!(st.st_mode & 0222)) {
+      HubError error(name + " is read-only", 1);
+      error.reason = "it is read-only";
+      throw error;
+    }
     if (::access(to.c_str(), W_OK) != 0) failed(name, errno);
     kept = st.st_mode & 07777;
   }

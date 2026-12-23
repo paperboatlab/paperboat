@@ -729,11 +729,6 @@
       "title": "{file} can't be read ({error}): fix or remove it"
     },
     {
-      "id": "paperboat.msg.write-failed",
-      "kind": "message",
-      "title": "could not write {file}"
-    },
-    {
       "id": "paperboat.msg.cant-remove",
       "kind": "message",
       "title": "could not remove {path}: {error}"
