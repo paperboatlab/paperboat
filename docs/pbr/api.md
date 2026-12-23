@@ -245,6 +245,8 @@ when its file has changed, so what is copied in or removed from outside is seen 
 | `pbr edit <file> --ops <ops.json> [--summary <text>]` | `POST edit`; the file (or `-`, the input) holds the `ops` array |
 | `pbr edit <file> --undo [<edit>]` | `POST undo` |
 | `pbr find [<folder>] [--deep] [--kind] [--app] [--source] [--state] [--since] [--until] [--edited]` | `GET find` |
+| `pbr export <file> [--as csv\|mat\|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]` | `GET export`; `--as` by `--out`'s name, else `csv`, which without `--out` goes to the output |
+| `pbr convert <file.csv\|file.mat> [--out <file.pbr>] [--init <_init.xml>] [--title <text>]` | `POST import`; by default beside its source, never over a file |
 
 Every change takes `--note`, and its mark names `paperboat` as the app. A file under `.paperboat/` is not changed.
 

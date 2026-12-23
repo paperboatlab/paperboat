@@ -2987,6 +2987,125 @@ TEST_CASE("pbr service: paperboat pbr edit and find change and list as the route
   }
 }
 
+TEST_CASE("pbr service: paperboat pbr convert and export, alone and through paperboatd", "[pbr-service]") {
+  TempDir dir;
+  const fs::path hub = dir.path / "hub";
+  fs::create_directories(hub / ".paperboat");
+  const std::string csv = "t (s),motor.w (rad/s),u\n0,0,1\n0.5,1.5,2\n1,2.5,3\n";
+  spit(hub / "in/step.csv", csv);
+  fs::create_directories(hub / "build");
+  fs::copy_file(fs::path(PBR_IMPORT) / "om_res.mat", hub / "build/motor_res.mat");
+  fs::copy_file(fs::path(PBR_IMPORT) / "motor_init.xml", hub / "build/motor_init.xml");
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_HOME", (dir.path / "home").string()},
+                                                                {"PAPERBOAT_RUNTIME_DIR", (dir.path / "run").string()},
+                                                                {"PAPERBOAT_BACKENDS", "native"}};
+  auto cli = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), (kBin / "paperboat").string());
+    return paperboat::ProcessRunner::run_sync(args, hub, env, 60s);
+  };
+
+  auto both = [&] {
+    auto r = cli({"pbr", "convert", "in/step.csv"});
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    CHECK(pbr::Results::open(hub / "in/step.pbr").manifest().at("title").as_string() == "step");
+    r = cli({"pbr", "convert", "in/step.csv"});  // never over a file unasked
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("--out") != std::string::npos);
+    r = cli({"pbr", "convert", "build/motor_res.mat", "--init", "build/motor_init.xml", "--out", "runs/motor.pbr", "--title", "Motor"});
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    CHECK(pbr::Results::open(hub / "runs/motor.pbr").table("changes"));
+
+    r = cli({"pbr", "export", "in/step.pbr"});
+    INFO(r.stderr_text);
+    CHECK(r.stdout_text == csv);
+    r = cli({"pbr", "export", "in/step.pbr", "--signals", "u", "--from", "0.5", "--out", "u.csv"});
+    CHECK(r.exit_code == 0);
+    CHECK(slurp(hub / "u.csv") == "t (s),u\n0.5,2\n1,3\n");
+    CHECK(cli({"pbr", "export", "in/step.pbr", "--out", "step.mat"}).exit_code == 0);
+    CHECK(slurp(hub / "step.mat").starts_with("MATLAB 5.0 MAT-file"));
+    CHECK(cli({"pbr", "export", "in/step.pbr", "--as", "pbr", "--from", "0", "--to", "0.5", "--out", "part.pbr"}).exit_code == 0);
+    CHECK(pbr::Results::open(hub / "part.pbr").series("u").t == std::vector<double>{0, 0.5});
+
+    r = cli({"pbr", "export", "in/step.pbr", "--as", "mat"});
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("--out") != std::string::npos);
+    r = cli({"pbr", "export", "in/step.pbr", "--signals", "none"});
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("no signal none") != std::string::npos);
+    CHECK(cli({"pbr", "export", "in/step.pbr", "--out", ".paperboat/x.csv"}).exit_code == 1);
+    CHECK_FALSE(fs::exists(hub / ".paperboat/x.csv"));
+    CHECK(cli({"pbr", "export", "in/step.pbr", "--signals", "none", "--out", "none.csv"}).exit_code == 1);
+    CHECK_FALSE(fs::exists(hub / "none.csv"));
+    for (const auto& entry : fs::directory_iterator(hub)) CHECK(entry.path().extension() != ".export");
+    for (const std::vector<std::string>& wrong : std::vector<std::vector<std::string>>{
+             {"pbr", "export"}, {"pbr", "export", "in/step.pbr", "--out"}, {"pbr", "convert"}})
+      CHECK(cli(wrong).exit_code == 2);
+    for (const fs::path& made : {hub / "in/step.pbr", hub / "u.csv", hub / "step.mat", hub / "part.pbr", hub / "runs/motor.pbr"})
+      fs::remove(made);
+  };
+  const fs::path pbr_sock = dir.path / "run/pbr.sock";
+  auto start = [&] {
+    fs::create_directories(dir.path / "run");
+    const int pid = paperboat::ProcessRunner::run_detached(
+        {(kBin / "paperboatd").string(), "--state", (dir.path / "state").string(), "--idle-exit", "0"}, {}, env,
+        dir.path / "daemon.log");
+    REQUIRE(pid > 0);
+    for (int i = 0; i < 100 && !fs::exists(pbr_sock); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(fs::exists(pbr_sock));
+    return pid;
+  };
+  auto stop = [](int pid) {
+    ::kill(pid, SIGTERM);
+    ::waitpid(pid, nullptr, 0);
+  };
+  SECTION("alone: no paperboatd") { both(); }
+  SECTION("through paperboatd's service") {
+    const int pid = start();
+    both();
+    stop(pid);
+  }
+  // what the service itself never sends, from a stand-in on its socket
+  SECTION("an export that does not arrive whole leaves nothing") {
+    const int pid = start();
+    fs::remove(pbr_sock);
+    httplib::Server stand_in;
+    stand_in.set_address_family(AF_UNIX);
+    stand_in.Post("/pbr/0/roots", [](const httplib::Request&, httplib::Response& res) {
+      res.set_content(R"({"root":"r"})", "application/json");
+    });
+    stand_in.Delete("/pbr/0/roots/r", [](const httplib::Request&, httplib::Response&) {});
+    stand_in.Get("/pbr/0/export", [](const httplib::Request& req, httplib::Response& res) {
+      const std::string how = req.get_param_value("signals");
+      res.set_header("Trailer", "Paperboat-Hash");
+      res.set_chunked_content_provider("text/csv", [how](std::size_t, httplib::DataSink& sink) {
+        sink.write("t (s),u\n", 8);
+        if (how == "cut") return false;
+        if (how == "unhashed") sink.done();
+        else sink.done_with_trailer({{"Paperboat-Hash", "sha256:" + pbr::sha256_hex(how == "whole" ? "t (s),u\n" : "")}});
+        return true;
+      });
+    });
+    REQUIRE(stand_in.bind_to_port(pbr_sock.string(), 80));
+    std::thread serving([&] { stand_in.listen_after_bind(); });
+    spit(hub / "in/step.pbr", "");
+    for (const std::string how : {"cut", "unhashed", "wrong"}) {
+      const auto r = cli({"pbr", "export", "in/step.pbr", "--signals", how, "--out", "u.csv"});
+      INFO(how << ": " << r.stderr_text);
+      CHECK(r.exit_code == 1);
+      CHECK_FALSE(fs::exists(hub / "u.csv"));
+      for (const auto& entry : fs::directory_iterator(hub)) CHECK(entry.path().extension() != ".export");
+      CHECK(cli({"pbr", "export", "in/step.pbr", "--signals", how}).exit_code == 1);  // to the output too
+    }
+    CHECK(cli({"pbr", "export", "in/step.pbr", "--signals", "whole", "--out", "u.csv"}).exit_code == 0);
+    CHECK(slurp(hub / "u.csv") == "t (s),u\n");
+    stand_in.stop();
+    serving.join();
+    stop(pid);
+  }
+}
+
 TEST_CASE("pbr service: thin keeps each bucket's first, lowest, highest and last sample", "[pbr-service]") {
   Writing w;
   const std::string id = w.start("r.pbr");
