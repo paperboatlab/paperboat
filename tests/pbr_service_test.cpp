@@ -1,7 +1,8 @@
 // The pbr service (src/pbrd, docs/pbr/api.md) against its conformance cases (docs/pbr/conformance/api): each case run
 // in this process, as `paperboat pbr …` does with no daemon, and over HTTP on the socket of a paperboat-pbr of its own;
 // every read fixture through the service gives what the library gives alone; the limits and the path rules; paperboatd
-// starting, watching and stopping it; the CLI. "[large]" (hidden): a 300 MB file streamed with flat memory.
+// starting, watching and stopping it; the CLI. Hidden: "[large]", a 300 MB file streamed with flat memory; "[measure]",
+// a one-hour run's times, of a Release build.
 #include <paperboat/pbr/pbr.hpp>
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/control.hpp>
@@ -3374,8 +3375,9 @@ TEST_CASE("pbr service: the difference of large tables is the same from their co
 }
 
 // Stage 16's measure (paperboat#589): the results format's one-hour run, 1 kHz and ten signals, drawn whole the first
-// time within seconds, and each zoom after that faster than the eye notices. Run by name: [large].
-TEST_CASE("pbr service: a one-hour run is drawn whole within seconds and zoomed in milliseconds", "[.][large][pbr-service]") {
+// time within seconds, and each zoom after that faster than the eye notices. The limits are a Release build's; run by
+// name: [measure].
+TEST_CASE("pbr service: a one-hour run is drawn whole within seconds and zoomed in milliseconds", "[.][measure][pbr-service]") {
   TempDir home, root;
   constexpr std::size_t kRows = 3'600'000;
   {
