@@ -124,7 +124,7 @@ answers 422 `version`.
 
 | Route | Answers |
 | --- | --- |
-| `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range`, its hash checked as it streams (`Paperboat-Hash` trailer) |
+| `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range` (one range; several get the whole part), its hash checked as it streams (`Paperboat-Hash` trailer) |
 | `GET results/signals?path=` | `{ tables: [{ id, kind, unit, rows, first, last }], signals: [{ id, name, unit, display_unit, path, description, type, shape, columns, interpolation, table }] }`: `first` and `last` are the table's first and last `t` (`null` for no rows), `columns` the signal's column ids (element columns of a vector or matrix, in order) |
 | `GET results/rows?path=&table=&columns=&from=&to=&rows=&as=` | the exact rows of a table, `t` always first, then `columns` (comma-separated ids, default all): `from`/`to` an inclusive time range, or `rows=a-b` the rows `a` up to `b` (0-based); `as=columns` (default) or `csv` |
 | `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned |

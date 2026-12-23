@@ -647,9 +647,10 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await page.getByRole('tab', {name: /Waiting/}).click();
   await expect(page.getByRole('listbox', {name: 'Waiting'})).toContainText('userkit');
 
-  // 4. Runtimes page: catalog & hub tag visible.
+  // 4. Runtimes page: its list has no head of its own (the hub's name stands in the top bar).
   await page.keyboard.press('Alt+4');
-  await expect(page.locator('.phead')).toContainText('Pump Study');
+  await expect(page.getByRole('listbox', {name: 'Runtimes'})).toBeVisible();
+  await expect(page.locator('.phead')).toHaveCount(0);
 
   // 5. Console page: no head of its own (the hub's name stands in the top bar), and commands run in the hub.
   await page.keyboard.press('Alt+5');
@@ -744,8 +745,9 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
 
   // Runtimes page shows remote lease `srv-lease-1`.
   await page.keyboard.press('Alt+4');
-  await expect(page.locator('.detail-card', {hasText: 'Running now'})).toContainText('malachite');
-  await expect(page.locator('.held .owner small')).toHaveText('2 m'); // never ". · 2 m": the hub's own folder says nothing
+  await expect(page.locator('table.held')).toContainText('malachite');
+  await expect(page.locator('.held .owner small')).toHaveText('2 min'); // a hub is in use: no folder under the app
+  await expect(page.locator('.backends')).toContainText('Where the server runs them');
 
   // Console page runs allowlisted remote command and blocks disallowed command.
   await page.keyboard.press('Alt+5');
