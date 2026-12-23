@@ -372,7 +372,7 @@ int run_case(const json& c, const std::function<Answer(const Call&)>& run, const
 }
 
 // The cases this stage serves whole: every step answered as the case says.
-const std::set<std::string> kWhole = {"check", "edit-data", "edit-twice", "edit-whole", "edits", "errors", "head",
+const std::set<std::string> kWhole = {"check", "edit-data", "edit-twice", "edit-whole", "edits", "errors", "find", "head",
                                       "hello", "kinds", "manifest", "patch", "read-only", "state", "state-stale",
                                       "subset", "undo", "write-live"};
 
@@ -2416,4 +2416,64 @@ TEST_CASE("pbr service: the spool is in the Paperboat home", "[pbr-service]") {
   INFO(a.body);
   REQUIRE(a.status == 200);
   CHECK(fs::exists(home.path / "cache/pbr/spool/simplicial/.run.pbr.writing"));
+}
+
+// ---- finding them (api.md 2.7) ----
+
+TEST_CASE("pbr service: find lists a folder's files by what their heads say", "[pbr-service]") {
+  Writing w;
+  auto made = [&](const std::string& path, const std::string& created, const std::string& app, const std::string& source) {
+    finished(w, path, created, {{"app", app}}, source);
+  };
+  made("runs/old.pbr", "2026-12-01T10:00:00Z", "simplicial", "flows/a.psf");
+  made("runs/new.pbr", "2026-12-03T10:00:00Z", "articula", "flows/b.psf");
+  made("runs/deep/mid.pbr", "2026-12-02T10:00:00Z", "simplicial", "flows/a.psf");
+  made("top.pbr", "2026-12-04T10:00:00Z", "simplicial", {});
+  const std::string live = w.start("runs/live.pbr", {{"created", "2026-12-05T10:00:00Z"},
+                                                     {"origin", {{"app", "simplicial"}}},
+                                                     {"results", ojson::object()}});
+  w.table(live);
+  // what is not listed: a link, a hidden folder, a file that is none
+  fs::create_symlink(w.root.path / "top.pbr", w.root.path / "runs/link.pbr");
+  fs::create_directory_symlink(w.root.path / "runs/deep", w.root.path / "runs/again");
+  fs::create_directory(w.root.path / ".paperboat");
+  fs::copy_file(w.root.path / "top.pbr", w.root.path / ".paperboat/hidden.pbr");
+  std::ofstream(w.root.path / "runs/broken.pbr") << "not a zip";
+
+  auto find = [&](const std::map<std::string, std::string>& query) {
+    std::vector<std::string> paths;
+    const json found = w.ok("GET", "find", {}, query);
+    for (const auto& f : found["files"]) paths.push_back(f["path"]);
+    return paths;
+  };
+  using Paths = std::vector<std::string>;
+  CHECK(find({}) == Paths{"top.pbr"});
+  CHECK(find({{"dir", "runs"}}) == Paths{"runs/live.pbr", "runs/new.pbr", "runs/old.pbr"});
+  CHECK(find({{"dir", "runs/"}, {"deep", "true"}}) ==
+        Paths{"runs/live.pbr", "runs/new.pbr", "runs/deep/mid.pbr", "runs/old.pbr"});
+  CHECK(find({{"deep", "true"}, {"app", "articula"}}) == Paths{"runs/new.pbr"});
+  CHECK(find({{"deep", "true"}, {"source", "flows/a.psf"}}) == Paths{"runs/deep/mid.pbr", "runs/old.pbr"});
+  CHECK(find({{"deep", "true"}, {"since", "2026-12-02T10:00:00Z"}, {"until", "2026-12-04T10:00:00Z"}}) ==
+        Paths{"top.pbr", "runs/new.pbr", "runs/deep/mid.pbr"});
+  CHECK(find({{"deep", "true"}, {"state", "writing"}}) == Paths{"runs/live.pbr"});
+  CHECK(find({{"deep", "true"}, {"kind", "plot"}}).empty());
+  // another root over the same files names each from its own folder, though a head is read once for both
+  CHECK(find({{"root", w.service.add_root(w.root.path / "runs")}}) == Paths{"live.pbr", "new.pbr", "old.pbr"});
+
+  // what changed is read again, whoever changed it
+  w.ok("PATCH", "file", R"({"app":"articula","title":"Renamed"})", {{"path", "runs/new.pbr"}});
+  CHECK(find({{"dir", "runs"}, {"edited", "false"}}) == Paths{"runs/live.pbr", "runs/new.pbr", "runs/old.pbr"});
+  CHECK(w.ok("GET", "find", {}, {{"dir", "runs"}})["files"][1]["title"] == "Renamed");
+  fs::copy_file(w.root.path / "top.pbr", w.root.path / "runs/old.pbr", fs::copy_options::overwrite_existing);
+  CHECK(find({{"dir", "runs"}, {"since", "2026-12-04T00:00:00Z"}, {"state", "complete"}}) == Paths{"runs/old.pbr"});
+  w.service.expire(pbrd::AwakeClock::now() + 11min);
+  CHECK(find({{"dir", "runs"}, {"state", "stopped"}}) == Paths{"runs/live.pbr"});
+
+  CHECK(w.refused("GET", "find", "no file", {}, {{"dir", "nowhere"}}) == 404);
+  CHECK(w.refused("GET", "find", "hidden", {}, {{"dir", ".paperboat"}}) == 400);
+  CHECK(w.refused("GET", "find", "symbolic link", {}, {{"dir", "runs/again"}}) == 400);
+  CHECK(w.refused("GET", "find", "true or false", {}, {{"deep", "yes"}}) == 422);
+  CHECK(w.refused("GET", "find", "is a time", {}, {{"since", "yesterday"}}) == 422);
+  // an app's kept runs, none yet
+  CHECK(w.ok("GET", "find", {}, {{"root", "spool:articula"}})["files"].empty());
 }

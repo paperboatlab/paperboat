@@ -102,6 +102,7 @@ struct Stamp {
 
 class Writes;   // the files being written (writes.hpp)
 class Changes;  // the changes to saved files (changes.hpp)
+class Index;    // what find keeps of the files it has read (find.hpp)
 
 class Service {
  public:
@@ -137,6 +138,7 @@ class Service {
   std::string instance_;  // told apart from the roots of an earlier helper: ids carry it
   std::unique_ptr<Writes> writes_;
   std::unique_ptr<Changes> changes_;
+  std::unique_ptr<Index> index_;
   Stamp stamp_;
   std::filesystem::path spool_;
 };

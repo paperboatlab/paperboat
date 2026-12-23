@@ -223,6 +223,11 @@ The overlay itself is the plot's: one `thin` per file.
 | `GET find?dir=&kind=&source=&app=&since=&until=&state=&edited=&deep=` | `{ files: [head] }` of the `.pbr` files in a folder, newest first, from the root's index (built on the first call, kept by events); `since`, `until` times, `source` a source path, `state` a head's state, `edited` true or false, `deep` true to go into folders |
 | `GET events?dir=&path=` | Server-Sent Events for a folder or one file (section 4); the same events reach native servers on `paperboat-control/0`'s `subscribe` |
 
+`find` without `dir` lists the root's own folder. `source` matches any `[[source]]` of a file; `since` and `until` take
+their own time in; files made at the same time come by path. A hidden folder and a link are not looked into, a file
+being written or left stopped is listed under its name, and one that cannot be read is left out. A head is read again
+when its file has changed, so what is copied in or removed from outside is seen at the next call.
+
 ### 2.8 Kinds and limits
 
 `GET kinds` answers `{ kinds: [registry entry] }` and `GET kinds/{kind}` one entry: the kind's registry file as JSON
