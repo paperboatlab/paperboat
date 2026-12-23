@@ -289,7 +289,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                             ? 'Hub .pst'
                             : 'Installed'}
                   </Tag>
-                  {st.port !== undefined && <Tag>ws://127.0.0.1:{st.port}</Tag>}
+                  {!isRemote && st.port !== undefined && <Tag>ws://127.0.0.1:{st.port}</Tag>}
                   {(session(st) || serving(st)) && (
                     <span className="app-simplicial">
                       <Pill state="live" label="running" />
@@ -348,45 +348,48 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                       : st.description || 'Station project.'}
                   </p>
                 </div>
-                <div className="detail-card">
-                  <div className="detail-card-head">
-                    <b>Location</b>
-                    {!isRemote && st.path && (
-                      <span className="detail-end">
-                        <Key size="sm" kind="quiet" icon="folder-opened" onClick={() => bridge().reveal(st.path)}>
-                          Reveal folder
+                {/* a remote hub's built-in and package stations have no folder or file to name */}
+                {(!isRemote || isCustomHubPst(st)) && (
+                  <div className="detail-card">
+                    <div className="detail-card-head">
+                      <b>Location</b>
+                      {!isRemote && st.path && (
+                        <span className="detail-end">
+                          <Key size="sm" kind="quiet" icon="folder-opened" onClick={() => bridge().reveal(st.path)}>
+                            Reveal folder
+                          </Key>
+                        </span>
+                      )}
+                    </div>
+                    <dl className="facts2">
+                      <dt>{isCustomHubPst(st) ? 'File' : 'Folder'}</dt>
+                      <dd title={st.path}>{isRemote ? st.path : home(st.path)}</dd>
+                      {st.size !== undefined && (
+                        <>
+                          <dt>Size</dt>
+                          <dd>{formatBytes(st.size)}</dd>
+                        </>
+                      )}
+                      {st.modifiedAt && (
+                        <>
+                          <dt>Modified</dt>
+                          <dd>{localMinute(st.modifiedAt)}</dd>
+                        </>
+                      )}
+                    </dl>
+                    {!hubActive && st.kind === 'custom-pst' && (
+                      <div className="detail-card-foot">
+                        <span className="grow">installed in your stations folder</span>
+                        <Key size="sm" kind="danger" onClick={() => setAsk('uninstall')}>
+                          Uninstall…
                         </Key>
-                      </span>
+                      </div>
+                    )}
+                    {isRemote && isCustomHubPst(st) && (
+                      <div className="detail-card-foot">Custom .pst stations are read-only on a remote hub.</div>
                     )}
                   </div>
-                  <dl className="facts2">
-                    <dt>{isCustomHubPst(st) ? 'File' : 'Folder'}</dt>
-                    <dd title={st.path}>{isRemote ? st.path : home(st.path)}</dd>
-                    {st.size !== undefined && (
-                      <>
-                        <dt>Size</dt>
-                        <dd>{formatBytes(st.size)}</dd>
-                      </>
-                    )}
-                    {st.modifiedAt && (
-                      <>
-                        <dt>Modified</dt>
-                        <dd>{localMinute(st.modifiedAt)}</dd>
-                      </>
-                    )}
-                  </dl>
-                  {!hubActive && st.kind === 'custom-pst' && (
-                    <div className="detail-card-foot">
-                      <span className="grow">installed in your stations folder</span>
-                      <Key size="sm" kind="danger" onClick={() => setAsk('uninstall')}>
-                        Uninstall…
-                      </Key>
-                    </div>
-                  )}
-                  {isRemote && isCustomHubPst(st) && (
-                    <div className="detail-card-foot">Custom .pst stations are read-only on a remote hub.</div>
-                  )}
-                </div>
+                )}
               </div>
             </div>
           </section>

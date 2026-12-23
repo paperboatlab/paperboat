@@ -1058,7 +1058,7 @@ function ConnectRemoteDialog({
         <input
           name="remote-url"
           aria-label="Remote hub URL"
-          placeholder="https://hub.example.org/h/my-hub or http://127.0.0.1:30470/h/my-hub"
+          placeholder="https://hub.example.org/h/my-hub"
           value={url}
           onChange={e => setUrl(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && canSubmit && void submit()}

@@ -763,6 +763,13 @@ ipcMain.handle('pb:folder', async (e, title: string) => {
     : dialog.showOpenDialog({title, properties: ['openDirectory']}));
   return r.canceled ? null : r.filePaths[0];
 });
+ipcMain.handle('pb:file', async (e, types: string[], title: string) => {
+  launcherOnly(e);
+  const w = windowUnder(e.sender) ?? BrowserWindow.fromWebContents(e.sender);
+  const options = {title, properties: ['openFile' as const], filters: filters(types)};
+  const r = await (w ? dialog.showOpenDialog(w, options) : dialog.showOpenDialog(options));
+  return r.canceled ? null : r.filePaths[0];
+});
 
 // every page's own window keys (WindowKeys): only the window the page is in, and only the page itself, never a
 // frame in it

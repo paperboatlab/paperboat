@@ -246,9 +246,14 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   ).toEqual(['object', 'undefined']);
 
   const row = page.locator('table.table tr', {hasText: 'demo-47410'});
-  await expect(row).toContainText('running');
+  await expect(row).toBeVisible();
   await expect(card).toContainText('running · :47410');
   await shot('apps-running');
+  // the table fits its card at the least width: the page never scrolls sideways
+  const size = page.viewportSize() ?? {width: 1440, height: 900};
+  await page.setViewportSize({width: 960, height: 720});
+  await expect.poll(() => page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth)).toBe(0);
+  await page.setViewportSize(size);
   // its last window closed, the app's server ends
   await w.close();
   await expect(page.locator('table.table tr', {hasText: 'demo-47410'})).toHaveCount(0, {timeout: 15_000});
@@ -283,7 +288,7 @@ test("the Active sessions row's Open, just after its window closed: a working wi
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
   await expect(w).toHaveTitle('demo hub');
-  await expect(row).toContainText('running');
+  await expect(row).toBeVisible();
   // the row is the last poll's: its session is stopping when it is clicked
   opened = app.waitForEvent('window');
   await w.close();

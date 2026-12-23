@@ -335,16 +335,19 @@ function Running({
                 {live.map(l => {
                   const st = stats[l.id];
                   const app = ownerApp(l.owner);
+                  // a remote hub names its own folder ".": that says nothing
+                  const folder = remote && l.project === '.' ? '' : home(l.project || '') || l.id;
+                  const up = `${Math.floor((l.uptime_s ?? 0) / 60)} m`;
                   return (
                     <tr key={l.id} aria-selected={logs?.id === l.id || undefined}>
                       <td>
                         <div className="owner">
                           {(APPS as readonly string[]).includes(app) && <AppMark app={app as (typeof APPS)[number]} size={20} idle />}
-                          <span title={`${l.owner}\n${l.project || l.id}`}>
+                          <span title={`${l.owner}\n${folder || l.id}`}>
                             <b>{app || l.owner}</b>
                             <small>
-                              <span>{home(l.project || '') || l.id}</span>
-                              <time>&nbsp;· {Math.floor((l.uptime_s ?? 0) / 60)} m</time>
+                              {folder && <span>{folder}</span>}
+                              <time>{folder ? `\u00a0· ${up}` : up}</time>
                             </small>
                           </span>
                         </div>

@@ -74,10 +74,11 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .screen { background: var(--surface-screen); color: var(--text-on-screen); font: var(--size-2xs)/1.6 var(--font-mono); border-radius: var(--radius-md); padding: 10px var(--space-3); margin: 0; white-space: pre-wrap; overflow: auto; max-height: 320px; }
 .screen.tall { max-height: 60vh; min-height: 200px; }
 .screen .d { color: var(--text-on-screen-muted); }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gutter); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--gutter); }  /* one column where two would cut their values */
 .item-row-name small.runs-as { white-space: normal; }  /* "uses this computer's Python 3.15" is read whole, on two lines */
-.facts2 { display: grid; grid-template-columns: 120px 1fr; gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
-.facts2 dt { color: var(--text-muted); } .facts2 dd { margin: 0; font: var(--size-2xs) var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a long path wraps, never widens the table */
+.facts2 { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
+.facts2 dt { color: var(--text-muted); } .facts2 dd { margin: 0; font: var(--size-2xs) var(--font-mono); overflow-wrap: anywhere; }  /* a value is read whole: it wraps, never cut */
 .checks { padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: 7px; }
 .checks div { display: flex; gap: var(--space-2); align-items: center; }
 /* words, then what does it: the flag goes under its words where both don't fit on a line, and never breaks */
