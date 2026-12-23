@@ -222,7 +222,7 @@ test('update now, installed: the restart says what it ends, then restarts paperb
     JSON.stringify({id: 1, op: 'acquire', args: {runtime: 'demo@1.0', mode: 'session', backend: 'native', owner: 'demo', project}}) + '\n',
   );
   await page.keyboard.press('Alt+3');
-  await expect(page.getByRole('banner').locator('.pill.live')).toContainText('1 running');
+  await expect(page.getByRole('banner').getByRole('button', {name: /^Running runtimes: 1 session/})).toBeVisible();
   await page.keyboard.press('Alt+1');
 
   const pid = daemonPid();

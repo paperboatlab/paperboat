@@ -356,6 +356,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             )}
             <span id="page-keys" className="page-keys" />
             <RuntimesKey
+              name="Running runtimes" // the rail has the page called Runtimes
               runtimes={state.runtimes ? rows : undefined}
               scope={scope.kind === 'none' ? 'this computer' : 'this hub'}
               error={state.errors.runtimes ?? state.errors.instances}
