@@ -54,9 +54,10 @@ struct Fake final : Backend {
       return a;
     }
     if (installed) return {false, name_ + " is installed but not running", false, false, true, name_ + " info failed: Cannot connect", vm, arch};
-    return {ok_, ok_ ? "fake" : "fake is down", true, false, false, "", vm, arch};
+    return {ok_, ok_ ? "fake" : "fake is down", rootless, false, false, "", vm, arch};
   }
   bool installed = false;  // here, but not running (set before the manager probes)
+  bool rootless = true;    // set before the manager probes
   std::atomic<bool> probe_times_out = false;
   std::function<void()> while_probing;  // during a probe, before it answers (set before another thread may probe)
   std::string vm, arch;    // what it runs in ("Colima"), its CPU
@@ -719,6 +720,25 @@ TEST_CASE("on a Mac, podman with no machine yet: backends says so with its comma
   CHECK(b[0]["available"] == false);
   CHECK(b[0]["reason"] == "podman has no machine yet: run `paperboat runtime machine init` (it downloads 936 MB and takes 11 GB of disk)");
   CHECK(mac.podman->machine_starts == 0);
+}
+
+TEST_CASE("a runtime that refuses root isn't started on a rootless docker (pb#695)", "[manager]") {
+  Manifest m = manifest("norootful");
+  m.cannot_rootless_docker = "It can't run in rootless Docker.";
+  const bool rootless = GENERATE(true, false);
+  MacRig rig(false, true, m, "linux", [&](Fake& podman, Fake& docker) {
+    podman.installed = true;  // docker is what would run it
+    docker.rootless = rootless; }, {}, true);
+  if (rootless) {
+    for (const char* mode : {"session", "station"})
+      CHECK_THROWS_WITH(rig.manager->acquire(rig.req(mode, "norootful"), 1), m.cannot_rootless_docker);
+    CHECK(rig.docker->starts + rig.docker->pulls == 0);
+    CHECK(rig.manager->ps().empty());
+    CHECK(rig.manager->acquire(rig.req("exec", "norootful"), 1)["backend"] == "docker");  // the caller's command
+    CHECK(rig.manager->acquire(rig.req("session"), 1)["backend"] == "docker");  // one that runs as root
+  } else {
+    CHECK(rig.manager->acquire(rig.req("session", "norootful"), 1)["backend"] == "docker");
+  }
 }
 
 // A runtime with no release for the Mac (omc, [native] cannot) is refused as its manifest says (#680): podman first, its

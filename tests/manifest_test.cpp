@@ -204,6 +204,19 @@ TEST_CASE("[cancel] keep names the runtime's own processes, which runtime.cancel
   CHECK(omc->cancel_keep == std::vector<std::string>{"omc"});  // omc, behind serve.pl, works in the work folder too
 }
 
+TEST_CASE("[image] cannot: omc says it can't run in rootless Docker, in one place (pb#695)", "[manifest]") {
+  CHECK(parse_manifest(kMinimal).cannot_rootless_docker.empty());
+  const std::string base = "name='x'\nversion='1'\nprotocol='p'\nmodes=['exec']\n[image]\nref='x:1'\n";
+  CHECK(parse_manifest(base + "cannot={rootless_docker='no'}\n").cannot_rootless_docker == "no");
+  CHECK_THROWS_WITH(parse_manifest(base + "cannot={docker='no'}\n"), ContainsSubstring("image.cannot.docker: unknown key (rootless_docker)"));
+  CHECK_THROWS_WITH(parse_manifest(base + "cannot='no'\n"), ContainsSubstring("image.cannot"));
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest* omc = c.resolve("omc");
+  REQUIRE(omc);
+  CHECK(omc->cannot_rootless_docker == "OpenModelica can't run in rootless Docker, which runs it as root. Use Podman, or Docker with its own daemon.");
+}
+
 TEST_CASE("the build image is an exec-only runtime, container only, and offered only once pinned (pb#300)", "[catalog]") {
   const Manifest m = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "wasm-build" / "runtime.toml");
   CHECK(m.name == "wasm-build");

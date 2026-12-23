@@ -578,6 +578,9 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
 
   std::string why_native;
   Backend* backend = pick_backend(*m, req.backend, req.mode, req.readonly, &why_native);
+  // refused before anything is pulled or started (pb#695): a rootless docker's container runs as its root
+  if (req.mode != "exec" && backend->name() == "docker" && !m->cannot_rootless_docker.empty() && availability("docker").rootless)
+    throw std::runtime_error(m->cannot_rootless_docker);
   if (backend->name() != "native" && !m->pinned() && !req.allow_unpinned)
     throw std::runtime_error(m->id() + " is not pinned to an image digest (" + m->source.string() +
                              "); refusing to run a moving tag");
