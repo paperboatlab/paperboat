@@ -3900,18 +3900,23 @@ int runtime_interrupt(Args& a) {
 }
 
 // The package volumes of deleted projects (paperboatd's), and the precompiled station modules no run used for 30
-// days (the precompile cache, pb#300: whatever their Wasmtime, as JulixBase's may be another)
+// days (the precompile cache, pb#300: whatever their Wasmtime, as JulixBase's may be another). Each says why (pb#373).
 int runtime_prune(Args& a) {
   const bool dry = a.has("--dry-run");
   json r = daemon(a).call("prune", {{"dry_run", dry}});
   r["modules"] = json::array();
   for (const auto& m : module_cache::prune(module_cache::root(), std::chrono::hours(24 * 30), dry))
-    r["modules"].push_back({{"path", m.path.string()}, {"bytes", m.bytes}});
+    r["modules"].push_back({{"path", m.path.string()}, {"bytes", m.bytes}, {"reason", m.temp ? "a temp file left by a run that stopped" : "unused for 30 days"}});
   if (a.json_out) return print_json(r), 0;
   const char* verb = dry ? "would remove " : "removed ";
-  for (const auto& x : r["removed"])
-    std::cout << verb << x["path"].get<std::string>() << " (" << x["project"].get<std::string>() << " is gone)\n";
-  for (const auto& x : r["modules"]) std::cout << verb << x["path"].get<std::string>() << " (a module no run used for 30 days)\n";
+  for (const auto& x : r["removed"]) {
+    const std::string why = x.value("reason", "");
+    std::cout << verb << x["path"].get<std::string>() << " (" << (why == "gone" ? x["project"].get<std::string>() + " is gone" : why) << ")\n";
+  }
+  for (const auto& x : r["modules"]) {
+    const std::string why = x.value("reason", "");
+    std::cout << verb << x["path"].get<std::string>() << " (" << (why == "unused for 30 days" ? "a module no run used for 30 days" : why) << ")\n";
+  }
   if (r["removed"].empty() && r["modules"].empty()) std::cout << "Nothing to remove.\n";
   return 0;
 }
