@@ -168,7 +168,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit"};
+const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -9043,16 +9043,29 @@ int paperboat_daemon(Args& a) {
   throw say("paperboat.msg.usage", {{"command", "daemon"}, {"args", "status|stop [--if-idle]"}}, 2);
 }
 
-// `paperboat pbr inspect | check | kinds` (pbr.cpp): a .pbr file through paperboatd's pbr service, else alone.
+// `paperboat pbr …` (pbr.cpp): .pbr files through paperboatd's pbr service, else alone.
 int pbr_command(Args& a) {
   const std::string sub = words(a.cmd->name).back();
-  if ((sub == "kinds") != a.pos.empty() || a.pos.size() > 1) throw say("paperboat.msg.usage", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
+  const auto usage = [&] { return say("paperboat.msg.usage", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2); };
+  const std::size_t least = sub == "kinds" || sub == "find" ? 0 : 1;
+  std::size_t most = sub == "kinds" ? 0 : 1;
+  if (sub == "edit" && a.has("--undo")) most = 2;  // the edit to undo
+  if (a.pos.size() < least || a.pos.size() > most) throw usage();
+  if (sub == "edit") {
+    for (const char* flag : {"--title", "--description", "--note", "--summary", "--ops"})  // each takes a value
+      if (const auto at = std::ranges::find(a.raw, flag);
+          at != a.raw.end() && (at + 1 == a.raw.end() || (at + 1)->starts_with("--")))
+        throw usage();
+    // one change, one mark
+    const bool meta = a.has("--title") || a.has("--description");
+    if (static_cast<int>(meta) + static_cast<int>(a.has("--ops")) + static_cast<int>(a.has("--undo")) != 1) throw usage();
+  }
   fs::path control;
   try {
     control = a.socket();
   } catch (const std::exception&) {  // no runtime dir: the library alone
   }
-  return pbr_cli::run(sub, a.arg(0), a.json_out, control);
+  return pbr_cli::run(sub, a.pos, a.opt, a.json_out, control);
 }
 
 int paperboat_help(Args& a) {
@@ -9783,7 +9796,9 @@ const std::map<std::string, Handler>& handlers() {
       {"paperboat.help", paperboat_help},
       {"pbr.inspect", pbr_command},
       {"pbr.check", pbr_command},
-      {"pbr.kinds", pbr_command}};
+      {"pbr.kinds", pbr_command},
+      {"pbr.edit", pbr_command},
+      {"pbr.find", pbr_command}};
   return h;
 }
 

@@ -9,7 +9,10 @@
 // connections and its unfinished writes), which paperboatd counts against its idle exit, and the events of the files
 // it writes ("event {…}\n"), which paperboatd passes to its subscribers; when paperboatd goes, the socket closes and
 // the service stops.
+#include "reach.hpp"
 #include "service.hpp"
+
+#include <paperboat/sandbox.hpp>
 
 #include <atomic>
 #include <cerrno>
@@ -216,6 +219,11 @@ int main(int argc, char** argv) {
 
   Service service(PAPERBOAT_VERSION);
   g_service = &service;
+  // set before any thread is started, so that all of them are inside it
+  const paperboat::pbrd::Reach reach = paperboat::pbrd::reach_of(socket);
+  std::string why;
+  if (paperboat::confine_self(reach.write, reach.read, &why)) service.confined(reach);
+  else if (!why.empty()) log("not confined: " + why);
   httplib::Server server;
   server.set_address_family(AF_UNIX);
   server.new_task_queue = [] { return new Threads; };
