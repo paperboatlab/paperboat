@@ -6,10 +6,20 @@
 set -eu
 dir=$1; shift
 mkdir -p "$dir"
+# GitHub answers 504 for minutes at a time: each ask of it is tried again after growing pauses, and then fails the fetch
+# (paperboat-examples#60). FETCH_PAUSES: archives.test.ts shortens them
+ask() {
+  for pause in ${FETCH_PAUSES:-5 15 45 90}; do
+    gh "$@" && return
+    echo "fetch.sh: gh $1 $2 failed: trying again in $pause s" >&2
+    sleep "$pause"
+  done
+  gh "$@"
+}
 for repo in paperboat simplicial julix malachite articula; do
   v=$(for a in "$@"; do case $a in ("$repo="*) echo "${a#*=}" ;; esac; done)
   tag=${v:+v$v}
-  [ -n "$tag" ] || tag=$(gh release list -R "paperboatlab/$repo" -L 30 --json tagName,isDraft,createdAt \
+  [ -n "$tag" ] || tag=$(ask release list -R "paperboatlab/$repo" -L 30 --json tagName,isDraft,createdAt \
     -q '[.[] | select(.isDraft | not)] | sort_by(.createdAt) | last | .tagName')
   case $repo in paperboat) old='paperboat-*.x86_64.rpm' ;; *) old="$repo-*.tar.gz" ;; esac
   rm -f "$dir"/$old
@@ -17,10 +27,11 @@ for repo in paperboat simplicial julix malachite articula; do
   # an app's release has an archive per machine (pb#415): <app>-<version>.tar.gz or its -linux-x86_64 name is the one
   # the journeys install, never <app>-<version>-darwin-arm64.tar.gz (a second release of the app to setup.ts)
   if [ "$repo" != paperboat ]; then
-    pat=$(gh release view "$tag" -R "paperboatlab/$repo" --json assets -q '.assets[].name' | awk -v r="$repo" '
+    names=$(ask release view "$tag" -R "paperboatlab/$repo" --json assets -q '.assets[].name')  # no pipe: a failure ends here
+    pat=$(printf '%s\n' "$names" | awk -v r="$repo" '
       $0 ~ "^" r "-[0-9][^/]*\\.tar\\.gz$" && (/-linux-x86_64\.tar\.gz$/ || !/-(linux|darwin|windows)-[a-z0-9_]+\.tar\.gz$/)')
     [ "$(printf '%s\n' "$pat" | grep -c .)" = 1 ] || { echo "fetch.sh: $repo $tag has no single Linux archive: $pat" >&2; exit 1; }
   fi
-  gh release download "$tag" -R "paperboatlab/$repo" -p "$pat" -D "$dir"
+  ask release download "$tag" -R "paperboatlab/$repo" -p "$pat" -D "$dir" --clobber  # a try cut short left some
   echo "$repo $tag"
 done
