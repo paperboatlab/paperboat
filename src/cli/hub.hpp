@@ -150,13 +150,13 @@ struct Listed {
   std::string id, name, path, shown;
   json info;  // as --json says a hub
 };
-std::vector<Listed> listed_hubs();
-Listed listed_hub(const std::string& word);
+std::vector<Listed> listed_hubs();  // no hub's files are read: info has no counts
+Listed listed_hub(const std::string& word, bool counted);
 // Off the list and no longer trusted; its files stay.
 void forget_listed(const Listed& hub);
 
 // Dispatch `paperboat hub <verb> ...`. Returns process exit code.
 int run_command(const std::string& id, const std::vector<std::string>& pos, const std::string& in_dir,
-                const std::string& limit_str, bool json_out);
+                const std::string& limit_str, bool json_out, bool no_counts);
 
 }  // namespace paperboat::hub
