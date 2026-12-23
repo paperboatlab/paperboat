@@ -35,6 +35,7 @@ import {
   type RailItem,
   type Credit,
   type SearchItem,
+  KIT_CREDITS,
 } from '@paperboatlab/ui';
 import {HubButton} from '@paperboatlab/ui/hub';
 import {useStore} from '@paperboat/client/react';
@@ -64,6 +65,8 @@ const OWN: Credit[] = [
   ['Chromium', 'the page, inside Electron', 'BSD-3-Clause', 'https://www.chromium.org'],
   ['Node.js', 'running the CLI, inside Electron', 'MIT', 'https://nodejs.org'],
 ];
+// of the kit's libraries, the ones this build ships: it draws no canvas, editor, plot or maths
+const KIT = KIT_CREDITS.filter(([name]) => name === 'React' || name === 'smol-toml');
 
 type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'console';
 const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'console'].includes(v as string);
@@ -417,6 +420,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
               }
               repo="paperboatlab/paperboat"
               credits={OWN}
+              kit={KIT}
               onCheckUpdates={checkUpdates}
               onClose={() => setAboutOpen(false)}
             />

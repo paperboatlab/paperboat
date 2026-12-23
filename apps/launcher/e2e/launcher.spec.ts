@@ -824,6 +824,7 @@ test('about: the versions, from the rail foot', async () => {
   await expect(about).toContainText(`Version ${version}`);
   await expect(about).toContainText(`Launcher ${version}`); // the CLI's (pb#145)
   await expect(about).toContainText('Electron');
+  await expect(about).not.toContainText(/CodeMirror|uPlot|KaTeX|xyflow/); // only what this build ships
   await shot('about');
   await page.keyboard.press('Escape');
   await expect(about).toHaveCount(0);
