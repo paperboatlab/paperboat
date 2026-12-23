@@ -5,7 +5,7 @@
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
@@ -25,11 +25,13 @@ const env = {
 };
 const args = [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])];
 const cli = (...argv: string[]) => execFileSync(bin, argv, {env, timeout: 30_000}).toString();
-// the CLI the Launcher runs: its `hub list` waits, or fails, while a file says so, and `hub history` says what one holds
+// the CLI the Launcher runs: its `hub list` waits, or fails, while a file says so, `hub history` says what one holds, and the
+// words of each `hub list` are kept
 const heldCli = join(home, 'held-cli'),
   slowList = join(home, 'list-slow'),
   failList = join(home, 'list-fail'),
-  history = join(home, 'history');
+  history = join(home, 'history'),
+  asked = join(home, 'list-asked');
 
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -156,7 +158,7 @@ test.beforeAll(async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   writeFileSync(
     heldCli,
-    `#!/bin/sh\n[ "$1_$2" = hub_history ] && [ -e '${history}' ] && exec cat '${history}'\nif [ "$1_$2" = hub_list ]; then\n  n=0; while [ -e '${slowList}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n  [ -e '${failList}' ] && { echo 'the disk does not answer' >&2; exit 1; }\nfi\nexec '${bin}' "$@"\n`,
+    `#!/bin/sh\n[ "$1_$2" = hub_history ] && [ -e '${history}' ] && exec cat '${history}'\nif [ "$1_$2" = hub_list ]; then\n  echo "$*" >> '${asked}'\n  n=0; while [ -e '${slowList}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n  [ -e '${failList}' ] && { echo 'the disk does not answer' >&2; exit 1; }\nfi\nexec '${bin}' "$@"\n`,
   );
   chmodSync(heldCli, 0o755);
   app = await electron.launch({args, env: {...env, PAPERBOAT_BIN: heldCli}});
@@ -385,6 +387,17 @@ test("to a remote hub and back from one: a new window takes the old one's place,
   await expect(start.locator('p')).toHaveText('Start');
   expect(await shell(start)).toBe('object');
   await start.close();
+});
+
+test("every list of hubs the Launcher asks for reads no hub's files", async () => {
+  const w = await openHub(bench, 'Pendulum Bench');
+  rmSync(asked, {force: true});
+  await use(w, 'Local', 'Furuta Lab');
+  await expect(w.locator('p')).toHaveText(folder);
+  const lists = readFileSync(asked, 'utf8').trim().split('\n');
+  expect(lists.length).toBeGreaterThanOrEqual(3); // the view's, and the switch's two
+  for (const line of lists) expect(line).toContain('--no-counts');
+  await w.close();
 });
 
 test('an app this computer lacks is installed first: no "Use this hub", and nothing closes', async () => {

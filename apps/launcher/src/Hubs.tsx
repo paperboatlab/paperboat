@@ -45,9 +45,10 @@ import {HELP, toast} from './docs.ts';
 import {useReveal} from './reveal.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
+import {HUB_LIST} from './hubScopeModel.ts';
 import {localDay, localMinute} from './when.ts';
 
-/** `hub list --json` */
+/** `hub list --no-counts --json` */
 interface HubInfo {
   id: string;
   path: string;
@@ -190,7 +191,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
 
   const load = useCallback(
     () =>
-      localClient.run('hub list').then(j => {
+      localClient.run(HUB_LIST).then(j => {
         setListError(j.state === 'done' ? '' : (j.error ?? ''));
         if (j.state !== 'done') return;
         const rows = j.result as HubInfo[];
@@ -376,7 +377,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     // on a folder's new place once its app is asked
     if (gone && over) return;
     if (gone) return disconnect();
-    const now = ((await localClient.query('hub list')) as HubInfo[]).find(r => r.id === x.id);
+    const now = ((await localClient.query(HUB_LIST)) as HubInfo[]).find(r => r.id === x.id);
     if (!now || unusable(now)) return;
     await connectLocal({id: now.id, name: now.name, path: now.path});
     if (over && now.path !== x.path) await goThere(now.name, {kind: 'local', path: now.path});
@@ -414,7 +415,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
       packages ? `Removing ${x.name} and its packages` : `Removing ${x.name}`,
     );
     // a package that couldn't be removed fails the command, and the hub has left the list all the same
-    const off = j.state === 'done' || !((await localClient.query('hub list')) as HubInfo[]).some(r => r.id === x.id);
+    const off = j.state === 'done' || !((await localClient.query(HUB_LIST)) as HubInfo[]).some(r => r.id === x.id);
     await followActive(x, off, true);
   }
 
