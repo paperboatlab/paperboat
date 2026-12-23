@@ -2,6 +2,13 @@
 
 Choose the hub an app or the Launcher works in.
 
+> [!note] Picture: paperboat-open-hub-over-app
+> **Shows:** the Hubs window over the window of an app.
+> **State:** Julix on its Start page, Connect to a hub… pressed; two hubs in the list, Furuta Lab chosen.
+> **Crop:** the whole window.
+> **Alt:** The Hubs window over Julix, with the hub Furuta Lab chosen and the key Use this hub.
+> **Caption:** The same Hubs window opens in every app.
+
 ## Steps
 
 1. In an app, choose {menu}`File > Connect to a hub…`. In Malachite it is **Open a hub…**.

@@ -2,6 +2,13 @@
 
 Use this to work on a hub that someone else shares.
 
+> [!note] Picture: paperboat-connect-remote-dialog
+> **Shows:** the dialog Connect to remote hub.
+> **State:** the address `https://hub.example.org/h/furuta-lab`, the label `Furuta Lab (lab server)`, a code (dots) and the name Mei typed.
+> **Crop:** the dialog.
+> **Alt:** The dialog with an address, a label, a developer code and a name.
+> **Caption:** Paste the address you were given. The label is only for your own list.
+
 ## Steps
 
 1. Click the hub pill in the Launcher.

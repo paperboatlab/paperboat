@@ -2,6 +2,20 @@
 
 Use this to go from one app to another on the same folder or hub.
 
+> [!note] Picture: paperboat-switch-app-list
+> **Shows:** the Switch app dialog.
+> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix, with Simplicial and Malachite running on it; Alt A pressed.
+> **Crop:** the dialog with a margin of the dimmed window.
+> **Alt:** The Switch app dialog with two running apps and the last files opened.
+> **Caption:** Choose a running app, or a file, which opens in the app it belongs to.
+
+> [!note] Picture: paperboat-switch-app-file-preview
+> **Shows:** the preview of another app's file.
+> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix; `arm-motor/speed.psf` clicked in Files, with the setting Preview first.
+> **Crop:** the whole window.
+> **Alt:** The drawing of a Simplicial flow shown in Julix, with the key Open in Simplicial above it.
+> **Caption:** A flow, looked at from Julix.
+
 ## Steps
 
 1. With a folder or hub open, press {kbd}`Alt A`, or choose {menu}`View > Switch app…`.
@@ -10,12 +24,6 @@ Use this to go from one app to another on the same folder or hub.
 ## What you see when it worked
 
 The window turns into the other app, or a new window opens, as your setting says.
-
-> [!note] Screenshot placeholder: paperboat-switch-app-file-preview
-> **Shows:** the preview of another app's file over Julix.
-> **State:** a hub open in Julix; a .psf file clicked in Files with the setting Preview first.
-> **Label:** 1 the file name; 2 read only; 3 Open in Simplicial; 4 Close.
-> **Crop:** whole window 1440x900. Light and dark.
 
 ## Variations
 

@@ -2,6 +2,13 @@
 
 Use this when something is missing, stale or recorded but not there.
 
+> [!note] Picture: paperboat-repair-doctor
+> **Shows:** the Developer tab with something to repair.
+> **State:** a package whose toolkit was deleted from disk by hand, so that Doctor lists it as missing; the tab Developer.
+> **Crop:** the page without the rail and the bar.
+> **Alt:** The Developer tab: Doctor lists one problem, with the keys Check again and Repair.
+> **Caption:** Doctor compares what is installed with what Paperboat wrote down.
+
 ## Steps
 
 1. Open **Packages** and the **Developer** tab.

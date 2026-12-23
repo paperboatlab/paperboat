@@ -1,30 +1,55 @@
 # Add packages
 
-A package brings toolkits, Julia or Python packages, Modelica libraries, examples or an app. Packages are installed once for you, and every folder and app on your computer has them.
+Add toolkits, libraries, examples and apps, and make packages of your own.
 
-## Tasks
+There are two kinds of package here. A **Paperboat package** can hold anything the apps use: a toolkit of blocks for Simplicial, a Modelica library, a Julia package, a set of examples, or a whole app. You find them in an index, a published list of packages, and the Launcher's **Packages** page installs them. A **runtime package** belongs to a language: a Julia package from Julia's own registry, a Python package from PyPI, or a Modelica library. You add those on the **Runtimes** page.
+
+Both are installed once, for you. Every folder, hub and app on your computer then has them.
+
+> [!note] Picture: paperboat-packages-installed
+> **Shows:** the Packages page with what is installed, and the detail of one package.
+> **State:** the four apps, `paperboat-examples` and `julixplot` installed; the Installed tab open, `julixplot` chosen, so that its app packages and examples show at the right.
+> **Crop:** the page without the rail and the bar.
+> **Alt:** The Packages page: a list of installed packages, and julixplot with its parts and examples.
+> **Caption:** What a package brings is listed on its page: julixplot has a Julia package and its examples.
+
+## Topics
+
+### Add and update
 
 ```toctree
-[[guides/packages/runtime-package|Add a Julia, Python or Modelica package]]
-[[guides/packages/install|Install a Paperboat package: from an index]]
-[[guides/packages/from-git-or-disk|Install from Git or disk: a folder, a .pbpkg file or a repository]]
-[[guides/packages/update-remove|Update and remove packages]]
-[[guides/packages/examples|Open an example]]
-[[guides/packages/make|Make a package: from your own files]]
-[[guides/packages/index-add|Add an index: another place to find packages]]
-[[guides/packages/repair|Repair packages: when something is missing or stale]]
+[[guides/packages/runtime-package]]
+[[guides/packages/install]]
+[[guides/packages/from-git-or-disk]]
+[[guides/packages/update-remove]]
+[[guides/packages/examples]]
 ```
 
-## Concepts
+### Make your own
 
-- [Packages and indexes](../../concepts/packages.md)
+```toctree
+[[guides/packages/make]]
+```
 
-## Reference
+### Look after them
 
-- [Package behaviour](../../reference/packages.md)
-- [Package commands](../../reference/commands.md#packages)
-- [Writing a package](../../develop/packages.md)
+```toctree
+[[guides/packages/index-add|Add an index: another place to find packages]]
+[[guides/packages/repair]]
+```
 
-## See also
+## Commands
 
-- [Guides](../index.md)
+| Command | Description |
+| --- | --- |
+| [[reference/commands\|paperboat package search]] | Find a package in the indexes |
+| [[reference/commands\|paperboat package install]] | Install a package |
+| [[reference/commands\|paperboat addon add]] | Add a Julia, Python or Modelica package |
+| [[reference/commands\|paperboat example open]] | Open an example |
+| [[reference/commands\|paperboat package make]] | Make a package from your files |
+
+## Related information
+
+- [[concepts/packages|Packages and indexes]]: how they fit together
+- [[reference/packages|Packages]]: what happens when a package changes while an app is open
+- [[develop/packages|The package file]]: for people who write packages by hand

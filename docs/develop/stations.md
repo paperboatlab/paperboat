@@ -1,4 +1,4 @@
-# Writing a station
+# Write a station
 
 A station is a Simplicial project: a program (C++, Python or Julia) that serves blocks and station objects, and a descriptor that sets them up. Writing one is described in [Simplicial's guide](pb:simplicial/index); this page is what Paperboat adds.
 

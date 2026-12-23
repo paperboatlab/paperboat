@@ -2,6 +2,13 @@
 
 Use the **Runtimes** page to see what code runs, stop a long computation or free disk space.
 
+> [!note] Picture: paperboat-runtimes-interrupt
+> **Shows:** a Julia that is computing, with the key that interrupts it.
+> **State:** Julix open on the folder `pendulum` with a script that loops for a minute, running; in the Launcher the Runtimes page, Julia chosen, the tab Running.
+> **Crop:** the page without the rail and the bar.
+> **Alt:** The Runtimes page with one busy Julia session, its CPU and memory, and the keys Interrupt and Logs.
+> **Caption:** The session of Julix is busy. Interrupt stops the computation and keeps the variables.
+
 ## Steps
 
 1. Open **Runtimes** in the rail.

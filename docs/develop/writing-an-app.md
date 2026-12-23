@@ -1,4 +1,4 @@
-# Writing an app
+# Write an app
 
 What an app needs so that Paperboat installs, starts and opens it like the others. The full contract is [docs/apps.md](https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md).
 

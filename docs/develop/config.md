@@ -56,7 +56,7 @@ It has no `version` and no `repo`: the version is its package's, and so is where
 
 ## The app registry: `apps.toml`
 
-This repository's `apps.toml`, installed beside the binary (`share/paperboat`; `$PAPERBOAT_DATA_DIR` first, for tests or a private registry). One `[[apps]]` per app; the docs site reads it too, so an app listed here gets a site at `/apps/<name>/`. An installed app's own `app.toml` (above) wins over its entry here.
+This repository's `apps.toml`, installed beside the binary (`share/paperboat`; `$PAPERBOAT_DATA_DIR` first, for tests or a private registry). One `[[apps|App servers]]` per app; the docs site reads it too, so an app listed here gets a site at `/apps/<name>/`. An installed app's own `app.toml` (above) wins over its entry here.
 
 | Key | Meaning |
 | --- | --- |
@@ -104,7 +104,7 @@ Every other kind is declared by whoever installs it: a runtime's `[packages] kin
 
 ## The indexes: `indexes.toml`
 
-The indexes packages are found in out of the box ([Packages](packages.md)). It is installed beside `apps.toml`, and `<PAPERBOAT_HOME>/indexes.toml` adds yours (`paperboat index add`). Each `[[index]]` has a `name`, a `source` (a folder, or a git repository) and, for a signed index, the `key` its `SHA256SUMS.sig` must be made with (`ssh-ed25519 AAAA…`; [Packages](packages.md)).
+The indexes packages are found in out of the box ([Packages](packages.md)). It is installed beside `apps.toml`, and `<PAPERBOAT_HOME>/indexes.toml` adds yours (`paperboat index add`). Each `[[index|Paperboat overview]]` has a `name`, a `source` (a folder, or a git repository) and, for a signed index, the `key` its `SHA256SUMS.sig` must be made with (`ssh-ed25519 AAAA…`; [Packages](packages.md)).
 
 ## A runtime: `runtimes/<name>/runtime.toml`
 

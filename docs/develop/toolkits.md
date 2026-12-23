@@ -1,4 +1,4 @@
-# Custom toolkits
+# Write a toolkit
 
 A toolkit is a package of blocks (and station objects) for Simplicial, written in C++ and built as a plugin against Simplicial's SDK. This page covers writing one, installing it from your own repository or folder, and registering it so the Launcher lists it and the docs site builds its pages.
 

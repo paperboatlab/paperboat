@@ -1,4 +1,4 @@
-# The window
+# Interface
 
 What every Paperboat app's window has in common: the bar, the Start page, the files, the trash, going from one app to another, and preview tabs. Each section says what is the same in Julix, Malachite, Articula and Simplicial, and links the app's own page for the rest.
 
@@ -36,6 +36,21 @@ In a Paperboat window the menu also has **Reveal in file manager**. While a fold
 **In a narrow window** the keys shrink to their pictures, and the menus fold into one **Menu** key, which {kbd}`Alt` alone or {kbd}`F10` opens. Point at a key to read its name.
 
 The rest is the app's: [Julix](pb:julix/reference/interface#the-bar), [Malachite](pb:malachite/getting-started), [Articula](pb:articula/reference/interface#the-window), [Simplicial](pb:simplicial/reference/interface).
+
+> [!note] Picture: paperboat-interface-bar
+> **Shows:** the bar of an app with its parts numbered.
+> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix, after a run, one session.
+> **Labels:** 1 the app, 2 its menus, 3 the folder or hub, 4 the app's own keys, 5 the runtimes, 6 the notifications, 7 the panels, 8 the window's keys.
+> **Crop:** the bar over its whole width.
+> **Alt:** The bar of Julix.
+> **Caption:** The bar of an app's window.
+
+> [!note] Picture: paperboat-interface-panels
+> **Shows:** the list of the panels key.
+> **State:** as above; the panels key pressed.
+> **Crop:** the right end of the bar with the open list.
+> **Alt:** A list of the panels of Julix, each with a small picture, its name and its key.
+> **Caption:** Click a panel in the list to show or hide it.
 
 ## Start
 
@@ -96,6 +111,14 @@ The files of the folder or the hub, as a tree, in a panel at the left of Julix, 
 
 Each app's own: [Julix](pb:julix/reference/interface#files), [Malachite](pb:malachite/getting-started), [Articula](pb:articula/reference/interface#files), [Simplicial](pb:simplicial/reference/interface#open-from-the-hub).
 
+> [!note] Picture: paperboat-interface-files
+> **Shows:** the Files panel with its parts numbered.
+> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix; `arm-motor` unfolded, `design.jl` open and chosen.
+> **Labels:** 1 the keys that make a file or a folder, 2 the menu with undo and the trash, 3 a folder, 4 the open file.
+> **Crop:** the Files panel.
+> **Alt:** The Files panel with a head and a tree of folders and files.
+> **Caption:** The Files panel.
+
 ## Trash
 
 Where **Move to trash** puts a file or a folder, so that you can have it back. Nothing is asked when you move something there, because undo or the trash brings it back.
@@ -150,6 +173,13 @@ The tab's menu also closes tabs (**Close**, **Close others**, **Close to the rig
 To open every file in a tab of its own, turn off {menu}`Settings > Editor > Preview tabs`; it applies to the three apps. Julix and Malachite keep at most 12 tabs, and close the leftmost one that is saved and not pinned to make room; Articula has no limit.
 
 Each app's own: [Julix](pb:julix/reference/interface#script), [Malachite](pb:malachite/reference/interface#note), [Articula](pb:articula/reference/interface#files).
+
+> [!note] Picture: paperboat-interface-preview-tab
+> **Shows:** a preview tab beside an ordinary one.
+> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix; `design.jl` open and kept, `ArmMotor.mo` or another script clicked once, so that its tab is in italic.
+> **Crop:** the row of tabs with the first lines of the file.
+> **Alt:** Two tabs, the second in italic.
+> **Caption:** The tab in italic is the preview. The next file you click takes its place.
 
 ## See also
 

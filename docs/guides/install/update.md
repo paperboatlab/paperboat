@@ -2,6 +2,20 @@
 
 Do this to get the newest version on your channel.
 
+> [!note] Picture: paperboat-update-offer
+> **Shows:** the notification that offers a newer Paperboat, below the yellow version button.
+> **State:** Paperboat one version behind on the release channel; the version button pressed, so that the notification has the key Update to X and Release notes.
+> **Crop:** the top right of the window: the end of the bar and the notification.
+> **Alt:** The yellow version button, and a notification with the keys Update and Release notes.
+> **Caption:** The button turned yellow. Pressing it checked again and made the offer.
+
+> [!note] Picture: paperboat-update-restart-dialog
+> **Shows:** the dialog Restart for Paperboat X.
+> **State:** an update installed a moment ago while Julix runs a Julia session on the folder `pendulum`, so that the dialog lists one runtime and one window.
+> **Crop:** the dialog.
+> **Alt:** A dialog that lists what a restart ends, with the keys Restart now, When none run and Cancel.
+> **Caption:** The dialog lists what the restart ends, so you can save first.
+
 ## Steps
 
 1. Open the Launcher on **Apps**.
@@ -14,12 +28,6 @@ Do this to get the newest version on your channel.
 ## What you see when it worked
 
 **About** shows the new versions.
-
-> [!note] Screenshot placeholder: paperboat-update-restart-dialog
-> **Shows:** the Restart for Paperboat dialog.
-> **State:** an update has just been installed while one app is running.
-> **Label:** 1 the list of what a restart ends; 2 Restart now; 3 When none run; 4 Cancel.
-> **Crop:** the dialog. Light and dark.
 
 ## Variations
 

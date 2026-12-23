@@ -1,4 +1,4 @@
-# Check a results file
+# Work with results files
 
 A `.pbr` file holds the results of a run. Use this to see what is in one and whether it is intact.
 

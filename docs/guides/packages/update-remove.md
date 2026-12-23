@@ -1,5 +1,12 @@
 # Update and remove packages
 
+> [!note] Picture: paperboat-update-packages-tab
+> **Shows:** the Updates tab with two packages to update.
+> **State:** two installed packages with a newer version in the index, one chosen, so that its key says Update to X.
+> **Crop:** the page without the rail and the bar.
+> **Alt:** The Updates tab with two packages, Update all above them and the detail of one at the right.
+> **Caption:** Update one package, or all of them.
+
 ## Steps
 
 1. Open **Packages**.

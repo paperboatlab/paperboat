@@ -2,6 +2,21 @@
 
 Take a picture of an app window, mark it up and copy or save it.
 
+> [!note] Picture: paperboat-screenshot-dialog
+> **Shows:** the dialog that asks what to capture.
+> **State:** Julix with the example 02 Notebook run; Screenshot and annotate… chosen; What on A panel, Theme on Light and dark.
+> **Crop:** the dialog.
+> **Alt:** The capture dialog with What, Theme, Size and Leave out.
+> **Caption:** Choose what to capture first. Toasts and the pointer are left out unless you want them.
+
+> [!note] Picture: paperboat-screenshot-annotate-window
+> **Shows:** the annotate window with a few marks.
+> **State:** as above, the window captured; a number on the run key, a number on the figure, and an arrow with a text at the fitted curve.
+> **Labels:** 1 the tools, 2 the list of marks, 3 Retake, 4 Copy, 5 Save….
+> **Crop:** the whole window.
+> **Alt:** The annotate window with a picture of Julix, two numbers and an arrow with a text.
+> **Caption:** Marks stick to the part they are on, so the picture can be taken again later.
+
 ## Steps
 
 1. Press {kbd}`Ctrl K` and choose **Screenshot and annotate…**.
@@ -14,12 +29,6 @@ Take a picture of an app window, mark it up and copy or save it.
 ## What you see when it worked
 
 The picture is on the clipboard, or in `screenshots/` of the open folder with a scene file beside it.
-
-> [!note] Screenshot placeholder: paperboat-screenshot-annotate-window
-> **Shows:** the annotate window over a dimmed app.
-> **State:** the Julix window captured, with one number and one arrow placed.
-> **Label:** 1 the tools; 2 the marks list; 3 Copy; 4 Save; 5 Retake.
-> **Crop:** whole window 1440x900. Light and dark.
 
 ## Variations
 

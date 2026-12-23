@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 744 204" width="744" height="204">
+<style>
+.s{fill:#ffffff;stroke:#45524d;stroke-width:1.5}
+.label .s{fill:none;stroke:none}
+.w{fill:none;stroke:#5f6d68;stroke-width:1.5}
+.ah{fill:#5f6d68}
+text{fill:#1c2321;font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-anchor:middle}
+.wl{font-size:12px;fill:#4d5a55}
+@media (prefers-color-scheme: dark){.s{fill:#1e2422;stroke:#a3b1ac}.w{stroke:#8e9c97}.ah{fill:#8e9c97}text{fill:#e4ebe8}.wl{fill:#a3b1ac}}
+</style>
+<metadata id="malachite-diagram">
+{"malachite-diagram":1,"shapes":[
+{"id":"A","kind":"box","x":0,"y":64,"w":152,"h":44,"text":"Articula: model"},
+{"id":"S","kind":"box","x":280,"y":0,"w":152,"h":44,"text":"Simplicial: flow"},
+{"id":"J","kind":"box","x":280,"y":128,"w":152,"h":44,"text":"Julix: script"},
+{"id":"M","kind":"box","x":560,"y":64,"w":152,"h":44,"text":"Malachite: note"}
+],"arrows":[
+{"from":"A","to":"S","text":"station"},
+{"from":"A","to":"J","text":"linear model"},
+{"from":"J","to":"S","text":""},
+{"from":"S","to":"M","text":"drawing"},
+{"from":"J","to":"M","text":"run card"}
+]}
+</metadata>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 1 9 5 0 9z"/></marker></defs>
+<g><path class="w" d="M152 86H216V22H280" marker-end="url(#ah)"/><text class="wl" x="216" y="80">station</text></g>
+<g><path class="w" d="M152 86H216V150H280" marker-end="url(#ah)"/><text class="wl" x="216" y="80">linear model</text></g>
+<g><path class="w" d="M356 128V44" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M432 22H496V86H560" marker-end="url(#ah)"/><text class="wl" x="496" y="16">drawing</text></g>
+<g><path class="w" d="M432 150H496V86H560" marker-end="url(#ah)"/><text class="wl" x="496" y="144">run card</text></g>
+<g class="box"><rect class="s" x="0" y="64" width="152" height="44" rx="6"/><text y="90.5"><tspan x="76">Articula: model</tspan></text></g>
+<g class="box"><rect class="s" x="280" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="356">Simplicial: flow</tspan></text></g>
+<g class="box"><rect class="s" x="280" y="128" width="152" height="44" rx="6"/><text y="154.5"><tspan x="356">Julix: script</tspan></text></g>
+<g class="box"><rect class="s" x="560" y="64" width="152" height="44" rx="6"/><text y="90.5"><tspan x="636">Malachite: note</tspan></text></g>
+</svg>

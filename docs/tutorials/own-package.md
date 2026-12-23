@@ -1,6 +1,13 @@
-# A package of your own
+# Make a package of your own
 
 In this tutorial you write a Julia function, make it a package and use it from another folder. It takes about ten minutes. You need Julix, and two empty folders: this page calls them `steps-work` and `steps-try`.
+
+> [!note] Picture: paperboat-own-package-result
+> **Shows:** the package used from another folder.
+> **State:** Julix on the folder `steps-try`, `using MySteps` and `unit_step(2, 1)` run in the REPL.
+> **Crop:** 16:10, the whole window.
+> **Alt:** Julix with using MySteps and unit_step(2, 1) in the REPL, which answers 1.0.
+> **Caption:** A function of your own, used like any other Julia package.
 
 ## Write the function
 

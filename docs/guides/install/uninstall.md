@@ -1,4 +1,4 @@
-# Uninstall
+# Uninstall Paperboat or an app
 
 Do this to remove an app, or Paperboat itself. Your projects, hubs and settings stay.
 

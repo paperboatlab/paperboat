@@ -2,6 +2,13 @@
 
 Do this to add Simplicial, Malachite, Julix or Articula.
 
+> [!note] Picture: paperboat-add-an-app-card
+> **Shows:** the card of an app that isn't installed yet.
+> **State:** Articula not installed, the other apps installed; the pointer on the Install key of its card.
+> **Crop:** the card of Articula with a small margin.
+> **Alt:** The card of Articula with the rows From, Package and Runtimes, and an Install key.
+> **Caption:** The card says where the app comes from, which version you get and which runtimes it uses.
+
 ## Steps
 
 1. Open the Launcher and press {kbd}`Alt 1` for **Apps**.

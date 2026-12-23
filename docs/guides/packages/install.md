@@ -2,6 +2,14 @@
 
 Use this for a toolkit, a set of libraries, examples or anything an index offers.
 
+> [!note] Picture: paperboat-install-packages-available
+> **Shows:** the Available tab with one package chosen.
+> **State:** `control` typed in the search; the control toolkit chosen and not installed.
+> **Labels:** 1 the search, 2 the packages found, 3 what the package brings, 4 Install.
+> **Crop:** the page without the rail and the bar.
+> **Alt:** The Available tab with a search for control and the detail of the control toolkit.
+> **Caption:** The detail says what the package brings before you install it.
+
 ## Steps
 
 1. Open **Packages** in the Launcher.
@@ -12,12 +20,6 @@ Use this for a toolkit, a set of libraries, examples or anything an index offers
 ## What you see when it worked
 
 A notification says what was installed. It is now on **Installed**.
-
-> [!note] Screenshot placeholder: paperboat-install-packages-available
-> **Shows:** the Packages page on Available with one package chosen.
-> **State:** the search field holds "control"; the control toolkit is chosen and not installed.
-> **Label:** 1 Available; 2 the search field; 3 the package list; 4 what it brings; 5 Install.
-> **Crop:** whole window 1440x900. Light and dark.
 
 ## Variations
 

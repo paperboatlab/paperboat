@@ -1,5 +1,5 @@
 ---
-help: ["launcher.panel.rail#the-window", "launcher.dialog.about#about-paperboat", "launcher.page.apps#apps", "launcher.dialog.logs#an-app-s-logs", "launcher.page.stations#stations", "launcher.dialog.new-station#new-station", "launcher.dialog.rename-station#rename-a-station", "launcher.dialog.uninstall-station#uninstall-a-station", "launcher.page.packages#packages", "launcher.dialog.install-from#install-from-git-or-disk", "launcher.dialog.make-package#make-a-package", "launcher.dialog.details#a-refusal-s-details", "launcher.page.runtimes#runtimes", "launcher.dialog.hubs#hubs", "launcher.dialog.new-hub#new-hub", "launcher.dialog.connect-remote#connect-to-remote-hub", "launcher.dialog.rename-hub#rename-a-hub", "launcher.dialog.remove-hub#take-a-hub-off-the-list", "launcher.dialog.restore-version#restore-a-hub-s-version", "launcher.page.console#console", "launcher.dialog.restart#restart-for-an-update"]
+help: ["launcher.panel.rail#the-window", "launcher.dialog.about#about-paperboat", "launcher.page.apps#apps", "launcher.dialog.logs#an-app-s-logs", "launcher.page.stations#stations", "launcher.dialog.rename-station#rename-a-station", "launcher.dialog.uninstall-station#uninstall-a-station", "launcher.page.packages#packages", "launcher.dialog.install-from#install-from-git-or-disk", "launcher.dialog.make-package#make-a-package", "launcher.dialog.details#a-refusal-s-details", "launcher.page.runtimes#runtimes", "launcher.dialog.hubs#hubs", "launcher.dialog.new-hub#new-hub", "launcher.dialog.connect-remote#connect-to-remote-hub", "launcher.dialog.rename-hub#rename-a-hub", "launcher.dialog.remove-hub#take-a-hub-off-the-list", "launcher.dialog.restore-version#restore-a-hub-s-version", "launcher.page.console#console", "launcher.dialog.restart#restart-for-an-update"]
 ---
 
 # The Launcher
@@ -20,19 +20,28 @@ The command search ({kbd}`Ctrl K`) has **Go to** each page, **Hubs (connect or m
 
 When you give the Launcher a `.pbr` file (**Open with**, or `paperboat-launcher <file.pbr>`), it opens the file in the app that wrote it. When that app is not installed, it opens in another installed app that shows results.
 
-> [!note] Screenshot placeholder: paperboat-launcher-window
-> **Shows:** the whole Launcher window on Apps, with the rail expanded.
-> **State:** one app running, a local hub in use.
-> **Label:** 1 the hub pill; 2 Check for updates; 3 the bell; 4 the rail pages; 5 Commands; 6 Settings; 7 Help; 8 About.
-> **Crop:** whole window 1440x900. Light and dark.
-
 **The bell** keeps what happened: an app started, an install that failed and every package change. A notification of a message has **Learn more**, which opens its entry in [Messages](messages/index.md).
 
 Handed a `.pbr` file, the Launcher opens it in the app that wrote it; a script's results open in Julix. With no app installed that shows results, a notification says there is no app to open it in.
 
+> [!note] Picture: paperboat-launcher-window
+> **Shows:** the whole Launcher with its parts numbered.
+> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make in use; the four apps installed, Julix running; the rail widened so that its words show.
+> **Labels:** 1 the pages, 2 the foot of the rail, 3 the hub button, 4 the version button, 5 running runtimes, 6 the bell.
+> **Crop:** the whole window.
+> **Alt:** The Launcher with its rail, its bar and the app cards.
+> **Caption:** The Launcher on its Apps page.
+
 ## About Paperboat
 
 The versions of the Launcher, the command line and `paperboatd` (*not running* when it isn't), the repository, the credits and **Check for updates**.
+
+> [!note] Picture: paperboat-launcher-about
+> **Shows:** About Paperboat.
+> **State:** About pressed at the foot of the rail, paperboatd running.
+> **Crop:** the dialog.
+> **Alt:** The About dialog with the versions of the Launcher, the command line and paperboatd.
+> **Caption:** The three versions are the same after an update and a restart.
 
 ## Apps
 
@@ -56,11 +65,13 @@ With a local hub in use, **Open** opens the app on the hub's folder. With a remo
 
 **Active sessions:** a table with Session, Folder, Address and State, and the keys **Open**, **Restart**, **Logs** and **Stop**. **Stop all** ends them. When empty it says *Nothing is running. Open an app to start it.*
 
-> [!note] Screenshot placeholder: paperboat-launcher-apps
-> **Shows:** the Apps page with its cards and the Active sessions table.
-> **State:** Julix installed and running on a folder, the other apps in the index.
-> **Label:** 1 an installed card; 2 its From row; 3 Open and Stop; 4 More; 5 the sessions table; 6 Stop all.
-> **Crop:** whole window 1440x900. Light and dark.
+> [!note] Picture: paperboat-launcher-apps
+> **Shows:** the Apps page with a running app, one to update and one to install.
+> **State:** Simplicial running, Julix one version behind, Articula not installed, Malachite installed; two sessions.
+> **Labels:** 1 the state of an app, 2 where it comes from, 3 its version, 4 its keys, 5 More, 6 the sessions, 7 Stop all.
+> **Crop:** the whole window.
+> **Alt:** The Apps page with four cards in different states and the sessions below them.
+> **Caption:** Four apps in four states.
 
 ## An app's logs
 
@@ -72,9 +83,13 @@ The stations you can run. With a hub in use, the groups are **Built-in**, **Exam
 
 A station's detail has **Check**, **Build** (C++ only), **Pack…**, **Rename…**, **Delete…** (a hub's `.pst`), **Open in Simplicial** and **Run**, an About card and a Location card (file or folder, size, modified, **Reveal folder**, and **Uninstall…** for an installed station). A remote hub's stations are read-only.
 
-## New station
-
-**New station…** asks for a name and a language (**C++**, **Python** or **Julia**), then for the folder. The new station passes check as it is. With a local hub in use it is **New hub station (.pst)**: a path, `stations/` by default.
+> [!note] Picture: paperboat-launcher-stations
+> **Shows:** the Stations page without a hub.
+> **State:** no hub in use; `paperboat-examples` installed; the example station 02 Cart-Pole chosen.
+> **Labels:** 1 the groups, 2 the keys of the station, 3 About, 4 Location.
+> **Crop:** the whole window.
+> **Alt:** The Stations page with its groups at the left and the detail of the Cart-Pole station at the right.
+> **Caption:** A station of an example package.
 
 ## Rename a station
 
@@ -102,11 +117,13 @@ The bar has **Install from Git or disk…**, **Make a package…** and **Update 
 
 A package's detail shows its tags, its app packages, its examples (**Open**, **Install and open**) and its facts (who pinned it, what it needs, its source, when it was installed, what uses it), with **Open on the Apps page**, **Update to X**, **Install** or **Remove**. A remote hub's packages are read-only.
 
-> [!note] Screenshot placeholder: paperboat-launcher-packages
-> **Shows:** the Packages page on Installed, with one package chosen.
-> **State:** one app package set installed with a toolkit or a Julia package.
-> **Label:** 1 the tabs; 2 the list; 3 the package's detail; 4 Install from Git or disk; 5 Make a package; 6 Update index.
-> **Crop:** whole window 1440x900. Light and dark.
+> [!note] Picture: paperboat-launcher-packages
+> **Shows:** the Packages page on Installed.
+> **State:** the four apps, `paperboat-examples` and `julixplot` installed; `paperboat-examples` chosen.
+> **Labels:** 1 the tabs, 2 the + that adds a package, 3 the packages, 4 the keys of the chosen one, 5 its examples, 6 the state of the index.
+> **Crop:** the whole window.
+> **Alt:** The Packages page with its tabs, the list and the detail of a package.
+> **Caption:** The Packages page. The + at the end of the tabs adds a package that isn't in an index.
 
 ## Install from Git or disk
 
@@ -120,6 +137,13 @@ A dialog that makes a package from the files of a hub or a folder, with a previe
 
 **Details** on a change that was refused shows everything the command said. Nothing was changed.
 
+> [!note] Picture: paperboat-launcher-refusal
+> **Shows:** the details of a refused change.
+> **State:** the add of a Python package refused, because it would change the version of one that is installed; Details pressed.
+> **Crop:** the dialog.
+> **Alt:** A dialog with the full reason of a refusal, tagged nothing was changed.
+> **Caption:** The whole answer of the command.
+
 ## Runtimes
 
 The list at the left is the runtime catalog: for each runtime, where it runs and how many run, or **Pull**. **Where runtimes run** lists the backends. When podman has no machine on a Mac, a key makes one.
@@ -131,11 +155,13 @@ The list at the left is the runtime catalog: for each runtime, where it runs and
 | Image | Reference, digest, signature, protocol, modes, limits, backends, the isolation list, package volumes with **Remove unused** |
 | Events | Started, stopped, pulled, failed and other events |
 
-> [!note] Screenshot placeholder: paperboat-launcher-runtimes
-> **Shows:** the Runtimes page with the Julia runtime chosen, on Running.
-> **State:** one Julia session running.
-> **Label:** 1 the runtime list; 2 the tabs; 3 the running instance; 4 Interrupt the kernel; 5 Logs; 6 Where runtimes run.
-> **Crop:** whole window 1440x900. Light and dark.
+> [!note] Picture: paperboat-launcher-runtimes
+> **Shows:** the Runtimes page on Image.
+> **State:** the Julia runtime chosen, downloaded, one session running; the tab Image.
+> **Labels:** 1 the runtimes, 2 the tabs, 3 the image, 4 the sandbox, 5 where runtimes run.
+> **Crop:** the whole window.
+> **Alt:** The Runtimes page with the list of runtimes and the image of Julia.
+> **Caption:** What Paperboat knows about the image it runs Julia in.
 
 ## Hubs
 
@@ -149,11 +175,13 @@ The head has **Use this hub**, **Disconnect (use this machine)** and, when an ap
 
 The Hubs window also opens over an app's window, from the app's hub key. **Use this hub**, a double click or {kbd}`Enter` moves that window to the chosen hub in the same app, after the app asks about unsaved work. A change to or from a remote hub opens a new window.
 
-> [!note] Screenshot placeholder: paperboat-launcher-hubs
-> **Shows:** the Hubs window on the Overview tab of a local hub.
-> **State:** a hub with a few notes and scripts, one version saved.
-> **Label:** 1 the hub list; 2 New, Add and Connect keys; 3 the tabs; 4 Use this hub; 5 the file-type chart.
-> **Crop:** the Hubs window. Light and dark.
+> [!note] Picture: paperboat-launcher-hubs
+> **Shows:** the Hubs window with its parts numbered.
+> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make, in use, on the tab Overview; a second hub **Tank Lab**; one remote hub `Furuta Lab (lab server)`.
+> **Labels:** 1 the keys that make or add a hub, 2 the hubs, 3 the tabs, 4 Use this hub or Close hub, 5 Commands.
+> **Crop:** the Hubs window.
+> **Alt:** The Hubs window with local and remote hubs, and the overview of Furuta Lab.
+> **Caption:** The Hubs window.
 
 ## New hub
 
@@ -180,12 +208,6 @@ A remote hub has **Forget…** instead. It removes the saved address from your c
 ## Console
 
 A command line that takes every `paperboat` command. {kbd}`Tab` completes, {kbd}`↑` and {kbd}`↓` go through the history, {kbd}`Esc` clears and **Run** runs. `clear` empties it. With a local hub in use, `package install`, `package status` and `runtime ps` act on it; your installed packages are the same everywhere. With a remote hub, only commands that read run.
-
-> [!note] Screenshot placeholder: paperboat-launcher-console
-> **Shows:** the Console page with one command and its output.
-> **State:** `app list` has been run.
-> **Label:** 1 the command line; 2 Run; 3 the output.
-> **Crop:** whole window 1440x900. Light and dark.
 
 ## Restart for an update
 

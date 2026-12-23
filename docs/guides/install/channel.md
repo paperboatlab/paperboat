@@ -2,6 +2,13 @@
 
 Do this to try the next version early, or to go back to tested versions only.
 
+> [!note] Picture: paperboat-channel-settings
+> **Shows:** the Launcher page of the Settings, with the update channel.
+> **State:** Settings opened with Ctrl , on the page Launcher; Automatic updates on Check and ask; Update channel on Release.
+> **Crop:** the Settings dialog.
+> **Alt:** The Settings dialog on its Launcher page: Automatic updates, Update channel and Version.
+> **Caption:** The update channel applies to Paperboat and to every app.
+
 ## Steps
 
 1. In the Launcher, press {kbd}`Ctrl ,`.

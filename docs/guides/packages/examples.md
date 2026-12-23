@@ -2,6 +2,20 @@
 
 Examples come with apps and packages. Use one to see how something works.
 
+> [!note] Picture: paperboat-examples-search
+> **Shows:** the command search of an app, listing examples.
+> **State:** Julix on its Start page; Ctrl K pressed and `example` typed; `paperboat-examples` installed, so that its examples are listed.
+> **Crop:** the search dialog with a margin of the dimmed window.
+> **Alt:** The command search of Julix with a list of examples.
+> **Caption:** Examples of every app are listed. One of another app opens there.
+
+> [!note] Picture: paperboat-examples-copy
+> **Shows:** an example open in its app, with the line that offers a copy.
+> **State:** the example 02 Notebook open in Julix, not run.
+> **Crop:** the top of the window: the bar, the line at the top and the first lines of the script.
+> **Alt:** Julix with an example, and a line above it that says it is read-only, with the key Copy to a folder….
+> **Caption:** An example is read-only until you copy it.
+
 ## Steps
 
 1. In an app, press {kbd}`Ctrl K`.

@@ -1,6 +1,14 @@
-# Make a package from your files
+# Make a package
 
 Use this to reuse your own scripts, models or blocks, or to share them.
+
+> [!note] Picture: paperboat-make-dialog
+> **Shows:** the dialog Make a package.
+> **State:** the hub **Furuta Lab** chosen; `arm-motor/design.jl` and `arm-motor/ArmMotor.mo` chosen, a `.csv` greyed; the name `lab-tools`; Install it for me now on.
+> **Labels:** 1 where the files are, 2 the files, 3 the name, 4 the licence, 5 what it becomes.
+> **Crop:** the dialog.
+> **Alt:** The dialog with a list of files, a name, a licence and the list It becomes.
+> **Caption:** It becomes says what the files turn into: a Julia package and a Modelica library.
 
 ## Steps
 
@@ -13,12 +21,6 @@ Use this to reuse your own scripts, models or blocks, or to share them.
 ## What you see when it worked
 
 The package folder is made. With install on, a notification offers **Save as .pbpkg**, one file to share.
-
-> [!note] Screenshot placeholder: paperboat-make-dialog
-> **Shows:** the Make a package dialog.
-> **State:** a folder with two .jl files and one .csv is chosen; the name is my-tools; Install it for me now is on.
-> **Label:** 1 the folder; 2 the file list with the greyed .csv; 3 Name; 4 License; 5 It becomes.
-> **Crop:** the dialog. Light and dark.
 
 ## Variations
 

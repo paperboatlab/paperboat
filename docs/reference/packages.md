@@ -1,4 +1,4 @@
-# Package behaviour
+# Packages
 
 What happens when packages change. The commands are in [Commands](commands.md#packages).
 

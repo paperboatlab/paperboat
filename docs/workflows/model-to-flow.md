@@ -1,6 +1,20 @@
-# From a model to a flow
+# Run a model from Articula in a flow
 
 Use this to run an Articula model as a block in a Simplicial flow. You need Articula and Simplicial installed, and podman or docker, which builds the station.
+
+> [!note] Picture: paperboat-model-to-flow-result
+> **Shows:** the finished flow, running.
+> **State:** the files of this page in the hub **Furuta Lab**; `arm-motor/speed.psf` open in Simplicial and run for ten seconds; the Board with the plot of the speed and the knob for the set point beside the Flow.
+> **Crop:** 16:10, the whole window.
+> **Alt:** Simplicial with a flow of a step, the motor from Articula and a plot of its speed.
+> **Caption:** The motor is Articula's model. Simplicial drives it and plots its speed.
+
+> [!note] Picture: paperboat-model-to-flow-export
+> **Shows:** the export of the model as a station.
+> **State:** Articula on `arm-motor/ArmMotor.mo`; Ctrl E pressed, Station chosen under For Paperboat.
+> **Crop:** the dialog.
+> **Alt:** Articula's export dialog with Station chosen and the parameters that go with it.
+> **Caption:** The export writes one file, which Simplicial opens.
 
 ## Steps
 

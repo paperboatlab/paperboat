@@ -1,5 +1,12 @@
 # Get back what you deleted
 
+> [!note] Picture: paperboat-trash-dialog
+> **Shows:** the Trash dialog of an app.
+> **State:** Julix on the folder `pendulum`; two files moved to the trash, `old-fit.jl` from the top folder and `noise.csv` from `data`.
+> **Crop:** the dialog.
+> **Alt:** The Trash dialog with two files, where each was, and the keys Restore and Delete forever.
+> **Caption:** Each row says where the file was, when it went and which app moved it.
+
 ## Steps
 
 1. Open Files.
@@ -9,12 +16,6 @@
 ## What you see when it worked
 
 It is back where it was. If another file has the name now, it comes back as *name (restored)*.
-
-> [!note] Screenshot placeholder: paperboat-trash-dialog
-> **Shows:** the Trash dialog of an app in a folder.
-> **State:** two files moved to the trash in this session.
-> **Label:** 1 a row with its old place; 2 Restore; 3 Delete forever; 4 Empty trash.
-> **Crop:** the dialog. Light and dark.
 
 ## Variations
 

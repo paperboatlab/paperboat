@@ -1,6 +1,13 @@
-# A hub with history
+# Make a hub and go back in its history
 
 In this tutorial you make a hub, write a note in it, change the note and get the old one back. It takes about ten minutes. You need Malachite installed: it is the app that records a hub's versions.
+
+> [!note] Picture: paperboat-hub-with-history-result
+> **Shows:** the history of the note after the last step.
+> **State:** the hub `Tank study` after the steps of this page: four versions of `levels.md`, the newest one the restore; the Hubs window on the History tab.
+> **Crop:** 16:10, the Hubs window over the Launcher.
+> **Alt:** The History tab with four versions of a note, the newest one restored from the second.
+> **Caption:** At the end of this page: the note is back as it was, and nothing in between is lost.
 
 ## Make the hub
 

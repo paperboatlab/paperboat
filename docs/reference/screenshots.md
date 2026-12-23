@@ -2,6 +2,13 @@
 
 Every app and the Launcher can capture its own window, mark it up and copy or save it. A mark put on a part of the window stays with that part, so a screenshot can be taken again later with its marks in place. The steps are in [Take a screenshot](../guides/organise/screenshot.md).
 
+> [!note] Picture: paperboat-screenshots-marks
+> **Shows:** one picture with every kind of mark.
+> **State:** the Julix window with the example 02 Notebook run; on it a number, a letter, an arrow, a box, a text, a focus, a redaction and a pen stroke, spread so that none covers another; saved, so that the result shows and not the annotate window.
+> **Crop:** 16:10, the result.
+> **Alt:** A picture of Julix with a number, a letter, an arrow, a box, a text, a dimmed surrounding, a blacked-out line and a pen stroke.
+> **Caption:** Every kind of mark in one picture.
+
 ## Commands
 
 In the **View** menu (**Launcher** in the Launcher) and the command search:

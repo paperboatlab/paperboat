@@ -2,6 +2,13 @@
 
 Use the terminal interface to work by keyboard with the same commands, with completion and a status line.
 
+> [!note] Picture: paperboat-terminal-ui-packages
+> **Shows:** the full-screen Packages view.
+> **State:** a terminal of 100 columns; `/packages` run, the tab Installed, `julixplot` chosen.
+> **Crop:** the terminal window.
+> **Alt:** The Packages view in a terminal, with tabs, a list and the detail of one package.
+> **Caption:** The line at the foot shows the keys that work on the chosen package.
+
 ## Before you start
 
 It needs Node.js 22.18 or newer on your `PATH`. With no `node` there, `paperboat` prints its commands instead.

@@ -1,4 +1,4 @@
-# With other apps
+# What goes from app to app
 
 What Paperboat takes from each app and gives to it.
 

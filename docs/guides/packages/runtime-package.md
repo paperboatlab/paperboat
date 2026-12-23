@@ -2,6 +2,20 @@
 
 Use this when your code needs a library.
 
+> [!note] Picture: paperboat-runtime-package-search
+> **Shows:** the search for a Julia package.
+> **State:** the Runtimes page, Julia chosen, the tab Packages; `ControlSystems` typed in Search Julia packages, the result ControlSystemsBase opened so that its versions show.
+> **Crop:** the page without the rail and the bar.
+> **Alt:** The Packages tab of Julia with a search and a card to add ControlSystemsBase.
+> **Caption:** Choose a version, or keep the newest.
+
+> [!note] Picture: paperboat-runtime-package-offer
+> **Shows:** the offer to install a Paperboat package that brings the Julia package.
+> **State:** `JulixPlot` searched and Add pressed, while the package `julixplot` isn't installed.
+> **Crop:** the dialog.
+> **Alt:** A dialog that offers the package julixplot and lists what it brings.
+> **Caption:** When a Paperboat package has what you ask for, the Launcher offers it with everything it brings.
+
 ## Steps
 
 1. Open **Runtimes** in the Launcher.

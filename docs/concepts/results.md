@@ -1,4 +1,4 @@
-# Results
+# Results files
 
 A `.pbr` file holds the results of one run: its signals, events, parameters and log, and what made it. It is a zip of plain text whose parts read the same when unzipped in a folder.
 

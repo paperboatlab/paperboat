@@ -2,6 +2,13 @@
 
 Use the **Apps** page when you want to open, update or remove an app.
 
+> [!note] Picture: paperboat-manage-apps-more
+> **Shows:** the card of an installed app with its More menu open.
+> **State:** Julix installed and running; the More key of its card pressed, so that the menu shows Release notes, Install from a folder… and Uninstall Julix (your projects stay).
+> **Crop:** the card with its menu.
+> **Alt:** The card of Julix, marked running, with the More menu open.
+> **Caption:** What you need less often is in the More menu of a card.
+
 ## Steps
 
 1. Press {kbd}`Alt 1` for **Apps**.

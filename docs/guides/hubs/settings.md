@@ -2,6 +2,13 @@
 
 Change how long a hub keeps history, its author and what it leaves out of the history.
 
+> [!note] Picture: paperboat-hub-settings-tab
+> **Shows:** the Settings tab of a hub.
+> **State:** the hub **Furuta Lab**: Author Mei, Keep versions on 1 year, `*.log` and `build/` in Leave out.
+> **Crop:** the Hubs window.
+> **Alt:** The Settings tab with Author, Keep versions and Leave out, and the keys Rename, Move and Remove from the list.
+> **Caption:** The settings belong to the hub, so they travel with its folder.
+
 ## Steps
 
 1. Open the Hubs window and choose the hub.

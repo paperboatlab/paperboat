@@ -1,15 +1,28 @@
 # Simplicial
 
-Build a model as a block diagram, run it, watch and tune it. Its blocks come from stations and toolkits. It works with stations (`.pst`) and toolkits.
+Build a system as a block diagram, run it, and tune it while it runs.
 
-## Get it
+A diagram is called a flow: blocks for signals, controllers and plants, with wires between them. It runs in a station, a program in C++, Python or Julia that holds the parts you write yourself, such as the physics of a machine. While the flow runs you turn knobs and watch plots on its Board. Blocks for a field, such as control or image processing, come in toolkits that you add as packages.
 
-Press **Install** on its card in the Launcher, or run `paperboat app install simplicial` ([Install an app](../guides/install/add-an-app.md)).
+> [!note] Picture: paperboat-examples-cart-pole
+> **Shows:** the same picture as in [[tutorials/index|Tutorials and examples]].
+> **Crop:** the whole window.
+> **Alt:** Simplicial with the cart-pole on its Board: the cart, the pole and plots of the angle and the force.
+> **Caption:** The example 02 Cart-Pole: a controller keeps the pole upright while its gains can be changed.
+
+## Its files
+
+| File | What it is |
+| --- | --- |
+| `.psf` | A flow |
+| `.pst` | A station with its flow, in one file |
 
 ## Its guide
 
-- [Simplicial's guide](pb:simplicial/index)
+- [Simplicial overview](pb:simplicial/index)
+- [Getting started with Simplicial](pb:simplicial/getting-started)
 
 ## See also
 
-- [With other apps](../with-other-apps.md)
+- [[guides/install/add-an-app|Install an app]]
+- [[workflows/model-to-flow|Run a model from Articula in a flow]]

@@ -1,4 +1,4 @@
-# Building from source
+# Build from source
 
 What you need to build the platform and check it from a checkout. The full list, with the other repositories, is in [docs/building.md](https://github.com/paperboatlab/paperboat/blob/main/docs/building.md).
 

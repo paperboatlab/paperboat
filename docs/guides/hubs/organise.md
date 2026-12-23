@@ -2,6 +2,13 @@
 
 Paperboat knows a hub by the id in its settings, not by its place, so you can do all three safely.
 
+> [!note] Picture: paperboat-hub-remove-dialog
+> **Shows:** the question before a hub leaves the list.
+> **State:** the hub **Furuta Lab**, which has the package `lab-tools` in its `packages/` folder, installed; Remove from the list pressed.
+> **Crop:** the dialog.
+> **Alt:** The dialog Take Furuta Lab off the list?, which names the package that goes with it.
+> **Caption:** The folder and its files stay. Only packages that came with this hub are offered for removal.
+
 ## Steps
 
 1. Open the Hubs window and choose the hub.

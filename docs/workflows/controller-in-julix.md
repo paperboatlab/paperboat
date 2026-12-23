@@ -2,6 +2,20 @@
 
 Use this to take a model's linear form to Julia, design a state-feedback gain there, and put the gain back into the model.
 
+> [!note] Picture: paperboat-controller-in-julix-result
+> **Shows:** the script and the step response of the controlled motor.
+> **State:** the files of this page in the hub **Furuta Lab**; `arm-motor/design.jl` run in Julix, its figure shown large.
+> **Crop:** 16:10, the whole window.
+> **Alt:** Julix with the design script and a figure: the speed of the motor with and without the controller.
+> **Caption:** The gain is computed in Julia from the model that Articula made linear.
+
+> [!note] Picture: paperboat-controller-in-julix-variable
+> **Shows:** a block of the flow that takes its gain from Julix.
+> **State:** Julix open on the hub with `design.jl` run; Simplicial on `arm-motor/speed.psf`, running; the controller block chosen, its gain bound to `K` under From Julix.
+> **Crop:** the Flow and the properties of the block.
+> **Alt:** Simplicial with the controller block chosen and its gain taken from Julix.
+> **Caption:** Run the script again and the flow has the new gain.
+
 ## Before you start
 
 You need Articula and Julix on the same folder or hub, and a model with at least one state, one input and one output. This page takes it to be a model `Plant` saved in the top folder; use your model's name instead.

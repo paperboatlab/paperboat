@@ -2,6 +2,13 @@
 
 A station is a block of code that Simplicial runs. Use the **Stations** page to make one, check it, build it and pack it into a `.pst` file.
 
+> [!note] Picture: paperboat-stations-check
+> **Shows:** a station of the hub after a check.
+> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make in use; the Stations page, the station `armmotor.pst` chosen, Check pressed and passed.
+> **Crop:** the page without the rail and the bar.
+> **Alt:** The Stations page with the stations of the hub at the left and one that passed its check at the right.
+> **Caption:** The check of a station that Articula exported.
+
 ## Steps
 
 1. Open **Stations** in the rail.

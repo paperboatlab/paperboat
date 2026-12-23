@@ -1,21 +1,42 @@
 # Use the Launcher
 
-The Launcher is where you install and open apps and see what runs on your computer. These tasks use its pages.
+Open apps, and see and manage everything Paperboat runs on your computer.
 
-## Tasks
+The Launcher is Paperboat's own window, and its rail has five pages. **Apps** installs and opens the apps, and lists the sessions that are open: a session is one app running on one folder. **Runtimes** shows the Julia, Python and OpenModelica that do the computing. **Stations** lists the programs that Simplicial's diagrams run in. **Packages** has the toolkits, libraries and examples, which have [[guides/packages/index|pages of their own]]. **Console** takes any `paperboat` command.
+
+You can close the Launcher while you work. The apps keep running without it, and it shows them again when you open it.
+
+> [!note] Picture: paperboat-launcher-commands
+> **Shows:** the command search over the Launcher, with a few letters typed.
+> **State:** the four apps installed, nothing running; Ctrl K pressed and `run` typed, so that pages and commands about runtimes are listed.
+> **Crop:** the search dialog with a margin of the dimmed page around it.
+> **Alt:** The Launcher's command search, listing pages and commands that match "run".
+> **Caption:** Ctrl K goes to a page or runs a command from a few letters.
+
+## Topics
+
+### Apps
 
 ```toctree
-[[guides/launcher/manage-apps|Manage apps: install, open, update and remove]]
-[[guides/launcher/sessions|See and stop what runs: sessions, logs, runtimes]]
-[[guides/launcher/runtimes|Manage runtimes: pull images, interrupt a kernel, free disk space]]
-[[guides/launcher/stations|Manage stations: make, check, build and pack stations]]
-[[guides/launcher/console|Run a command in the Console: any paperboat command without a terminal]]
+[[guides/launcher/manage-apps|Manage apps: open, update and remove them]]
+[[guides/launcher/sessions]]
 ```
 
-## Reference
+### Runtimes and stations
 
-- [The Launcher](../../reference/launcher.md): every page and dialog.
+```toctree
+[[guides/launcher/runtimes|Manage runtimes: Julia, Python and OpenModelica]]
+[[guides/launcher/stations|Manage stations: check, build and pack them]]
+```
 
-## See also
+### Commands
 
-- [Guides](../index.md)
+```toctree
+[[guides/launcher/console]]
+```
+
+## Related information
+
+- [[reference/launcher|The Launcher]]: every page and dialog, part by part
+- [[concepts/sessions|Sessions]] and [[concepts/runtimes|runtimes]]: what runs when an app is open
+- [[guides/terminal/index|Use the terminal]]: the same without a window

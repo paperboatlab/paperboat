@@ -2,6 +2,13 @@
 
 Make one hub for each project, when you want its history and one place for every app.
 
+> [!note] Picture: paperboat-create-hub-dialog
+> **Shows:** the New hub dialog over the Hubs window.
+> **State:** Malachite installed; the Hubs window open, New hub… pressed, `Furuta Lab` typed as the name.
+> **Crop:** the dialog with a margin of the Hubs window.
+> **Alt:** The New hub dialog with the name Furuta Lab.
+> **Caption:** The name is what the apps show. The folder is made in Documents.
+
 ## Before you start
 
 Hubs come with Malachite: install it first ([Install an app](../install/add-an-app.md)).

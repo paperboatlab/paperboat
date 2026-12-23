@@ -2,6 +2,20 @@
 
 Share a hub when someone else should use it from their browser. It is served on this computer only, on `127.0.0.1:30470`, with one sign-in.
 
+> [!note] Picture: paperboat-share-sign-in
+> **Shows:** what a guest sees first in the browser.
+> **State:** a terminal has run `paperboat share` on the hub **Furuta Lab**; the address opened in a browser; `Mei` typed as the name, the code field filled (dots).
+> **Crop:** the sign-in form with a margin of the page.
+> **Alt:** A sign-in page with the fields for the developer code and a name.
+> **Caption:** The guest types the code you gave them, and the name the others see.
+
+> [!note] Picture: paperboat-share-hub
+> **Shows:** the shared hub in the browser after signing in.
+> **State:** as above, signed in as Mei; the page that lists the hub's apps.
+> **Crop:** the browser page.
+> **Alt:** The page of the shared hub Furuta Lab with its apps.
+> **Caption:** After signing in, the guest chooses an app. The files are yours, on your computer.
+
 ## Before you start
 
 You need Malachite and Simplicial installed, and Node.js 22.18 or newer. Julix and Articula are shared too if installed and their versions support sharing.
@@ -24,12 +38,6 @@ You need Malachite and Simplicial installed, and Node.js 22.18 or newer. Julix a
 ## What you see when it worked
 
 The page asks for the code and a display name, then shows the hub's apps. A sign-in lasts a week.
-
-> [!note] Screenshot placeholder: paperboat-share-terminal
-> **Shows:** a terminal after paperboat share, then the sign-in page in a browser.
-> **State:** a hub with Malachite and Simplicial shared, without --run-code.
-> **Label:** 1 the address; 2 the developer code; 3 the sign-in form.
-> **Crop:** the two windows side by side. Light and dark.
 
 ## Variations
 

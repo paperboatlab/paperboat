@@ -1,4 +1,4 @@
-# Writing docs
+# Write docs
 
 How the docs of the platform and every app are written and published.
 

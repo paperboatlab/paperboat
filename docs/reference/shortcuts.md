@@ -1,4 +1,4 @@
-# Shortcuts
+# Keyboard shortcuts
 
 The keys that are the same in every app, then the Launcher's own. Each app's own keys are in its guide. On a Mac press {kbd}`⌘` for {kbd}`Ctrl` and {kbd}`Option` for {kbd}`Alt`; {kbd}`` Ctrl ` `` keeps Control. Every window lists its keys in {menu}`Settings > Shortcuts`.
 

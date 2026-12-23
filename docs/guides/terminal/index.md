@@ -1,21 +1,36 @@
 # Use the terminal
 
-Everything the Launcher does, the `paperboat` command does with the same words. Run it with no arguments for the terminal interface.
+Do what the Launcher does by typing, and use Paperboat in scripts.
 
-## Tasks
+One command, `paperboat`, does everything the Launcher does and a little more. `paperboat app open julix` opens an app, `paperboat package install` adds a package, and `paperboat runtime ps` lists what is computing. The Launcher runs the same commands behind its keys, so the two always agree.
+
+Typed on its own, `paperboat` opens a terminal interface: a prompt that completes commands as you type and remembers them. It is handy on a computer you reach over SSH. In a script, add `--json` to get an answer a program can read.
+
+> [!note] Picture: paperboat-terminal-prompt
+> **Shows:** the terminal interface after one command.
+> **State:** a terminal of 100 columns, `paperboat` started, `/app list` run, then `/pack` typed so that the completion shows; the Julia runtime idle.
+> **Crop:** the terminal window.
+> **Alt:** A terminal with Paperboat's prompt, the list of apps above it and completions for "pack".
+> **Caption:** The terminal interface completes a command while you type it.
+
+## Topics
+
+### Commands
 
 ```toctree
-[[guides/terminal/command-line|Use the command line]]
-[[guides/terminal/terminal-ui|Use the terminal interface]]
-[[guides/terminal/check-results|Check a results file: .pbr files]]
-[[guides/terminal/build-module|Build a station module: a C++ station's station.wasm]]
+[[guides/terminal/command-line]]
+[[guides/terminal/terminal-ui]]
 ```
 
-## Reference
+### Files
 
-- [Commands](../../reference/commands.md)
-- [Messages of the command line](../../reference/messages/cli.md)
+```toctree
+[[guides/terminal/check-results]]
+[[guides/terminal/build-module]]
+```
 
-## See also
+## Related information
 
-- [Guides](../index.md)
+- [[reference/commands|Commands]]: every command with its options and an example
+- [[reference/messages/cli|Messages of the command line]]
+- [[guides/launcher/console|Run a command in the Console]]: the same commands inside the Launcher
