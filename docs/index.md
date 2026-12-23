@@ -19,17 +19,3 @@ Paperboat and the apps are free and open source, and free to use for any work. T
 ## See also
 
 - [Getting started](getting-started.md)
-
-```toctree
-[[getting-started]]
-[[tutorials/index]]
-[[workflows/index]]
-[[guides/index]]
-[[concepts/index]]
-[[reference/index]]
-[[apps/index]]
-[[with-other-apps]]
-[[troubleshooting]]
-[[release-notes]]
-[[develop/index]]
-```

@@ -2,3 +2,5 @@
 title = "Paperboat docs"
 icon = "icon.png"
 margin = "fill"
+# the hub opens on Getting started, never on a contents page (owner)
+start = "getting-started.md"

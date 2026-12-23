@@ -6,6 +6,8 @@ Do this once, on a computer that runs Fedora, Ubuntu or Debian on x86_64.
 
 Check [What you need](../../reference/requirements.md). Fedora 40 and 41, Ubuntu and Debian ship a Node.js older than 22.18, which Malachite, Julix and the terminal interface need. For those, the steps below add [NodeSource's](https://nodesource.com/) repository first. Its setup script runs as root: to read it first, download it and then run it with `sudo bash`.
 
+Fedora 42 and newer already have Node.js 22.18. The packages recommend `nodejs` (dnf and apt install it unless told not to) and require git, and suggest podman without requiring it. A release's three packages must come from the same release.
+
 ## Steps
 
 1. Download the three packages of one release, `paperboat-cli`, `paperboat-devel` and `paperboat-launcher`, from the [download page](https://paperboatlab.org/download/) or the [releases page](https://github.com/paperboatlab/paperboat/releases).

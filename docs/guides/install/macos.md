@@ -30,6 +30,8 @@ The package and the disk image are not notarized. Files you download in a browse
    paperboat runtime machine init
    ```
 
+Only files downloaded in a browser are quarantined; files fetched with `curl`, `gh release download` or `paperboat update` are not, and the `xattr` lines are safe on either. git comes with Xcode's command line tools (`xcode-select --install`) or `brew install git`.
+
 ## What you see when it worked
 
 **paperboat-launcher** opens from Applications, and `paperboat about` prints the version.

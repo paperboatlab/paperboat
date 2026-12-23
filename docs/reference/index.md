@@ -8,6 +8,8 @@ Every part of the window, key, setting, command, file and message, in a fixed or
 - [Settings](settings.md)
 - [Commands](commands.md): the whole command line.
 - [File formats](formats.md)
+- [Package behaviour](packages.md): locking, indexes, open apps, hubs.
+- [Screenshots](screenshots.md): the capture dialog, the tools, saving and the scene file.
 - [Messages](messages/index.md)
 - [What you need](requirements.md)
 
@@ -22,6 +24,8 @@ Every part of the window, key, setting, command, file and message, in a fixed or
 [[settings]]
 [[commands]]
 [[formats]]
+[[packages]]
+[[screenshots]]
 [[messages/index]]
 [[requirements]]
 ```

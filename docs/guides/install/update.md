@@ -28,6 +28,12 @@ Do this to get the newest version on your channel.
 - **Restart later.** **When none run** waits until the last running app and runtime have ended. **Cancel** keeps the old Launcher open.
 - **Dev channel.** Paperboat has no packaged build of its main branch. The key names the newest commit and opens it on GitHub; build it from a checkout ([Building](../../develop/building.md)).
 
+## The daemon after an update
+
+The running `paperboatd` of the old version is restarted for you when nothing runs in it: by the update, by the package's install script, by the next `paperboat` command or by the daemon once its runtimes end. While a runtime runs in it, it keeps serving the old version and `paperboat` says so in one line on each command (`paperboat daemon status` and `paperboat about` too). `paperboat daemon stop` restarts it and ends its runtimes.
+
+`paperboat update --install` also checks each file against GitHub's digest or `SHA256SUMS`, asks first (`--yes` answers), and asks for your password once. It updates an installed Paperboat only; a build from source updates its checkout. A dismissed password prompt cancels with nothing changed.
+
 ## If it doesn't work
 
 - The CLI is older than the Launcher: a notification offers **Update the CLI**.

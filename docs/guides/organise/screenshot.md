@@ -32,4 +32,4 @@ The picture is on the clipboard, or in `screenshots/` of the open folder with a 
 
 ## See also
 
-- [Commands](../../reference/commands.md)
+- [Screenshots](../../reference/screenshots.md)

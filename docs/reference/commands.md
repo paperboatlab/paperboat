@@ -122,6 +122,43 @@ An installed app can add commands of its own, such as Simplicial's `station` com
 | `share <hub folder> [--run-code]` | Serve a shared hub on loopback with one sign-in for its apps. `--run-code`: Guests may run code: Julia and Modelica, any code on this computer, as your user. |
 | `help [<command>]` | Every command, or one in detail. |
 
+## Notes on commands
+
+- Words that no command has are refused with the words that can follow, for example `no command 'package folders'`.
+- `app list` says where each app came from: its index (signed or not), your checkout, a file or folder (unverified), else its repository's address.
+- `app open --start` (what the desktop entry runs) opens the window the app already has, else its Start page; a folder given with it wins.
+- `app update` also installs again, for the new version, the app packages of the app's kinds ([Package behaviour](packages.md#app-updates-and-toolkits)).
+- `example list` lists your packages' examples (`<package>/<example>`) and paperboat-examples'; `--index` adds those of packages you do not have, each with the package to install. `example open` of one of those offers to install it (with `--json` it says the command).
+- `package search` matches names, descriptions and the names and descriptions of app packages.
+- `package add` with `<git url>@<tag>` pins the commit the tag names; `--dry-run` checks and adds nothing.
+- `addon kinds --json` gives each kind's `make`: the file endings `package make` turns into it.
+- `hub list --json` marks a hub that cannot be used with `missing: true`; `notHub: true` or `problem` say why, else its folder is gone.
+- `hub restore` keeps the current version too.
+
+## Commands Simplicial adds
+
+Installed, Simplicial adds these groups.
+
+| Command | What it does |
+| --- | --- |
+| `station list [--source all\|toolkit\|installed\|built-in]` | Station projects you can run |
+| `run <station> [--port <n>] [--no-build] [--clean] [--time <s>] [--var <k>=<v>]` | Build if needed, start, and open in Simplicial |
+| `run <flow.psf> [--results <file.pbr>] [--verbose]` | Run a flow once without a window; `--results` writes its results |
+| `build <station> [--clean]` | Compile a C++ station |
+| `deps install <station>` | Where a Python or Julia station's packages go |
+| `check <station> [--fast]` | Verify a station: manifest, catalog, smoke and golden |
+| `pack <station>` | Write a portable `.pst` |
+| `new <name> --cpp\|--python\|--julia` | Create a station that passes check |
+| `open <file.pst\|file.psf\|folder> [--run]` | Open a station package, project or folder; `--run` runs a flow once |
+| `station uninstall <station>` | Remove an installed station |
+| `toolkit blocks <toolkit> [--kind flow\|station\|board\|analysis]` | The blocks a toolkit adds |
+| `toolkit install <toolkit>[@<version>]\|<git url>\|<folder>` | Build and install a toolkit as a plugin |
+| `toolkit update <toolkit>\|--all` | Update one toolkit or all |
+| `toolkit uninstall <toolkit>` | Remove a toolkit and its blocks |
+| `library list [--json]` | The subsystems packages put on the library shelf |
+| `library install <package> --path <folder>` | Put a folder's `.pss` files on the shelf |
+| `library uninstall <package>` | Take a package's subsystems off the shelf |
+
 ## Terminal interface only
 
 | Command | What it does |

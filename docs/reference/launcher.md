@@ -26,6 +26,10 @@ When you give the Launcher a `.pbr` file (**Open with**, or `paperboat-launcher 
 > **Label:** 1 the hub pill; 2 Check for updates; 3 the bell; 4 the rail pages; 5 Commands; 6 Settings; 7 Help; 8 About.
 > **Crop:** whole window 1440x900. Light and dark.
 
+**The bell** keeps what happened: an app started, an install that failed and every package change. A notification of a message has **Learn more**, which opens its entry in [Messages](messages/index.md).
+
+Handed a `.pbr` file, the Launcher opens it in the app that wrote it; a script's results open in Julix. With no app installed that shows results, a notification says there is no app to open it in.
+
 ## About Paperboat
 
 The versions of the Launcher, the command line and `paperboatd` (*not running* when it isn't), the repository, the credits and **Check for updates**.
@@ -35,6 +39,8 @@ The versions of the Launcher, the command line and `paperboatd` (*not running* w
 One card for each app, and the sessions that run now. The head shows the hub in use, how many apps there are and how many are installed, and when the indexes were last read.
 
 **Card states:** installed, running (with its port), in the index, available, no release yet, no build.
+
+An app is a package: the cards are the apps of your indexes, those installed and those of Paperboat's own list. An app has its own mark, else the icon from its `app.toml`, else Paperboat's. The package row also says what comes with it: the packages the app pins (*brings julixplot*), else its app packages or examples. An app from another publisher comes only from a file or folder. An app from your checkout updates with your git, not the index, so it has no **Update**. An address link opens the repository in a browser.
 
 **Card rows:**
 
@@ -68,7 +74,7 @@ A station's detail has **Check**, **Build** (C++ only), **Pack…**, **Rename…
 
 ## New station
 
-**New station…** asks for a name and a language (**C++**, **Python** or **Julia**), then for the folder. With a local hub in use it is **New hub station (.pst)**: a path, `stations/` by default.
+**New station…** asks for a name and a language (**C++**, **Python** or **Julia**), then for the folder. The new station passes check as it is. With a local hub in use it is **New hub station (.pst)**: a path, `stations/` by default.
 
 ## Rename a station
 
@@ -80,15 +86,17 @@ A station's detail has **Check**, **Build** (C++ only), **Pack…**, **Rename…
 
 ## Packages
 
-The packages you have and the ones your indexes offer. The tabs:
+The packages you have and the ones your indexes offer, of every kind. Changes are the command line's own, so a terminal does the same. One change runs at a time; browsing never waits for a change or an index. The tabs:
 
 | Tab | What it lists |
 | --- | --- |
-| Installed | Your packages, grouped by where they come from |
+| Installed | **Your apps**, **Installed by you**, **From your hubs** (*unverified*, *updates with the hub*) and **Comes with your apps** (marked *with* the app: no **Remove** or **Update**) |
 | Available | Every package in the indexes, with search over packages and examples |
 | Updates | Installed packages with a newer version |
 | Waiting | App packages that wait for the app or runtime that takes their kind |
 | Developer | **Doctor** (**Check again**, **Repair**), loose app packages (**Remove**) and the kinds |
+
+**Update all** does not update packages that come with an app. A package's detail also shows its icon, licence, where each part goes and its dependencies. Behaviour of changes: [Package behaviour](packages.md).
 
 The bar has **Install from Git or disk…**, **Make a package…** and **Update all**. The foot shows the state of the index and **Update index**.
 
@@ -181,7 +189,7 @@ A command line that takes every `paperboat` command. {kbd}`Tab` completes, {kbd}
 
 ## Restart for an update
 
-After new packages are installed, **Restart for Paperboat X** lists what a restart would end. **Restart now** ends it, **When none run** waits, **Cancel** (the default) keeps the old Launcher open.
+After new packages are installed, **Restart for Paperboat X** lists what a restart would end: running apps and runtimes, and `paperboatd` when it still runs the version before. **Restart now** ends it, **When none run** waits, **Cancel** (the default) keeps the old Launcher open.
 
 ## See also
 

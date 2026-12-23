@@ -19,6 +19,7 @@ A package brings toolkits, Julia or Python packages, Modelica libraries, example
 
 ## Reference
 
+- [Package behaviour](../../reference/packages.md)
 - [Package commands](../../reference/commands.md#packages)
 - [Writing a package](../../develop/packages.md)
 

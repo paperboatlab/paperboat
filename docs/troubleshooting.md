@@ -14,6 +14,7 @@ A symptom, its cause and the fix. What a message says is in [Messages](reference
 | A command says another is running | One command changes packages at a time | Run it again when the other ends |
 | `paperboat` says `paperboatd` runs the version before | Something still runs in it | Stop sessions, or `paperboat daemon stop` |
 | A package install is refused | It would change a package you have | Read the reason; remove or replace the other |
+| A matplotlib or plotly figure does not show | Python figures are not shown | Use a Julia cell with JulixPlot |
 | A Julia package is not found after install | The session still holds the old one | Restart the session |
 | A toolkit does not load after an app update | It was built for the old version | `paperboat package doctor --fix`, or remove and install it again |
 | A hub says *Can't find the folder* | The folder moved | **Find folder…** |

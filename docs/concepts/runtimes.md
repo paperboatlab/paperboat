@@ -13,6 +13,7 @@ In a container, the same code meets the same versions on every computer, and it 
 - OpenModelica has no official Mac release: on a Mac it runs in a container. Its Mac pre-release builds ([openmodelica.org](https://openmodelica.org/download/download-mac/)) with Xcode's command line tools are the native way.
 - The first use of a runtime downloads its image.
 - Python packages are installed for you on this computer only.
+- Figures from Python (matplotlib, plotly) are not shown: the output says so. For plots, use a Julia cell with JulixPlot.
 
 | Runtime | Version | Default limits |
 | --- | --- | --- |

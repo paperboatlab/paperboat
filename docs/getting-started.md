@@ -68,6 +68,22 @@ You have Paperboat, one app and one runtime. Next:
 - [Make a hub](guides/hubs/create.md): keep your files with their history.
 - [Add a package](guides/packages/runtime-package.md): use a Julia or Python package.
 
+## All the documentation
+
+```toctree
+[[index]]
+[[tutorials/index]]
+[[workflows/index]]
+[[guides/index]]
+[[concepts/index]]
+[[reference/index]]
+[[apps/index]]
+[[with-other-apps]]
+[[troubleshooting]]
+[[release-notes]]
+[[develop/index]]
+```
+
 ## See also
 
 - [The Launcher](reference/launcher.md)
