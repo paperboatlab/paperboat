@@ -162,8 +162,9 @@ test('cards name their source and show their own or a generic app icon', async (
   await expect(mine).toContainText('updates with git, not the index');
   await expect(mine.locator('.af')).toContainText('Version'); // its Version row stays: your checkout
   await expect(mine.locator('.af')).toContainText('your checkout');
-  // the head counts the index's apps not installed (M1); the tests' index is a folder, never fetched, so no "read"
-  await expect(page.locator('.phead .count')).toContainText('9 apps · 3 installed · 1 in the index');
+  // the cards are the whole page: no strip of counts over them
+  await expect(page.locator('.acard')).toHaveCount(9);
+  await expect(page.locator('.phead')).toHaveCount(0);
   await expect(mine.getByRole('button', {name: /^Update/})).toHaveCount(0);
   await shot('cards');
 });
