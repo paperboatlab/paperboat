@@ -8,6 +8,12 @@ export function localDay(t: string): string {
   return d ? `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` : t.slice(0, 10);
 }
 
+/** How long something has been up: "just now", "12 min", "1 h 30 min". */
+export function age(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
 /** 2026-12-23 02:41, by this computer's clock. */
 export function localMinute(t: string): string {
   const d = read(t);

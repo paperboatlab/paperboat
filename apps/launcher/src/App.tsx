@@ -13,8 +13,8 @@ import {
   Key,
   Notifications,
   PaperboatLogo,
-  Pill,
   Rail,
+  RuntimesKey,
   Search,
   Segmented,
   SettingRow,
@@ -39,13 +39,15 @@ import {
 } from '@paperboatlab/ui';
 import {HubButton} from '@paperboatlab/ui/hub';
 import {useStore} from '@paperboat/client/react';
+import {runtimeRows} from './runtimesKey.ts';
 import type {Goto} from '../electron/bridge.ts';
 import {makeAct} from './act.ts';
 import {bridge} from './bridge.ts';
 import {Apps} from './Apps.tsx';
 import {useUpdates} from './Updates.tsx';
+import {VersionButton} from './VersionButton.tsx';
 import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
-import type {AutoUpdate} from './update.ts';
+import {lateWords, type AutoUpdate} from './update.ts';
 import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
 import {useScreenshot} from '@paperboatlab/ui/annotate';
 import {settingsIO} from './bridge.ts';
@@ -108,6 +110,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   } | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [settings, setSettings] = useState<string | null>(null); // the page Settings is open on
+  const toChannel = useRef(false); // Settings was opened by the channel part of the version button
   const notes = useToasts();
   const {toasts, show, dismiss} = notes;
   const act = useMemo(() => makeAct(client, show), [client, show]);
@@ -186,6 +189,17 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
       if (!seen.current.has(e)) seen.current.add(e), noteEvent(e, show, a => state.apps.find(x => x.name === a)?.label);
   }, [state.events, show, state.apps]);
 
+  // GitHub not answering the apps' release check goes to the bell, once until a check works (the cards keep what was read)
+  const late = lateWords(state.apps.find(a => a.stale)?.stale);
+  const toldLate = useRef(false);
+  useEffect(() => {
+    if (!late) toldLate.current = false;
+    else if (!toldLate.current) {
+      toldLate.current = true;
+      show(toast('launcher.msg.app-releases-late', {why: late}));
+    }
+  }, [late, show]);
+
   // what the main process says: a results file it couldn't open (electron/results.ts)
   useEffect(() => bridge().onSay((id, values) => void show(toast(id as MessageId, values))), [show]);
   // a second `paperboat launcher --page …` or `--hubs`: the running Launcher goes there
@@ -210,11 +224,22 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     {id: 'apps', label: 'Apps', icon: 'a-apps', count: state.sessions.length ? 'live' : undefined},
     ...(stations ? [{id: 'stations', label: 'Stations', icon: 'a-stations'} as RailItem] : []),
     {id: 'packages', label: 'Packages', icon: 'a-toolkits'},
-    {id: 'runtimes', label: 'Runtimes', icon: 'a-runtimes', count: state.instances.length || undefined},
+    {id: 'runtimes', label: 'Runtimes', icon: 'a-runtimes'},
     {id: 'console', label: 'Console', icon: 'a-console'},
   ];
   const pages = base.map((p, i) => ({...p, keys: `Alt ${i + 1}`}));
-  const checkUpdates = () => void updates.check(true);
+  const checkUpdates = () => void updates.check('asked');
+  const openChannel = () => {
+    toChannel.current = true;
+    setSettings('launcher');
+  };
+  // the channel's selector, with its ring; after the window took its own first focus, as a parent's effect does
+  useEffect(() => {
+    if (!settings || !toChannel.current) return;
+    toChannel.current = false;
+    const picked = document.querySelector<HTMLElement>('[aria-label="Update channel"] [aria-checked="true"]');
+    picked?.focus({focusVisible: true} as FocusOptions);
+  }, [settings]);
   const openAbout = () => (loadAbout(), setAboutOpen(true));
   const releaseNotes = releasePage(about?.release_page, PAPERBOAT_REPO); // the installed version's page on GitHub (#750)
   const openDocs = () => bridge().openDocs(about?.paperboat ?? PAPERBOAT_VERSION);
@@ -304,7 +329,12 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     return () => removeEventListener('keydown', onKey);
   }, [pages, about]);
 
-  const running = state.instances.filter(l => l.state === 'running' || l.state === 'starting').length;
+  const rows = runtimeRows(
+    state.instances,
+    state.runtimes?.runtimes ?? [],
+    a => state.apps.find(x => x.name === a)?.label ?? a,
+    scope.kind === 'remote' ? undefined : id => void act(`runtime interrupt ${id}`, `Interrupting ${id}`),
+  );
   return (
     <DocsScope docs={docsAt()}>
       <div className="win frame">
@@ -330,26 +360,15 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             />
           </div>
           <span className="bend">
-            {page === 'apps' && (
-              <>
-                {about && (
-                  <span className="tag launcher-version" data-bar-fold="1">
-                    paperboat {about.paperboat} · {about.channel}
-                  </span>
-                )}
-                <Key
-                  className="launcher-update"
-                  icon="cloud-download"
-                  title="Check for updates"
-                  aria-label="Check for updates"
-                  onClick={checkUpdates}
-                >
-                  <span className="bar-label">Check for updates</span>
-                </Key>
-              </>
-            )}
-            <span id="page-keys" className="page-keys" />
-            {page === 'runtimes' && <Pill state={running ? 'live' : 'idle'} label={running ? `${running} running` : 'nothing running'} />}
+            {page === 'apps' && <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />}
+            <RuntimesKey
+              name="Running runtimes" // the rail has the page called Runtimes
+              runtimes={state.runtimes ? rows : undefined}
+              scope={scope.kind === 'none' ? 'this computer' : 'this hub'}
+              error={state.errors.runtimes ?? state.errors.instances}
+              footer={state.runtimes && !rows.length ? <span>None running. An app starts one when it needs it.</span> : undefined}
+              onOpenChange={open => void (open && client.refresh({instances: true}))}
+            />
             <Notifications {...notes} />
             <WindowKeys />
           </span>

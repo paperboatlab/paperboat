@@ -131,4 +131,23 @@ std::string boot_id() {
   return id;
 }
 
+fs::path link_out(const fs::path& folder, const fs::path& rel) {
+  std::error_code ec;
+  const fs::path own = fs::canonical(folder, ec);
+  if (ec || rel.is_absolute()) return {};
+  fs::path at;
+  for (const fs::path& part : rel) {
+    at /= part;
+    // neither a plain file nor a plain folder: a symlink, or what a system has beside it (a Windows junction)
+    const fs::file_type type = fs::symlink_status(folder / at, ec).type();
+    if (type == fs::file_type::not_found) break;
+    if (type == fs::file_type::regular || type == fs::file_type::directory) continue;
+    const fs::path real = fs::canonical(folder / at, ec);
+    if (ec) return at;
+    const fs::path in = real.lexically_relative(own);
+    if (in.empty() || *in.begin() == "..") return at;
+  }
+  return {};
+}
+
 }  // namespace paperboat::paths

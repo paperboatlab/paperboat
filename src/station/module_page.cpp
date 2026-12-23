@@ -2,6 +2,7 @@
 #include "module_page.hpp"
 
 #include <paperboat/core/sample.hpp>
+#include <paperboat/paths.hpp>
 #include <paperboat/sha256.hpp>
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/system.h>
@@ -109,6 +110,26 @@ std::string read_file(const fs::path& path, const char* what) {
   std::ifstream in(path, std::ios::binary);
   if (!in) throw std::runtime_error(std::string("can't read the station's ") + what + " " + path.string());
   return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// A station's folder may have come with a hub: neither file is read through a link out of that folder. It is the nearest
+// one above the descriptor with a station.toml (a descriptor may lie in a folder of its own), else the descriptor's. A
+// module kept elsewhere (a read-only station's) is the caller's own.
+void refuse_links_out(const fs::path& wasm, const fs::path& descriptor) {
+  const fs::path file = fs::absolute(descriptor).lexically_normal();
+  fs::path folder = file.parent_path();
+  std::error_code ec;
+  for (fs::path at = folder; at != at.parent_path(); at = at.parent_path())
+    if (fs::is_regular_file(at / "station.toml", ec)) {
+      folder = at;
+      break;
+    }
+  for (const fs::path& f : {file, fs::absolute(wasm).lexically_normal()}) {
+    const fs::path rel = f.lexically_relative(folder);
+    if (rel.empty() || *rel.begin() == "..") continue;
+    if (const fs::path link = paths::link_out(folder, rel); !link.empty())
+      throw std::runtime_error((folder / link).string() + " is a link that leads out of the station's folder");
+  }
 }
 
 // The module stopped inside a call (a trap: out of bounds, unreachable, its stack), or Wasmtime refused the call.
@@ -888,6 +909,7 @@ std::map<std::string, std::vector<std::string>> schema_keys(const fs::path& app)
 }
 
 StationModule load(const fs::path& wasm, const fs::path& descriptor, const fs::path& cache_root) {
+  refuse_links_out(wasm, descriptor);
   StationModule m{.engine = module_cache::station_engine(), .module = nullptr, .descriptor = read_file(descriptor, "descriptor"),
                   // absolute: a bare "descriptor.toml" (run from the station's folder) has no parent, and the module
                   // would get no folder (QA of P8, B6: "cannot open beam.qp.json")
