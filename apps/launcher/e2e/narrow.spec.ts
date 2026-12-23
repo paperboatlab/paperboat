@@ -177,7 +177,7 @@ const barFaults = () =>
     const bar = document.querySelector('header.bar')!;
     const edges = bar.getBoundingClientRect();
     const parts = [
-      ...bar.querySelectorAll('.launcher-logo, .pb-hub-pill, .bend .tag, .bend .key, .bend .pill'),
+      ...bar.querySelectorAll('.launcher-logo, .pb-hub-pill, .bend .tag, .bend .key, .bend .pill, .bend .well-part'),
       ...document.querySelectorAll('.window-keys'),
     ].filter(e => e.checkVisibility() && e.getBoundingClientRect().width > 1);
     const name = (e: Element) => e.getAttribute('aria-label') || e.textContent?.trim() || String(e.getAttribute('class'));
@@ -234,14 +234,11 @@ test('the bar at the smallest width: its parts apart, the window keys and the be
     if (process.platform !== 'darwin')
       await expect(page.getByRole('group', {name: 'Window'}), `${name}: the window keys`).toBeInViewport({ratio: 1});
   }
-  // the version gives way first, and only then the words; a key keeps its name with its words gone. On macOS, with no
-  // window keys in the bar, there is room for more
+  // the channel and version button fits whole; a key keeps its name with its words gone
   await open('Apps');
-  if (process.platform !== 'darwin') {
-    await expect(page.locator('header.bar')).toHaveAttribute('data-fit', 'fold1');
-    await expect(page.locator('.launcher-version')).toBeHidden();
-  }
-  await expect(page.getByRole('button', {name: 'Check for updates'})).toBeVisible();
+  await expect(page.locator('header.bar')).not.toHaveAttribute('data-fit');
+  await expect(page.locator('header.bar .launcher-channel')).toBeVisible();
+  await expect(page.locator('header.bar .launcher-check .bar-label')).toBeVisible();
   await open('Packages');
   await expect(page.locator('header.bar')).toHaveAttribute('data-fit', /(^| )icons$/);
   for (const name of [/^Install from Git or disk/, /^Make a package/, /^Update all/])
@@ -256,7 +253,8 @@ test('the bar in a wide window keeps the version and the words on its keys', asy
     await expect.poll(barFaults, `${name}: the bar`).toEqual([]);
   }
   await open('Apps');
-  await expect(page.locator('.launcher-version')).toBeVisible();
+  await expect(page.locator('.launcher-channel')).toBeVisible();
+  await expect(page.locator('.launcher-check')).toBeVisible();
 });
 
 test('every page at the smallest width: nothing leaves its card', async () => {
@@ -292,7 +290,7 @@ test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable
       await size(width);
       await open('Apps');
       await expect(page.locator('header.bar .pb-hub-pill'), `${status} at ${width} px`).toContainText(status);
-      await expect(page.locator('header.bar .launcher-update'), `${status} at ${width} px`).toBeVisible();
+      await expect(page.locator('header.bar .launcher-check'), `${status} at ${width} px`).toBeVisible();
       await expect.poll(barFaults, `${status} at ${width} px: the bar`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${status} at ${width} px`).toBe(0);
     }
@@ -305,4 +303,18 @@ test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable
   await serve();
   await page.reload();
   await fits('sign in');
+});
+
+// last, as it sets the page's size apart from the window's, whose least width is 960: with no room the channel goes
+// first, then the version keeps its icon alone
+test('the bar with no room: the channel folds, then the version shows its icon alone', async () => {
+  await open('Apps');
+  const version = page.locator('header.bar .launcher-check');
+  await page.setViewportSize({width: 780, height: 700});
+  await expect(page.locator('header.bar .launcher-channel')).toBeHidden();
+  await expect.poll(async () => (await version.boundingBox())!.width).toBeGreaterThan(60);
+  await expect.poll(barFaults, 'the bar at 780 px').toEqual([]);
+  await page.setViewportSize({width: 600, height: 700});
+  await expect(page.locator('header.bar')).toHaveAttribute('data-fit', /(^| )icons( |$)/);
+  await expect.poll(async () => (await version.boundingBox())!.width).toBe(30);
 });
