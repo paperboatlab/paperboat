@@ -6309,7 +6309,8 @@ void set_serial(const std::string& index, std::optional<std::int64_t> serial) {
   if (serial) t.insert_or_assign(index, std::max(*serial, t[index].value_or(std::int64_t{0})));
   else t.erase(index);
   std::ostringstream out;
-  out << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n" << t << "\n";
+  out << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n"
+      << t << "\n";
   write_whole(serials_file(), out.str(), {std::nullopt, [] { test_hold("serial-written"); }});
 }
 
