@@ -48,7 +48,7 @@ import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
 import {useScreenshot} from '@paperboatlab/ui/annotate';
 import {settingsIO} from './bridge.ts';
 import {Console} from './Console.tsx';
-import {Hubs} from './Hubs.tsx';
+import {Hubs, HUBS_FOCUS} from './Hubs.tsx';
 import {toKitHub, toRecentHubItems, useHubScope} from './hubScope.tsx';
 import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
@@ -386,8 +386,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
               help={HELP.hubs}
               title="Hubs"
               className="tall hubs-dialog frame"
-              // the list's first key, or, folded in a narrow window, the bar that shows the list
-              focus=".hubs-ws .panel.side:not(.hidden) .tools .key, .hubs-ws .panel-slim"
+              focus={HUBS_FOCUS}
               onClose={() => setHubManagerOpen(false)}
             >
               <Hubs show={show} onClose={() => setHubManagerOpen(false)} />
