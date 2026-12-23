@@ -51,8 +51,8 @@ pull, a stopped podman machine first in the order is started (`engine.starting`,
 `engine.start_failed`); one with no machine yet is offered (`engine.machine_missing`, `machine.init`). Docker Desktop and
 Colima are never started: the refusal says how to start them ("open Docker Desktop", "run `colima start`"), and a lease
 that runs natively says why in `why_native`. A `backend` in the request, or the order `PAPERBOAT_BACKENDS` gives, is
-obeyed as it is. The refusal still names what the manifest's `[native] cannot` says for that system ("omc 1.27.1 can't
-run here, as OpenModelica can't run on a Mac yet").
+obeyed as it is. The refusal still names what the manifest's `[native] cannot` says for that system (for omc on a Mac:
+that OpenModelica has no Mac release to install, and what to do instead).
 
 A **lease**: `id`, `runtime`, `mode`, `owner`, `backend`, `state` (`starting`, `running`, `building`
 (a precompile image being built), `idle`, `exited`, `failed`), `error`, `instance`, `project`, `readonly`, `readonly_paths` (those kept read-only), `work`, `deps`, `user` (the host folder of the
