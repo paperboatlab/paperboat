@@ -49,9 +49,13 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
     });
     await page.goto(new URL('/?open=:watering.psf', page.url()).href);
     await expect(banner(page)).toContainText('read-only', {timeout: 60_000});
-    // Run is in the run notch from simplicial#204: hovering its key opens it (an older build has the key in its dock)
+    // Run is in the run notch from simplicial#204: hovering its key opens it (an older build has the key in its dock). From
+    // paperboat-ui#548 a click that comes as the pointer arrives only keeps the notch open (300 ms), so Run waits for that
     const notch = page.getByRole('button', {name: 'Run controls'});
-    if (await notch.count()) await notch.hover();
+    if (await notch.count()) {
+      await notch.hover();
+      await page.waitForTimeout(500);
+    }
     await page.getByRole('button', {name: 'Run', exact: true}).click();
     await expect(page.locator('.run-status.status-done')).toBeVisible({timeout: 120_000});
     await page.getByRole('button', {name: /^Console/}).click();
