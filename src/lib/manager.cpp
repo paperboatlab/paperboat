@@ -100,6 +100,30 @@ bool write_replacing(const fs::path& p, const std::string& text) {
   return !ec;
 }
 
+// The mount point of the disk `p` is on: the highest folder above it on the same device. Empty when `p` isn't there.
+fs::path mount_point(fs::path p) {
+#ifndef _WIN32
+  struct stat st{}, up{};
+  if (::stat(p.c_str(), &st) != 0) return {};
+  while (p.has_relative_path() && ::stat(p.parent_path().c_str(), &up) == 0 && up.st_dev == st.st_dev) p = p.parent_path();
+  return p;
+#else
+  std::error_code ec;
+  return fs::exists(p, ec) ? p.root_path() : fs::path();
+#endif
+}
+
+// Whether a volume's project, which isn't there, is on a disk that isn't either (pb#202): the mount point project.txt
+// records on its second line is none now. A volume from before that line: the folder the project was in is gone too.
+bool disk_away(const fs::path& volume, const fs::path& project) {
+  std::istringstream f(read_regular(volume / "project.txt"));
+  std::string line, mount;
+  std::getline(f, line);
+  std::error_code ec;
+  if (!std::getline(f, mount) || mount.empty()) return !fs::exists(project.parent_path(), ec);
+  return mount_point(mount) != fs::path(mount);
+}
+
 std::string running_cell(const fs::path& ipc) {  // the request a runtime runs, "" for none
   std::istringstream in(read_regular(ipc / "cell", 4096));
   std::string cell;
@@ -732,7 +756,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
     for (std::string line; !listed && std::getline(in, line);) listed = line == project.string();
     if (!listed) write_replacing(l.deps / "projects.txt", had + (had.empty() || had.ends_with('\n') ? "" : "\n") + project.string() + "\n");
   } else if (!project.empty() && !l.deps.empty()) {
-    write_replacing(l.deps / "project.txt", project.string() + "\n");
+    write_replacing(l.deps / "project.txt", project.string() + "\n" + mount_point(project).string() + "\n");
   }
 
   LaunchSpec spec;
@@ -1921,13 +1945,15 @@ json Manager::prune(bool dry_run) {
     std::lock_guard lock(mutex_);
     for (const auto& [id, l] : leases_) in_use.insert(l->deps.string());
   }
-  // A dependency volume whose project is gone, or that a shared one replaced (a project's own, from before its
-  // runtime shared them; a read-only lease's is "-ro"). The shared ones and those in use stay.
+  // A dependency volume whose project is gone (not merely on a disk that isn't mounted), or that a shared one replaced
+  // (a project's own, from before its runtime shared them; a read-only lease's is "-ro"). The shared ones and those in
+  // use stay.
   std::error_code ec;
   for (const auto& v : volumes()) {
     const fs::path path = v["path"].get<std::string>();
     const bool replaced = fs::exists(path.parent_path() / "shared", ec) && !path.filename().string().ends_with("-ro");
-    if (v.value("shared", false) || (v["exists"].get<bool>() && !replaced) || in_use.contains(path.string())) continue;
+    if (v.value("shared", false) || in_use.contains(path.string())) continue;
+    if (!replaced && (v["exists"].get<bool>() || disk_away(path, v["project"].get<std::string>()))) continue;
     removed.push_back({{"path", v["path"]}, {"project", v["project"]}});
     if (!dry_run) fs::remove_all(v["path"].get<std::string>(), ec), fs::remove_all(linux_beside(path), ec);  // and its venv-linux
   }
