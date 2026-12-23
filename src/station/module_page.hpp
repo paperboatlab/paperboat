@@ -14,6 +14,8 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 #include "paperboat/module_cache_wasmtime.hpp"
@@ -35,6 +37,43 @@ struct StationModule {
 // Loads `wasm` for the station engine. Throws std::runtime_error saying why it can't: a file it can't read, a module
 // that isn't ABI 2, or one Wasmtime refuses (a feature the station engine leaves off: relaxed SIMD, threads).
 StationModule load(const fs::path& wasm, const fs::path& descriptor, const fs::path& cache_root = module_cache::root());
+
+// A run's copy of a recording, so that what is hashed is what is read. It is in a new temporary folder that its owner
+// alone can read, removed with the snapshot.
+struct SeriesSnapshot {
+  fs::path root;
+  fs::path path;
+  std::string bytes;
+  std::uint64_t byte_count = 0;
+  std::string sha256;
+  explicit SeriesSnapshot(fs::path p) : root(std::move(p)) {}
+  SeriesSnapshot(const SeriesSnapshot&) = delete;
+  SeriesSnapshot& operator=(const SeriesSnapshot&) = delete;
+  SeriesSnapshot(SeriesSnapshot&& other) noexcept
+      : root(std::move(other.root)),
+        path(std::move(other.path)),
+        bytes(std::move(other.bytes)),
+        byte_count(other.byte_count),
+        sha256(std::move(other.sha256)) {}
+  SeriesSnapshot& operator=(SeriesSnapshot&& other) noexcept {
+    if (this != &other) {
+      std::error_code ec;
+      fs::remove_all(root, ec);
+      root = std::move(other.root);
+      path = std::move(other.path);
+      bytes = std::move(other.bytes);
+      byte_count = other.byte_count;
+      sha256 = std::move(other.sha256);
+    }
+    return *this;
+  }
+  ~SeriesSnapshot() {
+    std::error_code ec;
+    fs::remove_all(root, ec);
+  }
+};
+// Throws std::runtime_error when the recording can't be copied.
+SeriesSnapshot snapshot_series_source(const fs::path& source);
 
 // A page over `module`, started as `start` says (station.toml's [run], the flow file). Each page has its own
 // instances of the module: one for the session's calls, one for its runs (on the run's thread), each held to the
