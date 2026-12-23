@@ -303,17 +303,21 @@ std::string Manager::start_fix(const std::string& name) const {
 }
 
 void Manager::refresh(const std::string& name, Backend& b) {
-  // What was probed once goes stale: docker, Colima or podman started as a lease advised, a machine stopped after use.
-  // Probed again: an engine marked stopped, and, where engines run in a VM, one marked running whose machine isn't.
-  // An engine with a machine marked stopped is looked at under machine_mutex_ by start_machines, once for every waiter.
+  // What was probed once goes stale: docker, Colima or podman started or installed as a lease advised, a machine
+  // stopped after use. Probed again: an engine marked stopped or not there (its program is looked for again, #692),
+  // and, where engines run in a VM, one marked running whose machine isn't. An engine with a machine marked stopped is
+  // looked at under machine_mutex_ by start_machines, once for every waiter.
   const auto asked = Clock::now();
-  if (const Availability a = availability(name); a.ok ? options_.system == "linux" : !a.installed) return;
+  if (availability(name).ok && options_.system == "linux") return;
   Refreshed& last = refreshed_.at(name);
   std::lock_guard one(last.mutex);
   if (last.began >= asked) return;  // another caller's probe, begun after this one asked: its answer is this one's
   const Availability a = availability(name);
-  const auto machine = b.machine();
-  const bool again = machine ? a.ok && !machine->name.empty() && !machine->running : a.installed && !a.ok;
+  bool again = !a.ok && !a.installed;
+  if (!again) {
+    const auto machine = b.machine();
+    again = machine ? a.ok && !machine->name.empty() && !machine->running : a.installed && !a.ok;
+  }
   if (!again) return;
   last.began = Clock::now();
   set_availability(name, probe_engine(name, b));

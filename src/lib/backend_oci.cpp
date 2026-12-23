@@ -7,6 +7,7 @@
 #include <chrono>
 #include <csignal>
 #include <iostream>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -121,26 +122,24 @@ std::map<std::string, std::string> labels_of(const json& j) {
 class OciBackend final : public Backend {
  public:
   OciBackend(std::string engine, std::string exe, bool relay, bool machines)
-      : engine_(std::move(engine)), exe_(std::move(exe)), relay_(relay), machines_(machines && engine_ == "podman") {
-    if (exe_.empty()) exe_ = which(engine_);
-  }
+      : engine_(std::move(engine)), found_(std::move(exe)), relay_(relay), machines_(machines && engine_ == "podman") {}
 
   std::string name() const override { return engine_; }
 
   Availability probe() override {
     Availability a;
-    if (exe_.empty()) {
+    if (exe().empty()) {
       a.detail = engine_ + " is not installed";
       return a;
     }
-    auto r = ProcessRunner::run_sync({exe_, "info", "--format", "{{json .}}"}, {}, {}, kQuick);
+    auto r = ProcessRunner::run_sync({exe(), "info", "--format", "{{json .}}"}, {}, {}, kQuick);
     // Rootless podman racing another podman command that sets up its user namespace: gone a moment later.
     for (int i = 0; i < 4 && !r.ok() && r.stderr_text.find("pause process") != std::string::npos; ++i) {
       std::this_thread::sleep_for(std::chrono::milliseconds(500));
-      r = ProcessRunner::run_sync({exe_, "info", "--format", "{{json .}}"}, {}, {}, kQuick);
+      r = ProcessRunner::run_sync({exe(), "info", "--format", "{{json .}}"}, {}, {}, kQuick);
     }
     if (machines_) a.vm = "podman machine";
-    else if (engine_ == "docker") a.vm = docker_vm(exe_);  // refined below from its info when it answers
+    else if (engine_ == "docker") a.vm = docker_vm(exe());  // refined below from its info when it answers
     if (!r.ok()) {  // here, but its daemon (docker) or machine (podman on a Mac) isn't running
       a.installed = true;
       a.detail = engine_ + " is installed but not running";
@@ -178,13 +177,13 @@ class OciBackend final : public Backend {
   bool can_run(const Manifest& m) const override { return !m.image_ref.empty(); }
 
   bool has_image(const Manifest& m) override {
-    return !m.image_ref.empty() && ProcessRunner::run_sync({exe_, "image", "inspect", m.image()}, {}, {}, kQuick).ok();
+    return !m.image_ref.empty() && ProcessRunner::run_sync({exe(), "image", "inspect", m.image()}, {}, {}, kQuick).ok();
   }
 
   ProcessResult pull(const Manifest& m, ProcessOutputCallback progress) override {
     ProcessResult r;
     std::string err;
-    r.exit_code = ProcessRunner::run_stream({exe_, "pull", m.image()}, {}, {}, [&](std::string_view stream, std::string_view line) {
+    r.exit_code = ProcessRunner::run_stream({exe(), "pull", m.image()}, {}, {}, [&](std::string_view stream, std::string_view line) {
       if (stream == "stderr") err.append(line).append("\n");
       if (progress) progress(stream, line);
     });
@@ -194,7 +193,7 @@ class OciBackend final : public Backend {
 
   std::vector<std::string> command(const LaunchSpec& spec) const override {
     const Manifest& m = *spec.manifest;
-    std::vector<std::string> a = {exe_, "run", "-d", "--init", "--name", spec.name};
+    std::vector<std::string> a = {exe(), "run", "-d", "--init", "--name", spec.name};
     for (const auto& [k, v] : spec.labels) a.insert(a.end(), {"--label", k + "=" + v});
     for (auto& f : isolation_flags(spec, engine_, selinux_, rootless_)) a.push_back(std::move(f));
     for (const auto& [k, v] : m.env) a.insert(a.end(), {"-e", k + "=" + v});
@@ -227,7 +226,7 @@ class OciBackend final : public Backend {
       throw std::runtime_error(spec.manifest->id() + " has no " + spec.mode + " entry");
     const auto r = ProcessRunner::run_sync(command(spec), {}, {}, std::chrono::seconds(120));
     if (!r.ok()) {
-      ProcessRunner::run_sync({exe_, "rm", "-f", spec.name}, {}, {}, kQuick);  // a created-but-failed container
+      ProcessRunner::run_sync({exe(), "rm", "-f", spec.name}, {}, {}, kQuick);  // a created-but-failed container
       throw std::runtime_error(engine_ + " could not start " + spec.manifest->id() + ": " +
                                last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text));
     }
@@ -242,9 +241,9 @@ class OciBackend final : public Backend {
   bool stop(const std::string& name) override {
     // podman's rm takes the stop timeout (-t); docker's rm has no -t and refused the whole command, so the container
     // stayed (pb#657): on docker the same 2 s go to docker stop, then rm -f
-    if (engine_ != "podman") ProcessRunner::run_sync({exe_, "stop", "-t", "2", name}, {}, {}, std::chrono::seconds(30));
-    const auto r = ProcessRunner::run_sync(engine_ == "podman" ? std::vector<std::string>{exe_, "rm", "-f", "-t", "2", name}
-                                                               : std::vector<std::string>{exe_, "rm", "-f", name},
+    if (engine_ != "podman") ProcessRunner::run_sync({exe(), "stop", "-t", "2", name}, {}, {}, std::chrono::seconds(30));
+    const auto r = ProcessRunner::run_sync(engine_ == "podman" ? std::vector<std::string>{exe(), "rm", "-f", "-t", "2", name}
+                                                               : std::vector<std::string>{exe(), "rm", "-f", name},
                                            {}, {}, std::chrono::seconds(30));
     return r.ok() || r.stderr_text.find("no such container") != std::string::npos ||
            r.stderr_text.find("No such container") != std::string::npos;
@@ -253,7 +252,7 @@ class OciBackend final : public Backend {
   std::optional<std::vector<Instance>> list() override {
     std::vector<Instance> out;
     const auto r = ProcessRunner::run_sync(
-        {exe_, "ps", "-a", "--filter", "label=paperboat.daemon", "--format", engine_ == "podman" ? "json" : "{{json .}}"},
+        {exe(), "ps", "-a", "--filter", "label=paperboat.daemon", "--format", engine_ == "podman" ? "json" : "{{json .}}"},
         {}, {}, kQuick);
     if (!r.ok()) return std::nullopt;
     std::vector<json> rows;
@@ -289,7 +288,7 @@ class OciBackend final : public Backend {
   Stats stats(const std::string& name) override {
     Stats s;
     const auto r = ProcessRunner::run_sync(
-        {exe_, "stats", "--no-stream", "--format", engine_ == "podman" ? "json" : "{{json .}}", name}, {}, {}, kQuick);
+        {exe(), "stats", "--no-stream", "--format", engine_ == "podman" ? "json" : "{{json .}}", name}, {}, {}, kQuick);
     if (!r.ok()) return s;
     try {
       json row = json::parse(trim(r.stdout_text));
@@ -304,13 +303,13 @@ class OciBackend final : public Backend {
   }
 
   std::string logs(const std::string& name, int tail) override {
-    const auto r = ProcessRunner::run_sync({exe_, "logs", "--tail", std::to_string(tail), name}, {}, {}, kQuick);
+    const auto r = ProcessRunner::run_sync({exe(), "logs", "--tail", std::to_string(tail), name}, {}, {}, kQuick);
     return r.stdout_text + r.stderr_text;
   }
 
   bool signal(const std::string& name, int sig) override {
     // --init: the container's PID 1 is podman's init, which forwards the signal to the runtime
-    const auto r = ProcessRunner::run_sync({exe_, "kill", "--signal", std::to_string(sig), name}, {}, {}, kQuick);
+    const auto r = ProcessRunner::run_sync({exe(), "kill", "--signal", std::to_string(sig), name}, {}, {}, kQuick);
     if (!r.ok())
       std::cerr << "paperboatd: " << engine_ << " kill " << name << " failed: "
                 << (r.timed_out ? "timed out" : last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text)) << std::endl;
@@ -318,21 +317,21 @@ class OciBackend final : public Backend {
   }
 
   std::vector<std::string> remove_command(const Instance& i) const override {
-    if (engine_ != "podman") return {exe_, "rm", "-f", i.name};  // docker's rm has no -t (pb#657)
-    return {exe_, "rm", "-f", "-t", "1", i.name};
+    if (engine_ != "podman") return {exe(), "rm", "-f", i.name};  // docker's rm has no -t (pb#657)
+    return {exe(), "rm", "-f", "-t", "1", i.name};
   }
 
   bool relays() const override { return relay_; }
 
   std::string image_arch(const Manifest& m) override {
     if (m.image_ref.empty()) return "";
-    const auto r = ProcessRunner::run_sync({exe_, "image", "inspect", "--format", "{{.Architecture}}", m.image()}, {}, {}, kQuick);
+    const auto r = ProcessRunner::run_sync({exe(), "image", "inspect", "--format", "{{.Architecture}}", m.image()}, {}, {}, kQuick);
     return r.ok() ? image_cpu(trim(r.stdout_text)) : "";
   }
 
   std::optional<Machine> machine() override {
-    if (!machines_ || exe_.empty()) return std::nullopt;
-    const auto r = ProcessRunner::run_sync({exe_, "machine", "list", "--format", "json"}, {}, {}, kQuick);
+    if (!machines_ || exe().empty()) return std::nullopt;
+    const auto r = ProcessRunner::run_sync({exe(), "machine", "list", "--format", "json"}, {}, {}, kQuick);
     if (!r.ok()) return std::nullopt;
     try {
       const json all = json::parse(r.stdout_text);
@@ -350,7 +349,7 @@ class OciBackend final : public Backend {
 
   std::string start_machine(const std::string& name) override {
     // at the timeout SIGTERM first, so podman can undo its start (a SIGKILL leaves the machine marked Starting)
-    const auto r = ProcessRunner::run_sync({exe_, "machine", "start", name}, {}, {}, std::chrono::seconds(180), SIGTERM);
+    const auto r = ProcessRunner::run_sync({exe(), "machine", "start", name}, {}, {}, std::chrono::seconds(180), SIGTERM);
     if (r.ok()) return "";
     if (r.timed_out) return "podman machine start " + name + " timed out";
     const std::string why = last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text);
@@ -358,14 +357,14 @@ class OciBackend final : public Backend {
   }
 
   std::string stop_machine(const std::string& name) override {
-    const auto r = ProcessRunner::run_sync({exe_, "machine", "stop", name}, {}, {}, std::chrono::seconds(60));
+    const auto r = ProcessRunner::run_sync({exe(), "machine", "stop", name}, {}, {}, std::chrono::seconds(60));
     return r.ok() ? "" : last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text);
   }
 
   std::string init_machine(ProcessOutputCallback progress) override {
     if (!machines_) return "podman has no machines here";
     std::string err;
-    const int code = ProcessRunner::run_stream({exe_, "machine", "init"}, {}, {}, [&](std::string_view stream, std::string_view line) {
+    const int code = ProcessRunner::run_stream({exe(), "machine", "init"}, {}, {}, [&](std::string_view stream, std::string_view line) {
       if (stream == "stderr" && !trim(std::string(line)).empty()) err.assign(line);
       if (progress) progress(stream, line);
     });
@@ -375,24 +374,24 @@ class OciBackend final : public Backend {
 
   std::string machine_boot_id(const std::string& name) override {
     if (!machines_) return "";
-    const auto r = ProcessRunner::run_sync({exe_, "machine", "ssh", name, "cat", "/proc/sys/kernel/random/boot_id"}, {}, {}, kQuick);
+    const auto r = ProcessRunner::run_sync({exe(), "machine", "ssh", name, "cat", "/proc/sys/kernel/random/boot_id"}, {}, {}, kQuick);
     const std::string id = r.ok() ? trim(r.stdout_text) : "";
     return id.size() == 36 && id.find_first_not_of("0123456789abcdef-") == std::string::npos ? id : "";
   }
 
   std::optional<int> others_running(const std::string& own, const std::string& machine) override {
     // -a --external: a `podman build` shows only there (state "storage"); exited and created ones hold no work
-    std::vector<std::vector<std::string>> asks = {{exe_, "ps", "-a", "--format", engine_ == "podman" ? "json" : "{{json .}}"}};
+    std::vector<std::vector<std::string>> asks = {{exe(), "ps", "-a", "--format", engine_ == "podman" ? "json" : "{{json .}}"}};
     if (engine_ == "podman") {
       asks[0].insert(asks[0].begin() + 3, "--external");
       // the rootful store of this machine: its own connection, "<machine>-root", when podman lists one. Never another
       // machine's: a stopped one can't answer, and this one would never be stopped
-      const auto c = ProcessRunner::run_sync({exe_, "system", "connection", "list", "--format", "json"}, {}, {}, kQuick);
+      const auto c = ProcessRunner::run_sync({exe(), "system", "connection", "list", "--format", "json"}, {}, {}, kQuick);
       if (!c.ok()) return std::nullopt;
       try {
         for (const auto& conn : json::parse(c.stdout_text))
           if (const std::string n = conn.value("Name", std::string()); n == machine + "-root")
-            asks.push_back({exe_, "--connection", n, "ps", "-a", "--external", "--format", "json"});
+            asks.push_back({exe(), "--connection", n, "ps", "-a", "--external", "--format", "json"});
       } catch (...) {
         return std::nullopt;
       }
@@ -427,7 +426,7 @@ class OciBackend final : public Backend {
 
   std::vector<std::string> machine_shares() override {
     if (!machines_) return {};
-    const auto r = ProcessRunner::run_sync({exe_, "machine", "init", "--help"}, {}, {}, kQuick);
+    const auto r = ProcessRunner::run_sync({exe(), "machine", "init", "--help"}, {}, {}, kQuick);
     static const std::regex re(R"(--volume[^\n]*\(default \[([^\]]*)\]\))");
     std::smatch m;
     if (!r.ok() || !std::regex_search(r.stdout_text, m, re)) return {};
@@ -467,13 +466,23 @@ class OciBackend final : public Backend {
   }
 
   std::vector<std::string> exec_command(const std::string& instance, const std::vector<std::string>& argv) const override {
-    std::vector<std::string> a = {exe_, "exec", "-i", instance};
+    std::vector<std::string> a = {exe(), "exec", "-i", instance};
     a.insert(a.end(), argv.begin(), argv.end());
     return a;
   }
 
  private:
-  std::string engine_, exe_;
+  // The engine's program: the one given, else found on PATH, looked for until it is there (one installed while
+  // paperboatd runs, #692). Empty: it isn't.
+  std::string exe() const {
+    std::lock_guard lock(found_mutex_);
+    if (found_.empty()) found_ = which(engine_);
+    return found_;
+  }
+
+  std::string engine_;
+  mutable std::string found_;
+  mutable std::mutex found_mutex_;
   bool relay_ = false;
   bool machines_ = false;
   bool selinux_ = false;
