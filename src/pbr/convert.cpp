@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <set>
+#include <tuple>
 
 namespace paperboat::pbr {
 namespace {
@@ -367,7 +369,91 @@ void each_row(const std::function<std::unique_ptr<Stream>()>& open,
       take(row, rows.row_number());
 }
 
+// `R[2,3]` as its base and indices; none for a name without a trailing index.
+std::optional<std::pair<std::string, std::vector<std::int64_t>>> indexed(const std::string& name) {
+  if (!name.ends_with(']')) return std::nullopt;
+  const auto open = name.rfind('[');
+  if (open == std::string::npos || open == 0) return std::nullopt;
+  std::string_view inside = std::string_view(name).substr(open + 1, name.size() - open - 2);
+  std::vector<std::int64_t> at;
+  for (;;) {
+    const auto comma = inside.find(',');
+    const std::string part = trimmed(inside.substr(0, comma));
+    std::int64_t i = 0;
+    const auto r = std::from_chars(part.data(), part.data() + part.size(), i);
+    if (r.ec != std::errc() || r.ptr != part.data() + part.size() || i < 1) return std::nullopt;
+    at.push_back(i);
+    if (comma == std::string_view::npos) break;
+    inside.remove_prefix(comma + 1);
+  }
+  return std::pair{name.substr(0, open), at};
+}
+
 }  // namespace
+
+std::vector<ImportedSignal> imported_signals(const std::vector<Imported>& columns) {
+  // the columns that may be elements, by what their signal would be: each one's index to its column, row-major
+  using Key = std::tuple<std::string, std::string, std::string, std::string, std::size_t>;
+  std::map<Key, std::map<std::vector<std::int64_t>, std::size_t>> blocks;
+  std::vector<const Key*> block_of(columns.size(), nullptr);
+  std::set<Key> twice;
+  for (std::size_t i = 0; i < columns.size(); ++i)
+    if (const auto x = indexed(columns[i].name)) {
+      const auto block =
+          blocks.try_emplace({x->first, columns[i].unit, columns[i].type, columns[i].table, x->second.size()}).first;
+      if (!block->second.emplace(x->second, i).second) twice.insert(block->first);
+      block_of[i] = &block->first;
+    }
+
+  std::vector<ImportedSignal> out;
+  std::set<std::string> taken = {"t"};
+  std::vector<bool> done(columns.size(), false);
+  for (std::size_t i = 0; i < columns.size(); ++i) {
+    if (done[i]) continue;
+    ImportedSignal s;
+    std::string source = columns[i].name;
+    s.columns = {i};
+    if (block_of[i] && !twice.contains(*block_of[i])) {
+      const auto& block = blocks.at(*block_of[i]);
+      std::vector<std::int64_t> shape(std::get<4>(*block_of[i]), 0);
+      for (const auto& [at, column] : block)
+        for (std::size_t d = 0; d < shape.size(); ++d) shape[d] = std::max(shape[d], at[d]);
+      // whole: as many elements as its shape says (their indices being different, that is each of them)
+      std::uint64_t elements = 1;
+      for (const auto n : shape)
+        elements = static_cast<std::uint64_t>(n) > block.size() ? block.size() + 1 : elements * static_cast<std::uint64_t>(n);
+      if (elements == block.size()) {
+        source = std::get<0>(*block_of[i]);
+        s.shape = shape;
+        s.columns.clear();
+        for (const auto& [at, column] : block) s.columns.push_back(column);
+      }
+    }
+    for (const auto column : s.columns) done[column] = true;
+    std::string id = source;  // a signal's id holds no bracket (results.md)
+    std::replace(id.begin(), id.end(), '[', '(');
+    std::replace(id.begin(), id.end(), ']', ')');
+    if (id != source) s.name = source;
+    s.id = id;
+    for (int n = 2; !taken.insert(s.id).second; ++n) s.id = id + "_" + std::to_string(n);
+    out.push_back(std::move(s));
+  }
+  return out;
+}
+
+Value signal_entry(const ImportedSignal& signal, const Imported& of) {
+  Value out;
+  out.set("id", signal.id);
+  out.set("table", of.table);
+  if (!signal.name.empty()) out.set("name", signal.name);
+  if (!of.unit.empty()) out.set("unit", of.unit);
+  if (!of.type.empty()) out.set("type", of.type);
+  if (!signal.shape.empty()) {
+    std::vector<Value> shape(signal.shape.begin(), signal.shape.end());
+    out.set("shape", Value::array(std::move(shape)));
+  }
+  return out;
+}
 
 void export_csv(const Results& r, const Export& what, const Sink& out) {
   const std::vector<Wanted> wanted = wanted_of(r, what.signals);
@@ -488,7 +574,7 @@ void export_mat(const Results& r, const Export& what, const Sink& out) {
 void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std::filesystem::path& target,
                 const Import& options, Form form) {
   struct Column {
-    std::string id, unit;
+    std::string id, unit;  // id: its header's name
     bool number = true;
   };
   std::vector<Column> columns;
@@ -499,17 +585,11 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
       open,
       [&](const std::vector<std::string>& header) {
         if (header.size() < 2) throw Error("a CSV to import needs a time column and another");
-        std::set<std::string> taken = {"t"};
         for (std::size_t k = 1; k < header.size(); ++k) {
           Heading h = heading(header[k]);
           if (h.name.empty()) h.name = "c" + std::to_string(k);
           const auto unit = options.units.find(h.name);
-          std::string name = h.name;  // a signal's id holds no bracket (results.md)
-          std::replace(name.begin(), name.end(), '[', '(');
-          std::replace(name.begin(), name.end(), ']', ')');
-          std::string id = name;
-          for (int n = 2; !taken.insert(id).second; ++n) id = name + "_" + std::to_string(n);
-          columns.push_back({id, unit == options.units.end() ? h.unit : unit->second});
+          columns.push_back({h.name, unit == options.units.end() ? h.unit : unit->second});
         }
       },
       [&](const Row& row, std::size_t line) {
@@ -525,6 +605,10 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
           if (columns[k].number && cell && !cell->empty()) columns[k].number = reads_as_number(trimmed(*cell));
         }
       });
+
+  std::vector<Imported> given;
+  for (const auto& col : columns) given.push_back({col.id, col.unit, col.number ? "" : "text", "main"});
+  std::vector<std::size_t> order;  // the CSV's columns as the table has them
 
   Value manifest, run, table, tables = Value::array(), signals = Value::array();
   if (!options.created.empty()) manifest.set("created", Value::datetime(options.created));
@@ -543,14 +627,11 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
   table.set("kind", "variable");
   tables.push_back(std::move(table));
   std::vector<std::string> ids = {"t"};
-  for (const auto& c : columns) {
-    Value s;
-    s.set("id", c.id);
-    s.set("table", "main");
-    if (!c.unit.empty()) s.set("unit", c.unit);
-    if (!c.number) s.set("type", "text");
+  for (const auto& made : imported_signals(given)) {
+    Value s = signal_entry(made, given[made.columns.front()]);
+    for (auto& id : element_ids(s)) ids.push_back(std::move(id));
+    order.insert(order.end(), made.columns.begin(), made.columns.end());
     signals.push_back(std::move(s));
-    ids.push_back(c.id);
   }
   Value results;
   results.set("run", std::move(run));
@@ -566,10 +647,11 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
         open, [](const std::vector<std::string>&) {},
         [&](const Row& row, std::size_t) {
           values[0] = parse_double(trimmed(*row[0]));
-          for (std::size_t k = 0; k < columns.size(); ++k) {
-            const Cell cell = k + 1 < row.size() ? row[k + 1] : Cell{};
+          for (std::size_t k = 0; k < order.size(); ++k) {
+            const std::size_t from = order[k];
+            const Cell cell = from + 1 < row.size() ? row[from + 1] : Cell{};
             if (!cell || cell->empty()) values[k + 1] = std::monostate{};
-            else if (columns[k].number) values[k + 1] = parse_double(trimmed(*cell));
+            else if (columns[from].number) values[k + 1] = parse_double(trimmed(*cell));
             else values[k + 1] = *cell;
           }
           out.append(values);

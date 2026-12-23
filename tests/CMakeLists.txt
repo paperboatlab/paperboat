@@ -23,7 +23,8 @@ target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${
 add_executable(paperboat_pbr_tests pbr_test.cpp)
 target_link_libraries(paperboat_pbr_tests PRIVATE paperboat_pbr nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
-  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PBR_REGRESSIONS="${PROJECT_SOURCE_DIR}/tests/fuzz/regressions")
+  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PBR_REGRESSIONS="${PROJECT_SOURCE_DIR}/tests/fuzz/regressions"
+  PBR_IMPORT="${PROJECT_SOURCE_DIR}/tests/pbr-import")
 
 # The pbr service (src/pbrd) against the API cases, docs/pbr/conformance/api, in this process and over the socket of a
 # paperboat-pbr of its own; every read fixture through it as the library reads it alone; paperboatd starting it; the CLI.

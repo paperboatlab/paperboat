@@ -391,3 +391,7 @@ What the approved design and the owner's answers left open:
 - A CSV export is in the tables' own time unit, which every table exported must share.
 - A MAT export holds each column with its own table's times; a missing cell is NaN and a text signal is left out. Text
   past ASCII is written as UTF-8, which SciPy reads. CI reads the file back with SciPy.
+- Import › MAT: each variable over time a signal, each constant a parameter; `x[1]`, `x[2]`, … that are a whole block
+  are one signal of that shape (a CSV's too). With `_init.xml`, its variability decides: parameters and constants to
+  `parameters.csv` (Strings too), discrete variables to a `changes` table, the `start` of a fixed one beside the
+  parameters as `initial`, and `modelName` as `[results] model`.
