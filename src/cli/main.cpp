@@ -3773,24 +3773,9 @@ int module_build(Args& a) {
   if (ec) throw say("paperboat.msg.cant-copy-sources", {{"path", sources.string()}, {"error", ec.message()}});
   ControlClient& c = daemon(a);
   const json listed = c.call("runtimes.list");
-  const json* rt = nullptr;
-  for (const auto& r : listed["runtimes"])
-    if (r["name"] == kBuildRuntime) rt = &r;
-  if (!rt) throw say("paperboat.msg.no-build-image", {{"image", std::string(kBuildRuntime)}});
-  std::set<std::string> available;  // the backends this daemon has and can use now
-  for (const auto& b : listed["backends"])
-    if (b.value("available", false)) available.insert(b["name"].get<std::string>());
-  bool container = false;
-  for (const auto& [b, s] : (*rt)["backends"].items())
-    if (b != "native" && available.contains(b) && s["usable"].get<bool>()) container = true;
-  if (!container) {  // the daemon's one sentence (paperboat.msg.no-backend): what is missing or not running, what to do
-    try {
-      c.call("pull", {{"runtime", kBuildRuntime}});
-    } catch (const ControlError& e) {
-      if (e.msg == "paperboat.msg.no-backend") throw say("paperboat.msg.no-container-why", {{"error", e.what()}});
-    }
-    throw say("paperboat.msg.no-container");
-  }
+  if (std::ranges::none_of(listed["runtimes"], [](const json& r) { return r["name"] == kBuildRuntime; }))
+    throw say("paperboat.msg.no-build-image", {{"image", std::string(kBuildRuntime)}});
+  // whether an engine can run it is the lease's to say: it starts a podman machine that is stopped (pb#712)
   if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
   // the toolkits it links, by name: the image's station_module finds them in its SDK (STATION_TOOLKITS). The station
   // sees PAPERBOAT_HAS_<TOOLKIT> for each, as its native CMakeLists.txt gives it (example 08 takes its OpenCV path by

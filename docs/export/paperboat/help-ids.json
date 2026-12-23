@@ -454,11 +454,6 @@
       "title": "this Paperboat has no build image ({image}), so it can't build a station's module yet"
     },
     {
-      "id": "paperboat.msg.no-container",
-      "kind": "message",
-      "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again"
-    },
-    {
       "id": "paperboat.msg.no-container-why",
       "kind": "message",
       "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and {error}, then try again"

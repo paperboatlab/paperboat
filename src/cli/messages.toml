@@ -653,12 +653,6 @@ meaning = "Building a station's module needs the build image, which this Paperbo
 fix = "Update Paperboat."
 
 [[message]]
-id = "paperboat.msg.no-container"
-title = "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again"
-meaning = "The build image runs in a container, and there is no podman or docker."
-fix = "Install podman, then try again."
-
-[[message]]
 id = "paperboat.msg.no-container-why"
 title = "a station's module is built in Paperboat's build image, which needs podman or docker, and {error}, then try again"
 params = { error = "what paperboatd said: what is missing, and what to start or install" }

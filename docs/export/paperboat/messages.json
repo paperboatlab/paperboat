@@ -1058,14 +1058,6 @@
       "fix": "Update Paperboat."
     },
     {
-      "id": "paperboat.msg.no-container",
-      "level": "error",
-      "from": "server",
-      "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again",
-      "meaning": "The build image runs in a container, and there is no podman or docker.",
-      "fix": "Install podman, then try again."
-    },
-    {
       "id": "paperboat.msg.no-container-why",
       "level": "error",
       "from": "server",
