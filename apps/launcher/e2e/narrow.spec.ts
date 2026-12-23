@@ -310,10 +310,10 @@ test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable
 test('the bar with no room: the channel folds, then the version shows its icon alone', async () => {
   await open('Apps');
   const version = page.locator('header.bar .launcher-check');
-  await page.setViewportSize({width: 720, height: 700});
+  await page.setViewportSize({width: 780, height: 700});
   await expect(page.locator('header.bar .launcher-channel')).toBeHidden();
   await expect.poll(async () => (await version.boundingBox())!.width).toBeGreaterThan(60);
-  await expect.poll(barFaults, 'the bar at 720 px').toEqual([]);
+  await expect.poll(barFaults, 'the bar at 780 px').toEqual([]);
   await page.setViewportSize({width: 600, height: 700});
   await expect(page.locator('header.bar')).toHaveAttribute('data-fit', /(^| )icons( |$)/);
   await expect.poll(async () => (await version.boundingBox())!.width).toBe(30);
