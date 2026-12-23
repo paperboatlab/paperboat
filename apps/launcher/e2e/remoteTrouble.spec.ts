@@ -301,9 +301,9 @@ test('the sign-in window opens for the hub being connected, not for the one in u
   await conn.getByRole('button', {name: 'Connect'}).click();
   const signIn = await opened;
   await expect.poll(() => signIn.url()).toContain('/h/srv2/auth/sign-in');
-  await app.evaluate(({BrowserWindow}) => {
-    for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL().includes('/auth/sign-in')) w.close();
-  });
+  // the window Playwright gave, not one looked up by its address: the main process can have that address a moment after
+  // Playwright does, and a look in between closes nothing
+  await (await app.browserWindow(signIn)).evaluate(w => w.close());
   await expect(conn).toHaveCount(0);
   await says(SIGN_IN, 'Sign in…');
   await closeHubs();

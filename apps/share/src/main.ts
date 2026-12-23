@@ -89,7 +89,8 @@ async function start() {
     }
   }
   // Only `paperboat share --run-code` lets guests run code, in Julix and in Malachite's cells: no setting, hub file or
-  // request does. The settings that did are taken out of what the apps are given.
+  // request does. The settings that did are taken out of what the apps are given. Simplicial's server is told of the flag
+  // too, for what a guest does there that builds code.
   const runCode = process.argv.slice(3).includes('--run-code');
   const list = process.env.PAPERBOAT_SHARE_JULIX,
     cells = process.env.PAPERBOAT_SHARE_CELLS;
@@ -169,7 +170,9 @@ async function start() {
   run(process.execPath, [join(mal, 'server/main.ts'), root, '--port', String(ports.malachite)], true, {
     PAPERBOAT_SHARE_CELLS: runCode ? JSON.stringify({root, hub: hub.id, execute: 'julia'}) : undefined,
   });
-  run(join(simp, 'bin/simplicial-engine'), ['web', 'start', '--host', host, '--port', String(ports.simplicial), '--folder', root], true);
+  run(join(simp, 'bin/simplicial-engine'), ['web', 'start', '--host', host, '--port', String(ports.simplicial), '--folder', root], true, {
+    PAPERBOAT_SHARE_RUN_CODE: runCode ? '1' : undefined,
+  });
   run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
   for (const address of [...Object.values(ports), station]) {
     for (let i = 0; ; i++) {
