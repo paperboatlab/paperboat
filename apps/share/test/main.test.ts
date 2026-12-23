@@ -80,8 +80,10 @@ fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_S
 http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1');
 `,
   );
-  for (const bin of ['simplicial-engine', 'paperboat-scratchpad'])
-    put('simplicial/bin/' + bin, '#!/usr/bin/env node\n' + listen(403), 0o755);
+  // Simplicial's server writes down what it is told of running code
+  const told = `require('node:fs').writeFileSync(${JSON.stringify(join(seen, 'engine'))}, process.env.PAPERBOAT_SHARE_RUN_CODE ?? 'none');\n`;
+  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + told + listen(403), 0o755);
+  put('simplicial/bin/paperboat-scratchpad', '#!/usr/bin/env node\n' + listen(403), 0o755);
   put(
     'julix/server/gateway.ts',
     `import fs from 'node:fs';
@@ -133,7 +135,8 @@ async function share(t: TestContext, args: string[] = [], env: NodeJS.ProcessEnv
     child.kill();
     return (await ended)[0] as number | null;
   };
-  return {out, err, grant: apps.said('grant'), cells: apps.said('cells'), home: apps.home, origin, root: apps.root, said: apps.said, stop};
+  const given = {grant: apps.said('grant'), cells: apps.said('cells'), engine: apps.said('engine')};
+  return {out, err, ...given, home: apps.home, origin, root: apps.root, said: apps.said, stop};
 }
 
 async function signIn(origin: string, name: string) {
@@ -188,16 +191,18 @@ test('without --run-code no app is given a way to run code', async t => {
   const s = await share(t);
   assert.equal(JSON.parse(s.grant!).execute, false);
   assert.equal(s.cells, 'none');
+  assert.equal(s.engine, 'none');
   assert.doesNotMatch(s.out, /Running code is on/);
   assert.equal(s.err, '');
 });
 
-test('--run-code is the one permission for Julix and for cells, said above the code', async t => {
+test('--run-code is the one permission for Julix, cells and Simplicial, said above the code', async t => {
   const s = await share(t, ['--run-code']);
   assert.equal(JSON.parse(s.grant!).execute, true);
   const cells = JSON.parse(s.cells ?? '{}');
   assert.deepEqual(Object.keys(cells), ['root', 'hub', 'execute']);
   assert.equal(cells.execute, 'julia');
+  assert.equal(s.engine, '1');
   assert.ok(s.out.includes(warning), s.out);
 });
 
@@ -221,6 +226,11 @@ test('the old setting for cells allows nothing', async t => {
   assert.equal(s.cells, 'none');
   assert.equal(JSON.parse(s.grant!).execute, false);
   assert.match(s.err, /^PAPERBOAT_SHARE_CELLS is gone/);
+});
+
+test("a host's own environment does not tell Simplicial that guests may run code", async t => {
+  const s = await share(t, [], {PAPERBOAT_SHARE_RUN_CODE: '1'});
+  assert.equal(s.engine, 'none');
 });
 
 test('a Julix that was not updated is left out and said so', async t => {
