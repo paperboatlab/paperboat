@@ -1222,6 +1222,28 @@ TEST_CASE("pbr: event columns and signal keys must agree with the declared resul
   }
 }
 
+TEST_CASE("pbr: a signal column that comes late reaches the events already written", "[pbr]") {
+  TempDir tmp;
+  const fs::path target = tmp.path / "events.pbr";
+  pbr::ResultsWriter w(target, pbr::Value{});
+  w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+  // what a cell may be: missing, empty, and text with the dialect's own characters
+  w.events({{.t = 0.5, .kind = "mode", .name = "a,b", .value = "", .note = "said \"go\"\nthen stopped"}});
+  w.events({{.kind = "monitor"}});
+  w.events({{.t = 1, .kind = "mode", .name = "c", .signal = std::string("x")}});
+  w.events({{.t = 2, .kind = "mode", .name = "d"}});
+  w.close();
+  const auto r = pbr::Results::open(target);
+  CHECK(r.container.read("events.csv") ==
+        "t,kind,name,value,note,signal\n"
+        "0.5,mode,\"a,b\",\"\",\"said \"\"go\"\"\nthen stopped\",\n"
+        ",monitor,,,,\n"
+        "1,mode,c,,,x\n"
+        "2,mode,d,,,\n");
+  CHECK(r.check().at("events.csv") == "ok");
+  CHECK(std::distance(fs::directory_iterator(tmp.path), fs::directory_iterator{}) == 1);  // nothing left beside it
+}
+
 TEST_CASE("pbr: results 1.1 lowest kind_version, canonical signal key order and subset per-signal events", "[pbr]") {
   TempDir tmp;
 
