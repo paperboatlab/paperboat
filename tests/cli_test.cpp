@@ -8033,6 +8033,7 @@ TEST_CASE("doctor reports a package whose add-ons aren't recorded, and a loose a
   CHECK_THAT(all, ContainsSubstring("upasks 1.0.0 asks for demo-kit kit-a, which isn't recorded as its"));
   CHECK_THAT(all, ContainsSubstring("julia-package Crayons 4.1.1 is loose, but upasks 1.0.0 asks for it at 4.1.0"));
   CHECK_THAT(all, ContainsSubstring("paperboat package remove upasks, then install it again"));
+  CHECK_THAT(all, ContainsSubstring("asks for it at 4.1.0 · paperboat addon remove julia-package Crayons, then paperboat package remove upasks"));
   fs::remove(installed);  // the julia record has no runtime behind it here (a runtime's add-ons need paperboatd)
   fs::remove_all(kHome / "packages" / "src" / "upasks");
   remove_app("demo");
