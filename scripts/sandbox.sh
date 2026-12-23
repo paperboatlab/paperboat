@@ -115,5 +115,11 @@ export PAPERBOAT_SANDBOX=$dir CONTAINERS_STORAGE_CONF=$dir/storage.conf CONTAINE
 export PAPERBOAT_RUNTIME_DIR=$dir/paperboat PAPERBOAT_HOME=$dir/home TMPDIR=$dir/tmp XDG_RUNTIME_DIR=$run
 export XDG_DATA_HOME=$dir/data XDG_STATE_HOME=$dir/state XDG_CONFIG_HOME=$dir/config
 export HOME=$dir/user XDG_DOCUMENTS_DIR=$dir/user/Documents  # a test's new hub lands in ~/Documents/paperboat
+# macOS: TMPDIR through a link, as a Mac's own goes through one (/var is /private/var, on GitHub's runners too): a test
+# that compares a path as it gave it with the real one fails here as it does there. Short, for the sockets in it.
+if [ "$(uname)" = Darwin ]; then
+  [ -L "$dir/tl" ] || ln -s tmp "$dir/tl"
+  TMPDIR=$dir/tl
+fi
 unset CONTAINER_HOST CONTAINER_CONNECTION DOCKER_HOST
 exec "$@"

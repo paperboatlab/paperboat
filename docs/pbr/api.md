@@ -336,8 +336,12 @@ spec's later kinds are added as they are specified, and every other kind goes th
   narrows a process once it is set, never adds a folder later. So a root outside these is refused by its name (403
   `refused`, "… may not write there") when it is asked for, and a hub added there later is reached after the service
   starts again. A kernel without it runs the service unconfined, with a line in its log.
-- **Large files** (the service's own business, stage 16): never the whole file in memory; a cache beside the service,
-  never in the hub, keyed by the part's hash, so an edit or a new file never reads a stale one.
+- **Large files** (the service's own business): never the whole file in memory. The first `thin` or `at` of a table past
+  4 MiB in a saved zip makes its column cache, `cache/pbr/columns/<the part's sha256>/` in Paperboat's home, never in
+  the hub: each numeric column's raw values and the lowest and highest of each block of them. Keyed by the part's hash,
+  checked as it is made, so an edit or a new file never reads a stale one; anything there can be removed at any time.
+  Calls that come for one table while its cache is made wait for it. What a service that stopped half-way left there
+  is removed when the next one starts. Past `cache_bytes` (4 GiB) the least lately used go.
 - **Signatures later:** `signatures/` stays reserved (container.md 5.5); the API answers none.
 
 ## 7. Conformance
@@ -371,3 +375,23 @@ What the approved design and the owner's answers left open:
 - The readers are fuzzed in CI (section 6): `tests/fuzz`, the zip, the manifest and the CSV dialect under libFuzzer
   with ASan and UBSan, seeded with the fixtures. It found undefined behaviour in toml++ 3.4.0 on a manifest anyone may
   write; toml++ is 3.5.1, which reads TOML 1.1, so a manifest's 1.1 forms are refused after the parse (container.md 2).
+
+## Settled in paperboat#589
+
+- A file's value between its rows is what its signal's interpolation says, and it has none outside its first and last.
+- `compare` looks at every `t` either file has a row at, so `max_diff` is the largest difference between the two
+  traces; at an event a file's first row there is held against the other's before it, and its last against the other's
+  after it. A `t` where only one file has a value differs, by no number.
+- Against a reference a run is judged at the reference's own rows, `|x - r| <= atol + rtol |r|`, each key a signal's
+  `tolerance`, else the file's, else 0; a signal the run has not is not met. When both are references, `a` is the one.
+- The difference trace is `b` less `a`, in two rows where `a` has two or `b` jumps.
+- Two files whose `t` columns are in different units are refused.
+- A CSV to import may have short or long rows and blank lines; a column with anything but numbers in it is text. A
+  name's brackets become parentheses, an id holding none, and a name met again is `name_2`.
+- A CSV export is in the tables' own time unit, which every table exported must share.
+- A MAT export holds each column with its own table's times; a missing cell is NaN and a text signal is left out. Text
+  past ASCII is written as UTF-8, which SciPy reads. CI reads the file back with SciPy.
+- Import › MAT: each variable over time a signal, each constant a parameter; `x[1]`, `x[2]`, … that are a whole block
+  are one signal of that shape (a CSV's too). With `_init.xml`, its variability decides: parameters and constants to
+  `parameters.csv` (Strings too), discrete variables to a `changes` table, the `start` of a fixed one beside the
+  parameters as `initial`, and `modelName` as `[results] model`.

@@ -5,7 +5,18 @@ import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {createHash, randomBytes} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync, symlinkSync} from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  symlinkSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {provision, runningStations, takeBindings, type PackageStation} from '../src/station.ts';
@@ -487,7 +498,7 @@ test('operator bindings are consumed before child processes inherit the environm
 });
 
 test('a station hears who opens its socket, and is told when they sign out, however the socket ended', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'shared-station-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-station-')));
   t.after(() => rmSync(root, {recursive: true, force: true}));
   writeFileSync(join(root, 'one.pst'), 'synthetic package');
   const token = randomBytes(32).toString('hex');
@@ -560,7 +571,7 @@ test('each request, socket and sign-out has a connection of its own to the serve
 });
 
 test('two approved stations stay isolated from the default scratchpad', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'shared-station-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-station-')));
   t.after(() => rmSync(root, {recursive: true, force: true}));
   const oneBytes = 'synthetic package one';
   const twoBytes = 'synthetic package two';
@@ -686,7 +697,7 @@ test('two approved stations stay isolated from the default scratchpad', async t 
 });
 
 test('visible station packages start with protected hosts under aliased TMPDIR and retire on invalidation', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'shared-discovery-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-discovery-')));
   const home = mkdtempSync(join(tmpdir(), 'shared-station-home-'));
   const log = join(home, 'station-starts.txt');
   const runtime = fakeRuntime(home, log);
@@ -913,7 +924,7 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
 });
 
 test('a full hub protects connected stations and coalesces starts while reclaiming one idle host', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'shared-capacity-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-capacity-')));
   const home = mkdtempSync(join(tmpdir(), 'shared-capacity-home-'));
   const log = join(home, 'station-starts.txt');
   const runtime = fakeRuntime(home, log);
