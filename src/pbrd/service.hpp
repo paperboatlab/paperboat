@@ -144,6 +144,8 @@ class Service {
 
  private:
   Response route(const Request& r);
+  // What a change made for this request is marked with: whose name, and when.
+  Stamp stamp_for(const Request& r) const;
   std::optional<Root> root(const std::string& id) const;
   std::string version_;
   Limits limits_;

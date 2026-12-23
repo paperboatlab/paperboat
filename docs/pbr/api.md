@@ -179,7 +179,13 @@ Every route here changes a saved file and leaves a mark (container.md 2.8, 5.7).
 target and `undo` take `If-Match: "<etag>"`, the manifest's hash as `manifest` gave it: a file changed since it was
 read answers 412 `hash`, one being written 409 `conflict`. The caller names itself in every body:
 `app` (required) and `app_version`; the service adds `at`, `via` and `by` (the computer's user and host name,
-`user@host`) and, later, `account`. Every answer carries the new `ETag`.
+`user@host`; for a guest of a shared hub, below, the guest's name at this host) and, later, `account`. Every answer
+carries the new `ETag`.
+
+In a shared hub the guest, not the host, is the person. A server that relays a guest's request sends the name the guest
+signed in with as `X-Paperboat-Person-Name`, percent-encoded UTF-8, only for a request it knows came through the share
+gateway, and never one the page sent. The service marks `by` as `name@host`, the name without control and hidden
+characters and 60 characters at most; a header with nothing usable is as none.
 
 A key that a body or an op does not take answers 422 `invalid`: a mistyped one would otherwise change nothing,
 silently. Changes to one file made through the service are made one after another, each to what the last one left.

@@ -62,6 +62,16 @@ async function start(
           res.end();
           return;
         }
+        if (req.url === '/stream' || req.url === '/cut') {
+          // as a pbr data route: a tag up front, the hash of what was sent after it
+          res.writeHead(200, {etag: '"sha256:1"', trailer: 'Paperboat-Hash'});
+          res.write('rows', () => {
+            if (req.url === '/cut') return void res.destroy();
+            res.addTrailers({'Paperboat-Hash': 'sha256:2'});
+            res.end();
+          });
+          return;
+        }
         if (req.url === '/events') {
           res.writeHead(200).write('hello');
           return;
@@ -162,7 +172,7 @@ test('a private return link and a single authenticated identity in both apps', a
   assert.deepEqual(await (await fetch(base + '/simplicial/__paperboat/stations', {headers: {cookie}})).json(), [
     {engine: 'scratchpad', port: a.station},
   ]);
-  const headers = {cookie, 'x-paperboat-person-id': 'forged', 'x-paperboat-gateway': 'wrong'};
+  const headers = {cookie, 'x-paperboat-person-id': 'forged', 'x-paperboat-person-name': 'forged', 'x-paperboat-gateway': 'wrong'};
   assert.equal((await fetch(base + '/julix/', {headers})).status, 404);
   const first = (await (await fetch(base + '/malachite/', {headers})).json()) as Record<string, string>;
   const second = (await (await fetch(base + '/simplicial/', {headers})).json()) as Record<string, string>;
@@ -1110,4 +1120,31 @@ test('a full hub protects connected stations and coalesces starts while reclaimi
   await fetch(base + '/auth/sign-out', {method: 'POST', headers: {cookie: secondUser, origin}, redirect: 'manual'});
   await Promise.all(closes);
   assert.equal(stations.activeStations().length, 0);
+});
+
+test('a pbr write and its answer pass the gateway: If-Match, Paperboat-Pbr, the ETag and the hash trailer', async t => {
+  const {base, login} = await start(t);
+  const cookie = await login();
+  const asked = await fetch(base + '/malachite/', {headers: {cookie, 'if-match': '"sha256:1"', 'paperboat-pbr': '0'}});
+  const heard = (await asked.json()) as Record<string, string>;
+  assert.equal(heard['if-match'], '"sha256:1"');
+  assert.equal(heard['paperboat-pbr'], '0');
+
+  const get = (path: string) =>
+    new Promise<{etag: string | undefined; body: string; hash: string | undefined; whole: boolean}>((resolve, reject) => {
+      http
+        .get(base + path, {headers: {cookie}}, res => {
+          let body = '';
+          res.setEncoding('utf8').on('data', part => {
+            body += part;
+          });
+          const done = () =>
+            resolve({etag: res.headers.etag, body, hash: res.trailers['paperboat-hash'], whole: res.complete});
+          res.on('end', done).on('error', done).on('close', done);
+        })
+        .on('error', reject);
+    });
+  assert.deepEqual(await get('/malachite/stream'), {etag: '"sha256:1"', body: 'rows', hash: 'sha256:2', whole: true});
+  const cut = await get('/malachite/cut');
+  assert.deepEqual([cut.hash, cut.whole], [undefined, false]);
 });
