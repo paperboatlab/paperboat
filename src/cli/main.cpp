@@ -4863,6 +4863,59 @@ std::string provided_by(const std::string& kind, const std::string& name);
 std::optional<std::pair<std::string, std::string>> component_name(const std::string& source);
 std::vector<std::string> package_owners_of_component(const std::string& kind, const std::string& name);
 
+// packages() for a runtime's kind with nothing printed: what it lists afterwards.
+json packages_quietly(Args a, const std::string& op, const std::vector<std::string>& pos) {
+  a.pos = pos, a.json_out = true;
+  std::ostringstream quiet;
+  auto* const out = std::cout.rdbuf(quiet.rdbuf());
+  try {
+    packages(a, op);
+  } catch (...) {
+    std::cout.rdbuf(out);
+    throw;
+  }
+  std::cout.rdbuf(out);
+  return last_packages;
+}
+
+// What came with a runtime's add, on its record as "name@version" (pb#477: omc installs a library's dependencies, and
+// keeps a folder per version, so only the record says what to take out with it).
+std::vector<std::string> brought_of(const toml::table& r) {
+  std::vector<std::string> out;
+  if (const auto* list = r["brought"].as_array())
+    for (const auto& e : *list)
+      if (const auto v = e.value<std::string>()) out.push_back(*v);
+  return out;
+}
+
+// Takes out what came with `gone`'s add, as that version of it goes. What another record names stays: one added since
+// (it "was there before") takes it over, so that removing it takes it out.
+void remove_brought(const Args& a, const std::string& runtime, const toml::table& gone, std::vector<toml::table>& rows) {
+  const auto brought = brought_of(gone);
+  if (brought.empty()) return;
+  const std::string kind = gone["kind"].value_or(std::string()), by = gone["name"].value_or(std::string());
+  const json listed = packages_quietly(a, "list", {runtime});
+  for (const auto& entry : brought) {
+    const auto at = entry.rfind('@');
+    const std::string name = entry.substr(0, at), version = entry.substr(at + 1);
+    bool held = false;
+    for (auto& r : rows) {
+      if (r["kind"].value_or(std::string()) != kind || same_addon(r, kind, by)) continue;
+      if (std::ranges::count(brought_of(r), entry)) held = true;
+      if (!same_addon(r, kind, name)) continue;
+      if (r["there_before"].value_or(std::string()) == version) r.erase("there_before"), r.insert_or_assign("version", version);
+      if (r["version"].value_or(std::string()) == version) held = true;
+    }
+    if (held || std::ranges::none_of(listed, [&](const json& p) { return p["name"] == name && p["version"] == version; })) continue;
+    try {
+      packages_quietly(a, "remove", {runtime, entry});
+      std::cerr << "removed " << name << " " << version << ": it came with " << by << "\n";
+    } catch (const std::exception& e) {
+      std::cerr << "paperboat: " << name << " " << version << " stays on disk: " << e.what() << "\n";
+    }
+  }
+}
+
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw say("paperboat.msg.from-where", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
@@ -4884,6 +4937,7 @@ int addon_add(Args& a) {
   const auto [url, tag] = git_tag(source);
   const bool git = !folder && !file && (valid_git_url(url) || (url.starts_with("file:///") && url.find_first_of(" \t\n") == std::string::npos));
   std::string name = a.get("--name"), commit, version, there_before;  // there_before: added nothing new
+  std::vector<std::string> brought;                                   // what came with a runtime's add (pb#477)
   bool runtime_added = false;
   const auto base = [](std::string s) {
     while (!s.empty() && (s.back() == '/' || s.back() == '\\')) s.pop_back();
@@ -4957,12 +5011,21 @@ int addon_add(Args& a) {
       if (p["name"] == name && !had.contains(p["version"].get<std::string>()) && (version.empty() || p["version"] == asked))
         version = p["version"].get<std::string>();
     if (version.empty() && !had.empty()) there_before = asked.empty() || !had.contains(asked) ? *had.rbegin() : asked;
+    // what the add put in besides it; only a runtime that removes one version of one (others keep their own books)
+    if (with_packages(h.runtime).packages->scripts.contains("remove_version"))
+      for (const auto& p : last_packages)
+        if (p["name"] != name && !p["version"].get<std::string>().empty() &&
+            std::ranges::none_of(listed_before, [&](const json& q) { return q["name"] == p["name"] && q["version"] == p["version"]; }))
+          brought.push_back(p["name"].get<std::string>() + "@" + p["version"].get<std::string>());
     // The record this add replaces (review of articula#206). The same version again is still the one Paperboat put in,
     // never "there before". Another one that the old record had put in, still listed beside the new (omc keeps a folder
     // per version; Pkg and pip have replaced it already), goes from the disk as remove would take it, so nothing is
     // left that no record names. One that was there before stays.
     const auto rows = load_state();
     if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); }); old != rows.end()) {
+      // what the record it replaces had brought goes with this one: not now, as this version may use it too
+      for (const auto& e : brought_of(*old))
+        if (std::ranges::find(brought, e) == brought.end()) brought.push_back(e);
       const std::string was = (*old)["version"].value_or(std::string());
       if (!was.empty() && (*old)["there_before"].value_or(std::string()).empty()) {
         if (version.empty() && there_before == was) version = was, there_before.clear();
@@ -5112,6 +5175,11 @@ int addon_add(Args& a) {
   if (!commit.empty()) row.insert("commit", commit);
   if (!version.empty()) row.insert("version", version);
   if (!there_before.empty()) row.insert("there_before", there_before);
+  if (!brought.empty()) {
+    toml::array list;
+    for (const auto& e : brought) list.push_back(e);
+    row.insert("brought", std::move(list));
+  }
   char added[32];
   const std::time_t now = std::time(nullptr);
   std::strftime(added, sizeof added, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
@@ -5139,6 +5207,7 @@ int addon_remove(Args& a) {
   } else if (const KindHandler& h = the_handler(kinds, kind); !h.runtime.empty()) {
     const std::string version = (*it)["version"].value_or(std::string());  // the one it added: never every version there
     const std::string before = (*it)["there_before"].value_or(std::string());
+    remove_brought(a, h.runtime, *it, rows);  // first, so the list the remove prints is as it is after both
     a.pos = {h.runtime, version.empty() ? name : name + "@" + version};
     if (!before.empty()) {  // its add put nothing in: what was there stays
       if (a.json_out) print_json({{"kind", kind}, {"name", name}, {"removed", false}, {"there_before", before}});

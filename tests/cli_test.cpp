@@ -4084,6 +4084,62 @@ TEST_CASE("addon add --dry-run checks and adds nothing; a killed check says it s
 
 // Natively omc's user scope is the host's ~/.openmodelica/libraries, a folder per name and version, shared with
 // OMEdit. An add records the version that is new in the list, so remove never takes a copy that was there before.
+// pb#477: omc installs a library's dependencies and keeps a folder per version, so nothing else takes them out
+TEST_CASE("removing a runtime's package takes out what its add brought, unless it is yours or was there before", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path host = kHome / "hostlibs", file = kHome / "src" / "dep.runtime.toml";
+  fs::create_directories(host);
+  fs::create_directories(file.parent_path());
+  std::ofstream(host / "Lib 4.1.0").put('\n');  // another tool's copy
+  std::ofstream(host / "Dep 4.1.0").put('\n');
+  const std::string start = "L='" + host.string() + "'; ";
+  std::ofstream(file) << "name = \"deprt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n"
+                         "[packages]\nkind = \"dep-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                      << "start = \"" << start << "\"\nuser_start = \"" << start << "\"\n"
+                      // Lib brings Dep at its own version, as Modelica brings Complex
+                      << "add = 'touch \"$L/{name} 4.0.0\"; '\n"
+                         "add_version = 'touch \"$L/{name} {version}\"; if [ {name} = Lib ]; then touch \"$L/Dep {version}\"; fi; '\n"
+                         "remove = 'rm -f \"$L/{name} \"*; '\nremove_version = 'rm \"$L/{name} {version}\"; '\n"
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/}\"; done; true'\n";
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
+  const auto add = [](const std::string& what) {
+    const auto r = cli({"addon", "add", "dep-lib", what}, {}, kNative);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+  };
+  const auto remove = [](const std::string& name) {
+    const auto r = cli({"addon", "remove", "dep-lib", name}, {}, kNative);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return r.stderr_text;
+  };
+
+  add("Lib@4.0.0");
+  CHECK_THAT(remove("Lib"), ContainsSubstring("removed Dep 4.0.0: it came with Lib"));
+  CHECK_FALSE(fs::exists(host / "Dep 4.0.0"));
+  CHECK(fs::exists(host / "Dep 4.1.0"));
+  CHECK(fs::exists(host / "Lib 4.1.0"));
+
+  // switched to another version: what both brought goes when it is removed
+  add("Lib@4.0.0");
+  add("Lib@4.2.0");
+  CHECK(fs::exists(host / "Dep 4.0.0"));  // kept while Lib is: the new version may use it
+  remove("Lib");
+  CHECK_FALSE(fs::exists(host / "Dep 4.0.0"));
+  CHECK_FALSE(fs::exists(host / "Dep 4.2.0"));
+
+  // added by you since: it stays, and is then yours to remove
+  add("Lib@4.0.0");
+  add("Dep@4.0.0");
+  remove("Lib");
+  CHECK(fs::exists(host / "Dep 4.0.0"));
+  remove("Dep");
+  CHECK_FALSE(fs::exists(host / "Dep 4.0.0"));
+  CHECK(fs::exists(host / "Dep 4.1.0"));
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("an add records the version it put in, not one the folder already had (pb#257)", "[cli][package-install]") {
   const fs::path host = kHome / "hostlibs", file = kHome / "src" / "multi.runtime.toml";
   fs::create_directories(host);
