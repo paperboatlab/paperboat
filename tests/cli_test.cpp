@@ -4569,6 +4569,17 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   const auto list = ProcessRunner::run_sync({"tar", "-tzf", file.string()}, {}, {}, std::chrono::seconds(20));
   CHECK_THAT(list.stdout_text, ContainsSubstring("paperboat-package.toml"));
   CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
+  // every header: owner and group 0 and no names, so a package says nothing of who packed it
+  const std::string who =
+      "import sys, tarfile\n"
+      "for m in tarfile.open(sys.argv[1]).getmembers():\n"
+      "    print(m.uid, m.gid, repr(m.uname), repr(m.gname))\n";
+  const auto headers = ProcessRunner::run_sync({"python3", "-c", who, file.string()}, {}, {}, std::chrono::seconds(20));
+  REQUIRE(headers.ok());
+  std::istringstream lines(headers.stdout_text);
+  std::size_t members = 0;
+  for (std::string line; std::getline(lines, line); ++members) CHECK(line == "0 0 '' ''");
+  CHECK(members >= 3);
   r = cli({"package", "pack", dir.string(), "--to", out.string()});
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("is packed already"));

@@ -6007,8 +6007,14 @@ int package_pack(Args& a) {
   // folder (the default --to) would ride along in the next version's
   const fs::path tmp = paths::home() / "cache" / "packages" / ("pack-" + std::to_string(::getpid()) + ".tmp");
   fs::create_directories(tmp.parent_path());
-  const auto r = ProcessRunner::run_sync({"tar", "-czf", tmp.string(), "--exclude=.git", "--exclude=*.pbpkg", "-C", dir.string(), "."}, {}, {},
-                                         std::chrono::minutes(5));
+  // no header names who packed it: owner and group 0, without names. GNU tar and bsdtar (a Mac's) each have their own words
+  std::vector<std::string> tar{"tar", "-czf", tmp.string()};
+  if (ProcessRunner::run_sync({"tar", "--version"}, {}, {}, std::chrono::seconds(10)).stdout_text.find("bsdtar") != std::string::npos)
+    tar.insert(tar.end(), {"--uid", "0", "--gid", "0", "--uname", "", "--gname", ""});
+  else
+    tar.insert(tar.end(), {"--owner=0", "--group=0", "--numeric-owner"});
+  tar.insert(tar.end(), {"--exclude=.git", "--exclude=*.pbpkg", "-C", dir.string(), "."});
+  const auto r = ProcessRunner::run_sync(tar, {}, {}, std::chrono::minutes(5));
   if (!r.ok()) {
     fs::remove(tmp, ec);
     throw say("paperboat.msg.pack-failed", {{"folder", dir.string()}, {"error", r.stderr_text}});
