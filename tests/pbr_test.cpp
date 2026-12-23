@@ -1690,6 +1690,8 @@ TEST_CASE("pbr: Export › CSV writes the signals on one time base, as the kit d
   // a range, both ends in; a time that is NaN is no row
   CHECK(exported(file, {.signals = {"motor.w", "c"}, .from = 0.5, .to = 1}) ==
         "t (s),motor.w (rad/s),c\n0.5,NaN,2\n1,2,\n1,3,\n");
+  // a signal of a shape is each of its elements, once
+  CHECK(exported(file, {.signals = {"pos", "pos[2]"}, .to = 0.5}) == "t (s),Position[1] (m),Position[2] (m)\n0,0,\n0.5,1,\n");
   // an element is its signal's name with its index; a missing cell is empty
   CHECK(exported(file, {.signals = {"pos[2]", "pos[1]"}, .to = 0.5}) ==
         "t (s),Position[2] (m),Position[1] (m)\n0,,0\n0.5,,1\n");

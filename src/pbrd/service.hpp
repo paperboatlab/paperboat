@@ -6,9 +6,8 @@
 //   paperboat::pbrd::Service s;
 //   auto r = s.handle({.method = "GET", .route = "head", .query = {{"root", "r1"}, {"path", "runs/x.pbr"}}});
 //
-// It serves reading (api.md 2.1, 2.2, 2.8, the roots of 1.2 and the limits of 6), writing a file as it is made (2.3)
-// and changing a saved one (2.4). A route that is not built yet keeps its guards (Paperboat-Pbr, a read-only root) and
-// answers 501.
+// It serves reading (api.md 2.1, 2.2, 2.8, the roots of 1.2 and the limits of 6), writing a file as it is made (2.3),
+// changing a saved one (2.4), Export and Import (2.5) and comparing two (2.6).
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -107,6 +106,7 @@ struct Stamp {
 
 class Writes;   // the files being written (writes.hpp)
 class Changes;  // the changes to saved files (changes.hpp)
+class Exports;  // Export and Import (exports.hpp)
 class Index;    // what find keeps of the files it has read (find.hpp)
 class Bell;     // rung when a file changes, for those who watch (watch.hpp)
 class News;     // what became of the files the service writes (watch.hpp)
@@ -154,11 +154,13 @@ class Service {
   std::unique_ptr<Bell> bell_;  // before those that ring it
   std::unique_ptr<Writes> writes_;
   std::unique_ptr<Changes> changes_;
+  std::unique_ptr<Exports> exports_;
   std::unique_ptr<News> news_;
   std::unique_ptr<Index> index_;
   Stamp stamp_;
   std::filesystem::path spool_;
   std::filesystem::path columns_;  // the column cache (columns.hpp)
+  std::filesystem::path exports_scratch_;  // where a subset to download is made
   std::optional<Reach> reach_;
 };
 

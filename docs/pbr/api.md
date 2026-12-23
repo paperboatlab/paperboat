@@ -28,7 +28,7 @@ rules as data are the [kinds registry](kinds/). MUST and SHOULD are used as in t
 | Bodies | JSON (`application/json`, UTF-8) unless a route says CSV, columns frames (2) or raw bytes |
 | Streaming | Every data route streams (a 300 MB file keeps the service's memory flat). `part` answers `Range`. Server-Sent Events for `events` |
 | Hash trailer | `part` and `export` send a `Paperboat-Hash: sha256:…` trailer, the hash of the bytes sent, checked as they streamed |
-| Writes | A `POST`, `PUT`, `PATCH` or `DELETE` MUST carry `Paperboat-Pbr: 0` and a JSON, CSV or columns body, so a form or a link from another site can't trigger one |
+| Writes | A `POST`, `PUT`, `PATCH` or `DELETE` MUST carry `Paperboat-Pbr: 0`, so a form or a link from another site can't trigger one; its body is JSON, CSV or columns, and an import's the file's own bytes |
 | Downloads | Go out as `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff` |
 
 paperboatd starts the service (a helper process it starts, watches and stops with itself), lists it in
@@ -395,3 +395,6 @@ What the approved design and the owner's answers left open:
   are one signal of that shape (a CSV's too). With `_init.xml`, its variability decides: parameters and constants to
   `parameters.csv` (Strings too), discrete variables to a `changes` table, the `start` of a fixed one beside the
   parameters as `initial`, and `modelName` as `[results] model`.
+- `as=pbr` is a subset, so its `signals` are whole signals and a range has both ends; `csv` and `mat` take a signal's
+  id or an element's. `POST export` of a `pbr` is `POST subset`; of a `csv` or `mat`, `{ path, as, signals, from, to,
+  target }` answers `{ path, bytes, sha256 }`. An import also takes `title`, `app` and `units` (JSON, by column).
