@@ -31,10 +31,11 @@ import {Failure, RemoteGate} from './RemoteGate.tsx';
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
-/** The backend that would run a runtime here, none when nothing can: what a Download key is about. */
-const runsIn = (r: Runtime, order?: string[]) => {
+/** The container that would run a runtime here: what a Download key is about. None when the runtime runs on this
+ *  computer's own program (nothing to fetch) or nothing here can run it. */
+const container = (r: Runtime, order?: string[]) => {
   const name = runsOn(r, order);
-  return name ? r.backends[name] : undefined;
+  return name && name !== 'native' ? r.backends[name] : undefined;
 };
 const alive = (l: Lease) => l.state !== 'exited' && l.state !== 'failed';
 
@@ -145,7 +146,7 @@ export function Runtimes({
           <div className="item-list" role="listbox" aria-label="Runtimes">
             {list.map(r => {
               const n = instances.filter(l => l.runtime.startsWith(r.name + '@') && alive(l)).length;
-              const here = runsIn(r, runtimes.order);
+              const box = container(r, runtimes.order);
               return (
                 <div key={r.name} className="item-row" onClick={() => setPick(r.name)} role="option" aria-selected={r === rt} tabIndex={0}>
                   <span className="item-mark">
@@ -153,13 +154,13 @@ export function Runtimes({
                   </span>
                   <span className="item-row-name">
                     <b>{r.name}</b>
-                    <small className="runs-as" title={here ? undefined : needs(r, isRemote)}>
+                    <small className="runs-as" title={runsOn(r, runtimes.order) ? undefined : needs(r, isRemote)}>
                       <RunsAs words={runsAs(r, runtimes.order, isRemote)} />
                     </small>
                   </span>
                   {n ? (
                     <Pill state="live" label={`${n} running`} />
-                  ) : !isRemote && here && !here.ready ? (
+                  ) : !isRemote && box && !box.ready ? (
                     <Key
                       size="sm"
                       title={`paperboat runtime pull ${r.name}`}
@@ -220,14 +221,14 @@ export function Runtimes({
                 />
               </div>
               <span className="detail-end">
-                {!isRemote && runsIn(rt, runtimes.order) && (
+                {!isRemote && container(rt, runtimes.order) && (
                   <Key
                     title={`paperboat runtime pull ${rt.name}`}
                     busy={working(`pull ${rt.name}`)}
                     disabled={working(`pull ${rt.name}`)}
                     onClick={() => pull(rt.name)}
                   >
-                    {working(`pull ${rt.name}`) ? 'Downloading…' : runsIn(rt, runtimes.order)?.ready ? 'Download again' : 'Download'}
+                    {working(`pull ${rt.name}`) ? 'Downloading…' : container(rt, runtimes.order)?.ready ? 'Download again' : 'Download'}
                   </Key>
                 )}
               </span>
