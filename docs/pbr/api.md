@@ -268,6 +268,10 @@ seconds. `pbr.grew` adds `tables`: `[{ id, rows, t }]`, `rows` all of each table
 mark, raises `pbr.finished`; one written and finished at once raises that alone. A writer other than the service is
 never told as stopped, as nothing says that it is.
 
+`paperboat-control/0`'s subscribers get the events of the files the service writes (writes, edits, subsets and what
+retention deletes), of every root, each as `{ "event": "pbr.finished", "root", "path", "kind", … }`. A change that
+another program makes is told there only for a file the service wrote in the last ten minutes.
+
 ## 5. The kinds registry
 
 One TOML file per kind, `docs/pbr/kinds/<kind>.toml`, installed to `share/paperboat/pbr/kinds/`; an app or a

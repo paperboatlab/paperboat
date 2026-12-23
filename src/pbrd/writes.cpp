@@ -2,6 +2,7 @@
 #include "writes.hpp"
 
 #include "retention.hpp"
+#include "watch.hpp"
 
 #include "shared.hpp"
 
@@ -345,6 +346,13 @@ std::string given_part(const Request& r) {
 Writes::Writes(Bell& bell) : bell_(bell) {}
 Writes::~Writes() = default;
 
+std::function<void(const std::string&)> Writes::going(const Root& root) {
+  return [this, root](const std::string& path) {
+    bell_.retired(root.dir / fs::path(path));
+    if (before_) before_(root, path, false);
+  };
+}
+
 // ---- starting one ----
 
 Response Writes::start(const Root& root, const ojson& body, const Limits& limits) {
@@ -378,12 +386,12 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
     keep = n.get<std::size_t>();
     if (body.contains("dir") || path.find('/') != std::string::npos)
       invalid("the kept runs of an app are in one folder: a run has a name, not a path");
-    retain_runs(root.dir, keep, {}, [this](const fs::path& folder) { return writing(folder); }, bell_);
+    retain_runs(root.dir, keep, {}, [this](const fs::path& folder) { return writing(folder); }, going(root));
   } else if (body.contains("keep")) {
     invalid("keep is for kept runs (spool)");
   }
 
-  std::lock_guard lock(mutex_);  // one name is taken at a time
+  std::unique_lock lock(mutex_);  // one name is taken at a time
   if (!name.empty())
     path = free_path(root, kept ? std::string() : text_of(body, "dir", "runs"), name, manifest.at("created").as_string());
   if (!path.ends_with(".pbr")) throw ApiError(400, "path", path + ": a results file ends .pbr");
@@ -408,6 +416,8 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
   char id[18];
   std::snprintf(id, sizeof id, "w%08x%08x", static_cast<unsigned>(entropy()), static_cast<unsigned>(entropy()));
   writes_[id] = std::move(write);
+  lock.unlock();
+  if (before_) before_(root, path, true);
   return json_answer({{"id", id}, {"path", path}, {"root", root.id}});
 }
 
@@ -666,9 +676,9 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     // the file is there: what goes now to keep the number is not this request's to fail for
     try {
       if (write->keep)
-        retain_runs(root.dir, write->keep, write->path, [this](const fs::path& folder) { return writing(folder); }, bell_);
+        retain_runs(root.dir, write->keep, write->path, [this](const fs::path& folder) { return writing(folder); }, going(root));
       else
-        retain_auto(root, write->path, limits, bell_);
+        retain_auto(root, write->path, limits, going(root));
     } catch (const std::exception&) {
     }
     return json_answer(head_json(open_file(root, write->path, limits)));

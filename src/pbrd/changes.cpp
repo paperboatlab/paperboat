@@ -239,6 +239,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
   check_not_written(root, path, writes);
   if (f.c->stopped) throw ApiError(409, "conflict", path + ": a write that stopped left it, which is not changed");
   check_match(r, f);
+  if (before_) before_(root, path, false);
   const pbr::Form form = f.c->form == "folder" ? pbr::Form::folder : pbr::Form::zip;
 
   if (r.route == "file") {
@@ -364,6 +365,7 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
     if (!is_there(target)) throw ApiError(412, "hash", to + " is not there");
     check_match(r, open_file(root, to, limits));
   }
+  if (before_) before_(root, to, false);
   pbr::subset_results(source.at, target, subset);
 
   const File made = open_file(root, to, limits);

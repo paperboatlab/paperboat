@@ -2,7 +2,8 @@
 // Events for watching (api.md 4). A watch looks at a folder's .pbr files, or at one, and says what became of them
 // since it last looked: whoever wrote them, the service or a script alone. The service rings the bell after a change of
 // its own, so that one is seen at once; the others are seen within a quarter of a second. GET events is one watch,
-// told as Server-Sent Events for as long as the reader stays.
+// told as Server-Sent Events for as long as the reader stays. News is what paperboatd's subscribers hear: the files the
+// service itself writes, each followed from before it changes.
 #include "service.hpp"
 
 #include <array>
@@ -45,6 +46,11 @@ class Watch {
  public:
   // The .pbr files in the folder `dir` of the root, none deeper, or the one file `path`. What is there now is not news.
   Watch(Root root, std::string dir, std::string path, const Writes& writes, const Bell& bell, Limits limits);
+  // A watch of nothing but what follow() names, each for ten minutes after it last had news, or while it is written.
+  Watch(Root root, const Writes& writes, const Bell& bell, Limits limits);
+  // Follow `path` from how it is now, or with `fresh` as if nothing were there yet (a file just started).
+  void follow(const std::string& path, bool fresh, std::chrono::steady_clock::time_point now);
+  bool writing() const;  // a file it watches is being written
   std::vector<Event> look(std::chrono::steady_clock::time_point now);
 
  private:
@@ -70,6 +76,7 @@ class Watch {
     std::map<std::string, Table> tables;
     std::uint64_t rows = 0;  // as last told
     std::chrono::steady_clock::time_point grew = {};
+    std::chrono::steady_clock::time_point changed = {};  // when it was followed, or last had news
   };
   Seen see(const std::string& path, Seen before) const;
   void look_at(const std::string& path, std::chrono::steady_clock::time_point now, std::vector<Event>* out);
@@ -79,7 +86,27 @@ class Watch {
   const Writes& writes_;
   const Bell& bell_;
   Limits limits_;
+  bool following_ = false;  // only what follow() named
   std::map<std::string, Seen> files_;
+};
+
+// The events of the files the service writes, of whatever root.
+class News {
+ public:
+  News(const Writes& writes, Bell& bell, Limits limits);
+  // Before the service changes the file (`fresh`: just after it started one). Never with the writes' lock held.
+  void follow(const Root& root, const std::string& path, bool fresh);
+  // Waits for a change, or a quarter of a second while a file is written, and answers what became of the files, each
+  // as { event, root, path, kind, … }.
+  std::vector<ojson> next(std::uint64_t& seen);
+
+ private:
+  const Writes& writes_;
+  Bell& bell_;
+  Limits limits_;
+  std::mutex mutex_;
+  std::map<std::string, Watch> roots_;  // by the root's id
+  bool writing_ = false;
 };
 
 // GET events?dir= or path=: the answer that streams a watch's events.

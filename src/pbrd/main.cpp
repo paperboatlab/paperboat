@@ -6,8 +6,9 @@
 //   paperboat-pbr --socket PATH [--parent FD] [--version]
 //
 // --parent: a socket to paperboatd. The service says on it how many clients it has ("clients N\n": its open
-// connections and its unfinished writes), which paperboatd counts against its idle exit; when paperboatd goes, the
-// socket closes and the service stops.
+// connections and its unfinished writes), which paperboatd counts against its idle exit, and the events of the files
+// it writes ("event {…}\n"), which paperboatd passes to its subscribers; when paperboatd goes, the socket closes and
+// the service stops.
 #include "service.hpp"
 
 #include <atomic>
@@ -47,12 +48,20 @@ std::atomic<int> g_clients{0};
 std::mutex g_report;
 Service* g_service = nullptr;
 
+// One whole line to paperboatd; g_report is held.
+void send_up(const std::string& line) {
+  for (std::size_t at = 0; at < line.size();) {
+    const auto n = ::write(g_parent, line.data() + at, line.size() - at);
+    if (n <= 0) return;
+    at += static_cast<std::size_t>(n);
+  }
+}
+
 void report() {
   if (g_parent < 0) return;
   std::lock_guard lock(g_report);
   const std::size_t writes = g_service ? g_service->unfinished() : 0;
-  const std::string line = "clients " + std::to_string(static_cast<std::size_t>(g_clients.load()) + writes) + "\n";
-  [[maybe_unused]] const auto n = ::write(g_parent, line.data(), line.size());
+  send_up("clients " + std::to_string(static_cast<std::size_t>(g_clients.load()) + writes) + "\n");
 }
 
 // A thread for each connection, as paperboatd's control socket has, so a client that holds its connection open (a
@@ -246,6 +255,17 @@ int main(int argc, char** argv) {
       server.stop();
     }).detach();
     report();
+    // what becomes of the files it writes, for paperboatd's subscribers
+    service.follow_changes();
+    std::thread([&service] {
+      std::uint64_t seen = 0;
+      for (;;)
+        for (const auto& event : service.news(seen)) {
+          const std::string line = "event " + event.dump() + "\n";
+          std::lock_guard lock(g_report);
+          send_up(line);
+        }
+    }).detach();
   }
   // a write nobody feeds is let go, and paperboatd hears of it
   std::thread([&service] {
