@@ -208,7 +208,8 @@ std::string glob_to_regex(const std::string& pat) {
       out += "[^/]*";
       ++i;
     } else if (pat[i] == '?') {
-      out += "[^/]";
+      // one character of UTF-8: a byte that starts one, and all its continuation bytes
+      out += "(?![\\x80-\\xbf])[^/][\\x80-\\xbf]*(?![\\x80-\\xbf])";
       ++i;
     } else {
       const char c = pat[i++];
@@ -228,6 +229,13 @@ struct IgnoreRule {
   std::regex re;          // otherwise: the pattern as a regex, as Malachite's ignoreTest makes it
 };
 
+// The index past the character of UTF-8 text that starts at `i`.
+std::size_t past_char(std::string_view s, std::size_t i) {
+  do ++i;
+  while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80);
+  return i;
+}
+
 // All of `s` is matched by `glob`, where `*` is any run of characters but a / and `?` one character but a /.
 bool wild(const std::string& glob, std::string_view s) {
   std::size_t g = 0, i = 0, star = std::string::npos, mark = 0;
@@ -236,11 +244,13 @@ bool wild(const std::string& glob, std::string_view s) {
     if (more && glob[g] == '*') {
       star = g++;
       mark = i;
-    } else if (more && (glob[g] == '?' ? s[i] != '/' : glob[g] == s[i])) {
+    } else if (more && glob[g] == '?' && s[i] != '/') {
+      ++g, i = past_char(s, i);
+    } else if (more && glob[g] != '?' && glob[g] == s[i]) {
       ++g, ++i;
     } else if (star != std::string::npos && s[mark] != '/') {
       g = star + 1;
-      i = ++mark;
+      i = mark = past_char(s, mark);
     } else {
       return false;
     }

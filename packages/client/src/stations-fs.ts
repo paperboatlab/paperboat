@@ -340,7 +340,8 @@ export function hubIgnoreTest(patterns: string, above = true): (rel: string, dir
                     : t.replace(/[.+^${}()|[\]\\]/g, '\\$&'),
         )
         .join('');
-      return {not, dir, re: new RegExp(anchored ? `^${re}$` : `^(?:.*/)?${re}$`)};
+      // by character (`u`): `?` is one, whatever it takes to write it
+      return {not, dir, re: new RegExp(anchored ? `^${re}$` : `^(?:.*/)?${re}$`, 'u')};
     });
   const one = (rel: string, dir: boolean) => {
     let out = false;
