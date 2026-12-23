@@ -3,12 +3,12 @@
 // for more (docs/control.md, "policy"): nothing asks the user first, so no words here say they approved.
 
 /** The lines of the Isolation card for a runtime a container runs, each with what does it, where one flag or path does. */
-export function containerChecks(rootless: boolean, packages: boolean): [string, string?][] {
+export function containerChecks(rootless: boolean, packages: boolean, remote = false): [string, string?][] {
   return [
     ['No network, unless an app asks', '--network=none'],
     ['Read-only system, scratch in memory', '--read-only'],
     ['No capabilities, no new privileges', '--cap-drop=all'],
-    ['Runs as you, not root', rootless ? 'rootless' : '--user'],
+    [remote ? "Runs as the server's user, not root" : 'Runs as you, not root', rootless ? 'rootless' : '--user'],
     ['Project read-only, unless an app asks', '/work/project:ro'],
     ...(packages ? [['Packages in their own volume'] as [string]] : []),
   ];

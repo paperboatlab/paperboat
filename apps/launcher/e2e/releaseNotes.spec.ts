@@ -123,7 +123,7 @@ test.afterAll(async () => {
 });
 
 test('with an update on offer: its release notes stand above the installed version’s, and open in the browser', async () => {
-  await expect(page.locator('.acard.app-demo').getByRole('button', {name: 'Update to 0.10.0'})).toBeVisible();
+  await expect(page.locator('.acard.app-demo').getByRole('button', {name: 'Update', exact: true})).toBeVisible();
   await expect(await menuOf('demo')).toHaveText([
     'Release notes 0.10.0',
     'Release notes 0.9.3',
