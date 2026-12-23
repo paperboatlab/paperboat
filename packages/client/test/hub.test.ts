@@ -317,7 +317,7 @@ test('sanitizeHostPaths, isPathWithinRoot, and withRecentHub behave strictly', (
 
 test('createScopedClient injects --hub locally, filters leases/sessions, supports AbortSignal, and talks remote', async () => {
   const local = fakeTransport({
-    'package status': () => ({packages: [], loose: [], waiting: [], kinds: [], inheritUser: true}),
+    'package status': () => ({packages: [], loose: [], waiting: [], kinds: []}),
     'session list': [
       {id: 's1', app: 'malachite', project: '/hubs/a', port: 1, pid: 1, url: 'http://127.0.0.1:1', log: '', started: 1},
       {id: 's2', app: 'malachite', project: '/hubs/b', port: 2, pid: 2, url: 'http://127.0.0.1:2', log: '', started: 1},

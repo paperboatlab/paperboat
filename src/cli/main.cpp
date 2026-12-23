@@ -80,7 +80,7 @@ struct Command {
   std::string id, name, args, desc, group;
   std::string app;  // the installed app it came with ("" for the platform's own)
   fs::path exec;    // that app's CLI, run with the words as typed
-  std::vector<std::string> alias;
+  std::vector<std::string> alias, flags;
   bool tui = false;
 };
 
@@ -107,6 +107,8 @@ void add_commands(std::vector<Command>& out, const toml::table& t, const std::st
     cmd.exec = exec;
     if (const auto* a = c["alias"].as_array())
       for (const auto& x : *a) cmd.alias.push_back(*x.value<std::string>());
+    if (const auto* a = c["flags"].as_array())
+      for (const auto& x : *a) cmd.flags.push_back(*x.value<std::string>());
     out.push_back(std::move(cmd));
   }
 }
@@ -4768,12 +4770,25 @@ std::vector<json> package_examples(bool pending) {
 }
 
 std::string provided_by(const std::string& kind, const std::string& name);
+std::optional<std::pair<std::string, std::string>> component_name(const std::string& source);
+std::vector<std::string> package_owners_of_component(const std::string& kind, const std::string& name);
 
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw say("paperboat.msg.from-where", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
   const auto kinds = declared_kinds();
   const KindHandler& h = the_handler(kinds, kind);
+  if (!a.has("from-package"))
+    if (const auto named = component_name(source))
+      if (const auto owners = package_owners_of_component(kind, named->first); !owners.empty()) {
+        std::string packages;
+        for (const auto& owner : owners) packages += (packages.empty() ? "" : ", ") + owner;
+        if (a.json_out) print_json({{"already_installed", true}, {"installed_by", owners}, {"offers", json::array()}});
+        else std::cerr << "paperboat: "
+                       << said::words("paperboat.msg.component-already-in-package", {{"kind", kind}, {"name", named->first}, {"packages", packages}})
+                       << "\n";
+        return 0;
+      }
   std::error_code ec;
   const bool folder = fs::is_directory(source, ec), file = !folder && fs::is_regular_file(source, ec);
   const auto [url, tag] = git_tag(source);
@@ -7993,7 +8008,7 @@ int index_add(Args& a) {
         std::cerr << "paperboat: index " << name << " is signed: trusting the key it declares, from now on (" << declared << ")\n";
       }
     }
-    read_index(s);
+    for (const auto& w : read_index(s).warnings) std::cerr << "paperboat: index " << name << ": " << w << "\n";
   } catch (const Failure& e) {  // out of reach (offline): said so, not said to be no index (QA N14)
     if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
     if (e.extra.value("msg", "") == "paperboat.msg.index-unreachable") throw;
@@ -8128,12 +8143,172 @@ std::string addon_version(const Addon& x, const PackageManifest& m) {
   return m.version;
 }
 
+struct DirectComponent {
+  std::string kind, name, range;
+};
+
+struct PackageOffer {
+  std::string index;
+  PackageManifest manifest;
+};
+
+// Names only: folders, files and repositories keep their existing direct path. A component name may carry the same
+// version range the underlying installer already accepts (Foo@1.2.0 or Foo@^1.2).
+std::optional<std::pair<std::string, std::string>> component_name(const std::string& source) {
+  if (source.empty() || source.find_first_of("/\\:") != std::string::npos || source.find("://") != std::string::npos) return std::nullopt;
+  std::error_code ec;
+  if (fs::exists(source, ec) || valid_git_url(git_tag(source).first)) return std::nullopt;
+  const auto [name, range] = spec(source);
+  if (!valid_addon_name(name)) return std::nullopt;
+  return std::pair{name, range};
+}
+
+// The platform's direct named routes are `package add <runtime> <name>`, `addon add <kind> <name>`, and an installed
+// app's declared install command (for example `toolkit install <name>`). Folders and pinned source flags still use the
+// handler they used before.
+std::optional<DirectComponent> direct_component(const Args& a) {
+  if (!a.cmd) return std::nullopt;
+  if (a.cmd->id == "addon.add") {
+    const std::string kind = a.arg(0), source = a.arg(1);
+    if (kind.empty() || a.has("--name")) return std::nullopt;
+    const auto handlers = declared_kinds();
+    const auto h = std::ranges::find(handlers, kind, &KindHandler::kind);
+    if (h == handlers.end() || h->runtime.empty()) return std::nullopt;
+    if (const auto named = component_name(source)) return DirectComponent{kind, named->first, named->second};
+    return std::nullopt;
+  }
+  if (a.cmd->id == "package.add") {
+    const std::string runtime = a.arg(0);
+    if (runtime.empty()) return std::nullopt;
+    try {
+      const Catalog catalog = default_catalog();
+      const Manifest* m = catalog.resolve(runtime);
+      if (!m || !m->packages || m->packages->kind.empty()) return std::nullopt;
+      if (const auto named = component_name(a.arg(1))) return DirectComponent{m->packages->kind, named->first, named->second};
+    } catch (const std::exception&) {
+    }
+    return std::nullopt;
+  }
+  if (a.cmd->exec.empty()) return std::nullopt;
+
+  const auto registered = words(a.cmd->name);
+  std::optional<DirectComponent> found;
+  for (const auto& h : declared_kinds()) {
+    if (h.cli != a.cmd->exec || h.install.empty()) continue;
+    std::size_t prefix = 0;
+    while (prefix < h.install.size() && h.install[prefix].find('{') == std::string::npos) ++prefix;
+    if (prefix != registered.size() || !std::equal(registered.begin(), registered.end(), h.install.begin())) continue;
+    if (found) return std::nullopt;  // an app declared the same install command for two kinds: keep the app's route
+    if (a.has("--name") || a.has("--path") || a.has("--repo") || a.has("--from")) return std::nullopt;
+    if (const auto named = component_name(a.arg(0))) found = DirectComponent{h.kind, named->first, named->second};
+  }
+  return found;
+}
+
+bool direct_component_command(const Command& command) {
+  if (command.exec.empty()) return false;
+  static const std::set<std::pair<std::string, std::string>> eligible = [] {
+    std::map<std::pair<std::string, std::string>, std::size_t> counts;
+    for (const auto& h : declared_kinds()) {
+      if (h.cli.empty() || h.install.empty()) continue;
+      std::size_t prefix = 0;
+      while (prefix < h.install.size() && h.install[prefix].find('{') == std::string::npos) ++prefix;
+      if (prefix == h.install.size()) continue;
+      std::string name;
+      for (std::size_t i = 0; i < prefix; ++i) name += (name.empty() ? "" : " ") + h.install[i];
+      ++counts[{h.cli.string(), name}];
+    }
+    std::set<std::pair<std::string, std::string>> out;
+    for (const auto& [key, count] : counts)
+      if (count == 1) out.insert(key);
+    return out;
+  }();
+  return eligible.contains({command.exec.string(), command.name});
+}
+
+// The packages that own the part, from the record alone: a package's manifest also lists parts that were left out
+// here (optional, or with no build for this system), which aren't installed.
+std::vector<std::string> installed_component_owners(const DirectComponent& component, const State& state) {
+  std::set<std::string> owners;
+  for (const auto& row : state.addons)
+    if (row["kind"].value_or(std::string()) == component.kind && row["name"].value_or(std::string()) == component.name)
+      for (const auto& owner : owners_of(row)) owners.insert(owner);
+  return {owners.begin(), owners.end()};
+}
+
+std::vector<std::string> package_owners_of_component(const std::string& kind, const std::string& name) {
+  return installed_component_owners(DirectComponent{kind, name, ""}, load_all());
+}
+
+json offer_json(const PackageOffer& offer) {
+  json contents = json::array();
+  for (const auto& addon : offer.manifest.addons)
+    contents.push_back({{"kind", addon.kind}, {"name", addon.name}, {"description", addon.description}, {"app", addon.app}});
+  return {{"package", offer.manifest.name}, {"version", offer.manifest.version}, {"index", offer.index}, {"label", offer.manifest.label}, {"description", offer.manifest.description}, {"contents", contents}, {"dependencies", offer.manifest.dependencies}};
+}
+
+std::vector<PackageOffer> component_offers(const DirectComponent& component, const State& state) {
+  const auto indexes = load_indexes();  // the existing checked, trusted indexes; package names keep their first owner
+  std::map<std::string, PackageOffer> newest;
+  for (const auto& li : indexes)
+    for (const auto& entry : li.index.entries) {
+      if (owner_of(indexes, entry.name()) != &li) continue;
+      const auto addon = std::ranges::find_if(entry.manifest.addons, [&](const Addon& x) {
+        return x.kind == component.kind && x.name == component.name;
+      });
+      if (addon == entry.manifest.addons.end() || (entry.version().find('-') != std::string::npos && component.range.find('-') == std::string::npos) ||
+          !fits(addon_version(*addon, entry.manifest), component.range) || entry.manifest.paid())
+        continue;
+      if (std::ranges::any_of(state.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == entry.name(); })) continue;
+      const json plan = package_plan(entry.manifest);
+      // only one that would put the part in here: not one whose part is left out on this system or waits for a taker
+      static const std::set<std::string> puts_in = {"install", "replace", "adopt", "share"};
+      // the plan's addons are the manifest's, in its order
+      const auto at = static_cast<std::size_t>(addon - entry.manifest.addons.begin());
+      if (!plan["ok"].get<bool>() || !puts_in.contains(plan["addons"][at]["state"].get<std::string>())) continue;
+      auto have = newest.find(entry.name());
+      if (have == newest.end() || compare_versions(entry.version(), have->second.manifest.version) > 0)
+        newest.insert_or_assign(entry.name(), PackageOffer{li.source.name, entry.manifest});
+    }
+  std::vector<PackageOffer> out;
+  for (auto& [_, offer] : newest) out.push_back(std::move(offer));
+  return out;
+}
+
 // One need → one row: {kind, name, range, state, have, from, install, why?}. `state` is ok, missing, old, newer, unknown,
 // unlicensed, or unreadable (a range it can't read: package_check's, with why); `install` ({package, version, update})
 // only when a version is known to fit (simplicial#237's rule): never for a newer major version, an unknown one or a paid
 // one (no licence before P10). `kind` "package" is a package itself.
 // Nor one that wouldn't happen (pb#344): the package at that version already (its add-on waits), one older than the one
 // you have (no command steps back) or one whose plan is refused (another version pinned); `why` says which.
+json offers_json(const std::vector<PackageOffer>& offers);
+std::string package_contents(const PackageOffer& offer);
+
+int package_offer(Args& a) {
+  const std::string kind = need_arg(a, "kind"), source = a.arg(1);
+  const auto named = component_name(source);
+  if (!named) throw say("paperboat.msg.component-offer-name", {{"source", source}}, 2);
+  const DirectComponent component{kind, named->first, named->second};
+  const State state = load_all();
+  const std::vector<std::string> owners = installed_component_owners(component, state);
+  const std::vector<PackageOffer> candidates = owners.empty() ? component_offers(component, state) : std::vector<PackageOffer>{};
+  const json offers = offers_json(candidates);
+  const json result = {{"kind", component.kind}, {"name", component.name}, {"range", component.range}, {"already_installed", !owners.empty()}, {"installed_by", owners}, {"offers", offers}};
+  if (a.json_out) return print_json(result), 0;
+  if (!owners.empty()) {
+    std::string packages;
+    for (const auto& owner : owners) packages += (packages.empty() ? "" : ", ") + owner;
+    std::cout << said::words("paperboat.msg.component-already-in-package", {{"kind", kind}, {"name", component.name}, {"packages", packages}}) << "\n";
+    return 0;
+  }
+  if (candidates.empty())
+    return std::cout << said::words("paperboat.msg.component-offer-none", {{"kind", kind}, {"name", component.name}}) << "\n", 0;
+  std::vector<std::vector<std::string>> rows;
+  for (const auto& offer : candidates) rows.push_back({offer.manifest.name, offer.manifest.version, offer.index, package_contents(offer)});
+  print_table({"PACKAGE", "VERSION", "INDEX", "CONTENTS"}, rows);
+  return 0;
+}
+
 json check_need(const json& need, const State& s, const std::vector<LoadedIndex>& indexes) {
   const std::string kind = need.value("kind", ""), name = need.value("name", ""), range = need.value("range", "");
   json row = {{"kind", kind}, {"name", name}, {"range", range}, {"state", ""}, {"have", nullptr}, {"from", nullptr}, {"install", nullptr}};
@@ -8852,8 +9027,10 @@ int paperboat_help(Args& a) {
     for (const auto& w : a.pos) q += (q.empty() ? "" : " ") + w;
     for (const auto& c : reg)
       if (c.name == q || std::ranges::find(c.alias, q) != c.alias.end()) {
-        if (a.json_out) return print_json({{"id", c.id}, {"name", c.name}, {"args", c.args}, {"desc", c.desc}, {"app", app_of(c)}, {"alias", c.alias}}), 0;
-        std::cout << "paperboat " << c.name << (c.args.empty() ? "" : " " + c.args) << "\n  " << c.desc << "\n";
+        const std::string args = direct_component_command(c) ? c.args + " [--yes | --only]" : c.args;
+        if (a.json_out) return print_json({{"id", c.id}, {"name", c.name}, {"args", args}, {"desc", c.desc}, {"app", app_of(c)}, {"alias", c.alias}}), 0;
+        std::cout << "paperboat " << c.name << (args.empty() ? "" : " " + args) << "\n  " << c.desc << "\n";
+        for (const auto& flag : c.flags) std::cout << "  " << flag << "\n";
         if (!c.alias.empty()) std::cout << "  also: paperboat " << c.alias[0] << "\n";
         if (!c.exec.empty()) std::cout << "  from " << app_of(c) << "\n";
         return 0;
@@ -8863,7 +9040,7 @@ int paperboat_help(Args& a) {
   if (a.json_out) {
     json out = json::array();
     for (const auto& c : reg)
-      out.push_back({{"id", c.id}, {"name", c.name}, {"args", c.args}, {"desc", c.desc}, {"group", c.group}, {"app", app_of(c)}, {"alias", c.alias}, {"tui", c.tui}});
+      out.push_back({{"id", c.id}, {"name", c.name}, {"args", direct_component_command(c) ? c.args + " [--yes | --only]" : c.args}, {"desc", c.desc}, {"group", c.group}, {"app", app_of(c)}, {"alias", c.alias}, {"tui", c.tui}});
     return print_json(out), 0;
   }
   std::cout << "usage: paperboat <command> [--json]\n";
@@ -8872,7 +9049,8 @@ int paperboat_help(Args& a) {
     if (c.tui) continue;
     if (c.group != group) std::cout << "\n"
                                     << (group = c.group) << "\n";
-    const std::string usage = c.name + (c.args.empty() ? "" : " " + c.args);
+    const std::string args = direct_component_command(c) ? c.args + " [--yes | --only]" : c.args;
+    const std::string usage = c.name + (args.empty() ? "" : " " + args);
     if (usage.size() < 56) std::cout << "  " << usage << std::string(56 - usage.size(), ' ') << c.desc << "\n";
     else std::cout << "  " << usage << "\n  " << std::string(56, ' ') << c.desc << "\n";
   }
@@ -8885,7 +9063,7 @@ bool group_help(const std::string& w, bool json_out) {
   json out = json::array();
   for (const auto& c : registry())
     if (!c.tui && c.name.starts_with(w + " "))
-      out.push_back({{"id", c.id}, {"name", c.name}, {"args", c.args}, {"desc", c.desc}, {"group", c.group}, {"app", app_of(c)}, {"alias", c.alias}, {"tui", c.tui}});
+      out.push_back({{"id", c.id}, {"name", c.name}, {"args", direct_component_command(c) ? c.args + " [--yes | --only]" : c.args}, {"desc", c.desc}, {"group", c.group}, {"app", app_of(c)}, {"alias", c.alias}, {"tui", c.tui}});
   if (out.empty()) return false;
   if (json_out) return print_json(out), true;
   for (const auto& c : out) {
@@ -8898,15 +9076,16 @@ bool group_help(const std::string& w, bool json_out) {
 
 int share_hub(Args& a) {
   if (a.pos.size() != 1 || a.json_out) {
-    std::cerr << "usage: paperboat share <hub folder>\n";
+    std::cerr << "usage: paperboat share <hub folder> [--run-code]\n";
     return 2;
   }
+  const char* run = a.has("--run-code") ? "--run-code" : nullptr;  // without it the list of arguments ends at the folder
   const auto prefix = paths::exe_dir().parent_path();
   for (const auto& script : {prefix / "share/paperboat/share/main.mjs", prefix / "apps/share/dist/main.mjs"}) {
     if (!fs::is_regular_file(script)) continue;
     ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
     ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
-    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), static_cast<char*>(nullptr));
+    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), run, static_cast<char*>(nullptr));
     break;
   }
   std::cerr << "paperboat: sharing needs the shared hub server and Node 22.18 or later\n";
@@ -9193,6 +9372,197 @@ int hub_command(Args& a) {
   }
 }
 
+const std::map<std::string, Handler>& handlers();
+
+std::string package_contents(const PackageOffer& offer) {
+  std::string out;
+  for (const auto& addon : offer.manifest.addons) {
+    std::string item = addon.kind + " " + addon.name;
+    if (addon.kind == "example" && !addon.app.empty()) item += " for " + addon.app;
+    if (!addon.description.empty()) item += " (" + paperboat::text::one_line(addon.description) + ")";
+    out += (out.empty() ? "" : ", ") + item;
+  }
+  for (const auto& [name, range] : offer.manifest.dependencies)
+    out += (out.empty() ? "" : ", ") + std::string("needs ") + name + " " + range;
+  return out;
+}
+
+json offers_json(const std::vector<PackageOffer>& offers) {
+  json out = json::array();
+  for (const auto& offer : offers) out.push_back(offer_json(offer));
+  return out;
+}
+
+std::vector<std::string> direct_words(const Args& a) {
+  std::vector<std::string> out;
+  for (const auto& word : a.raw)
+    if (word != "--yes" && word != "--only") out.push_back(word);
+  return out;
+}
+
+void print_offer_result(const std::string& output, const json& offers, const std::string& choice) {
+  json parsed = json::parse(output, nullptr, false);
+  json result;
+  if (parsed.is_object()) {
+    result = std::move(parsed);
+    if (!result.contains("offers")) result["offers"] = offers;
+    if (!result.contains("offer_choice")) result["offer_choice"] = choice;
+  } else {
+    result = {{"offers", offers}, {"offer_choice", choice}};
+    if (!output.empty()) result["result"] = parsed.is_discarded() ? json(output) : std::move(parsed);
+  }
+  print_json(result);
+}
+
+// For JSON callers, keep the direct command's result under one parseable document and attach the same offer objects
+// that the prompt used. Exceptions still use their catalogue id and words.
+int direct_json_with_offers(const json& offers, const std::string& choice, const std::function<int(std::string&)>& action) {
+  std::string output;
+  int code = 0;
+  try {
+    code = action(output);
+  } catch (const Failure& failure) {
+    json result = failure.extra;
+    result["error"] = failure.what();
+    result["offers"] = offers;
+    result["offer_choice"] = choice;
+    print_json(result);
+    return failure.code;
+  } catch (const std::exception& error) {
+    print_json({{"error", error.what()}, {"offers", offers}, {"offer_choice", choice}});
+    return 1;
+  }
+  print_offer_result(output, offers, choice);
+  return code;
+}
+
+int run_app_command_json(const Command& command, const std::vector<std::string>& raw, std::string& output) {
+  std::vector<std::string> argv{command.exec.string()};
+  argv.insert(argv.end(), raw.begin(), raw.end());
+  std::vector<std::pair<std::string, std::string>> env;
+  if (!command.app.empty()) env.emplace_back("PAPERBOAT_APP_DIR", app_dir(command.app).string());
+  const ProcessResult result = ProcessRunner::run_sync(argv, {}, env);
+  std::cerr << result.stderr_text;
+  output = result.stdout_text;
+  return result.exit_code;
+}
+
+// Called before the package write lock is taken: a user's answer can select the existing package installer, but no
+// lock is held while they read the contents or choose. None means keep running the direct command as it is today.
+std::optional<int> component_package_offer(Args& a) {
+  const auto component = direct_component(a);
+  if (!component) return std::nullopt;
+  const bool json_out = a.json_out;
+  const bool only = a.has("--only");
+  const bool yes = a.has("--yes");
+  a.raw = direct_words(a);  // an app's command gets the words without the offer's flags
+  // the part is in an installed package already: said, and nothing more is done
+  const auto already = [&](const std::vector<std::string>& owners) {
+    if (json_out) return print_json({{"already_installed", true}, {"installed_by", owners}, {"offers", json::array()}}), 0;
+    std::string packages;
+    for (const auto& name : owners) packages += (packages.empty() ? "" : ", ") + name;
+    std::cerr << "paperboat: " << said::words("paperboat.msg.component-already-in-package", {{"kind", component->kind}, {"name", component->name}, {"packages", packages}}) << "\n";
+    return 0;
+  };
+  const State state = load_all();
+  if (const auto owners = installed_component_owners(*component, state); !owners.empty()) return already(owners);
+
+  const std::vector<PackageOffer> offers = component_offers(*component, state);
+  if (offers.empty()) return std::nullopt;
+  const json offered = offers_json(offers);
+
+  // every package that holds the part, or nothing: there is nothing to choose between them (paperboat#534)
+  bool take = yes && !only;
+  if (!take && !only && !json_out && ::isatty(0) && ::isatty(1)) {
+    std::string question;
+    if (offers.size() == 1) {
+      const auto& offer = offers.front();
+      question = said::words("paperboat.msg.component-offer-one", {{"kind", component->kind}, {"name", component->name}, {"package", offer.manifest.name}, {"version", offer.manifest.version}, {"contents", package_contents(offer)}});
+    } else {
+      std::string packages;
+      for (const auto& offer : offers)
+        packages += (packages.empty() ? "  " : "\n  ") + offer.manifest.name + " " + offer.manifest.version + " — " + package_contents(offer);
+      question = said::words("paperboat.msg.component-offer-many", {{"kind", component->kind}, {"name", component->name}, {"packages", packages}});
+    }
+    std::cout << question << " " << std::flush;
+    std::string answer;
+    if (!std::getline(std::cin, answer)) throw say("paperboat.msg.component-offer-input-ended", {{"kind", component->kind}, {"name", component->name}}, 2);
+    answer = lower_text(answer);
+    if (answer == "n" || answer == "no") throw say("paperboat.msg.component-offer-declined", {{"kind", component->kind}, {"name", component->name}}, 1);
+    if (!answer.empty() && answer != "y" && answer != "yes") throw say("paperboat.msg.component-offer-bad-choice", {{"answer", answer}}, 2);
+    take = true;
+  } else if (!take && !only && !json_out) {
+    std::string packages;
+    for (const auto& offer : offers) packages += (packages.empty() ? "" : ", ") + offer.manifest.name;
+    std::cerr << "paperboat: " << said::words("paperboat.msg.component-offer-no-terminal", {{"kind", component->kind}, {"name", component->name}, {"packages", packages}})
+              << "\n";
+  }
+
+  if (take) {
+    json installed = json::array();  // --json: each package's own answer, in one document
+    const auto install_all = [&] {
+      int code = 0;
+      for (const auto& offer : offers) {
+        Args install = a;
+        install.cmd = find_id("package.install");
+        install.pos = {offer.manifest.name + "@" + offer.manifest.version};
+        install.raw = {"package", "install", install.pos.front()};
+        install.opt.clear();
+        install.opt["--index"] = offer.index;
+        for (const auto& key : {"--dry-run", "--replace", "--accept-rewrite", "--pre", "--backend"})
+          if (a.has(key)) install.opt[key] = a.get(key);
+        // an isolated hub's own packages: the package goes where the part would have gone
+        if (g_hub_scope && g_hub_scope->isolated && a.has("--hub")) install.opt["--hub"] = a.get("--hub");
+        const Handler& run = handlers().at("package.install");
+        if (!json_out) {
+          code = std::max(code, with_report(install, run));
+          continue;
+        }
+        std::ostringstream capture;
+        auto* const previous = std::cout.rdbuf(capture.rdbuf());
+        try {
+          code = std::max(code, with_report(install, run));
+          std::cout.rdbuf(previous);
+        } catch (Failure& failure) {
+          std::cout.rdbuf(previous);
+          failure.extra["packages"] = installed;  // the ones before it are installed, and said
+          throw;
+        } catch (...) {
+          std::cout.rdbuf(previous);
+          throw;
+        }
+        installed.push_back(json::parse(capture.str(), nullptr, false));
+      }
+      return code;
+    };
+    if (!json_out) return install_all();
+    return direct_json_with_offers(offered, "package", [&](std::string& output) {
+      const int code = install_all();
+      output = json{{"packages", installed}}.dump();
+      return code;
+    });
+  }
+
+  // the part alone. The question may have waited long: a package installed meanwhile owns it now
+  if (const auto owners = installed_component_owners(*component, load_all()); !owners.empty()) return already(owners);
+  if (!json_out) return std::nullopt;
+  // --json: the command's own answer and the offers, in one document
+  return direct_json_with_offers(offered, "only", [&](std::string& output) {
+    if (!a.cmd->exec.empty()) return run_app_command_json(*a.cmd, a.raw, output);
+    std::ostringstream capture;
+    auto* const previous = std::cout.rdbuf(capture.rdbuf());
+    try {
+      const int result = with_report(a, handlers().at(a.cmd->id));
+      std::cout.rdbuf(previous);
+      output = capture.str();
+      return result;
+    } catch (...) {
+      std::cout.rdbuf(previous);
+      throw;
+    }
+  });
+}
+
 const std::map<std::string, Handler>& handlers() {
   static const std::map<std::string, Handler> h = {
       {"hub.list", hub_command},
@@ -9247,6 +9617,7 @@ const std::map<std::string, Handler>& handlers() {
       {"package.pack", package_pack},
       {"package.search", [](Args& a) { return a.pos.size() >= 2 ? package_search(a) : package_index_search(a); }},
       {"package.provides", package_provides},
+      {"package.offer", package_offer},
       {"package.check", package_check},
       {"index.list", index_list},
       {"index.add", index_add},
@@ -9296,19 +9667,20 @@ int main(int argc, char** argv) {
       a.pos = words(a.cmd->name);
       return paperboat_help(a);
     }
-    if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
-    const auto it = handlers().find(a.cmd->id);
-    if (it == handlers().end()) throw say("paperboat.msg.not-in-build", {{"command", a.cmd->name}}, 2);
     static const std::set<std::string> hub_scoped_cmds = {
         "package.status", "package.install", "package.update", "package.remove",
         "package.doctor", "package.list", "package.add", "addon.add",
-        "addon.remove", "addon.list"};
+        "addon.remove", "addon.list", "package.offer"};
     std::optional<ActiveHubScope> scope;
     if (hub_scoped_cmds.contains(a.cmd->id)) {
       if (const auto hub = active_hub(a); hub && !hub->inherit_user)
         scope = ActiveHubScope{hub->root, hub->id, hub->name, true};
     }
-    const ScopedHub scoped(scope);
+    const ScopedHub scoped(scope);  // before the offer: it reads the record the command would write
+    if (const auto offered = component_package_offer(a)) return *offered;
+    if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
+    const auto it = handlers().find(a.cmd->id);
+    if (it == handlers().end()) throw say("paperboat.msg.not-in-build", {{"command", a.cmd->name}}, 2);
     return with_report(a, it->second);
   } catch (const Failure& f) {
     if (a.json_out) {

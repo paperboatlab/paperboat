@@ -1,8 +1,8 @@
-// Test receiver for Paperboat's From series host integration. Its node type matches the production source block;
-// the engine's SeriesSource contract is the same one pb_page_data feeds.
+// A station with From series blocks, for Paperboat's host integration tests, and one block with a file parameter
+// that is not a From series.
 #include <paperboat/sdk.hpp>
 
-#include "domain/from_series.hpp"
+#include "domain/probe.hpp"
 
 int main(int argc, char** argv) {
   static const paperboat::Registry registry = [] {

@@ -3,14 +3,26 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]  # a release's commit runs everything, whatever main's newer pushes cancelled
+    tags: ["v*"]  # a release's commit runs everything
   pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
 
-# A newer push cancels the run before it on the same branch, main's included: only main's newest commit needs a full
-# run. A tag's run is its own group and is never cancelled.
+# A pull request and the merge queue run the quick jobs and `ready`, at most 10 minutes; main, a tag and Run workflow run
+# the slow jobs too (those with an `if:` on the event; Run workflow on a branch is how to run them before a merge). The
+# macOS jobs run for a tag and Run workflow alone: GitHub rarely has a Mac, and a run waiting for one holds up the next.
+
+# A pull request's newer push cancels its older run. A running run of main is never cancelled: GitHub keeps one more
+# waiting, and a newer one takes its place, so several merges get one full run. A tag's and a queue entry's run is its
+# own group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: ${{ github.workflow }}-${{ (github.ref_type == 'tag' || github.event_name == 'merge_group') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # a Launcher e2e test that fails at random (twice on main, between passing runs): off a pull request's run, in `linux-slow`
+  E2E_AT_RANDOM: "channels: beta offers the newest release"
 
 jobs:
   # `npm run check`, as run before a commit: format (Biome, clang-format), lint (Biome) and the TypeScript type check.
@@ -112,6 +124,7 @@ jobs:
   # The .pbr readers fuzzed (docs/pbr/api.md 6, paperboat#587): the zip, the manifest and the CSV dialect, each with
   # libFuzzer, ASan and UBSan for a minute, seeded with the conformance fixtures. A crash fails it; its input is uploaded.
   pbr-fuzz:
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -146,6 +159,7 @@ jobs:
         with: { fetch-depth: 2 }
       - id: changes
         continue-on-error: true  # if it fails, its output is empty and the check runs: never skipped by an error
+        env: { BASE: "${{ github.event.merge_group.base_sha }}" }  # empty off the merge queue
         run: scripts/changed.sh "signers=runtimes,scripts/check_runtime_signers.py,.github/workflows/ci.yml"
       - if: steps.changes.outputs.signers != 'false'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
@@ -157,18 +171,14 @@ jobs:
   # It also builds simplicial main's test station: a pin older than what main's stations use (domain/*.c, simplicial#347,
   # which the 0.2.0 image dropped: pb#385) fails here, not in a user's pack.
   wasm-build-pinned:
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with: { fetch-depth: 2 }
-      - id: changes
-        continue-on-error: true  # if it fails, its output is empty and the check runs: never skipped by an error
-        run: scripts/changed.sh "pin=runtimes/wasm-build,images/images.toml,.github/workflows/ci.yml"
       - id: pin
-        if: steps.changes.outputs.pin != 'false'
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import tomllib
@@ -179,7 +189,6 @@ jobs:
       # the test station at the simplicial commit the pinned image was built from (its io.paperboat.engine label), which
       # images.toml may already have moved on from while a new image waits to be published and pinned
       - id: engine
-        if: steps.changes.outputs.pin != 'false'
         env:
           IMAGE: ${{ steps.pin.outputs.image }}
         run: |
@@ -204,17 +213,14 @@ jobs:
               sys.exit("::error::runtimes/wasm-build/runtime.toml's [toolkits] isn't what the pinned image carries")
           PY
           echo "simplicial=$commit" | tee -a "$GITHUB_OUTPUT"
-      - if: steps.changes.outputs.pin != 'false'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: paperboatlab/simplicial
           ref: ${{ steps.engine.outputs.simplicial }}
           path: simplicial
           sparse-checkout: engine/tests/module-station
-      - if: steps.changes.outputs.pin != 'false'
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
       - name: The pinned image builds the same station.wasm on both
-        if: steps.changes.outputs.pin != 'false'
         env:
           IMAGE: ${{ steps.pin.outputs.image }}
         run: |
@@ -231,15 +237,13 @@ jobs:
           echo "$IMAGE: station.wasm amd64 $a, arm64 $b" | tee -a "$GITHUB_STEP_SUMMARY"
           cat out-amd64/station.wasm.json
           [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::the pinned build image gives different station.wasm on amd64 and arm64"; exit 1; }
-      - if: steps.changes.outputs.pin != 'false'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: paperboatlab/simplicial
           ref: main
           path: simplicial-main
           sparse-checkout: engine/tests/module-station
       - name: The pinned image builds simplicial main's test station
-        if: steps.changes.outputs.pin != 'false'
         env:
           IMAGE: ${{ steps.pin.outputs.image }}
         run: |
@@ -258,10 +262,9 @@ jobs:
   # Simplicial runs it, live and headless, on Simplicial's test station's module, one that outgrows its memory, one
   # with NaNs and one that reads and writes the station's files; on Linux under ASan too
   station-host:
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60  # 5 to 25; 40 when Simplicial's SDK is built again (a new pin)
-    outputs:
-      macos: ${{ steps.changes.outputs.macos }}
     env:
       JOBS: 4
       CXX: g++-14
@@ -269,56 +272,51 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with: { fetch-depth: 2 }
-      # macOS's run of these tests on a pull request only when the station host, its SDK or its tests changed, or labelled
-      # full-ci (macOS runners are few); always on main and a tag
-      - id: changes
-        continue-on-error: true  # if it fails, its output is empty and macOS runs: never skipped by an error
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: scripts/changed.sh "macos=src/station,:(glob)src/lib/module_cache*,tests/station-host,tests/station_host_test.cpp,tests/module_host_test.cpp,scripts/station_host_sdk.sh,scripts/wasmtime.sh,scripts/build.sh,scripts/changed.sh,CMakeLists.txt,tests/CMakeLists.txt,.github/workflows/ci.yml"
       - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 nlohmann-json3-dev ccache
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      # build caches here and below: restored by every run, saved by main's alone, so a pull request's don't push main's
+      # out of the repository's 10 GB
+      - id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/station-host
           key: station-host-${{ hashFiles('scripts/station_host_sdk.sh', 'tests/station-host/**') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-station-host-${{ github.sha }}
           restore-keys: ccache-station-host-
       - run: |
-          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host --page-data-api) \
+          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host) \
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+      - if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/station-host
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
       - run: ctest --test-dir build -L station-host --output-on-failure
       - run: ./build/tests/paperboat_module_host_tests
       # The same tests under ASan (pb#473): a core::Sample's node and port are views into the run (simplicial#410), and
       # a sink may read them after the call that gave them. Wasmtime handles its own SIGSEGV (a trap), so ASan lets it.
       - run: |
-          BUILD_DIR=build-asan TARGET=paperboat_station_host_tests scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host --page-data-api) \
+          BUILD_DIR=build-asan TARGET=paperboat_station_host_tests scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host) \
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" \
             -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address
           ASAN_OPTIONS=allow_user_segv_handler=1:detect_leaks=0 ./build-asan/tests/paperboat_station_host_tests
       # the modules for macOS's run of the same tests: a module is the same bytes everywhere (wasi-sdk is Linux's here)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: station-host-modules, path: ~/.cache/station-host/modules }
-  # install.md's macOS quarantine lines run without an error, on a quarantined and an unquarantined download. The Mac
-  # job runs on a pull request only when install.md or its test changed, or labelled full-ci (macOS runners are few);
-  # always on main and a tag
-  docs-macos-changes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      macos: ${{ steps.changes.outputs.macos }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with: { fetch-depth: 2 }
-      - id: changes
-        continue-on-error: true  # if it fails, its output is empty and macOS runs: never skipped by an error
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: scripts/changed.sh "macos=docs/user/install.md,scripts/docs-quarantine-test.sh,scripts/changed.sh,.github/workflows/ci.yml"
+      - if: ${{ !cancelled() }}
+        run: ccache -s
+      - if: ${{ always() && github.ref == 'refs/heads/main' && steps.ccache.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+  # install.md's macOS quarantine lines run without an error, on a quarantined and an unquarantined download. macOS
+  # runners are few: no macOS job runs on a pull request, in the merge queue or on a push to main
   docs-macos:
-    needs: docs-macos-changes
-    if: needs.docs-macos-changes.outputs.macos != 'false'
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
     runs-on: macos-15
     timeout-minutes: 5
     steps:
@@ -327,7 +325,7 @@ jobs:
   # The host on macOS (arm64), against the SDK built there, on the Linux job's modules
   station-host-macos:
     needs: station-host
-    if: needs.station-host.outputs.macos != 'false'
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
     runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
     timeout-minutes: 30  # 4 to 10 with the SDK cached
     env:
@@ -336,7 +334,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: brew install ninja nlohmann-json
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .cache/station-host
           key: station-host-sdk-macos-arm-${{ hashFiles('scripts/station_host_sdk.sh') }}
@@ -344,24 +343,35 @@ jobs:
         with: { name: station-host-modules, path: "${{ runner.temp }}/modules" }
       - run: |
           d=.cache/station-host
-          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh "$d" --page-data-api --sdk-only) \
+          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh "$d" --sdk-only) \
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" \
-            -DPAPERBOAT_TEST_STATION_MODULE="$RUNNER_TEMP/modules/module-station-stage8/station.wasm" \
+            -DPAPERBOAT_TEST_STATION_MODULE="$RUNNER_TEMP/modules/module-station/station.wasm" \
             -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$PWD/$d/simplicial/engine/tests/module-station/descriptor.toml" \
             -DPAPERBOAT_TEST_ABI2_MODULE="$RUNNER_TEMP/modules/module-station-abi2/station.wasm" \
-            -DPAPERBOAT_TEST_ABI2_DESCRIPTOR="$PWD/$d/simplicial-abi2-fixture/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_ABI2_DESCRIPTOR="$PWD/$d/simplicial-abi2/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_ABI3_MODULE="$RUNNER_TEMP/modules/module-station-abi3/station.wasm" \
+            -DPAPERBOAT_TEST_ABI3_DESCRIPTOR="$PWD/$d/simplicial-abi3/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_PAGE_DATA_MODULE="$RUNNER_TEMP/modules/page-data/station.wasm" \
             -DPAPERBOAT_TEST_HUNGRY_MODULE="$RUNNER_TEMP/modules/hungry/station.wasm" \
             -DPAPERBOAT_TEST_NAN_MODULE="$RUNNER_TEMP/modules/nan/station.wasm" \
-            -DPAPERBOAT_TEST_FILES_MODULE="$RUNNER_TEMP/modules/files/station.wasm" \
-            -DPAPERBOAT_TEST_PAGE_DATA_COMMIT=0f4c7212ddfe06485f5d274b8505fabb3174ac13 \
-            -DPAPERBOAT_TEST_PAGE_DATA_MODULE="$RUNNER_TEMP/modules/module-station/station.wasm" \
-            -DPAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR="$PWD/tests/station-host/page-data/descriptor.toml" \
-            -DPAPERBOAT_TEST_STAGE8_MODULE="$RUNNER_TEMP/modules/module-station-stage8/station.wasm" \
-            -DPAPERBOAT_TEST_STAGE8_DESCRIPTOR="$PWD/$d/simplicial/engine/tests/module-station/descriptor.toml"
+            -DPAPERBOAT_TEST_FILES_MODULE="$RUNNER_TEMP/modules/files/station.wasm"
+      - if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/station-host
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
       - run: ctest --test-dir build -L station-host --output-on-failure
-  linux:
+  # The C++ unit and CLI tests (scripts/test.sh) in three parts side by side: the CLI's alone take 9 minutes. Each part
+  # runs its third of every binary's cases: Catch2 orders them by the seed, the run's number in all three, then cuts, so
+  # together they are every case once.
+  unit:
+    name: unit and CLI tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 65  # 39 on a fast machine, past 48 on a slow one: the container tests alone take 17 to 18, or 23 (their own limit is 35)
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       JOBS: 4  # the runner's cores; scripts default to 2 locally
       CXX: g++-14
@@ -369,60 +379,187 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with: { fetch-depth: 2 }
-      - run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
-      - run: scripts/changed-test.sh  # what picks the jobs a pull request runs, with macOS's paste
-      # the container tests on a pull request unless it only touched docs, the Launcher or the TS packages: they run
-      # the daemon, the CLI (`paperboat package add`), the runtimes and the build, so anything else counts
-      - id: changes
-        continue-on-error: true  # if it fails, its output is empty and the container tests run: never skipped by an error
-        run: scripts/changed.sh "container=:!docs,:!*.md,:!apps,:!packages,:!LICENSE"
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
-      - run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - if: matrix.shard == 1
+        run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
+      - if: matrix.shard == 1
+        run: scripts/changed-test.sh  # what picks the jobs a pull request runs, with macOS's paste
+      # --no-upgrade: the image has g++-14 and podman, and upgrading the compiler once took 14 minutes on a slow mirror.
+      # The jobs that share the linux ccache install alike, so they build with one compiler
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - if: matrix.shard == 1
+        run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
+      - id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
       # with Wasmtime's C API: the precompile cache's module host and its tests (pb#300)
       - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
-      - run: scripts/test.sh
-      # the pbr service streams a 300 MB results file as columns frames with flat memory (paperboat#587)
-      - name: pbr service, a 300 MB file
-        run: scripts/sandbox.sh -- build/tests/paperboat_pbr_service_tests "[large]"
-      # the runtimes' images, saved once per set of image refs: a pull, not a download from Docker Hub
-      - if: steps.changes.outputs.container != 'false'
-        id: images
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ${{ runner.temp }}/images.tar
-          key: podman-images-${{ hashFiles('runtimes/*/runtime.toml') }}
-      - if: steps.images.outputs.cache-hit == 'true'
-        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh load "$RUNNER_TEMP/images.tar"
-      - name: container tests (rootless podman)
-        if: steps.changes.outputs.container != 'false'
-        timeout-minutes: 35  # past its own 30 (container-test.sh), the logs of a hang; this one is for the rest
-        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/container-test.sh -d yes  # each case's time
-      - if: steps.changes.outputs.container != 'false' && steps.images.outputs.cache-hit != 'true'
-        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh save "$RUNNER_TEMP/images.tar"
-      - if: steps.changes.outputs.container != 'false' && steps.images.outputs.cache-hit != 'true'
+      - run: scripts/test.sh -d yes --order rand --rng-seed ${{ github.run_number }} --shard-count ${{ strategy.job-total }} --shard-index ${{ strategy.job-index }}
+      - if: ${{ !cancelled() }}
+        run: ccache -s
+      - if: ${{ always() && matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.ccache.outcome == 'success' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          path: ${{ runner.temp }}/images.tar
-          key: ${{ steps.images.outputs.cache-primary-key }}
+          path: ~/.cache/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+  # The TypeScript parts against the build: the client, the terminal UI, the gateway (apps/share) and the Launcher, whose
+  # e2e on Electron runs in two halves side by side (Playwright cuts them by spec file).
+  apps:
+    name: apps and Launcher (${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      JOBS: 4  # the runner's cores; scripts default to 2 locally
+      CXX: g++-14
+      CC: gcc-14
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
+      # no C++ tests here
+      - run: scripts/build.sh -DPAPERBOAT_BUILD_TESTS=OFF -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - name: client (typecheck, tests with the contract against build/paperboat)
+        if: matrix.shard == 1
         run: npm run typecheck -w @paperboat/client && npm test -w @paperboat/client
       - name: terminal UI (typecheck, tests, bundle)
+        if: matrix.shard == 1
         run: npm run typecheck -w @paperboat/cli && npm test -w @paperboat/cli && npm run build -w @paperboat/cli
-      - run: npm run typecheck -w @paperboat/share && npm test -w @paperboat/share && npm run build -w @paperboat/share
-      - name: launcher (typecheck, build, e2e on Electron against build/paperboat)
+      - name: gateway, apps/share (typecheck, tests, bundle)
+        if: matrix.shard == 1
+        run: npm run typecheck -w @paperboat/share && npm test -w @paperboat/share && npm run build -w @paperboat/share
+      - name: launcher (typecheck, unit tests, docs export)
+        if: matrix.shard == 1
         run: |
-          npm run typecheck -w @paperboat/launcher && npm run build -w @paperboat/launcher
+          npm run typecheck -w @paperboat/launcher
           npm test -w @paperboat/launcher  # the help ids, the catalogue, docs/export/launcher
           npm run docs:export -w @paperboat/launcher -- --check  # docs/export/launcher is as the code makes it
-          npm run e2e -w @paperboat/launcher  # its own Xvfb, in the sandbox
+      - name: launcher e2e on Electron against build/paperboat, half ${{ matrix.shard }}
+        run: |
+          npm run build -w @paperboat/launcher
+          npm run e2e -w @paperboat/launcher -- --shard=${{ matrix.shard }}/2 --grep-invert "$E2E_AT_RANDOM"  # its own Xvfb, in the sandbox
+  # the container tests in two halves of about the same time (20 minutes together)
+  linux-container:
+    name: linux containers (${{ matrix.shard }}/2)
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50  # 13; past the tests' own step limit
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      JOBS: 4  # the runner's cores; scripts default to 2 locally
+      CXX: g++-14
+      CC: gcc-14
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
+      - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+      - run: ccache -s
+      # the runtimes' images, saved once per set of image refs: a pull, not a download from Docker Hub
+      - id: images
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/images.tar
+          key: podman-images-${{ hashFiles('runtimes/*/runtime.toml') }}
+      - if: steps.images.outputs.cache-hit == 'true'
+        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh load "$RUNNER_TEMP/images.tar"
+      - name: container tests (rootless podman), half ${{ matrix.shard }}
+        timeout-minutes: 35  # past its own 30 (container-test.sh), the logs of a hang; this one is for the rest
+        env:
+          SHARD: ${{ matrix.shard }}
+        # The long cases, half the time as measured: half 1 runs them, half 2 every case but them, both from this one
+        # list, so a new or renamed case runs in half 2 and none is left out. Catch2 separates at a comma even in quotes.
+        run: |
+          long=(
+            "session mode"
+            "a long state folder still gives a socket the runtime can listen on"
+            "julia: the runtime loads precompiled from the package volume"
+            "julia: package add takes a git URL"
+            "station mode"
+            "a read-only project can be read but never written"
+            "an interrupt through a slow podman kill never stops the next cell (pb#114)"
+          )
+          if [ "$SHARD" = 1 ]; then spec=$(printf '"%s",' "${long[@]}"); spec=${spec%,}
+          else spec=$(printf '~"%s"' "${long[@]}"); fi
+          scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/container-test.sh -d yes "$spec"  # each case's time
+      # half 1 saves them: podman-images.sh pulls what its own cases didn't
+      - if: matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.images.outputs.cache-hit != 'true'
+        run: scripts/sandbox.sh "$RUNNER_TEMP/sandbox" scripts/podman-images.sh save "$RUNNER_TEMP/images.tar"
+      - if: matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.images.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/images.tar
+          key: ${{ steps.images.outputs.cache-primary-key }}
+  # What runs against the build and is too long, or fails at random, for a pull request.
+  linux-slow:
+    name: linux slow
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      JOBS: 4  # the runner's cores; scripts default to 2 locally
+      CXX: g++-14
+      CC: gcc-14
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
+      - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+      # the pbr service streams a 300 MB results file as columns frames with flat memory (paperboat#587)
+      - name: pbr service, a 300 MB file
+        run: scripts/sandbox.sh -- build/tests/paperboat_pbr_service_tests "[large]"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: the launcher e2e test that fails at random
+        run: |
+          npm run build -w @paperboat/launcher
+          npm run e2e -w @paperboat/launcher -- --grep "$E2E_AT_RANDOM"
+  # The one required check: every quick job passed.
+  ready:
+    name: ready
+    needs: [check, docs, toolkits, version, pbr, runtime-signers, unit, apps]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every quick job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          # skipped counts only for version, which its own `if` leaves out on a tag and for the release branch
+          jq -e 'all(to_entries[]; .value.result == "success" or (.key == "version" and .value.result == "skipped"))' <<< "$NEEDS" > /dev/null

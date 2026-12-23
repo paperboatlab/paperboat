@@ -5,6 +5,7 @@
 #include <paperboat/sha256.hpp>
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/system.h>
+#include <paperboat/toolkit/variables.hpp>
 
 #include <wasi.h>
 
@@ -678,7 +679,7 @@ PageSeriesData read_page_series(const fs::path& path, std::string node, std::str
   return out;
 }
 
-std::vector<PageSeriesData> series_inputs(const json& graph, const fs::path& descriptor_dir, const fs::path& initial_flow) {
+std::vector<PageSeriesData> series_inputs(const json& graph, const json& variables, const fs::path& descriptor_dir, const fs::path& initial_flow) {
   if (!graph.is_object()) return {};
   fs::path base;  // the saved flow's folder; a flow never saved reads the station's own files
   if (const auto it = graph.find("flow_dir"); it != graph.end() && it->is_string() && !it->get<std::string>().empty()) {
@@ -705,24 +706,24 @@ std::vector<PageSeriesData> series_inputs(const json& graph, const fs::path& des
     const std::string type = node.value("type", "");
     const json params = node.value("params", json::object());
     if (!params.is_object()) continue;
-    const auto file = params.find("file"), signal = params.find("signal");
     const bool named_source = type == "from_series" || type == "base/from_series";
     if (!named_source) continue;
-    if (file == params.end() || !file->is_string() || signal == params.end() || !signal->is_string())
-      throw std::runtime_error("From series " + id + ": file and signal must both be text values");
-    const std::string file_name = file->get<std::string>(), signal_name = signal->get<std::string>();
+    // either may be a station variable's, resolved here as the module resolves a block's params (#36)
+    const auto text = [&](const char* param, const char* kind) -> std::string {
+      const auto given = params.find(param);
+      json value = given == params.end() ? json() : *given;
+      if (paperboat::toolkit::is_reference(value)) {
+        const paperboat::toolkit::ParamDef def{.id = param, .type = kind};
+        value = paperboat::toolkit::Variables(variables.is_null() ? json::array() : variables).value_for(value, def, id);
+      }
+      if (!value.is_string()) throw std::runtime_error("From series " + id + ": file and signal must both be text values");
+      return value.get<std::string>();
+    };
+    const std::string file_name = text("file", "file"), signal_name = text("signal", "text");
     const fs::path path = series_file(base, within, file_name, id, signal_name);
     out.push_back(read_page_series(path, id, file_name, signal_name));
   }
   return out;
-}
-
-template <typename Live>
-void report_source(const Live& live, const PageSeriesData& input) {
-  // Production SDKs before Simplicial #649 have no callback. The station-host integration build uses that PR head.
-  if constexpr (requires { live.report_source; }) {
-    if (live.report_source) live.report_source({input.source_file, input.source_bytes, input.source_sha256});
-  }
 }
 
 class ModulePage final : public core::Page {
@@ -808,7 +809,7 @@ class ModulePage final : public core::Page {
     };
     try {
       {
-        const std::vector<PageSeriesData> inputs = series_inputs(graph, module_.dir, this->initial_flow);
+        const std::vector<PageSeriesData> inputs = series_inputs(graph, variables, module_.dir, this->initial_flow);
         if (!inputs.empty() && !runner_->has_page_data())
           throw std::runtime_error(
               "this station module cannot run a From series block: it lacks the optional ABI 3 "
@@ -818,7 +819,8 @@ class ModulePage final : public core::Page {
           staged = true;
         }
         // Report only after the whole batch staged successfully, while the run's results writer is still open.
-        for (const PageSeriesData& input : inputs) report_source(live, input);
+        for (const PageSeriesData& input : inputs)
+          if (live.report_source) live.report_source({input.source_file, input.source_bytes, input.source_sha256});
       }
       status = runner_->run(hooks, id, graph.dump(), station.is_null() ? "" : station.dump(), variables.is_null() ? "" : variables.dump(),
                             settings.is_null() ? "" : settings.dump(), live.paced);

@@ -27,7 +27,7 @@ import {ago} from './indexes.ts';
 import {lateWords, updateLabel} from './update.ts';
 import {runtimeTag} from './runsAs.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
-import {RemoteGate} from './RemoteGate.tsx';
+import {Failure, RemoteGate} from './RemoteGate.tsx';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 /** The second part of a card's Package line (M1): what the app brings (its pins), else how many app packages when its
@@ -82,7 +82,7 @@ export function Apps({
   const isRemote = scope.kind === 'remote';
   const epochRef = useRef(scopeEpoch);
   epochRef.current = scopeEpoch;
-  const {apps, sessions, jobs, packages, runtimes} = useStore(client, s => s);
+  const {apps, sessions, jobs, packages, runtimes, errors} = useStore(client, s => s);
   // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed; and when
   // each index was read, for the head
   const [index, setIndex] = useState<IndexPackage[]>([]);
@@ -113,6 +113,17 @@ export function Apps({
 
   if (isRemote && connectivity !== 'available') {
     return <RemoteGate pageLabel="Apps" onOpenHubs={onOpenHubs} />;
+  }
+  if (errors.apps && !apps.length) {
+    return (
+      <div className="bay">
+        <section className="panel page" aria-label="Apps">
+          <div className="empty-state">
+            <Failure error={errors.apps} />
+          </div>
+        </section>
+      </div>
+    );
   }
   const more = (a: App) => {
     const p: PackageStatusItem | undefined = packages?.packages.find(x => x.name === a.package);

@@ -371,7 +371,6 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             <Packages
               client={client}
               show={show}
-              act={act}
               want={want}
               onApp={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
               onOpenHubs={() => setHubManagerOpen(true)}

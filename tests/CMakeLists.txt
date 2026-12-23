@@ -66,7 +66,8 @@ if(TARGET paperboat_module_host)
 endif()
 
 # paperboat-station (pb#301) as Simplicial runs it: the test station's module and hungry's, built from the pinned SDK
-# (scripts/station_host_sdk.sh), and the page-data receiver fixture from its test-only Simplicial revision.
+# (scripts/station_host_sdk.sh), the page-data station with From series blocks, and the test station as two released
+# Simplicials built it (station ABI 2, and ABI 3 before pb_page_data), given as PAPERBOAT_TEST_*_MODULE
 if(TARGET paperboat-station)
   set(PAPERBOAT_TEST_STATION_MODULE "" CACHE FILEPATH "Simplicial's test station (engine/tests/module-station) as station.wasm")
   set(PAPERBOAT_TEST_STATION_DESCRIPTOR "" CACHE FILEPATH "Simplicial's test station's descriptor.toml")
@@ -75,16 +76,11 @@ if(TARGET paperboat-station)
   set(PAPERBOAT_TEST_HUNGRY_MODULE "" CACHE FILEPATH "tests/station-host/hungry as station.wasm")
   set(PAPERBOAT_TEST_NAN_MODULE "" CACHE FILEPATH "tests/station-host/nan as station.wasm")
   set(PAPERBOAT_TEST_FILES_MODULE "" CACHE FILEPATH "tests/station-host/files as station.wasm")
-  set(PAPERBOAT_TEST_PAGE_DATA_MODULE "" CACHE FILEPATH "Simplicial's test-only page data receiver as station.wasm")
-  set(PAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR "" CACHE FILEPATH "Simplicial's test-only page data receiver descriptor")
-  set(PAPERBOAT_TEST_PAGE_DATA_COMMIT "" CACHE STRING "Simplicial revision providing the test-only page data receiver")
-  option(PAPERBOAT_TEST_PAGE_DATA_API "Build station-host tests against the test-only Simplicial page-data API head" OFF)
-  set(PAPERBOAT_TEST_STAGE8_MODULE "" CACHE FILEPATH "Simplicial stage 8 ABI 3 module without page data exports")
-  set(PAPERBOAT_TEST_STAGE8_DESCRIPTOR "" CACHE FILEPATH "Simplicial stage 8 module descriptor")
-  if(PAPERBOAT_TEST_STATION_MODULE AND PAPERBOAT_TEST_STATION_DESCRIPTOR AND PAPERBOAT_TEST_ABI2_MODULE AND PAPERBOAT_TEST_ABI2_DESCRIPTOR
-     AND PAPERBOAT_TEST_HUNGRY_MODULE AND PAPERBOAT_TEST_NAN_MODULE AND PAPERBOAT_TEST_FILES_MODULE
-     AND PAPERBOAT_TEST_PAGE_DATA_MODULE AND PAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR AND PAPERBOAT_TEST_PAGE_DATA_COMMIT AND PAPERBOAT_TEST_STAGE8_MODULE
-     AND PAPERBOAT_TEST_STAGE8_DESCRIPTOR)
+  set(PAPERBOAT_TEST_PAGE_DATA_MODULE "" CACHE FILEPATH "tests/station-host/page-data as station.wasm")
+  set(PAPERBOAT_TEST_ABI3_MODULE "" CACHE FILEPATH "Released ABI 3 module without page data exports")
+  set(PAPERBOAT_TEST_ABI3_DESCRIPTOR "" CACHE FILEPATH "Released ABI 3 module descriptor")
+  if(PAPERBOAT_TEST_STATION_MODULE AND PAPERBOAT_TEST_HUNGRY_MODULE AND PAPERBOAT_TEST_NAN_MODULE AND PAPERBOAT_TEST_FILES_MODULE
+     AND PAPERBOAT_TEST_PAGE_DATA_MODULE AND PAPERBOAT_TEST_ABI2_MODULE AND PAPERBOAT_TEST_ABI3_MODULE)
     # the host as a process, and its page in this process (what reaches the Records sink)
     add_executable(paperboat_station_host_tests station_host_test.cpp ${PROJECT_SOURCE_DIR}/src/station/module_page.cpp)
     # Keep the SDK's PBR headers ahead of Paperboat's newer PBR headers. The SDK links its pinned PBR library.
@@ -105,10 +101,9 @@ if(TARGET paperboat-station)
       PAPERBOAT_TEST_FILES_MODULE="${PAPERBOAT_TEST_FILES_MODULE}"
       PAPERBOAT_TEST_FILES_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/files/descriptor.toml"
       PAPERBOAT_TEST_PAGE_DATA_MODULE="${PAPERBOAT_TEST_PAGE_DATA_MODULE}"
-      PAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR="${PAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR}"
-      PAPERBOAT_TEST_PAGE_DATA_API=$<BOOL:${PAPERBOAT_TEST_PAGE_DATA_API}>
-      PAPERBOAT_TEST_STAGE8_MODULE="${PAPERBOAT_TEST_STAGE8_MODULE}"
-      PAPERBOAT_TEST_STAGE8_DESCRIPTOR="${PAPERBOAT_TEST_STAGE8_DESCRIPTOR}")
+      PAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/page-data/descriptor.toml"
+      PAPERBOAT_TEST_ABI3_MODULE="${PAPERBOAT_TEST_ABI3_MODULE}"
+      PAPERBOAT_TEST_ABI3_DESCRIPTOR="${PAPERBOAT_TEST_ABI3_DESCRIPTOR}")
     add_dependencies(paperboat_station_host_tests paperboat-station)
     catch_discover_tests(paperboat_station_host_tests PROPERTIES LABELS station-host)
   endif()

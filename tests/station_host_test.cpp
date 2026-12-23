@@ -56,7 +56,7 @@ const fs::path kHungry = PAPERBOAT_TEST_HUNGRY_MODULE, kHungryDescriptor = PAPER
 const fs::path kNan = PAPERBOAT_TEST_NAN_MODULE, kNanDescriptor = PAPERBOAT_TEST_NAN_DESCRIPTOR;
 const fs::path kFiles = PAPERBOAT_TEST_FILES_MODULE, kFilesDescriptor = PAPERBOAT_TEST_FILES_DESCRIPTOR;
 const fs::path kPageData = PAPERBOAT_TEST_PAGE_DATA_MODULE, kPageDataDescriptor = PAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR;
-const fs::path kStage8 = PAPERBOAT_TEST_STAGE8_MODULE, kStage8Descriptor = PAPERBOAT_TEST_STAGE8_DESCRIPTOR;
+const fs::path kAbi3 = PAPERBOAT_TEST_ABI3_MODULE, kAbi3Descriptor = PAPERBOAT_TEST_ABI3_DESCRIPTOR;
 
 // A home of the test's own: the precompile cache goes there, never in the user's
 fs::path home() {
@@ -104,6 +104,11 @@ TEST_CASE("station-host PBR fixtures round-trip through the linked SDK reader") 
   CHECK(series.t[2] == 1.0);
   REQUIRE(series.value.size() == 3);
   CHECK(std::get<double>(series.value[1][0]) == 2.0);
+}
+
+// A From series block's params for write_series's signal: two columns, a port each
+json from_u(const std::string& file) {
+  return {{"file", file}, {"signal", "u"}, {"form", "columns"}, {"columns", "first, second"}};
 }
 
 std::vector<json> lines(const std::string& text) {
@@ -476,13 +481,13 @@ TEST_CASE("paperboat-station stages PBR inputs on the page before synchronous ru
   write_series(input, {0, 0, 1}, {1, 2, 3}, {11, 22, 33});
   write_series(second, {0, 0, 1}, {10, 20, 30}, {110, 220, 330});
   const json graph = {{"flow_dir", project_flow.string()},
-                      {"nodes", {{{"id", "source-a"}, {"type", "from_series"}, {"params", {{"file", "input.pbr"}, {"signal", "u"}}}}, {{"id", "source-b"}, {"type", "from_series"}, {"params", {{"file", "second.pbr"}, {"signal", "u"}}}}, {{"id", "other-file-block"}, {"type", "probe"}, {"params", {{"file", "missing.pbr"}, {"signal", "u"}}}}, {{"id", "scope-a"}, {"type", "scope"}}, {{"id", "scope-b"}, {"type", "scope"}}}},
-                      {"edges", {{{"from", {"source-a", "y"}}, {"to", {"scope-a", "a"}}}, {{"from", {"source-b", "y"}}, {"to", {"scope-b", "a"}}}}}};
+                      {"nodes", {{{"id", "source-a"}, {"type", "from_series"}, {"params", from_u("input.pbr")}}, {{"id", "source-b"}, {"type", "from_series"}, {"params", from_u("second.pbr")}}, {{"id", "other-file-block"}, {"type", "probe"}, {"params", {{"file", "missing.pbr"}, {"signal", "u"}}}}, {{"id", "scope-a"}, {"type", "scope"}}, {{"id", "scope-b"}, {"type", "scope"}}}},
+                      {"edges", {{{"from", {"source-a", "first"}}, {"to", {"scope-a", "a"}}}, {{"from", {"source-b", "first"}}, {"to", {"scope-b", "a"}}}}}};
   const json no_input_graph = {{"nodes", {{{"id", "source-a"}, {"type", "probe"}}, {{"id", "source-b"}, {"type", "probe"}}, {{"id", "scope-a"}, {"type", "scope"}}, {{"id", "scope-b"}, {"type", "scope"}}}},
-                               {"edges", graph["edges"]}};
+                               {"edges", {{{"from", {"source-a", "y"}}, {"to", {"scope-a", "a"}}}, {{"from", {"source-b", "y"}}, {"to", {"scope-b", "a"}}}}}};
 
-  // ABI 2 and stage 8 ABI 3 modules still run without input. Both fail clearly before a run when data is requested.
-  for (const auto& [module_file, descriptor] : {std::pair{kAbi2, kAbi2Descriptor}, std::pair{kStage8, kStage8Descriptor}}) {
+  // Released ABI 2 and ABI 3 modules without pb_page_data still run without input. Both fail clearly before a run when data is requested.
+  for (const auto& [module_file, descriptor] : {std::pair{kAbi2, kAbi2Descriptor}, std::pair{kAbi3, kAbi3Descriptor}}) {
     const station::StationModule module = station::load(module_file, descriptor, home() / "modules");
     const auto page = station::module_page(module, {});
     auto [plain_status, plain_samples, plain_messages] = run(*page, page->hello().graph);
@@ -517,6 +522,28 @@ TEST_CASE("paperboat-station stages PBR inputs on the page before synchronous ru
   REQUIRE(retry_status == "done");
   CHECK(first_at(retry_samples, "scope-a") == 9.0);
   CHECK(first_at(retry_samples, "scope-b") == 20.0);
+
+  // The file and the signal may be station variables, as any block's params (#36)
+  {
+    json bound = graph;
+    bound["nodes"][0]["params"]["file"] = {{"var", "recording"}};
+    bound["nodes"][0]["params"]["signal"] = {{"var", "picked"}};
+    const json variables = {{{"name", "recording"}, {"type", "file"}, {"value", "second.pbr"}},
+                            {{"name", "picked"}, {"type", "text"}, {"value", "u"}}};
+    std::vector<double> at_scope_a;
+    std::vector<json> said;
+    const paperboat::core::Records records = [&](std::span<const paperboat::core::Sample> batch) {
+      for (const auto& sample : batch)
+        if (sample.node == "scope-a" && sample.port == "a")
+          if (const auto* value = std::get_if<double>(&sample.v)) at_scope_a.push_back(*value);
+    };
+    std::stop_source stop;
+    const std::string ended = page->run("series-variable", bound, json{{"objects", json::array()}}, variables, json::object(), [&](const json& message) { said.push_back(message); }, records, {.paced = false}, stop.get_token());
+    INFO(json(said).dump());
+    REQUIRE(ended == "done");
+    REQUIRE_FALSE(at_scope_a.empty());
+    CHECK(at_scope_a.front() == 20.0);
+  }
 
   // A second source failure after the first was staged must discard the whole pending batch.
   json missing_file = graph;
@@ -557,8 +584,8 @@ TEST_CASE("paperboat-station stages PBR inputs on the page before synchronous ru
   write_series(fallback_dir / "starter.pbr", {0, 1}, {7, 8}, {70, 80});
   const station::StationModule fallback_module = station::load(kPageData, fallback_dir / "descriptor.toml", home() / "modules");
   const auto fallback_page = station::module_page(fallback_module, {});
-  const json fallback_graph = {{"nodes", {{{"id", "source"}, {"type", "from_series"}, {"params", {{"file", "starter.pbr"}, {"signal", "u"}}}}, {{"id", "scope"}, {"type", "scope"}}}},
-                               {"edges", {{{"from", {"source", "y"}}, {"to", {"scope", "a"}}}}}};
+  const json fallback_graph = {{"nodes", {{{"id", "source"}, {"type", "from_series"}, {"params", from_u("starter.pbr")}}, {{"id", "scope"}, {"type", "scope"}}}},
+                               {"edges", {{{"from", {"source", "first"}}, {"to", {"scope", "a"}}}}}};
   auto [fallback_status, fallback_samples, fallback_messages] = run(*fallback_page, fallback_graph);
   INFO(json(fallback_messages).dump());
   REQUIRE(fallback_status == "done");
@@ -573,7 +600,6 @@ TEST_CASE("paperboat-station stages PBR inputs on the page before synchronous ru
   }
 }
 
-#if PAPERBOAT_TEST_PAGE_DATA_API
 TEST_CASE("paperboat-station reports exact PBR source metadata into the run results") {
   const fs::path area = home() / "page-series-results";
   const fs::path station_dir = area / "station";
@@ -699,15 +725,14 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
     const auto block = [](const std::string& id, const std::string& type, const json& params) {
       return json{{"id", id}, {"type", type}, {"pos", {0, 0}}, {"params", params}};
     };
-    const auto file = [](const std::string& path) { return json{{"file", path}, {"signal", "u"}}; };
     json edges = json::array();
-    json nodes = json::array({block("source-a", "from_series", file(folder + "input.pbr")),
-                              block("source-b", "from_series", file(folder + "second.pbr")),
-                              block("source-c", "from_series", file(folder + "input.pbr")),
-                              block("other-file-block", "probe", file("missing.pbr"))});
+    json nodes = json::array({block("source-a", "from_series", from_u(folder + "input.pbr")),
+                              block("source-b", "from_series", from_u(folder + "second.pbr")),
+                              block("source-c", "from_series", from_u(folder + "input.pbr")),
+                              block("other-file-block", "probe", {{"file", "missing.pbr"}, {"signal", "u"}})});
     for (const std::string name : {"a", "b", "c"}) {
       nodes.push_back(block("scope-" + name, "scope", json::object()));
-      edges.push_back({{"from", {"source-" + name, "y"}}, {"to", {"scope-" + name, "a"}}});
+      edges.push_back({{"from", {"source-" + name, "first"}}, {"to", {"scope-" + name, "a"}}});
     }
     return json{{"flow", "signal"}, {"nodes", nodes}, {"edges", edges}};
   };
@@ -752,7 +777,6 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
   CHECK_THAT(narrower.stdout_text, ContainsSubstring("must be in the hub"));
   CHECK(shared("").exit_code == 1);
 }
-#endif
 
 TEST_CASE("a sample's node and port stay good while the run lasts, and its series is its (node, port) (pb#473)") {
   // core::Sample's node and port are views (simplicial#410): good until the run ends, not only in the call that gave
