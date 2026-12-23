@@ -350,6 +350,11 @@ jobs:
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" \
             -DPAPERBOAT_TEST_STATION_MODULE="$RUNNER_TEMP/modules/module-station/station.wasm" \
             -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$PWD/$d/simplicial/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_ABI2_MODULE="$RUNNER_TEMP/modules/module-station-abi2/station.wasm" \
+            -DPAPERBOAT_TEST_ABI2_DESCRIPTOR="$PWD/$d/simplicial-abi2/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_ABI3_MODULE="$RUNNER_TEMP/modules/module-station-abi3/station.wasm" \
+            -DPAPERBOAT_TEST_ABI3_DESCRIPTOR="$PWD/$d/simplicial-abi3/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_PAGE_DATA_MODULE="$RUNNER_TEMP/modules/page-data/station.wasm" \
             -DPAPERBOAT_TEST_HUNGRY_MODULE="$RUNNER_TEMP/modules/hungry/station.wasm" \
             -DPAPERBOAT_TEST_NAN_MODULE="$RUNNER_TEMP/modules/nan/station.wasm" \
             -DPAPERBOAT_TEST_FILES_MODULE="$RUNNER_TEMP/modules/files/station.wasm"
