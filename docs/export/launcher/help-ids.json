@@ -189,6 +189,11 @@
       "title": "Checking for updates"
     },
     {
+      "id": "launcher.msg.app-releases-late",
+      "kind": "message",
+      "title": "New app releases not checked"
+    },
+    {
       "id": "launcher.msg.update-check-failed",
       "kind": "message",
       "title": "Could not check for updates"

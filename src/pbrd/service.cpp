@@ -2,6 +2,7 @@
 #include "changes.hpp"
 #include "find.hpp"
 #include "shared.hpp"
+#include "thin.hpp"
 #include "watch.hpp"
 #include "writes.hpp"
 
@@ -601,6 +602,24 @@ class Frames {
   bool sent_ = false;
 };
 
+// The columns a data route is asked for: those of columns=, else every known one in the header's order. t is in none.
+std::vector<std::string> asked_columns(const Request& r, const pbr::Container& c, const TableInfo& info,
+                                       const Limits& limits) {
+  std::vector<std::string> ids;
+  if (const std::string cols = query(r, "columns"); !cols.empty()) {
+    for (const auto& id : split_columns(cols)) {
+      if (id == "t") continue;
+      if (!info.signal_of.contains(id)) missing("table " + info.id + " has no column " + id);
+      ids.push_back(id);
+    }
+  } else {
+    pbr::Rows head = csv(c, info.part, limits);
+    for (const auto& h : head.header())
+      if (info.signal_of.contains(h)) ids.push_back(h);
+  }
+  return ids;
+}
+
 std::string interpolation(const Value& signal, const Value* table) {
   if (const Value* i = signal.find("interpolation"); i && i->is_string()) return i->as_string();
   if (table && table->string_or("kind") == "changes") return "hold";
@@ -623,6 +642,79 @@ Response streamed(std::string type, std::function<Headers(const Write&)> body) {
   r.headers.emplace_back("Content-Type", std::move(type));
   r.stream = std::move(body);
   return r;
+}
+
+// results/thin: each column's frames of what its buckets keep, "for" the column, in one pass over the table's rows
+// (two when the range is the table's own, to find it).
+Response thin(const Request& r, const std::shared_ptr<pbr::Container>& file, const TableInfo& info, const Limits& limits) {
+  const std::uint64_t buckets = count(required(r, "buckets"), "buckets");
+  if (buckets == 0) invalid("buckets is at least 1");
+  if (buckets > limits.buckets)
+    throw ApiError(413, "limit", "buckets is at most " + std::to_string(limits.buckets));
+  std::optional<double> from, to;
+  for (const auto& [name, at] : {std::pair{"from", &from}, std::pair{"to", &to}})
+    if (const std::string v = query(r, name); !v.empty()) {
+      *at = number(v, name);
+      if (!std::isfinite(**at)) invalid(std::string(name) + " is \"" + v + "\", not a time of the table");
+    }
+  if (from && to && *from > *to) invalid("from is after to");
+
+  std::vector<std::string> ids;
+  std::vector<std::string> types;
+  for (const auto& id : asked_columns(r, *file, info, limits)) {
+    const std::string type = pbr::signal_type(*info.signal_of.at(id));
+    if (type != "f64" && type != "i64" && type != "bool") {
+      if (!query(r, "columns").empty()) invalid(id + " is " + type + ": it has no lowest nor highest");
+      continue;
+    }
+    ids.push_back(id);
+    types.push_back(type);
+  }
+  (void)TableReader(*file, info, ids, limits);  // the header's check now, so it is an error, not a cut body
+
+  TableInfo own;  // what the stream reads: info's table and signals point into the results, which end with the request
+  own.id = info.id;
+  own.part = info.part;
+  return streamed("application/vnd.paperboat.columns", [=](const Write& write) -> Headers {
+    std::optional<double> first = from, last = to;
+    if (!from || !to) {
+      TableReader rows(*file, own, {}, limits);
+      while (rows.next()) {
+        if (!std::isfinite(rows.t)) continue;
+        if (!from && !first) first = rows.t;
+        if (!to) last = rows.t;
+      }
+    }
+    std::vector<Frames> out;
+    std::vector<Picks> picks(ids.size());
+    // the frames held at once stay within frame_bytes, however many columns there are
+    const std::uint64_t each = limits.frame_bytes / std::max<std::size_t>(ids.size(), 1);
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      out.emplace_back(std::vector<std::pair<std::string, std::string>>{{"t", "f64"}, {ids[i], types[i]}},
+                       limits.frame_rows, each);
+      out.back().for_ = ids[i];
+    }
+    std::vector<Picks::Take> takes;  // made once: a sample of every row passes through one
+    for (std::size_t i = 0; i < ids.size(); ++i)
+      takes.emplace_back([&out, &write, i](const Sample& s) { return out[i].add({s.t, s.value}, write); });
+    if (first && last && *first <= *last) {
+      const Buckets cut(*first, *last, buckets);
+      TableReader rows(*file, own, ids, limits);
+      while (rows.next()) {
+        if (!(rows.t >= *first)) continue;
+        if (rows.t > *last) break;
+        const std::uint64_t k = cut.of(rows.t);
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+          const pbr::Datum v = pbr::decode(rows.cell(i), types[i]);
+          if (std::holds_alternative<std::monostate>(v)) continue;
+          if (!picks[i].add(k, {rows.n - 1, rows.t, v}, takes[i])) return {};
+        }
+      }
+    }
+    for (std::size_t i = 0; i < ids.size(); ++i)
+      if (!picks[i].finish(takes[i]) || !out[i].flush(write, true)) return {};
+    return {};
+  });
 }
 
 }  // namespace
@@ -682,6 +774,7 @@ void Service::expire(AwakeClock::time_point now) {
 
 Service::Service(std::string version)
     : version_(std::move(version)), bell_(std::make_unique<Bell>()), writes_(std::make_unique<Writes>(*bell_)), changes_(std::make_unique<Changes>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool") {
+  news_ = std::make_unique<News>(*writes_, *bell_, limits_);
   std::random_device entropy;
   char nonce[9];
   std::snprintf(nonce, sizeof nonce, "%08x", entropy());
@@ -695,14 +788,39 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
   for (const auto& p : readonly_paths)
     if (pbr::path_problem(p)) throw ApiError(400, "path", "readonly_paths: " + p + " is not a path in the folder");
   std::lock_guard lock(mutex_);
+  if (reach_) {
+    const auto holds = [&](const std::vector<fs::path>& folders) {
+      return std::any_of(folders.begin(), folders.end(), [&](const fs::path& folder) {
+        return std::mismatch(folder.begin(), folder.end(), real.begin(), real.end()).first == folder.end();
+      });
+    };
+    if (!holds(reach_->write) && (write || !holds(reach_->read)))
+      throw ApiError(403, "refused",
+                     real.string() + ": the results service may not " + (write ? "write" : "read") +
+                         " there. It reaches your home folder, /mnt, /media, /run/media, /srv, /tmp and the hubs "
+                         "Paperboat knew when it started");
+  }
   const std::string id = "r" + instance_ + "-" + std::to_string(++next_root_);
   roots_[id] = {id, real, write, std::move(readonly_paths)};
   return id;
 }
 
+void Service::follow_changes() {
+  auto before = [this](const Root& root, const std::string& path, bool fresh) { news_->follow(root, path, fresh); };
+  writes_->before_changes(before);
+  changes_->before_changes(before);
+}
+
+std::vector<ojson> Service::news(std::uint64_t& seen) { return news_->next(seen); }
+
 void Service::spool_at(fs::path dir) {
   std::lock_guard lock(mutex_);
   spool_ = std::move(dir);
+}
+
+void Service::confined(Reach reach) {
+  std::lock_guard lock(mutex_);
+  reach_ = std::move(reach);
 }
 
 void Service::stamp(Stamp s) {
@@ -907,11 +1025,11 @@ Response Service::route(const Request& r) {
   // ---- not served yet ----
   if (route == "find") return index_->find(the_root(), r, limits_, *writes_);
   if (route == "events") return events(the_root(), r, *writes_, *bell_, limits_);
-  static const std::set<std::string> later = {"results/thin", "results/difference", "compare", "export"};
+  static const std::set<std::string> later = {"results/difference", "compare", "export"};
   if (later.contains(route)) throw ApiError(501, "refused", "GET " + route + " is not served yet (paperboat#588, #589)");
 
   static const std::set<std::string> reads = {"head", "manifest", "parts", "check", "state", "edits", "part",
-                                              "sources", "results/signals", "results/rows", "results/at",
+                                              "sources", "results/signals", "results/rows", "results/thin", "results/at",
                                               "results/records"};
   if (!reads.contains(route)) missing("no route GET " + route);
   const Root rt = the_root();
@@ -1214,19 +1332,7 @@ Response Service::route(const Request& r) {
   if (route == "results/rows") {
     const std::string table = required(r, "table");
     const TableInfo info = table_info(res, table);
-    std::vector<std::string> ids;
-    if (const std::string cols = query(r, "columns"); !cols.empty()) {
-      for (const auto& id : split_columns(cols)) {
-        if (id == "t") continue;  // always first
-        if (!info.signal_of.contains(id)) missing("table " + table + " has no column " + id);
-        ids.push_back(id);
-      }
-    } else {
-      // every known column, in the header's order
-      pbr::Rows head = csv(c, info.part, limits_);
-      for (const auto& h : head.header())
-        if (info.signal_of.contains(h)) ids.push_back(h);
-    }
+    const std::vector<std::string> ids = asked_columns(r, c, info, limits_);  // t is always first
     std::optional<double> from, to;
     std::optional<std::pair<std::uint64_t, std::uint64_t>> rows;
     if (const std::string v = query(r, "from"); !v.empty()) from = number(v, "from");
@@ -1290,6 +1396,8 @@ Response Service::route(const Request& r) {
                       return {};
                     });
   }
+
+  if (route == "results/thin") return thin(r, f.c, table_info(res, required(r, "table")), limits_);
 
   if (route == "results/at") {
     const double t = number(required(r, "t"), "t");

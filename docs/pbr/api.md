@@ -127,7 +127,7 @@ answers 422 `version`.
 | `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range` (one range; several get the whole part), its hash checked as it streams (`Paperboat-Hash` trailer) |
 | `GET results/signals?path=` | `{ tables: [{ id, kind, unit, rows, first, last }], signals: [{ id, name, unit, display_unit, path, description, type, shape, columns, interpolation, table }] }`: `first` and `last` are the table's first and last `t` (`null` for no rows), `columns` the signal's column ids (element columns of a vector or matrix, in order) |
 | `GET results/rows?path=&table=&columns=&from=&to=&rows=&as=` | the exact rows of a table, `t` always first, then `columns` (comma-separated ids, default all): `from`/`to` an inclusive time range, or `rows=a-b` the rows `a` up to `b` (0-based); `as=columns` (default) or `csv` |
-| `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned |
+| `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned. `buckets` is required; `from` and `to` are the table's first and last `t` when not given. A NaN can be a bucket's first or last sample, never its lowest or highest; a text column is not thinned; a column with nothing in the range answers one frame of 0 rows |
 | `GET results/at?path=&t=&columns=&side=` | `{ t, values: { <column id>: value } }`: each column's value at `t` by its signal's interpolation (`linear`, `hold`; `none` only on a sample); `null` outside the table's `t`; at an event's two rows `side=left` or `right` (default) |
 | `GET results/records?path=&part=&offset=&limit=` | `{ part, rows: [object], next }` for `events.csv`, `parameters.csv` or `log.csv`: each row an object by column (`t` a number, the rest as the file's cells, missing `null`); `next` the offset of the next page or `null` |
 | `GET sources?path=` | `{ sources: [{ path, role, sha256, bytes, copied, state: "current"\|"stale"\|"missing" }] }`: each `[[source]]`, `copied` the path of its copy or `null` (read it with `part`) |
@@ -233,6 +233,21 @@ when its file has changed, so what is copied in or removed from outside is seen 
 `GET kinds` answers `{ kinds: [registry entry] }` and `GET kinds/{kind}` one entry: the kind's registry file as JSON
 (section 5). `GET limits` answers the limits (section 6).
 
+### 2.9 The command line
+
+`paperboat pbr <command>` asks the same routes, through paperboatd's service when it runs and else in its own process;
+`--json` prints a route's answer.
+
+| Command | Routes |
+| --- | --- |
+| `pbr inspect <file>`, `pbr check <file>`, `pbr kinds` | `head`, `parts`, `state`, `edits`; `check`; `kinds` |
+| `pbr edit <file> --title <text> --description <text>` | `PATCH file` |
+| `pbr edit <file> --ops <ops.json> [--summary <text>]` | `POST edit`; the file (or `-`, the input) holds the `ops` array |
+| `pbr edit <file> --undo [<edit>]` | `POST undo` |
+| `pbr find [<folder>] [--deep] [--kind] [--app] [--source] [--state] [--since] [--until] [--edited]` | `GET find` |
+
+Every change takes `--note`, and its mark names `paperboat` as the app. A file under `.paperboat/` is not changed.
+
 ## 3. The edit mark in the API
 
 The ops, the words of a `summary`, what a subset keeps and the undo records are in [results.md](results.md)
@@ -267,6 +282,10 @@ seconds. `pbr.grew` adds `tables`: `[{ id, rows, t }]`, `rows` all of each table
 `pbr.edited` adds `n` and `mark`, `pbr.removed` `reason`. A file that appears whole, or is written again with no new
 mark, raises `pbr.finished`; one written and finished at once raises that alone. A writer other than the service is
 never told as stopped, as nothing says that it is.
+
+`paperboat-control/0`'s subscribers get the events of the files the service writes (writes, edits, subsets and what
+retention deletes), of every root, each as `{ "event": "pbr.finished", "root", "path", "kind", … }`. A change that
+another program makes is told there only for a file the service wrote in the last ten minutes.
 
 ## 5. The kinds registry
 
@@ -309,10 +328,14 @@ spec's later kinds are added as they are specified, and every other kind goes th
 - **Never inside** (container.md 5.6): every write, the service's and a library's alone, removes what looks like a key,
   token or password from `log.csv` and from setting values, and the log says so.
 - **Hardened parsing:** the zip, manifest and CSV readers are fuzzed in CI; the service runs apart from the runtime
-  manager (a helper process paperboatd starts, watches and stops), limited on Linux by Landlock to the user's home,
-  the runtime dir and its cache, read-only, with write only where a root may be written. It can't be confined to
-  each root: roots are added at run time (`POST roots`), and Landlock only narrows a process once it is set, never
-  adds a folder later (*settled in paperboat#587*; built with the writes, stage 15).
+  manager (a helper process paperboatd starts, watches and stops).
+- **A second wall** (Linux, Landlock, 5.19+), behind each route's own checks. The service reads and writes in the
+  user's home, the runtime dir, Paperboat's home (its cache and the spools), `/mnt`, `/media`, `/run/media`, `/srv`,
+  `/tmp` and `$TMPDIR`, and the folders of the hubs in `hubs.toml` when it starts; the system's folders it needs to run
+  it only reads. It can't be confined to each root: roots are added at run time (`POST roots`), and Landlock only
+  narrows a process once it is set, never adds a folder later. So a root outside these is refused by its name (403
+  `refused`, "… may not write there") when it is asked for, and a hub added there later is reached after the service
+  starts again. A kernel without it runs the service unconfined, with a line in its log.
 - **Large files** (the service's own business, stage 16): never the whole file in memory; a cache beside the service,
   never in the hub, keyed by the part's hash, so an edit or a new file never reads a stale one.
 - **Signatures later:** `signatures/` stays reserved (container.md 5.5); the API answers none.
@@ -344,7 +367,7 @@ What the approved design and the owner's answers left open:
   itself; the two share a socket pair on which the service counts its open connections for paperboatd's idle exit.
 - `results/at` follows each signal's interpolation: a `hold` signal between samples is its value at the earlier one
   (the `results` case had a linear value for one; corrected, and a linear step added).
-- Landlock: the user's home, the runtime dir and the cache, not each root (section 6).
+- Landlock: the folders of section 6, not each root.
 - The readers are fuzzed in CI (section 6): `tests/fuzz`, the zip, the manifest and the CSV dialect under libFuzzer
   with ASan and UBSan, seeded with the fixtures. It found undefined behaviour in toml++ 3.4.0 on a manifest anyone may
   write; toml++ is 3.5.1, which reads TOML 1.1, so a manifest's 1.1 forms are refused after the parse (container.md 2).

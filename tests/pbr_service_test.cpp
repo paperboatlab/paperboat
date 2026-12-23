@@ -6,6 +6,7 @@
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/control.hpp>
 #include <paperboat/process.hpp>
+#include <paperboat/sandbox.hpp>
 
 #include "service.hpp"
 #include "../src/lib/posix.hpp"
@@ -17,6 +18,7 @@
 #include <csignal>
 #include <ctime>
 #include <fstream>
+#include <limits>
 #include <cstring>
 #include <functional>
 #include <random>
@@ -29,6 +31,7 @@
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
 
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -317,7 +320,7 @@ std::vector<std::pair<std::string, fs::path>> api_cases() {
 // step after a write left out too. Any other route answering 501 fails.
 bool later(const std::string& method, const std::string& route) {
   if (method != "GET") return route == "export" || route == "import";
-  return route == "results/thin" || route == "results/difference" || route == "compare" || route == "export" ||
+  return route == "results/difference" || route == "compare" || route == "export" ||
          route == "find" || route == "events";
 }
 
@@ -568,8 +571,7 @@ TEST_CASE("pbr service: the API cases, in this process and over pbr.sock", "[pbr
   }
 }
 
-TEST_CASE("pbr service: results' data routes, thin aside, as the results case says", "[pbr-service]") {
-  // the case's thin step is stage 16's; its other steps are this stage's
+TEST_CASE("pbr service: results' data routes as the results case says", "[pbr-service]") {
   const json c = json::parse(slurp(kFixtures / "api/results/case.json"));
   TempDir root;
   fill_root(root.path, c["root"]["files"]);
@@ -578,13 +580,12 @@ TEST_CASE("pbr service: results' data routes, thin aside, as the results case sa
   int served = 0;
   for (const auto& step : c["steps"]) {
     const Call call = call_of(step["request"], id, "");
-    if (call.route == "results/thin") continue;
     DYNAMIC_SECTION(call.route << " " << step["request"].value("query", json::object()).dump()) {
       check_answer(step["response"], in_process(s, call));
     }
     ++served;
   }
-  CHECK(served == 6);
+  CHECK(served == 7);
 }
 
 TEST_CASE("pbr service: every read fixture through the service gives what the library gives alone", "[pbr-service]") {
@@ -2680,4 +2681,316 @@ TEST_CASE("pbr service: a live run is followed over pbr.sock", "[pbr-service]") 
   (void)http.Get("/pbr/0/events?root=" + rid + "&dir=runs",
                  [&](const char* data, std::size_t n) { return script.feed({data, n}); });
   script.check();
+}
+
+TEST_CASE("pbr service: paperboatd's subscribers hear of what the service writes", "[pbr-service]") {
+  TempDir root;
+  Daemon daemon;
+  daemon.wait_serving();
+  paperboat::ControlClient control(daemon.sock, false);
+  control.timeout(10000);
+  control.call("subscribe");
+  auto call = [&](const std::string& method, const std::string& route, const std::string& body,
+                  std::map<std::string, std::string> query, const std::string& type = "application/json") {
+    const Answer a = over_http(daemon.pbr_sock, {.method = method,
+                                                 .route = route,
+                                                 .query = std::move(query),
+                                                 .headers = {{"Paperboat-Pbr", "0"}},
+                                                 .body = body,
+                                                 .type = type});
+    INFO(a.body);
+    CHECK(a.status == 200);
+    return json::parse(a.body);
+  };
+  const std::string rid = call("POST", "roots", json{{"dir", root.path.string()}, {"write", true}}.dump(), {})["root"];
+  std::string id, in = rid;
+  auto start = [&](const std::string& path, const std::string& created, const std::string& spool = {}) {
+    ojson body = {{"kind", "results"},
+                  {"path", path},
+                  {"manifest", {{"created", created}, {"origin", {{"app", "a"}}}, {"results", ojson::object()}}}};
+    if (!spool.empty()) body["spool"] = spool, body["keep"] = 1;
+    const json a = call("POST", "write", body.dump(), {{"root", spool.empty() ? rid : ""}});
+    id = a["id"], in = a["root"];
+    call("POST", "write/" + id + "/results/table",
+         R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})", {{"root", in}});
+  };
+  auto finish = [&](const json&) { call("POST", "write/" + id + "/finish", {}, {{"root", in}}); };
+  Script script{{
+      {"watching", "", [&](const json&) { start("r.pbr", second(1)); }},
+      {"pbr.writing", "r.pbr",
+       [&](const json& e) {
+         CHECK(e["root"] == rid);
+         call("POST", "write/" + id + "/results/rows", "0,1\n", {{"root", rid}, {"table", "main"}}, "text/csv");
+       }},
+      {"pbr.grew", "r.pbr",
+       [&](const json& e) {
+         CHECK(e["tables"][0]["rows"] == 1);
+         finish(e);
+       }},
+      {"pbr.finished", "r.pbr",
+       [&](const json&) { call("PATCH", "file", R"({"app":"a","title":"T"})", {{"root", rid}, {"path", "r.pbr"}}); }},
+      {"pbr.edited", "r.pbr",
+       [&](const json& e) {
+         CHECK(e["n"] == 1);
+         call("POST", "subset", R"({"app":"a","source":{"path":"r.pbr"},"to":{"path":"s.pbr"}})", {{"root", rid}});
+       }},
+      {"pbr.finished", "s.pbr", [&](const json&) { start("k.pbr", second(2), "a"); }},
+      {"pbr.writing", "k.pbr", finish},
+      {"pbr.finished", "k.pbr", [&](const json&) { start("l.pbr", second(3), "a"); }},
+      {"pbr.writing", "l.pbr", finish},
+      {"pbr.finished", "l.pbr", [](const json&) {}},
+  }};
+  // the old run goes once the new one is in place: its event may be told on either side of the new one's
+  int retired = 0;
+  control.on_event = [&](const json& e) {
+    const std::string name = e.value("event", std::string());
+    if (!name.starts_with("pbr.")) return true;
+    if (name == "pbr.removed") {
+      CHECK(e["path"] == "k.pbr");
+      CHECK(e["reason"] == "retention");
+      ++retired;
+    } else {
+      (void)script.feed("event: " + name + "\ndata: " + e.dump() + "\n\n");
+    }
+    return script.stopped.empty() && (script.at < script.steps.size() || retired == 0);
+  };
+  (void)script.feed(": watching\n\n");
+  control.listen();
+  script.check();
+  CHECK(retired == 1);
+}
+
+// ---- the wall round the process (api.md 6) ----
+
+#ifdef __linux__
+TEST_CASE("pbr service: the wall itself refuses what its folders leave out", "[pbr-service]") {
+  if (paperboat::ReadOnlyProject::mechanism() != "Landlock") SKIP("no Landlock here");
+  TempDir in, out;
+  std::ofstream(out.path / "secret") << "x";
+  std::ofstream(in.path / "a") << "x";
+  fs::create_directory(in.path / "sub");
+  const pid_t child = ::fork();
+  REQUIRE(child >= 0);
+  if (child == 0) {  // confined for good: a process of its own, which answers by how it ends
+    if (!paperboat::confine_self({in.path}, {"/usr", "/etc", "/lib", "/lib64"})) ::_exit(10);
+    if (::open((out.path / "secret").c_str(), O_RDONLY) >= 0 || errno != EACCES) ::_exit(11);
+    if (::open((out.path / "new").c_str(), O_WRONLY | O_CREAT, 0600) >= 0) ::_exit(12);
+    if (::rename((in.path / "a").c_str(), (in.path / "sub/a").c_str()) != 0) ::_exit(13);
+    if (::open((in.path / "new").c_str(), O_WRONLY | O_CREAT, 0600) < 0) ::_exit(14);
+    ::_exit(0);
+  }
+  int status = 0;
+  REQUIRE(::waitpid(child, &status, 0) == child);
+  REQUIRE(WIFEXITED(status));
+  CHECK(WEXITSTATUS(status) == 0);
+}
+
+TEST_CASE("pbr service: it reaches a known hub anywhere, and names a folder it may not", "[pbr-service]") {
+  if (paperboat::ReadOnlyProject::mechanism() != "Landlock") SKIP("no Landlock here");
+  // two folders in none of the places it reaches by name
+  struct Outside {
+    std::string path = "/var/tmp/paperboat-pbr-XXXXXX";
+    Outside() { REQUIRE(::mkdtemp(path.data())); }
+    ~Outside() {
+      std::error_code ec;
+      fs::remove_all(path, ec);
+    }
+  } hub, other;
+  TempDir home, user;
+  const std::string list = "[[hub]]\nid = \"hexample\"\npath = \"" + hub.path + "\"\nplace = \"local\"\n";
+  std::ofstream(home.path / "hubs.toml") << list;
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}, {"HOME", user.path.string()}});
+  auto call = [&](const std::string& route, const std::string& body, std::map<std::string, std::string> query = {},
+                  const std::string& type = "application/json") {
+    return over_http(helper.socket, {.method = "POST",
+                                     .route = route,
+                                     .query = std::move(query),
+                                     .headers = {{"Paperboat-Pbr", "0"}},
+                                     .body = body,
+                                     .type = type});
+  };
+  auto root = [&](const std::string& dir, bool write) {
+    return call("roots", json{{"dir", dir}, {"write", write}}.dump());
+  };
+
+  const Answer known = root(hub.path, true);
+  INFO(known.body);
+  REQUIRE(known.status == 200);
+  const std::string rid = json::parse(known.body)["root"];
+  const Answer started = call(
+      "write", ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "runs/r.pbr"}}.dump(), {{"root", rid}});
+  INFO(started.body);
+  REQUIRE(started.status == 200);
+  const std::string id = json::parse(started.body)["id"];
+  CHECK(call("write/" + id + "/results/table",
+             R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})", {{"root", rid}})
+            .status == 200);
+  CHECK(call("write/" + id + "/results/rows", "0,1\n", {{"root", rid}, {"table", "main"}}, "text/csv").status == 200);
+  CHECK(call("write/" + id + "/finish", {}, {{"root", rid}}).status == 200);
+  CHECK(fs::is_regular_file(fs::path(hub.path) / "runs/r.pbr"));
+
+  for (const bool write : {true, false}) {
+    const Answer refused = root(other.path, write);
+    INFO(refused.body);
+    CHECK(refused.status == 403);
+    CHECK(refused.body.find(other.path + (write ? ": the results service may not write there"
+                                                : ": the results service may not read there")) != std::string::npos);
+  }
+  CHECK(slurp(home.path / "hubs.toml") == list);
+}
+#endif
+
+TEST_CASE("pbr service: paperboat pbr edit and find change and list as the routes do, alone and through paperboatd",
+          "[pbr-service]") {
+  TempDir dir;
+  const fs::path hub = dir.path / "hub";
+  const fs::path file = file_of(hub / "runs", "a.pbr", {{"tables/main.csv", "t,x\n0,1\n1,2\n"}});
+  fs::create_directories(hub / ".paperboat");
+  fs::copy(file, hub / ".paperboat/kept.pbr");
+  spit(hub / "ops.json", R"([{"op":"set_signal","signal":"x","unit":"rad"}])");
+  spit(hub / "bad.json", R"([{"op":"bend"}])");
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_HOME", (dir.path / "home").string()},
+                                                                {"PAPERBOAT_RUNTIME_DIR", (dir.path / "run").string()},
+                                                                {"PAPERBOAT_BACKENDS", "native"}};
+  auto cli = [&](std::vector<std::string> args, const fs::path& from) {
+    args.insert(args.begin(), (kBin / "paperboat").string());
+    return paperboat::ProcessRunner::run_sync(args, from, env, 60s);
+  };
+  pbrd::Service s("test");
+  const std::string id = s.add_root(hub);
+  auto route = [&](const std::string& r, std::map<std::string, std::string> query) {
+    query["root"] = id;
+    return json::parse(in_process(s, {.route = r, .query = query}).body);
+  };
+  auto title = [&] { return route("head", {{"path", "runs/a.pbr"}}).value("title", std::string()); };
+
+  auto both = [&] {
+    auto r = cli({"pbr", "edit", "runs/a.pbr", "--title", "First run", "--note", "named", "--json"}, hub);
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    json j = json::parse(r.stdout_text);
+    CHECK(j["edit"] == 1);
+    CHECK(j["mark"]["app"] == "paperboat");
+    CHECK(j["mark"]["note"] == "named");
+    CHECK(title() == "First run");
+    r = cli({"pbr", "edit", "runs/a.pbr", "--ops", "ops.json"}, hub);
+    INFO(r.stderr_text);
+    CHECK(r.exit_code == 0);
+    CHECK(r.stdout_text.find("runs/a.pbr: edit 2 (data)") != std::string::npos);
+    CHECK(route("results/signals", {{"path", "runs/a.pbr"}})["signals"][0]["unit"] == "rad");
+    r = cli({"pbr", "find", "--deep", "--edited", "--app", "simplicial"}, hub);
+    CHECK(r.stdout_text.find("runs/a.pbr") != std::string::npos);
+    CHECK(r.stdout_text.find("complete, edited") != std::string::npos);
+    CHECK(cli({"pbr", "edit", "runs/a.pbr", "--undo"}, hub).exit_code == 0);  // the newest
+    CHECK(route("results/signals", {{"path", "runs/a.pbr"}})["signals"][0]["unit"] != "rad");
+    CHECK(cli({"pbr", "edit", "runs/a.pbr", "--undo", "1"}, hub).exit_code == 0);
+    CHECK(title().empty());
+
+    r = cli({"pbr", "find", "runs", "--json"}, hub);
+    REQUIRE(r.exit_code == 0);
+    CHECK(json::parse(r.stdout_text) == route("find", {{"dir", "runs"}}));
+    r = cli({"pbr", "find", "--app", "malachite", "--deep"}, hub);
+    CHECK(r.stdout_text == "no .pbr files\n");
+    fs::create_directories(dir.path / "elsewhere");
+    r = cli({"pbr", "find", "../hub/runs"}, dir.path / "elsewhere");  // a folder that is not beneath this one
+    CHECK(r.stdout_text.find("../hub/runs/a.pbr") != std::string::npos);
+
+    r = cli({"pbr", "edit", "runs/a.pbr", "--ops", "bad.json"}, hub);
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("there is no op \"bend\"") != std::string::npos);
+    r = cli({"pbr", "edit", "runs/a.pbr", "--undo", "40"}, hub);
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("no edit 40") != std::string::npos);
+    const std::string kept = slurp(hub / ".paperboat/kept.pbr");
+    r = cli({"pbr", "edit", ".paperboat/kept.pbr", "--title", "x"}, hub);
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find(".paperboat/") != std::string::npos);
+    CHECK(slurp(hub / ".paperboat/kept.pbr") == kept);
+    for (const std::vector<std::string>& wrong : std::vector<std::vector<std::string>>{
+             {"pbr", "edit", "runs/a.pbr"},
+             {"pbr", "edit", "runs/a.pbr", "--title"},
+             {"pbr", "edit", "runs/a.pbr", "--title", "x", "--undo"},
+             {"pbr", "edit"},
+             {"pbr", "find", "runs", "more"}})
+      CHECK(cli(wrong, hub).exit_code == 2);
+  };
+  SECTION("alone: no paperboatd") { both(); }
+  SECTION("through paperboatd's service") {
+    fs::create_directories(dir.path / "run");
+    const int pid = paperboat::ProcessRunner::run_detached(
+        {(kBin / "paperboatd").string(), "--state", (dir.path / "state").string(), "--idle-exit", "0"}, {}, env,
+        dir.path / "daemon.log");
+    REQUIRE(pid > 0);
+    for (int i = 0; i < 100 && !fs::exists(dir.path / "run/pbr.sock"); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(fs::exists(dir.path / "run/pbr.sock"));
+    both();
+    ::kill(pid, SIGTERM);
+    ::waitpid(pid, nullptr, 0);
+  }
+}
+
+TEST_CASE("pbr service: thin keeps each bucket's first, lowest, highest and last sample", "[pbr-service]") {
+  Writing w;
+  const std::string id = w.start("r.pbr");
+  w.ok("POST", "write/" + id + "/results/table",
+       R"({"table":{"id":"main","kind":"variable"},)"
+       R"("signals":[{"id":"x"},{"id":"n","type":"i64"},{"id":"on","type":"bool"},{"id":"what","type":"text"}]})");
+  // x has a NaN at t = 4 and nothing at t = 5
+  w.rows(id, "0,1,0,0,a\n1,5,1,1,a\n2,-2,2,0,a\n3,3,3,0,a\n4,NaN,4,0,a\n5,,5,0,a\n6,9,6,1,a\n7,0,7,0,a\n");
+  w.ok("POST", "write/" + id + "/finish");
+
+  // a column's (t, value) pairs, as the cells of its frames
+  using Points = std::vector<std::pair<double, std::string>>;
+  auto thinned = [&](std::map<std::string, std::string> query) {
+    query.insert({{"path", "r.pbr"}, {"table", "main"}});
+    const Answer a = w.call("GET", "results/thin", {}, query);
+    INFO(a.body);
+    REQUIRE(a.status == 200);
+    std::map<std::string, Points> out;
+    for (const Frame& f : frames(a.body)) {
+      const std::string column = f.head["for"];
+      Points& points = out[column];
+      for (std::size_t r = 0; r < f.head["rows"].get<std::size_t>(); ++r)
+        points.emplace_back(std::bit_cast<double>(std::stoull(f.cells.at("t")[r], nullptr, 16)), f.cells.at(column)[r]);
+    }
+    return out;
+  };
+  auto x = [](std::initializer_list<std::pair<double, double>> points) {
+    Points out;
+    for (const auto& [t, v] : points) out.emplace_back(t, bits(v));
+    return out;
+  };
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+
+  auto one = thinned({{"buckets", "1"}});
+  CHECK(one.size() == 3);  // the text column is not thinned
+  CHECK(one["x"] == x({{0, 1}, {2, -2}, {6, 9}, {7, 0}}));
+  CHECK(one["n"] == Points{{0, "0"}, {7, "7"}});
+  CHECK(one["on"] == Points{{0, "false"}, {1, "true"}, {7, "false"}});
+  // [0, 3.5) and [3.5, 7]: the NaN is the second's first sample, never its lowest or highest
+  CHECK(thinned({{"buckets", "2"}, {"columns", "x"}})["x"] ==
+        x({{0, 1}, {1, 5}, {2, -2}, {3, 3}, {4, nan}, {6, 9}, {7, 0}}));
+  // a sample on an edge is the upper bucket's: [1, 3), [3, 5), [5, 7]
+  CHECK(thinned({{"buckets", "3"}, {"columns", "n"}, {"from", "1"}, {"to", "7"}})["n"] ==
+        Points{{1, "1"}, {2, "2"}, {3, "3"}, {4, "4"}, {5, "5"}, {7, "7"}});
+  CHECK(thinned({{"buckets", "1"}, {"columns", "n"}, {"from", "2"}, {"to", "6"}})["n"] == Points{{2, "2"}, {6, "6"}});
+  CHECK(thinned({{"buckets", "8192"}, {"columns", "n"}})["n"].size() == 8);
+  CHECK(thinned({{"buckets", "4"}, {"columns", "n"}, {"from", "3"}, {"to", "3"}})["n"] == Points{{3, "3"}});
+  // nothing in the range: each column still has its frame
+  auto none = thinned({{"buckets", "4"}, {"from", "100"}});
+  CHECK(none.size() == 3);
+  CHECK(none["x"].empty());
+
+  const std::map<std::string, std::string> main = {{"path", "r.pbr"}, {"table", "main"}};
+  auto refused = [&](std::map<std::string, std::string> query, const std::string& says) {
+    query.insert(main.begin(), main.end());
+    return w.refused("GET", "results/thin", says, {}, query);
+  };
+  CHECK(refused({}, "buckets") == 422);
+  CHECK(refused({{"buckets", "0"}}, "at least 1") == 422);
+  CHECK(refused({{"buckets", "8193"}}, "at most 8192") == 413);
+  CHECK(refused({{"buckets", "2"}, {"from", "3"}, {"to", "2"}}, "from is after to") == 422);
+  CHECK(refused({{"buckets", "2"}, {"to", "Inf"}}, "not a time") == 422);
+  CHECK(refused({{"buckets", "2"}, {"columns", "what"}}, "what is text") == 422);
+  CHECK(refused({{"buckets", "2"}, {"columns", "none"}}, "no column none") == 404);
 }

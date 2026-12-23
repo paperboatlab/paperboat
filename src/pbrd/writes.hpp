@@ -5,6 +5,7 @@
 #include "service.hpp"
 
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -14,6 +15,10 @@ namespace paperboat::pbrd {
 
 class Bell;
 
+// Told of a file before the service changes it (`fresh`: just after it started one), never with a lock of the writes
+// held.
+using Before = std::function<void(const Root&, const std::string& path, bool fresh)>;
+
 class Writes {
  public:
   using Time = AwakeClock::time_point;
@@ -22,6 +27,7 @@ class Writes {
   explicit Writes(Bell& bell);
   ~Writes();  // what is unfinished is left stopped
 
+  void before_changes(Before before) { before_ = std::move(before); }
   Response start(const Root& root, const ojson& body, const Limits& limits);
   Response feed(const Root& root, const Request& request, const Limits& limits);  // a route under write/{id}
   bool writing(const std::filesystem::path& folder) const;                        // is this folder one being written?
@@ -38,7 +44,10 @@ class Writes {
   void drop(const std::string& id);
   std::string free_path(const Root& root, const std::string& dir, const std::string& name,
                         const std::string& created) const;  // with mutex_ held
-  Bell& bell_;  // what retention deletes is told it
+  // What retention is about to delete, a path of `root`: watchers are told why it went.
+  std::function<void(const std::string&)> going(const Root& root);
+  Bell& bell_;
+  Before before_;
   mutable std::mutex mutex_;
   std::map<std::string, std::shared_ptr<Write>> writes_;
   std::set<std::filesystem::path> reserved_;

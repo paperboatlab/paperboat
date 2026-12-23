@@ -93,6 +93,11 @@ struct AwakeClock {
   static time_point now() noexcept;
 };
 
+// The folders the service may reach when it is confined (api.md 6): `write` read and written, `read` only read.
+struct Reach {
+  std::vector<std::filesystem::path> write, read;
+};
+
 // What a change's mark says of its writer besides the service itself (container.md 2.8): the person and the time.
 // Empty, they are this computer's user@host and its clock.
 struct Stamp {
@@ -104,6 +109,7 @@ class Writes;   // the files being written (writes.hpp)
 class Changes;  // the changes to saved files (changes.hpp)
 class Index;    // what find keeps of the files it has read (find.hpp)
 class Bell;     // rung when a file changes, for those who watch (watch.hpp)
+class News;     // what became of the files the service writes (watch.hpp)
 
 class Service {
  public:
@@ -116,7 +122,13 @@ class Service {
   std::string add_root(const std::filesystem::path& dir, bool write = false,
                        std::vector<std::string> readonly_paths = {});
   void drop_root(const std::string& id);
+  // Once confined, a root it could not reach is refused by name when it is asked for.
+  void confined(Reach reach);
   void stamp(Stamp s);  // the tests give their cases' own
+  // What becomes of the files the service writes, for paperboatd's subscribers (api.md 4): follow_changes() before the
+  // first request, then each news() waits for some and answers it.
+  void follow_changes();
+  std::vector<ojson> news(std::uint64_t& seen);
   // Where the apps' kept runs are (api.md 1.2: the roots spool:<app>), <home>/cache/pbr/spool if not said.
   void spool_at(std::filesystem::path dir);
 
@@ -140,9 +152,11 @@ class Service {
   std::unique_ptr<Bell> bell_;  // before those that ring it
   std::unique_ptr<Writes> writes_;
   std::unique_ptr<Changes> changes_;
+  std::unique_ptr<News> news_;
   std::unique_ptr<Index> index_;
   Stamp stamp_;
   std::filesystem::path spool_;
+  std::optional<Reach> reach_;
 };
 
 // The kinds registry's files as JSON (api.md 5): GET kinds' entries, in the registry's order.
