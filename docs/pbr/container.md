@@ -103,6 +103,10 @@ open a table in a spreadsheet.
   and flushes them.
 - At the end it rewrites the manifest (`state = "complete"`, the hashes, the sizes), zips the folder to
   `.<name>.zipping`, and renames that to `<name>` in one step; then it removes the folder.
+- A writer that writes a saved file again (a rewrite, a subset) uses a hidden folder of its own,
+  `.<name>.rewriting-<id>/`, and leaves the file as it was until the last step: a rename, or for a folder form
+  a swap of the two folders where the system has one. A write that stops leaves the file untouched and blocks no
+  later write.
 - A crash leaves the folder, itself a valid container with `state = "writing"`. A reader opens it,
   reads every text part up to its last whole line (one that ends in `\n`), and shows it as stopped
   there. A hash or a size missing or wrong in a `writing` container is not an error. In a `complete`
