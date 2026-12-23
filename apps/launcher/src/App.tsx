@@ -350,7 +350,6 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           </div>
           <span className="bend">
             {page === 'apps' && <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />}
-            <span id="page-keys" className="page-keys" />
             <RuntimesKey
               name="Running runtimes" // the rail has the page called Runtimes
               runtimes={state.runtimes ? rows : undefined}
