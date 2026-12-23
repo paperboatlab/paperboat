@@ -49,6 +49,11 @@ class Refused : public Error {
   std::string reason, path, needs;
 };
 
+// A change that can't be made to this file: a row or a column that isn't there, a value that isn't the column's type.
+struct Invalid : Error {
+  using Error::Error;
+};
+
 // ---- numbers (container.md 3.3) ----
 
 // A double in the one spelling every writer gives it: the shortest round trip, laid out as ECMAScript's
@@ -201,6 +206,8 @@ struct Kind {
   int major = 1, minor = 0;
   std::set<std::string> roles;
   std::set<std::string> primary_roles;
+  std::set<std::string> data_roles;   // the parts whose change is a change to the data (container.md 2.8)
+  std::set<std::string> extra_roles;  // the parts an edit may add and remove
   std::map<KeyPath, std::vector<std::string>> keys;
   std::set<std::string> inline_keys;
   std::function<std::vector<std::string>(const Container&)> unknown;
