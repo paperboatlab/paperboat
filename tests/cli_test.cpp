@@ -3606,7 +3606,13 @@ TEST_CASE("an add-on of an app's kind with no noted version: doctor says it, --f
   const fs::path log = handler_app("demo-kit");
   REQUIRE(cli({"package", "install", "--from", package_folder("tools", kKit).string()}).ok());
   const fs::path state = kHome / "packages" / "installed.toml";
-  replace_in(state, "host_version = '0.1.6'\n", "");  // as 0.5.0 recorded it
+  {  // as 0.5.0 recorded it
+    auto t = toml::parse_file(state.string());
+    auto* rows = t["addon"].as_array();
+    REQUIRE(rows);
+    REQUIRE(rows->at(0).as_table()->erase("host_version") == 1);
+    std::ofstream(state) << t << "\n";
+  }
   auto j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
   CHECK_THAT(j.dump(), ContainsSubstring("demo-kit kit-a was installed before Paperboat noted which demo it was for: demo 0.1.6 may not load it"));
 
