@@ -11084,6 +11084,187 @@ TEST_CASE("an app installed from its release, at a version the index hasn't: sai
   wipe_home();
 }
 
+namespace {
+std::string app_version(const std::string& app) {
+  return toml::parse_file((kHome / "apps" / (app + ".toml")).string())["version"].value_or(std::string());
+}
+}  // namespace
+
+TEST_CASE("package install: a release's copy at another version gives way to the package's, all or nothing", "[cli][app][index-apps]") {
+  wipe_home();
+  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
+  const fs::path stamp = kHome / "apps" / "demoapp" / "stamp";
+  release_install(data, "demoapp", "0.9.0", 30475);
+  app_entry(lab, "demoapp", "1.0.0", 30475);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  const std::string session = open_project(data, "demoapp", project);
+
+  // not while it runs
+  auto r = cli({"package", "install", "demoapp"}, data, web());
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demoapp is running"));
+  CHECK(running(data, session));
+  REQUIRE(cli({"app", "stop", "demoapp"}, data).ok());
+
+  r = cli({"package", "install", "demoapp", "--dry-run"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("replaces your demoapp 0.9.0 with 1.0.0"));
+
+  // the archive doesn't match its SHA-256, or can't be had: the old app stays as it was, and opens
+  const fs::path archive = kWeb / "example.org" / "demoapp-1.0.0.tar.gz", held = kHome / "held.tar.gz";
+  fs::rename(archive, held);
+  std::ofstream(archive) << "other bytes";
+  r = cli({"package", "install", "demoapp"}, data, web());
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("doesn't match the SHA-256"));
+  fs::remove(archive);
+  r = cli({"package", "install", "demoapp"}, data, web());
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("could not download"));
+  CHECK(packages_installed().empty());
+  CHECK(app_version("demoapp") == "0.9.0");
+  CHECK(fs::is_regular_file(stamp));
+  CHECK(record("demoapp")["owner"] == "loose");
+  CHECK(record("demoapp")["version"] == "0.9.0");
+  CHECK(running(data, open_project(data, "demoapp", project)));
+  REQUIRE(cli({"app", "stop", "demoapp"}, data).ok());
+
+  fs::rename(held, archive);
+  r = cli({"package", "install", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(app_version("demoapp") == "1.0.0");
+  CHECK_FALSE(fs::exists(stamp));
+  CHECK(record("demoapp")["owner"] == "demoapp");
+  CHECK(record("demoapp")["version"] == "1.0.0");
+  CHECK(packages_installed()[0]["version"] == "1.0.0");
+  CHECK(cli({"package", "doctor"}, data).ok());
+  CHECK(slurp(project / "mine.txt") == "mine\n");
+  // the package put it there, so it goes with the package
+  REQUIRE(cli({"package", "remove", "demoapp"}, data).ok());
+  CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
+  wipe_home();
+}
+
+TEST_CASE("an app older than its package's record says: doctor finds it and puts the package's in place, as app update does", "[cli][app][index-apps]") {
+  wipe_home();
+  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
+  const fs::path stamp = kHome / "apps" / "demoapp" / "stamp";
+  app_entry(lab, "demoapp", "1.0.0", 30475);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  REQUIRE(cli({"app", "install", "demoapp"}, data, web()).ok());
+  // what a Paperboat that adopted a loose app at another version left: the package at 1.0.0, the release's copy on disk
+  const auto left_behind = [&] {
+    fs::remove_all(kHome / "apps" / "demoapp");
+    fs::copy(app_release("demoapp", "0.9.0", 30475), kHome / "apps" / "demoapp", fs::copy_options::recursive);
+    fs::remove(kHome / "apps" / "demoapp" / "app.toml");
+    std::ofstream(stamp) << "installed from its release\n";
+    std::ofstream(kHome / "apps" / "demoapp.toml") << "version = \"0.9.0\"\n";
+  };
+  left_behind();
+
+  auto r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp is 0.9.0, but its package demoapp has it at 1.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat package doctor --fix puts 1.0.0 in its place"));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("app.toml isn't the one"));
+  CHECK(app_version("demoapp") == "0.9.0");
+
+  // while it runs it stays as it is
+  const std::string session = open_project(data, "demoapp", project);
+  r = cli({"package", "doctor", "--fix"}, data, web());
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp is running"));
+  CHECK(running(data, session));
+  r = cli({"app", "update", "demoapp"}, data, web());
+  CHECK(r.exit_code == 2);
+  CHECK(fs::is_regular_file(stamp));
+  REQUIRE(cli({"app", "stop", "demoapp"}, data).ok());
+
+  r = cli({"package", "doctor", "--fix"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(app_version("demoapp") == "1.0.0");
+  CHECK_FALSE(fs::exists(stamp));
+  CHECK(record("demoapp")["version"] == "1.0.0");
+  CHECK(cli({"package", "doctor"}, data).ok());
+
+  left_behind();
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp 1.0.0 installed (package demoapp)"));
+  CHECK(app_version("demoapp") == "1.0.0");
+  CHECK_FALSE(fs::exists(stamp));
+  // and when the package has a newer one by then, the update takes it
+  left_behind();
+  app_entry(lab, "demoapp", "1.1.0", 30475);
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(app_version("demoapp") == "1.1.0");
+  CHECK_FALSE(fs::exists(stamp));
+  CHECK(packages_installed()[0]["version"] == "1.1.0");
+  CHECK(cli({"package", "doctor"}, data).ok());
+  REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
+  wipe_home();
+}
+
+TEST_CASE("an app newer than the index's: no update puts it back, and it says so", "[cli][app][index-apps]") {
+  wipe_home();
+  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab");
+  const fs::path stamp = kHome / "apps" / "demoapp" / "stamp";
+  release_install(data, "demoapp", "1.2.0", 30475);
+  app_entry(lab, "demoapp", "1.0.0", 30475);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+
+  auto r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp 1.2.0 is newer than the 1.0.0 in index lab: it stays"));
+  CHECK(app_version("demoapp") == "1.2.0");
+  CHECK(fs::is_regular_file(stamp));
+  CHECK(packages_installed().empty());
+  r = cli({"package", "doctor"}, data);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("installs its package in its place"));
+  // installing its package by name would put it back: refused, unless asked to
+  r = cli({"package", "install", "demoapp"}, data, web());
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demoapp 1.0.0, and you have 1.2.0, which is newer"));
+  CHECK(app_version("demoapp") == "1.2.0");
+  CHECK(fs::is_regular_file(stamp));
+  r = cli({"package", "install", "demoapp", "--replace"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(app_version("demoapp") == "1.0.0");
+
+  // its package's, then moved past it (a nightly's app update does that): no update goes back to 1.1.0
+  std::ofstream(kHome / "apps" / "demoapp.toml") << "version = \"1.2.0\"\n";
+  app_entry(lab, "demoapp", "1.1.0", 30475);
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp 1.2.0 is newer than the 1.1.0 in index lab: it stays"));
+  r = cli({"package", "update"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 1.2.0 is newer than the 1.1.0 of demoapp 1.1.0: it stays"));
+  CHECK(app_version("demoapp") == "1.2.0");
+  CHECK(packages_installed()[0]["version"] == "1.0.0");
+  CHECK(cli({"package", "doctor"}, data).ok());
+  // a version past it is taken
+  app_entry(lab, "demoapp", "1.3.0", 30475);
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(app_version("demoapp") == "1.3.0");
+  CHECK(packages_installed()[0]["version"] == "1.3.0");
+  REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
+  wipe_home();
+}
+
 // A paperboatd that is stopping (it was idle, or an update replaced it) refuses every acquire. The client library, and
 // so the paperboat command, asks the next one itself, on a new connection subscribed again as the old one was. A
 // stand-in paperboatd: its first connection refuses, its second grants.

@@ -134,6 +134,14 @@ bool Rows::parse(Row& row) {
 }
 
 bool Rows::next(Row& row) {
+  if (!next_any(row)) return false;
+  if (row.size() != header_.size())
+    throw Error(path_ + ", row " + std::to_string(n_) + ": " + std::to_string(row.size()) + " cells, the header has " +
+                std::to_string(header_.size()));
+  return true;
+}
+
+bool Rows::next_any(Row& row) {
   bool got = false;
   try {
     got = parse(row);
@@ -144,9 +152,6 @@ bool Rows::next(Row& row) {
   }
   if (!got) return false;
   ++n_;
-  if (row.size() != header_.size())
-    throw Error(path_ + ", row " + std::to_string(n_) + ": " + std::to_string(row.size()) + " cells, the header has " +
-                std::to_string(header_.size()));
   return true;
 }
 
