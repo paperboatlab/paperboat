@@ -322,8 +322,7 @@ std::vector<std::pair<std::string, fs::path>> api_cases() {
 // step after a write left out too. Any other route answering 501 fails.
 bool later(const std::string& method, const std::string& route) {
   if (method != "GET") return route == "export" || route == "import";
-  return route == "results/difference" || route == "compare" || route == "export" ||
-         route == "find" || route == "events";
+  return route == "export" || route == "find" || route == "events";
 }
 
 // When a case's step makes its change, as its answer or the manifest read after it says: the service is given that time.
@@ -3169,6 +3168,209 @@ TEST_CASE("pbr service: the column caches least lately used go first past their 
   CHECK(fs::exists(dir.path / "new"));
   CHECK(fs::exists(dir.path / "mine"));
   CHECK(fs::exists(dir.path / "making"));
+}
+
+namespace {
+
+// A finished file of one table `main`, whose signals and rows are given, and a [results] of `results`.
+void run_of(Writing& w, const std::string& path, const std::string& signals, const std::string& rows,
+            const ojson& results = ojson::object(), const std::string& table = R"({"id":"main","kind":"variable"})") {
+  ojson manifest = Writing::manifest();
+  manifest["results"] = results;
+  const std::string id = w.start(path, manifest);
+  w.ok("POST", "write/" + id + "/results/table", R"({"table":)" + table + R"(,"signals":)" + signals + "}");
+  w.rows(id, rows);
+  w.ok("POST", "write/" + id + "/finish");
+}
+
+// compare's answer, its signals by their ids.
+json compared(Writing& w, const std::string& a, const std::string& b) {
+  json out = w.ok("GET", "compare", {}, {{"a", a}, {"b", b}});
+  json by = json::object();
+  for (const auto& s : out["signals"]) by[s["id"].get<std::string>()] = s;
+  out["by"] = by;
+  return out;
+}
+
+json differs(const std::string& id, const std::string& in, const json& same_unit, const json& max, const json& at,
+             const json& first) {
+  return {{"id", id}, {"in", in}, {"same_unit", same_unit}, {"max_diff", max}, {"at", at}, {"first_diff", first}};
+}
+
+// Two runs of one model: b has no row at t = 1, goes on to t = 4, and its x ends one higher.
+void two_runs(Writing& w) {
+  auto signals = [](const std::string& unit, const std::string& own) {
+    return R"([{"id":"x","unit":")" + unit + R"("},{"id":"h","interpolation":"hold"},{"id":"n","type":"i64"},)" +
+           R"({"id":"on","type":"bool"},{"id":"s","type":"text"},{"id":")" + own + R"("}])";
+  };
+  run_of(w, "a.pbr", signals("m", "only_a"), "0,0,1,1,0,a,5\n1,10,1,2,1,a,5\n2,20,1,3,1,b,5\n2,30,2,3,1,b,5\n3,40,2,3,0,b,5\n");
+  run_of(w, "b.pbr", signals("cm", "only_b"), "0,0,1,1,0,a,7\n2,20,1,3,1,b,7\n2,30,2,3,1,b,7\n3,41,2,3,0,b,7\n4,50,2,3,0,b,7\n");
+}
+
+}  // namespace
+
+TEST_CASE("pbr service: compare says where two runs differ, each between its own rows", "[pbr-service]") {
+  Writing w;
+  two_runs(w);
+  const json ab = compared(w, "a.pbr", "b.pbr");
+  CHECK(ab["tables"] == json::array({{{"id", "main"}, {"identical", false}}}));
+  CHECK(ab["reference"].is_null());
+  CHECK(ab["by"]["x"] == differs("x", "both", false, 1.0, 3.0, 3.0));
+  CHECK(ab["by"]["h"] == differs("h", "both", true, 0.0, nullptr, 4.0));  // only b runs to 4
+  // at t = 1, where b has no row, its n and on still hold what they were
+  CHECK(ab["by"]["n"] == differs("n", "both", true, 1.0, 1.0, 1.0));
+  CHECK(ab["by"]["on"] == differs("on", "both", true, 1.0, 1.0, 1.0));
+  CHECK(ab["by"]["s"] == differs("s", "both", true, nullptr, nullptr, 4.0));
+  CHECK(ab["by"]["only_a"] == differs("only_a", "a", nullptr, nullptr, nullptr, nullptr));
+  CHECK(ab["by"]["only_b"] == differs("only_b", "b", nullptr, nullptr, nullptr, nullptr));
+  // the same either way about
+  const json ba = compared(w, "b.pbr", "a.pbr");
+  for (const char* id : {"x", "h", "n", "on", "s"}) CHECK(ba["by"][id] == ab["by"][id]);
+
+  const json aa = compared(w, "a.pbr", "a.pbr");
+  CHECK(aa["tables"][0]["identical"] == true);
+  for (const char* id : {"x", "h", "n", "on"}) CHECK(aa["by"][id] == differs(id, "both", true, 0.0, nullptr, nullptr));
+  CHECK(aa["by"]["s"] == differs("s", "both", true, nullptr, nullptr, nullptr));
+
+  CHECK(w.refused("GET", "compare", "b", {}, {{"a", "a.pbr"}}) == 422);
+  CHECK(w.call("GET", "compare", {}, {{"a", "a.pbr"}, {"b", "none.pbr"}}).status == 404);
+  run_of(w, "ms.pbr", R"([{"id":"x"}])", "0,0\n", ojson::object(), R"({"id":"main","kind":"variable","unit":"ms"})");
+  CHECK(w.refused("GET", "compare", "is in s in one file", {}, {{"a", "a.pbr"}, {"b", "ms.pbr"}}) == 422);
+}
+
+TEST_CASE("pbr service: an edited table is never bit-identical, until an undo puts it back", "[pbr-service]") {
+  Writing w;
+  run_of(w, "a.pbr", R"([{"id":"x"},{"id":"nan"}])", "0,1,NaN\n1,2,Inf\n");
+  fs::copy_file(w.root.path / "a.pbr", w.root.path / "b.pbr");
+  const std::map<std::string, std::string> at = {{"path", "b.pbr"}};
+  w.ok("POST", "edit", R"({"app":"a","ops":[{"op":"set","table":"main","column":"x","rows":[0],"value":9}]})", at);
+  json ab = compared(w, "a.pbr", "b.pbr");
+  CHECK(ab["tables"][0]["identical"] == false);
+  CHECK(ab["by"]["x"] == differs("x", "both", true, 8.0, 0.0, 0.0));
+  CHECK(ab["by"]["nan"] == differs("nan", "both", true, 0.0, nullptr, nullptr));  // NaN and Inf are what they were
+  // an edited file against itself: the hashes are the same, but it is not the run's own any more
+  CHECK(compared(w, "b.pbr", "b.pbr")["tables"][0]["identical"] == false);
+  w.ok("POST", "undo", R"({"app":"a"})", at);
+  ab = compared(w, "a.pbr", "b.pbr");
+  CHECK(ab["tables"][0]["identical"] == true);
+  CHECK(ab["by"]["x"] == differs("x", "both", true, 0.0, nullptr, nullptr));
+}
+
+TEST_CASE("pbr service: compare passes or fails a run against a reference's tolerance", "[pbr-service]") {
+  Writing w;
+  // x and v are held to the file's atol, y to its own, z to 10 % by its rtol, and w is not in the run
+  run_of(w, "ref.pbr",
+         R"([{"id":"x"},{"id":"y","tolerance":{"atol":5.0}},{"id":"z","tolerance":{"rtol":0.1,"atol":0.0}},{"id":"v"},{"id":"w"}])",
+         "0,1,1,100,3,0\n2,1,1,100,3,0\n",
+         {{"reference", true}, {"tolerance", {{"atol", 0.5}}}});
+  auto run = [&](const std::string& path, const std::string& rows) {
+    run_of(w, path, R"([{"id":"x"},{"id":"y"},{"id":"z"},{"id":"v"},{"id":"extra"}])", rows);
+  };
+  auto verdict = [&](const std::string& a, const std::string& b) {
+    const json out = compared(w, a, b)["reference"];
+    std::map<std::string, bool> passes;
+    for (const auto& s : out["signals"]) passes[s["id"]] = s["pass"];
+    bool all = true;
+    for (const auto& [id, pass] : passes) all = all && pass;
+    CHECK(out["pass"] == all);
+    return passes;
+  };
+  run("near.pbr", "0,1.4,4,109,3,0\n2,0.6,-3,91,3,0\n");
+  const std::map<std::string, bool> near = {{"x", true}, {"y", true}, {"z", true}, {"v", true}, {"w", false}};
+  CHECK(verdict("near.pbr", "ref.pbr") == near);
+  CHECK(verdict("ref.pbr", "near.pbr") == near);  // whichever of the two is named first
+  run("far.pbr", "0,1.6,7,111,3.6,0\n2,1,1,100,3,0\n");
+  CHECK(verdict("far.pbr", "ref.pbr") ==
+        std::map<std::string, bool>{{"x", false}, {"y", false}, {"z", false}, {"v", false}, {"w", false}});
+  // judged at the reference's rows: what a finer run does between them is in max_diff alone
+  run("fine.pbr", "0,1,1,100,3,0\n1,100,1,100,3,0\n2,1,1,100,3,0\n");
+  CHECK(verdict("fine.pbr", "ref.pbr").at("x"));
+  CHECK(compared(w, "fine.pbr", "ref.pbr")["by"]["x"] == differs("x", "both", true, 99.0, 1.0, 1.0));
+  // a run that stops before the reference does has not met it
+  run("short.pbr", "0,1,1,100,3,0\n");
+  CHECK_FALSE(verdict("short.pbr", "ref.pbr").at("x"));
+}
+
+TEST_CASE("pbr service: the difference trace is b less a at a's rows, thinned", "[pbr-service]") {
+  Writing w;
+  two_runs(w);
+  using Points = std::vector<std::pair<double, double>>;
+  auto traced = [&](const std::string& signal, std::map<std::string, std::string> query) {
+    query.insert({{"a", "a.pbr"}, {"b", "b.pbr"}, {"signal", signal}});
+    const Answer a = w.call("GET", "results/difference", {}, query);
+    INFO(a.body);
+    REQUIRE(a.status == 200);
+    Points out;
+    for (const Frame& f : frames(a.body)) {
+      CHECK(f.head["for"] == signal);
+      for (std::size_t r = 0; r < f.head["rows"].get<std::size_t>(); ++r)
+        out.emplace_back(std::bit_cast<double>(std::stoull(f.cells.at("t")[r], nullptr, 16)),
+                         std::bit_cast<double>(std::stoull(f.cells.at(signal)[r], nullptr, 16)));
+    }
+    return out;
+  };
+  // two rows where a has two; nothing at t = 4, where a has none
+  CHECK(traced("x", {{"buckets", "100"}}) == Points{{0, 0}, {1, 0}, {2, 0}, {2, 0}, {3, 1}});
+  CHECK(traced("n", {{"buckets", "1"}, {"from", "1"}, {"to", "3"}}) == Points{{1, -1}, {2, 0}, {3, 0}});
+  CHECK(traced("x", {{"buckets", "4"}, {"from", "2.5"}}) == Points{{3, 1}});
+  CHECK(traced("x", {{"buckets", "4"}, {"from", "9"}}).empty());
+
+  auto refused = [&](const std::string& signal, const std::string& says, std::map<std::string, std::string> query = {}) {
+    query.insert({{"a", "a.pbr"}, {"b", "b.pbr"}, {"signal", signal}});
+    query.insert({"buckets", "4"});
+    return w.refused("GET", "results/difference", says, {}, query);
+  };
+  CHECK(refused("s", "it has no difference") == 422);
+  CHECK(refused("only_a", "b.pbr has no signal only_a") == 404);
+  CHECK(refused("x", "from is after to", {{"from", "3"}, {"to", "2"}}) == 422);
+  CHECK(w.refused("GET", "results/difference", "buckets", {}, {{"a", "a.pbr"}, {"b", "b.pbr"}, {"signal", "x"}}) == 422);
+}
+
+TEST_CASE("pbr service: the difference of large tables is the same from their column caches", "[pbr-service]") {
+  TempDir home, root;
+  const std::string csv = large_table(400'000);
+  // b starts later, ends sooner and lacks every third row: a's rows fall between its own
+  std::string other = "t,x\n";
+  std::istringstream lines(large_table(390'000));
+  std::string line;
+  std::getline(lines, line);
+  for (std::size_t i = 0; std::getline(lines, line); ++i)
+    if (i >= 7 && i % 3 != 1) other += line + "\n";
+  file_of(root.path, "a.pbr", {{"tables/main.csv", csv}});
+  file_of(root.path, "b.pbr", {{"tables/main.csv", other}});
+  REQUIRE(other.size() > (std::size_t{4} << 20));
+  const fs::path cache = home.path / "cache/pbr/columns";
+  fs::create_directories(cache.parent_path());
+  std::ofstream(cache) << "in the way";  // no cache can be made: every answer is read from the CSV
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const Answer reg = over_http(helper.socket, {.method = "POST",
+                                               .route = "roots",
+                                               .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = json{{"dir", root.path.string()}}.dump()});
+  const std::string id = json::parse(reg.body)["root"];
+  auto traced = [&](std::map<std::string, std::string> query) {
+    query.insert({{"root", id}, {"a", "a.pbr"}, {"b", "b.pbr"}, {"signal", "x"}});
+    const Answer a = over_http(helper.socket, {.route = "results/difference", .query = query});
+    INFO(a.body.substr(0, 200));
+    REQUIRE(a.status == 200);
+    return points(a.body)["x"];  // none for a range with nothing in it
+  };
+  const std::vector<std::map<std::string, std::string>> asked = {{{"buckets", "1"}},
+                                                                 {{"buckets", "1000"}},
+                                                                 {{"buckets", "333"}, {"from", "1234.5"}, {"to", "98765.5"}},
+                                                                 {{"buckets", "8192"}, {"from", "9.5"}, {"to", "81.5"}},
+                                                                 {{"buckets", "3"}, {"from", "1e9"}}};
+  std::vector<std::vector<std::pair<std::string, std::string>>> read;
+  for (const auto& q : asked) read.push_back(traced(q));
+  CHECK(read[1].size() > 1000);
+  CHECK(fs::is_regular_file(cache));
+  fs::remove(cache);
+  for (std::size_t i = 0; i < asked.size(); ++i) {
+    INFO("query " << i);
+    CHECK(traced(asked[i]) == read[i]);
+  }
+  CHECK(fs::is_regular_file(cache / pbr::sha256_hex(csv) / "index.json"));
+  CHECK(fs::is_regular_file(cache / pbr::sha256_hex(other) / "index.json"));
 }
 
 // Stage 16's measure (paperboat#589): the results format's one-hour run, 1 kHz and ten signals, drawn whole the first
