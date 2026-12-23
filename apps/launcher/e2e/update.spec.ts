@@ -188,8 +188,9 @@ test("channels: beta offers the newest release, no nightly; dev names main's new
     await inWindow();
     await shot('dev');
     await toast().getByRole('button', {name: 'Dismiss'}).click();
-  } finally {
+    // not in the finally: after a failure its own click meets the dialog left open and hides what went wrong
     await channel('Release');
+  } finally {
     writeFileSync(join(gh, 'releases'), releases);
   }
 });

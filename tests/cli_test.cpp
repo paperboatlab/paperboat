@@ -586,6 +586,35 @@ TEST_CASE("app.toml: an installed app's own app.toml wins over its apps.toml ent
   fs::remove_all(kHome);
 }
 
+namespace {
+std::string slurp(const fs::path& f);
+}
+
+// Before apps.toml goes: what it says of an installed app whose release had no app.toml is written into the app
+TEST_CASE("app.toml: an installed release that came with none gets one, and stays known with no apps.toml", "[cli]") {
+  const fs::path data = kHome / "data", checkout = kHome / "linked-src";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 47261\nopens = [\"dmo\"]\n"
+                                    << "[[apps]]\nname = \"lacks\"\nlabel = \"Lacks\"\nlaunch = \"bin/serve\"\nport = 47262\nhosts = [\"template\"]\n"
+                                    << "[[apps]]\nname = \"linked\"\nlabel = \"Linked\"\nlaunch = \"bin/serve\"\nport = 47263\n";
+  for (const fs::path& dir : {kHome / "apps" / "demo", kHome / "apps" / "lacks", checkout}) {
+    fs::create_directories(dir / "bin");
+    std::ofstream(dir / "bin" / "serve") << "";
+  }
+  for (const char* n : {"demo", "lacks"}) std::ofstream(kHome / "apps" / (std::string(n) + ".toml")) << "version = \"1.0.0\"\n";  // as a release install leaves them
+  REQUIRE(cli({"app", "install", "linked", "--from", checkout.string()}, data).ok());
+  REQUIRE(cli({"app", "list"}, data).ok());
+  CHECK(slurp(kHome / "apps" / "demo" / "app.toml").starts_with("# Written by Paperboat"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / "lacks" / "app.toml"));  // its release has no `template` kind: apps.toml still stands for it
+  CHECK_FALSE(fs::exists(checkout / "app.toml"));                  // a checkout is yours
+  std::ofstream(data / "apps.toml") << "";
+  const json demo = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demo");
+  CHECK(demo["label"] == "Demo");
+  CHECK(demo["opens"] == json::array({"dmo"}));
+  CHECK(cli({"app", "check", (kHome / "apps" / "demo").string()}, data).ok());
+  fs::remove_all(kHome);
+}
+
 // QA of 0.6.0, N1a: with the folder of a linked app gone, app list failed on it; it lists it and leaves the rest to doctor
 TEST_CASE("app list: an app whose checkout is gone is listed, with its version, not refused", "[cli]") {
   const fs::path data = kHome / "data";
@@ -10640,7 +10669,7 @@ void wipe_home() {
 fs::path release_apps(const std::string& app, int port) {
   const fs::path data = kHome / "data";
   fs::create_directories(data);
-  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"" << app << "\"\nrepo = \"x/" << app << "\"\nlaunch = \"bin/serve\"\nport = " << port << "\n";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"" << app << "\"\nlabel = \"" << app << "\"\nrepo = \"x/" << app << "\"\nlaunch = \"bin/serve\"\nport = " << port << "\n";
   return data;
 }
 // `app install` of <app> <version> from its GitHub release: its folder, its marker with the version, no record. The
