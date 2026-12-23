@@ -1,6 +1,6 @@
 {
   "schema": "paperboat-commands/1",
   "app": "paperboat",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "commands": []
 }
