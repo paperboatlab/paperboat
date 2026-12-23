@@ -142,10 +142,11 @@ void serve(Service& service, const httplib::Request& req, httplib::Response& res
   std::string type = out.header("Content-Type");
   if (type.empty()) type = "application/octet-stream";
   for (const auto& [k, v] : out.headers)
-    if (lower(k) != "content-type" && !(lower(k) == "trailer" && out.range && !req.ranges.empty())) res.set_header(k, v);
+    if (lower(k) != "content-type" && !(lower(k) == "trailer" && out.range && req.ranges.size() == 1)) res.set_header(k, v);
   res.set_header("X-Content-Type-Options", "nosniff");
-  if (out.range && out.length && !req.ranges.empty()) {
-    // a Range of a part: httplib answers 206 with its Content-Range, from what `range` writes
+  if (out.range && out.length && req.ranges.size() == 1) {
+    // a Range of a part: httplib answers 206 with its Content-Range, from what `range` writes. Several ranges get the
+    // whole part instead, as Range allows: each would read a deflated part from its start again, up to 1 024 times
     auto range = out.range;
     res.set_content_provider(static_cast<std::size_t>(*out.length), type,
                              [range](std::size_t offset, std::size_t length, httplib::DataSink& sink) {

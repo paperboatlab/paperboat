@@ -244,7 +244,7 @@ export function MakeDialog({
         root={source?.root ?? ''}
         hub={source?.hub?.name}
         source={sourceSlot}
-        lead="Pick files from a hub or a folder. Each goes to what takes it: the apps and runtimes you have say which files they take."
+        lead="Pick files from a hub or a folder. Your apps say which files they can use."
         apps={labels}
         calls={calls}
         show={showKit}

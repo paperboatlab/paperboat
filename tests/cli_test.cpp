@@ -255,6 +255,95 @@ TEST_CASE("module build takes files of the station's folder alone: a link that l
   fs::remove_all(lab);
 }
 
+TEST_CASE("module build and toolkits read and write a station's folder through no link out of it", "[cli]") {
+  const fs::path lab = kHome / "links-through", far = lab / "far";
+  fs::create_directories(far);
+  std::ofstream(far / "kept") << "kept\n";
+  std::ofstream(far / "station.toml") << "[station]\nname = \"far\"\n";
+  std::ofstream(far / "reqs.toml") << "toolkits = [\"named-outside\"]\n";
+  std::ofstream(far / "descriptor.toml") << "domain = \"far\"\n";
+  const auto station = [&](const std::string& name, const std::string& manifest = "[station]\n") {
+    const fs::path s = lab / name;
+    fs::create_directories(s);
+    std::ofstream(s / "main.cpp") << "int main() {}\n";
+    if (!manifest.empty()) std::ofstream(s / "station.toml") << manifest;
+    return s;
+  };
+  const auto refused = [&](const std::string& cmd, const fs::path& s, const std::string& file,
+                           const std::string& why = " is a link that leads out of the station's folder") {
+    const auto r = cli({"module", cmd, s.string()});
+    INFO(s.filename() << " " << cmd << ": " << r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(file + why));
+    CHECK_THAT(r.stderr_text, !ContainsSubstring("named-outside"));
+  };
+  // what is read: each of the three files, and a descriptor in a folder that is the link
+  const fs::path manifest = station("manifest", "");
+  fs::create_symlink(far / "station.toml", manifest / "station.toml");
+  const fs::path reqs = station("reqs");
+  fs::create_symlink("../far/reqs.toml", reqs / "toolkit_requirements.toml");
+  const fs::path descriptor = station("descriptor");
+  fs::create_symlink(far / "descriptor.toml", descriptor / "descriptor.toml");
+  const fs::path folder = station("folder", "[station]\ndescriptor = \"cfg/descriptor.toml\"\n");
+  fs::create_directory_symlink(far, folder / "cfg");
+  for (const char* cmd : {"toolkits", "build"}) {
+    refused(cmd, manifest, "station.toml");
+    refused(cmd, reqs, "toolkit_requirements.toml");
+    refused(cmd, descriptor, "descriptor.toml");
+    refused(cmd, folder, "cfg");
+  }
+  // a descriptor named outside with no link out: up out of the folder, an absolute path, and up through a link that stays
+  const fs::path up = station("up", "[station]\ndescriptor = \"../far/descriptor.toml\"\n");
+  const std::string elsewhere = (far / "descriptor.toml").generic_string();
+  const fs::path absolute = station("absolute", "[station]\ndescriptor = \"" + elsewhere + "\"\n");
+  const fs::path self = station("self", "[station]\ndescriptor = \"self/../far/descriptor.toml\"\n");
+  fs::create_directory_symlink(".", self / "self");
+  for (const char* cmd : {"toolkits", "build"}) {
+    refused(cmd, up, "../far/descriptor.toml", " is outside the station's folder");
+    refused(cmd, absolute, elsewhere, " is outside the station's folder");
+    refused(cmd, self, "self/../far/descriptor.toml", " is outside the station's folder");
+  }
+  // as Simplicial asks at a Start: the refusal is the answer's error
+  const auto asked = cli({"module", "toolkits", up.string(), "--json"});
+  INFO(asked.stdout_text << asked.stderr_text);
+  CHECK(asked.exit_code == 2);
+  CHECK_THAT(json::parse(asked.stdout_text).value("error", ""), ContainsSubstring("is outside the station's folder"));
+  // where the module goes: build-wasm/ itself, a file it holds, and one that isn't there yet
+  const fs::path whole = station("whole");
+  fs::create_directory_symlink(far, whole / "build-wasm");
+  refused("build", whole, "build-wasm");
+  const fs::path wasm = station("wasm");
+  fs::create_directories(wasm / "build-wasm");
+  fs::create_symlink(far / "kept", wasm / "build-wasm" / "station.wasm");
+  refused("build", wasm, "build-wasm/station.wasm");
+  const fs::path record = station("record");
+  fs::create_directories(record / "build-wasm");
+  fs::create_symlink(far / "new", record / "build-wasm" / "station.wasm.json");
+  refused("build", record, "build-wasm/station.wasm.json");
+  std::stringstream kept;
+  kept << std::ifstream(far / "kept").rdbuf();
+  CHECK(kept.str() == "kept\n");
+  CHECK_FALSE(fs::exists(far / "new"));
+  CHECK_FALSE(fs::exists(far / "station.wasm"));
+  CHECK((!fs::exists(kHome / "tmp") || fs::is_empty(kHome / "tmp")));
+  // a link that stays in the folder is followed, and so is the way to the folder itself
+  const fs::path inside = station("inside", "");
+  fs::create_directories(inside / "parts");
+  std::ofstream(inside / "parts" / "station.toml") << "[station]\n";
+  fs::create_symlink("parts/station.toml", inside / "station.toml");
+  fs::create_directory_symlink(inside, lab / "alias");
+  // and a descriptor named from inside, by way of a folder and back
+  const fs::path round = station("round", "[station]\ndescriptor = \"parts/../descriptor.toml\"\n");
+  fs::create_directories(round / "parts");
+  std::ofstream(round / "descriptor.toml") << "domain = \"round\"\n";
+  for (const fs::path& s : {inside, lab / "alias", round}) {
+    const auto r = cli({"module", "toolkits", s.string()});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 0);
+  }
+  fs::remove_all(lab);
+}
+
 // Simplicial's QA B2: a module built in the r2 build image counted as current after an upgrade to r3, as nothing said
 // which image built it. `module toolkits` names the digest of the image a build uses now, and `module build` writes the
 // one it built in to station.wasm.json, so Simplicial builds a module from another image again.
@@ -4561,6 +4650,7 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("packed", kKit), out = kHome / "out";
   fs::remove_all(out);
+  std::ofstream(dir / "kits" / "kit-a" / "._kit.toml") << "as a Mac leaves one on a drive without extended attributes";
   auto r = cli({"package", "pack", dir.string(), "--to", out.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
@@ -4569,6 +4659,18 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   const auto list = ProcessRunner::run_sync({"tar", "-tzf", file.string()}, {}, {}, std::chrono::seconds(20));
   CHECK_THAT(list.stdout_text, ContainsSubstring("paperboat-package.toml"));
   CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
+  CHECK_THAT(list.stdout_text, !ContainsSubstring("._"));
+  // every header: owner and group 0 and no names, so a package says nothing of who packed it
+  const std::string who =
+      "import sys, tarfile\n"
+      "for m in tarfile.open(sys.argv[1]).getmembers():\n"
+      "    print(m.uid, m.gid, repr(m.uname), repr(m.gname))\n";
+  const auto headers = ProcessRunner::run_sync({"python3", "-c", who, file.string()}, {}, {}, std::chrono::seconds(20));
+  REQUIRE(headers.ok());
+  std::istringstream lines(headers.stdout_text);
+  std::size_t members = 0;
+  for (std::string line; std::getline(lines, line); ++members) CHECK(line == "0 0 '' ''");
+  CHECK(members >= 3);
   r = cli({"package", "pack", dir.string(), "--to", out.string()});
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("is packed already"));
@@ -4582,6 +4684,33 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   REQUIRE(cli({"package", "remove", "packed"}).ok());
   remove_app("demo");
 }
+
+#ifdef __APPLE__
+TEST_CASE("package pack on a Mac: no extended attribute of a file goes into the .pbpkg", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("attributed", kKit), out = kHome / "out-attributed";
+  fs::remove_all(out);
+  REQUIRE(ProcessRunner::run_sync({"xattr", "-w", "com.apple.metadata:kMDItemWhereFroms", "https://example.org/got-from",
+                                   (dir / "kits" / "kit-a" / "kit.toml").string()},
+                                  {}, {}, std::chrono::seconds(20))
+              .ok());
+  const auto r = cli({"package", "pack", dir.string(), "--to", out.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  // each member with the attributes its header carries: Python's reader shows a ._ file as the member it is
+  const std::string what =
+      "import sys, tarfile\n"
+      "for m in tarfile.open(sys.argv[1]).getmembers():\n"
+      "    print(m.name, *sorted(k for k in m.pax_headers if 'xattr' in k))\n";
+  const auto got = ProcessRunner::run_sync({"python3", "-c", what, (out / "attributed-1.0.0.pbpkg").string()}, {}, {}, std::chrono::seconds(20));
+  REQUIRE(got.ok());
+  INFO(got.stdout_text);
+  CHECK_THAT(got.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
+  CHECK_THAT(got.stdout_text, !ContainsSubstring("xattr"));
+  CHECK_THAT(got.stdout_text, !ContainsSubstring("._"));
+  remove_app("demo");
+}
+#endif
 
 TEST_CASE("package pack refuses what can't install; a .pbpkg that reaches out is refused", "[cli][package-install]") {
   const fs::path out = kHome / "out";
