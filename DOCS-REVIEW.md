@@ -30,7 +30,27 @@ Moved (old -> new):
 - `reference/interface.md` and `reference/formats.md` stay, updated
 - `concepts/hubs.md` stays, rewritten
 
-Removed: `user/index.md` (Home and the category pages replace it) and the old `user/` pages above. Removed from the text: version marks and history ("from 0.x"), TODO and Unconfirmed notes, the "outline for now" note. Also removed: the list of known limitations of old versions (libgbm before 0.7.0, toolkits installed with 0.5.0, "Simplicial's Mac build comes with 0.7.0", Python figures not shown, Cancel not stopping a Mac simulation). Check whether any of these is still true at 1.0.0.
+Removed: `user/index.md` (Home and the category pages replace it) and the old `user/` pages above. Removed from the text: version marks and history ("from 0.x"), TODO and Unconfirmed notes, the "outline for now" note. The old known limitations were each checked on main:
+
+| Limitation | On main | Where it is |
+| --- | --- | --- |
+| Launcher packages without libgbm and libasound | Fixed: the 0.12.1 rpm and deb require them (issue #538 is still open) | left out |
+| Simplicial has no Mac build | Fixed: 0.12.2 has a `darwin-arm64` archive | left out |
+| Cancel does not stop a simulation on a Mac | Fixed: `runtime.cancel`, which Articula 0.9.3 uses | left out |
+| Toolkits installed with 0.5.0 are not updated with Simplicial | Still true (#537) | `reference/packages.md`, `troubleshooting.md` |
+| Python figures are not shown | Still true (#158) | `concepts/runtimes.md`, `troubleshooting.md` |
+| Python packages are on this computer only | Still true | `concepts/runtimes.md`, `guides/packages/runtime-package.md` |
+
+## Corrected in the second pass
+
+- Only Malachite records a hub's versions. The history tutorial used Julix and could not work; it now uses Malachite, and the hub pages say so.
+- The own-package tutorial defined `step`, which Julia already has; it now defines `unit_step`.
+- Folder-only packages and `--project` are gone (#714): removed from `reference/packages.md`, `reference/commands.md` and `develop/packages.md`.
+- `addon add --dry-run` and `package add --dry-run` do take the lock.
+- A share is reached by forwarding its port over SSH: the gateway refuses any other host name, so "your own tunnel" was wrong.
+- Screenshots: the Pen tool, Ctrl+click to mark a part, the Replace question.
+- Terminal interface keys, hub settings labels, the runtime package and Git install steps, `.pbr` Open with.
+- The three workflows and the two tutorials now say what to press and type.
 
 `control.md` (a spec, not a hub page): added `runtime.cancel`, the lease state `building` and the `precompile.*` events, and replaced the old OpenModelica-on-a-Mac example. `pbr/`, `apps.md`, `building.md`, `runtime.md` unchanged.
 
@@ -42,7 +62,7 @@ Removed: `user/index.md` (Home and the category pages replace it) and the old `u
 | `user/install.md`: What you need | `reference/requirements.md`, `guides/install/linux.md` | Behaviour of 0.7.0 and earlier without git |
 | `user/install.md`: Install, Checking the packages, First start | `guides/install/linux.md`, `macos.md`, `check-a-download.md`, `add-an-app.md`, `getting-started.md` | Version marks |
 | `user/install.md`: Update channels, Updating | `concepts/channels.md`, `guides/install/channel.md`, `update.md` | How 0.4.0 and 0.5.0 updates behaved |
-| `user/install.md`: Known limitations | `reference/requirements.md` (Windows, Linux), `guides/install/macos.md` (quarantine, Docker Desktop), `concepts/runtimes.md` (Mac containers, Python figures and packages), `concepts/hubs.md` | libgbm in 0.7.0 packages and Simplicial's Mac build at 0.7.0 (fixed by later releases). Cancel of a Mac Articula run: left to Articula, see section 3 |
+| `user/install.md`: Known limitations | `reference/requirements.md` (Windows, Linux), `guides/install/macos.md` (quarantine, Docker Desktop), `concepts/runtimes.md`, `concepts/hubs.md`, `reference/packages.md` | Three fixed ones (table in section 1) |
 | `user/launcher.md`: window, About, Apps, logs, Stations, Packages, Runtimes, Hubs, Console, Updates | `reference/launcher.md`, `guides/launcher/`, `guides/hubs/` | `--page toolkits` alias; screenshot keys (the commands have none now) |
 | `user/commands.md`: Using it, In every app, In the Launcher | `reference/commands.md`, `reference/launcher.md`, `reference/shortcuts.md` | The `Alt S` key (removed from the kit) |
 | `user/commands.md`: command tables, app commands | `reference/commands.md` (tables, Notes on commands, Commands Simplicial adds) | "From 0.x" and what 0.3.1 refused. Malachite's hub commands are now Paperboat's own `hub` commands |
@@ -50,7 +70,7 @@ Removed: `user/index.md` (Home and the category pages replace it) and the old `u
 | `user/shortcuts.md`: shared keys | `reference/shortcuts.md` | `Alt S` |
 | `user/shortcuts.md`: keys of some apps | each app's guide (`Ctrl E`, `Alt V`, `Alt M`, `Ctrl Alt F`, `F5` to `F11`, `Ctrl 0 = -`, `Ctrl R`, `Ctrl Enter`, `Shift Enter`, `Ctrl Shift Y`) | Kept out so each key has one home; check the four app guides have them |
 | `user/tasks.md`: install, open, examples, screenshot, update | `guides/install/`, `guides/launcher/`, `guides/packages/examples.md`, `guides/organise/` | |
-| `user/tasks.md`: packages, folders from before, open apps, lock, indexes | `guides/packages/`, `reference/packages.md` | `--project` and `package folders` are gone commands |
+| `user/tasks.md`: packages, folders from before, open apps, lock, indexes | `guides/packages/`, `reference/packages.md` | `--project`, `package folders` and folder records are gone (#714) |
 | `user/tasks.md`: station modules | `guides/terminal/build-module.md`, `develop/stations.md` | ABI and behaviour history of 0.3.1 to 0.5.0 |
 | `user/tasks.md`: see and stop | `guides/launcher/sessions.md` | |
 | `user/screenshots.md` | `guides/organise/screenshot.md`, `reference/screenshots.md` | Version marks |
@@ -60,113 +80,112 @@ Removed: `user/index.md` (Home and the category pages replace it) and the old `u
 | `concepts/hubs.md` | `concepts/hubs.md`, `guides/hubs/` | |
 | `reference/interface.md` | same page | Old names of the two "other app" settings |
 | `reference/formats.md` | `reference/formats.md`, `reference/settings.md` | |
-| `technical/*` | `develop/*` | TODO, Unconfirmed and Screenshot notes; "from 0.x", issue numbers and release history, mostly in `packages.md`, `stations.md`, `toolkits.md`. Diff `docs/technical/` against `docs/develop/` to check nothing current went with them |
+| `technical/*` | `develop/*` | TODO, Unconfirmed and Screenshot notes; "from 0.x", issue numbers and release history, mostly in `packages.md`, `stations.md`, `toolkits.md`. Compared with `docs/technical/` on main; current facts that had gone are back |
 
 ## 2. Page checks
 
-- [ ] `index.md`: the list of categories and the free/open-source sentence (CHARTER.md)
-- [ ] `getting-started.md`: Install key and Active sessions labels (apps/launcher/src/Apps.tsx); F5, Ctrl N, the Workspace panel (Julix)
-- [ ] `tutorials/index.md`: every page of the category is listed
-- [ ] `tutorials/hub-with-history.md`: how soon a version is saved after an edit (not checked in code)
-- [ ] `tutorials/own-package.md`: module name MySteps and whether step is exported without qualification (not run)
-- [ ] `workflows/index.md`: every page of the category is listed
-- [ ] `workflows/model-to-flow.md`: Articula export labels (Articula docs/1.0.0 and its export dialog)
-- [ ] `workflows/controller-in-julix.md`: TOML K row format (articula src/transfer/Transfer.tsx); the function the .jl file defines is not named on the page
-- [ ] `workflows/keep-the-trail.md`: what a note embeds and runs (Malachite docs/1.0.0)
-- [ ] `guides/index.md`: every page of the category is listed
-- [ ] `guides/install/index.md`: every page of the category is listed
-- [ ] `guides/install/linux.md`: package names and commands (CMakeLists.txt CPack; old user/install.md); NodeSource lines
-- [ ] `guides/install/macos.md`: the two xattr blocks (old install.md); paperboat runtime machine init (src/cli/commands.toml)
-- [ ] `guides/install/check-a-download.md`: gh attestation command (.github/workflows/package.yml)
-- [ ] `guides/install/add-an-app.md`: card keys and states (Apps.tsx)
-- [ ] `guides/install/update.md`: restart dialog keys, automatic updates (Updates.tsx, update.ts)
-- [ ] `guides/install/channel.md`: Settings > Launcher > Update channel (launcher settings); paperboat channel
-- [ ] `guides/install/uninstall.md`: package removal removes every user's apps (cmake/rpm-cli-preun.sh); no Mac uninstall is documented
-- [ ] `guides/launcher/index.md`: every page of the category is listed
-- [ ] `guides/launcher/manage-apps.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/launcher/sessions.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/launcher/runtimes.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/launcher/stations.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/launcher/console.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/hubs/index.md`: every page of the category is listed
-- [ ] `guides/hubs/create.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/hubs/open.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/hubs/history.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/hubs/settings.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/hubs/organise.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/hubs/share.md`: port 30470, --run-code, developer code (apps/share); that reaching it through a tunnel works was NOT checked
-- [ ] `guides/hubs/connect-remote.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/packages/index.md`: every page of the category is listed
-- [ ] `guides/packages/runtime-package.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/packages/install.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/packages/from-git-or-disk.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/packages/update-remove.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/packages/examples.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/packages/make.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/packages/index-add.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/packages/repair.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/organise/index.md`: every page of the category is listed
-- [ ] `guides/organise/open-work.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/organise/files.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/organise/trash.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/organise/switch-app.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/organise/screenshot.md`: capture choices and tool keys (old screenshots.md; screenshot commands have no key at 8ba41be)
-- [ ] `guides/terminal/index.md`: every page of the category is listed
-- [ ] `guides/terminal/command-line.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/terminal/terminal-ui.md`: the Packages view keys (old terminal.md; apps/cli)
-- [ ] `guides/terminal/check-results.md`: labels and steps against the app (not run in a window)
-- [ ] `guides/terminal/build-module.md`: labels and steps against the app (not run in a window)
-- [ ] `concepts/index.md`: every page of the category is listed
-- [ ] `concepts/platform.md`: read for wording; facts repeat the reference pages
-- [ ] `concepts/hubs.md`: read for wording; facts repeat the reference pages
-- [ ] `concepts/packages.md`: read for wording; facts repeat the reference pages
-- [ ] `concepts/channels.md`: the channel rule (src/cli/channel.hpp, apps/launcher/src/channel.ts)
-- [ ] `concepts/runtimes.md`: runtime versions and limits (runtimes/*/runtime.toml)
-- [ ] `concepts/sessions.md`: ports 30500-30599 and what stopping ends (src/cli/main.cpp, apps.toml)
-- [ ] `concepts/results.md`: read for wording; facts repeat the reference pages
-- [ ] `reference/index.md`: every page of the category is listed
-- [ ] `reference/interface.md`: menus, Start, Files keys, Trash, Switch app, preview (paperboat-ui at 8ba41be, the pin of the apps)
-- [ ] `reference/launcher.md`: every label against apps/launcher/src (App, Apps, Stations, Packages, Runtimes, Hubs, Console, Updates .tsx); help ids in front matter
-- [ ] `reference/shortcuts.md`: shared keys (design repo shortcuts.toml; paperboat-ui commands); Launcher table generated from export/launcher/keys.json
-- [ ] `reference/settings.md`: keys, values, defaults (paperboat-ui settings/settingsSchema.ts at 8ba41be)
-- [ ] `reference/commands.md`: made once from src/cli/commands.toml by a throwaway script (no generator exists in the repo); compare when commands change
-- [ ] `reference/packages.md`: lock, index and app-reload lines (old user/tasks.md; not re-checked in code)
-- [ ] `reference/screenshots.md`: old user/screenshots.md, commands against paperboat-ui; the dialogs were not opened
-- [ ] `reference/formats.md`: hub.toml keys (src/cli/hub.cpp); settings.json, recent.json
-- [ ] `reference/messages/index.md`: every page of the category is listed
-- [ ] `reference/messages/cli.md`: generated block from export/paperboat/messages.json
-- [ ] `reference/messages/launcher.md`: generated block from export/launcher/messages.json
-- [ ] `reference/requirements.md`: glibc and distribution minimums (old install.md), Node 22.18 (src/cli/main.cpp kHostTools)
-- [ ] `apps/index.md`: every page of the category is listed
-- [ ] `apps/simplicial.md`: one-line description and the link to the app's guide
-- [ ] `apps/malachite.md`: one-line description and the link to the app's guide
-- [ ] `apps/julix.md`: one-line description and the link to the app's guide
-- [ ] `apps/articula.md`: one-line description and the link to the app's guide
-- [ ] `with-other-apps.md`: read for wording; facts repeat the reference pages
-- [ ] `troubleshooting.md`: read for wording; facts repeat the reference pages
-- [ ] `release-notes.md`: read for wording; facts repeat the reference pages
-- [ ] `develop/index.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/architecture.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/writing-an-app.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/packages.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/toolkits.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/stations.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/modelica.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/config.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/api.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/results.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/examples.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/building.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
-- [ ] `develop/writing-docs.md`: moved from technical/; old version history removed, short pages rewritten: check against the code they name
+- [ ] `index.md`: read only
+- [ ] `getting-started.md`: Try: the whole page on a fresh install, in order
+- [ ] `tutorials/index.md`: read only
+- [ ] `tutorials/hub-with-history.md`: Try: the two Ctrl S versions showing in the Launcher's History; Restore of the second one
+- [ ] `tutorials/own-package.md`: Try: `package make` then `install --from`; `using MySteps` and `unit_step(2, 1)` in the REPL (no Julia here to run it)
+- [ ] `workflows/index.md`: read only
+- [ ] `workflows/model-to-flow.md`: Try: Export station, then File > Open file… in Simplicial; wiring and Ctrl R
+- [ ] `workflows/controller-in-julix.md`: Try: F5 on the script as written (omc and Julia were not run; the function name and matrix layout are from OpenModelica 1.27.1's source); the import and the wiring of the gain
+- [ ] `workflows/keep-the-trail.md`: Try: embedding a `.mo`, a flow and a `.csv`; Run on the script card
+- [ ] `guides/index.md`: read only
+- [ ] `guides/install/index.md`: read only
+- [ ] `guides/install/linux.md`: Try: the commands on a clean machine, the NodeSource lines above all (they are outside this repository)
+- [ ] `guides/install/macos.md`: Try: the two xattr blocks; `runtime machine init`
+- [ ] `guides/install/check-a-download.md`: Try: `gh attestation verify` on a release file
+- [ ] `guides/install/add-an-app.md`: Try: Install on a card, and what the card says after
+- [ ] `guides/install/update.md`: Try: the restart dialog with something running
+- [ ] `guides/install/channel.md`: Try: changing the channel in Settings and with `paperboat channel`
+- [ ] `guides/install/uninstall.md`: Try: the Mac paragraph
+- [ ] `guides/launcher/index.md`: read only
+- [ ] `guides/launcher/manage-apps.md`: Try: Uninstall from **More**; a `.pbr` through **Open with**
+- [ ] `guides/launcher/sessions.md`: Try: Logs, Restart and Stop on a running session
+- [ ] `guides/launcher/runtimes.md`: Try: Interrupt on a busy cell; Remove unused
+- [ ] `guides/launcher/stations.md`: Try: New station…, Check, Pack…
+- [ ] `guides/launcher/console.md`: Try: Tab completion; a command chosen with Ctrl K
+- [ ] `guides/hubs/index.md`: read only
+- [ ] `guides/hubs/create.md`: Try: New hub… then Use this hub
+- [ ] `guides/hubs/open.md`: Try: File > Connect to a hub… from an app; File > Close hub
+- [ ] `guides/hubs/history.md`: Try: Restore of one file, then of the whole hub
+- [ ] `guides/hubs/settings.md`: Try: Keep versions, and Leave out saved with Enter
+- [ ] `guides/hubs/organise.md`: Try: Rename, Move…, Find folder… after moving it by hand
+- [ ] `guides/hubs/share.md`: Try: the SSH forward from a second computer
+- [ ] `guides/hubs/connect-remote.md`: Try: connecting to that share; Forget…
+- [ ] `guides/packages/index.md`: read only
+- [ ] `guides/packages/runtime-package.md`: Try: Add of a Julia and of a Python package from the Runtimes page
+- [ ] `guides/packages/install.md`: Try: Install from Available; the notification
+- [ ] `guides/packages/from-git-or-disk.md`: Try: a folder and a Git URL with a tag
+- [ ] `guides/packages/update-remove.md`: Try: Update all; Restart station in Simplicial
+- [ ] `guides/packages/examples.md`: Try: Open example from Ctrl K; Copy to a folder…
+- [ ] `guides/packages/make.md`: Try: Make a package… with Install it for me now; Save as .pbpkg
+- [ ] `guides/packages/index-add.md`: Try: adding a folder index and removing it
+- [ ] `guides/packages/repair.md`: Try: Check again and Repair on the Developer tab
+- [ ] `guides/organise/index.md`: read only
+- [ ] `guides/organise/open-work.md`: Try: Open folder…, a recent entry, Close folder
+- [ ] `guides/organise/files.md`: Try: F2, drag to move, Ctrl Z after a delete
+- [ ] `guides/organise/trash.md`: Try: Restore when the name is taken
+- [ ] `guides/organise/switch-app.md`: Try: Alt A, then Alt ← back
+- [ ] `guides/organise/screenshot.md`: Try: Ctrl+click a part, Retake after closing a panel, Save… twice with one name
+- [ ] `guides/terminal/index.md`: read only
+- [ ] `guides/terminal/command-line.md`: read only
+- [ ] `guides/terminal/terminal-ui.md`: Try: `/packages`: i, o and Esc
+- [ ] `guides/terminal/check-results.md`: Try: `pbr inspect` and `pbr check` on a real file
+- [ ] `guides/terminal/build-module.md`: Try: `module build` of a new C++ station
+- [ ] `concepts/index.md`: read only
+- [ ] `concepts/platform.md`: read only
+- [ ] `concepts/hubs.md`: read only
+- [ ] `concepts/packages.md`: read only
+- [ ] `concepts/channels.md`: read only
+- [ ] `concepts/runtimes.md`: read only
+- [ ] `concepts/sessions.md`: read only
+- [ ] `concepts/results.md`: read only
+- [ ] `reference/index.md`: read only
+- [ ] `reference/interface.md`: read only
+- [ ] `reference/launcher.md`: read only
+- [ ] `reference/shortcuts.md`: read only
+- [ ] `reference/settings.md`: read only
+- [ ] `reference/commands.md`: read only
+- [ ] `reference/packages.md`: read only (checked against src/cli/main.cpp)
+- [ ] `reference/screenshots.md`: read only (checked against the kit's source)
+- [ ] `reference/formats.md`: read only
+- [ ] `reference/messages/index.md`: read only
+- [ ] `reference/messages/cli.md`: read only
+- [ ] `reference/messages/launcher.md`: read only
+- [ ] `reference/requirements.md`: read only (glibc and libstdc++ read from the 0.12.1 packages)
+- [ ] `apps/index.md`: read only
+- [ ] `apps/simplicial.md`: read only
+- [ ] `apps/malachite.md`: read only
+- [ ] `apps/julix.md`: read only
+- [ ] `apps/articula.md`: read only
+- [ ] `with-other-apps.md`: read only
+- [ ] `troubleshooting.md`: read only
+- [ ] `release-notes.md`: read only
+- [ ] `develop/index.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/architecture.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/writing-an-app.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/packages.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/toolkits.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/stations.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/modelica.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/config.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/api.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/results.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/examples.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/building.md`: read only (compared with docs/technical on main; what was current is kept)
+- [ ] `develop/writing-docs.md`: read only (compared with docs/technical on main; what was current is kept)
 
-## 3. Not confirmed, and questions
+## 3. What needs you
 
-- Does a tunnel or proxy work in front of `paperboat share` (it listens on 127.0.0.1 only)? `guides/hubs/share.md` says to use your own tunnel.
-- Is there a supported way to uninstall on a Mac? None is documented.
-- Is Cancel for a running Articula simulation on a Mac still not working (paperboat#1)? Left to Articula's guide.
-- From issue #580, not written here because they belong to the other apps' guides: the run pass on slots, `NumericBlock::state_into` / `set_state_from` and `Model::set_x_from` (Simplicial), vectors in Julix, Articula's editor settings, Malachite's screenshot link, views and "When Malachite stops".
+- The website's manual address: the old pages were `user/...`. Do you want redirects?
+- Which of the open pull requests in section 5 are meant for 1.0.0.
+- Nothing was run in a window, and no Julia or OpenModelica was run. The checkboxes above say what to try.
 - Docker Desktop on a Mac is stated as untested.
-- The website's manual address: old pages were `user/...`; do you want redirects?
+- From issue #580, not written here because they belong to the other apps' guides: the run pass on slots, `NumericBlock::state_into` / `set_state_from` and `Model::set_x_from` (Simplicial), vectors in Julix, Articula's editor settings, Malachite's screenshot link, views and "When Malachite stops".
 
 ## 4. Screenshot placeholders (16)
 
@@ -199,6 +218,10 @@ Removed: `user/index.md` (Home and the category pages replace it) and the old `u
 
 ### Possible app bugs
 
+- `package doctor`'s description in `src/cli/commands.toml` still says it installs "what a folder had from before", which #714 removed.
+- The message for a missing Node says "22 or newer" (`src/cli/main.cpp`, `launch_tui`); the need is 22.18.
+- Nothing registers the `.pbr` file type (`apps/launcher/linux/paperboat-launcher.desktop` has no `MimeType`), so **Open with** does not offer Paperboat by itself.
+- `runtimes/wasm-build/runtime.toml` still pins the image with station ABI 2, while `images/images.toml` builds ABI 3. When the pin moves, `develop/stations.md` must say 3.
 - The meaning of `paperboat.msg.no-backend` in `src/cli/messages.toml` still has the old OpenModelica-on-a-Mac wording (#580, after #680).
 
 ### Reader
