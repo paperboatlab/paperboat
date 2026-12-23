@@ -2,6 +2,7 @@
 // or key, no other hub, and nothing on this computer but its own hub.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
+import type {BrowserWindow} from 'electron';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
@@ -183,10 +184,11 @@ test('a page reaches nothing else on this computer', async () => {
 });
 
 test('what a page holds itself still works: a picture written in the address, a file it makes to save', async () => {
-  await app.evaluate(({session}, folder) => {
+  // on the window's own session: the Launcher names a saved hub's, not this test
+  await (await app.browserWindow(w)).evaluate((win: BrowserWindow, folder) => {
     const g = globalThis as unknown as {saved: string[]};
     g.saved = [];
-    session.fromPartition('persist:remote-hub-remote-srv1').on('will-download', (_e, item) => {
+    win.webContents.session.on('will-download', (_e, item) => {
       item.setSavePath(`${folder}/${item.getFilename()}`); // no save dialog in a test
       item.once('done', (_done, state) => g.saved.push(`${item.getFilename()} ${state}`));
     });
