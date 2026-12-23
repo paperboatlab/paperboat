@@ -6110,7 +6110,8 @@ TEST_CASE("package make: your files grouped by the kind that takes them, a manif
   r = cli({"package", "install", "--from", "."}, {}, {}, pkg);
   INFO(r.stderr_text);
   REQUIRE(r.ok());
-  CHECK_THAT(slurp(log), ContainsSubstring("kit install mytools --path " + (pkg / "demo-kit").string()));
+  // its real path, as a Mac's TMPDIR, which goes through a link, has it
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install mytools --path " + (fs::canonical(pkg) / "demo-kit").string()));
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt"));
   for (const auto& row : json::parse(cli({"package", "list", "--json"}).stdout_text))
     if (row["name"] == "mytools") CHECK(fs::path(row["source"].get<std::string>()).filename() == "mytools");
