@@ -16,6 +16,8 @@ In a terminal: `paperboat app uninstall <app>`.
 
 Removing `paperboat-cli` on Linux also removes every user's installed apps under `~/.local/share/paperboat` and stops their `paperboatd`.
 
+On a Mac there is no uninstaller. Run `paperboat app uninstall --all` and `paperboat daemon stop`, then drag **paperboat-launcher** from Applications to the Trash. The command line's files stay in `/usr/local`; `pkgutil --files org.paperboatlab.paperboat.cli` lists them.
+
 ## What you see when it worked
 
 The Launcher is gone from your applications menu. Your folders and hubs are where they were.
