@@ -505,7 +505,11 @@ test("the window's hub taken off the list: the window stays on its files, and th
   const page = await opened();
   await page.getByRole('tab', {name: 'Settings'}).click();
   await page.getByRole('button', {name: 'Remove from the list'}).click();
-  await page.getByRole('dialog').last().getByRole('button', {name: 'Remove from the list'}).click();
+  // the dialog comes once the command line has said what goes: by its name, never the last one there is
+  await page
+    .getByRole('dialog', {name: /off the list/})
+    .getByRole('button', {name: 'Remove from the list'})
+    .click();
   await expect(page.getByText('Furuta Lab is off the list; its files stay in')).toBeVisible();
   expect(w.url()).toBe(was);
   await pressEscape(page);
