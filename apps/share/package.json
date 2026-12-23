@@ -1,7 +1,7 @@
 {
   "name": "@paperboat/share",
   "private": true,
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "The Paperboat shared-hub gateway: single-origin sign-in, per-hub sessions, and authenticated app proxying",
   "license": "GPL-3.0-only",
   "type": "module",
