@@ -267,9 +267,8 @@ spec's later kinds are added as they are specified, and every other kind goes th
   naming the part: a hostile part can't make the service hold one line of any length); `records` 10 000, the most rows
   of one page of `results/records`; `cache_bytes` of the column cache. The service also runs with a cap on its address
   space (8 GiB), a backstop under these.
-- **Never inside** (container.md 5.6): on every write the service removes what looks like a key, token or password
-  from `log.csv` and from setting values (private key blocks, known token prefixes, `password=`), and logs that it
-  did.
+- **Never inside** (container.md 5.6): every write, the service's and a library's alone, removes what looks like a key,
+  token or password from `log.csv` and from setting values, and the log says so.
 - **Hardened parsing:** the zip, manifest and CSV readers are fuzzed in CI; the service runs apart from the runtime
   manager (a helper process paperboatd starts, watches and stops), limited on Linux by Landlock to the user's home,
   the runtime dir and its cache, read-only, with write only where a root may be written. It can't be confined to

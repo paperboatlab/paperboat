@@ -25,10 +25,11 @@ const env = {
 };
 const args = [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])];
 const cli = (...argv: string[]) => execFileSync(bin, argv, {env, timeout: 30_000}).toString();
-// the CLI the Launcher runs: its `hub list` waits, or fails, while a file says so
+// the CLI the Launcher runs: its `hub list` waits, or fails, while a file says so, and `hub history` says what one holds
 const heldCli = join(home, 'held-cli'),
   slowList = join(home, 'list-slow'),
-  failList = join(home, 'list-fail');
+  failList = join(home, 'list-fail'),
+  history = join(home, 'history');
 
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -155,7 +156,7 @@ test.beforeAll(async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   writeFileSync(
     heldCli,
-    `#!/bin/sh\nif [ "$1_$2" = hub_list ]; then\n  n=0; while [ -e '${slowList}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n  [ -e '${failList}' ] && { echo 'the disk does not answer' >&2; exit 1; }\nfi\nexec '${bin}' "$@"\n`,
+    `#!/bin/sh\n[ "$1_$2" = hub_history ] && [ -e '${history}' ] && exec cat '${history}'\nif [ "$1_$2" = hub_list ]; then\n  n=0; while [ -e '${slowList}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n  [ -e '${failList}' ] && { echo 'the disk does not answer' >&2; exit 1; }\nfi\nexec '${bin}' "$@"\n`,
   );
   chmodSync(heldCli, 0o755);
   app = await electron.launch({args, env: {...env, PAPERBOAT_BIN: heldCli}});
@@ -236,11 +237,14 @@ test("a remote hub's window: its hub is active and chosen, the Launcher's chosen
 });
 
 test("a local app window's: the hub in the folder its page says, and the window's keys work over it", async () => {
+  writeFileSync(history, JSON.stringify([{id: 'v1', time: '2026-12-13T02:15:00Z', what: 'Saved', author: 'robin'}]));
   const w = await openWindow('/probe');
   await click(w);
   const page = await opened();
   await expect(page.locator('.detail-name')).toHaveText('Furuta Lab');
   await expect(page.locator('.detail-name-row [role="status"]')).toHaveText('active');
+  await expect(page.locator('dl.facts2')).toContainText('1 version · kept');
+  rmSync(history);
   expect(await chosen()).toEqual({kind: 'none'});
   if (process.platform !== 'darwin') {
     await keysFromRight(page).toBe(41);
@@ -501,7 +505,11 @@ test("the window's hub taken off the list: the window stays on its files, and th
   const page = await opened();
   await page.getByRole('tab', {name: 'Settings'}).click();
   await page.getByRole('button', {name: 'Remove from the list'}).click();
-  await page.getByRole('dialog').last().getByRole('button', {name: 'Remove from the list'}).click();
+  // the dialog comes once the command line has said what goes: by its name, never the last one there is
+  await page
+    .getByRole('dialog', {name: /off the list/})
+    .getByRole('button', {name: 'Remove from the list'})
+    .click();
   await expect(page.getByText('Furuta Lab is off the list; its files stay in')).toBeVisible();
   expect(w.url()).toBe(was);
   await pressEscape(page);
