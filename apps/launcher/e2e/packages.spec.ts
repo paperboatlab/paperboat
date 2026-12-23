@@ -69,7 +69,6 @@ test.beforeAll(async () => {
     '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nlaunch = "bin/demo"\nport = 47411\n' +
       'uses = ["demo-kit"]\npackages = { plots = "0.4.1" }\n',
   );
-  writeFileSync(join(data, 'indexes.toml'), '');
   mkdirSync(join(lab, 'packages'), {recursive: true});
   writeFileSync(join(lab, 'index.toml'), 'paperboat-index = 1\nname = "lab"\ndescription = "The tests\' index"\n');
   kit('control', '0.3.1', 'Controllers and observers');

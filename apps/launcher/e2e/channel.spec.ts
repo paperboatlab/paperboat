@@ -72,7 +72,6 @@ test.beforeAll(async () => {
     join(data, 'apps.toml'),
     '[[apps]]\nname = "demo"\nlabel = "Demo"\ndescription = "Demo, on every channel"\nrepo = "x/demo"\nlaunch = "bin/serve"\nport = 30490\n',
   );
-  writeFileSync(join(data, 'indexes.toml'), '');
   // Paperboat with no release: the Launcher's own check asks for it, and one not answered would hold back the other asks
   mkdirSync(join(gh, 'repos/paperboatlab/paperboat'), {recursive: true});
   writeFileSync(join(gh, 'repos/paperboatlab/paperboat/releases'), '[]');
