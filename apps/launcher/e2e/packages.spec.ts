@@ -144,6 +144,9 @@ test("the app's package: Developer's doctor finds it missing, Repair installs it
   await expect(page.locator('.bay .detail-card-head b')).toHaveText(['Doctor', 'Kinds']);
   await expect(page.locator('.packages-page > .panel .detail-card-head b')).toHaveText('Loose app packages');
   await expect(page.locator('.bay .pp-example', {hasText: 'demo-kit'}).locator('small')).toHaveText('Demo');
+  // no icon column: a row's words stand under the card's title
+  const title = (await page.locator('.bay .detail-card-head b', {hasText: 'Kinds'}).boundingBox())!;
+  expect((await page.locator('.bay .pp-example b').first().boundingBox())!.x).toBeCloseTo(title.x, 0);
   await expect(page.locator('.bay .pp-doctor')).toContainText('plots');
   await page.getByRole('button', {name: /Repair/}).click();
   await expect(page.locator('.toast', {hasText: 'plots 0.4.1 installed'})).toBeVisible();

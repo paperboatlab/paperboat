@@ -630,8 +630,7 @@ function Loose({status, run, remote}: {status: PackageStatus; run: (line: string
         </div>
         {status.loose.length ? (
           status.loose.map(a => (
-            <div className="pp-example" key={`${a.kind}/${a.name}`}>
-              <span />
+            <div className="pp-example bare" key={`${a.kind}/${a.name}`}>
               <span>
                 <b>{a.name}</b>
                 <small>
@@ -737,13 +736,11 @@ function Developer({
               <span className="count">{status.kinds.length}</span>
             </div>
             {status.kinds.map(k => (
-              <div className="pp-example" key={`${k.kind}/${k.by}`}>
-                <span />
+              <div className="pp-example bare" key={`${k.kind}/${k.by}`}>
                 <span>
                   <b>{k.kind}</b>
                   <small>{who(k.by)}</small>
                 </span>
-                <span />
               </div>
             ))}
           </div>

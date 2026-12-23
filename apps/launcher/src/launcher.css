@@ -181,6 +181,9 @@ body:has(.over-keys) { background: transparent; }
 .pp-from { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .pp-from > input { flex: 1 1 100%; min-width: 0; }  /* a line of its own: beside two keys a path had no room */
 .packages-page .foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2); }
+/* Developer's rows have no icon: their words, and an empty card's, stand under its title */
+.packages-page .pp-example.bare { grid-template-columns: 1fr auto; }
+.packages-page .detail-card > .pp-empty { padding-inline: var(--space-4); }
 
 /* a container engine's state under Where runtimes run (EngineStatus.tsx): the toasts' words, drawn in place */
 .engine { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
