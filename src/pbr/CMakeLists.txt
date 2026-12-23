@@ -67,6 +67,7 @@ add_library(paperboat_pbr ${PAPERBOAT_LIB_TYPE}
   numbers.cpp
   ops.cpp
   results.cpp
+  secrets.cpp
   sha256.cpp
   text.cpp
   value.cpp
