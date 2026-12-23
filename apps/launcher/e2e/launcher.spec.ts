@@ -682,7 +682,8 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   await expect(interrupt).toHaveAttribute('aria-busy', 'true');
   await expect(interrupt.locator('.spinner')).toBeVisible();
   slow('runtime interrupt', null);
-  await expect(interrupt).not.toHaveAttribute('aria-busy', 'true', {timeout: 15_000});
+  // the demo's session is a `sleep`, which the interrupt ends: its row may be gone before the key stops
+  await expect(rows.locator('button[aria-busy="true"]')).toHaveCount(0, {timeout: 15_000});
   await page.getByRole('tab', {name: /Image/}).click();
   slow('runtime prune', 3);
   const prune = page.getByRole('button', {name: /Remov(e unused|ing…)/});
