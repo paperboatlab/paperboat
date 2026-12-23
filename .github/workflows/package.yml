@@ -1,5 +1,7 @@
-# Packages: rpm and deb (x86_64) and a macOS .pkg (arm64). Every push builds and tests them; a v* tag
-# attaches them to the GitHub release. Windows: see the issues labelled `packaging`.
+# Packages: rpm and deb (x86_64) and a macOS .pkg (arm64). main builds and tests the rpm and deb; a v* tag builds and
+# tests them all and attaches them to the GitHub release. A pull request runs this only when it changes what makes the
+# packages (the paths below). macOS builds for a tag and by Run workflow alone: GitHub rarely has a Mac. Run workflow on
+# a branch builds them all, before a merge. Windows: see the issues labelled `packaging`.
 #   paperboat-cli   paperboat, paperboatd, paperboat-station (pb#301), runtimes, registries; Requires paperboat-devel
 #   paperboat-devel headers, libpaperboat_runtime.a, find_package(paperboat)
 #   paperboat-launcher the Launcher (electron-builder, apps/launcher/electron-builder.cjs); Requires paperboat-cli;
@@ -10,10 +12,20 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+    paths:
+      - .github/workflows/package.yml
+      - cmake/**
+      - apps/launcher/electron-builder.cjs
+      - apps/launcher/linux/**
+      - scripts/station_host_sdk.sh
+      - scripts/wasmtime.sh
+  workflow_dispatch:
 
-concurrency:  # a newer push cancels the run before it on the same branch, main's included; a tag's (a release's) never is
+# A pull request's newer push cancels its older run. A running run of main is never cancelled (a newer push takes the
+# place of the one waiting), nor a tag's (a release's).
+concurrency:
   group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read  # the release job alone writes (the upload)
@@ -23,32 +35,7 @@ env:  # the commit a package is built from (cmake/commit.cmake): its container's
   PAPERBOAT_BUILD_COMMIT: ${{ github.sha }}
 
 jobs:
-  # A pull request builds and installs the packages only when what makes them changed (CMake and its install rules, the
-  # packaging scripts, the Launcher's packaging and dependencies, this workflow), or when it is labelled full-ci; macOS's
-  # also when the library's code under an __APPLE__ branch changed. main and every tag build them all, and ci builds and tests
-  # the code itself on every pull request.
-  changes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      linux: ${{ steps.c.outputs.linux }}
-      macos: ${{ steps.c.outputs.macos }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with: { fetch-depth: 2 }
-      - id: c
-        continue-on-error: true  # if it fails, its outputs are empty and the packages are built: never skipped by an error
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGING: "cmake,:(glob)**/CMakeLists.txt,scripts/station_host_sdk.sh,scripts/wasmtime.sh,scripts/changed.sh,apps/launcher/electron-builder.cjs,apps/launcher/linux,apps/launcher/electron,apps/launcher/scripts,package.json,:(glob)apps/*/package.json,:(glob)packages/*/package.json,package-lock.json,.github/workflows/package.yml"
-          # the macOS package's own scripts, the sandbox (macos-arm runs sandbox-test.sh), and the library's files with an
-          # __APPLE__ branch (grep -rl __APPLE__ src/lib; not the CLI's and the daemon's main.cpp, which nearly every change touches)
-          MACOS: ":(glob)scripts/macos-*,scripts/sandbox.sh,scripts/sandbox-test.sh,scripts/container-test.sh,tests/daemon.hpp,src/lib/paths.cpp,src/lib/posix.hpp,src/lib/backend_native.cpp,src/lib/process.cpp,src/lib/sandbox.cpp,src/lib/module_cache.cpp"
-        run: scripts/changed.sh "linux=$PACKAGING" "macos=$PACKAGING,$MACOS"
-
   rpm-x64:
-    needs: changes
-    if: needs.changes.outputs.linux != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
@@ -56,7 +43,8 @@ jobs:
       - run: dnf -y install git cmake ninja-build gcc-c++ rpm-build nodejs npm json-devel xz  # the system json: no download (pb#218)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .cache/station-host
           key: station-host-sdk-rpm-x64-${{ hashFiles('scripts/station_host_sdk.sh') }}
@@ -65,6 +53,11 @@ jobs:
         run: |
           JOBS=4 scripts/station_host_sdk.sh .cache/station-host --sdk-only > "$RUNNER_TEMP/station-host.args"
           echo "-DPAPERBOAT_WASMTIME=$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" >> "$RUNNER_TEMP/station-host.args"
+      - if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/station-host
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
       - run: |
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
@@ -178,8 +171,6 @@ jobs:
         with: { name: rpm-launcher-x64, path: apps/launcher/release/*.rpm }
 
   deb-x64:
-    needs: changes
-    if: needs.changes.outputs.linux != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -188,7 +179,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with: { node-version: 22, cache: npm }
       - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .cache/station-host
           key: station-host-sdk-deb-x64-${{ hashFiles('scripts/station_host_sdk.sh') }}
@@ -197,6 +189,11 @@ jobs:
         run: |
           JOBS=4 CXX=g++-14 CC=gcc-14 scripts/station_host_sdk.sh .cache/station-host --sdk-only > "$RUNNER_TEMP/station-host.args"
           echo "-DPAPERBOAT_WASMTIME=$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" >> "$RUNNER_TEMP/station-host.args"
+      - if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/station-host
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
       - run: |
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
@@ -297,8 +294,7 @@ jobs:
         with: { name: deb-launcher-x64, path: apps/launcher/release/*.deb }
 
   macos-arm:
-    needs: changes
-    if: needs.changes.outputs.macos != 'false'
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}  # macOS runners are few
     runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
     timeout-minutes: 45  # 14 to 20
     env:  # its two builds through ccache, kept between runs; a tag's (a release's) builds from nothing
@@ -312,13 +308,15 @@ jobs:
       - if: github.ref_type != 'tag'
         run: brew install ccache && echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
       - if: github.ref_type != 'tag'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-macos-arm-${{ github.sha }}
           restore-keys: ccache-macos-arm-
       - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      - id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .cache/station-host
           key: station-host-sdk-macos-arm-${{ hashFiles('scripts/station_host_sdk.sh') }}
@@ -327,6 +325,11 @@ jobs:
         run: |
           CMAKE_OSX_DEPLOYMENT_TARGET=14.0 JOBS=3 scripts/station_host_sdk.sh .cache/station-host --sdk-only > "$RUNNER_TEMP/station-host.args"
           echo "-DPAPERBOAT_WASMTIME=$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" >> "$RUNNER_TEMP/station-host.args"
+      - if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/station-host
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
       - run: |
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
@@ -381,6 +384,11 @@ jobs:
       - run: scripts/macos-finder-engines.sh  # with launchd's PATH, as from the Finder, it finds Homebrew's podman
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: macos-arm64, path: build/*.pkg }
+      - if: ${{ always() && github.ref == 'refs/heads/main' && steps.ccache.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
 
   macos-launcher-arm:
     needs: macos-arm  # the CLI's pkg first, as a user installs them
@@ -428,7 +436,7 @@ jobs:
 
   # a fork's tag runs everything up to here (the release gate tried on a test tag) and publishes nothing
   release:
-    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'paperboatlab/paperboat'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'paperboatlab/paperboat'
     needs: [rpm-x64, rpm-launcher-x64, deb-x64, deb-launcher-x64, macos-arm, macos-launcher-arm, journeys]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
