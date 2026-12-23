@@ -1,5 +1,6 @@
 // The pbr service's routes (docs/pbr/api.md): reading. Every answer is built here, whoever carries it.
 #include "changes.hpp"
+#include "find.hpp"
 #include "shared.hpp"
 #include "writes.hpp"
 
@@ -676,7 +677,7 @@ AwakeClock::time_point AwakeClock::now() noexcept {
 void Service::expire(AwakeClock::time_point now) { writes_->expire(now); }
 
 Service::Service(std::string version)
-    : version_(std::move(version)), writes_(std::make_unique<Writes>()), changes_(std::make_unique<Changes>()), spool_(paths::home() / "cache" / "pbr" / "spool") {
+    : version_(std::move(version)), writes_(std::make_unique<Writes>()), changes_(std::make_unique<Changes>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool") {
   std::random_device entropy;
   char nonce[9];
   std::snprintf(nonce, sizeof nonce, "%08x", entropy());
@@ -898,7 +899,8 @@ Response Service::route(const Request& r) {
   if (!get) missing("no route " + m + " " + route);
 
   // ---- not served yet ----
-  static const std::set<std::string> later = {"results/thin", "results/difference", "compare", "export", "find", "events"};
+  if (route == "find") return index_->find(the_root(), r, limits_, *writes_);
+  static const std::set<std::string> later = {"results/thin", "results/difference", "compare", "export", "events"};
   if (later.contains(route)) throw ApiError(501, "refused", "GET " + route + " is not served yet (paperboat#588, #589)");
 
   static const std::set<std::string> reads = {"head", "manifest", "parts", "check", "state", "edits", "part",
