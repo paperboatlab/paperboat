@@ -50,6 +50,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <regex>
@@ -80,7 +81,7 @@ struct Command {
   std::string id, name, args, desc, group;
   std::string app;  // the installed app it came with ("" for the platform's own)
   fs::path exec;    // that app's CLI, run with the words as typed
-  std::vector<std::string> alias, flags;
+  std::vector<std::string> alias, flags, also;
   bool tui = false;
 };
 
@@ -109,6 +110,8 @@ void add_commands(std::vector<Command>& out, const toml::table& t, const std::st
       for (const auto& x : *a) cmd.alias.push_back(*x.value<std::string>());
     if (const auto* a = c["flags"].as_array())
       for (const auto& x : *a) cmd.flags.push_back(*x.value<std::string>());
+    if (const auto* a = c["also"].as_array())
+      for (const auto& x : *a) cmd.also.push_back(*x.value<std::string>());
     out.push_back(std::move(cmd));
   }
 }
@@ -311,6 +314,34 @@ int run_app_command(const Command& c, const std::vector<std::string>& raw) {
 std::vector<toml::table> app_entries();
 bool no_build_here(const toml::table& e);
 std::string platform_words();
+
+// How many letters to add, drop or change to make one word the other (Levenshtein's distance).
+std::size_t letters_apart(std::string_view from, std::string_view to) {
+  std::vector<std::size_t> row(to.size() + 1);
+  std::iota(row.begin(), row.end(), std::size_t{0});
+  for (std::size_t i = 1; i <= from.size(); ++i) {
+    std::size_t diagonal = std::exchange(row[0], i);
+    for (std::size_t j = 1; j <= to.size(); ++j)
+      diagonal = std::exchange(row[j], std::min({row[j] + 1, row[j - 1] + 1, diagonal + std::size_t{from[i - 1] != to[j - 1]}}));
+  }
+  return row.back();
+}
+
+// A flag the command doesn't take is refused before anything is done, with the nearest it takes (pb#684: ignored, a
+// mistyped --dry-run installed for real). commands.toml says what it takes: its usage (`args`) and `also`; --json and
+// --socket are every command's. An app's command gets its words as typed.
+void refuse_unknown_flags(const Args& a) {
+  if (!a.cmd->exec.empty()) return;
+  std::set<std::string> takes(a.cmd->also.begin(), a.cmd->also.end());
+  takes.insert("--json");
+  static const std::regex kFlag("--[a-z][a-z-]*");
+  for (std::sregex_iterator it(a.cmd->args.begin(), a.cmd->args.end(), kFlag), end; it != end; ++it) takes.insert(it->str());
+  for (const auto& [flag, value] : a.opt) {
+    if (flag == "--socket" || takes.contains(flag)) continue;
+    const std::string typed = flag.substr(0, flag.find('=')), near = std::ranges::min(takes, {}, [&](const std::string& t) { return letters_apart(typed, t); });
+    throw say("paperboat.msg.unknown-flag", {{"command", a.cmd->name}, {"flag", flag}, {"near", near}}, 2);
+  }
+}
 
 // A word no command has: if an app in the registry adds it (apps.toml `commands`), say which to install.
 Failure unknown_command(const std::vector<std::string>& pos) {
@@ -9980,6 +10011,7 @@ int main(int argc, char** argv) {
       a.pos = words(a.cmd->name);
       return paperboat_help(a);
     }
+    refuse_unknown_flags(a);
     if (const auto offered = component_package_offer(a)) return *offered;
     if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
     const auto it = handlers().find(a.cmd->id);

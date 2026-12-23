@@ -52,6 +52,13 @@ meaning = "The command needs something it wasn't given."
 fix = "Run it again with what it names, as the usage line shows."
 
 [[message]]
+id = "paperboat.msg.unknown-flag"
+title = "{command} doesn't take {flag}, so nothing was done; the nearest it takes is {near}"
+params = { command = "the command", flag = "the flag as typed", near = "the flag it takes that is spelled most like it" }
+meaning = "The command was given a flag it doesn't have, often a typo: it stopped before doing anything."
+fix = "Run it again with the flag it names, or without; paperboat help <command> shows what it takes."
+
+[[message]]
 id = "paperboat.msg.usage"
 title = "usage: paperboat {command} {args}"
 params = { command = "the command", args = "its arguments" }
