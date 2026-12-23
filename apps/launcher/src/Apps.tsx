@@ -501,7 +501,7 @@ function AppCard({
           {a.runtimes.map(r => (
             <Tag key={r}>
               {/* in a narrow card the chip wraps between the runtime and what runs it */}
-              {runtimeTag(r, runtimes, order)
+              {runtimeTag(r, runtimes, order, remote ? "the server's" : undefined)
                 .split(/(?<=·) /)
                 .map((part, i) => (
                   <Fragment key={part}>
