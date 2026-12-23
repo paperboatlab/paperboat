@@ -16,7 +16,8 @@ A symptom, its cause and the fix. What a message says is in [Messages](reference
 | A package install is refused | It would change a package you have | Read the reason; remove or replace the other |
 | A matplotlib or plotly figure does not show | Python figures are not shown | Use a Julia cell with JulixPlot |
 | A Julia package is not found after install | The session still holds the old one | Restart the session |
-| A toolkit does not load after an app update | It was built for the old version | `paperboat package doctor --fix`, or remove and install it again |
+| A toolkit does not load after an app update | It was built for the old version | `paperboat package doctor --fix` |
+| The same, for a toolkit installed with Paperboat 0.5.0 | Its record has no app version, so neither the update nor doctor sees it | Remove its package and install it again |
 | A hub says *Can't find the folder* | The folder moved | **Find folder…** |
 | The Hubs window or **Connect to a hub…** is missing | Malachite is not installed | Install Malachite |
 | Install, stop and update are off | A remote hub is in use | **Disconnect (use this machine)** |

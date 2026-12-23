@@ -40,7 +40,7 @@ A change also shows in the Launcher's bell and in the terminal interface, wherev
 
 ## App updates and toolkits
 
-`paperboat app update` also installs again, for the new version of the app, the app packages of the kinds it hosts (Simplicial's toolkits), and says so for each. One it cannot install again is said with why. `paperboat package doctor` reports an app package installed for another version of its app, and `--fix` installs it again. An app package with no record of the app version it went in for is not reported: when a toolkit does not load, remove its package and install it again.
+`paperboat app update` also installs again, for the new version of the app, the app packages of the kinds it hosts (Simplicial's toolkits), and says so for each. One it cannot install again is said with why. `paperboat package doctor` reports an app package installed for another version of its app, and `--fix` installs it again. An app package with no record of the app version it went in for, such as a toolkit installed with Paperboat 0.5.0, is not installed again and not reported: when it does not load, remove its package and install it again.
 
 ## Adding a runtime package
 
