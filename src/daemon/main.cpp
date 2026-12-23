@@ -213,6 +213,8 @@ pid_t spawn_pbr(int child_end) {
   return r == 0 ? pid : -1;
 }
 
+void broadcast(const json& event);  // below, to every client that subscribed
+
 void watch_pbr(const std::atomic<bool>& stopping) {
   int failures = 0;
   while (!stopping) {
@@ -252,6 +254,8 @@ void watch_pbr(const std::atomic<bool>& stopping) {
         if (line.starts_with("clients ")) {
           g_pbr.clients = std::atoi(line.c_str() + 8);
           g_last_activity = now_s();
+        } else if (line.starts_with("event ")) {  // of a .pbr file it writes (docs/pbr/api.md 4)
+          if (const json event = json::parse(line.substr(6), nullptr, false); event.is_object()) broadcast(event);
         }
       }
     }

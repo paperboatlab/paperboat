@@ -148,7 +148,46 @@ std::function<void()> ReadOnlyProject::in_child() const {
   };
 }
 
+bool confine_self(const std::vector<fs::path>& write, const std::vector<fs::path>& read, std::string* why) {
+  if (ReadOnlyProject::mechanism(why).empty()) return false;
+  constexpr std::uint64_t kExecute = 1ull << 0, kReadFile = 1ull << 2, kReadDir = 1ull << 3;
+  std::uint64_t writes = kWriteFile | kRemoveDir | kRemoveFile | kMakeChar | kMakeDir | kMakeReg | kMakeSock | kMakeFifo |
+                         kMakeBlock | kMakeSym | kRefer;
+  if (abi() >= 3) writes |= kTruncate;
+  const std::uint64_t reads = kExecute | kReadFile | kReadDir, handled = reads | writes;
+  const std::uint64_t file_rights = handled & (kExecute | kReadFile | kWriteFile | kTruncate);  // all a file can be granted
+
+  const auto failed = [&](const char* what) {
+    if (why) *why = std::string("Landlock: ") + what + ": " + std::strerror(errno);
+    return false;
+  };
+  const RulesetAttr attr{handled};
+  const int ruleset = static_cast<int>(::syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0));
+  if (ruleset < 0) return failed("cannot create a ruleset");
+  const auto grant = [&](const fs::path& p, std::uint64_t rights) {
+    const int fd = ::open(p.c_str(), O_PATH | O_CLOEXEC);  // a link's target: these are the folders a person named
+    if (fd < 0) return;
+    struct stat st{};
+    if (::fstat(fd, &st) == 0) {
+      const PathBeneath rule{S_ISDIR(st.st_mode) ? rights : rights & file_rights, fd};
+      ::syscall(SYS_landlock_add_rule, ruleset, kRulePathBeneath, &rule, 0);
+    }
+    ::close(fd);
+  };
+  for (const auto& p : read) grant(p, reads);
+  for (const auto& p : write) grant(p, handled);
+  const bool done = ::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 && ::syscall(SYS_landlock_restrict_self, ruleset, 0) == 0;
+  if (!done) (void)failed("cannot restrict this process");
+  ::close(ruleset);
+  return done;
+}
+
 #elif defined(__APPLE__)
+
+bool confine_self(const std::vector<fs::path>&, const std::vector<fs::path>&, std::string* why) {
+  if (why) why->clear();
+  return false;
+}
 
 std::string ReadOnlyProject::mechanism(std::string* why) {
   std::error_code ec;
@@ -167,6 +206,11 @@ ReadOnlyProject::~ReadOnlyProject() = default;
 std::function<void()> ReadOnlyProject::in_child() const { return nullptr; }
 
 #else
+
+bool confine_self(const std::vector<fs::path>&, const std::vector<fs::path>&, std::string* why) {
+  if (why) why->clear();
+  return false;
+}
 
 std::string ReadOnlyProject::mechanism(std::string* why) {
   if (why) *why = "this system has no way to make a native process's project read-only";

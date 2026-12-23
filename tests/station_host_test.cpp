@@ -9,21 +9,26 @@
 #include <ixwebsocket/IXWebSocket.h>
 #include <nlohmann/json.hpp>
 
+#include <paperboat/pbr/results.hpp>
+
 #include <algorithm>
 #include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stop_token>
 #include <string>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -31,6 +36,7 @@
 #include <csignal>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "module_page.hpp"
@@ -46,9 +52,12 @@ namespace {
 
 const fs::path kHost = PAPERBOAT_STATION_BIN;
 const fs::path kModule = PAPERBOAT_TEST_STATION_MODULE, kDescriptor = PAPERBOAT_TEST_STATION_DESCRIPTOR;
+const fs::path kAbi2 = PAPERBOAT_TEST_ABI2_MODULE, kAbi2Descriptor = PAPERBOAT_TEST_ABI2_DESCRIPTOR;
 const fs::path kHungry = PAPERBOAT_TEST_HUNGRY_MODULE, kHungryDescriptor = PAPERBOAT_TEST_HUNGRY_DESCRIPTOR;
 const fs::path kNan = PAPERBOAT_TEST_NAN_MODULE, kNanDescriptor = PAPERBOAT_TEST_NAN_DESCRIPTOR;
 const fs::path kFiles = PAPERBOAT_TEST_FILES_MODULE, kFilesDescriptor = PAPERBOAT_TEST_FILES_DESCRIPTOR;
+const fs::path kPageData = PAPERBOAT_TEST_PAGE_DATA_MODULE, kPageDataDescriptor = PAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR;
+const fs::path kAbi3 = PAPERBOAT_TEST_ABI3_MODULE, kAbi3Descriptor = PAPERBOAT_TEST_ABI3_DESCRIPTOR;
 
 // A home of the test's own: the precompile cache goes there, never in the user's
 fs::path home() {
@@ -60,6 +69,48 @@ fs::path home() {
   return h;
 }
 std::vector<std::pair<std::string, std::string>> env() { return {{"PAPERBOAT_HOME", home().string()}}; }
+
+void write_series(const fs::path& path, const std::vector<double>& times, const std::vector<double>& first,
+                  const std::vector<double>& second) {
+  REQUIRE(times.size() == first.size());
+  REQUIRE(times.size() == second.size());
+  paperboat::pbr::Value manifest;
+  paperboat::pbr::Value results;
+  paperboat::pbr::Value signal;
+  signal.set("id", "u");
+  signal.set("table", "main");
+  signal.set("shape", paperboat::pbr::Value::array({paperboat::pbr::Value(std::int64_t{2})}));
+  signal.set("interpolation", "hold");
+  results.set("signal", paperboat::pbr::Value::array({signal}));
+  manifest.set("results", results);
+  paperboat::pbr::ResultsWriter writer(path, manifest);
+  const auto column = [](const std::string& id, const std::vector<double>& values) {
+    std::vector<paperboat::pbr::Datum> out;
+    for (double x : values) out.emplace_back(x);
+    return paperboat::pbr::Column{.id = id, .values = std::move(out)};
+  };
+  writer.table("main", {column("t", times), column("u[1]", first), column("u[2]", second)});
+  writer.close(paperboat::pbr::Form::zip);
+}
+
+TEST_CASE("station-host PBR fixtures round-trip through the linked SDK reader") {
+  const fs::path file = home() / "pbr-fixture.pbr";
+  write_series(file, {0, 0, 1}, {1, 2, 3}, {11, 22, 33});
+  const paperboat::pbr::Results result = paperboat::pbr::Results::open(file);
+  REQUIRE(result.signal("u"));
+  const paperboat::pbr::Series series = result.series("u");
+  REQUIRE(series.t.size() == 3);
+  CHECK(series.t[0] == 0.0);
+  CHECK(series.t[1] == 0.0);
+  CHECK(series.t[2] == 1.0);
+  REQUIRE(series.value.size() == 3);
+  CHECK(std::get<double>(series.value[1][0]) == 2.0);
+}
+
+// A From series block's params for write_series's signal: two columns, a port each
+json from_u(const std::string& file) {
+  return {{"file", file}, {"signal", "u"}, {"form", "columns"}, {"columns", "first, second"}};
+}
 
 std::vector<json> lines(const std::string& text) {
   std::vector<json> out;
@@ -75,10 +126,13 @@ std::vector<json> of_type(const std::vector<json>& messages, const std::string& 
   return out;
 }
 
-paperboat::ProcessResult headless(const fs::path& module, const fs::path& descriptor, std::vector<std::string> more = {}) {
+paperboat::ProcessResult headless(const fs::path& module, const fs::path& descriptor, std::vector<std::string> more = {},
+                                  const std::vector<std::pair<std::string, std::string>>& vars = {}) {
   std::vector<std::string> args = {kHost.string(), "--module", module.string(), "--descriptor", descriptor.string(), "--run"};
   args.insert(args.end(), more.begin(), more.end());
-  return ProcessRunner::run_sync(args, {}, env(), std::chrono::seconds(60));
+  auto e = env();
+  e.insert(e.end(), vars.begin(), vars.end());
+  return ProcessRunner::run_sync(args, {}, e, std::chrono::seconds(60));
 }
 
 // The protocol's client, as the page is: every message it got, samples unbatched (a `signals` message's list)
@@ -89,9 +143,10 @@ struct Client {
   std::vector<json> messages;
   bool open = false;
 
-  explicit Client(int port) {
+  explicit Client(int port, const std::string& token = "") {
     ws.setUrl("ws://127.0.0.1:" + std::to_string(port) + "/");
     ws.disableAutomaticReconnection();
+    if (!token.empty()) ws.setExtraHeaders({{"X-Paperboat-Station-Token", token}});  // a shared station's
     ws.setOnMessageCallback([this](const ix::WebSocketMessagePtr& m) {
       std::lock_guard lock(mutex);
       if (m->type == ix::WebSocketMessageType::Open) open = true;
@@ -161,9 +216,9 @@ struct Live {
     if (pid > 0) ProcessRunner::kill_pid(pid);
   }
   // A client connected once the host listens
-  std::unique_ptr<Client> connect() {
+  std::unique_ptr<Client> connect(const std::string& token = "") {
     for (int i = 0; i < 150; ++i) {  // 30 s: a busy runner compiles the module first
-      auto c = std::make_unique<Client>(port);
+      auto c = std::make_unique<Client>(port, token);
       c->ws.start();
       {
         std::unique_lock lock(c->mutex);
@@ -395,6 +450,368 @@ TEST_CASE("every NaN a module records reaches the Records sink canonical, a numb
   CHECK(bits(station::canonical(1.5)) == bits(1.5));
 }
 
+TEST_CASE("paperboat-station stages PBR inputs on the page before synchronous runs") {
+  namespace station = paperboat::station;
+  struct Seen {
+    std::string node, port;
+    double t, value;
+  };
+  const auto run = [](paperboat::core::Page& page, const json& graph) {
+    std::vector<Seen> samples;
+    std::vector<json> messages;
+    const paperboat::core::Records records = [&](std::span<const paperboat::core::Sample> batch) {
+      for (const auto& sample : batch)
+        if (const auto* value = std::get_if<double>(&sample.v))
+          samples.push_back({std::string(sample.node), std::string(sample.port), sample.t, *value});
+    };
+    std::stop_source stop;
+    const json station = page.info().station.is_null() ? json{{"objects", json::array()}} : page.info().station;
+    const std::string status = page.run("series-test", graph, station, page.info().variables, json::object(), [&](const json& message) { messages.push_back(message); }, records, {.paced = false}, stop.get_token());
+    return std::tuple(status, samples, messages);
+  };
+  const auto first_at = [](const std::vector<Seen>& samples, const std::string& node) -> std::optional<double> {
+    for (const auto& sample : samples)
+      if (sample.node == node && sample.port == "a" && sample.t == 0.0) return sample.value;
+    return std::nullopt;
+  };
+  const fs::path area = home() / "page-series";
+  const fs::path project_flow = area / "hub" / "project" / "flows";
+  const fs::path independent_cwd = area / "unrelated-working-directory";
+  fs::create_directories(project_flow);
+  fs::create_directories(independent_cwd);
+  const fs::path input = project_flow / "input.pbr", second = project_flow / "second.pbr";
+  write_series(input, {0, 0, 1}, {1, 2, 3}, {11, 22, 33});
+  write_series(second, {0, 0, 1}, {10, 20, 30}, {110, 220, 330});
+  const json graph = {{"flow_dir", project_flow.string()},
+                      {"nodes", {{{"id", "source-a"}, {"type", "from_series"}, {"params", from_u("input.pbr")}}, {{"id", "source-b"}, {"type", "from_series"}, {"params", from_u("second.pbr")}}, {{"id", "other-file-block"}, {"type", "probe"}, {"params", {{"file", "missing.pbr"}, {"signal", "u"}}}}, {{"id", "scope-a"}, {"type", "scope"}}, {{"id", "scope-b"}, {"type", "scope"}}}},
+                      {"edges", {{{"from", {"source-a", "first"}}, {"to", {"scope-a", "a"}}}, {{"from", {"source-b", "first"}}, {"to", {"scope-b", "a"}}}}}};
+  const json no_input_graph = {{"nodes", {{{"id", "source-a"}, {"type", "probe"}}, {{"id", "source-b"}, {"type", "probe"}}, {{"id", "scope-a"}, {"type", "scope"}}, {{"id", "scope-b"}, {"type", "scope"}}}},
+                               {"edges", {{{"from", {"source-a", "y"}}, {"to", {"scope-a", "a"}}}, {{"from", {"source-b", "y"}}, {"to", {"scope-b", "a"}}}}}};
+
+  // Released ABI 2 and ABI 3 modules without pb_page_data still run without input. Both fail clearly before a run when data is requested.
+  for (const auto& [module_file, descriptor] : {std::pair{kAbi2, kAbi2Descriptor}, std::pair{kAbi3, kAbi3Descriptor}}) {
+    const station::StationModule module = station::load(module_file, descriptor, home() / "modules");
+    const auto page = station::module_page(module, {});
+    auto [plain_status, plain_samples, plain_messages] = run(*page, page->hello().graph);
+    INFO(json(plain_messages).dump());
+    CHECK(plain_status == "done");
+    auto [refused_status, refused_samples, refused_messages] = run(*page, graph);
+    INFO(json(refused_messages).dump());
+    CHECK(refused_status == "failed");
+    REQUIRE_FALSE(of_type(refused_messages, "run.finished").empty());
+    CHECK_THAT(of_type(refused_messages, "run.finished").back().value("error", ""),
+               ContainsSubstring("pb_page_data") && ContainsSubstring("ABI 3"));
+  }
+
+  const fs::path original_cwd = fs::current_path();
+  struct RestoreCwd {
+    fs::path original;
+    ~RestoreCwd() { fs::current_path(original); }
+  } restore{original_cwd};
+  fs::current_path(independent_cwd);
+  const station::StationModule module = station::load(kPageData, kPageDataDescriptor, home() / "modules");
+  const auto page = station::module_page(module, {});
+  auto [status, samples, messages] = run(*page, graph);
+  INFO(json(messages).dump());
+  REQUIRE(status == "done");
+  CHECK(first_at(samples, "scope-a") == 2.0);  // first sample is the right side of the duplicate timestamp
+  CHECK(first_at(samples, "scope-b") == 20.0);
+
+  // The graph is unchanged; changed data on retry must reach the same loaded module and replace the old batch.
+  write_series(input, {0, 1}, {9, 10}, {90, 100});
+  auto [retry_status, retry_samples, retry_messages] = run(*page, graph);
+  INFO(json(retry_messages).dump());
+  REQUIRE(retry_status == "done");
+  CHECK(first_at(retry_samples, "scope-a") == 9.0);
+  CHECK(first_at(retry_samples, "scope-b") == 20.0);
+
+  // The file and the signal may be station variables, as any block's params (#36)
+  {
+    json bound = graph;
+    bound["nodes"][0]["params"]["file"] = {{"var", "recording"}};
+    bound["nodes"][0]["params"]["signal"] = {{"var", "picked"}};
+    const json variables = {{{"name", "recording"}, {"type", "file"}, {"value", "second.pbr"}},
+                            {{"name", "picked"}, {"type", "text"}, {"value", "u"}}};
+    std::vector<double> at_scope_a;
+    std::vector<json> said;
+    const paperboat::core::Records records = [&](std::span<const paperboat::core::Sample> batch) {
+      for (const auto& sample : batch)
+        if (sample.node == "scope-a" && sample.port == "a")
+          if (const auto* value = std::get_if<double>(&sample.v)) at_scope_a.push_back(*value);
+    };
+    std::stop_source stop;
+    const std::string ended = page->run("series-variable", bound, json{{"objects", json::array()}}, variables, json::object(), [&](const json& message) { said.push_back(message); }, records, {.paced = false}, stop.get_token());
+    INFO(json(said).dump());
+    REQUIRE(ended == "done");
+    REQUIRE_FALSE(at_scope_a.empty());
+    CHECK(at_scope_a.front() == 20.0);
+  }
+
+  // A second source failure after the first was staged must discard the whole pending batch.
+  json missing_file = graph;
+  missing_file["nodes"][1]["params"]["file"] = "missing.pbr";
+  auto [file_status, file_samples, file_messages] = run(*page, missing_file);
+  CHECK(file_status == "failed");
+  REQUIRE_FALSE(of_type(file_messages, "run.finished").empty());
+  const std::string file_error = of_type(file_messages, "run.finished").back().value("error", "");
+  CHECK_THAT(file_error, ContainsSubstring("missing.pbr") && ContainsSubstring("u"));
+  auto [clean_status, clean_samples, clean_messages] = run(*page, no_input_graph);
+  INFO(json(clean_messages).dump());
+  REQUIRE(clean_status == "done");
+  CHECK(first_at(clean_samples, "scope-a") == 0.0);
+  CHECK(first_at(clean_samples, "scope-b") == 0.0);
+
+  json missing_signal = graph;
+  missing_signal["nodes"][0]["params"]["signal"] = "absent";
+  auto [signal_status, signal_samples, signal_messages] = run(*page, missing_signal);
+  CHECK(signal_status == "failed");
+  REQUIRE_FALSE(of_type(signal_messages, "run.finished").empty());
+  const std::string signal_error = of_type(signal_messages, "run.finished").back().value("error", "");
+  CHECK_THAT(signal_error, ContainsSubstring("input.pbr") && ContainsSubstring("absent"));
+
+  json absolute_file = graph;
+  absolute_file["nodes"][0]["params"]["file"] = input.string();
+  auto [absolute_status, absolute_samples, absolute_messages] = run(*page, absolute_file);
+  CHECK(absolute_status == "failed");
+  REQUIRE_FALSE(of_type(absolute_messages, "run.finished").empty());
+  CHECK_THAT(of_type(absolute_messages, "run.finished").back().value("error", ""),
+             ContainsSubstring(input.string()) && ContainsSubstring("u"));
+
+  // A descriptor starter has no saved-flow folder; its file remains relative to the station descriptor.
+  const fs::path fallback_dir = area / "station";
+  fs::create_directories(fallback_dir);
+  std::ifstream descriptor_in(kPageDataDescriptor, std::ios::binary);
+  std::ofstream(fallback_dir / "descriptor.toml", std::ios::binary)
+      << std::string(std::istreambuf_iterator<char>(descriptor_in), std::istreambuf_iterator<char>());
+  write_series(fallback_dir / "starter.pbr", {0, 1}, {7, 8}, {70, 80});
+  const station::StationModule fallback_module = station::load(kPageData, fallback_dir / "descriptor.toml", home() / "modules");
+  const auto fallback_page = station::module_page(fallback_module, {});
+  const json fallback_graph = {{"nodes", {{{"id", "source"}, {"type", "from_series"}, {"params", from_u("starter.pbr")}}, {{"id", "scope"}, {"type", "scope"}}}},
+                               {"edges", {{{"from", {"source", "first"}}, {"to", {"scope", "a"}}}}}};
+  auto [fallback_status, fallback_samples, fallback_messages] = run(*fallback_page, fallback_graph);
+  INFO(json(fallback_messages).dump());
+  REQUIRE(fallback_status == "done");
+  CHECK(first_at(fallback_samples, "scope") == 7.0);
+
+  // The host frees its allocated input buffers after each copy; repeated use of the same graph stays healthy.
+  for (int i = 0; i < 32; ++i) {
+    auto [again, again_samples, again_messages] = run(*page, graph);
+    INFO(json(again_messages).dump());
+    REQUIRE(again == "done");
+    CHECK(first_at(again_samples, "scope-a") == 9.0);
+  }
+}
+
+TEST_CASE("paperboat-station reports exact PBR source metadata into the run results") {
+  const fs::path area = home() / "page-series-results";
+  const fs::path station_dir = area / "station";
+  fs::create_directories(station_dir);
+  std::ifstream original_descriptor(kPageDataDescriptor, std::ios::binary);
+  const std::string descriptor{std::istreambuf_iterator<char>(original_descriptor), std::istreambuf_iterator<char>()};
+  const fs::path descriptor_path = station_dir / "descriptor.toml";
+  std::ofstream(descriptor_path, std::ios::binary) << descriptor;
+  const fs::path input = station_dir / "input.pbr";
+  const fs::path second = station_dir / "second.pbr";
+  write_series(input, {0, 0, 1}, {1, 2, 3}, {11, 22, 33});
+  write_series(second, {0, 1}, {10, 20}, {110, 220});
+
+  const char* old_home = std::getenv("PAPERBOAT_HOME");
+  const std::optional<std::string> saved_home = old_home ? std::optional<std::string>(old_home) : std::nullopt;
+  ::setenv("PAPERBOAT_HOME", home().c_str(), 1);
+  struct RestoreHome {
+    std::optional<std::string> value;
+    ~RestoreHome() {
+      if (value) ::setenv("PAPERBOAT_HOME", value->c_str(), 1);
+      else ::unsetenv("PAPERBOAT_HOME");
+    }
+  } restore{saved_home};
+
+  const auto expected = [&](const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return std::pair(bytes.size(), "sha256:" + paperboat::pbr::sha256_hex(bytes));
+  };
+  // each From series' file, once, under the name the results give it; `first` is the one whose hash comes back
+  using Named = std::vector<std::pair<std::string, fs::path>>;
+  const Named unsaved = {{"input.pbr", input}, {"second.pbr", second}};
+  const auto check_result = [&](const fs::path& file, const Named& read) {
+    const paperboat::pbr::Results saved = paperboat::pbr::Results::open(file);
+    const paperboat::pbr::Value* sources = saved.manifest().find("source");
+    REQUIRE(sources);
+    std::vector<const paperboat::pbr::Value*> data_sources;
+    for (const auto& entry : sources->items())
+      if (entry.string_or("role") == "data") data_sources.push_back(&entry);
+    REQUIRE(data_sources.size() == 2);  // the same PBR used twice is one saved source
+    const auto source = [&](const std::string& path) -> const paperboat::pbr::Value* {
+      for (const auto* entry : data_sources)
+        if (entry->string_or("path") == path) return entry;
+      return nullptr;
+    };
+    for (const auto& [relative, source_file] : read) {
+      const auto* entry = source(relative);
+      REQUIRE(entry);
+      const auto [bytes, hash] = expected(source_file);
+      CHECK(entry->at("bytes").as_int() == static_cast<std::int64_t>(bytes));
+      CHECK(entry->string_or("sha256") == hash);
+    }
+    return source(read.front().first)->string_or("sha256");
+  };
+  const auto result_path = [](const json& message) {
+    return home() / "cache" / "simplicial" / "runs" / message.at("results").at("spool").get<std::string>();
+  };
+
+  const auto newest_result = [] {
+    const fs::path root = home() / "cache" / "simplicial" / "runs";
+    fs::path newest;
+    fs::file_time_type newest_time = fs::file_time_type::min();
+    for (const auto& entry : fs::directory_iterator(root)) {
+      if (!entry.is_directory()) continue;
+      const fs::path manifest = entry.path() / "manifest.toml";
+      if (!fs::is_regular_file(manifest)) continue;
+      const auto written = fs::last_write_time(manifest);
+      if (written > newest_time) {
+        newest = entry.path();
+        newest_time = written;
+      }
+    }
+    return newest;
+  };
+  const auto headless_run = [&] {
+    const paperboat::ProcessResult run = headless(kPageData, descriptor_path);
+    return std::pair(run.exit_code, newest_result());
+  };
+  const auto [headless_status, headless_results_path] = headless_run();
+  CHECK(headless_status == 0);
+  const std::string original_hash = check_result(headless_results_path, unsaved);
+
+  // A changed file in the same graph must produce a new exact source hash on the next run.
+  write_series(input, {0, 1}, {9, 10}, {90, 100});
+  const auto [changed_status, changed_results_path] = headless_run();
+  CHECK(changed_status == 0);
+  CHECK(check_result(changed_results_path, unsaved) != original_hash);
+
+  fs::remove(second);
+  const auto [missing_status, missing_results_path] = headless_run();
+  CHECK(missing_status == 1);
+  const paperboat::pbr::Results missing_results = paperboat::pbr::Results::open(missing_results_path);
+  const paperboat::pbr::Value* missing_sources = missing_results.manifest().find("source");
+  std::size_t missing_data_sources = 0;
+  if (missing_sources)
+    for (const auto& entry : missing_sources->items())
+      if (entry.string_or("role") == "data") ++missing_data_sources;
+  CHECK(missing_data_sources == 0);
+  write_series(second, {0, 1}, {10, 20}, {110, 220});
+
+  // The live Session path uses the same loaded module and writes its sources before run.finished.
+  Live host(kPageData, descriptor_path);
+  auto client = host.connect();
+  REQUIRE(client->wait_for("graph.load"));
+  const json graph = of_type(client->all(), "graph.load").back().at("graph");
+  client->ws.send(json({{"type", "graph.run"}, {"graph", graph}, {"settings", json::object()}}).dump());
+  REQUIRE(client->wait_for("run.finished", std::chrono::seconds(60)));
+  const auto session_finished = of_type(client->all(), "run.finished");
+  REQUIRE_FALSE(session_finished.empty());
+  check_result(result_path(session_finished.back()), unsaved);
+  client->ws.stop();
+
+  // A saved flow in a hub: its files are named from the hub, headless and in a session
+  const fs::path hub = area / "hub";
+  fs::create_directories(hub / ".paperboat");
+  fs::create_directories(hub / "flows");
+  fs::create_directories(hub / "data");
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "";
+  write_series(hub / "data" / "input.pbr", {0, 0, 1}, {1, 2, 3}, {11, 22, 33});
+  write_series(hub / "data" / "second.pbr", {0, 1}, {10, 20}, {110, 220});
+  const Named saved = {{"data/input.pbr", hub / "data" / "input.pbr"}, {"data/second.pbr", hub / "data" / "second.pbr"}};
+  const auto flow_reading = [](const std::string& folder) {
+    const auto block = [](const std::string& id, const std::string& type, const json& params) {
+      return json{{"id", id}, {"type", type}, {"pos", {0, 0}}, {"params", params}};
+    };
+    json edges = json::array();
+    json nodes = json::array({block("source-a", "from_series", from_u(folder + "input.pbr")),
+                              block("source-b", "from_series", from_u(folder + "second.pbr")),
+                              block("source-c", "from_series", from_u(folder + "input.pbr")),
+                              block("other-file-block", "probe", {{"file", "missing.pbr"}, {"signal", "u"}})});
+    for (const std::string name : {"a", "b", "c"}) {
+      nodes.push_back(block("scope-" + name, "scope", json::object()));
+      edges.push_back({{"from", {"source-" + name, "first"}}, {"to", {"scope-" + name, "a"}}});
+    }
+    return json{{"flow", "signal"}, {"nodes", nodes}, {"edges", edges}};
+  };
+  const auto save = [&](const std::string& name, const json& flow) {
+    const fs::path psf = hub / "flows" / name;
+    std::ofstream(psf) << json({{"paperboat", 1}, {"flow", flow}}).dump(2) << '\n';
+    return psf.string();
+  };
+  const std::string flow_file = save("series.psf", flow_reading("../data/"));
+  const auto saved_headless = headless(kPageData, descriptor_path, {"--psf", flow_file});
+  INFO(saved_headless.stdout_text + saved_headless.stderr_text);
+  CHECK(saved_headless.exit_code == 0);
+  check_result(newest_result(), saved);
+
+  Live hosted(kPageData, descriptor_path);
+  auto page = hosted.connect();
+  REQUIRE(page->wait_for("graph.load"));
+  page->ws.send(json({{"type", "graph.run"}, {"graph", flow_reading("../data/")}, {"flow_file", flow_file}, {"settings", json::object()}})
+                    .dump());
+  REQUIRE(page->wait_for("run.finished", std::chrono::seconds(60)));
+  const auto page_finished = of_type(page->all(), "run.finished");
+  REQUIRE_FALSE(page_finished.empty());
+  check_result(result_path(page_finished.back()), saved);
+  page->ws.stop();
+
+  // Outside the hub: refused, whether or not there is a file there
+  for (const char* outside : {"../../station/", "../../nowhere/"}) {
+    const auto refused = headless(kPageData, descriptor_path, {"--psf", save("outside.psf", flow_reading(outside))});
+    INFO(refused.stdout_text + refused.stderr_text);
+    CHECK(refused.exit_code == 1);
+    CHECK_THAT(refused.stdout_text, ContainsSubstring("must be in the hub"));
+  }
+  // A shared station reads inside the folder it is told it shares, whatever the flow's folder says
+  const auto shared = [&](const std::string& root) {
+    std::vector<std::pair<std::string, std::string>> vars = {{"PAPERBOAT_STATION_TOKEN", "test"}};
+    if (!root.empty()) vars.emplace_back("PAPERBOAT_STATION_ROOT", root);
+    return headless(kPageData, descriptor_path, {"--psf", flow_file}, vars);
+  };
+  CHECK(shared(hub.string()).exit_code == 0);
+  const auto narrower = shared((hub / "flows").string());
+  CHECK(narrower.exit_code == 1);
+  CHECK_THAT(narrower.stdout_text, ContainsSubstring("must be in the hub"));
+  CHECK(shared("").exit_code == 1);
+
+  // A person there names the flow's folder. Outside the shared one, a folder that is there and one that is not get the
+  // same answer
+  fs::create_directories(area / "elsewhere");
+  Live guests(kPageData, descriptor_path, {{"PAPERBOAT_STATION_TOKEN", "test"}, {"PAPERBOAT_STATION_ROOT", hub.string()}});
+  const auto answer = [&](const fs::path& folder) {
+    auto guest = guests.connect("test");
+    REQUIRE(guest->wait_for("graph.load"));
+    guest->ws.send(json({{"type", "graph.run"},
+                         {"graph", flow_reading("")},
+                         {"flow_file", (folder / "flow.psf").string()},
+                         {"settings", json::object()}})
+                       .dump());
+    REQUIRE(guest->wait_for("run.finished", std::chrono::seconds(60)));
+    const std::string error = of_type(guest->all(), "run.finished").back().value("error", "");
+    guest->ws.stop();
+    return error;
+  };
+  const std::string there = answer(area / "elsewhere");
+  CHECK_THAT(there, ContainsSubstring("must be in the hub"));
+  CHECK(answer(area / "nowhere") == there);
+}
+
+TEST_CASE("the copy of a recording a run reads is in a folder its owner alone can read") {
+  const fs::path recording = home() / "private-copy.pbr";
+  write_series(recording, {0, 1}, {1, 2}, {3, 4});
+  const mode_t before = ::umask(022);  // whatever the runner's, one that would leave a new folder open to others
+  const paperboat::station::SeriesSnapshot copy = paperboat::station::snapshot_series_source(recording);
+  ::umask(before);
+  CHECK(fs::is_regular_file(copy.path));
+  CHECK(copy.path.parent_path() == copy.root);
+  CHECK(fs::status(copy.root).permissions() == fs::perms::owner_all);
+}
+
 TEST_CASE("a sample's node and port stay good while the run lasts, and its series is its (node, port) (pb#473)") {
   // core::Sample's node and port are views (simplicial#410): good until the run ends, not only in the call that gave
   // them. This sink keeps each call's first sample and reads every one it kept at each later call: a host that let a
@@ -439,6 +856,61 @@ TEST_CASE("a sample's node and port stay good while the run lasts, and its serie
   CHECK(series.begin()->first == 0);
   CHECK(series.rbegin()->first == series.size() - 1);
   CHECK(series.at(all.front().series).first == "scope");
+}
+
+TEST_CASE("paperboat-station reads neither a descriptor nor a module through a link out of the station's folder") {
+  const fs::path lab = home() / "links-out", far = lab / "far";
+  fs::create_directories(far);
+  fs::copy_file(kDescriptor, far / "descriptor.toml");
+  fs::copy_file(kModule, far / "station.wasm");
+  const auto station = [&](const std::string& name) {
+    const fs::path dir = lab / name;
+    fs::create_directories(dir / "build-wasm");
+    std::ofstream(dir / "station.toml") << "[station]\n";
+    fs::copy_file(kDescriptor, dir / "descriptor.toml");
+    fs::copy_file(kModule, dir / "build-wasm" / "station.wasm");
+    return dir;
+  };
+  const auto refused = [&](const fs::path& module, const fs::path& descriptor, const fs::path& link) {
+    const auto r = headless(module, descriptor);
+    INFO(r.stdout_text + r.stderr_text);
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(link.string() + " is a link that leads out of the station's folder"));
+    CHECK(of_type(lines(r.stdout_text), "signal").empty());
+  };
+  {
+    const fs::path dir = station("descriptor");
+    fs::remove(dir / "descriptor.toml");
+    fs::create_symlink(far / "descriptor.toml", dir / "descriptor.toml");
+    refused(dir / "build-wasm" / "station.wasm", dir / "descriptor.toml", dir / "descriptor.toml");
+  }
+  {  // a descriptor in a folder of its own, that folder the link: the station's is the one with station.toml
+    const fs::path dir = station("folder");
+    fs::create_directory_symlink(far, dir / "cfg");
+    refused(dir / "build-wasm" / "station.wasm", dir / "cfg" / "descriptor.toml", dir / "cfg");
+  }
+  {
+    const fs::path dir = station("build-wasm");
+    fs::remove_all(dir / "build-wasm");
+    fs::create_directory_symlink(far, dir / "build-wasm");
+    refused(dir / "build-wasm" / "station.wasm", dir / "descriptor.toml", dir / "build-wasm");
+  }
+  {
+    const fs::path dir = station("module");
+    fs::remove(dir / "build-wasm" / "station.wasm");
+    fs::create_symlink(far / "station.wasm", dir / "build-wasm" / "station.wasm");
+    refused(dir / "build-wasm" / "station.wasm", dir / "descriptor.toml", dir / "build-wasm" / "station.wasm");
+  }
+  // links that stay in the folder are followed; a module kept elsewhere (a read-only station's) runs
+  const fs::path dir = station("inside");
+  fs::create_directories(dir / "parts");
+  fs::rename(dir / "descriptor.toml", dir / "parts" / "descriptor.toml");
+  fs::create_symlink("parts/descriptor.toml", dir / "descriptor.toml");
+  for (const fs::path& module : {dir / "build-wasm" / "station.wasm", far / "station.wasm"}) {
+    const auto r = headless(module, dir / "descriptor.toml");
+    INFO(r.stdout_text + r.stderr_text);
+    CHECK(r.exit_code == 0);
+  }
 }
 
 TEST_CASE("a module reads its station's folder and writes its output/, nothing else (pb#392)") {

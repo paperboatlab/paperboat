@@ -124,10 +124,10 @@ answers 422 `version`.
 
 | Route | Answers |
 | --- | --- |
-| `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range`, its hash checked as it streams (`Paperboat-Hash` trailer) |
+| `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range` (one range; several get the whole part), its hash checked as it streams (`Paperboat-Hash` trailer) |
 | `GET results/signals?path=` | `{ tables: [{ id, kind, unit, rows, first, last }], signals: [{ id, name, unit, display_unit, path, description, type, shape, columns, interpolation, table }] }`: `first` and `last` are the table's first and last `t` (`null` for no rows), `columns` the signal's column ids (element columns of a vector or matrix, in order) |
 | `GET results/rows?path=&table=&columns=&from=&to=&rows=&as=` | the exact rows of a table, `t` always first, then `columns` (comma-separated ids, default all): `from`/`to` an inclusive time range, or `rows=a-b` the rows `a` up to `b` (0-based); `as=columns` (default) or `csv` |
-| `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned |
+| `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned. `buckets` is required; `from` and `to` are the table's first and last `t` when not given. A NaN can be a bucket's first or last sample, never its lowest or highest; a text column is not thinned; a column with nothing in the range answers one frame of 0 rows |
 | `GET results/at?path=&t=&columns=&side=` | `{ t, values: { <column id>: value } }`: each column's value at `t` by its signal's interpolation (`linear`, `hold`; `none` only on a sample); `null` outside the table's `t`; at an event's two rows `side=left` or `right` (default) |
 | `GET results/records?path=&part=&offset=&limit=` | `{ part, rows: [object], next }` for `events.csv`, `parameters.csv` or `log.csv`: each row an object by column (`t` a number, the rest as the file's cells, missing `null`); `next` the offset of the next page or `null` |
 | `GET sources?path=` | `{ sources: [{ path, role, sha256, bytes, copied, state: "current"\|"stale"\|"missing" }] }`: each `[[source]]`, `copied` the path of its copy or `null` (read it with `part`) |
@@ -138,19 +138,40 @@ Views, the title, the solver and the run come with `manifest`.
 
 | Route | Does |
 | --- | --- |
-| `POST write` | starts a file: `{ kind, manifest, path \| name + dir, auto, spool }`. `manifest` is what the caller gives (container.md and the kind's spec: no `format`, `kind`, versions, `state`, `[[part]]`); `name` makes the kit's naming rule, `<name> YYYY-MM-DD HH-MM.pbr` in local time, ` (2)` after the stem when taken (owner's answer, 2026-12-14), under `runs/` unless `dir` says; `auto` sets `origin.saved = "auto"`, and a caller saving on the user's behalf gives `origin.saved = "user"` in `manifest` (the service adds no `saved` of its own); `spool: "<app>"` writes to that app's kept runs instead of a root. Answers `{ id, path, root }`; the file is the folder form `.<name>.writing/` (container.md 1.6) |
+| `POST write` | starts a file: `{ kind, manifest, path \| name + dir, auto, spool, keep }`. `manifest` is what the caller gives (container.md and the kind's spec: no `format`, `kind`, versions, `state`, `[[part]]`); `name` makes the kit's naming rule, `<name> YYYY-MM-DD HH-MM.pbr` in local time, ` (2)` after the stem when taken (owner's answer, 2026-12-14), under `runs/` unless `dir` says; `auto` sets `origin.saved = "auto"`, and a caller saving on the user's behalf gives `origin.saved = "user"` in `manifest` (the service adds no `saved` of its own); `spool: "<app>"` writes to that app's kept runs instead of a root (`root` is then not given). Answers `{ id, path, root }`; the file is the folder form `.<name>.writing/` (container.md 1.6) |
 | `PUT write/{id}/part?part=&type=&role=` | a whole part, its bytes the body |
 | `POST write/{id}/append?part=` | bytes appended to a text part |
 | `POST write/{id}/source?from=&role=` | the service copies a file from the root itself: its hash, size, media type and the kind's `copy_limit`; a page never uploads a source |
 | `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries] }`; then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer |
 | `POST write/{id}/results/events`, `POST write/{id}/results/parameters`, `POST write/{id}/results/log` | `{ rows: [object] }`, as `records` gives them; the log is kept as container.md 4.5 says, with secrets removed (4.2) |
 | `POST write/{id}/finish` | `{ manifest }` the last changes (the run's status and times, views, title); then every hash, the canonical manifest, the zip, one rename; then the retention rule. Answers the head |
-| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped` |
+| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), so a writer whose run makes nothing through a long step sends one in time; the time the computer sleeps does not count |
+
+A write and its id belong to the root it was started in.
+
+- `POST write` requires `manifest.origin.app`. In a `name`, what a path may not hold becomes `-`. A file already at
+  `path` stays as it is until `finish` replaces it; a path being written, or holding a stopped write, answers 409.
+- The service writes the manifest, `tables/`, `events.csv`, `parameters.csv`, `log.csv`, `edits/` and
+  `signatures/` itself: `part` and `append` refuse them, and a binary part (422). What `part` puts under `sources/`
+  is a source, checked for keys as one; `append` refuses it.
+- `source` answers `{ path, sha256, bytes, copied }`, `results/table` `{ table, columns }` (the columns `rows`
+  takes, in order) and `results/rows` `{ table, rows }`, the rows written so far. A batch of rows is written whole or
+  not at all; a columns frame holds every column of its table.
+- In `finish`'s `manifest`, tables are merged key by key, a `[[source]]` entry joins the one of its `path`, and
+  everything else is replaced.
 
 **The file for each run and the last 20.** After an `auto` file finishes, the service deletes the oldest `auto`
 files of the same app and primary source in that folder past the kind's `retention` (20 for results, owner's answer).
-A file with `saved = "user"`, or no `saved`, is never deleted. **Kept runs:** each app's last runs live in its spool
-(the app says how many); *Save results…* is a `subset` from the spool into the root (2.4).
+A file with `saved = "user"`, or no `saved`, is never deleted; the one just finished is not either. Nor is a file
+that carries an edit mark ([container.md](container.md) 2.8), a quiet one too: a person who gave a run a title, saved
+a view in it or corrected a value has put work in it. It is passed over and is not counted among the 20. The spool's
+kept runs, below, go by their number alone.
+
+**Kept runs:** each app's last runs live in its spool, the root `spool:<app>` (`<app>` of `a-z 0-9 - _`), one folder
+with no folders under it. A write there takes `keep`, how many runs the app keeps (1 to 1000), and a run has a name, no
+`dir`. Starting a run and finishing one delete all but the newest `keep`, a stopped run among them, one being written
+never. Every route takes `root=spool:<app>`; *Save results…* is a `subset` from the spool into a root (2.4), with
+`source: { spool: "<app>", run: "<its name>" }`.
 
 ### 2.4 Edit
 
@@ -159,6 +180,12 @@ target and `undo` take `If-Match: "<etag>"`, the manifest's hash as `manifest` g
 read answers 412 `hash`, one being written 409 `conflict`. The caller names itself in every body:
 `app` (required) and `app_version`; the service adds `at`, `via` and `by` (the computer's user and host name,
 `user@host`) and, later, `account`. Every answer carries the new `ETag`.
+
+A key that a body or an op does not take answers 422 `invalid`: a mistyped one would otherwise change nothing,
+silently. Changes to one file made through the service are made one after another, each to what the last one left.
+A file a stopped write left answers 409 `conflict` too. A `PATCH` or an `edit` that changes nothing answers
+`{ edit: 0, mark: null }`. `subset` writes over a file at `to.path` as a save does, never over its source, and a
+`to.name` is made a file name as a write's is.
 
 | Route | Does |
 | --- | --- |
@@ -196,10 +223,30 @@ The overlay itself is the plot's: one `thin` per file.
 | `GET find?dir=&kind=&source=&app=&since=&until=&state=&edited=&deep=` | `{ files: [head] }` of the `.pbr` files in a folder, newest first, from the root's index (built on the first call, kept by events); `since`, `until` times, `source` a source path, `state` a head's state, `edited` true or false, `deep` true to go into folders |
 | `GET events?dir=&path=` | Server-Sent Events for a folder or one file (section 4); the same events reach native servers on `paperboat-control/0`'s `subscribe` |
 
+`find` without `dir` lists the root's own folder. `source` matches any `[[source]]` of a file; `since` and `until` take
+their own time in; files made at the same time come by path. A hidden folder and a link are not looked into, a file
+being written or left stopped is listed under its name, and one that cannot be read is left out. A head is read again
+when its file has changed, so what is copied in or removed from outside is seen at the next call.
+
 ### 2.8 Kinds and limits
 
 `GET kinds` answers `{ kinds: [registry entry] }` and `GET kinds/{kind}` one entry: the kind's registry file as JSON
 (section 5). `GET limits` answers the limits (section 6).
+
+### 2.9 The command line
+
+`paperboat pbr <command>` asks the same routes, through paperboatd's service when it runs and else in its own process;
+`--json` prints a route's answer.
+
+| Command | Routes |
+| --- | --- |
+| `pbr inspect <file>`, `pbr check <file>`, `pbr kinds` | `head`, `parts`, `state`, `edits`; `check`; `kinds` |
+| `pbr edit <file> --title <text> --description <text>` | `PATCH file` |
+| `pbr edit <file> --ops <ops.json> [--summary <text>]` | `POST edit`; the file (or `-`, the input) holds the `ops` array |
+| `pbr edit <file> --undo [<edit>]` | `POST undo` |
+| `pbr find [<folder>] [--deep] [--kind] [--app] [--source] [--state] [--since] [--until] [--edited]` | `GET find` |
+
+Every change takes `--note`, and its mark names `paperboat` as the app. A file under `.paperboat/` is not changed.
 
 ## 3. The edit mark in the API
 
@@ -228,6 +275,17 @@ Over `GET events` (Server-Sent Events, through the relay: `event: <name>` and on
 
 Files written through the service raise them at once. Files changed from outside (copied in, a Git pull, a script
 alone) are caught by watching the folders someone watches, so the index and the events stay right.
+
+`GET events` takes `dir`, a folder whose own `.pbr` files are watched (none deeper), or `path`, one file, there or not
+yet. The stream begins with a comment line, after which every change is told, and a quiet one has a comment every ten
+seconds. `pbr.grew` adds `tables`: `[{ id, rows, t }]`, `rows` all of each table so far and `t` the last row's;
+`pbr.edited` adds `n` and `mark`, `pbr.removed` `reason`. A file that appears whole, or is written again with no new
+mark, raises `pbr.finished`; one written and finished at once raises that alone. A writer other than the service is
+never told as stopped, as nothing says that it is.
+
+`paperboat-control/0`'s subscribers get the events of the files the service writes (writes, edits, subsets and what
+retention deletes), of every root, each as `{ "event": "pbr.finished", "root", "path", "kind", … }`. A change that
+another program makes is told there only for a file the service wrote in the last ten minutes.
 
 ## 5. The kinds registry
 
@@ -267,16 +325,23 @@ spec's later kinds are added as they are specified, and every other kind goes th
   naming the part: a hostile part can't make the service hold one line of any length); `records` 10 000, the most rows
   of one page of `results/records`; `cache_bytes` of the column cache. The service also runs with a cap on its address
   space (8 GiB), a backstop under these.
-- **Never inside** (container.md 5.6): on every write the service removes what looks like a key, token or password
-  from `log.csv` and from setting values (private key blocks, known token prefixes, `password=`), and logs that it
-  did.
+- **Never inside** (container.md 5.6): every write, the service's and a library's alone, removes what looks like a key,
+  token or password from `log.csv` and from setting values, and the log says so.
 - **Hardened parsing:** the zip, manifest and CSV readers are fuzzed in CI; the service runs apart from the runtime
-  manager (a helper process paperboatd starts, watches and stops), limited on Linux by Landlock to the user's home,
-  the runtime dir and its cache, read-only, with write only where a root may be written. It can't be confined to
-  each root: roots are added at run time (`POST roots`), and Landlock only narrows a process once it is set, never
-  adds a folder later (*settled in paperboat#587*; built with the writes, stage 15).
-- **Large files** (the service's own business, stage 16): never the whole file in memory; a cache beside the service,
-  never in the hub, keyed by the part's hash, so an edit or a new file never reads a stale one.
+  manager (a helper process paperboatd starts, watches and stops).
+- **A second wall** (Linux, Landlock, 5.19+), behind each route's own checks. The service reads and writes in the
+  user's home, the runtime dir, Paperboat's home (its cache and the spools), `/mnt`, `/media`, `/run/media`, `/srv`,
+  `/tmp` and `$TMPDIR`, and the folders of the hubs in `hubs.toml` when it starts; the system's folders it needs to run
+  it only reads. It can't be confined to each root: roots are added at run time (`POST roots`), and Landlock only
+  narrows a process once it is set, never adds a folder later. So a root outside these is refused by its name (403
+  `refused`, "… may not write there") when it is asked for, and a hub added there later is reached after the service
+  starts again. A kernel without it runs the service unconfined, with a line in its log.
+- **Large files** (the service's own business): never the whole file in memory. The first `thin` or `at` of a table past
+  4 MiB in a saved zip makes its column cache, `cache/pbr/columns/<the part's sha256>/` in Paperboat's home, never in
+  the hub: each numeric column's raw values and the lowest and highest of each block of them. Keyed by the part's hash,
+  checked as it is made, so an edit or a new file never reads a stale one; anything there can be removed at any time.
+  Calls that come for one table while its cache is made wait for it. What a service that stopped half-way left there
+  is removed when the next one starts. Past `cache_bytes` (4 GiB) the least lately used go.
 - **Signatures later:** `signatures/` stays reserved (container.md 5.5); the API answers none.
 
 ## 7. Conformance
@@ -306,7 +371,27 @@ What the approved design and the owner's answers left open:
   itself; the two share a socket pair on which the service counts its open connections for paperboatd's idle exit.
 - `results/at` follows each signal's interpolation: a `hold` signal between samples is its value at the earlier one
   (the `results` case had a linear value for one; corrected, and a linear step added).
-- Landlock: the user's home, the runtime dir and the cache, not each root (section 6).
+- Landlock: the folders of section 6, not each root.
 - The readers are fuzzed in CI (section 6): `tests/fuzz`, the zip, the manifest and the CSV dialect under libFuzzer
   with ASan and UBSan, seeded with the fixtures. It found undefined behaviour in toml++ 3.4.0 on a manifest anyone may
   write; toml++ is 3.5.1, which reads TOML 1.1, so a manifest's 1.1 forms are refused after the parse (container.md 2).
+
+## Settled in paperboat#589
+
+- A file's value between its rows is what its signal's interpolation says, and it has none outside its first and last.
+- `compare` looks at every `t` either file has a row at, so `max_diff` is the largest difference between the two
+  traces; at an event a file's first row there is held against the other's before it, and its last against the other's
+  after it. A `t` where only one file has a value differs, by no number.
+- Against a reference a run is judged at the reference's own rows, `|x - r| <= atol + rtol |r|`, each key a signal's
+  `tolerance`, else the file's, else 0; a signal the run has not is not met. When both are references, `a` is the one.
+- The difference trace is `b` less `a`, in two rows where `a` has two or `b` jumps.
+- Two files whose `t` columns are in different units are refused.
+- A CSV to import may have short or long rows and blank lines; a column with anything but numbers in it is text. A
+  name's brackets become parentheses, an id holding none, and a name met again is `name_2`.
+- A CSV export is in the tables' own time unit, which every table exported must share.
+- A MAT export holds each column with its own table's times; a missing cell is NaN and a text signal is left out. Text
+  past ASCII is written as UTF-8, which SciPy reads. CI reads the file back with SciPy.
+- Import › MAT: each variable over time a signal, each constant a parameter; `x[1]`, `x[2]`, … that are a whole block
+  are one signal of that shape (a CSV's too). With `_init.xml`, its variability decides: parameters and constants to
+  `parameters.csv` (Strings too), discrete variables to a `changes` table, the `start` of a fixed one beside the
+  parameters as `initial`, and `modelName` as `[results] model`.

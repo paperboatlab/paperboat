@@ -219,7 +219,7 @@ test("a remote hub's window: its hub is active and chosen, the Launcher's chosen
   await expect(page.locator('.detail-name')).toHaveText('Pump Study');
   await expect(page.locator('.detail-name-row [role="status"]')).toHaveText('active');
   await expect(page.locator('[aria-label="Remote hubs"]')).toContainText('active');
-  await expect(page.getByRole('button', {name: 'Open in file explorer'})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Reveal folder'})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Use this hub'})).toHaveCount(0);
   expect(await chosen()).toEqual({kind: 'none'});
   // the list shows every hub of this computer and the saved ones; the page under it was given none of them
@@ -297,6 +297,13 @@ const use = async (w: Page, list: 'Local' | 'Remote', name: string) => {
   await page.getByRole('button', {name: 'Use this hub'}).click().catch(viewGone);
 };
 const shell = (w: Page) => w.evaluate(() => typeof (window as unknown as {paperboatShell?: unknown}).paperboatShell);
+/** The window opened since `before` whose page is at such an address. Not by the 'window' event's filter: the event can
+ *  come before the new window's page has its address, and none follows. */
+const openedSince = async (before: Page[], at: (url: string) => boolean) => {
+  const find = () => app.windows().find(w => !before.includes(w) && at(w.url()));
+  await expect.poll(() => !!find(), {timeout: 30_000}).toBe(true);
+  return find()!;
+};
 
 test('a window goes to the hub chosen only once its app says it may be left, and the Launcher keeps its own', async () => {
   const w = await openHub(folder, 'Furuta Lab');
@@ -359,21 +366,21 @@ test('a double click or Enter on a row is its "Use this hub"', async () => {
 test("to a remote hub and back from one: a new window takes the old one's place, with that page's door only", async () => {
   const w = await openHub(folder, 'Furuta Lab');
   expect(await shell(w)).toBe('object');
-  let next = app.waitForEvent('window', p => p.url().includes('/h/srv1/'));
+  let before = app.windows();
   const left = w.waitForEvent('close');
   await use(w, 'Remote', 'Pump Study');
-  const remote = await next;
+  const remote = await openedSince(before, url => url.includes('/h/srv1/'));
   await left;
   expect(remote.url()).toBe(`${origin}/h/srv1/demo/`);
   await remote.waitForLoadState('load');
   expect(await shell(remote)).toBe('undefined');
   // Close hub, with the app not running here: its Start page
   cli('app', 'stop', 'demo');
-  next = app.waitForEvent('window', p => !p.url().includes('/h/srv1/') && !p.url().includes('over='));
+  before = app.windows();
   const closed = remote.waitForEvent('close');
   await click(remote);
   await (await opened()).getByRole('button', {name: 'Close hub'}).click().catch(viewGone);
-  const start = await next;
+  const start = await openedSince(before, url => url.startsWith('http') && !url.includes('/h/srv1/'));
   await closed;
   await expect(start.locator('p')).toHaveText('Start');
   expect(await shell(start)).toBe('object');
@@ -505,7 +512,11 @@ test("the window's hub taken off the list: the window stays on its files, and th
   const page = await opened();
   await page.getByRole('tab', {name: 'Settings'}).click();
   await page.getByRole('button', {name: 'Remove from the list'}).click();
-  await page.getByRole('dialog').last().getByRole('button', {name: 'Remove from the list'}).click();
+  // the dialog comes once the command line has said what goes: by its name, never the last one there is
+  await page
+    .getByRole('dialog', {name: /off the list/})
+    .getByRole('button', {name: 'Remove from the list'})
+    .click();
   await expect(page.getByText('Furuta Lab is off the list; its files stay in')).toBeVisible();
   expect(w.url()).toBe(was);
   await pressEscape(page);

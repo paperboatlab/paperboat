@@ -683,8 +683,22 @@ fix = "Check that the folder is writable and there is room on the disk."
 id = "paperboat.msg.source-leads-out"
 title = "{file} is a link that leads out of the station's folder: a module build takes files of that folder alone"
 params = { file = "the link, from the station's folder" }
-meaning = "main.cpp or something in domain/ is a link to a place outside the station's folder."
+meaning = "main.cpp, something in domain/, station.toml, toolkit_requirements.toml or the station's descriptor is a link to a place outside the station's folder."
 fix = "Put the file itself in the station's folder, or point the link at one inside it."
+
+[[message]]
+id = "paperboat.msg.output-leads-out"
+title = "{file} is a link that leads out of the station's folder: a module build writes in that folder alone; remove the link, or give --to"
+params = { file = "the link, from the station's folder" }
+meaning = "build-wasm/, or a file the module is written to, is a link to a place outside the station's folder."
+fix = "Remove the link, so the build makes a folder or file of its own, or build to a folder of yours with --to."
+
+[[message]]
+id = "paperboat.msg.outside-station"
+title = "{file} is outside the station's folder: a module build takes files of that folder alone"
+params = { file = "the file, as station.toml names it" }
+meaning = "station.toml names a descriptor that isn't in the station's folder: an absolute path, or one that goes up out of it."
+fix = "Put the descriptor in the station's folder, and name it from there."
 
 [[message]]
 id = "paperboat.msg.cant-copy-sources"
@@ -1415,6 +1429,13 @@ title = "{hub} already has {package} in its [packages]"
 params = { hub = "the hub", package = "the package" }
 meaning = "The hub already uses the package."
 fix = "Nothing to do; change its entry in hub.toml to change the version."
+
+[[message]]
+id = "paperboat.msg.hub-remove-declined"
+title = "{hub} stays on the list; nothing was removed"
+params = { hub = "the hub" }
+meaning = "The question of hub remove was not answered with a yes."
+fix = "Run hub remove again and answer y, or give --yes."
 
 [[message]]
 id = "paperboat.msg.hub-unwritten"

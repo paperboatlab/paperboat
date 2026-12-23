@@ -173,6 +173,7 @@ class Rows {
   Rows(std::string path, std::unique_ptr<Stream> stream, std::uint64_t max_row_bytes = kRowBytes);
   const std::vector<std::string>& header() const { return header_; }
   bool next(Row& row);  // false at the end
+  bool next_any(Row& row);  // a row of however many cells it has, for a CSV that is not one of the format's
   std::size_t row_number() const { return n_; }  // the line of the row last read, the header's being 1
   const std::string& path() const { return path_; }
 

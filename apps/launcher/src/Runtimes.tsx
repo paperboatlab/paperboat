@@ -2,7 +2,7 @@
 // chosen runtime's instances (stats, logs, interrupt), your packages (in every folder), its image, the events.
 
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {AppMark, APPS, formatBytes, Icon, Key, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {AppMark, APPS, formatBytes, Icon, Key, NameTags, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {PackagePanel, type InstalledPackage, type RegistryDetail, type RegistryItem} from '@paperboatlab/ui/packages';
 import {
   engineStatuses,
@@ -12,23 +12,31 @@ import {
   type Client,
   type Lease,
   type Runtime,
+  type RuntimeList,
 } from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Goto} from '../electron/bridge.ts';
 import type {Act, Show} from './act.ts';
 import {toast} from './docs.ts';
 import {EngineStatus} from './EngineStatus.tsx';
+import {PartOfferDialog, type Offer, type PartOffers} from './PartOffer.tsx';
+import {containerChecks, isolationTag} from './isolation.ts';
 import {expectEvent, runtimePackage, settle} from './notes.ts';
-import {runsAs} from './runsAs.ts';
+import {backendWords, modeWords, needs, runsAs, runsOn} from './runsAs.ts';
 import {lateWords} from './update.ts';
-import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {useHubScope} from './hubScope.tsx';
+import {age} from './when.ts';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
-const ready = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable && b.ready);
-const usable = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable);
+/** The container that would run a runtime here: what a Download key is about. None when the runtime runs on this
+ *  computer's own program (nothing to fetch) or nothing here can run it. */
+const container = (r: Runtime, order?: string[]) => {
+  const name = runsOn(r, order);
+  return name && name !== 'native' ? r.backends[name] : undefined;
+};
 const alive = (l: Lease) => l.state !== 'exited' && l.state !== 'failed';
 
 /** What this page is waiting for, by name (`pull julia`, `interrupt <id>`): a key shows the kit's spinner and says what it is
@@ -48,6 +56,18 @@ function useWorking() {
     }
   }, []);
   return {working: (id: string) => working.has(id), work};
+}
+
+/** A row's state words: what follows the version stays in one piece when the line breaks. */
+function RunsAs({words}: {words: string}) {
+  const [first, ...state] = words.split(' · ');
+  return state.length ? (
+    <>
+      {first} <span>· {state.join(' · ')}</span>
+    </>
+  ) : (
+    first
+  );
 }
 
 export function Runtimes({
@@ -85,7 +105,7 @@ export function Runtimes({
   const {working, work} = useWorking();
   // the machine is made only by this key (paperboat runtime machine init), never behind the user's back
   const make = () => void act(MAKE_MACHINE, "Making Podman's virtual machine", {quiet: true});
-  const pull = (name: string) => void work(`pull ${name}`, () => act(`runtime pull ${name}`, `Pulling ${name}`));
+  const pull = (name: string) => void work(`pull ${name}`, () => act(`runtime pull ${name}`, `Downloading ${name}`));
 
   if (isRemote && connectivity !== 'available') {
     return <RemoteGate pageLabel="Runtimes" onOpenHubs={onOpenHubs} />;
@@ -100,7 +120,7 @@ export function Runtimes({
               <Failure error={errors.runtimes} />
             ) : (
               <span>
-                <Spinner /> {isRemote ? `reading runtimes on ${scope.hub.name}` : 'asking paperboatd'}
+                <Spinner /> reading the runtimes
               </span>
             )}
           </div>
@@ -122,20 +142,11 @@ export function Runtimes({
   return (
     <div className="main">
       <section className="panel" aria-label="Runtimes">
-        <div className="phead">
-          <b>Catalog</b>
-          {scope.kind !== 'none' && (
-            <Tag title={scope.hub.name}>
-              <Icon name="hub" />
-              <span>{scope.hub.name}</span>
-            </Tag>
-          )}
-          <span className="count">{list.length}</span>
-        </div>
         <div className="scroll">
-          <div className="item-list" role="listbox" aria-label="Catalog">
+          <div className="item-list" role="listbox" aria-label="Runtimes">
             {list.map(r => {
               const n = instances.filter(l => l.runtime.startsWith(r.name + '@') && alive(l)).length;
+              const box = container(r, runtimes.order);
               return (
                 <div key={r.name} className="item-row" onClick={() => setPick(r.name)} role="option" aria-selected={r === rt} tabIndex={0}>
                   <span className="item-mark">
@@ -143,18 +154,21 @@ export function Runtimes({
                   </span>
                   <span className="item-row-name">
                     <b>{r.name}</b>
-                    <small>{runsAs(r, runtimes.order)}</small>
+                    <small className="runs-as" title={runsOn(r, runtimes.order) ? undefined : needs(r, isRemote)}>
+                      <RunsAs words={runsAs(r, runtimes.order, isRemote)} />
+                    </small>
                   </span>
                   {n ? (
                     <Pill state="live" label={`${n} running`} />
-                  ) : !isRemote && !ready(r) && usable(r) ? (
+                  ) : !isRemote && box && !box.ready ? (
                     <Key
                       size="sm"
+                      title={`paperboat runtime pull ${r.name}`}
                       busy={working(`pull ${r.name}`)}
                       disabled={working(`pull ${r.name}`)}
                       onClick={e => (e.stopPropagation(), pull(r.name))}
                     >
-                      {working(`pull ${r.name}`) ? 'Pulling…' : 'Pull'}
+                      {working(`pull ${r.name}`) ? 'Downloading…' : 'Download'}
                     </Key>
                   ) : (
                     <span />
@@ -165,22 +179,17 @@ export function Runtimes({
           </div>
         </div>
         <div className="backends">
-          <div className="label">{isRemote ? `Server backends · ${remoteHostLabel(scope.hub.url)}` : 'Where runtimes run'}</div>
-          {runtimes.backends.map(b => (
-            <div className="be" key={b.name}>
-              <Icon name={b.available ? 'check' : 'circle-slash'} className={b.available ? '' : 'no'} />
-              <span>{b.name}</span>
-              <small title={b.reason || undefined}>
-                {b.available
-                  ? [b.detail, b.vm && b.vm !== b.name && b.vm, b.rootless && 'rootless', b.selinux && 'SELinux']
-                      .filter(Boolean)
-                      .join(' · ')
-                  : b.installed
-                    ? 'installed, not running'
-                    : 'not installed'}
-              </small>
-            </div>
-          ))}
+          <div className="label">{isRemote ? 'Where the server runs them' : 'Where runtimes run'}</div>
+          {runtimes.backends.map(b => {
+            const words = backendWords(b, isRemote);
+            return (
+              <div className="be" key={b.name}>
+                <Icon name={b.available ? 'check' : 'circle-slash'} className={b.available ? '' : 'no'} />
+                <span title={words.hint}>{words.name}</span>
+                <small title={words.more}>{words.detail}</small>
+              </div>
+            );
+          })}
           {!isRemote && <EngineStatus statuses={engineStatuses(events, runtimes.backends, jobs)} onMake={make} />}
         </div>
       </section>
@@ -193,24 +202,33 @@ export function Runtimes({
                 <RuntimeMark lang={rt.name} />
               </span>
               <div className="detail-head-text">
-                <div className="detail-name">
-                  {rt.name}
-                  <small>{rt.version}</small>
-                </div>
-                <div className="detail-tags">
-                  <Tag>{rt.modes.join(' · ')}</Tag>
-                  {image(rt).digest && (
-                    <Tag>
-                      pinned {image(rt).digest.slice(0, 15)}…{image(rt).digest.slice(-4)}
-                    </Tag>
-                  )}
-                  <Tag>{image(rt).signer ? 'signed' : 'unsigned upstream image'}</Tag>
-                </div>
+                <NameTags
+                  name={
+                    <>
+                      {rt.name}
+                      <small>{rt.version}</small>
+                    </>
+                  }
+                  className="detail-name"
+                  tags={
+                    <>
+                      <Tag title={rt.modes.join(', ')}>{modeWords(rt.modes)}</Tag>
+                      {image(rt).digest && <Tag>pinned {image(rt).digest}</Tag>}
+                      {image(rt).signer && <Tag>signed</Tag>}
+                    </>
+                  }
+                  keep={!image(rt).signer && <Tag title={UNSIGNED}>unsigned</Tag>}
+                />
               </div>
               <span className="detail-end">
-                {!isRemote && usable(rt) && (
-                  <Key busy={working(`pull ${rt.name}`)} disabled={working(`pull ${rt.name}`)} onClick={() => pull(rt.name)}>
-                    {working(`pull ${rt.name}`) ? 'Pulling…' : ready(rt) ? 'Pull again' : 'Pull'}
+                {!isRemote && container(rt, runtimes.order) && (
+                  <Key
+                    title={`paperboat runtime pull ${rt.name}`}
+                    busy={working(`pull ${rt.name}`)}
+                    disabled={working(`pull ${rt.name}`)}
+                    onClick={() => pull(rt.name)}
+                  >
+                    {working(`pull ${rt.name}`) ? 'Downloading…' : container(rt, runtimes.order)?.ready ? 'Download again' : 'Download'}
                   </Key>
                 )}
               </span>
@@ -228,7 +246,16 @@ export function Runtimes({
             />
             <div className="scroll">
               <div className="dbody">
-                {view === 'running' && <Running client={client} act={act} leases={leases} remote={isRemote} scopeEpoch={scopeEpoch} />}
+                {view === 'running' && (
+                  <Running
+                    client={client}
+                    act={act}
+                    leases={leases}
+                    remote={isRemote}
+                    hub={scope.kind !== 'none'}
+                    scopeEpoch={scopeEpoch}
+                  />
+                )}
                 {view === 'packages' && packagesOf(rt) && !isRemote && (
                   <Packages
                     key={`${scopeKey}:${rt.name}`}
@@ -239,7 +266,7 @@ export function Runtimes({
                     scopeEpoch={scopeEpoch}
                   />
                 )}
-                {view === 'image' && <Image act={act} rt={rt} work={work} working={working} remote={isRemote} />}
+                {view === 'image' && <Image act={act} rt={rt} runs={runtimes} work={work} working={working} remote={isRemote} />}
                 {view === 'events' && <Events events={scopedEvents} remote={isRemote} />}
               </div>
             </div>
@@ -251,18 +278,22 @@ export function Runtimes({
 }
 
 const image = (rt: Runtime) => (rt.image ?? {}) as {ref?: string; digest: string; signer?: string};
+const UNSIGNED = 'From its makers, not signed by Paperboat';
 
 function Running({
   client,
   act,
   leases,
   remote,
+  hub,
   scopeEpoch,
 }: {
   client: Client;
   act: Act;
   leases: Lease[];
   remote?: boolean;
+  /** A hub is in use: every instance here is its own, so no folder is named under each. */
+  hub?: boolean;
   scopeEpoch: number;
 }) {
   const [stats, setStats] = useState<Record<string, {cpu_percent: number; memory_bytes: number; pids: number}>>({});
@@ -308,10 +339,6 @@ function Running({
   return (
     <>
       <div className="detail-card">
-        <div className="detail-card-head">
-          <b>Running now</b>
-          <span className="label">instances of this runtime</span>
-        </div>
         {live.length === 0 ? (
           <div className="empty-note">None running. An app starts one when it needs it.</div>
         ) : (
@@ -319,13 +346,13 @@ function Running({
             <table className="table held">
               <thead>
                 <tr>
-                  <th>Held by</th>
+                  <th>Used by</th>
                   <th>Mode</th>
                   <th>State</th>
                   <th>CPU</th>
                   <th>Memory</th>
                   <th>Processes</th>
-                  <th>Isolation</th>
+                  <th>Sandbox</th>
                   <th></th>
                 </tr>
               </thead>
@@ -333,21 +360,31 @@ function Running({
                 {live.map(l => {
                   const st = stats[l.id];
                   const app = ownerApp(l.owner);
+                  const folder = hub ? '' : home(l.project || '') || l.id;
+                  const up = age(l.uptime_s ?? 0);
                   return (
                     <tr key={l.id} aria-selected={logs?.id === l.id || undefined}>
                       <td>
                         <div className="owner">
                           {(APPS as readonly string[]).includes(app) && <AppMark app={app as (typeof APPS)[number]} size={20} idle />}
-                          <span title={`${l.owner}\n${l.project || l.id}`}>
+                          <span title={`${l.owner}\n${folder || l.id}`}>
                             <b>{app || l.owner}</b>
                             <small>
-                              <span>{home(l.project || '') || l.id}</span>
-                              <time>&nbsp;· {Math.floor((l.uptime_s ?? 0) / 60)} m</time>
+                              {folder && <span>{folder}</span>}
+                              <time>{folder ? `\u00a0· ${up}` : up}</time>
                             </small>
                           </span>
                         </div>
                       </td>
-                      <td className="mono">{l.mode === 'session' ? 'kernel' : l.mode}</td>
+                      <td className="mono">
+                        {l.mode === 'session' ? (
+                          <span title="A kernel: it keeps your variables">session</span>
+                        ) : l.mode === 'exec' ? (
+                          'command'
+                        ) : (
+                          l.mode
+                        )}
+                      </td>
                       <td>
                         <span className={`app-${app}`}>
                           <Pill
@@ -376,13 +413,7 @@ function Running({
                         {remote ? '–' : st ? st.pids < 0 ? '–' : st.pids : <Spinner size={12} label="reading processes" />}
                       </td>
                       <td>
-                        {(l.weakened as string[] | undefined)?.length ? (
-                          <Tag ask title="Approved by you">
-                            {'+\u00a0' + (l.weakened as string[]).join(', ')}
-                          </Tag>
-                        ) : (
-                          <Tag>{l.backend === 'native' ? 'native' : 'sandboxed'}</Tag>
-                        )}
+                        <Isolation lease={l} />
                       </td>
                       <td>
                         {!remote && (
@@ -392,7 +423,7 @@ function Running({
                                 size="sm"
                                 round
                                 icon="debug-pause"
-                                label="Interrupt the kernel (SIGINT)"
+                                label="Interrupt"
                                 busy={working(`interrupt ${l.id}`)}
                                 disabled={working(`interrupt ${l.id}`)}
                                 onClick={() =>
@@ -511,15 +542,33 @@ function Packages({
     return () => ac.abort();
   }, [client, rt.name, scopeEpoch]);
   useEffect(() => load(), [load]);
-  const change = async (op: 'add' | 'remove', pkg: string) => {
+  const [offer, setOffer] = useState<{name: string; offers: Offer[]} | null>(null);
+  // An add of an app package that packages of your indexes hold (paperboat#534): said when one has it installed, else
+  // asked first. Anything else (a repository, a name no package holds) is added as before
+  const add = async (pkg: string) => {
     const myEpoch = scopeEpoch;
-    const what = `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
+    setBusy(`adding ${pkg}`);
+    const kinds = await client.run('addon kinds');
+    const kind = (kinds.result as {kind: string; by: string}[] | null | undefined)?.find(k => k.by === `runtime ${rt.name}`)?.kind;
+    const looked = kind ? await client.run(`package offer ${kind} ${q(pkg)}`) : undefined;
+    if (epochRef.current !== myEpoch) return;
+    const found = looked?.state === 'done' ? (looked.result as PartOffers) : undefined;
+    if (!found?.already_installed && !found?.offers.length) return void change('add', pkg);
+    setBusy('');
+    if (found.already_installed) show(toast('launcher.msg.package-has-it', {name: pkg, packages: found.installed_by.join(', ')}));
+    else setOffer({name: pkg, offers: found.offers});
+  };
+  // `whole`: the packages that hold it, all of them, in the part's place (`--yes`)
+  const change = async (op: 'add' | 'remove', pkg: string, whole?: Offer[]) => {
+    const myEpoch = scopeEpoch;
+    const names = whole?.map(o => o.package).join(' and ');
+    const what = whole ? `installing ${names}` : `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
-    const line = `package ${op} ${rt.name} ${q(pkg)}`,
-      title = `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
+    const line = `package ${op} ${rt.name} ${q(pkg)}${whole ? ' --yes' : ''}`,
+      title = whole ? `Installing ${names}` : `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
     // one toast: what paperboatd says changed, in place of the command's own end
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
-    expectEvent(id, runtimePackage(op, title));
+    expectEvent(id, whole ? undefined : runtimePackage(op, title)); // a package's own words say what came
     const job = await client.run(line, {text: true});
     if (epochRef.current !== myEpoch) return;
     settle(id, job, show, title);
@@ -590,6 +639,16 @@ function Packages({
   };
   return (
     <div className="detail-card">
+      {offer && (
+        <PartOfferDialog
+          {...offer}
+          onClose={() => setOffer(null)}
+          onInstall={() => {
+            setOffer(null);
+            void change('add', offer.name, offer.offers);
+          }}
+        />
+      )}
       <PackagePanel
         runtime={null}
         busy={busy}
@@ -613,7 +672,7 @@ function Packages({
           items: reg.shelf,
           search,
           detail: reg.search ? detail : undefined,
-          add: name => void change('add', name),
+          add: name => void add(name),
           typeVersion: true,
         }}
       />
@@ -632,23 +691,39 @@ function Packages({
   );
 }
 
+function Isolation({lease}: {lease: Lease}) {
+  const {text, title, ask} = isolationTag(lease);
+  return (
+    <Tag ask={ask} title={title}>
+      {text}
+    </Tag>
+  );
+}
+
 function Image({
   act,
   rt,
+  runs,
   work,
   working,
   remote,
 }: {
   act: Act;
   rt: Runtime;
+  runs: RuntimeList;
   work: ReturnType<typeof useWorking>['work'];
   working: (id: string) => boolean;
   remote?: boolean;
 }) {
+  const on = runsOn(rt, runs.order);
+  const engine = runs.backends.find(b => b.name === on);
   const img = image(rt);
   const limits = (rt.limits ?? {}) as {memory?: string; cpus?: number | string; pids?: number};
   const backends = Object.entries(rt.backends ?? {})
-    .map(([n, b]) => `${n} ${b.ready ? 'ready' : b.usable ? 'usable' : 'no'}`)
+    .map(
+      ([n, b]) =>
+        `${n === 'native' ? (remote ? "the hub's server" : 'this computer') : n} ${b.ready ? 'ready' : b.usable ? 'usable' : "can't run"}`,
+    )
     .join(' · ');
   return (
     <>
@@ -663,52 +738,61 @@ function Image({
             <dt>Runs</dt>
             <dd title={img.digest}>{img.digest || 'unpinned'}</dd>
             <dt>Signature</dt>
-            <dd>{img.signer ? `signed by ${img.signer}` : 'unsigned (upstream image, pinned by digest)'}</dd>
+            <dd title={img.signer ? undefined : UNSIGNED}>{img.signer ? `signed by ${img.signer}` : 'unsigned'}</dd>
             <dt>Protocol</dt>
             <dd>{String(rt.protocol ?? '')}</dd>
             <dt>Modes</dt>
-            <dd>{rt.modes.join(' · ')}</dd>
+            <dd title={rt.modes.join(', ')}>{modeWords(rt.modes)}</dd>
             <dt>Limits</dt>
             <dd>
               {[limits.memory, limits.cpus && `${limits.cpus} CPUs`, limits.pids && `${limits.pids} processes`]
                 .filter(Boolean)
                 .join(' · ') || '–'}
             </dd>
-            <dt>Backends</dt>
+            <dt>Runs with</dt>
             <dd>{backends}</dd>
           </dl>
         </div>
         <div className="detail-card">
           <div className="detail-card-head">
-            <b>Isolation</b>
-            <span className="label">what every runtime gets</span>
+            <b>Sandbox</b>
+            {on && on !== 'native' && <span className="label">in a {on === 'docker' ? 'Docker' : 'Podman'} container</span>}
           </div>
           <div className="checks">
-            {[
-              ['No network', '--network=none'],
-              ['Read-only system, scratch in memory', '--read-only'],
-              ['No capabilities, no new privileges', '--cap-drop=all'],
-              ['Runs as you, not root', 'rootless'],
-              ['Project read-only; packages in their own volume', '/work/project:ro'],
-            ].map(([t, c]) => (
-              <div key={c}>
-                <Icon name="check" />
-                {t}
-                <code>{c}</code>
+            {on === 'native' ? (
+              <div>
+                <Icon name="warning" />
+                Runs on {remote ? "the hub's server" : 'this computer'} without a sandbox
               </div>
-            ))}
-            <div className="muted">
-              <Icon name="shield" />
-              More only when an app asks and you approve<code>network · devices · gpu</code>
-            </div>
+            ) : on ? (
+              <>
+                {containerChecks(!!engine?.rootless, !!packagesOf(rt), remote).map(([t, c]) => (
+                  <div key={t}>
+                    <Icon name="check" />
+                    <span className="check">
+                      <span>{t}</span>
+                      {c && <code>{c}</code>}
+                    </span>
+                  </div>
+                ))}
+                <div className="muted">
+                  <Icon name="shield" />
+                  An app can also ask for devices or the GPU
+                </div>
+              </>
+            ) : (
+              <div className="muted">
+                <Icon name="warning" />
+                Nothing {remote ? "on the hub's server" : 'on this computer'} can run it yet
+              </div>
+            )}
           </div>
         </div>
       </div>
       {!remote && (
         <div className="detail-card">
           <div className="detail-card-head">
-            <b>Package volumes</b>
-            <span className="label">of projects that no longer exist</span>
+            <b>Packages kept for folders that are gone</b>
             <span className="detail-end">
               <Key
                 size="sm"
@@ -731,9 +815,9 @@ const EVENT: Record<string, [string, 'play' | 'debug-stop' | 'cloud-download' | 
   'runtime.stopped': ['Stopped', 'debug-stop'],
   'runtime.exited': ['Ended', 'debug-stop'],
   'runtime.failed': ['Failed to start', 'error'],
-  'runtime.pulling': ['Pulling', 'cloud-download'],
-  'runtime.pulled': ['Pulled', 'cloud-download'],
-  'runtime.pull_failed': ['Pull failed', 'error'],
+  'runtime.pulling': ['Downloading', 'cloud-download'],
+  'runtime.pulled': ['Downloaded', 'cloud-download'],
+  'runtime.pull_failed': ['Download failed', 'error'],
   'runtime.reaped': ['Cleaned up', 'trash'],
   'precompile.started': ['Building the precompiled image of', 'play'],
   'precompile.done': ['Built the precompiled image of', 'check'],

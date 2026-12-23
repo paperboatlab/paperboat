@@ -52,6 +52,15 @@ std::string fragment_of(Value fragment, const Value& was, const std::vector<Chan
 int meta_mark(const Container& c, Value& manifest, const Value& was, const std::vector<Changed>& changed,
               const Change& change, std::map<std::string, NewPart>& parts);
 
+// ---- what a writer leaves out: what looks like a key, token or password (container.md 5.6; secrets.cpp) ----
+
+inline constexpr std::string_view kRemoved = "[removed]";
+// Replaces each in `text` with kRemoved and returns how many. `open`: a private key block has begun and not ended,
+// which goes on over the lines of a log.
+int remove_secrets(std::string& text, bool& open);
+int remove_secrets(std::string& value, const std::string& name);  // of a setting, all of it when its name says so
+bool holds_key(std::string_view text);  // a private key or a token: a source that is then not copied
+
 // A value as a cell of its type; nullopt for missing (results.cpp).
 Cell to_cell(const Datum& d, const std::string& type);
 
@@ -61,6 +70,21 @@ Change filled(Change change);
 // the manifest version 1.1, which marks need.
 void add_mark(Value& manifest, const Change& change, Value mark);
 std::vector<std::string> results_unknown(const Container& c);  // what a reader of results 1.0 doesn't know (results.cpp)
+
+// ---- what an import makes of the columns it is given (convert.cpp) ----
+
+struct Imported {  // a column: its name as the source spells it, its unit, type ("" for f64) and table
+  std::string name, unit, type, table;
+};
+struct ImportedSignal {
+  std::string id, name;  // the name only where the id is not the source's: an id holds no bracket (results.md)
+  std::vector<std::int64_t> shape;   // none for a scalar
+  std::vector<std::size_t> columns;  // the columns it is, row-major
+};
+// Each column a signal of its own, but `x[1]`, `x[2]` and `R[1,1]` … that are a whole block of one unit, type and
+// table: one signal of that shape, where the first of them is.
+std::vector<ImportedSignal> imported_signals(const std::vector<Imported>& columns);
+Value signal_entry(const ImportedSignal& signal, const Imported& of);  // its [[results.signal]]
 
 // The kinds registry's files, embedded when the library is built (kinds.cpp.in): each kind's name and its TOML.
 struct KindFile {

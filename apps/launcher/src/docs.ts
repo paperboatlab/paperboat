@@ -30,7 +30,6 @@ export const INTERFACE = [
   {id: 'launcher.dialog.restart', kind: 'dialog', title: 'Restart for an update'},
   {id: 'launcher.dialog.install-from', kind: 'dialog', title: 'Install from Git or disk'},
   {id: 'launcher.dialog.make-package', kind: 'dialog', title: 'Make a package'},
-  {id: 'launcher.dialog.new-station', kind: 'dialog', title: 'New station'},
   {id: 'launcher.dialog.rename-station', kind: 'dialog', title: 'Rename station'},
   {id: 'launcher.dialog.uninstall-station', kind: 'dialog', title: 'Uninstall a station'},
   {id: 'launcher.dialog.new-hub', kind: 'dialog', title: 'New hub'},

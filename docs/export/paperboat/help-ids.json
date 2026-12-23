@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.13.0",
+  "version": "0.15.0",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -477,6 +477,16 @@
       "id": "paperboat.msg.source-leads-out",
       "kind": "message",
       "title": "{file} is a link that leads out of the station's folder: a module build takes files of that folder alone"
+    },
+    {
+      "id": "paperboat.msg.output-leads-out",
+      "kind": "message",
+      "title": "{file} is a link that leads out of the station's folder: a module build writes in that folder alone; remove the link, or give --to"
+    },
+    {
+      "id": "paperboat.msg.outside-station",
+      "kind": "message",
+      "title": "{file} is outside the station's folder: a module build takes files of that folder alone"
     },
     {
       "id": "paperboat.msg.cant-copy-sources",
@@ -997,6 +1007,11 @@
       "id": "paperboat.msg.hub-has-package",
       "kind": "message",
       "title": "{hub} already has {package} in its [packages]"
+    },
+    {
+      "id": "paperboat.msg.hub-remove-declined",
+      "kind": "message",
+      "title": "{hub} stays on the list; nothing was removed"
     },
     {
       "id": "paperboat.msg.hub-unwritten",

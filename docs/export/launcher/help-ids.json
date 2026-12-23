@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "launcher",
-  "version": "0.13.0",
+  "version": "0.15.0",
   "ids": [
     {
       "id": "launcher.panel.rail",
@@ -84,11 +84,6 @@
       "title": "Make a package"
     },
     {
-      "id": "launcher.dialog.new-station",
-      "kind": "dialog",
-      "title": "New station"
-    },
-    {
       "id": "launcher.dialog.rename-station",
       "kind": "dialog",
       "title": "Rename station"
@@ -122,6 +117,11 @@
       "id": "launcher.msg.command-running",
       "kind": "message",
       "title": "{title}"
+    },
+    {
+      "id": "launcher.msg.package-has-it",
+      "kind": "message",
+      "title": "{name} is already installed"
     },
     {
       "id": "launcher.msg.command-done",
@@ -187,6 +187,11 @@
       "id": "launcher.msg.update-checking",
       "kind": "message",
       "title": "Checking for updates"
+    },
+    {
+      "id": "launcher.msg.app-releases-late",
+      "kind": "message",
+      "title": "New app releases not checked"
     },
     {
       "id": "launcher.msg.update-check-failed",
@@ -272,11 +277,6 @@
       "id": "launcher.msg.hub-not-opened",
       "kind": "message",
       "title": "Couldn't open {hub} here"
-    },
-    {
-      "id": "launcher.msg.station-created",
-      "kind": "message",
-      "title": "Created {station}"
     },
     {
       "id": "launcher.msg.station-renamed",

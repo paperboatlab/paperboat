@@ -34,8 +34,10 @@ export interface Bridge {
   openFolder(hubPath: string): Promise<OpenFolderResult>;
   /** A folder the user picks, or null. */
   pickFolder(title: string): Promise<string | null>;
-  /** Show a file or folder in the system's file manager. */
-  reveal(path: string): void;
+  /** A file the user picks (`types`: extensions without the dot), or null. */
+  pickFile(types: string[], title: string): Promise<string | null>;
+  /** Open `path` in the system's file manager: the folder itself, or the one a file is in. */
+  revealFolder(path: string): Promise<OpenFolderResult>;
   /** The Hubs window over an app's window closes (its own page asks). */
   closeView(): void;
   /** That page has drawn: the Launcher puts it over the app's window. */
@@ -62,7 +64,6 @@ export interface Bridge {
   hubRemoteSignIn(hubUrl: string, title?: string): Promise<boolean>;
   /** File-wise custom `.pst` station discovery and management inside a local hub. */
   hubStationsList(hubPath: string): Promise<unknown>;
-  hubStationCreate(hubPath: string, relPath: string, content?: string): Promise<unknown>;
   hubStationRename(hubPath: string, oldRelPath: string, newRelPath: string): Promise<unknown>;
   hubStationDelete(hubPath: string, relPath: string): Promise<{ok: boolean}>;
   /** `fn` on every `--page <page> [--runtime <name>]` or `--hubs` a second start hands the running Launcher; returns stop. */

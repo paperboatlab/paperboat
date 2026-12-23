@@ -21,6 +21,16 @@ export const MESSAGES = msg([
     fix: 'Nothing to do; the toast says how it ended.',
   },
   {
+    id: 'launcher.msg.package-has-it',
+    level: 'info',
+    from: 'page',
+    title: '{name} is already installed',
+    detail: 'It came with {packages}.',
+    params: {name: 'the app package asked for', packages: 'the installed packages that hold it'},
+    meaning: 'A package you have holds this app package, so adding it on its own would change nothing.',
+    fix: 'Nothing to do: the package that holds it updates and removes it.',
+  },
+  {
     id: 'launcher.msg.command-done',
     level: 'done',
     from: 'page',
@@ -152,6 +162,17 @@ export const MESSAGES = msg([
     title: 'Checking for updates',
     meaning: "The Launcher asks GitHub for the newest version on your channel (on Dev, Paperboat's is main's newest commit).",
     fix: 'Nothing to do.',
+  },
+  {
+    id: 'launcher.msg.app-releases-late',
+    level: 'warning',
+    from: 'page',
+    title: 'New app releases not checked',
+    detail: '{why}',
+    params: {why: 'GitHub out of reach or at its limit, and when it is asked again'},
+    meaning:
+      "GitHub didn't answer whether the apps have a newer release, so the cards show what was last read. The bell says it once, until a check works.",
+    fix: 'Nothing to do: it asks again at the time said.',
   },
   {
     id: 'launcher.msg.update-check-failed',
@@ -324,16 +345,6 @@ export const MESSAGES = msg([
     params: {hub: 'the hub chosen', error: 'why'},
     meaning: "The app's window stays on its hub: the hub chosen in the Hubs window over it can't be opened in this app.",
     fix: 'Read the reason, then choose another hub, or open this one from the Hubs window of the Launcher.',
-  },
-  {
-    id: 'launcher.msg.station-created',
-    level: 'done',
-    from: 'page',
-    title: 'Created {station}',
-    detail: '{path}',
-    params: {station: 'the station name', path: 'its relative path in the hub'},
-    meaning: 'The custom .pst station file was created in the active hub.',
-    fix: 'Nothing to do.',
   },
   {
     id: 'launcher.msg.station-renamed',

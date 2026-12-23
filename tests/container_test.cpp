@@ -923,13 +923,14 @@ TEST_CASE("module build: the pinned build image, simplicial's test station, no c
   INFO(first.stdout_text);
   const json out = json::parse(first.stdout_text);
   REQUIRE(out.contains("sha256"));
-  CHECK(out["abi"] == 2);  // the image's SDK is simplicial main with W4's Station page calls (pb#301)
   const std::string tag = wasm.image_ref.substr(wasm.image_ref.rfind('/') + 1);  // paperboat-runtime-wasm-build:<version>-r<n>
   CHECK(out["build_image"] == tag);
   CHECK(std::regex_match(out["sha256"].get<std::string>(), std::regex("[0-9a-f]{64}")));
   std::ifstream about(station / "build-wasm" / "station.wasm.json");
   const json record = json::parse(about);
   CHECK(record.value("sha256", std::string()) == out["sha256"].get<std::string>());  // what pack checks (simplicial#303)
+  CHECK(out["abi"] == record["abi"]);  // the ABI the image's SDK wrote beside the module
+  CHECK(out["abi"].get<int>() >= 2);   // paperboat-station runs none older (src/station/module_page.cpp)
   // the same bytes again: nothing of this machine or this run in them
   const auto second = build();
   REQUIRE(second.exit_code == 0);

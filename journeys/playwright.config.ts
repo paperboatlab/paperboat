@@ -17,7 +17,7 @@ export default defineConfig({
     app('julix', 'keys.spec.ts', 'julix.spec.ts', 'board.spec.ts'),
     app('malachite', 'keys.spec.ts', 'malachite.spec.ts'),
     app('articula', 'keys.spec.ts', 'articula.spec.ts'),
-    {name: 'together', testMatch: 'together.spec.ts'},
+    {name: 'together', testMatch: ['together.spec.ts', 'series.spec.ts']},
     {name: 'launcher', testMatch: 'launcher.spec.ts'},
   ],
 });

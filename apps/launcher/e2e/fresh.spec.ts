@@ -83,22 +83,24 @@ test.afterAll(async () => {
 });
 
 const card = () => page.locator('.acard.app-demo');
-const updateKey = () => card().getByRole('button', {name: /^Update to/});
+const updateKey = () => card().getByRole('button', {name: 'Update', exact: true});
+const offered = () => card().locator('.af .newer'); // the version the key takes to
 
 test('opening the Launcher shows a release published since the last ask', async () => {
   await expect(card()).toContainText('Demo');
-  await expect(updateKey()).toHaveText('Update to 0.6.0');
+  await expect(offered()).toHaveText('→ 0.6.0');
+  await expect(updateKey()).toBeVisible();
 });
 
 test('Check for updates shows one published after that', async () => {
   publish('0.7.0', '0.6.0', '0.5.1');
-  await page.getByRole('button', {name: 'Check for updates'}).click();
-  await expect(updateKey()).toHaveText('Update to 0.7.0');
+  await page.locator('header.bar .launcher-check').click();
+  await expect(offered()).toHaveText('→ 0.7.0');
 });
 
 test('GitHub out of reach: the card keeps the list it has', async () => {
   renameSync(gh, `${gh}-away`);
-  await page.getByRole('button', {name: 'Check for updates'}).click();
+  await page.locator('header.bar .launcher-check').click();
   await expect(page.locator('.toast').last()).toContainText(/couldn.t|reach|check/i);
-  await expect(updateKey()).toHaveText('Update to 0.7.0');
+  await expect(offered()).toHaveText('→ 0.7.0');
 });

@@ -1,5 +1,12 @@
 // The pbr service's routes (docs/pbr/api.md): reading. Every answer is built here, whoever carries it.
-#include "service.hpp"
+#include "changes.hpp"
+#include "columns.hpp"
+#include "compare.hpp"
+#include "find.hpp"
+#include "shared.hpp"
+#include "thin.hpp"
+#include "watch.hpp"
+#include "writes.hpp"
 
 #include <paperboat/paths.hpp>
 #include <paperboat/pbr/pbr.hpp>
@@ -9,6 +16,8 @@
 #include <bit>
 #include <cctype>
 #include <fstream>
+#include <future>
+#include <thread>
 #include <variant>
 #include <cmath>
 #include <cstdio>
@@ -19,6 +28,7 @@
 #include <set>
 
 #include <sys/stat.h>
+#include <time.h>  // clock_gettime, for AwakeClock
 
 #include "../pbr/internal.hpp"  // the kinds registry's files, embedded with the library
 
@@ -28,16 +38,21 @@ namespace fs = std::filesystem;
 namespace pbr = paperboat::pbr;
 using pbr::Value;
 
-namespace {
-
 // ---- errors (api.md 1.4) ----
 
-struct ApiError : std::runtime_error {
-  ApiError(int s, std::string c, const std::string& m, std::string p = {})
-      : std::runtime_error(m), status(s), code(std::move(c)), part(std::move(p)) {}
-  int status;
-  std::string code, part;
-};
+void missing(const std::string& m, const std::string& part) { throw ApiError(404, "missing", m, part); }
+void invalid(const std::string& m, const std::string& part) { throw ApiError(422, "invalid", m, part); }
+
+Response json_answer(const ojson& j, int status) {
+  Response r;
+  r.status = status;
+  r.headers.emplace_back("Content-Type", "application/json");
+  // a path that is not UTF-8 is in no JSON: its bytes are replaced, never an exception with an empty 500 (S2)
+  r.body = j.dump(-1, ' ', false, ojson::error_handler_t::replace);
+  return r;
+}
+
+namespace {
 
 // A part that inflates past what it may: a zip bomb stops here (api.md 6).
 using Limit = pbr::LimitError;  // the library's too, for a row past `row_bytes`
@@ -46,18 +61,6 @@ using Limit = pbr::LimitError;  // the library's too, for a row past `row_bytes`
 thread_local bool t_limit = false;
 // The folder of the request's root, so a message never says where it is on this disk (S3 of the QA nits on 0.9.0).
 thread_local std::string t_root_dir;
-
-[[noreturn]] void missing(const std::string& m, const std::string& part = {}) { throw ApiError(404, "missing", m, part); }
-[[noreturn]] void invalid(const std::string& m, const std::string& part = {}) { throw ApiError(422, "invalid", m, part); }
-
-Response json_answer(const ojson& j, int status = 200) {
-  Response r;
-  r.status = status;
-  r.headers.emplace_back("Content-Type", "application/json");
-  // a path that is not UTF-8 is in no JSON: its bytes are replaced, never an exception with an empty 500 (S2)
-  r.body = j.dump(-1, ' ', false, ojson::error_handler_t::replace);
-  return r;
-}
 
 // A message without the root's folder: "cannot open ./runs/a.pbr", not where on this disk that is (S3).
 std::string without_root(std::string m) {
@@ -75,6 +78,8 @@ Response error_answer(int status, const std::string& code, const std::string& me
   return json_answer({{"error", e}}, status);
 }
 
+}  // namespace
+
 // ---- values (api.md 1.3) ----
 
 ojson double_json(double x) {
@@ -83,10 +88,22 @@ ojson double_json(double x) {
   return x;
 }
 
+namespace {
+
 ojson i64_json(std::int64_t i) {
   constexpr std::int64_t kSafe = std::int64_t{1} << 53;
   if (i >= -kSafe && i <= kSafe) return i;
   return std::to_string(i);
+}
+
+}  // namespace
+
+std::string bare_hash(std::string h) { return h.starts_with("sha256:") ? h.substr(7) : h; }
+
+std::string interpolation(const Value& signal, const Value* table) {
+  if (const Value* i = signal.find("interpolation"); i && i->is_string()) return i->as_string();
+  if (table && table->string_or("kind") == "changes") return "hold";
+  return "linear";
 }
 
 ojson value_json(const Value& v) {
@@ -110,6 +127,8 @@ ojson value_json(const Value& v) {
   return nullptr;
 }
 
+namespace {
+
 ojson datum_json(const pbr::Datum& d) {
   if (const auto* x = std::get_if<double>(&d)) return double_json(*x);
   if (const auto* i = std::get_if<std::int64_t>(&d)) return i64_json(*i);
@@ -122,8 +141,6 @@ ojson string_or_null(const Value& table, std::string_view key) {
   const Value* v = table.find(key);
   return v && (v->is_string() || v->is_datetime()) ? ojson(v->as_string()) : ojson(nullptr);
 }
-
-std::string bare_hash(std::string h) { return h.starts_with("sha256:") ? h.substr(7) : h; }
 
 // A query's number: what a caller sends as from, to or t.
 double number(const std::string& text, const std::string& what) {
@@ -173,7 +190,21 @@ std::vector<std::string> split_columns(const std::string& s) {
   return out;
 }
 
-std::string query(const Request& r, const std::string& key, const std::string& fallback = {}) {
+}  // namespace
+
+ojson json_body(const Request& r, const Limits& limits) {
+  if (r.body.size() > limits.json_bytes) throw ApiError(413, "limit", "a request's JSON is over its limit");
+  ojson body;
+  try {
+    body = r.body.empty() ? ojson::object() : ojson::parse(r.body);
+  } catch (const ojson::exception&) {
+    invalid("the body is not JSON");
+  }
+  if (!body.is_object()) invalid("the body is not a JSON object");
+  return body;
+}
+
+std::string query(const Request& r, const std::string& key, const std::string& fallback) {
   const auto it = r.query.find(key);
   return it == r.query.end() ? fallback : it->second;
 }
@@ -186,6 +217,8 @@ std::string required(const Request& r, const std::string& key) {
 
 // ---- paths beneath a root (api.md 1.2) ----
 
+namespace {
+
 bool is_link(const fs::path& p) {
   struct stat st{};
   return ::lstat(p.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
@@ -196,9 +229,9 @@ bool exists_plain(const fs::path& p) {
   return ::lstat(p.c_str(), &st) == 0;
 }
 
-// The file `path` names in `root`: by the container's path rules, beneath the root, never through a link nor a hidden
-// name, but the writing folder of a file that is being written or was left by a crash (container.md 1.6).
-fs::path resolve(const Root& root, const std::string& path, std::uint64_t path_bytes, bool must_exist = true) {
+}  // namespace
+
+fs::path resolve(const Root& root, const std::string& path, std::uint64_t path_bytes, bool must_exist) {
   if (path.empty()) throw ApiError(400, "path", "no path given");
   if (path.size() > path_bytes) throw ApiError(400, "path", path + ": longer than " + std::to_string(path_bytes) + " bytes");
   if (const auto why = pbr::path_problem(path)) throw ApiError(400, "path", path + ": " + *why);
@@ -233,7 +266,10 @@ bool under(const std::string& path, const std::vector<std::string>& dirs) {
 
 // ---- a container, opened for one request ----
 
+namespace {
+
 void map_library_error(const std::exception& e) {
+  if (dynamic_cast<const pbr::Conflict*>(&e)) throw ApiError(409, "conflict", e.what());
   if (const auto* r = dynamic_cast<const pbr::Refused*>(&e)) {
     if (r->reason == "version") throw ApiError(422, "version", r->what());
     throw ApiError(422, "invalid", r->reason + ": " + r->what(), r->path);
@@ -243,11 +279,7 @@ void map_library_error(const std::exception& e) {
   if (dynamic_cast<const fs::filesystem_error*>(&e)) throw ApiError(500, "io", e.what());
 }
 
-struct File {
-  std::string path;  // as asked
-  fs::path at;       // on disk
-  std::shared_ptr<pbr::Container> c;
-};
+}  // namespace
 
 File open_file(const Root& root, const std::string& path, const Limits& limits) {
   File f{path, resolve(root, path, limits.path_bytes), nullptr};
@@ -269,6 +301,8 @@ File open_file(const Root& root, const std::string& path, const Limits& limits) 
     throw ApiError(413, "limit", path + ": more than " + std::to_string(limits.entries) + " entries");
   return f;
 }
+
+namespace {
 
 // A part's bytes, never more than it may hold: its listed size in a complete file, else as many as the zip says it
 // holds, at most `inflate_ratio` times its packed size (api.md 6).
@@ -292,8 +326,10 @@ class Bounded : public pbr::Stream {
   std::string part_;
 };
 
+}  // namespace
+
 std::unique_ptr<pbr::Stream> open_part(const pbr::Container& c, const std::string& part, const Limits& limits) {
-  if (!c.has(part)) missing("no part " + part, part);
+  if (!c.has(part)) missing("no part " + part);
   std::uint64_t most = UINT64_MAX;
   if (const auto packed = c.packed(part)) most = std::max<std::uint64_t>(*packed, 1) * limits.inflate_ratio;
   if (part == pbr::kManifest) most = limits.manifest_bytes;
@@ -303,6 +339,8 @@ std::unique_ptr<pbr::Stream> open_part(const pbr::Container& c, const std::strin
       most = std::min<std::uint64_t>(most, static_cast<std::uint64_t>(b->as_int()));
   return std::make_unique<Bounded>(c.open_part(part), most, part);
 }
+
+namespace {
 
 pbr::Rows csv(const pbr::Container& c, const std::string& part, const Limits& limits) {
   return pbr::Rows(part, open_part(c, part, limits), limits.row_bytes);
@@ -315,19 +353,23 @@ std::string sha256_of(pbr::Stream& in) {
   return h.hex();
 }
 
+}  // namespace
+
 // A [[source]]'s state by the stale rule (container.md 2.3): its file beside the container, hashed where it is.
-std::string source_state_of(const Root& root, const Value& src, const Limits& limits) {
+std::string source_state_of(const Root& root, const std::string& path, const std::string& sha256, const Limits& limits) {
   try {
-    const fs::path at = resolve(root, src.string_or("path"), limits.path_bytes);
+    const fs::path at = resolve(root, path, limits.path_bytes);
     if (!fs::is_regular_file(at)) return "missing";
     auto in = pbr::open_file(at);
-    return sha256_of(*in) == bare_hash(src.string_or("sha256")) ? "current" : "stale";
+    return sha256_of(*in) == bare_hash(sha256) ? "current" : "stale";
   } catch (const std::exception&) {
     return "missing";
   }
 }
 
 std::string etag(const pbr::Container& c) { return "sha256:" + pbr::sha256_hex(c.read(std::string(pbr::kManifest))); }
+
+namespace {
 
 std::uint64_t bytes_on_disk(const fs::path& at) {
   if (!fs::is_directory(at)) return fs::file_size(at);
@@ -347,10 +389,25 @@ const std::map<std::string, Value>& kinds() {
   return k;
 }
 
+}  // namespace
+
 const Value* kind_file(const std::string& kind) {
   const auto it = kinds().find(kind);
   return it == kinds().end() ? nullptr : &it->second;
 }
+
+const Value* primary_source(const Value& manifest, const std::string& kind) {
+  std::set<std::string> roles;
+  if (const Value* kf = kind_file(kind))
+    if (const Value* pr = kf->find("primary_roles"); pr && pr->is_array())
+      for (const auto& x : pr->items()) roles.insert(x.as_string());
+  if (const Value* src = manifest.find("source"); src && src->is_array())
+    for (const auto& x : src->items())
+      if (x.is_table() && roles.contains(x.string_or("role"))) return &x;
+  return nullptr;
+}
+
+namespace {
 
 // The first app that views `extension` (apps.toml's views), for a file whose origin names no app.
 std::string first_viewer(const std::string& extension) {
@@ -392,6 +449,8 @@ std::string state_word(const pbr::Container& c) {
 
 bool is_results(const pbr::Container& c) { return c.opens == pbr::Opens::kind && c.kind == "results"; }
 
+}  // namespace
+
 [[noreturn]] void not_kind(const pbr::Container& c) {
   const std::string app = c.manifest.find("origin") ? c.manifest.at("origin").string_or("app") : std::string();
   throw ApiError(422, "version",
@@ -399,7 +458,7 @@ bool is_results(const pbr::Container& c) { return c.opens == pbr::Opens::kind &&
                      (app.empty() ? std::string() : "; open it in " + app));
 }
 
-ojson head_json(const File& f) {
+ojson head_json(const File& f, bool live) {
   const pbr::Container& c = *f.c;
   const Value* kf = c.opens == pbr::Opens::kind ? kind_file(c.kind) : nullptr;
   ojson h;
@@ -409,7 +468,7 @@ ojson head_json(const File& f) {
   h["label"] = kf ? kf->string_or("label", c.kind) : c.kind;
   h["icon"] = kf ? kf->string_or("icon", "file") : "file";
   if (const Value* t = c.manifest.find("title"); t && t->is_string()) h["title"] = t->as_string();
-  h["state"] = state_word(c);
+  h["state"] = live ? "writing" : state_word(c);
   h["created"] = string_or_null(c.manifest, "created");
   h["version"] = c.version;
   h["kind_version"] = c.kind_version;
@@ -431,6 +490,8 @@ ojson head_json(const File& f) {
   h["bytes"] = bytes_on_disk(f.at);
   return h;
 }
+
+namespace {
 
 // ---- results: tables and their columns ----
 
@@ -559,10 +620,22 @@ class Frames {
   bool sent_ = false;
 };
 
-std::string interpolation(const Value& signal, const Value* table) {
-  if (const Value* i = signal.find("interpolation"); i && i->is_string()) return i->as_string();
-  if (table && table->string_or("kind") == "changes") return "hold";
-  return "linear";
+// The columns a data route is asked for: those of columns=, else every known one in the header's order. t is in none.
+std::vector<std::string> asked_columns(const Request& r, const pbr::Container& c, const TableInfo& info,
+                                       const Limits& limits) {
+  std::vector<std::string> ids;
+  if (const std::string cols = query(r, "columns"); !cols.empty()) {
+    for (const auto& id : split_columns(cols)) {
+      if (id == "t") continue;
+      if (!info.signal_of.contains(id)) missing("table " + info.id + " has no column " + id);
+      ids.push_back(id);
+    }
+  } else {
+    pbr::Rows head = csv(c, info.part, limits);
+    for (const auto& h : head.header())
+      if (info.signal_of.contains(h)) ids.push_back(h);
+  }
+  return ids;
 }
 
 pbr::Results open_results(const File& f) {
@@ -581,6 +654,324 @@ Response streamed(std::string type, std::function<Headers(const Write&)> body) {
   r.headers.emplace_back("Content-Type", std::move(type));
   r.stream = std::move(body);
   return r;
+}
+
+// The columns a table's cache keeps (columns.hpp): all its numeric ones, whatever is asked for now.
+std::vector<std::pair<std::string, std::string>> cached_columns(const pbr::Container& file, const TableInfo& info,
+                                                                const Limits& limits) {
+  std::vector<std::pair<std::string, std::string>> out;
+  pbr::Rows head = csv(file, info.part, limits);
+  for (const auto& id : head.header()) {
+    const auto signal = info.signal_of.find(id);
+    if (signal == info.signal_of.end()) continue;
+    const std::string type = pbr::signal_type(*signal->second);
+    if (type == "f64" || type == "i64" || type == "bool") out.emplace_back(id, type);
+  }
+  return out;
+}
+
+// What says the columns' values at a time: the sample there (at an event's two rows, the side's), or the rows before
+// and after it. Nothing of either outside the table's times.
+struct Around {
+  std::vector<pbr::Datum> on, before, after;
+  double before_t = 0, after_t = 0;
+};
+
+Around around(const pbr::Container& file, const TableInfo& info, const std::vector<std::string>& ids,
+              const std::vector<std::string>& types, double t, bool left, const Limits& limits) {
+  Around a;
+  TableReader reader(file, info, ids, limits);
+  std::vector<pbr::Datum> prev(ids.size()), cur(ids.size());
+  bool have_prev = false;
+  double prev_t = 0;
+  while (reader.next()) {
+    for (std::size_t k = 0; k < ids.size(); ++k) cur[k] = pbr::decode(reader.cell(k), types[k]);
+    if (reader.t == t) {
+      if (a.on.empty() || !left) a.on = cur;
+    } else if (reader.t > t) {
+      if (a.on.empty() && have_prev) a = {{}, prev, cur, prev_t, reader.t};
+      break;
+    }
+    prev = cur;
+    prev_t = reader.t;
+    have_prev = true;
+  }
+  return a;
+}
+
+// The first row of the cache at `t` or after it.
+std::uint64_t first_at(const Columns& kept, double t) {
+  std::uint64_t lo = 0, hi = kept.rows();
+  while (lo < hi) {
+    const std::uint64_t mid = lo + (hi - lo) / 2;
+    if (kept.t(mid) < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// The same from the cache, whose t never falls.
+Around around(const Columns& kept, const std::vector<std::string>& ids, double t, bool left) {
+  std::uint64_t lo = first_at(kept, t);
+  auto at = [&](std::uint64_t row) {
+    std::vector<pbr::Datum> out;
+    for (const auto& id : ids) out.push_back(kept.value(id, row));
+    return out;
+  };
+  Around a;
+  if (lo < kept.rows() && kept.t(lo) == t) {
+    while (!left && lo + 1 < kept.rows() && kept.t(lo + 1) == t) ++lo;
+    a.on = at(lo);
+  } else if (lo > 0 && lo < kept.rows()) {
+    a = {{}, at(lo - 1), at(lo), kept.t(lo - 1), kept.t(lo)};
+  }
+  return a;
+}
+
+// What thin and the difference are asked of t: buckets=, and from= and to= where given.
+struct Asked {
+  std::uint64_t buckets = 0;
+  std::optional<double> from, to;
+};
+
+Asked asked_range(const Request& r, const Limits& limits) {
+  Asked a;
+  a.buckets = count(required(r, "buckets"), "buckets");
+  if (a.buckets == 0) invalid("buckets is at least 1");
+  if (a.buckets > limits.buckets)
+    throw ApiError(413, "limit", "buckets is at most " + std::to_string(limits.buckets));
+  for (const auto& [name, at] : {std::pair{"from", &a.from}, std::pair{"to", &a.to}})
+    if (const std::string v = query(r, name); !v.empty()) {
+      *at = number(v, name);
+      if (!std::isfinite(**at)) invalid(std::string(name) + " is \"" + v + "\", not a time of the table");
+    }
+  if (a.from && a.to && *a.from > *a.to) invalid("from is after to");
+  return a;
+}
+
+// results/thin: each column's frames of what its buckets keep, "for" the column. A large table's come from its column
+// cache under `cache`; else in one pass over its rows (two when the range is the table's own, to find it).
+Response thin(const Request& r, const std::shared_ptr<pbr::Container>& file, const TableInfo& info, const Limits& limits,
+              const fs::path& cache) {
+  const Asked asked = asked_range(r, limits);
+  const auto [buckets, from, to] = asked;
+
+  std::vector<std::string> ids;
+  std::vector<std::string> types;
+  for (const auto& id : asked_columns(r, *file, info, limits)) {
+    const std::string type = pbr::signal_type(*info.signal_of.at(id));
+    if (type != "f64" && type != "i64" && type != "bool") {
+      if (!query(r, "columns").empty()) invalid(id + " is " + type + ": it has no lowest nor highest");
+      continue;
+    }
+    ids.push_back(id);
+    types.push_back(type);
+  }
+  (void)TableReader(*file, info, ids, limits);  // the header's check now, so it is an error, not a cut body
+
+  TableInfo own;  // what the stream reads: info's table and signals point into the results, which end with the request
+  own.id = info.id;
+  own.part = info.part;
+  const auto numeric = cached_columns(*file, info, limits);
+  return streamed("application/vnd.paperboat.columns", [=](const Write& write) -> Headers {
+    if (const auto kept = Columns::of(cache, *file, own.part, numeric, ids, limits); kept && kept->rows() > 0) {
+      const double first = from ? *from : kept->t(0), last = to ? *to : kept->t(kept->rows() - 1);
+      // columns are thinned side by side, a machine's worth at a time so that the points held stay few
+      using Points = std::vector<std::pair<double, pbr::Datum>>;
+      const std::size_t together = std::max(std::thread::hardware_concurrency(), 1u);
+      for (std::size_t i = 0; i < ids.size();) {
+        std::vector<std::future<Points>> found;
+        for (std::size_t k = i; k < std::min(ids.size(), i + together); ++k)
+          found.push_back(std::async(std::launch::async, [&, k] {
+            Points points;
+            if (first <= last)
+              kept->thin(ids[k], first, last, buckets, [&](double t, const pbr::Datum& v) {
+                points.emplace_back(t, v);
+                return true;
+              });
+            return points;
+          }));
+        for (auto& column : found) {
+          Frames out({{"t", "f64"}, {ids[i], types[i]}}, limits.frame_rows, limits.frame_bytes);
+          out.for_ = ids[i++];
+          for (const auto& [t, v] : column.get())
+            if (!out.add({t, v}, write)) return {};
+          if (!out.flush(write, true)) return {};
+        }
+      }
+      return {};
+    }
+    std::optional<double> first = from, last = to;
+    if (!from || !to) {
+      TableReader rows(*file, own, {}, limits);
+      while (rows.next()) {
+        if (!std::isfinite(rows.t)) continue;
+        if (!from && !first) first = rows.t;
+        if (!to) last = rows.t;
+      }
+    }
+    std::vector<Frames> out;
+    std::vector<Picks> picks(ids.size());
+    // the frames held at once stay within frame_bytes, however many columns there are
+    const std::uint64_t each = limits.frame_bytes / std::max<std::size_t>(ids.size(), 1);
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      out.emplace_back(std::vector<std::pair<std::string, std::string>>{{"t", "f64"}, {ids[i], types[i]}},
+                       limits.frame_rows, each);
+      out.back().for_ = ids[i];
+    }
+    std::vector<Picks::Take> takes;  // made once: a sample of every row passes through one
+    for (std::size_t i = 0; i < ids.size(); ++i)
+      takes.emplace_back([&out, &write, i](const Sample& s) { return out[i].add({s.t, s.value}, write); });
+    if (first && last && *first <= *last) {
+      const Buckets cut(*first, *last, buckets);
+      TableReader rows(*file, own, ids, limits);
+      while (rows.next()) {
+        if (!(rows.t >= *first)) continue;
+        if (rows.t > *last) break;
+        const std::uint64_t k = cut.of(rows.t);
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+          const pbr::Datum v = pbr::decode(rows.cell(i), types[i]);
+          if (std::holds_alternative<std::monostate>(v)) continue;
+          if (!picks[i].add(k, {rows.n - 1, rows.t, v}, takes[i])) return {};
+        }
+      }
+    }
+    for (std::size_t i = 0; i < ids.size(); ++i)
+      if (!picks[i].finish(takes[i]) || !out[i].flush(write, true)) return {};
+    return {};
+  });
+}
+
+// ---- two files (2.6) ----
+
+// A table's rows for compare and the difference, the columns `ids` of the types `types`: those whose t is a number.
+RowSource rows_of(const std::shared_ptr<pbr::Container>& file, const TableInfo& info,
+                  const std::vector<std::string>& ids, const std::vector<std::string>& types, const Limits& limits) {
+  auto reader = std::make_shared<TableReader>(*file, info, ids, limits);
+  return [file, reader, types, part = info.part, last = -std::numeric_limits<double>::infinity()](
+             double& t, std::vector<pbr::Datum>& values) mutable {
+    do {
+      if (!reader->next()) return false;
+    } while (!std::isfinite(reader->t));
+    if (reader->t < last) invalid(part + ", row " + std::to_string(reader->n) + ": t falls", part);
+    t = last = reader->t;
+    values.resize(types.size());
+    for (std::size_t k = 0; k < types.size(); ++k) values[k] = pbr::decode(reader->cell(k), types[k]);
+    return true;
+  };
+}
+
+// The same from a column cache, from its row `row`.
+RowSource rows_of(const std::shared_ptr<const Columns>& kept, const std::string& id, std::uint64_t row) {
+  return [kept, id, row](double& t, std::vector<pbr::Datum>& values) mutable {
+    if (row >= kept->rows()) return false;
+    t = kept->t(row);
+    values.assign(1, kept->value(id, row));
+    ++row;
+    return true;
+  };
+}
+
+// compare: b beside a, read from their CSV.
+Response compare_files(const File& a, const File& b, const Limits& limits) {
+  const pbr::Results x = open_results(a), y = open_results(b);
+  auto reads = [&limits](const File& f, const pbr::Results& r) -> RowsOf {
+    return [&limits, &f, &r](const std::string& table, const std::vector<std::string>& ids) {
+      const TableInfo info = table_info(r, table);
+      std::vector<std::string> types;
+      for (const auto& id : ids) types.push_back(pbr::signal_type(*info.signal_of.at(id)));
+      return rows_of(f.c, info, ids, types, limits);
+    };
+  };
+  return json_answer(compare(x, reads(a, x), y, reads(b, y)));
+}
+
+// One file's side of a difference: what of it the stream reads, which outlives the results.
+struct Subtracted {
+  std::shared_ptr<pbr::Container> file;
+  TableInfo info;  // id and part: its table and signals end with the results
+  std::vector<std::pair<std::string, std::string>> numeric;  // the columns its cache keeps
+  std::string type, unit;                                    // the signal's, and t's
+  Between how = Between::linear;
+};
+
+Subtracted subtracted(const File& f, const std::string& signal, const Limits& limits) {
+  const pbr::Results res = open_results(f);
+  for (const auto* s : res.signals) {
+    const auto ids = pbr::element_ids(*s);
+    if (std::find(ids.begin(), ids.end(), signal) == ids.end()) continue;
+    Subtracted out;
+    out.type = pbr::signal_type(*s);
+    if (out.type != "f64" && out.type != "i64" && out.type != "bool")
+      invalid(signal + " is " + out.type + ": it has no difference");
+    const TableInfo info = table_info(res, s->string_or("table"));
+    out.file = f.c;
+    out.info.id = info.id;
+    out.info.part = info.part;
+    out.how = between(*s, info.table);
+    out.unit = info.table->string_or("unit", "s");
+    out.numeric = cached_columns(*f.c, info, limits);
+    (void)TableReader(*f.c, info, {signal}, limits);  // the header's check now, so it is an error, not a cut body
+    return out;
+  }
+  missing(f.path + " has no signal " + signal);
+}
+
+// results/difference: b less a of one signal at a's rows, b between its own by its interpolation, thinned as thin.
+// Where a has two rows at a time, or b jumps, there are two.
+Response difference(const Request& r, const File& a, const File& b, const Limits& limits, const fs::path& cache) {
+  const Asked asked = asked_range(r, limits);
+  const std::string signal = required(r, "signal");
+  const Subtracted x = subtracted(a, signal, limits), y = subtracted(b, signal, limits);
+  if (x.unit != y.unit) invalid("t is in " + x.unit + " in one file and in " + y.unit + " in the other");
+  return streamed("application/vnd.paperboat.columns", [=](const Write& write) -> Headers {
+    auto cached = [&](const Subtracted& side) {
+      auto kept = Columns::of(cache, *side.file, side.info.part, side.numeric, {signal}, limits);
+      return kept && kept->rows() > 0 ? kept : nullptr;
+    };
+    const auto kept_a = cached(x), kept_b = cached(y);
+    // a's from the first row in the range, b's from the one before it, which says what b is up to its next
+    auto rows = [&](const Subtracted& side, const std::shared_ptr<const Columns>& kept, bool before) {
+      if (!kept) return rows_of(side.file, side.info, {signal}, {side.type}, limits);
+      std::uint64_t row = asked.from ? first_at(*kept, *asked.from) : 0;
+      if (before && row > 0) --row;
+      return rows_of(kept, signal, row);
+    };
+    std::optional<double> first = asked.from, last = asked.to;
+    if (kept_a) {
+      first = first.value_or(kept_a->t(0));
+      last = last.value_or(kept_a->t(kept_a->rows() - 1));
+    } else if (!first || !last) {
+      RowSource pass = rows_of(x.file, x.info, {}, {}, limits);
+      std::vector<pbr::Datum> none;
+      for (double t = 0; pass(t, none);) {
+        if (!first) first = t;
+        if (!asked.to) last = t;
+      }
+    }
+    Frames out({{"t", "f64"}, {signal, "f64"}}, limits.frame_rows, limits.frame_bytes);
+    out.for_ = signal;
+    if (first && last && *first <= *last) {
+      const Buckets cut(*first, *last, asked.buckets);
+      Picks picks;
+      const Picks::Take take = [&](const Sample& s) { return out.add({s.t, s.value}, write); };
+      std::uint64_t row = 0;
+      bool heard = true;
+      beside(rows(x, kept_a, false), {x.how}, rows(y, kept_b, true), {y.how},
+             [&](double t, const Moment& in_a, const Moment& in_b) {
+               if (t > *last) return false;
+               if (in_a.rows == 0 || t < *first) return true;
+               const auto left = gap(in_a.left[0], in_b.left[0]), right = gap(in_a.right[0], in_b.right[0]);
+               if (left) heard = picks.add(cut.of(t), {row++, t, *left}, take);
+               if (heard && right && (in_a.rows > 1 || left != right))
+                 heard = picks.add(cut.of(t), {row++, t, *right}, take);
+               return heard;
+             });
+      if (!heard || !picks.finish(take)) return {};
+    }
+    (void)out.flush(write, true);
+    return {};
+  });
 }
 
 }  // namespace
@@ -620,7 +1011,29 @@ ojson registry() {
 
 // A root's id carries what this service instance is: after the helper restarts its roots are gone, and a caller that
 // kept "r1" would have asked another caller's folder (S4 of the QA nits on 0.9.0).
-Service::Service(std::string version) : version_(std::move(version)) {
+Service::~Service() = default;
+
+std::size_t Service::unfinished() const { return writes_->unfinished(); }
+AwakeClock::time_point AwakeClock::now() noexcept {
+  timespec t{};
+#ifdef __APPLE__
+  ::clock_gettime(CLOCK_UPTIME_RAW, &t);
+#else
+  ::clock_gettime(CLOCK_MONOTONIC, &t);
+#endif
+  return time_point(std::chrono::seconds(t.tv_sec) + std::chrono::nanoseconds(t.tv_nsec));
+}
+
+void Service::tidy() { clear_unfinished_columns(columns_); }
+
+void Service::expire(AwakeClock::time_point now) {
+  writes_->expire(now);
+  bell_->ring();
+}
+
+Service::Service(std::string version)
+    : version_(std::move(version)), bell_(std::make_unique<Bell>()), writes_(std::make_unique<Writes>(*bell_)), changes_(std::make_unique<Changes>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool"), columns_(paths::home() / "cache" / "pbr" / "columns") {
+  news_ = std::make_unique<News>(*writes_, *bell_, limits_);
   std::random_device entropy;
   char nonce[9];
   std::snprintf(nonce, sizeof nonce, "%08x", entropy());
@@ -634,9 +1047,44 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
   for (const auto& p : readonly_paths)
     if (pbr::path_problem(p)) throw ApiError(400, "path", "readonly_paths: " + p + " is not a path in the folder");
   std::lock_guard lock(mutex_);
+  if (reach_) {
+    const auto holds = [&](const std::vector<fs::path>& folders) {
+      return std::any_of(folders.begin(), folders.end(), [&](const fs::path& folder) {
+        return std::mismatch(folder.begin(), folder.end(), real.begin(), real.end()).first == folder.end();
+      });
+    };
+    if (!holds(reach_->write) && (write || !holds(reach_->read)))
+      throw ApiError(403, "refused",
+                     real.string() + ": the results service may not " + (write ? "write" : "read") +
+                         " there. It reaches your home folder, /mnt, /media, /run/media, /srv, /tmp and the hubs "
+                         "Paperboat knew when it started");
+  }
   const std::string id = "r" + instance_ + "-" + std::to_string(++next_root_);
   roots_[id] = {id, real, write, std::move(readonly_paths)};
   return id;
+}
+
+void Service::follow_changes() {
+  auto before = [this](const Root& root, const std::string& path, bool fresh) { news_->follow(root, path, fresh); };
+  writes_->before_changes(before);
+  changes_->before_changes(before);
+}
+
+std::vector<ojson> Service::news(std::uint64_t& seen) { return news_->next(seen); }
+
+void Service::spool_at(fs::path dir) {
+  std::lock_guard lock(mutex_);
+  spool_ = std::move(dir);
+}
+
+void Service::confined(Reach reach) {
+  std::lock_guard lock(mutex_);
+  reach_ = std::move(reach);
+}
+
+void Service::stamp(Stamp s) {
+  std::lock_guard lock(mutex_);
+  stamp_ = std::move(s);
 }
 
 void Service::drop_root(const std::string& id) {
@@ -646,6 +1094,13 @@ void Service::drop_root(const std::string& id) {
 
 std::optional<Root> Service::root(const std::string& id) const {
   std::lock_guard lock(mutex_);
+  if (id.starts_with("spool:")) {
+    // an app's name, which is its folder's: nothing that could name another folder
+    const std::string_view app = std::string_view(id).substr(6);
+    const auto plain = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'; };
+    if (app.empty() || app.size() > 64 || !std::all_of(app.begin(), app.end(), plain)) return std::nullopt;
+    return Root{id, spool_ / fs::path(app), true, {}};
+  }
   const auto it = roots_.find(id);
   if (it == roots_.end()) return std::nullopt;
   return it->second;
@@ -655,7 +1110,9 @@ Response Service::handle(const Request& request) {
   t_limit = false;
   t_root_dir.clear();
   try {
-    return route(request);
+    Response out = route(request);
+    if (request.method != "GET") bell_->ring();  // a change of the service's own is seen at once
+    return out;
   } catch (const ApiError& e) {
     return error_answer(e.status, e.code, e.what(), e.part);
   } catch (const std::exception& e) {
@@ -673,6 +1130,7 @@ Response Service::route(const Request& r) {
   const std::string& m = r.method;
   const std::string& route = r.route;
   const bool get = m == "GET" || m == "HEAD";
+  expire();
 
   // A write from a page carries Paperboat-Pbr: 0, so a form or a link from another site can't make one (api.md 1).
   if (!get) {
@@ -681,15 +1139,7 @@ Response Service::route(const Request& r) {
       throw ApiError(403, "refused", "a " + m + " must carry the header Paperboat-Pbr: 0");
   }
   ojson body;
-  auto parse_body = [&] {
-    if (r.body.size() > limits_.json_bytes) throw ApiError(413, "limit", "a request's JSON is over its limit");
-    try {
-      body = r.body.empty() ? ojson::object() : ojson::parse(r.body);
-    } catch (const ojson::exception&) {
-      invalid("the body is not JSON");
-    }
-    if (!body.is_object()) invalid("the body is not a JSON object");
-  };
+  auto parse_body = [&] { body = json_body(r, limits_); };
   auto the_root = [&]() -> Root {
     const std::string id = query(r, "root");
     if (id.empty()) missing("no root given: register a folder with POST roots and pass root=");
@@ -753,7 +1203,7 @@ Response Service::route(const Request& r) {
     return json_answer(ojson::object());
   }
 
-  // ---- routes that write: their guards now, their work in stage 15 and 16 ----
+  // ---- routes that write (2.3 to 2.5): their guards, then their work ----
   static const std::set<std::pair<std::string, std::string>> writes = {
       {"POST", "write"},
       {"PATCH", "file"},
@@ -764,7 +1214,19 @@ Response Service::route(const Request& r) {
       {"POST", "import"},
   };
   if (writes.contains({m, route}) || route.starts_with("write/")) {
-    const Root rt = the_root();
+    // POST write may name an app, whose kept runs it then writes to instead of a root
+    std::optional<Root> spool;
+    if (m == "POST" && route == "write") {
+      parse_body();
+      if (body.contains("spool")) {
+        if (!query(r, "root").empty()) invalid("write takes a root, or spool");
+        const std::string app = text_of(body, "spool");
+        spool = root("spool:" + app);
+        if (!spool) invalid("spool is an app's name: " + app);
+        t_root_dir = spool->dir.string();
+      }
+    }
+    const Root rt = spool ? *spool : the_root();
     if (!rt.write) throw ApiError(403, "refused", "the folder is read-only");
     std::string target = query(r, "path");
     if (target.empty() && (route == "write" || route == "subset" || route == "export")) {
@@ -777,12 +1239,18 @@ Response Service::route(const Request& r) {
       (void)resolve(rt, target, limits_.path_bytes, false);
       if (under(target, rt.readonly_paths)) throw ApiError(403, "refused", target + " is in a read-only path");
     }
-    if (const auto im = r.headers.find("if-match"); im != r.headers.end() && !query(r, "path").empty()) {
-      const File f = open_file(rt, query(r, "path"), limits_);
-      if (im->second != "\"" + etag(*f.c) + "\"" && im->second != etag(*f.c))
-        throw ApiError(412, "hash", query(r, "path") + " changed since it was read");
+    if (m == "POST" && route == "write") return writes_->start(rt, body, limits_);
+    if (route.starts_with("write/")) return writes_->feed(rt, r, limits_);
+    if (route == "file" || route == "edit" || route == "undo" || route == "subset") {
+      Stamp as;
+      {
+        std::lock_guard lock(mutex_);
+        as = stamp_;
+      }
+      return changes_->handle(rt, r, limits_, as, version_, *writes_,
+                              [this](const std::string& app) { return root("spool:" + app); });
     }
-    throw ApiError(501, "refused", m + " " + route + " is not served yet (paperboat#588)");
+    throw ApiError(501, "refused", m + " " + route + " is not served yet (paperboat#589)");
   }
 
   if (route == "heads" && m == "POST") {
@@ -793,7 +1261,8 @@ Response Service::route(const Request& r) {
     for (const auto& p : body["paths"]) {
       const std::string path = p.is_string() ? p.get<std::string>() : std::string();
       try {
-        heads.push_back(head_json(open_file(rt, path, limits_)));
+        const File f = open_file(rt, path, limits_);
+        heads.push_back(head_json(f, writes_->writing(f.at)));
       } catch (const std::exception& e) {  // one file's trouble (a disk error too) is its own entry, not the listing's
         ApiError found(500, "io", e.what());
         try {
@@ -813,11 +1282,18 @@ Response Service::route(const Request& r) {
   if (!get) missing("no route " + m + " " + route);
 
   // ---- not served yet ----
-  static const std::set<std::string> later = {"results/thin", "results/difference", "compare", "export", "find", "events"};
-  if (later.contains(route)) throw ApiError(501, "refused", "GET " + route + " is not served yet (paperboat#588, #589)");
+  if (route == "find") return index_->find(the_root(), r, limits_, *writes_);
+  if (route == "events") return events(the_root(), r, *writes_, *bell_, limits_);
+  if (route == "export") throw ApiError(501, "refused", "GET export is not served yet (paperboat#589)");
+
+  if (route == "compare" || route == "results/difference") {  // two files of one root, a= and b=
+    const Root rt = the_root();
+    const File a = open_file(rt, required(r, "a"), limits_), b = open_file(rt, required(r, "b"), limits_);
+    return route == "compare" ? compare_files(a, b, limits_) : difference(r, a, b, limits_, columns_);
+  }
 
   static const std::set<std::string> reads = {"head", "manifest", "parts", "check", "state", "edits", "part",
-                                              "sources", "results/signals", "results/rows", "results/at",
+                                              "sources", "results/signals", "results/rows", "results/thin", "results/at",
                                               "results/records"};
   if (!reads.contains(route)) missing("no route GET " + route);
   const Root rt = the_root();
@@ -934,7 +1410,7 @@ Response Service::route(const Request& r) {
   const File f = open_file(rt, path, limits_);
   const pbr::Container& c = *f.c;
 
-  if (route == "head") return json_answer(head_json(f));
+  if (route == "head") return json_answer(head_json(f, writes_->writing(f.at)));
 
   if (route == "manifest") {
     Response out;
@@ -984,21 +1460,12 @@ Response Service::route(const Request& r) {
 
   if (route == "state") {
     ojson s;
-    s["state"] = state_word(c);
+    s["state"] = writes_->writing(f.at) ? "writing" : state_word(c);
     std::string stale = "none";
-    const Value* primary = nullptr;
-    const Value* kf = kind_file(c.kind);
-    std::set<std::string> primary_roles;
-    if (kf)
-      if (const Value* pr = kf->find("primary_roles"); pr && pr->is_array())
-        for (const auto& x : pr->items()) primary_roles.insert(x.as_string());
-    if (const Value* src = c.manifest.find("source"); src && src->is_array())
-      for (const auto& x : src->items())
-        if (x.is_table() && primary_roles.contains(x.string_or("role"))) {
-          primary = &x;
-          break;
-        }
-    auto source_state = [&](const Value& src) { return source_state_of(rt, src, limits_); };
+    const Value* primary = primary_source(c.manifest, c.kind);
+    auto source_state = [&](const Value& src) {
+      return source_state_of(rt, src.string_or("path"), src.string_or("sha256"), limits_);
+    };
     if (primary) stale = source_state(*primary);
     s["stale"] = stale;
     if (primary) s["source"] = {{"path", primary->string_or("path")}, {"role", primary->string_or("role")}};
@@ -1033,7 +1500,7 @@ Response Service::route(const Request& r) {
         const Value* b = x.find("bytes");
         j["bytes"] = b && b->is_integer() ? ojson(b->as_int()) : ojson(nullptr);
         j["copied"] = string_or_null(x, "copied");
-        const std::string st = source_state_of(rt, x, limits_);
+        const std::string st = source_state_of(rt, x.string_or("path"), x.string_or("sha256"), limits_);
         j["state"] = st;
         list.push_back(j);
       }
@@ -1042,7 +1509,7 @@ Response Service::route(const Request& r) {
 
   if (route == "part") {
     const std::string part = required(r, "part");
-    if (!c.has(part)) missing("no part " + part, part);
+    if (!c.has(part)) missing("no part " + part);
     const auto it = c.parts.find(part);
     const std::string type = it != c.parts.end() && it->second.listed && !it->second.type.empty()
                                  ? it->second.type
@@ -1129,19 +1596,7 @@ Response Service::route(const Request& r) {
   if (route == "results/rows") {
     const std::string table = required(r, "table");
     const TableInfo info = table_info(res, table);
-    std::vector<std::string> ids;
-    if (const std::string cols = query(r, "columns"); !cols.empty()) {
-      for (const auto& id : split_columns(cols)) {
-        if (id == "t") continue;  // always first
-        if (!info.signal_of.contains(id)) missing("table " + table + " has no column " + id);
-        ids.push_back(id);
-      }
-    } else {
-      // every known column, in the header's order
-      pbr::Rows head = csv(c, info.part, limits_);
-      for (const auto& h : head.header())
-        if (info.signal_of.contains(h)) ids.push_back(h);
-    }
+    const std::vector<std::string> ids = asked_columns(r, c, info, limits_);  // t is always first
     std::optional<double> from, to;
     std::optional<std::pair<std::uint64_t, std::uint64_t>> rows;
     if (const std::string v = query(r, "from"); !v.empty()) from = number(v, "from");
@@ -1206,6 +1661,8 @@ Response Service::route(const Request& r) {
                     });
   }
 
+  if (route == "results/thin") return thin(r, f.c, table_info(res, required(r, "table")), limits_, columns_);
+
   if (route == "results/at") {
     const double t = number(required(r, "t"), "t");
     const std::string side = query(r, "side", "right");
@@ -1231,38 +1688,27 @@ Response Service::route(const Request& r) {
     for (const auto& id : wanted) values[id] = nullptr;
     for (const auto& [table, ids] : by_table) {
       const TableInfo info = table_info(res, table);
-      TableReader reader(c, info, ids, limits_);
       std::vector<std::string> types;
       for (const auto& id : ids) types.push_back(pbr::signal_type(*signal_of.at(id)));
-      bool have_prev = false, done = false;
-      double prev_t = 0;
-      std::vector<pbr::Datum> prev(ids.size()), cur(ids.size());
-      std::vector<pbr::Datum> at_t(ids.size());
-      bool hit = false;
-      while (!done && reader.next()) {
-        for (std::size_t k = 0; k < ids.size(); ++k) cur[k] = pbr::decode(reader.cell(k), types[k]);
-        if (reader.t == t) {
-          // on a sample: an event's two rows give the left limit first, the right one after
-          if (!hit || side == "right") at_t = cur;
-          hit = true;
-        } else if (reader.t > t) {
-          if (!hit && have_prev) {
-            for (std::size_t k = 0; k < ids.size(); ++k) {
-              const std::string how = types[k] == "f64" ? interpolation(*signal_of.at(ids[k]), info.table) : "hold";
-              const auto* a = std::get_if<double>(&prev[k]);
-              const auto* b = std::get_if<double>(&cur[k]);
-              if (how == "linear" && a && b) values[ids[k]] = double_json(*a + (*b - *a) * (t - prev_t) / (reader.t - prev_t));
-              else if (how == "hold") values[ids[k]] = datum_json(prev[k]);
-            }
-          }
-          done = true;
+      const auto numeric = cached_columns(c, info, limits_);
+      const bool all = std::all_of(ids.begin(), ids.end(), [&](const std::string& id) {
+        return std::any_of(numeric.begin(), numeric.end(), [&](const auto& n) { return n.first == id; });
+      });
+      const auto kept = all ? Columns::of(columns_, c, info.part, numeric, ids, limits_) : nullptr;
+      const bool left = side == "left";
+      const Around a = kept ? around(*kept, ids, t, left) : around(c, info, ids, types, t, left, limits_);
+      for (std::size_t k = 0; k < ids.size(); ++k) {
+        if (!a.on.empty()) {
+          values[ids[k]] = datum_json(a.on[k]);
+        } else if (!a.before.empty()) {
+          const std::string how = types[k] == "f64" ? interpolation(*signal_of.at(ids[k]), info.table) : "hold";
+          const auto* x = std::get_if<double>(&a.before[k]);
+          const auto* y = std::get_if<double>(&a.after[k]);
+          if (how == "linear" && x && y)
+            values[ids[k]] = double_json(*x + (*y - *x) * (t - a.before_t) / (a.after_t - a.before_t));
+          else if (how == "hold") values[ids[k]] = datum_json(a.before[k]);
         }
-        prev = cur;
-        prev_t = reader.t;
-        have_prev = true;
       }
-      if (hit)
-        for (std::size_t k = 0; k < ids.size(); ++k) values[ids[k]] = datum_json(at_t[k]);
     }
     return json_answer({{"t", double_json(t)}, {"values", values}});
   }
@@ -1271,7 +1717,7 @@ Response Service::route(const Request& r) {
     const std::string part = required(r, "part");
     if (part != "events.csv" && part != "parameters.csv" && part != "log.csv")
       invalid("records are of events.csv, parameters.csv or log.csv");
-    if (!c.has(part)) missing("no part " + part, part);
+    if (!c.has(part)) missing("no part " + part);
     const std::uint64_t offset = query(r, "offset").empty() ? 0 : count(query(r, "offset"), "offset");
     const std::uint64_t asked = query(r, "limit").empty() ? 1000 : count(query(r, "limit"), "limit");
     if (asked == 0) invalid("limit is at least 1");

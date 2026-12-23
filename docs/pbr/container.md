@@ -208,7 +208,9 @@ doesn't know the kind at all opens it as a container only, as for a newer kind m
 `[origin]`: the app (required) and its version, the engine or solver behind it, Paperboat's version, and
 (1.1) `saved`: `"user"` when a person chose to keep this file (Save results…, a file they exported or
 copied), `"auto"` when the app saved it by itself, a file for each run. A kind's retention rule deletes only
-`auto` files; a file with no `saved` is never deleted (*settled in paperboat#585*).
+`auto` files; a file with no `saved` is never deleted (*settled in paperboat#585*). Nor is one that carries an
+edit mark (2.8), a quiet one too: a person has put work in it. It is passed over, and is not among the files the
+rule counts.
 `[environment]`: the OS and its version, the architecture, the CPU's name and its core count. A script
 that writes a container names itself as `app = "script"` and its language in `engine_version`
 (`"julia 1.11.2"`).
@@ -532,7 +534,16 @@ in a container proves who made it.
 ### 5.6 Never inside
 
 No key, token, password or credential, ever, in any part or key; no environment variable's value
-unless the kind names it. A kind that carries logs strips them, and says it did. (An edit mark's `by`,
+unless the kind names it. A kind that carries logs strips them, and says it did: a writer puts
+`[removed]` in place of each private key block (over as many log lines as it runs), token it knows by
+its prefix (GitHub, GitLab, OpenAI, Anthropic, AWS, Google, Slack, Stripe, Hugging Face, npm, PyPI, a
+JSON web token), password in a URL, bearer token, and value after `password=`, `passwd=`, `secret=`,
+`token=`, `api_key=` or `apikey=` (the last four from 8 characters), in log lines and setting values
+(`parameters.csv`, all of the value when its name ends in one of those words, and `[results.solver]`).
+The log's last line then says how many (`level` `info`, `source` `log`, `text` `<n> secrets removed`,
+`wall` the first such log line's, else `created`). A source that holds a private key or a token is
+listed with its hash and not copied, and a line `<path> not copied: it holds what looks like a key` says
+so. (An edit mark's `by`,
 `user@host`, is the person's name on purpose: owner, 2026-12-14.)
 
 ### 5.7 Leaving a mark (1.1)

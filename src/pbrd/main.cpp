@@ -5,9 +5,14 @@
 //
 //   paperboat-pbr --socket PATH [--parent FD] [--version]
 //
-// --parent: a socket to paperboatd. The service says on it how many connections it has open ("clients N\n"), which
-// paperboatd counts against its idle exit; when paperboatd goes, the socket closes and the service stops.
+// --parent: a socket to paperboatd. The service says on it how many clients it has ("clients N\n": its open
+// connections and its unfinished writes), which paperboatd counts against its idle exit, and the events of the files
+// it writes ("event {…}\n"), which paperboatd passes to its subscribers; when paperboatd goes, the socket closes and
+// the service stops.
+#include "reach.hpp"
 #include "service.hpp"
+
+#include <paperboat/sandbox.hpp>
 
 #include <atomic>
 #include <cerrno>
@@ -44,12 +49,22 @@ void log(const std::string& line) { std::cerr << "paperboat-pbr: " << line << st
 int g_parent = -1;
 std::atomic<int> g_clients{0};
 std::mutex g_report;
+Service* g_service = nullptr;
+
+// One whole line to paperboatd; g_report is held.
+void send_up(const std::string& line) {
+  for (std::size_t at = 0; at < line.size();) {
+    const auto n = ::write(g_parent, line.data() + at, line.size() - at);
+    if (n <= 0) return;
+    at += static_cast<std::size_t>(n);
+  }
+}
 
 void report() {
   if (g_parent < 0) return;
   std::lock_guard lock(g_report);
-  const std::string line = "clients " + std::to_string(g_clients.load()) + "\n";
-  [[maybe_unused]] const auto n = ::write(g_parent, line.data(), line.size());
+  const std::size_t writes = g_service ? g_service->unfinished() : 0;
+  send_up("clients " + std::to_string(static_cast<std::size_t>(g_clients.load()) + writes) + "\n");
 }
 
 // A thread for each connection, as paperboatd's control socket has, so a client that holds its connection open (a
@@ -127,10 +142,11 @@ void serve(Service& service, const httplib::Request& req, httplib::Response& res
   std::string type = out.header("Content-Type");
   if (type.empty()) type = "application/octet-stream";
   for (const auto& [k, v] : out.headers)
-    if (lower(k) != "content-type" && !(lower(k) == "trailer" && out.range && !req.ranges.empty())) res.set_header(k, v);
+    if (lower(k) != "content-type" && !(lower(k) == "trailer" && out.range && req.ranges.size() == 1)) res.set_header(k, v);
   res.set_header("X-Content-Type-Options", "nosniff");
-  if (out.range && out.length && !req.ranges.empty()) {
-    // a Range of a part: httplib answers 206 with its Content-Range, from what `range` writes
+  if (out.range && out.length && req.ranges.size() == 1) {
+    // a Range of a part: httplib answers 206 with its Content-Range, from what `range` writes. Several ranges get the
+    // whole part instead, as Range allows: each would read a deflated part from its start again, up to 1 024 times
     auto range = out.range;
     res.set_content_provider(static_cast<std::size_t>(*out.length), type,
                              [range](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
@@ -202,10 +218,16 @@ int main(int argc, char** argv) {
   cap_memory();
 
   Service service(PAPERBOAT_VERSION);
+  g_service = &service;
+  // set before any thread is started, so that all of them are inside it
+  const paperboat::pbrd::Reach reach = paperboat::pbrd::reach_of(socket);
+  std::string why;
+  if (paperboat::confine_self(reach.write, reach.read, &why)) service.confined(reach);
+  else if (!why.empty()) log("not confined: " + why);
   httplib::Server server;
   server.set_address_family(AF_UNIX);
   server.new_task_queue = [] { return new Threads; };
-  server.set_payload_max_length(static_cast<std::size_t>(service.limits().json_bytes));
+  server.set_payload_max_length(static_cast<std::size_t>(service.limits().upload_bytes));  // JSON is held to its own
   auto handler = [&service](const httplib::Request& req, httplib::Response& res) { serve(service, req, res); };
   server.Get(R"(/.*)", handler);
   server.Post(R"(/.*)", handler);
@@ -222,6 +244,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   ::chmod(socket.c_str(), 0600);
+  service.tidy();  // it is the one service now: nothing else is making what it finds half made
 
   // stops when asked, and when paperboatd is gone (its end of --parent closes)
   sigset_t sigs;
@@ -242,7 +265,30 @@ int main(int argc, char** argv) {
       server.stop();
     }).detach();
     report();
+    // what becomes of the files it writes, for paperboatd's subscribers
+    service.follow_changes();
+    std::thread([&service] {
+      std::uint64_t seen = 0;
+      for (;;)
+        for (const auto& event : service.news(seen)) {
+          const std::string line = "event " + event.dump() + "\n";
+          std::lock_guard lock(g_report);
+          send_up(line);
+        }
+    }).detach();
   }
+  // a write nobody feeds is let go, and paperboatd hears of it
+  std::thread([&service] {
+    std::size_t told = 0;
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::seconds(5));
+      service.expire();
+      if (const std::size_t n = service.unfinished(); n != told) {
+        told = n;
+        report();
+      }
+    }
+  }).detach();
   log("serving " + std::string(paperboat::pbrd::kProtocol) + " on " + socket);
   server.listen_after_bind();
   ::unlink(socket.c_str());

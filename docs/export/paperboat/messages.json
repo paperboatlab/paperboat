@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "paperboat",
-  "version": "0.13.0",
+  "version": "0.15.0",
   "messages": [
     {
       "id": "paperboat.msg.no-command",
@@ -1108,8 +1108,30 @@
       "params": {
         "file": "the link, from the station's folder"
       },
-      "meaning": "main.cpp or something in domain/ is a link to a place outside the station's folder.",
+      "meaning": "main.cpp, something in domain/, station.toml, toolkit_requirements.toml or the station's descriptor is a link to a place outside the station's folder.",
       "fix": "Put the file itself in the station's folder, or point the link at one inside it."
+    },
+    {
+      "id": "paperboat.msg.output-leads-out",
+      "level": "error",
+      "from": "server",
+      "title": "{file} is a link that leads out of the station's folder: a module build writes in that folder alone; remove the link, or give --to",
+      "params": {
+        "file": "the link, from the station's folder"
+      },
+      "meaning": "build-wasm/, or a file the module is written to, is a link to a place outside the station's folder.",
+      "fix": "Remove the link, so the build makes a folder or file of its own, or build to a folder of yours with --to."
+    },
+    {
+      "id": "paperboat.msg.outside-station",
+      "level": "error",
+      "from": "server",
+      "title": "{file} is outside the station's folder: a module build takes files of that folder alone",
+      "params": {
+        "file": "the file, as station.toml names it"
+      },
+      "meaning": "station.toml names a descriptor that isn't in the station's folder: an absolute path, or one that goes up out of it.",
+      "fix": "Put the descriptor in the station's folder, and name it from there."
     },
     {
       "id": "paperboat.msg.cant-copy-sources",
@@ -2294,6 +2316,17 @@
       },
       "meaning": "The hub already uses the package.",
       "fix": "Nothing to do; change its entry in hub.toml to change the version."
+    },
+    {
+      "id": "paperboat.msg.hub-remove-declined",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} stays on the list; nothing was removed",
+      "params": {
+        "hub": "the hub"
+      },
+      "meaning": "The question of hub remove was not answered with a yes.",
+      "fix": "Run hub remove again and answer y, or give --yes."
     },
     {
       "id": "paperboat.msg.hub-unwritten",

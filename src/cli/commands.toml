@@ -133,14 +133,14 @@ id = "toolkit.list"
 name = "toolkit list"
 alias = ["toolkits"]
 desc = "Built-in and optional toolkits"
-group = "Toolkits"
+group = "Packages"
 
 [[command]]
 id = "toolkit.info"
 name = "toolkit info"
 args = "<toolkit> [--refresh]"
 desc = "A toolkit's version, licence, blocks and README, from its repository"
-group = "Toolkits"
+group = "Packages"
 
 [[command]]
 id = "runtime.list"
@@ -401,6 +401,20 @@ name = "pbr kinds"
 desc = "The .pbr kinds Paperboat knows, from the kinds registry"
 group = "Paperboat"
 
+[[command]]
+id = "pbr.edit"
+name = "pbr edit"
+args = "<file.pbr> (--title <text> | --description <text> | --ops <ops.json> | --undo [<edit>]) [--note <text>] [--summary <text>]"
+desc = "Change a results file, leaving an edit mark, or undo a change"
+group = "Paperboat"
+
+[[command]]
+id = "pbr.find"
+name = "pbr find"
+args = "[<folder>] [--deep] [--kind <kind>] [--app <app>] [--source <path>] [--state <state>] [--since <time>] [--until <time>] [--edited]"
+desc = "The .pbr files in a folder, newest first"
+group = "Paperboat"
+
 # ── Hubs (owned by paperboat; metadata lives in .paperboat/hub.toml) ──
 [[command]]
 id = "hub.list"
@@ -468,8 +482,8 @@ group = "Hubs"
 [[command]]
 id = "hub.remove"
 name = "hub remove"
-args = "<hub>"
-desc = "Take a hub off the list; its files stay on disk"
+args = "<hub> [--dry-run] [--yes]"
+desc = "Take a hub off the list; its files stay on disk. The packages only it brought go too, on a yes"
 group = "Hubs"
 
 # ── Paperboat ──

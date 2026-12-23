@@ -284,7 +284,9 @@ class Plan {
     ops_.back().record =
         record("cells", "parameters.csv",
                ",\"column\":\"value\",\"rows\":[" + std::to_string(*found) + "],\"was\":[" + json_cell(row[value]) + "]");
-    row[value] = cell(op.value, is, op.name);
+    Datum given = op.value;
+    if (auto* text = std::get_if<std::string>(&given); text && is == "text") remove_secrets(*text, op.name);
+    row[value] = cell(given, is, op.name);
   }
   void add(const PutPart& op) {
     const Kind& kind = *c_.kind_spec;

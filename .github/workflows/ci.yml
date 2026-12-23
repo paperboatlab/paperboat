@@ -130,6 +130,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y ninja-build clang
+      - uses: ./.github/actions/cmake-downloads
       - run: CC=clang CXX=clang++ cmake -S tests/fuzz -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build-fuzz
       - name: seeds from the fixtures
         run: |
@@ -273,6 +274,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 nlohmann-json3-dev ccache
+      - uses: ./.github/actions/cmake-downloads
       # build caches here and below: restored by every run, saved by main's alone, so a pull request's don't push main's
       # out of the repository's 10 GB
       - id: sdk
@@ -334,6 +336,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: brew install ninja nlohmann-json
+      - uses: ./.github/actions/cmake-downloads
       - id: sdk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -347,6 +350,11 @@ jobs:
             -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" \
             -DPAPERBOAT_TEST_STATION_MODULE="$RUNNER_TEMP/modules/module-station/station.wasm" \
             -DPAPERBOAT_TEST_STATION_DESCRIPTOR="$PWD/$d/simplicial/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_ABI2_MODULE="$RUNNER_TEMP/modules/module-station-abi2/station.wasm" \
+            -DPAPERBOAT_TEST_ABI2_DESCRIPTOR="$PWD/$d/simplicial-abi2/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_ABI3_MODULE="$RUNNER_TEMP/modules/module-station-abi3/station.wasm" \
+            -DPAPERBOAT_TEST_ABI3_DESCRIPTOR="$PWD/$d/simplicial-abi3/engine/tests/module-station/descriptor.toml" \
+            -DPAPERBOAT_TEST_PAGE_DATA_MODULE="$RUNNER_TEMP/modules/page-data/station.wasm" \
             -DPAPERBOAT_TEST_HUNGRY_MODULE="$RUNNER_TEMP/modules/hungry/station.wasm" \
             -DPAPERBOAT_TEST_NAN_MODULE="$RUNNER_TEMP/modules/nan/station.wasm" \
             -DPAPERBOAT_TEST_FILES_MODULE="$RUNNER_TEMP/modules/files/station.wasm"
@@ -381,6 +389,7 @@ jobs:
       # --no-upgrade: the image has g++-14 and podman, and upgrading the compiler once took 14 minutes on a slow mirror.
       # The jobs that share the linux ccache install alike, so they build with one compiler
       - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - uses: ./.github/actions/cmake-downloads
       - if: matrix.shard == 1
         run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
       - id: ccache
@@ -392,6 +401,12 @@ jobs:
       # with Wasmtime's C API: the precompile cache's module host and its tests (pb#300)
       - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       - run: scripts/test.sh -d yes --order rand --rng-seed ${{ github.run_number }} --shard-count ${{ strategy.job-total }} --shard-index ${{ strategy.job-index }}
+      # scipy reads the MAT export back (pb#589): installed in one shard alone, which runs that case whether or not its
+      # share of the cases had it, and fails there without scipy
+      - if: matrix.shard == 1
+        run: |
+          sudo apt-get install -y --no-upgrade python3-scipy
+          REQUIRE_SCIPY=1 scripts/sandbox.sh -- build/tests/paperboat_pbr_tests -d yes "[scipy]"
       - if: ${{ !cancelled() }}
         run: ccache -s
       - if: ${{ always() && matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.ccache.outcome == 'success' }}
@@ -417,6 +432,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - uses: ./.github/actions/cmake-downloads
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -467,6 +483,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - uses: ./.github/actions/cmake-downloads
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -524,25 +541,50 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - uses: ./.github/actions/cmake-downloads
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
-      - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+      - id: build
+        run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       # the pbr service streams a 300 MB results file as columns frames with flat memory (paperboat#587)
       - name: pbr service, a 300 MB file
         run: scripts/sandbox.sh -- build/tests/paperboat_pbr_service_tests "[large]"
+      # from here each runs whatever failed before it, so that one failure doesn't hide another
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - name: the launcher e2e test that fails at random
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           npm run build -w @paperboat/launcher
           npm run e2e -w @paperboat/launcher -- --grep "$E2E_AT_RANDOM"
+      # a one-hour run is drawn whole and zoomed within its limits (paperboat#589). They are a Release build's: a build
+      # folder and a ccache of its own, apart from the Debug ones above and the other jobs'
+      - id: ccache-release
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache-release
+          key: ccache-linux-release-${{ github.sha }}
+          restore-keys: ccache-linux-release-
+      - name: pbr service, a one-hour run's times
+        if: ${{ !cancelled() && steps.ccache-release.outcome == 'success' }}
+        run: |
+          CCACHE_DIR="$HOME/.cache/ccache-release" BUILD_DIR=build-release BUILD_TYPE=Release TARGET=paperboat_pbr_service_tests scripts/build.sh
+          scripts/sandbox.sh -- build-release/tests/paperboat_pbr_service_tests "[measure]"
+      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.ccache-release.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache-release
+          key: ${{ steps.ccache-release.outputs.cache-primary-key }}
   # The one required check: every quick job passed.
   ready:
     name: ready
