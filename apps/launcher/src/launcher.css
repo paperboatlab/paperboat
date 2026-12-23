@@ -21,7 +21,26 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
 .launcher-logo .launcher-logo-small { display: none; width: 20px; height: 20px; }
 .launcher-hub-slot { justify-self: center; min-width: 0; max-width: 30vw; display: flex; align-items: center; justify-content: center; }  /* a long hub name ends in an ellipsis before it takes the keys' room */
 .launcher-bar > .bend { margin-left: 0; justify-self: end; }
-.launcher-bar .launcher-version[data-bar-folded] { display: none; }
+/* the channel and version button (VersionButton.tsx), the kit's two-part control: the channel goes first as the bar
+   runs out of room, then the version leaves its icon, in its own colours */
+.launcher-bar .launcher-channel { padding: 0 9px 0 11px; font-weight: 500; }
+.launcher-bar .launcher-check { padding: 0 9px 0 10px; font-family: var(--font-mono); }
+.launcher-check .pb-icon { color: var(--text-muted); }
+.launcher-check:is(:hover, .is-failed) .pb-icon { color: var(--text); }
+.launcher-bar .launcher-check.is-outdated { background: var(--outdated-bg); color: var(--outdated-ink); box-shadow: none; }
+.launcher-bar .launcher-check.is-outdated:hover { background: var(--outdated-hover); }
+.launcher-bar .launcher-check.is-restart { background: color-mix(in srgb, var(--accent) var(--tint), var(--surface-well)); color: var(--accent-text); }
+.launcher-bar .launcher-check.is-restart:hover { background: color-mix(in srgb, var(--accent) calc(var(--tint) + 8%), var(--surface-well)); }
+.launcher-bar .launcher-check:is(.is-outdated, .is-restart) .pb-icon { color: inherit; }
+.launcher-check-word { font: 600 var(--size-xs) var(--font-sans); }
+.launcher-bar .launcher-check.is-checking { cursor: default; }
+.launcher-check.is-checking .pb-icon { animation: launcher-turn 1s linear infinite; }
+@keyframes launcher-turn { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .launcher-check.is-checking .pb-icon { animation-duration: 4s; } }
+.launcher-bar .launcher-channel[data-bar-folded] { display: none; }
+.launcher-bar .launcher-channel[data-bar-folded] + .launcher-check { border-radius: var(--radius-md); }
+.win > .bar.launcher-bar[data-fit~="icons"] .launcher-check { width: 30px; padding: 0; justify-content: center; }
+.win > .bar.launcher-bar[data-fit~="icons"] .launcher-check-word { display: none; }
 .win > .bar[data-fit~="bare"] .launcher-logo img { display: none; }
 .win > .bar[data-fit~="bare"] .launcher-logo .launcher-logo-small { display: block; }
 .pages { min-height: 0; min-width: 0; display: flex; flex-direction: column; padding-right: var(--gutter); }
@@ -52,8 +71,9 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
 /* the lists at the left, one item at the right and its cards: the kit's .item-* and .detail-* (ui.css, paperboat-ui#158) */
 
 /* the Runtimes list's foot: where runtimes run */
-.backends { border-top: 1px solid var(--line); padding: var(--space-3) var(--panel-pad); display: flex; flex-direction: column; gap: 6px; flex: none; }
-.be { display: grid; grid-template-columns: 16px 58px 1fr; gap: var(--space-2); align-items: center; font-size: var(--size-2xs); }
+.backends { border-top: 1px solid var(--line); padding: var(--space-3) var(--panel-pad); display: grid; grid-template-columns: 16px minmax(58px, max-content) 1fr; gap: 6px var(--space-2); flex: none; }
+.backends > .label { grid-column: 1 / -1; }
+.be { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; font-size: var(--size-2xs); }  /* the names' column is as wide as the longest: "this computer" */
 .be span { font-family: var(--font-mono); } .be small { color: var(--text-muted); } .be .no { color: var(--text-muted); }
 
 .dbody { padding: var(--panel-pad); display: flex; flex-direction: column; gap: var(--gutter); }  /* the cards under the head */
@@ -76,6 +96,7 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .screen .d { color: var(--text-on-screen-muted); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--gutter); }  /* one column where two would cut their values */
 .item-row-name small.runs-as { white-space: normal; }  /* "uses this computer's Python 3.15" is read whole, on two lines */
+.runs-as > span { white-space: nowrap; }  /* "· can't run here" goes to the next line whole */
 td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a long path wraps, never widens the table */
 .facts2 { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
 .facts2 dt { color: var(--text-muted); } .facts2 dd { margin: 0; font: var(--size-2xs) var(--font-mono); overflow-wrap: anywhere; }  /* a value is read whole: it wraps, never cut */
@@ -136,6 +157,8 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 /* a hub's name has no tags under it; the row stays away unless it warns */
 .hubs-ws .detail-tags:empty { display: none; }
+/* a whole digest in a name's hint: it wraps, never cut */
+.pb-name-tags-pop .tag { height: auto; white-space: normal; overflow-wrap: anywhere; }
 /* the Hubs window, an app window's shell (the kit's .frame): the dialog's head is the bar, the hub list a side panel flat on the
    frame, and the hub's view the one panel in the bay (the well), its tabs in the panel's head */
 .dialog.tall.hubs-dialog { width: min(1060px, calc(100vw / var(--page-zoom, 1) - 32px)); height: min(780px, calc(100vh / var(--page-zoom, 1) - 64px)); overflow: hidden; }
@@ -164,21 +187,22 @@ body:has(.over-keys) { background: transparent; }
 .remote-gate p { margin: 0; font-size: var(--size-sm); }
 .remote-gate-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center; margin-top: var(--space-2); }
 /* Packages (pb#258): the kit's packages parts, laid on the Launcher's list and detail frame */
-.packages-page { grid-template-columns: 400px 1fr; }
-.pp-hub-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--panel-pad); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.pp-hub-bar-label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--size-xs); min-width: 0; }
-.pp-hub-bar-label .pb-icon { color: var(--text-muted); }
-/* five tabs with counts fit the list column, two-digit counts too (pb#327): 12 px apart, not the kit's 16 */
-.packages-page .tabs { gap: var(--space-3); }
+.packages-page { grid-template-columns: 416px 1fr; }
+/* five tabs with counts fit the list column, two-digit counts too, beside the + (pb#327): 10 px apart, not the kit's 16 */
+.packages-page .tabs { gap: 10px; }
+.pp-tabs { display: flex; align-items: center; flex: none; padding-right: var(--space-1); border-bottom: 1px solid var(--line); }
+.pp-tabs > .tabs { flex: 1; min-width: 0; border-bottom: 0; padding-right: 0; }  /* the + is what stands at the end */
+.pp-all { padding: var(--space-2) var(--space-2) 0; }
 .pp-find { padding: var(--space-2) var(--space-2) 0; }
 .pp-find > input { width: 100%; box-sizing: border-box; }
 .pp-index { margin: 0; padding: var(--space-2) var(--space-2) 0; }
 .pp-desc { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--size-sm); line-height: 1.5; }
 .pp-from { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .pp-from > input { flex: 1 1 100%; min-width: 0; }  /* a line of its own: beside two keys a path had no room */
-.page-keys { display: inline-flex; gap: var(--space-2); }
-.page-keys:empty { display: none; }
 .packages-page .foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2); }
+/* Developer's rows have no icon: their words, and an empty card's, stand under its title */
+.packages-page .pp-example.bare { grid-template-columns: 1fr auto; }
+.packages-page .detail-card > .pp-empty { padding-inline: var(--space-4); }
 
 /* a container engine's state under Where runtimes run (EngineStatus.tsx): the toasts' words, drawn in place */
 .engine { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }

@@ -858,6 +858,61 @@ TEST_CASE("a sample's node and port stay good while the run lasts, and its serie
   CHECK(series.at(all.front().series).first == "scope");
 }
 
+TEST_CASE("paperboat-station reads neither a descriptor nor a module through a link out of the station's folder") {
+  const fs::path lab = home() / "links-out", far = lab / "far";
+  fs::create_directories(far);
+  fs::copy_file(kDescriptor, far / "descriptor.toml");
+  fs::copy_file(kModule, far / "station.wasm");
+  const auto station = [&](const std::string& name) {
+    const fs::path dir = lab / name;
+    fs::create_directories(dir / "build-wasm");
+    std::ofstream(dir / "station.toml") << "[station]\n";
+    fs::copy_file(kDescriptor, dir / "descriptor.toml");
+    fs::copy_file(kModule, dir / "build-wasm" / "station.wasm");
+    return dir;
+  };
+  const auto refused = [&](const fs::path& module, const fs::path& descriptor, const fs::path& link) {
+    const auto r = headless(module, descriptor);
+    INFO(r.stdout_text + r.stderr_text);
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(link.string() + " is a link that leads out of the station's folder"));
+    CHECK(of_type(lines(r.stdout_text), "signal").empty());
+  };
+  {
+    const fs::path dir = station("descriptor");
+    fs::remove(dir / "descriptor.toml");
+    fs::create_symlink(far / "descriptor.toml", dir / "descriptor.toml");
+    refused(dir / "build-wasm" / "station.wasm", dir / "descriptor.toml", dir / "descriptor.toml");
+  }
+  {  // a descriptor in a folder of its own, that folder the link: the station's is the one with station.toml
+    const fs::path dir = station("folder");
+    fs::create_directory_symlink(far, dir / "cfg");
+    refused(dir / "build-wasm" / "station.wasm", dir / "cfg" / "descriptor.toml", dir / "cfg");
+  }
+  {
+    const fs::path dir = station("build-wasm");
+    fs::remove_all(dir / "build-wasm");
+    fs::create_directory_symlink(far, dir / "build-wasm");
+    refused(dir / "build-wasm" / "station.wasm", dir / "descriptor.toml", dir / "build-wasm");
+  }
+  {
+    const fs::path dir = station("module");
+    fs::remove(dir / "build-wasm" / "station.wasm");
+    fs::create_symlink(far / "station.wasm", dir / "build-wasm" / "station.wasm");
+    refused(dir / "build-wasm" / "station.wasm", dir / "descriptor.toml", dir / "build-wasm" / "station.wasm");
+  }
+  // links that stay in the folder are followed; a module kept elsewhere (a read-only station's) runs
+  const fs::path dir = station("inside");
+  fs::create_directories(dir / "parts");
+  fs::rename(dir / "descriptor.toml", dir / "parts" / "descriptor.toml");
+  fs::create_symlink("parts/descriptor.toml", dir / "descriptor.toml");
+  for (const fs::path& module : {dir / "build-wasm" / "station.wasm", far / "station.wasm"}) {
+    const auto r = headless(module, dir / "descriptor.toml");
+    INFO(r.stdout_text + r.stderr_text);
+    CHECK(r.exit_code == 0);
+  }
+}
+
 TEST_CASE("a module reads its station's folder and writes its output/, nothing else (pb#392)") {
   // a station of files' module in a folder of its own, its Copy reading `from` and writing `to`
   const auto station = [](const std::string& name, const std::string& from, const std::string& to) {

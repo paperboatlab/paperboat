@@ -23,11 +23,9 @@ import {bridge} from './bridge.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
 import {appIcon} from './Packages.tsx';
 import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
-import {ago} from './indexes.ts';
-import {lateWords, updateLabel} from './update.ts';
 import {noteRows} from './releasePage.ts';
 import {runtimeTag} from './runsAs.ts';
-import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
@@ -44,8 +42,11 @@ export function packageMore(a: Pick<App, 'source' | 'packages'>, addons: {kind: 
 
 const since = (t: number) => {
   const m = Math.floor((Date.now() / 1000 - t) / 60);
-  return m < 1 ? 'just now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${m % 60} m`;
+  return m < 1 ? 'just now' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 };
+
+/** An app by the name people know it, for a session of it. */
+const nameOf = (apps: App[], app: string) => apps.find(a => a.name === app)?.label ?? app;
 
 /** A session's page in a window, asked of the CLI every time: never the last poll's url, whose server may be stopping
  *  as its window just closed (pb#99). The CLI reuses a live session, else starts one; main waits out a stop first. */
@@ -84,14 +85,11 @@ export function Apps({
   const epochRef = useRef(scopeEpoch);
   epochRef.current = scopeEpoch;
   const {apps, sessions, jobs, packages, runtimes, errors} = useStore(client, s => s);
-  // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed; and when
-  // each index was read, for the head
+  // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed
   const [index, setIndex] = useState<IndexPackage[]>([]);
-  const [read, setRead] = useState<{name: string; fetched?: string | null}[]>([]);
   const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
   useEffect(() => {
     setIndex([]);
-    setRead([]);
     if (isRemote && connectivity !== 'available') return;
     const myEpoch = scopeEpoch;
     const ac = new AbortController();
@@ -100,12 +98,6 @@ export function Apps({
     void client.query('package search', {signal: ac.signal}).then(
       j => {
         if (!ac.signal.aborted && epochRef.current === myEpoch) setIndex(j as IndexPackage[]);
-      },
-      () => {},
-    );
-    void client.query('index list', {signal: ac.signal}).then(
-      j => {
-        if (!ac.signal.aborted && epochRef.current === myEpoch) setRead(j as typeof read);
       },
       () => {},
     );
@@ -131,12 +123,6 @@ export function Apps({
     return packageMore(a, p?.addons ?? index.find(x => x.name === a.package && x.index === a.index)?.addons, p?.source);
   };
   const working = (app: string) => jobs.find(j => j.state === 'running' && j.line.split(' ').includes(app));
-  const late = lateWords(apps.find(a => a.stale)?.stale);
-  const installed = apps.filter(a => a.installed).length,
-    absent = apps.filter(a => !a.installed && a.available === false).length;
-  const inIndex = apps.filter(a => !a.installed && a.source === 'index').length,
-    available = apps.length - installed - absent - inIndex;
-  const oldest = read.filter(r => r.fetched).sort((x, y) => Date.parse(x.fetched!) - Date.parse(y.fetched!))[0];
 
   async function open(a: App) {
     if (scope.kind === 'remote') {
@@ -184,23 +170,6 @@ export function Apps({
   return (
     <div className="bay">
       <section className="panel page" aria-label="Apps">
-        <div className="phead">
-          {scope.kind !== 'none' && (
-            <Tag title={scope.hub.name}>
-              <Icon name="hub" />
-              <span>
-                {scope.hub.name} · {scope.kind === 'local' ? 'local' : remoteHostLabel(scope.hub.url)}
-              </span>
-            </Tag>
-          )}
-          <span className="count">
-            {plural(apps.length, 'app')} · {installed} installed{inIndex ? ` · ${inIndex} in the index` : ''}
-            {available ? ` · ${available} available` : ''}
-            {oldest ? ` · ${oldest.name} read ${ago(oldest.fetched!)}` : ''}
-            {absent ? ` · ${absent} with no release yet` : ''}
-            {late ? ` · ${late}` : ''}
-          </span>
-        </div>
         <div className="scroll">
           <div className="dbody">
             <div className="agrid">
@@ -229,9 +198,6 @@ export function Apps({
             <div className="detail-card">
               <div className="detail-card-head">
                 <b>Active sessions</b>
-                <span className="label">
-                  {scope.kind === 'local' ? `in ${scope.hub.name}` : scope.kind === 'remote' ? `on ${scope.hub.name}` : 'apps running now'}
-                </span>
                 <span className="detail-end">
                   {!isRemote && sessions.length > 0 && (
                     <Key size="sm" kind="quiet" onClick={() => void act('session stop --all', 'Stopping every session')}>
@@ -260,7 +226,7 @@ export function Apps({
                           <div className="owner">
                             <AppMark app={s.app} icon={appIcon(apps.find(a => a.name === s.app))} size={20} idle />
                             <span>
-                              <b>{s.id}</b>
+                              <b>{nameOf(apps, s.app)}</b>
                               <small>{since(s.started)}</small>
                             </span>
                           </div>
@@ -280,7 +246,7 @@ export function Apps({
                                   round
                                   icon="debug-restart"
                                   label="Restart"
-                                  onClick={() => void act(`session restart ${s.id}`, `Restarting ${s.id}`)}
+                                  onClick={() => void act(`session restart ${s.id}`, `Restarting ${nameOf(apps, s.app)}`)}
                                 />
                                 <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
                                 <Key
@@ -289,7 +255,7 @@ export function Apps({
                                   round
                                   icon="debug-stop"
                                   label="Stop"
-                                  onClick={() => void act(`session stop ${s.id}`, `Stopping ${s.id}`)}
+                                  onClick={() => void act(`session stop ${s.id}`, `Stopping ${nameOf(apps, s.app)}`)}
                                 />
                               </>
                             )}
@@ -306,7 +272,7 @@ export function Apps({
         {logs && (
           <Dialog
             help={HELP.logs}
-            title={`Logs · ${logs.id}`}
+            title={`Logs · ${nameOf(apps, sessions.find(s => s.id === logs.id)?.app ?? logs.id)}`}
             tags={['the last 200 lines']}
             wide
             onClose={() => setLogs(null)}
@@ -436,25 +402,18 @@ function AppCard({
     <article ref={card} className={`acard app-${a.name}${absent || noBuild ? ' absent' : ''}${picked ? ' picked' : ''}`}>
       <div className="ahead">
         <AppMark app={a.name} icon={appIcon(a)} size={56} idle={!session} label={a.label} />
+        {/* an installed app at rest says nothing: its keys do */}
         {job ? (
           <Pill state="working" label={job} />
         ) : session ? (
-          <Pill state="live" label={`running · :${session.port}`} />
+          <Pill state="live" label="running" />
         ) : (
-          <Pill
-            state={a.installed ? 'idle' : 'plain'}
-            label={
-              a.installed
-                ? 'installed'
-                : absent
-                  ? 'no release yet'
-                  : noBuild
-                    ? 'no build'
-                    : a.source === 'index'
-                      ? 'in the index'
-                      : 'available'
-            }
-          />
+          !a.installed && (
+            <Pill
+              state="plain"
+              label={absent ? 'no release yet' : noBuild ? 'no build' : a.source === 'index' ? 'in the index' : 'available'}
+            />
+          )
         )}
       </div>
       <div>
@@ -487,7 +446,10 @@ function AppCard({
             <dt>Version</dt>
             <dd>
               {a.installed ? (
-                <span className="mono">{linked ? 'your checkout' : a.installed.version}</span>
+                <>
+                  <span className="mono">{linked ? 'your checkout' : a.installed.version}</span>
+                  {offer && <span className="newer mono"> → {shortVersion(offer)}</span>}
+                </>
               ) : absent ? (
                 <span className="muted">no release yet</span>
               ) : noBuild ? (
@@ -498,22 +460,26 @@ function AppCard({
             </dd>
           </>
         )}
-        <dt>Runtimes</dt>
-        <dd>
-          {a.runtimes.map(r => (
-            <Tag key={r}>
-              {/* in a narrow card the chip wraps between the runtime and what runs it */}
-              {runtimeTag(r, runtimes, order, remote ? "the server's" : undefined)
-                .split(/(?<=·) /)
-                .map((part, i) => (
-                  <Fragment key={part}>
-                    {i > 0 && ' '}
-                    <span>{part}</span>
-                  </Fragment>
-                ))}
-            </Tag>
-          ))}
-        </dd>
+        {a.runtimes.length > 0 && (
+          <>
+            <dt>Runtimes</dt>
+            <dd>
+              {a.runtimes.map(r => (
+                <Tag key={r}>
+                  {/* in a narrow card the chip wraps between the runtime and what runs it */}
+                  {runtimeTag(r, runtimes, order, remote)
+                    .split(/(?<=·) /)
+                    .map((part, i) => (
+                      <Fragment key={part}>
+                        {i > 0 && ' '}
+                        <span>{part}</span>
+                      </Fragment>
+                    ))}
+                </Tag>
+              ))}
+            </dd>
+          </>
+        )}
       </dl>
       <div className="afoot">
         {a.installed ? (
@@ -538,7 +504,7 @@ function AppCard({
               ) : // only when there is one (M1; QA of 0.6.0, N6: Update on the newest did nothing)
               newer ? (
                 <Key size="sm" kind="primary" icon="cloud-download" title={newer} onClick={onUpdate}>
-                  {updateLabel(offer!)}
+                  Update
                 </Key>
               ) : (
                 noUpdateBuild && (

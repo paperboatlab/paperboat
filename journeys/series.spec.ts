@@ -41,8 +41,7 @@ test('a step test recorded in Simplicial plays back in Julix bit for bit', async
   // as typed in the folder; the first run pulls the build image and builds the rig's module
   const typed = (argv: string[]) => execFileSync(bin, argv, {cwd: dir, env, timeout: 900_000, stdio: ['ignore', 'pipe', 'pipe']});
 
-  knownBug('julix#265', 'no From series or To series blocks', {simplicial: '0.12.3'});
-  // Paperboat builds the rig's module: its build image's engine has to have the blocks too
+  // Paperboat builds the rig's module, so it is its build image's engine that has to have the blocks
   knownBug('julix#265', 'its module build image has no From series or To series blocks', {paperboat: '0.12.2'});
   typed(['run', `${RIG}/flows/record.psf`]);
   for (const f of ['force', 'contact']) expect(existsSync(join(rig, 'flows/out', `${f}.pbr`)), `${f}.pbr`).toBe(true);
