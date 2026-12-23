@@ -370,6 +370,19 @@
       "fix": "Check that you are connected and signed in to the remote hub."
     },
     {
+      "id": "launcher.msg.hub-not-opened",
+      "level": "error",
+      "from": "page",
+      "title": "Couldn't open {hub} here",
+      "detail": "{error}",
+      "params": {
+        "hub": "the hub chosen",
+        "error": "why"
+      },
+      "meaning": "The app's window stays on its hub: the hub chosen in the Hubs window over it can't be opened in this app.",
+      "fix": "Read the reason, then choose another hub, or open this one from the Hubs window of the Launcher."
+    },
+    {
       "id": "launcher.msg.station-created",
       "level": "done",
       "from": "page",

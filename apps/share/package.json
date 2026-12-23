@@ -17,7 +17,7 @@
   "dependencies": {
     "@paperboat/client": "*",
     "@paperboatlab/collab": "github:paperboatlab/paperboat-collab#9c96be098c1aa529e2661e17d010810a5483d250",
-    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#91e4e241674dfbc96be8db85a8b13dead908c47c",
+    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#f5b63d1f6f21a3f82a454cfb65ceb9b0570ac4ca",
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {
