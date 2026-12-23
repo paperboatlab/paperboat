@@ -676,17 +676,6 @@
       "fix": "Give one of the pages it lists."
     },
     {
-      "id": "paperboat.msg.hub-inherit-user-bool",
-      "level": "error",
-      "from": "server",
-      "title": "--inherit-user must be true or false (got '{value}')",
-      "params": {
-        "value": "the value passed"
-      },
-      "meaning": "The hub package inheritance setting only accepts true or false.",
-      "fix": "Pass --inherit-user true or --inherit-user false."
-    },
-    {
       "id": "paperboat.msg.hub-bad-id",
       "level": "error",
       "from": "server",
@@ -2305,6 +2294,17 @@
       },
       "meaning": "The hub already uses the package.",
       "fix": "Nothing to do; change its entry in hub.toml to change the version."
+    },
+    {
+      "id": "paperboat.msg.hub-remove-declined",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} stays on the list; nothing was removed",
+      "params": {
+        "hub": "the hub"
+      },
+      "meaning": "The question of hub remove was not answered with a yes.",
+      "fix": "Run hub remove again and answer y, or give --yes."
     },
     {
       "id": "paperboat.msg.hub-unwritten",

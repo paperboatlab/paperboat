@@ -416,6 +416,10 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.locator('.detail-name')).toContainText('demo');
   await page.getByRole('tab', {name: /Image/}).click();
   await expect(page.locator('.facts2')).toContainText('paperboat-runtime/0');
+  // natively there is no sandbox: the card says so, and draws none of a container's checks
+  const isolation = page.locator('.detail-card', {has: page.locator('.detail-card-head b', {hasText: 'Isolation'})});
+  await expect(isolation).toContainText('Runs on this computer without a sandbox');
+  await expect(isolation).not.toContainText(/No network|Read-only|capabilities|not root|approve/);
   await shot('runtimes');
   await page.getByRole('tab', {name: /Events/}).click();
   // julia's packages: yours, in every folder (user scope only, 2026-12-06), then General through the CLI (a folder
@@ -499,7 +503,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   const deep = join(home, 'a-folder-deep-enough-that-its-path-is-wider-than-the-whole-running-table-at-this-window-size');
   mkdirSync(deep);
   const held = connect(join(home, 'run', 'control.sock'));
-  // the third with its sandbox weakened every way, as approved: its long Isolation tag shows, and wraps, at every width
+  // the third asks for everything a policy can: natively there is no sandbox to weaken, so its tag says just that
   for (const [id, owner, policy] of [
     [1, 'julix-e2e-held', {}],
     [2, 'a-rather-long-owner-name-that-is-not-an-app-at-all-really', {}],
@@ -561,9 +565,9 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
           );
           expect([inside(name, cell), inside(up, cell), inside(keys, c)], `${at}: owner, uptime, keys`).toEqual([true, true, true]);
         }
-        const weakened = card.locator('tbody tr', {hasText: 'julix-e2e-open'}).locator('.tag', {hasText: 'network'});
-        await expect(weakened, `${at}: the weakened sandbox`).toBeVisible();
-        expect(inside(await weakened.boundingBox(), c), `${at}: the weakened tag within the card`).toBe(true);
+        const tag = card.locator('tbody tr', {hasText: 'julix-e2e-open'}).locator('.tag', {hasText: 'no sandbox'});
+        await expect(tag, `${at}: no sandbox`).toBeVisible();
+        expect(inside(await tag.boundingBox(), c), `${at}: the tag within the card`).toBe(true);
         if (factor === 1) await shot(`runtime-running-${theme.toLowerCase()}-${width}`);
       }
     }

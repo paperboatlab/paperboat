@@ -38,6 +38,8 @@
 #include <sys/ioctl.h>
 #include <poll.h>
 #include <sys/wait.h>
+#include <sys/ioctl.h>
+#include <stdlib.h>
 #include <csignal>
 #endif
 
@@ -6107,6 +6109,184 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   remove_app("demo");
 }
 
+namespace {
+// a second hub on the list, and packages made in a hub and installed from it
+fs::path orchard_hub(const std::string& dir, const std::string& asks) {
+  const fs::path hub = kHome / dir;
+  fs::remove_all(hub);
+  fs::create_directories(hub / ".paperboat");
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "id = \"h2\"\nname = \"Orchard Sensors\"\n\n[packages]\n"
+                                                 << asks << " = \"^0.1\"\n";
+  return hub;
+}
+void from_hub(const fs::path& hub, const fs::path& file, const std::string& name) {
+  REQUIRE(cli({"package", "make", name, file.string(), "--hub", hub.string(), "--license", "MIT"}).ok());
+  REQUIRE(cli({"package", "install", "--from", (hub / "packages" / name).string(), "--hub", hub.string()}).ok());
+}
+
+ProcessResult cli_tty(std::vector<std::string> args, const fs::path& data, const std::string& answer) {
+  args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
+  const int master = ::posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+  if (master < 0 || ::grantpt(master) != 0 || ::unlockpt(master) != 0) return {1, {}, "could not create test terminal", false};
+  const char* slave_name = ::ptsname(master);
+  if (!slave_name) {
+    ::close(master);
+    return {1, {}, "could not name test terminal", false};
+  }
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    ::close(master);
+    return {1, {}, "could not fork test CLI", false};
+  }
+  if (pid == 0) {
+    ::setsid();
+    const int slave = ::open(slave_name, O_RDWR);
+    if (slave < 0 || ::ioctl(slave, TIOCSCTTY, 0) != 0 || ::dup2(slave, STDIN_FILENO) < 0 || ::dup2(slave, STDOUT_FILENO) < 0 ||
+        ::dup2(slave, STDERR_FILENO) < 0)
+      _exit(125);
+    if (slave > STDERR_FILENO) ::close(slave);
+    ::close(master);
+    ::setenv("PAPERBOAT_HOME", kHome.c_str(), 1);
+    ::setenv("PAPERBOAT_RUNTIME_DIR", (kHome / "run").c_str(), 1);
+    ::setenv("XDG_DATA_HOME", (kHome / "xdg").c_str(), 1);
+    ::setenv("PAPERBOAT_LAUNCHER_SOCKET", "", 1);
+    ::setenv("PAPERBOAT_GITHUB_API", "file:///nowhere", 1);
+    ::setenv("PAPERBOAT_TOOL_DIRS", "", 1);
+    ::setenv("PAPERBOAT_DATA_DIR", data.c_str(), 1);
+    for (const auto& [key, value] : web()) ::setenv(key.c_str(), value.c_str(), 1);
+    std::vector<char*> argv;
+    for (auto& arg : args) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    ::execv(argv[0], argv.data());
+    _exit(126);
+  }
+
+  std::string output;
+  bool sent = false, exited = false;
+  int status = 0;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+  while (std::chrono::steady_clock::now() < deadline) {
+    pollfd fds{master, POLLIN | POLLHUP, 0};
+    ::poll(&fds, 1, 100);
+    if (fds.revents & (POLLIN | POLLHUP)) {
+      char buffer[2048];
+      const ssize_t got = ::read(master, buffer, sizeof buffer);
+      if (got > 0) output.append(buffer, static_cast<std::size_t>(got));
+      else if (got < 0 && errno != EIO && errno != EINTR) break;
+    }
+    if (!sent && (output.find("[Y/n]") != std::string::npos || output.find("[y/N]") != std::string::npos)) {
+      if (::write(master, answer.data(), answer.size()) != static_cast<ssize_t>(answer.size())) break;
+      sent = true;
+    }
+    const pid_t got = ::waitpid(pid, &status, WNOHANG);
+    if (got == pid) {
+      exited = true;
+      if (!(fds.revents & POLLIN)) break;
+    }
+  }
+  if (!exited) {
+    ::kill(pid, SIGTERM);
+    ::waitpid(pid, &status, 0);
+  }
+  ::close(master);
+  return {exited && WIFEXITED(status) ? WEXITSTATUS(status) : 1, std::move(output), {}, !exited};
+}
+}  // namespace
+
+TEST_CASE("hub remove: the packages only this hub brought go on a yes; what another hub or you asked for stays", "[cli][hub-packages]") {
+  const fs::path log = handler_app("demo-kit"), mine = kHome / "my-work-remove";
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  const fs::path hub = a_hub("hub-take"), other = orchard_hub("hub-orchard", "sharedkit");
+  REQUIRE(cli({"hub", "add", other.string()}).ok());
+  REQUIRE(cli({"hub", "add", hub.string()}).ok());
+  from_hub(hub, mine / "a.kit", "onlykit");
+  from_hub(hub, mine / "a.kit", "sharedkit");
+  // yours: installed by you, and the hub asks for it
+  const fs::path elsewhere = kHome / "made-remove";
+  fs::remove_all(elsewhere);
+  fs::create_directories(elsewhere);
+  REQUIRE(cli({"package", "make", "yourkit", (mine / "a.kit").string(), "--to", elsewhere.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", (elsewhere / "yourkit").string()}).ok());
+  std::ofstream(hub / ".paperboat" / "hub.toml", std::ios::app) << "yourkit = \"^0.1\"\n";
+  const auto listed = [&] { return cli({"hub", "list"}).stdout_text.find("Pump study") != std::string::npos; };
+  REQUIRE(listed());
+  CHECK_THAT(cli({"package", "doctor"}).stdout_text, ContainsSubstring("onlykit 0.1.0 came from hub Pump study"));
+
+  auto r = cli({"hub", "remove", hub.string(), "--dry-run", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  json j = json::parse(r.stdout_text);
+  CHECK(j["brought"] == json::array({{{"name", "onlykit"}, {"version", "0.1.0"}, {"adds", json::array({"Demo kits"})}}}));
+  CHECK(j["stays"] == json::array({{{"name", "sharedkit"}, {"why", "Orchard Sensors asks for it too"}}, {{"name", "yourkit"}, {"why", "you installed it yourself"}}}));
+  CHECK(listed());
+
+  // no terminal and no --yes: only the hub leaves the list, and what it brought is said
+  r = cli({"hub", "remove", hub.string()});
+  REQUIRE(r.ok());
+  CHECK_FALSE(listed());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Only Pump study brought onlykit, still installed: paperboat package remove <package>"));
+  CHECK(status_of("onlykit").is_object());
+
+  // a no at the terminal keeps everything
+  REQUIRE(cli({"hub", "add", hub.string()}).ok());
+  auto t = cli_tty({"hub", "remove", hub.string()}, kHome / "no-indexes", "\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 1);
+  CHECK_THAT(t.stdout_text, ContainsSubstring("onlykit 0.1.0"));
+  CHECK_THAT(t.stdout_text, ContainsSubstring("remove this package? [y/N]"));
+  CHECK_THAT(t.stdout_text, ContainsSubstring("Pump study stays on the list"));
+  CHECK(listed());
+
+  // a yes: the one only it brought goes, through its handler; the others stay
+  fs::remove(log);
+  t = cli_tty({"hub", "remove", hub.string()}, kHome / "no-indexes", "y\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 0);
+  CHECK_THAT(t.stdout_text, ContainsSubstring("removed onlykit"));
+  CHECK_FALSE(listed());
+  CHECK(status_of("onlykit").is_null());
+  CHECK(status_of("sharedkit").is_object());
+  CHECK(status_of("yourkit").is_object());
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall onlykit"));
+  CHECK(slurp(log).find("uninstall sharedkit") == std::string::npos);
+  REQUIRE(cli({"package", "remove", "sharedkit"}).ok());
+  REQUIRE(cli({"package", "remove", "yourkit"}).ok());
+  REQUIRE(cli({"hub", "remove", other.string()}).ok());
+}
+
+TEST_CASE("hub remove --yes: one that can't be removed stays and is named; the hub still leaves the list", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work-stuck", hub = a_hub("hub-stuck");
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  REQUIRE(cli({"hub", "add", hub.string()}).ok());
+  from_hub(hub, mine / "a.kit", "stuckkit");
+  from_hub(hub, mine / "a.kit", "freekit");
+  const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
+  const std::string whole = slurp(bin);
+  std::string script = whole;
+  script.insert(script.find('\n') + 1, "[ \"$2\" = uninstall ] && [ \"$3\" = stuckkit ] && exit 3\n");
+  std::ofstream(bin) << script;
+  const auto r = cli({"hub", "remove", hub.string(), "--yes", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  const json j = json::parse(r.stdout_text);
+  CHECK(j["removed"]["name"] == "Pump study");
+  CHECK(j["removed_packages"] == json::array({"freekit"}));
+  REQUIRE(j["failed"].size() == 1);
+  CHECK(j["failed"][0]["name"] == "stuckkit");
+  CHECK(cli({"hub", "list"}).stdout_text.find("Pump study") == std::string::npos);
+  CHECK(status_of("stuckkit").is_object());
+  CHECK(status_of("freekit").is_null());
+  std::ofstream(bin) << whole;
+  REQUIRE(cli({"package", "remove", "stuckkit"}).ok());
+}
+
 TEST_CASE("package install --hub: recorded from the hub, kept through an update; a clash and a gone hub said", "[cli][hub-packages]") {
   handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
@@ -6171,6 +6351,37 @@ TEST_CASE("package install --hub: recorded from the hub, kept through an update;
   CHECK(d["from_hubs"][0]["hub"] == "Pump study");
   CHECK(d["from_hubs"][0]["gone"] == true);
   REQUIRE(cli({"package", "remove", "hubkit"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: only a package made in a hub is recorded from it, whatever hub the command runs in", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path hub = a_hub("hub-record"), mine = kHome / "my-work-record";
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  std::ofstream(mine / "b.kit") << "two\n";
+  REQUIRE(cli({"package", "make", "loosekit", (mine / "a.kit").string(), "--to", mine.string()}).ok());
+  REQUIRE(cli({"package", "make", "ownkit", (mine / "b.kit").string(), "--hub", hub.string()}).ok());
+  const std::vector<std::pair<std::string, std::string>> in_hub = {{"PAPERBOAT_ACTIVE_HUB", hub.string()}};  // as the Launcher runs a command
+
+  auto r = cli({"package", "install", "--from", (mine / "loosekit").string()}, {}, in_hub);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(status_of("loosekit")["hub"].is_null());
+  const fs::path manifest = mine / "loosekit" / "paperboat-package.toml";
+  std::string m = slurp(manifest);
+  m.replace(m.find("\"0.1.0\""), 7, "\"0.2.0\"");
+  std::ofstream(manifest) << m;
+  REQUIRE(cli({"package", "update", "loosekit"}, {}, in_hub).ok());
+  CHECK(status_of("loosekit")["version"] == "0.2.0");
+  CHECK(status_of("loosekit")["hub"].is_null());
+
+  REQUIRE(cli({"package", "install", "--from", (hub / "packages" / "ownkit").string()}, {}, in_hub).ok());
+  CHECK(status_of("ownkit")["hub"]["id"] == "h1");
+  REQUIRE(cli({"package", "remove", "ownkit"}).ok());
+  REQUIRE(cli({"package", "remove", "loosekit"}).ok());
   remove_app("demo");
 }
 
@@ -6264,75 +6475,36 @@ TEST_CASE("an installed app adds verbs under paperboat's own hub word: hub site,
   fs::remove_all(kHome);
 }
 
-TEST_CASE("per-hub package isolation: inherit_user defaults true, false isolates package store and hub-policy toggles it", "[cli][hub-packages]") {
+// 0.12 wrote [packages] inherit_user into a hub's settings. Nothing reads it now: the hub is one like any other.
+TEST_CASE("a hub.toml that still has inherit_user: the packages are the user's, and the key is no package", "[cli][hub-packages]") {
   handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
-  const fs::path hub = a_hub("hub-isolated"), work = kHome / "work-iso";
+  const fs::path hub = a_hub("hub-old-setting"), work = kHome / "work-old-setting";
+  fs::remove_all(work);
   fs::create_directories(work);
   std::ofstream(work / "u.kit") << "user\n";
   std::ofstream(work / "h.kit") << "hub\n";
+  std::ofstream(hub / ".paperboat" / "hub.toml", std::ios::app) << "\n[packages]\ninherit_user = false\n";
 
-  // Install a package in user scope (no --hub: unchanged behavior).
-  REQUIRE(cli({"package", "make", "userpkg", (work / "u.kit").string(), "--to", (work / "upkg").string()}).ok());
-  REQUIRE(cli({"package", "install", "--from", (work / "upkg" / "userpkg").string()}).ok());
-
-  // Default policy is inherit_user = true.
-  const json pol0 = json::parse(cli({"package", "hub-policy", hub.string(), "--json"}).stdout_text);
-  CHECK(pol0["inheritUser"] == true);
-  const json stInherit = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
-  CHECK(stInherit["inheritUser"] == true);
-  REQUIRE(stInherit["packages"].size() == 1);
-  CHECK(stInherit["packages"][0]["name"] == "userpkg");
-  CHECK(stInherit["packages"][0]["inherited"] == true);
-
-  // Toggle inherit_user = false -> zero leakage from user scope.
-  const json pol1 = json::parse(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false", "--json"}).stdout_text);
-  CHECK(pol1["inheritUser"] == false);
-  const json stEmpty = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
-  CHECK(stEmpty["inheritUser"] == false);
-  CHECK(stEmpty["packages"].empty());
-
-  // Install a package into the isolated hub: user scope stays untouched.
-  REQUIRE(cli({"package", "make", "isoonly", (work / "h.kit").string(), "--hub", hub.string()}).ok());
-  const fs::path isoPkg = hub / "packages" / "isoonly";
-  auto r = cli({"package", "install", "--from", isoPkg.string(), "--hub", hub.string()});
+  REQUIRE(cli({"package", "make", "userpkg", (work / "u.kit").string(), "--to", work.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", (work / "userpkg").string()}).ok());
+  REQUIRE(cli({"package", "make", "ownpkg", (work / "h.kit").string(), "--hub", hub.string()}).ok());
+  const json check = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
+  REQUIRE(check.size() == 1);
+  CHECK(check[0]["name"] == "ownpkg");
+  const auto r = cli({"package", "install", "--from", (hub / "packages" / "ownpkg").string(), "--hub", hub.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
 
-  const json stIso = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
-  CHECK(stIso["inheritUser"] == false);
-  REQUIRE(stIso["packages"].size() == 1);
-  CHECK(stIso["packages"][0]["name"] == "isoonly");
-  CHECK(stIso["packages"][0]["inherited"] == false);
-
-  // User scope does NOT see isoonly, still sees userpkg.
-  const json stUser = json::parse(cli({"package", "status", "--json"}).stdout_text);
-  CHECK_FALSE(stUser.contains("inheritUser"));
-  REQUIRE(stUser["packages"].size() == 1);
-  CHECK(stUser["packages"][0]["name"] == "userpkg");
-
-  // package check skips inherit_user boolean and sees isoonly in isolated store.
-  const json chk = json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text);
-  REQUIRE(chk.size() == 1);
-  CHECK(chk[0]["name"] == "isoonly");
-  CHECK(chk[0]["state"] == "ok");
-
-  // Toggling inherit_user back to true shows BOTH isoonly (hub) and userpkg (inherited).
-  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "true"}).ok());
-  const json stBoth = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
-  CHECK(stBoth["inheritUser"] == true);
-  REQUIRE(stBoth["packages"].size() == 2);
-  bool sawIso = false, sawUser = false;
-  for (const auto& p : stBoth["packages"]) {
-    if (p["name"] == "isoonly") sawIso = (p["inherited"] == false);
-    if (p["name"] == "userpkg") sawUser = (p["inherited"] == true);
-  }
-  CHECK(sawIso);
-  CHECK(sawUser);
-
-  // Clean up isolated package and user package.
-  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false"}).ok());
-  REQUIRE(cli({"package", "remove", "isoonly", "--hub", hub.string()}).ok());
+  // one record, the user's: the hub's page shows it, with what the hub brought marked as from it
+  const json shown = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}).stdout_text);
+  CHECK_FALSE(shown.contains("inheritUser"));
+  CHECK(shown["hub"]["id"] == "h1");
+  CHECK(shown["packages"] == json::parse(cli({"package", "status", "--json"}).stdout_text)["packages"]);
+  CHECK(status_of("userpkg")["hub"].is_null());
+  CHECK(status_of("ownpkg")["hub"]["id"] == "h1");
+  CHECK_FALSE(fs::exists(kHome / "hubs" / "h1" / "packages"));
+  REQUIRE(cli({"package", "remove", "ownpkg"}).ok());
   REQUIRE(cli({"package", "remove", "userpkg"}).ok());
   remove_app("demo");
 }
@@ -6820,8 +6992,10 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
   REQUIRE(trust.size() == 1);  // a hub made here is the user's own
   CHECK(trust[0]["id"] == h.id);
   CHECK(trust[0]["path"] == was);
-  fs::create_directories(kHome / "hubs" / h.id / "packages");
-  std::ofstream(kHome / "hubs" / h.id / "packages" / "installed.toml")
+  const fs::path packages_record = kHome / "packages" / "installed.toml";
+  const std::string record_before = fs::exists(packages_record) ? slurp(packages_record) : "";
+  fs::create_directories(packages_record.parent_path());
+  std::ofstream(packages_record)
       << "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" << h.id << "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" << was << "\"\n";
   put(h.base / "empty-place" / "keep", "");
   fs::remove(h.base / "empty-place" / "keep");
@@ -6839,12 +7013,14 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
   const json trust_now = trusted_hubs();
   REQUIRE(trust_now.size() == 1);
   CHECK(trust_now[0]["path"] == fs::canonical(now).string());
-  const toml::table record = toml::parse_file((kHome / "hubs" / h.id / "packages" / "installed.toml").string());
+  const toml::table record = toml::parse_file(packages_record.string());
   CHECK(record["package"][0]["hub_path"].value_or(std::string()) == fs::weakly_canonical(now).string());
 
   // taking it off the list takes its trust off with it
   REQUIRE(cli({"hub", "remove", h.id}).ok());
   CHECK(trusted_hubs().empty());
+  if (record_before.empty()) fs::remove(packages_record);
+  else std::ofstream(packages_record) << record_before;
 }
 
 TEST_CASE("hub move across disks: copied with dates and modes, checked, then the original goes; a copy that fails leaves it all as it was", "[cli][hub-cli][hub-safe]") {
@@ -6945,12 +7121,6 @@ TEST_CASE("hub files are written whole or not at all: a write that fails leaves 
   const auto cut_config = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" hub config "$2" keep 90d)", {h.id});
   CHECK(cut_config.exit_code != 0);
   CHECK(slurp(toml_file) == before);
-
-  // the settings of [packages], written by package hub-policy through the same writer
-  const auto cut_policy = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" package hub-policy "$2" --inherit-user false)", {h.dir.string()});
-  CHECK(cut_policy.exit_code != 0);
-  CHECK(slurp(toml_file) == before);
-  no_temp_files(h.dir / ".paperboat");
 
   // the list of hubs: more than a block of it, then a hub that can't be added to it
   const std::string list_before = slurp(kHome / "hubs.toml");
@@ -7921,74 +8091,6 @@ fs::path direct_component_app() {
                                           "exit 0\n";
   fs::permissions(bin, fs::perms::owner_all);
   return log;
-}
-
-ProcessResult cli_tty(std::vector<std::string> args, const fs::path& data, const std::string& answer) {
-  args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
-  const int master = ::posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
-  if (master < 0 || ::grantpt(master) != 0 || ::unlockpt(master) != 0) return {1, {}, "could not create test terminal", false};
-  const char* slave_name = ::ptsname(master);
-  if (!slave_name) {
-    ::close(master);
-    return {1, {}, "could not name test terminal", false};
-  }
-  const pid_t pid = ::fork();
-  if (pid < 0) {
-    ::close(master);
-    return {1, {}, "could not fork test CLI", false};
-  }
-  if (pid == 0) {
-    ::setsid();
-    const int slave = ::open(slave_name, O_RDWR);
-    if (slave < 0 || ::ioctl(slave, TIOCSCTTY, 0) != 0 || ::dup2(slave, STDIN_FILENO) < 0 || ::dup2(slave, STDOUT_FILENO) < 0 ||
-        ::dup2(slave, STDERR_FILENO) < 0)
-      _exit(125);
-    if (slave > STDERR_FILENO) ::close(slave);
-    ::close(master);
-    ::setenv("PAPERBOAT_HOME", kHome.c_str(), 1);
-    ::setenv("PAPERBOAT_RUNTIME_DIR", (kHome / "run").c_str(), 1);
-    ::setenv("XDG_DATA_HOME", (kHome / "xdg").c_str(), 1);
-    ::setenv("PAPERBOAT_LAUNCHER_SOCKET", "", 1);
-    ::setenv("PAPERBOAT_GITHUB_API", "file:///nowhere", 1);
-    ::setenv("PAPERBOAT_TOOL_DIRS", "", 1);
-    ::setenv("PAPERBOAT_DATA_DIR", data.c_str(), 1);
-    for (const auto& [key, value] : web()) ::setenv(key.c_str(), value.c_str(), 1);
-    std::vector<char*> argv;
-    for (auto& arg : args) argv.push_back(arg.data());
-    argv.push_back(nullptr);
-    ::execv(argv[0], argv.data());
-    _exit(126);
-  }
-
-  std::string output;
-  bool sent = false, exited = false;
-  int status = 0;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
-  while (std::chrono::steady_clock::now() < deadline) {
-    pollfd fds{master, POLLIN | POLLHUP, 0};
-    ::poll(&fds, 1, 100);
-    if (fds.revents & (POLLIN | POLLHUP)) {
-      char buffer[2048];
-      const ssize_t got = ::read(master, buffer, sizeof buffer);
-      if (got > 0) output.append(buffer, static_cast<std::size_t>(got));
-      else if (got < 0 && errno != EIO && errno != EINTR) break;
-    }
-    if (!sent && output.find("[Y/n]") != std::string::npos) {
-      if (::write(master, answer.data(), answer.size()) != static_cast<ssize_t>(answer.size())) break;
-      sent = true;
-    }
-    const pid_t got = ::waitpid(pid, &status, WNOHANG);
-    if (got == pid) {
-      exited = true;
-      if (!(fds.revents & POLLIN)) break;
-    }
-  }
-  if (!exited) {
-    ::kill(pid, SIGTERM);
-    ::waitpid(pid, &status, 0);
-  }
-  ::close(master);
-  return {exited && WIFEXITED(status) ? WEXITSTATUS(status) : 1, std::move(output), {}, !exited};
 }
 
 std::string installable_offer_index(const fs::path& index) {
@@ -9138,35 +9240,6 @@ TEST_CASE("an app's install is handed over as typed when nothing is offered or t
   }
   CHECK(packages_installed().empty());
   remove_app("demo");
-}
-
-TEST_CASE("in a hub with packages of its own the offer reads and installs the hub's", "[cli][index][package-offer][hub-packages]") {
-  libs_runtime(true, kNative);
-  const fs::path data = kHome / "offer-hub-data", index = index_folder("offers-hub"), hub = a_hub("hub-offer");
-  fs::create_directories(data);
-  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-hub\"\nsource = \"" << index.generic_string() << "\"\n";
-  package_index_entry(index, "demo-suite", "0.1.0",
-                      "[[addon]]\nkind = \"demo-lib\"\nname = \"Foo\"\nsource = { registry = \"Fixture\", version = \"1.2.0\" }\n");
-  auto r = cli({"package", "install", "demo-suite"}, data, kNative);
-  INFO(r.stderr_text);
-  REQUIRE(r.ok());
-  REQUIRE(cli({"package", "hub-policy", hub.string(), "--inherit-user", "false"}).ok());
-
-  // yours, not the hub's: offered there
-  const json found = json::parse(cli({"package", "offer", "demo-lib", "Foo", "--hub", hub.string(), "--json"}, data, kNative).stdout_text);
-  CHECK(found["already_installed"] == false);
-  REQUIRE(found["offers"].size() == 1);
-  r = cli({"addon", "add", "demo-lib", "Foo", "--yes", "--hub", hub.string()}, data, kNative);
-  INFO(r.stdout_text << r.stderr_text);
-  REQUIRE(r.ok());
-  const json status = json::parse(cli({"package", "status", "--hub", hub.string(), "--json"}, data, kNative).stdout_text);
-  REQUIRE(status["packages"].size() == 1);
-  CHECK(status["packages"][0]["name"] == "demo-suite");
-  CHECK(json::parse(cli({"package", "offer", "demo-lib", "Foo", "--hub", hub.string(), "--json"}, data, kNative).stdout_text)["already_installed"] == true);
-  REQUIRE(cli({"package", "remove", "demo-suite", "--hub", hub.string()}, data, kNative).ok());
-  REQUIRE(cli({"package", "remove", "demo-suite"}, data, kNative).ok());
-  CHECK(cli({"daemon", "stop"}).ok());  // it was started on this test's own data folder
-  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}, {}, kNative).ok());
 }
 
 TEST_CASE("an index that declares its key is trusted on first add; one that declares signing with no key recorded is refused", "[cli][index]") {

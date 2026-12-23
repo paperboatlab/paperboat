@@ -1,0 +1,25 @@
+# Before a job configures CMake: every archive the build downloads (cmake/pins.cmake, and Wasmtime's C API,
+# scripts/wasmtime.sh), from a cache. Every run restores it and main saves it; what it doesn't hold is downloaded, with a
+# few tries. The job's later steps find it by PAPERBOAT_DOWNLOADS, so their configures download nothing.
+name: cmake-downloads
+description: The archives CMake and scripts/wasmtime.sh download, cached
+
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: .cache/downloads
+        key: cmake-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/pins.cmake', 'scripts/wasmtime.sh') }}
+    - shell: bash
+      run: |
+        export PAPERBOAT_DOWNLOADS="$GITHUB_WORKSPACE/.cache/downloads"
+        echo "PAPERBOAT_DOWNLOADS=$PAPERBOAT_DOWNLOADS" >> "$GITHUB_ENV"
+        cmake -P cmake/download.cmake
+        scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime" > /dev/null
+    - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: .cache/downloads
+        key: ${{ steps.cache.outputs.cache-primary-key }}

@@ -408,13 +408,6 @@ meaning = "The Launcher has no page of that name."
 fix = "Give one of the pages it lists."
 
 [[message]]
-id = "paperboat.msg.hub-inherit-user-bool"
-title = "--inherit-user must be true or false (got '{value}')"
-params = { value = "the value passed" }
-meaning = "The hub package inheritance setting only accepts true or false."
-fix = "Pass --inherit-user true or --inherit-user false."
-
-[[message]]
 id = "paperboat.msg.hub-bad-id"
 title = "hub id '{id}' in {file} contains unsupported characters"
 params = { id = "the hub id", file = "hub.toml" }
@@ -1422,6 +1415,13 @@ title = "{hub} already has {package} in its [packages]"
 params = { hub = "the hub", package = "the package" }
 meaning = "The hub already uses the package."
 fix = "Nothing to do; change its entry in hub.toml to change the version."
+
+[[message]]
+id = "paperboat.msg.hub-remove-declined"
+title = "{hub} stays on the list; nothing was removed"
+params = { hub = "the hub" }
+meaning = "The question of hub remove was not answered with a yes."
+fix = "Run hub remove again and answer y, or give --yes."
 
 [[message]]
 id = "paperboat.msg.hub-unwritten"
