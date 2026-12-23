@@ -242,10 +242,9 @@ test('the bar at the smallest width: its parts apart, the window keys and the be
     await expect(page.locator('.launcher-version')).toBeHidden();
   }
   await expect(page.getByRole('button', {name: 'Check for updates'})).toBeVisible();
+  // Packages puts no keys in the bar: its + is at the end of its own tabs
   await open('Packages');
-  await expect(page.locator('header.bar')).toHaveAttribute('data-fit', /(^| )icons$/);
-  for (const name of [/^Install from Git or disk/, /^Make a package/, /^Update all/])
-    await expect(page.locator('header.bar').getByRole('button', {name})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Add a package'})).toBeVisible();
 });
 
 test('the bar in a wide window keeps the version and the words on its keys', async () => {

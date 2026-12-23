@@ -1,12 +1,12 @@
 // Packages (pb#258): the page in Toolkits' place. Every kind at once, from `paperboat package status` (what you have), the
 // indexes (`package search`) and `package doctor`; every key runs a `paperboat package …` line. Tabs: Installed (yours,
-// then those that come with your apps), Available, Updates, Waiting, Developer (the `addon` layer and the doctor). A
-// change from anywhere comes back as packages.changed and the page reads the status again (the client does). Make a
-// package… (paperboat#259, Make.tsx) on the bar; a hub's packages are their own group, From your hubs.
+// then those that come with your apps), Available, Updates, Waiting (only when something does), Developer (the `addon`
+// layer and the doctor). A change from anywhere comes back as packages.changed and the page reads the status again (the
+// client does). Install from… and Make a package… (paperboat#259, Make.tsx) are on the + at the end of the tabs; a
+// hub's packages are their own group, From your hubs.
 
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {createPortal} from 'react-dom';
-import {Dialog, Icon, Key, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {Dialog, Icon, Key, MenuKey, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {
   AddonTable,
   appOf,
@@ -20,6 +20,7 @@ import {
   PinnedNote,
   UsedBy,
   kindLabel,
+  licenceWords,
   packageSummary,
   packageTabs,
   searchPackages,
@@ -49,7 +50,7 @@ import type {Goto} from '../electron/bridge.ts';
 import {availableEmpty, indexFoot, indexInUse, indexSentence, updateFailed, type IndexRow} from './indexes.ts';
 import {detailsAction, expectEvent, settle} from './notes.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
-import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 import {localDay} from './when.ts';
 
@@ -64,6 +65,7 @@ export const appIcon = (a?: Pick<App, 'icon' | 'installed'>) => {
   const url = iconUrl(a?.icon);
   return url && a?.installed ? `${url}?v=${encodeURIComponent(a.installed.version)}` : url;
 };
+const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 const fromIndex = (p: PackageStatusItem) => (p.source.startsWith('index:') ? p.source.slice(6, p.source.indexOf(' ')) : '');
 
 /** The installed packages as the kit's items, each with the newer version its own index has (none for a pinned one's Update).
@@ -170,6 +172,9 @@ export function Packages({
     opened.current = opened.current || tab === 'available';
   }, [tab, isRemote]);
 
+  // the Waiting tab goes with the last thing that waited
+  useEffect(() => void (tab === 'waiting' && status && !status.waiting.length && setTab('installed')), [tab, status]);
+
   const items = useMemo(() => installedItems(status, index, busy, apps), [status, index, busy, apps]);
   const installed = new Set(items.map(p => p.name));
   const available: Item[] = useMemo(
@@ -249,49 +254,40 @@ export function Packages({
       </div>
     );
 
-  const barKeys = document.getElementById('page-keys');
   return (
     <div className="main packages-page">
-      {barKeys &&
-        !isRemote &&
-        createPortal(
-          <>
-            <Key icon="add" onClick={() => setFrom(true)}>
-              <span className="bar-label">Install from Git or disk…</span>
-            </Key>
-            <Key icon="package" onClick={() => setMaking(true)}>
-              <span className="bar-label">Make a package…</span>
-            </Key>
-            <Key
-              icon="cloud-download"
-              disabled={!updates.length}
-              onClick={() => void run('package update', `Updating ${plural(updates.length, 'package')}`)}
-            >
-              <span className="bar-label">Update all ({updates.length})</span>
-            </Key>
-          </>,
-          barKeys,
-        )}
       <section className="panel" aria-label="Packages">
-        {scope.kind !== 'none' && (
-          <div className="pp-hub-bar">
-            <span className="pp-hub-bar-label">
-              <Icon name="hub" size={14} />
-              <b>{scope.hub.name}</b>
-            </span>
-            {scope.kind === 'remote' && <span className="muted small">read-only · {remoteHostLabel(scope.hub.url)}</span>}
-          </div>
-        )}
-        <Tabs
-          label="Packages"
-          value={tab}
-          onChange={t => (setTab(t), setPick(''))}
-          tabs={packageTabs({installed: items, waiting: waiting.length}).map(t => ({
-            value: t.id,
-            label: t.label,
-            count: t.count || undefined,
-          }))}
-        />
+        <div className="pp-tabs">
+          <Tabs
+            label="Packages"
+            value={tab}
+            onChange={t => (setTab(t), setPick(''))}
+            tabs={packageTabs({installed: items, waiting: waiting.length})
+              .filter(t => t.id !== 'waiting' || t.count)
+              .map(t => ({value: t.id, label: t.label, count: t.count || undefined}))}
+          />
+          {!isRemote && (
+            <MenuKey
+              size="sm"
+              kind="quiet"
+              round
+              icon="add"
+              label="Add a package"
+              menu="Add a package"
+              align="end"
+              items={[
+                {
+                  id: 'from',
+                  label: 'Install from…',
+                  icon: 'cloud-download',
+                  hint: 'Install from a Git address, a folder or a .pbpkg file',
+                  run: () => setFrom(true),
+                },
+                {id: 'make', label: 'Make a package…', icon: 'package', run: () => setMaking(true)},
+              ]}
+            />
+          )}
+        </div>
         {tab === 'available' && (
           <div className="pp-find">
             <input
@@ -305,6 +301,17 @@ export function Packages({
           </div>
         )}
         <div className="scroll">
+          {tab === 'updates' && !isRemote && updates.length > 0 && (
+            <div className="pp-all">
+              <Key
+                size="sm"
+                icon="cloud-download"
+                onClick={() => void run('package update', `Updating ${plural(updates.length, 'package')}`)}
+              >
+                Update all
+              </Key>
+            </div>
+          )}
           {(tab === 'installed' || tab === 'updates') && (
             <PackageList
               packages={list}
@@ -329,9 +336,7 @@ export function Packages({
               end={p =>
                 installed.has(p.name) ? (
                   <Tag>installed</Tag>
-                ) : isRemote ? (
-                  <Tag>read-only</Tag>
-                ) : p.step ? undefined : (
+                ) : isRemote || p.step ? undefined : (
                   <Key
                     size="sm"
                     kind="primary"
@@ -345,7 +350,7 @@ export function Packages({
             />
           )}
           {tab === 'waiting' && <Waiting waiting={waiting} />}
-          {tab === 'developer' && <Developer client={client} status={status} run={run} remote={isRemote} />}
+          {tab === 'developer' && <Loose status={status} run={run} remote={isRemote} />}
         </div>
         <div className="foot">
           <span>
@@ -363,6 +368,7 @@ export function Packages({
         </div>
       </section>
       <div className="bay">
+        {tab === 'developer' && <Developer client={client} status={status} run={run} remote={isRemote} />}
         {(tab === 'installed' || tab === 'updates' || tab === 'available') && chosen && (
           <Detail
             client={client}
@@ -413,15 +419,21 @@ function Detail({
   const examples = ((p?.addons ?? e?.addons ?? []) as {kind: string; name: string; app?: string}[])
     .filter(a => a.kind === 'example')
     .map(x => ({name: x.name, app: x.app ?? '', appLabel: apps.find(a => a.name === x.app)?.label || x.app || 'an app'}));
+  const parts = pkg.addons.filter(a => a.kind !== 'example');
   const needs = Object.entries(p?.dependencies ?? e?.dependencies ?? {})
     .map(([n, range]) => {
       const have = items.find(x => x.name === n);
       return `${n} ${range}${have ? ` ✓ ${have.version}` : ' (not installed)'}`;
     })
     .join(', ');
-  const keys = remote ? (
-    <Tag>read-only remote hub</Tag>
-  ) : installed ? (
+  // where it came from, and whether anybody vouches for it
+  const appIndex = !p?.hub && appEntry?.source === 'index' && appEntry.index ? appEntry : undefined;
+  const elsewhere = !p?.hub && !appIndex && p && !p.source.startsWith('index:');
+  const from = elsewhere ? (p.source.endsWith('.pbpkg') ? 'a file' : p.source.startsWith('/') ? 'a folder' : 'git') : '';
+  const publisher = p?.hub || appIndex || elsewhere ? undefined : p?.publisher || e?.publisher;
+  const signed = appIndex ? (appIndex.signed ? 'signed' : 'unsigned') : publisher && e?.signed ? 'signed' : undefined;
+  const warning = p?.hub || elsewhere ? 'unverified' : signed === 'unsigned' ? 'unsigned' : '';
+  const keys = remote ? null : installed ? (
     <>
       {app && (
         <Key icon="arrow-right" onClick={() => onApp(app)}>
@@ -462,30 +474,32 @@ function Detail({
             keys
           )
         }
+        warning={
+          warning && (
+            <Tag>
+              <Icon name="warning" />
+              {warning}
+            </Tag>
+          )
+        }
         tags={
           <>
             {/* M1: an app's package names its app and where it came from, as its card does (QA of 0.6.0, N9); the
                 kit's head has its license */}
             {app && <Tag>App · {appEntry?.label || app}</Tag>}
-            {p?.hub ? (
-              <Tag>unverified</Tag>
-            ) : appEntry?.source === 'index' && appEntry.index ? (
+            {from && <Tag>from {from}</Tag>}
+            {appIndex && (
               <Tag>
                 <Icon name="shield" />
-                {appEntry.index} · {appEntry.signed ? 'signed' : 'unsigned'}
+                {appIndex.index}
+                {appIndex.signed ? ' · signed' : ''}
               </Tag>
-            ) : p && !p.source.startsWith('index:') ? (
+            )}
+            {publisher && (
               <Tag>
-                <Icon name="warning" />
-                from {p.source.endsWith('.pbpkg') ? 'a file' : p.source.startsWith('/') ? 'a folder' : 'git'} · unverified
+                {publisher}
+                {signed ? ` · ${signed}` : ''}
               </Tag>
-            ) : (
-              (p?.publisher || e?.publisher) && (
-                <Tag>
-                  {p?.publisher || e?.publisher}
-                  {e?.signed ? ' · signed' : ''}
-                </Tag>
-              )
             )}
           </>
         }
@@ -498,13 +512,16 @@ function Detail({
               <PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} />
             </div>
           )}
-          <div className="detail-card">
-            <div className="detail-card-head">
-              <b>App packages</b>
-              <span className="count">{pkg.addons.length}</span>
+          {/* its examples have their own card, below */}
+          {parts.length > 0 && (
+            <div className="detail-card">
+              <div className="detail-card-head">
+                <b>App packages</b>
+                <span className="count">{parts.length}</span>
+              </div>
+              <AddonTable addons={parts} third={installed ? 'Version' : ''} value={installed ? undefined : () => ''} />
             </div>
-            <AddonTable addons={pkg.addons} third={installed ? 'Version' : ''} value={installed ? undefined : () => ''} />
-          </div>
+          )}
           {examples.length > 0 && (
             <div className="detail-card">
               <div className="detail-card-head">
@@ -556,8 +573,14 @@ function Detail({
                   'Source',
                   p?.hub
                     ? `hub:${p.hub.name} ${p.source.startsWith(`${p.hub.path}/`) ? p.source.slice(p.hub.path.length + 1) : p.source}`
-                    : (p?.source ?? (e && `index:${e.index} ${e.name}@${e.version}`)),
+                    : p
+                      ? home(p.source)
+                      : e && `index:${e.index} ${e.name}@${e.version}`,
                 ],
+                ['App', app && (appEntry?.label || app)],
+                ['Licence', licenceWords(pkg)],
+                ['Publisher', publisher],
+                ['Signature', signed],
                 [
                   'Installed',
                   p?.installed &&
@@ -569,7 +592,7 @@ function Detail({
                   !installed &&
                     [...new Set(pkg.addons.map(a => a.kind))]
                       .filter(k => !status.kinds.some(x => x.kind === k))
-                      .map(k => `${k} waits for an app or runtime that takes it`)
+                      .map(k => `${k} waits for an app that can use it`)
                       .join(' · '),
                 ],
               ]}
@@ -582,14 +605,13 @@ function Detail({
 }
 
 function Waiting({waiting}: {waiting: PackageAddonStatus[]}) {
-  if (!waiting.length) return <p className="pp-empty">Nothing is waiting: every app package went where its kind goes.</p>;
   return (
     <div className="pp-list" role="listbox" aria-label="Waiting">
       {waiting.map(a => (
         <PackageRow
           key={`${a.kind}/${a.name}`}
           pkg={{name: a.owners[0] ?? a.name, version: '', addons: [addon(a)]}}
-          sub={`${kindLabel(a.kind)} ${a.name} waits for an app or runtime that takes ${a.kind}`}
+          sub={<span title={`Its kind: ${a.kind}`}>{`${kindLabel(a.kind)} ${a.name} waits for an app that can use it`}</span>}
           end={<span className="pp-end">waiting</span>}
         />
       ))}
@@ -597,8 +619,42 @@ function Waiting({waiting}: {waiting: PackageAddonStatus[]}) {
   );
 }
 
-// The `addon` layer: loose add-ons (each with remove), the kinds and who takes each, and package doctor, run when this
-// tab opens and repaired only on Repair.
+// The `addon` layer's loose app packages (each with Remove), in the list column of Developer.
+function Loose({status, run, remote}: {status: PackageStatus; run: (line: string, title: string) => Promise<unknown>; remote?: boolean}) {
+  return (
+    <div className="dbody">
+      <div className="detail-card">
+        <div className="detail-card-head">
+          <b>Loose app packages</b>
+          <span className="label">paperboat addon</span>
+        </div>
+        {status.loose.length ? (
+          status.loose.map(a => (
+            <div className="pp-example" key={`${a.kind}/${a.name}`}>
+              <span />
+              <span>
+                <b>{a.name}</b>
+                <small>
+                  {a.kind} · {home(a.source)}
+                  {a.version ? ` · ${a.version}` : ''}
+                </small>
+              </span>
+              {!remote && (
+                <Key size="sm" onClick={() => void run(`addon remove ${q(a.kind)} ${q(a.name)}`, `Removing ${a.name}`)}>
+                  Remove
+                </Key>
+              )}
+            </div>
+          ))
+        ) : (
+          <p className="pp-empty">None: every app package came with a package.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Beside it: package doctor, run when the tab opens and repaired only on Repair, and the kinds with who takes each.
 function Developer({
   client,
   status,
@@ -611,6 +667,14 @@ function Developer({
   remote?: boolean;
 }) {
   const {scopeKey, scopeEpoch} = useHubScope();
+  const apps = useStore(client, s => s.apps);
+  // who takes a kind, named once: the app, the runtime, or Paperboat itself
+  const who = (by: string) =>
+    by === 'paperboat'
+      ? 'Paperboat'
+      : by.startsWith('runtime ')
+        ? `${by.slice('runtime '.length)} runtime`
+        : apps.find(a => a.name === by)?.label || by;
   const epochRef = useRef(scopeEpoch);
   epochRef.current = scopeEpoch;
   const [doctor, setDoctor] = useState<{problems: DoctorFinding[]; fixed: string[]} | null>(null);
@@ -639,78 +703,53 @@ function Developer({
   };
   useEffect(() => check(), [client, scopeKey, scopeEpoch, remote]);
   return (
-    <div className="dbody">
-      <div className="detail-card">
-        <div className="detail-card-head">
-          <b>Doctor</b>
-          {!remote && (
-            <span className="detail-end">
-              <Key size="sm" onClick={() => void check()}>
-                Check again
-              </Key>
-              <Key
-                size="sm"
-                kind="primary"
-                disabled={!doctor?.problems.length}
-                onClick={() => void run('package doctor --fix', 'Repairing').then(() => check())}
-              >
-                Repair
-              </Key>
-            </span>
-          )}
-        </div>
-        {remote ? (
-          <p className="pp-empty">Doctor runs locally on the server.</p>
-        ) : (
-          <DoctorList findings={doctor?.problems ?? []} fixed={doctor?.fixed} checking={!doctor} />
-        )}
-      </div>
-      <div className="detail-card">
-        <div className="detail-card-head">
-          <b>Loose app packages</b>
-          <span className="label">paperboat addon</span>
-        </div>
-        {status.loose.length ? (
-          status.loose.map(a => (
-            <div className="pp-example" key={`${a.kind}/${a.name}`}>
-              <span />
-              <span>
-                <b>{a.name}</b>
-                <small>
-                  {a.kind} · {a.source}
-                  {a.version ? ` · ${a.version}` : ''}
-                </small>
-              </span>
+    <section className="panel" aria-label="Developer">
+      <div className="scroll">
+        <div className="dbody">
+          <div className="detail-card">
+            <div className="detail-card-head">
+              <b title="Checks your packages and repairs what it can">Doctor</b>
               {!remote && (
-                <Key size="sm" onClick={() => void run(`addon remove ${q(a.kind)} ${q(a.name)}`, `Removing ${a.name}`)}>
-                  Remove
-                </Key>
+                <span className="detail-end">
+                  <Key size="sm" onClick={() => void check()}>
+                    Check again
+                  </Key>
+                  <Key
+                    size="sm"
+                    kind="primary"
+                    disabled={!doctor?.problems.length}
+                    onClick={() => void run('package doctor --fix', 'Repairing').then(() => check())}
+                  >
+                    Repair
+                  </Key>
+                </span>
               )}
             </div>
-          ))
-        ) : (
-          <p className="pp-empty">None: every app package came with a package.</p>
-        )}
-      </div>
-      <div className="detail-card">
-        <div className="detail-card-head">
-          <b>Kinds</b>
-          <span className="count">{status.kinds.length}</span>
-        </div>
-        {status.kinds.map(k => (
-          <div className="pp-example" key={`${k.kind}/${k.by}`}>
-            <span />
-            <span>
-              <b>{k.kind}</b>
-              <small>
-                {k.label} · {k.by}
-              </small>
-            </span>
-            <span />
+            {remote ? (
+              <p className="pp-empty">Doctor runs locally on the server.</p>
+            ) : (
+              <DoctorList findings={doctor?.problems ?? []} fixed={doctor?.fixed} checking={!doctor} />
+            )}
           </div>
-        ))}
+          <div className="detail-card">
+            <div className="detail-card-head">
+              <b>Kinds</b>
+              <span className="count">{status.kinds.length}</span>
+            </div>
+            {status.kinds.map(k => (
+              <div className="pp-example" key={`${k.kind}/${k.by}`}>
+                <span />
+                <span>
+                  <b>{k.kind}</b>
+                  <small>{who(k.by)}</small>
+                </span>
+                <span />
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
-    </div>
+    </section>
   );
 }
 

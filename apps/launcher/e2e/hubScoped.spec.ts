@@ -640,10 +640,9 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await expect(stationsList).not.toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(false);
 
-  // 3. Packages page: the chosen hub is named, and what is installed for the user is listed in it.
+  // 3. Packages page: no bar of its own (the hub's name stands in the top bar); what is installed for the user is listed.
   await page.keyboard.press('Alt+3');
-  await expect(page.locator('.pp-hub-bar')).toContainText('Pump Study');
-  await expect(page.locator('.pp-hub-bar').getByRole('switch')).toHaveCount(0);
+  await expect(page.locator('.packages-page')).not.toContainText('Pump Study');
   await page.getByRole('tab', {name: /Waiting/}).click();
   await expect(page.getByRole('listbox', {name: 'Waiting'})).toContainText('userkit');
 
@@ -740,7 +739,8 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
 
   // Packages page shows remote `srvpkg` read-only.
   await page.keyboard.press('Alt+3');
-  await expect(page.locator('.pp-hub-bar')).toContainText('read-only');
+  await expect(page.locator('.packages-page').getByText(/read-only/i)).toHaveText('Remote hub packages (read-only)'); // said once
+  await expect(page.getByRole('button', {name: 'Add a package'})).toHaveCount(0);
   await expect(page.getByRole('listbox', {name: 'Packages'})).toContainText('srvpkg');
 
   // Runtimes page shows remote lease `srv-lease-1`.

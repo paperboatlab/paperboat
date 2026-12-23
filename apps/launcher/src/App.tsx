@@ -337,7 +337,6 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
                 </Key>
               </>
             )}
-            <span id="page-keys" className="page-keys" />
             <RuntimesKey
               runtimes={state.runtimes ? rows : undefined}
               scope={scope.kind === 'none' ? 'this computer' : 'this hub'}
