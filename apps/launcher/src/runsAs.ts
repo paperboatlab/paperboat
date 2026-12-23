@@ -71,7 +71,8 @@ export function backendWords(b: Backend, remote = false): {name: string; hint?: 
   const vm = b.vm && b.vm !== b.name ? b.vm : '';
   const asWhom = b.rootless ? (remote ? 'not as root' : 'runs as you') : '';
   const terms = [b.rootless && 'rootless', b.selinux && 'SELinux on'].filter(Boolean).join(', ');
-  return {name, hint, detail: [b.detail, vm, asWhom].filter(Boolean).join(' · '), more: terms || undefined};
+  const version = b.detail?.replace(`${b.name} `, ''); // "podman 6.2.1": the row names the engine already
+  return {name, hint, detail: [version, vm, asWhom].filter(Boolean).join(' · '), more: terms || undefined};
 }
 
 /** The ways a runtime is used, as people would say them: "sessions · stations · commands". */
