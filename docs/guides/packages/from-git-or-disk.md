@@ -6,8 +6,8 @@ Use this for a package that is not in an index. It is shown as *unverified*.
 
 1. Open **Packages**.
 2. Press **Install from Git or disk…**.
-3. Choose a folder (**Choose a folder…**), a `.pbpkg` file, or type a Git URL, for example `https://…/x.git@v1.0.0`.
-4. Confirm.
+3. Type the path of a folder or a `.pbpkg` file, or a Git URL such as `https://…/x.git@v1.0.0`. **Choose a folder…** picks a folder.
+4. Press **Install**.
 
 ## What you see when it worked
 

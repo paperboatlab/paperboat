@@ -6,7 +6,7 @@ Paperboat knows a hub by the id in its settings, not by its place, so you can do
 
 1. Open the Hubs window and choose the hub.
 2. Open the **Settings** tab.
-3. Press **Rename**, **Move** or **Remove from list**.
+3. Press **Rename**, **Move…** or **Remove from the list**.
 
 ## What you see when it worked
 

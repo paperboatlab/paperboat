@@ -8,7 +8,7 @@ Use this to reuse your own scripts, models or blocks, or to share them.
 2. Choose a hub or a folder, then the files. Files that nothing takes are greyed.
 3. Type a name, check the licence and choose where the package goes.
 4. Read **It becomes**, which lists the parts it will have.
-5. Turn on **Install it for me now** if you want it installed, then make it.
+5. Turn on **Install it for me now** if you want it installed, then press **Make package**.
 
 ## What you see when it worked
 

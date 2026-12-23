@@ -6,11 +6,11 @@ Change how long a hub keeps history, its author and what it leaves out of the hi
 
 1. Open the Hubs window and choose the hub.
 2. Open the **Settings** tab.
-3. Set **Author**, **Keep** (90 days, 1 year or always) or **Ignore**.
+3. Set **Author**, **Keep versions** (**90 days**, **1 year** or **Always**) or **Leave out**.
 
 ## What you see when it worked
 
-The **Overview** tab shows the new values.
+A choice applies at once; a typed value applies when you press {kbd}`Enter` or leave the field.
 
 ## Variations
 

@@ -14,7 +14,7 @@ A `.pbr` file holds the results of a run. Use this to see what is in one and whe
 ## Variations
 
 - `paperboat pbr kinds` lists the kinds Paperboat knows.
-- Open a `.pbr` file in the app that wrote it: use **Open with** Paperboat.
+- Open a `.pbr` file in the app that wrote it: `paperboat-launcher <file.pbr>` (Linux).
 
 ## If it doesn't work
 

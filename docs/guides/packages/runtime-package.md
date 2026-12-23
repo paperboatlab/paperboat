@@ -7,7 +7,7 @@ Use this when your code needs a library.
 1. Open **Runtimes** in the Launcher.
 2. Choose the runtime: **Julia**, **Python** or **OpenModelica**.
 3. Open **Packages**.
-4. Search the registry (Julia General, PyPI or the OpenModelica index) and add the package.
+4. For Julia, search the registry and press **Add** on the package. Where there is no search, type the package's name and press **Add**.
 
 ## What you see when it worked
 

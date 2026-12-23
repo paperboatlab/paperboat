@@ -7,7 +7,7 @@ Use the **Apps** page when you want to open, update or remove an app.
 1. Press {kbd}`Alt 1` for **Apps**.
 2. On the app's card, press **Open**. To open it on a hub, use that hub first ([Open a hub](../hubs/open.md)).
 3. When a card has **Update to X**, press it to update.
-4. To remove an app, open **More** and choose **Uninstall**. Your projects stay.
+4. To remove an app, open **More** and choose **Uninstall <App> (your projects stay)**.
 
 ## What you see when it worked
 
@@ -16,7 +16,7 @@ The app opens in a window of its own and its card says *running*. A notification
 ## Variations
 
 - **In a terminal.** `paperboat app list`, `paperboat app open <app> [<folder>]`, `paperboat app update <app>`, `paperboat app uninstall <app>`.
-- **A results file.** Open a `.pbr` file with **Open with** Paperboat: the app that wrote it opens it.
+- **A results file.** On Linux, choose Paperboat Launcher under your file manager's **Open with** for a `.pbr` file, or run `paperboat-launcher <file.pbr>`: the app that wrote it opens it.
 
 ## If it doesn't work
 
