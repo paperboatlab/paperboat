@@ -22,6 +22,10 @@ A package brings toolkits, Julia or Python packages, Modelica libraries, example
 - [Package commands](../../reference/commands.md#packages)
 - [Writing a package](../../develop/packages.md)
 
+## See also
+
+- [Guides](../index.md)
+
 ```toctree
 [[runtime-package]]
 [[install]]

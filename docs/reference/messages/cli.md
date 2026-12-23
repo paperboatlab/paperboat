@@ -4,3 +4,8 @@ What `paperboat` and `paperboatd` say when a command can't do what it was asked,
 
 ```reference messages export/paperboat/messages.json
 ```
+
+## See also
+
+- [Messages](index.md)
+- [Troubleshooting](../../troubleshooting.md)

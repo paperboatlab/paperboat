@@ -20,6 +20,10 @@ These pages put Paperboat on your computer and keep it current. Install the thre
 
 - [What you need](../../reference/requirements.md): systems, Node.js, git, podman.
 
+## See also
+
+- [Guides](../index.md)
+
 ```toctree
 [[linux]]
 [[macos]]

@@ -14,6 +14,10 @@ The Launcher is where you install and open apps and see what runs on your comput
 
 - [The Launcher](../../reference/launcher.md): every page and dialog.
 
+## See also
+
+- [Guides](../index.md)
+
 ```toctree
 [[manage-apps]]
 [[sessions]]

@@ -14,6 +14,10 @@ How to open folders and hubs, manage files, get back what you deleted, move betw
 
 - [The window](../../reference/interface.md)
 
+## See also
+
+- [Guides](../index.md)
+
 ```toctree
 [[open-work]]
 [[files]]

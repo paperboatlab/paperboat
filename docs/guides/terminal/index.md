@@ -14,6 +14,10 @@ Everything the Launcher does, the `paperboat` command does with the same words. 
 - [Commands](../../reference/commands.md)
 - [Messages of the command line](../../reference/messages/cli.md)
 
+## See also
+
+- [Guides](../index.md)
+
 ```toctree
 [[command-line]]
 [[terminal-ui]]

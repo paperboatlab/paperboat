@@ -20,6 +20,10 @@ A hub is a folder that keeps your files with their history and that every app ca
 
 - [Hub settings and files](../../reference/formats.md#hub-toml)
 
+## See also
+
+- [Guides](../index.md)
+
 ```toctree
 [[create]]
 [[open]]

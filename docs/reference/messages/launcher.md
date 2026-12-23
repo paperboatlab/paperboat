@@ -8,3 +8,8 @@ What the Launcher says in its notifications, and the messages every Paperboat ap
 
 ```reference messages export/launcher/messages.json
 ```
+
+## See also
+
+- [Messages](index.md)
+- [Troubleshooting](../../troubleshooting.md)
