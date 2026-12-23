@@ -831,8 +831,8 @@ Response thin(const Request& r, const std::shared_ptr<pbr::Container>& file, con
         const std::uint64_t k = cut.of(rows.t);
         for (std::size_t i = 0; i < ids.size(); ++i) {
           const pbr::Datum v = pbr::decode(rows.cell(i), types[i]);
-          if (std::holds_alternative<std::monostate>(v)) continue;
-          if (!picks[i].add(k, {rows.n - 1, rows.t, v}, takes[i])) return {};
+          if (std::holds_alternative<std::monostate>(v)) picks[i].gap(rows.n - 1, rows.t);
+          else if (!picks[i].add(k, {rows.n - 1, rows.t, v}, takes[i])) return {};
         }
       }
     }
@@ -962,9 +962,13 @@ Response difference(const Request& r, const File& a, const File& b, const Limits
                if (t > *last) return false;
                if (in_a.rows == 0 || t < *first) return true;
                const auto left = gap(in_a.left[0], in_b.left[0]), right = gap(in_a.right[0], in_b.right[0]);
-               if (left) heard = picks.add(cut.of(t), {row++, t, *left}, take);
-               if (heard && right && (in_a.rows > 1 || left != right))
-                 heard = picks.add(cut.of(t), {row++, t, *right}, take);
+               auto traced = [&](const std::optional<pbr::Datum>& d) {
+                 if (d) return picks.add(cut.of(t), {row++, t, *d}, take);
+                 picks.gap(row++, t);  // one of the two has no value here: the trace breaks
+                 return true;
+               };
+               heard = traced(left);
+               if (heard && (in_a.rows > 1 || left != right)) heard = traced(right);
                return heard;
              });
       if (!heard || !picks.finish(take)) return {};

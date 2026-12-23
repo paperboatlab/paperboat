@@ -29,6 +29,11 @@ bool Picks::add(std::uint64_t bucket, const Sample& sample, const Take& take) {
   return true;
 }
 
+void Picks::gap(std::uint64_t row, double t) {
+  for (std::optional<Sample>* s : {&first_, &low_, &high_, &last_})
+    if (*s && !(*s)->after) (*s)->after = Gap{row, t};
+}
+
 bool Picks::finish(const Take& take) {
   std::array<const Sample*, 4> kept = {};
   std::size_t n = 0;
@@ -38,7 +43,11 @@ bool Picks::finish(const Take& take) {
             [](const Sample* a, const Sample* b) { return a->row < b->row; });
   bool ok = true;
   for (std::size_t i = 0; i < n && ok; ++i)
-    if (i == 0 || kept[i]->row != kept[i - 1]->row) ok = take(*kept[i]);
+    if (i == 0 || kept[i]->row != kept[i - 1]->row) {
+      if (broken_ && broken_->row < kept[i]->row) ok = take({broken_->row, broken_->t, {}});
+      ok = ok && take(*kept[i]);
+      broken_ = kept[i]->after;
+    }
   first_.reset();
   low_.reset();
   high_.reset();
