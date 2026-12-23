@@ -375,3 +375,14 @@ What the approved design and the owner's answers left open:
 - The readers are fuzzed in CI (section 6): `tests/fuzz`, the zip, the manifest and the CSV dialect under libFuzzer
   with ASan and UBSan, seeded with the fixtures. It found undefined behaviour in toml++ 3.4.0 on a manifest anyone may
   write; toml++ is 3.5.1, which reads TOML 1.1, so a manifest's 1.1 forms are refused after the parse (container.md 2).
+
+## Settled in paperboat#589
+
+- A file's value between its rows is what its signal's interpolation says, and it has none outside its first and last.
+- `compare` looks at every `t` either file has a row at, so `max_diff` is the largest difference between the two
+  traces; at an event a file's first row there is held against the other's before it, and its last against the other's
+  after it. A `t` where only one file has a value differs, by no number.
+- Against a reference a run is judged at the reference's own rows, `|x - r| <= atol + rtol |r|`, each key a signal's
+  `tolerance`, else the file's, else 0; a signal the run has not is not met. When both are references, `a` is the one.
+- The difference trace is `b` less `a`, in two rows where `a` has two or `b` jumps.
+- Two files whose `t` columns are in different units are refused.

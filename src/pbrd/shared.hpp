@@ -24,6 +24,7 @@ struct ApiError : std::runtime_error {
 [[noreturn]] void invalid(const std::string& m, const std::string& part = {});
 
 Response json_answer(const ojson& j, int status = 200);
+ojson double_json(double x);  // NaN and the infinities as words (api.md 1.3)
 ojson json_body(const Request& r, const Limits& limits);  // a JSON object, within json_bytes
 std::string query(const Request& r, const std::string& key, const std::string& fallback = {});
 std::string required(const Request& r, const std::string& key);
@@ -45,6 +46,9 @@ File open_file(const Root& root, const std::string& path, const Limits& limits);
 ojson head_json(const File& f, bool live = false);  // `live`: the service is writing it
 std::string etag(const paperboat::pbr::Container& c);  // the manifest's hash, as If-Match names it
 ojson value_json(const paperboat::pbr::Value& v);
+std::string bare_hash(std::string h);  // a hash without its "sha256:"
+// What lies between a signal's rows: its own word, else its table's kind's.
+std::string interpolation(const paperboat::pbr::Value& signal, const paperboat::pbr::Value* table);
 [[noreturn]] void not_kind(const paperboat::pbr::Container& c);  // a kind's route on another kind's file
 const paperboat::pbr::Value* kind_file(const std::string& kind);  // the registry's, none for a kind it does not have
 // A source file against the hash kept of it: current, stale or missing (container.md 2.3).
