@@ -146,7 +146,7 @@ export function Runtimes({
                   </span>
                   <span className="item-row-name">
                     <b>{r.name}</b>
-                    <small>{runsAs(r, runtimes.order)}</small>
+                    <small className="runs-as">{runsAs(r, runtimes.order, isRemote ? "the server's" : undefined)}</small>
                   </span>
                   {n ? (
                     <Pill state="live" label={`${n} running`} />

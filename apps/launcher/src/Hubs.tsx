@@ -42,8 +42,10 @@ import {makeAct, type Show} from './act.ts';
 import type {Bridge} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
+import {counted} from './hubCounts.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
+import {localDay, localMinute} from './when.ts';
 
 /** `hub list --json` */
 interface HubInfo {
@@ -85,7 +87,6 @@ interface Version {
 type Selection = {kind: 'local'; id: string} | {kind: 'remote'; url: string};
 type RemoteProbe = {connectivity: HubConnectivity; authRequired: boolean; error?: string};
 
-const when = (t: string) => t.slice(0, 16).replace('T', ' ');
 /** The folder is gone: `missing` without what says it is there (notHub, problem). */
 const gone = (h: HubInfo) => Boolean(h.missing && !h.notHub && !h.problem);
 /** The kit's Hub, with why it can't be used: the kit says it (hubTrouble), "isn't a hub" or the problem before "can't find the folder". */
@@ -698,7 +699,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
 
                 {tab === 'overview' && shown && (
                   <>
-                    <HubStats holds={shown.holds} />
+                    <HubStats holds={counted(shown.holds, shown.fileTypes)} />
                     <div className="detail-card">
                       <div className="detail-card-head">
                         <b>Location</b>
@@ -731,7 +732,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                         </dd>
                         <dt>Made</dt>
                         <dd>
-                          {shown.created.slice(0, 10)} by {shown.author || 'unknown'}
+                          {localDay(shown.created)} by {shown.author || 'unknown'}
                         </dd>
                       </dl>
                     </div>
@@ -765,7 +766,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                     )}
                     {versions?.map((v, i) => (
                       <div key={v.id} className="hub-ver">
-                        <time>{when(v.time)}</time>
+                        <time>{localMinute(v.time)}</time>
                         <span>
                           {v.what}
                           <small>{v.author}</small>
@@ -776,7 +777,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                             onClick={() =>
                               setAsk({
                                 help: HELP['restore-version'],
-                                title: `Restore ${only || `all of ${selectedLocal.name}`} as it was ${when(v.time)}?`,
+                                title: `Restore ${only || `all of ${selectedLocal.name}`} as it was ${localMinute(v.time)}?`,
                                 note: 'The current version stays in the history; you can come back to it.',
                                 ok: 'Restore',
                                 run: () =>
@@ -890,7 +891,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                   </HubHead>
                   <div className="scroll">
                     <div className="dbody">
-                      {remoteOverview && <HubStats holds={remoteOverview.holds} />}
+                      {remoteOverview && <HubStats holds={counted(remoteOverview.holds, remoteOverview.fileTypes)} />}
                       <div className="detail-card">
                         <div className="detail-card-head">
                           <b>Location</b>

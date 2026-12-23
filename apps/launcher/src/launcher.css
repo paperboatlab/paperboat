@@ -75,6 +75,7 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .screen.tall { max-height: 60vh; min-height: 200px; }
 .screen .d { color: var(--text-on-screen-muted); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gutter); }
+.item-row-name small.runs-as { white-space: normal; }  /* "uses this computer's Python 3.15" is read whole, on two lines */
 .facts2 { display: grid; grid-template-columns: 120px 1fr; gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
 .facts2 dt { color: var(--text-muted); } .facts2 dd { margin: 0; font: var(--size-2xs) var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .checks { padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: 7px; }

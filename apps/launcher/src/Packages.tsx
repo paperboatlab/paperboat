@@ -20,6 +20,7 @@ import {
   PinnedNote,
   UsedBy,
   kindLabel,
+  packageSummary,
   packageTabs,
   searchPackages,
   updatable,
@@ -50,6 +51,7 @@ import {detailsAction, expectEvent, settle} from './notes.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
+import {localDay} from './when.ts';
 
 type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
 
@@ -85,6 +87,12 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
       step: busy[p.name],
     };
   });
+}
+
+/** A row's second line, in the kit's words ("the app", what waits, "1 app package"), its examples counted apart. */
+function rowWords(p: Item) {
+  const examples = p.addons.filter(a => a.kind === 'example').length;
+  return packageSummary({...p, addons: p.addons.filter(a => a.kind !== 'example'), examples: examples || undefined});
 }
 
 export function Packages({
@@ -221,6 +229,8 @@ export function Packages({
   const waiting = status?.waiting ?? [];
   const list: Item[] = tab === 'available' ? available : tab === 'updates' ? updates : items;
   const chosen = list.find(p => p.name === pick) ?? list[0];
+  // one Available lists that is installed is shown as installed: its own version, and the key that updates it
+  const shown = (tab === 'available' && items.find(p => p.name === chosen?.name)) || chosen;
 
   if (!status)
     return (
@@ -301,7 +311,7 @@ export function Packages({
               selected={chosen?.name}
               onSelect={p => setPick(p.name)}
               groups={tab === 'installed'}
-              sub={scope.kind !== 'none' ? p => `${p.version} · ${p.addons.length} app packages` : undefined}
+              sub={rowWords}
               empty={
                 tab === 'installed' ? 'No packages yet: Available lists what the indexes have.' : 'Everything is the newest its index has.'
               }
@@ -315,7 +325,7 @@ export function Packages({
               onSelect={p => setPick(p.name)}
               groups={false}
               absent={p => !installed.has(p.name)}
-              sub={p => p.description || `${p.version} · ${p.addons.length} app packages`}
+              sub={p => p.description || rowWords(p)}
               end={p =>
                 installed.has(p.name) ? (
                   <Tag>installed</Tag>
@@ -356,7 +366,7 @@ export function Packages({
         {(tab === 'installed' || tab === 'updates' || tab === 'available') && chosen && (
           <Detail
             client={client}
-            pkg={chosen}
+            pkg={shown}
             installed={installed.has(chosen.name)}
             items={items}
             status={status}
@@ -551,7 +561,7 @@ function Detail({
                 [
                   'Installed',
                   p?.installed &&
-                    `${p.installed.slice(0, 10)}${pkg.pinnedBy ? `, with ${pkg.pinnedBy.label}` : p?.hub ? ', when the hub opened' : ''}`,
+                    `${localDay(p.installed)}${pkg.pinnedBy ? `, with ${pkg.pinnedBy.label}` : p?.hub ? ', when the hub opened' : ''}`,
                 ],
                 ['Used by', p?.used_by?.length ? <UsedBy apps={p.used_by} /> : undefined],
                 [

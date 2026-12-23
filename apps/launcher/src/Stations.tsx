@@ -11,6 +11,7 @@ import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
+import {localMinute} from './when.ts';
 
 type Lang = 'cpp' | 'python' | 'julia';
 
@@ -370,7 +371,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                     {st.modifiedAt && (
                       <>
                         <dt>Modified</dt>
-                        <dd>{st.modifiedAt.slice(0, 16).replace('T', ' ')}</dd>
+                        <dd>{localMinute(st.modifiedAt)}</dd>
                       </>
                     )}
                   </dl>
