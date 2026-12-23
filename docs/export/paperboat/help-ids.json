@@ -999,6 +999,11 @@
       "title": "{hub} already has {package} in its [packages]"
     },
     {
+      "id": "paperboat.msg.hub-remove-declined",
+      "kind": "message",
+      "title": "{hub} stays on the list; nothing was removed"
+    },
+    {
       "id": "paperboat.msg.hub-unwritten",
       "kind": "message",
       "title": "can't add {package} to {file}: it didn't read back as written"
