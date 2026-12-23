@@ -129,7 +129,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang
+      - run: scripts/apt-install.sh ninja-build clang
       - uses: ./.github/actions/cmake-downloads
       - run: CC=clang CXX=clang++ cmake -S tests/fuzz -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build-fuzz
       - name: seeds from the fixtures
@@ -273,7 +273,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 nlohmann-json3-dev ccache
+      - run: scripts/apt-install.sh ninja-build g++-14 nlohmann-json3-dev ccache
       - uses: ./.github/actions/cmake-downloads
       # build caches here and below: restored by every run, saved by main's alone, so a pull request's don't push main's
       # out of the repository's 10 GB
@@ -386,9 +386,11 @@ jobs:
         run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
       - if: matrix.shard == 1
         run: scripts/changed-test.sh  # what picks the jobs a pull request runs, with macOS's paste
+      - if: matrix.shard == 1
+        run: scripts/apt-install-test.sh  # the limit and the tries of every job's apt-get (pb#856)
       # --no-upgrade: the image has g++-14 and podman, and upgrading the compiler once took 14 minutes on a slow mirror.
       # The jobs that share the linux ccache install alike, so they build with one compiler
-      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: scripts/apt-install.sh --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - uses: ./.github/actions/cmake-downloads
       - if: matrix.shard == 1
         run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
@@ -405,7 +407,7 @@ jobs:
       # share of the cases had it, and fails there without scipy
       - if: matrix.shard == 1
         run: |
-          sudo apt-get install -y --no-upgrade python3-scipy
+          scripts/apt-install.sh --no-upgrade python3-scipy
           REQUIRE_SCIPY=1 scripts/sandbox.sh -- build/tests/paperboat_pbr_tests -d yes "[scipy]"
       - if: ${{ !cancelled() }}
         run: ccache -s
@@ -431,7 +433,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: scripts/apt-install.sh --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - uses: ./.github/actions/cmake-downloads
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -482,7 +484,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: scripts/apt-install.sh --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - uses: ./.github/actions/cmake-downloads
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -540,7 +542,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: scripts/apt-install.sh --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - uses: ./.github/actions/cmake-downloads
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
