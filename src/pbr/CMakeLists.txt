@@ -9,17 +9,20 @@ include(GNUInstallDirs)
 set(_pbr_root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 include(FetchContent)
+include("${_pbr_root}/cmake/pins.cmake")
 if(NOT TARGET tomlplusplus::tomlplusplus)  # paperboat's, or the project's that builds it, else the same pinned release
+  paperboat_url(toml_url TOML)
   FetchContent_Declare(tomlplusplus
-    URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz
-    URL_HASH SHA256=4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
+    URL ${toml_url}
+    URL_HASH SHA256=${PAPERBOAT_TOML_SHA256}
     FIND_PACKAGE_ARGS 3.5)
   FetchContent_MakeAvailable(tomlplusplus)
 endif()
 # miniz (MIT): its single-file release, compiled into the library; only its deflate and inflate are used.
+paperboat_url(miniz_url MINIZ)
 FetchContent_Declare(paperboat_miniz
-  URL https://github.com/richgel999/miniz/releases/download/3.1.1/miniz-3.1.1.zip
-  URL_HASH SHA256=cb28402bb2af93bdc331b60d16807e89727d1712a2d0a7ba0cac79a3e406fe40
+  URL ${miniz_url}
+  URL_HASH SHA256=${PAPERBOAT_MINIZ_SHA256}
   DOWNLOAD_EXTRACT_TIMESTAMP ON
   SOURCE_SUBDIR "cmake/do-not-build")
 FetchContent_MakeAvailable(paperboat_miniz)
