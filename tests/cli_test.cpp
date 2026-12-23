@@ -59,6 +59,10 @@ namespace {
 
 const fs::path kHome = fs::temp_directory_path() / ("pb-cli-test-" + std::to_string(std::random_device{}()));
 
+// A Mac's tar puts a `._` file beside each member that has extended attributes, so an archive a test makes would hold
+// more than its one folder (pb#776). This leaves them out; GNU tar doesn't read it.
+[[maybe_unused]] const int kPlainArchives = ::setenv("COPYFILE_DISABLE", "1", 1);
+
 ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {},
                   const fs::path& cwd = {}) {
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
@@ -2003,6 +2007,8 @@ TEST_CASE("session stop ends what its server started, also in a session of its o
 
   REQUIRE(cli({"session", "stop", s["id"].get<std::string>()}, data).ok());
   CHECK_FALSE(ProcessRunner::is_alive(s["pid"].get<int>()));
+  // on a Mac the one outside the server's group can take a moment more to leave (a Python 3.13 did, pb#776): up to 5 s
+  for (int i = 0; i < 100 && ProcessRunner::is_alive(pid); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
   CHECK_FALSE(ProcessRunner::is_alive(pid));
   CHECK(ProcessRunner::is_alive(other));
   ProcessRunner::kill_pgid(other);
