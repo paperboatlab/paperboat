@@ -2681,3 +2681,80 @@ TEST_CASE("pbr service: a live run is followed over pbr.sock", "[pbr-service]") 
                  [&](const char* data, std::size_t n) { return script.feed({data, n}); });
   script.check();
 }
+
+TEST_CASE("pbr service: paperboatd's subscribers hear of what the service writes", "[pbr-service]") {
+  TempDir root;
+  Daemon daemon;
+  daemon.wait_serving();
+  paperboat::ControlClient control(daemon.sock, false);
+  control.timeout(10000);
+  control.call("subscribe");
+  auto call = [&](const std::string& method, const std::string& route, const std::string& body,
+                  std::map<std::string, std::string> query, const std::string& type = "application/json") {
+    const Answer a = over_http(daemon.pbr_sock, {.method = method,
+                                                 .route = route,
+                                                 .query = std::move(query),
+                                                 .headers = {{"Paperboat-Pbr", "0"}},
+                                                 .body = body,
+                                                 .type = type});
+    INFO(a.body);
+    CHECK(a.status == 200);
+    return json::parse(a.body);
+  };
+  const std::string rid = call("POST", "roots", json{{"dir", root.path.string()}, {"write", true}}.dump(), {})["root"];
+  std::string id, in = rid;
+  auto start = [&](const std::string& path, const std::string& created, const std::string& spool = {}) {
+    ojson body = {{"kind", "results"},
+                  {"path", path},
+                  {"manifest", {{"created", created}, {"origin", {{"app", "a"}}}, {"results", ojson::object()}}}};
+    if (!spool.empty()) body["spool"] = spool, body["keep"] = 1;
+    const json a = call("POST", "write", body.dump(), {{"root", spool.empty() ? rid : ""}});
+    id = a["id"], in = a["root"];
+    call("POST", "write/" + id + "/results/table",
+         R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})", {{"root", in}});
+  };
+  auto finish = [&](const json&) { call("POST", "write/" + id + "/finish", {}, {{"root", in}}); };
+  Script script{{
+      {"watching", "", [&](const json&) { start("r.pbr", second(1)); }},
+      {"pbr.writing", "r.pbr",
+       [&](const json& e) {
+         CHECK(e["root"] == rid);
+         call("POST", "write/" + id + "/results/rows", "0,1\n", {{"root", rid}, {"table", "main"}}, "text/csv");
+       }},
+      {"pbr.grew", "r.pbr",
+       [&](const json& e) {
+         CHECK(e["tables"][0]["rows"] == 1);
+         finish(e);
+       }},
+      {"pbr.finished", "r.pbr",
+       [&](const json&) { call("PATCH", "file", R"({"app":"a","title":"T"})", {{"root", rid}, {"path", "r.pbr"}}); }},
+      {"pbr.edited", "r.pbr",
+       [&](const json& e) {
+         CHECK(e["n"] == 1);
+         call("POST", "subset", R"({"app":"a","source":{"path":"r.pbr"},"to":{"path":"s.pbr"}})", {{"root", rid}});
+       }},
+      {"pbr.finished", "s.pbr", [&](const json&) { start("k.pbr", second(2), "a"); }},
+      {"pbr.writing", "k.pbr", finish},
+      {"pbr.finished", "k.pbr", [&](const json&) { start("l.pbr", second(3), "a"); }},
+      {"pbr.writing", "l.pbr", finish},
+      {"pbr.finished", "l.pbr", [](const json&) {}},
+  }};
+  // the old run goes once the new one is in place: its event may be told on either side of the new one's
+  int retired = 0;
+  control.on_event = [&](const json& e) {
+    const std::string name = e.value("event", std::string());
+    if (!name.starts_with("pbr.")) return true;
+    if (name == "pbr.removed") {
+      CHECK(e["path"] == "k.pbr");
+      CHECK(e["reason"] == "retention");
+      ++retired;
+    } else {
+      (void)script.feed("event: " + name + "\ndata: " + e.dump() + "\n\n");
+    }
+    return script.stopped.empty() && (script.at < script.steps.size() || retired == 0);
+  };
+  (void)script.feed(": watching\n\n");
+  control.listen();
+  script.check();
+  CHECK(retired == 1);
+}

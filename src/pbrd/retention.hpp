@@ -7,17 +7,18 @@
 
 namespace paperboat::pbrd {
 
-class Bell;  // told of each file before it goes (watch.hpp)
+// Told of each file just before it goes, by its path beneath the folder's root.
+using Going = std::function<void(const std::string& path)>;
 
 // After the automatic file `made` (a path beneath the root) finished: of the automatic results files in its folder that
 // have its app and its primary source, the oldest past the kind's `retention` go, `made` never. A file a person chose to
 // keep, or that says nothing of it, is not looked at further; one that carries an edit mark is passed over and is not
 // among those counted.
-void retain_auto(const Root& root, const std::string& made, const Limits& limits, Bell& bell);
+void retain_auto(const Root& root, const std::string& made, const Limits& limits, const Going& going);
 
 // Of the runs in a spool folder, finished or stopped, all but the `keep` newest go: `made` (its name) is one of those
 // kept, and a run `writing` answers true for, by its folder, is neither counted nor touched.
 void retain_runs(const std::filesystem::path& spool, std::size_t keep, const std::string& made,
-                 const std::function<bool(const std::filesystem::path&)>& writing, Bell& bell);
+                 const std::function<bool(const std::filesystem::path&)>& writing, const Going& going);
 
 }  // namespace paperboat::pbrd

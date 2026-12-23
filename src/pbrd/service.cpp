@@ -682,6 +682,7 @@ void Service::expire(AwakeClock::time_point now) {
 
 Service::Service(std::string version)
     : version_(std::move(version)), bell_(std::make_unique<Bell>()), writes_(std::make_unique<Writes>(*bell_)), changes_(std::make_unique<Changes>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool") {
+  news_ = std::make_unique<News>(*writes_, *bell_, limits_);
   std::random_device entropy;
   char nonce[9];
   std::snprintf(nonce, sizeof nonce, "%08x", entropy());
@@ -699,6 +700,14 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
   roots_[id] = {id, real, write, std::move(readonly_paths)};
   return id;
 }
+
+void Service::follow_changes() {
+  auto before = [this](const Root& root, const std::string& path, bool fresh) { news_->follow(root, path, fresh); };
+  writes_->before_changes(before);
+  changes_->before_changes(before);
+}
+
+std::vector<ojson> Service::news(std::uint64_t& seen) { return news_->next(seen); }
 
 void Service::spool_at(fs::path dir) {
   std::lock_guard lock(mutex_);

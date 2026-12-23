@@ -22,6 +22,7 @@ constexpr std::chrono::milliseconds kBetweenGrew{250};  // at most four a second
 constexpr std::chrono::seconds kRetiredFor{60};
 constexpr std::chrono::milliseconds kLook{250};   // how late a change from outside may be seen
 constexpr std::chrono::seconds kQuiet{10};        // a reader that went away is found by writing to it
+constexpr std::chrono::minutes kFollowed{10};     // how long after its last news a written file is still looked at
 
 using Stamp3 = std::array<std::int64_t, 3>;
 
@@ -127,6 +128,21 @@ Watch::Watch(Root root, std::string dir, std::string path, const Writes& writes,
   for (const std::string& p : paths) look_at(p, std::chrono::steady_clock::now(), nullptr);
 }
 
+Watch::Watch(Root root, const Writes& writes, const Bell& bell, Limits limits)
+    : root_(std::move(root)), writes_(writes), bell_(bell), limits_(limits), following_(true) {}
+
+void Watch::follow(const std::string& path, bool fresh, std::chrono::steady_clock::time_point now) {
+  if (!files_.contains(path)) {
+    if (fresh) files_[path] = {};
+    else look_at(path, now, nullptr);
+  }
+  files_[path].changed = now;
+}
+
+bool Watch::writing() const {
+  return std::any_of(files_.begin(), files_.end(), [](const auto& f) { return f.second.is == Is::writing; });
+}
+
 Watch::Seen Watch::see(const std::string& path, Seen s) const {
   try {
     (void)resolve(root_, path, limits_.path_bytes, false);  // still through no link
@@ -206,8 +222,10 @@ void Watch::look_at(const std::string& path, std::chrono::steady_clock::time_poi
   const Seen before = found == files_.end() ? Seen{} : found->second;
   Seen after = see(path, before);
 
+  bool said = false;
   auto say = [&](const char* name, const ojson& more = ojson::object()) {
     if (!out) return;
+    said = true;
     ojson data = {{"root", root_.id}, {"path", path}, {"kind", after.is == Is::nothing ? before.kind : after.kind}};
     data.update(more);
     out->push_back({name, std::move(data)});
@@ -250,7 +268,8 @@ void Watch::look_at(const std::string& path, std::chrono::steady_clock::time_poi
     say("pbr.removed", {{"reason", bell_.was_retired(root_.dir / fs::path(path)) ? "retention" : "user"}});
   }
 
-  if (after.is == Is::nothing) files_.erase(path);
+  after.changed = said ? now : before.changed;
+  if (after.is == Is::nothing && !following_) files_.erase(path);
   else files_[path] = std::move(after);
 }
 
@@ -279,13 +298,46 @@ Response events(const Root& root, const Request& r, const Writes& writes, Bell& 
 }
 
 std::vector<Event> Watch::look(std::chrono::steady_clock::time_point now) {
+  if (following_)
+    std::erase_if(files_, [&](const auto& f) { return f.second.is != Is::writing && now - f.second.changed > kFollowed; });
   std::set<std::string> paths;
   for (const auto& [path, seen] : files_) paths.insert(path);
   if (!path_.empty()) paths.insert(path_);
-  else
+  else if (!following_)
     for (std::string& p : pbr_files(root_, dir_, false)) paths.insert(std::move(p));
   std::vector<Event> out;
   for (const std::string& path : paths) look_at(path, now, &out);
+  return out;
+}
+
+// ---- what the service writes ----
+
+News::News(const Writes& writes, Bell& bell, Limits limits) : writes_(writes), bell_(bell), limits_(limits) {}
+
+void News::follow(const Root& root, const std::string& path, bool fresh) {
+  const std::lock_guard lock(mutex_);
+  const auto at = roots_.try_emplace(root.id, root, writes_, bell_, limits_).first;
+  at->second.follow(path, fresh, std::chrono::steady_clock::now());
+}
+
+std::vector<ojson> News::next(std::uint64_t& seen) {
+  bool writing = false;
+  {
+    const std::lock_guard lock(mutex_);
+    writing = writing_;
+  }
+  bell_.wait(seen, writing ? kLook : std::chrono::duration_cast<std::chrono::milliseconds>(kQuiet));
+  const std::lock_guard lock(mutex_);
+  std::vector<ojson> out;
+  writing_ = false;
+  for (auto& [id, watch] : roots_) {
+    for (Event& e : watch.look(std::chrono::steady_clock::now())) {
+      ojson told = {{"event", e.name}};
+      told.update(e.data);
+      out.push_back(std::move(told));
+    }
+    writing_ = writing_ || watch.writing();
+  }
   return out;
 }
 
