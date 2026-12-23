@@ -2840,3 +2840,92 @@ TEST_CASE("pbr service: it reaches a known hub anywhere, and names a folder it m
   CHECK(slurp(home.path / "hubs.toml") == list);
 }
 #endif
+
+TEST_CASE("pbr service: paperboat pbr edit and find change and list as the routes do, alone and through paperboatd",
+          "[pbr-service]") {
+  TempDir dir;
+  const fs::path hub = dir.path / "hub";
+  const fs::path file = file_of(hub / "runs", "a.pbr", {{"tables/main.csv", "t,x\n0,1\n1,2\n"}});
+  fs::create_directories(hub / ".paperboat");
+  fs::copy(file, hub / ".paperboat/kept.pbr");
+  spit(hub / "ops.json", R"([{"op":"set_signal","signal":"x","unit":"rad"}])");
+  spit(hub / "bad.json", R"([{"op":"bend"}])");
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_HOME", (dir.path / "home").string()},
+                                                                {"PAPERBOAT_RUNTIME_DIR", (dir.path / "run").string()},
+                                                                {"PAPERBOAT_BACKENDS", "native"}};
+  auto cli = [&](std::vector<std::string> args, const fs::path& from) {
+    args.insert(args.begin(), (kBin / "paperboat").string());
+    return paperboat::ProcessRunner::run_sync(args, from, env, 60s);
+  };
+  pbrd::Service s("test");
+  const std::string id = s.add_root(hub);
+  auto route = [&](const std::string& r, std::map<std::string, std::string> query) {
+    query["root"] = id;
+    return json::parse(in_process(s, {.route = r, .query = query}).body);
+  };
+  auto title = [&] { return route("head", {{"path", "runs/a.pbr"}}).value("title", std::string()); };
+
+  auto both = [&] {
+    auto r = cli({"pbr", "edit", "runs/a.pbr", "--title", "First run", "--note", "named", "--json"}, hub);
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    json j = json::parse(r.stdout_text);
+    CHECK(j["edit"] == 1);
+    CHECK(j["mark"]["app"] == "paperboat");
+    CHECK(j["mark"]["note"] == "named");
+    CHECK(title() == "First run");
+    r = cli({"pbr", "edit", "runs/a.pbr", "--ops", "ops.json"}, hub);
+    INFO(r.stderr_text);
+    CHECK(r.exit_code == 0);
+    CHECK(r.stdout_text.find("runs/a.pbr: edit 2 (data)") != std::string::npos);
+    CHECK(route("results/signals", {{"path", "runs/a.pbr"}})["signals"][0]["unit"] == "rad");
+    r = cli({"pbr", "find", "--deep", "--edited", "--app", "simplicial"}, hub);
+    CHECK(r.stdout_text.find("runs/a.pbr") != std::string::npos);
+    CHECK(r.stdout_text.find("complete, edited") != std::string::npos);
+    CHECK(cli({"pbr", "edit", "runs/a.pbr", "--undo"}, hub).exit_code == 0);  // the newest
+    CHECK(route("results/signals", {{"path", "runs/a.pbr"}})["signals"][0]["unit"] != "rad");
+    CHECK(cli({"pbr", "edit", "runs/a.pbr", "--undo", "1"}, hub).exit_code == 0);
+    CHECK(title().empty());
+
+    r = cli({"pbr", "find", "runs", "--json"}, hub);
+    REQUIRE(r.exit_code == 0);
+    CHECK(json::parse(r.stdout_text) == route("find", {{"dir", "runs"}}));
+    r = cli({"pbr", "find", "--app", "malachite", "--deep"}, hub);
+    CHECK(r.stdout_text == "no .pbr files\n");
+    fs::create_directories(dir.path / "elsewhere");
+    r = cli({"pbr", "find", "../hub/runs"}, dir.path / "elsewhere");  // a folder that is not beneath this one
+    CHECK(r.stdout_text.find("../hub/runs/a.pbr") != std::string::npos);
+
+    r = cli({"pbr", "edit", "runs/a.pbr", "--ops", "bad.json"}, hub);
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("there is no op \"bend\"") != std::string::npos);
+    r = cli({"pbr", "edit", "runs/a.pbr", "--undo", "40"}, hub);
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("no edit 40") != std::string::npos);
+    const std::string kept = slurp(hub / ".paperboat/kept.pbr");
+    r = cli({"pbr", "edit", ".paperboat/kept.pbr", "--title", "x"}, hub);
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find(".paperboat/") != std::string::npos);
+    CHECK(slurp(hub / ".paperboat/kept.pbr") == kept);
+    for (const std::vector<std::string>& wrong : std::vector<std::vector<std::string>>{
+             {"pbr", "edit", "runs/a.pbr"},
+             {"pbr", "edit", "runs/a.pbr", "--title"},
+             {"pbr", "edit", "runs/a.pbr", "--title", "x", "--undo"},
+             {"pbr", "edit"},
+             {"pbr", "find", "runs", "more"}})
+      CHECK(cli(wrong, hub).exit_code == 2);
+  };
+  SECTION("alone: no paperboatd") { both(); }
+  SECTION("through paperboatd's service") {
+    fs::create_directories(dir.path / "run");
+    const int pid = paperboat::ProcessRunner::run_detached(
+        {(kBin / "paperboatd").string(), "--state", (dir.path / "state").string(), "--idle-exit", "0"}, {}, env,
+        dir.path / "daemon.log");
+    REQUIRE(pid > 0);
+    for (int i = 0; i < 100 && !fs::exists(dir.path / "run/pbr.sock"); ++i) std::this_thread::sleep_for(100ms);
+    CHECK(fs::exists(dir.path / "run/pbr.sock"));
+    both();
+    ::kill(pid, SIGTERM);
+    ::waitpid(pid, nullptr, 0);
+  }
+}
