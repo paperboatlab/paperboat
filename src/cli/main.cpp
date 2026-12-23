@@ -5239,7 +5239,9 @@ void refuse_if_waits(const State& s, const std::string& name) {
 
 // An add-on of an app's kind, installed for another version of that app than the one here now (QA of 0.6.0, NB4: after
 // app update simplicial, the toolkits it hosts were built for the old one and aren't loaded). Its record's
-// host_version is the version it went in for; one from before that was recorded is never said.
+// host_version is the version it went in for. One Paperboat installed before it noted that (before 0.6.0, pb#537) may
+// be for any version, so it is one too, with `was` empty; one doctor found has nothing to install it again from.
+constexpr std::string_view kFoundByDoctor = "found by paperboat package doctor";  // the source of one doctor adopted
 struct StaleHosted {
   std::string kind, name, owner, app, was, now;
 };
@@ -5248,9 +5250,11 @@ std::vector<StaleHosted> stale_hosted(const std::string& only_app = "") {
   const auto kinds = declared_kinds();
   for (const auto& r : load_state()) {
     const std::string was = r["host_version"].value_or(std::string()), kind = r["kind"].value_or(std::string()), by = r["by"].value_or(std::string());
-    if (was.empty() || r["state"].value_or(std::string()) == "pending") continue;
+    if (r["state"].value_or(std::string()) == "pending") continue;
     const auto h = std::ranges::find_if(kinds, [&](const KindHandler& k) { return k.kind == kind && k.by == by; });
     if (h == kinds.end() || h->version.empty() || h->version == was) continue;
+    const std::string source = r["source"].value_or(std::string());
+    if (was.empty() && (!h->via.empty() || !h->runtime.empty() || h->cli.empty() || source.empty() || source == kFoundByDoctor)) continue;
     const std::string app = by.starts_with("app ") ? by.substr(4) : by;
     if (only_app.empty() || app == only_app) out.push_back({kind, r["name"].value_or(std::string()), r["owner"].value_or(std::string("loose")), app, was, h->version});
   }
@@ -5305,6 +5309,16 @@ std::string reinstall_hosted(Args& a, const StaleHosted& s) {
   return "";
 }
 
+// What is said of one installed again, or not; a form of its own when the version it went in for wasn't noted
+std::string hosted_reinstalled(const StaleHosted& s) {
+  return said::words(s.was.empty() ? "paperboat.msg.hosted-unnoted-reinstalled" : "paperboat.msg.hosted-reinstalled",
+                     {{"kind", s.kind}, {"name", s.name}, {"app", app_label(s.app)}, {"was", s.was}, {"now", s.now}});
+}
+std::string hosted_not_reinstalled(const StaleHosted& s, const std::string& why) {
+  return said::words(s.was.empty() ? "paperboat.msg.hosted-unnoted-not-reinstalled" : "paperboat.msg.hosted-not-reinstalled",
+                     {{"kind", s.kind}, {"name", s.name}, {"app", app_label(s.app)}, {"was", s.was}, {"now", s.now}, {"error", why}});
+}
+
 // After an app's update: each add-on of its kinds that went in for its old version, installed again for this one, and
 // said (each package once).
 void reinstall_hosted_by(Args& a, const std::string& app) {
@@ -5312,10 +5326,7 @@ void reinstall_hosted_by(Args& a, const std::string& app) {
   for (const auto& s : stale_hosted(app)) {
     if (s.owner != "loose" && !done.insert(s.owner).second) continue;
     const std::string why = reinstall_hosted(a, s);
-    std::cerr << "paperboat: "
-              << (why.empty() ? said::words("paperboat.msg.hosted-reinstalled", {{"kind", s.kind}, {"name", s.name}, {"app", app_label(app)}, {"was", s.was}, {"now", s.now}})
-                              : said::words("paperboat.msg.hosted-not-reinstalled", {{"kind", s.kind}, {"name", s.name}, {"app", app_label(app)}, {"was", s.was}, {"now", s.now}, {"error", why}}))
-              << "\n";
+    std::cerr << "paperboat: " << (why.empty() ? hosted_reinstalled(s) : hosted_not_reinstalled(s, why)) << "\n";
   }
 }
 
@@ -5450,12 +5461,12 @@ int package_doctor(Args& a) {
     std::set<std::string> done;
     for (const auto& st : stale_hosted()) {
       if (st.owner != "loose" && !done.insert(st.owner).second) continue;
-      const auto v = [&](const char* id) { return said::words(id, {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}}); };
       std::string why;
-      if (fix && (why = reinstall_hosted(a, st)).empty()) fixed.push_back(v("paperboat.msg.hosted-reinstalled"));
-      else if (fix) problem(said::words("paperboat.msg.hosted-not-reinstalled", {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}, {"error", why}}),
-                            "fix what it says, then paperboat package doctor --fix installs it again");
-      else problem(v("paperboat.msg.hosted-stale"), "paperboat package doctor --fix installs it again");
+      if (fix && (why = reinstall_hosted(a, st)).empty()) fixed.push_back(hosted_reinstalled(st));
+      else if (fix) problem(hosted_not_reinstalled(st, why), "fix what it says, then paperboat package doctor --fix installs it again");
+      else problem(said::words(st.was.empty() ? "paperboat.msg.hosted-unnoted" : "paperboat.msg.hosted-stale",
+                               {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}}),
+                   "paperboat package doctor --fix installs it again");
     }
   }
 
@@ -5538,7 +5549,7 @@ int package_doctor(Args& a) {
     for (const auto& name : *have) {
       if (recorded.contains(name)) continue;
       if (fix) {
-        adopt.push_back(toml::table{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", "found by paperboat package doctor"}});
+        adopt.push_back(toml::table{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", kFoundByDoctor}});
         fixed.push_back("adopted " + kind + " " + name + " (installed, not recorded)");
       } else {
         problem(kind + " " + name + " is installed but not recorded", "paperboat package doctor --fix adopts it");

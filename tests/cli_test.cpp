@@ -3600,6 +3600,35 @@ TEST_CASE("an add-on of an app's kind, installed for another version of the app:
   fs::remove_all(kHome);
 }
 
+// pb#537: one installed before 0.6.0 has no note of the version it went in for, and was never said nor installed again
+TEST_CASE("an add-on of an app's kind with no noted version: doctor says it, --fix installs it again and notes it", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path log = handler_app("demo-kit");
+  REQUIRE(cli({"package", "install", "--from", package_folder("tools", kKit).string()}).ok());
+  const fs::path state = kHome / "packages" / "installed.toml";
+  replace_in(state, "host_version = '0.1.6'\n", "");  // as 0.5.0 recorded it
+  auto j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  CHECK_THAT(j.dump(), ContainsSubstring("demo-kit kit-a was installed before Paperboat noted which demo it was for: demo 0.1.6 may not load it"));
+
+  fs::remove(log);
+  const auto r = cli({"package", "doctor", "--fix", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed demo-kit kit-a again for demo 0.1.6\""));
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a --path "));
+  CHECK(record("kit-a")["owner"] == "tools");
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  CHECK(j.dump().find("kit-a was installed before") == std::string::npos);
+  CHECK(slurp(state).find("host_version") != std::string::npos);
+
+  // one doctor found has nothing to be installed again from: never said
+  REQUIRE(cli({"package", "remove", "tools"}).ok());
+  std::ofstream(kHome / "apps" / "demo" / "kits.txt", std::ios::app) << "found\n";
+  REQUIRE(cli({"package", "doctor", "--fix"}).exit_code >= 0);
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  CHECK(j.dump().find("noted which demo") == std::string::npos);
+  fs::remove_all(kHome);
+}
+
 // QA of P8, B10: the plan lost its columns on a long example id ("optimization/opt-01-beam-sizinginstall"); a name has
 // no "/" in a manifest, so a dotted one as long
 TEST_CASE("package install --dry-run and package info keep their columns apart, whatever a name's length", "[cli][package]") {
