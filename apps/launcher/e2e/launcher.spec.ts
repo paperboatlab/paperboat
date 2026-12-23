@@ -227,7 +227,13 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await expect(card).toContainText('available');
   // what runs it here (runsAs): natively the host's `sleep`, whose --version is coreutils' on Linux, none on a Mac
   await expect(card).toContainText(/this computer's demo( \d+\.\d+)?/);
-  await expect(page.locator('.phead .count')).toContainText('GitHub limit reached, retrying at');
+  // GitHub at its limit: the bell says it once, and the page has no strip for it
+  await page.getByRole('button', {name: /^Notifications/}).click();
+  const bell = page.getByRole('dialog', {name: 'Notifications'});
+  await expect(bell.locator('li', {hasText: 'New app releases not checked'})).toHaveCount(1);
+  await expect(bell).toContainText('GitHub limit reached, retrying at');
+  await page.keyboard.press('Escape');
+  await expect(bell).toHaveCount(0);
   await shot('apps');
   await answerFolder(checkout);
   await card.getByRole('button', {name: 'More'}).click();
@@ -248,9 +254,9 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
     ]),
   ).toEqual(['object', 'undefined']);
 
-  const row = page.locator('table.table tr', {hasText: 'demo-47410'});
+  const row = page.locator('table.table tr', {hasText: '47410/'});
   await expect(row).toBeVisible();
-  await expect(card).toContainText('running · :47410');
+  await expect(card.locator('.pill')).toHaveText('running');
   await shot('apps-running');
   // the table fits its card at the least width: the page never scrolls sideways
   const size = page.viewportSize() ?? {width: 1440, height: 900};
@@ -259,8 +265,9 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await page.setViewportSize(size);
   // its last window closed, the app's server ends
   await w.close();
-  await expect(page.locator('table.table tr', {hasText: 'demo-47410'})).toHaveCount(0, {timeout: 15_000});
+  await expect(page.locator('table.table tr', {hasText: '47410/'})).toHaveCount(0, {timeout: 15_000});
   await expect(page.getByText('Nothing is running.')).toBeVisible();
+  await expect(card.locator('.pill')).toHaveCount(0); // installed and at rest: its keys say it
 });
 
 test('apps: closed and opened again at once, the new window works (pb#99)', async () => {
@@ -269,7 +276,7 @@ test('apps: closed and opened again at once, the new window works (pb#99)', asyn
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
   await expect(w).toHaveTitle('demo hub');
-  await expect(card).toContainText('running · :47410');
+  await expect(card.locator('.pill')).toHaveText('running');
   // Open again before the closed window's session has stopped, or the Launcher has seen it stop
   opened = app.waitForEvent('window');
   await w.close();
@@ -286,7 +293,7 @@ test('apps: closed and opened again at once, the new window works (pb#99)', asyn
 
 test("the Active sessions row's Open, just after its window closed: a working window too (pb#99)", async () => {
   const card = page.locator('.acard.app-demo'),
-    row = page.locator('table.table tr', {hasText: 'demo-47410'});
+    row = page.locator('table.table tr', {hasText: '47410/'});
   let opened = app.waitForEvent('window');
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
@@ -317,7 +324,7 @@ test("a hub example's row Open, just after its window closed: waits out the stop
     },
     timeout: 30_000,
   });
-  const row = page.locator('table.table tr', {hasText: 'demo-47410'}),
+  const row = page.locator('table.table tr', {hasText: '47410/'}),
     key = row.getByRole('button', {name: 'Open', exact: true});
   let opened = app.waitForEvent('window');
   await key.press('Enter');

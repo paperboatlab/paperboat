@@ -47,7 +47,7 @@ import {Apps} from './Apps.tsx';
 import {useUpdates} from './Updates.tsx';
 import {VersionButton} from './VersionButton.tsx';
 import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
-import type {AutoUpdate} from './update.ts';
+import {lateWords, type AutoUpdate} from './update.ts';
 import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
 import {useScreenshot} from '@paperboatlab/ui/annotate';
 import {settingsIO} from './bridge.ts';
@@ -188,6 +188,17 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     for (const e of state.events)
       if (!seen.current.has(e)) seen.current.add(e), noteEvent(e, show, a => state.apps.find(x => x.name === a)?.label);
   }, [state.events, show, state.apps]);
+
+  // GitHub not answering the apps' release check goes to the bell, once until a check works (the cards keep what was read)
+  const late = lateWords(state.apps.find(a => a.stale)?.stale);
+  const toldLate = useRef(false);
+  useEffect(() => {
+    if (!late) toldLate.current = false;
+    else if (!toldLate.current) {
+      toldLate.current = true;
+      show(toast('launcher.msg.app-releases-late', {why: late}));
+    }
+  }, [late, show]);
 
   // what the main process says: a results file it couldn't open (electron/results.ts)
   useEffect(() => bridge().onSay((id, values) => void show(toast(id as MessageId, values))), [show]);
@@ -350,7 +361,6 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           </div>
           <span className="bend">
             {page === 'apps' && <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />}
-            <span id="page-keys" className="page-keys" />
             <RuntimesKey
               name="Running runtimes" // the rail has the page called Runtimes
               runtimes={state.runtimes ? rows : undefined}

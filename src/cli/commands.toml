@@ -133,14 +133,14 @@ id = "toolkit.list"
 name = "toolkit list"
 alias = ["toolkits"]
 desc = "Built-in and optional toolkits"
-group = "Toolkits"
+group = "Packages"
 
 [[command]]
 id = "toolkit.info"
 name = "toolkit info"
 args = "<toolkit> [--refresh]"
 desc = "A toolkit's version, licence, blocks and README, from its repository"
-group = "Toolkits"
+group = "Packages"
 
 [[command]]
 id = "runtime.list"

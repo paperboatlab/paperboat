@@ -51,7 +51,7 @@ test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
 let page: Page;
 let shareServer: ReturnType<typeof gateway>;
-let backendServers: http.Server[] = [];
+const backendServers: http.Server[] = [];
 let remoteUrl = '';
 const shareCode = 'abcde-fghij-klmno-pqrst-uvwxy';
 let remoteAuthLocked = false;
@@ -588,11 +588,12 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
 
   // 1. Apps page: Open launches Demo on `hubA`, and sessions filter to `hubA`.
   await page.keyboard.press('Alt+1');
-  await expect(page.locator('.phead')).toContainText('Pump Study · local');
+  await expect(page.locator('.phead')).toHaveCount(0); // the hub's name stands in the top bar
   await page.locator('.acard.app-demo').getByRole('button', {name: 'Open'}).click();
   const appWin = await app.waitForEvent('window');
   // its row has no folder while a hub is open: every session listed is in that hub
   await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody b')).toHaveText('Demo');
   const open = JSON.parse(cli('session', 'list', '--json')) as {project: string}[];
   expect(open.map(s => realpathSync(s.project))).toContain(realpathSync(hubA));
   await appWin.close();
@@ -640,10 +641,9 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await expect(stationsList).not.toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(false);
 
-  // 3. Packages page: the chosen hub is named, and what is installed for the user is listed in it.
+  // 3. Packages page: no bar of its own (the hub's name stands in the top bar); what is installed for the user is listed.
   await page.keyboard.press('Alt+3');
-  await expect(page.locator('.pp-hub-bar')).toContainText('Pump Study');
-  await expect(page.locator('.pp-hub-bar').getByRole('switch')).toHaveCount(0);
+  await expect(page.locator('.packages-page')).not.toContainText('Pump Study');
   await page.getByRole('tab', {name: /Waiting/}).click();
   await expect(page.getByRole('listbox', {name: 'Waiting'})).toContainText('userkit');
 
@@ -740,7 +740,8 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
 
   // Packages page shows remote `srvpkg` read-only.
   await page.keyboard.press('Alt+3');
-  await expect(page.locator('.pp-hub-bar')).toContainText('read-only');
+  await expect(page.locator('.packages-page').getByText(/read-only/i)).toHaveText('Remote hub packages (read-only)'); // said once
+  await expect(page.getByRole('button', {name: 'Add a package'})).toHaveCount(0);
   await expect(page.getByRole('listbox', {name: 'Packages'})).toContainText('srvpkg');
 
   // Runtimes page shows remote lease `srv-lease-1`.
