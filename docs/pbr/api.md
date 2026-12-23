@@ -138,7 +138,7 @@ Views, the title, the solver and the run come with `manifest`.
 
 | Route | Does |
 | --- | --- |
-| `POST write` | starts a file: `{ kind, manifest, path \| name + dir, auto, spool }`. `manifest` is what the caller gives (container.md and the kind's spec: no `format`, `kind`, versions, `state`, `[[part]]`); `name` makes the kit's naming rule, `<name> YYYY-MM-DD HH-MM.pbr` in local time, ` (2)` after the stem when taken (owner's answer, 2026-12-14), under `runs/` unless `dir` says; `auto` sets `origin.saved = "auto"`, and a caller saving on the user's behalf gives `origin.saved = "user"` in `manifest` (the service adds no `saved` of its own); `spool: "<app>"` writes to that app's kept runs instead of a root. Answers `{ id, path, root }`; the file is the folder form `.<name>.writing/` (container.md 1.6) |
+| `POST write` | starts a file: `{ kind, manifest, path \| name + dir, auto, spool, keep }`. `manifest` is what the caller gives (container.md and the kind's spec: no `format`, `kind`, versions, `state`, `[[part]]`); `name` makes the kit's naming rule, `<name> YYYY-MM-DD HH-MM.pbr` in local time, ` (2)` after the stem when taken (owner's answer, 2026-12-14), under `runs/` unless `dir` says; `auto` sets `origin.saved = "auto"`, and a caller saving on the user's behalf gives `origin.saved = "user"` in `manifest` (the service adds no `saved` of its own); `spool: "<app>"` writes to that app's kept runs instead of a root (`root` is then not given). Answers `{ id, path, root }`; the file is the folder form `.<name>.writing/` (container.md 1.6) |
 | `PUT write/{id}/part?part=&type=&role=` | a whole part, its bytes the body |
 | `POST write/{id}/append?part=` | bytes appended to a text part |
 | `POST write/{id}/source?from=&role=` | the service copies a file from the root itself: its hash, size, media type and the kind's `copy_limit`; a page never uploads a source |
@@ -162,8 +162,16 @@ A write and its id belong to the root it was started in.
 
 **The file for each run and the last 20.** After an `auto` file finishes, the service deletes the oldest `auto`
 files of the same app and primary source in that folder past the kind's `retention` (20 for results, owner's answer).
-A file with `saved = "user"`, or no `saved`, is never deleted. **Kept runs:** each app's last runs live in its spool
-(the app says how many); *Save results…* is a `subset` from the spool into the root (2.4).
+A file with `saved = "user"`, or no `saved`, is never deleted; the one just finished is not either. Nor is a file
+that carries an edit mark ([container.md](container.md) 2.8), a quiet one too: a person who gave a run a title, saved
+a view in it or corrected a value has put work in it. It is passed over and is not counted among the 20. The spool's
+kept runs, below, go by their number alone.
+
+**Kept runs:** each app's last runs live in its spool, the root `spool:<app>` (`<app>` of `a-z 0-9 - _`), one folder
+with no folders under it. A write there takes `keep`, how many runs the app keeps (1 to 1000), and a run has a name, no
+`dir`. Starting a run and finishing one delete all but the newest `keep`, a stopped run among them, one being written
+never. Every route takes `root=spool:<app>`; *Save results…* is a `subset` from the spool into a root (2.4), with
+`source: { spool: "<app>", run: "<its name>" }`.
 
 ### 2.4 Edit
 

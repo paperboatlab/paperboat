@@ -1,7 +1,7 @@
 #pragma once
 // The files being written (api.md 2.3): POST write starts one, a ResultsWriter in its folder .<name>.writing/, and the
 // routes under write/{id} feed it until finish makes the zip. One nobody feeds for `kIdle` is left as a crash leaves
-// it: the folder stays, readable, stopped (container.md 1.6).
+// it: the folder stays, readable, stopped (container.md 1.6). What finishes may make older files go (retention.hpp).
 #include "service.hpp"
 
 #include <chrono>
@@ -20,7 +20,7 @@ class Writes {
   Writes();
   ~Writes();  // what is unfinished is left stopped
 
-  Response start(const Root& root, const std::string& root_id, const ojson& body, const Limits& limits);
+  Response start(const Root& root, const ojson& body, const Limits& limits);
   Response feed(const Root& root, const Request& request, const Limits& limits);  // a route under write/{id}
   bool writing(const std::filesystem::path& folder) const;                        // is this folder one being written?
   // A path for a new file by the naming rule (api.md 2.3), its time `created`, held for the caller until release(), so

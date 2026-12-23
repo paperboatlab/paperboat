@@ -115,6 +115,8 @@ class Service {
                        std::vector<std::string> readonly_paths = {});
   void drop_root(const std::string& id);
   void stamp(Stamp s);  // the tests give their cases' own
+  // Where the apps' kept runs are (api.md 1.2: the roots spool:<app>), <home>/cache/pbr/spool if not said.
+  void spool_at(std::filesystem::path dir);
 
   // Files started and not finished: paperboatd does not retire while there is one. expire() leaves those nobody fed
   // for ten minutes as stopped; the helper calls it as time goes by.
@@ -136,6 +138,7 @@ class Service {
   std::unique_ptr<Writes> writes_;
   std::unique_ptr<Changes> changes_;
   Stamp stamp_;
+  std::filesystem::path spool_;
 };
 
 // The kinds registry's files as JSON (api.md 5): GET kinds' entries, in the registry's order.

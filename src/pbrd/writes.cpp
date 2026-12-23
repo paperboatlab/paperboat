@@ -1,6 +1,8 @@
 // The pbr service's routes that write a file as it is made (docs/pbr/api.md 2.3).
 #include "writes.hpp"
 
+#include "retention.hpp"
+
 #include "shared.hpp"
 
 #include <paperboat/pbr/results.hpp>
@@ -36,6 +38,7 @@ struct Writes::Write {
   std::unique_ptr<pbr::ResultsWriter> w;  // none once it is finished, dropped or left
   std::map<std::string, Table> tables;
   Time fed;  // guarded by Writes::mutex_
+  std::size_t keep = 0;  // a kept run: how many runs its app keeps; 0 for a file in a folder
 };
 
 // ---- what a caller sends ----
@@ -344,12 +347,11 @@ Writes::~Writes() = default;
 
 // ---- starting one ----
 
-Response Writes::start(const Root& root, const std::string& root_id, const ojson& body, const Limits& limits) {
+Response Writes::start(const Root& root, const ojson& body, const Limits& limits) {
   const std::string kind = text_of(body, "kind");
   if (kind.empty()) invalid("write needs { kind, manifest, path or name }");
   if (kind != "results")
     throw ApiError(422, "version", "write makes results files: a " + kind + " file is written by its app");
-  if (body.contains("spool")) throw ApiError(501, "refused", "kept runs are not served yet (paperboat#588)");
   if (body.contains("auto") && !body["auto"].is_boolean()) invalid("auto is true or false");
   Value manifest = given_manifest(body.value("manifest", ojson::object()));
   const Value* origin = manifest.find("origin");
@@ -365,9 +367,25 @@ Response Writes::start(const Root& root, const std::string& root_id, const ojson
   std::string path = text_of(body, "path");
   const std::string name = text_of(body, "name");
   if (path.empty() == name.empty()) invalid("write takes a path, or a name");
+
+  // a kept run (api.md 2.3): in its app's spool, one folder, which holds as many as the app says
+  const bool kept = root.id.starts_with("spool:");
+  std::size_t keep = 0;
+  if (kept) {
+    const ojson n = body.value("keep", ojson());
+    if (!n.is_number_unsigned() || n.get<std::uint64_t>() < 1 || n.get<std::uint64_t>() > 1000)
+      invalid("a kept run says how many its app keeps, as keep: 1 to 1000");
+    keep = n.get<std::size_t>();
+    if (body.contains("dir") || path.find('/') != std::string::npos)
+      invalid("the kept runs of an app are in one folder: a run has a name, not a path");
+    retain_runs(root.dir, keep, {}, [this](const fs::path& folder) { return writing(folder); });
+  } else if (body.contains("keep")) {
+    invalid("keep is for kept runs (spool)");
+  }
+
   std::lock_guard lock(mutex_);  // one name is taken at a time
   if (!name.empty())
-    path = free_path(root, text_of(body, "dir", "runs"), name, manifest.at("created").as_string());
+    path = free_path(root, kept ? std::string() : text_of(body, "dir", "runs"), name, manifest.at("created").as_string());
   if (!path.ends_with(".pbr")) throw ApiError(400, "path", path + ": a results file ends .pbr");
   (void)resolve(root, path, limits.path_bytes, false);  // beneath the root, through no link, no hidden name
   if (under(path, root.readonly_paths)) throw ApiError(403, "refused", path + " is in a read-only path");
@@ -375,6 +393,7 @@ Response Writes::start(const Root& root, const std::string& root_id, const ojson
   auto write = std::make_shared<Write>();
   write->root = root.dir;
   write->path = path;
+  write->keep = keep;
   const fs::path target = root.dir / fs::path(path);
   write->folder = writing_folder(target);
   if (fs::is_directory(target)) throw ApiError(409, "conflict", path + " is a folder: it is not written over");
@@ -389,7 +408,7 @@ Response Writes::start(const Root& root, const std::string& root_id, const ojson
   char id[18];
   std::snprintf(id, sizeof id, "w%08x%08x", static_cast<unsigned>(entropy()), static_cast<unsigned>(entropy()));
   writes_[id] = std::move(write);
-  return json_answer({{"id", id}, {"path", path}, {"root", root_id}});
+  return json_answer({{"id", id}, {"path", path}, {"root", root.id}});
 }
 
 std::string Writes::free_path(const Root& root, const std::string& dir, const std::string& name,
@@ -644,6 +663,14 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     }
     write->w.reset();
     drop(id);
+    // the file is there: what goes now to keep the number is not this request's to fail for
+    try {
+      if (write->keep)
+        retain_runs(root.dir, write->keep, write->path, [this](const fs::path& folder) { return writing(folder); });
+      else
+        retain_auto(root, write->path, limits);
+    } catch (const std::exception&) {
+    }
     return json_answer(head_json(open_file(root, write->path, limits)));
   }
 

@@ -208,7 +208,9 @@ doesn't know the kind at all opens it as a container only, as for a newer kind m
 `[origin]`: the app (required) and its version, the engine or solver behind it, Paperboat's version, and
 (1.1) `saved`: `"user"` when a person chose to keep this file (Save results…, a file they exported or
 copied), `"auto"` when the app saved it by itself, a file for each run. A kind's retention rule deletes only
-`auto` files; a file with no `saved` is never deleted (*settled in paperboat#585*).
+`auto` files; a file with no `saved` is never deleted (*settled in paperboat#585*). Nor is one that carries an
+edit mark (2.8), a quiet one too: a person has put work in it. It is passed over, and is not among the files the
+rule counts.
 `[environment]`: the OS and its version, the architecture, the CPU's name and its core count. A script
 that writes a container names itself as `app = "script"` and its language in `engine_version`
 (`"julia 1.11.2"`).
