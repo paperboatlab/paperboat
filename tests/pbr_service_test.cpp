@@ -6,6 +6,7 @@
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/control.hpp>
 #include <paperboat/process.hpp>
+#include <paperboat/sandbox.hpp>
 
 #include "service.hpp"
 #include "../src/lib/posix.hpp"
@@ -29,6 +30,7 @@
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
 
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -2758,3 +2760,83 @@ TEST_CASE("pbr service: paperboatd's subscribers hear of what the service writes
   script.check();
   CHECK(retired == 1);
 }
+
+// ---- the wall round the process (api.md 6) ----
+
+#ifdef __linux__
+TEST_CASE("pbr service: the wall itself refuses what its folders leave out", "[pbr-service]") {
+  if (paperboat::ReadOnlyProject::mechanism() != "Landlock") SKIP("no Landlock here");
+  TempDir in, out;
+  std::ofstream(out.path / "secret") << "x";
+  std::ofstream(in.path / "a") << "x";
+  fs::create_directory(in.path / "sub");
+  const pid_t child = ::fork();
+  REQUIRE(child >= 0);
+  if (child == 0) {  // confined for good: a process of its own, which answers by how it ends
+    if (!paperboat::confine_self({in.path}, {"/usr", "/etc", "/lib", "/lib64"})) ::_exit(10);
+    if (::open((out.path / "secret").c_str(), O_RDONLY) >= 0 || errno != EACCES) ::_exit(11);
+    if (::open((out.path / "new").c_str(), O_WRONLY | O_CREAT, 0600) >= 0) ::_exit(12);
+    if (::rename((in.path / "a").c_str(), (in.path / "sub/a").c_str()) != 0) ::_exit(13);
+    if (::open((in.path / "new").c_str(), O_WRONLY | O_CREAT, 0600) < 0) ::_exit(14);
+    ::_exit(0);
+  }
+  int status = 0;
+  REQUIRE(::waitpid(child, &status, 0) == child);
+  REQUIRE(WIFEXITED(status));
+  CHECK(WEXITSTATUS(status) == 0);
+}
+
+TEST_CASE("pbr service: it reaches a known hub anywhere, and names a folder it may not", "[pbr-service]") {
+  if (paperboat::ReadOnlyProject::mechanism() != "Landlock") SKIP("no Landlock here");
+  // two folders in none of the places it reaches by name
+  struct Outside {
+    std::string path = "/var/tmp/paperboat-pbr-XXXXXX";
+    Outside() { REQUIRE(::mkdtemp(path.data())); }
+    ~Outside() {
+      std::error_code ec;
+      fs::remove_all(path, ec);
+    }
+  } hub, other;
+  TempDir home, user;
+  const std::string list = "[[hub]]\nid = \"hexample\"\npath = \"" + hub.path + "\"\nplace = \"local\"\n";
+  std::ofstream(home.path / "hubs.toml") << list;
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}, {"HOME", user.path.string()}});
+  auto call = [&](const std::string& route, const std::string& body, std::map<std::string, std::string> query = {},
+                  const std::string& type = "application/json") {
+    return over_http(helper.socket, {.method = "POST",
+                                     .route = route,
+                                     .query = std::move(query),
+                                     .headers = {{"Paperboat-Pbr", "0"}},
+                                     .body = body,
+                                     .type = type});
+  };
+  auto root = [&](const std::string& dir, bool write) {
+    return call("roots", json{{"dir", dir}, {"write", write}}.dump());
+  };
+
+  const Answer known = root(hub.path, true);
+  INFO(known.body);
+  REQUIRE(known.status == 200);
+  const std::string rid = json::parse(known.body)["root"];
+  const Answer started = call(
+      "write", ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "runs/r.pbr"}}.dump(), {{"root", rid}});
+  INFO(started.body);
+  REQUIRE(started.status == 200);
+  const std::string id = json::parse(started.body)["id"];
+  CHECK(call("write/" + id + "/results/table",
+             R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})", {{"root", rid}})
+            .status == 200);
+  CHECK(call("write/" + id + "/results/rows", "0,1\n", {{"root", rid}, {"table", "main"}}, "text/csv").status == 200);
+  CHECK(call("write/" + id + "/finish", {}, {{"root", rid}}).status == 200);
+  CHECK(fs::is_regular_file(fs::path(hub.path) / "runs/r.pbr"));
+
+  for (const bool write : {true, false}) {
+    const Answer refused = root(other.path, write);
+    INFO(refused.body);
+    CHECK(refused.status == 403);
+    CHECK(refused.body.find(other.path + (write ? ": the results service may not write there"
+                                                : ": the results service may not read there")) != std::string::npos);
+  }
+  CHECK(slurp(home.path / "hubs.toml") == list);
+}
+#endif

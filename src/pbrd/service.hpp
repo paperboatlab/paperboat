@@ -93,6 +93,11 @@ struct AwakeClock {
   static time_point now() noexcept;
 };
 
+// The folders the service may reach when it is confined (api.md 6): `write` read and written, `read` only read.
+struct Reach {
+  std::vector<std::filesystem::path> write, read;
+};
+
 // What a change's mark says of its writer besides the service itself (container.md 2.8): the person and the time.
 // Empty, they are this computer's user@host and its clock.
 struct Stamp {
@@ -117,6 +122,8 @@ class Service {
   std::string add_root(const std::filesystem::path& dir, bool write = false,
                        std::vector<std::string> readonly_paths = {});
   void drop_root(const std::string& id);
+  // Once confined, a root it could not reach is refused by name when it is asked for.
+  void confined(Reach reach);
   void stamp(Stamp s);  // the tests give their cases' own
   // What becomes of the files the service writes, for paperboatd's subscribers (api.md 4): follow_changes() before the
   // first request, then each news() waits for some and answers it.
@@ -149,6 +156,7 @@ class Service {
   std::unique_ptr<Index> index_;
   Stamp stamp_;
   std::filesystem::path spool_;
+  std::optional<Reach> reach_;
 };
 
 // The kinds registry's files as JSON (api.md 5): GET kinds' entries, in the registry's order.

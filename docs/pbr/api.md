@@ -313,10 +313,14 @@ spec's later kinds are added as they are specified, and every other kind goes th
 - **Never inside** (container.md 5.6): every write, the service's and a library's alone, removes what looks like a key,
   token or password from `log.csv` and from setting values, and the log says so.
 - **Hardened parsing:** the zip, manifest and CSV readers are fuzzed in CI; the service runs apart from the runtime
-  manager (a helper process paperboatd starts, watches and stops), limited on Linux by Landlock to the user's home,
-  the runtime dir and its cache, read-only, with write only where a root may be written. It can't be confined to
-  each root: roots are added at run time (`POST roots`), and Landlock only narrows a process once it is set, never
-  adds a folder later (*settled in paperboat#587*; built with the writes, stage 15).
+  manager (a helper process paperboatd starts, watches and stops).
+- **A second wall** (Linux, Landlock, 5.19+), behind each route's own checks. The service reads and writes in the
+  user's home, the runtime dir, Paperboat's home (its cache and the spools), `/mnt`, `/media`, `/run/media`, `/srv`,
+  `/tmp` and `$TMPDIR`, and the folders of the hubs in `hubs.toml` when it starts; the system's folders it needs to run
+  it only reads. It can't be confined to each root: roots are added at run time (`POST roots`), and Landlock only
+  narrows a process once it is set, never adds a folder later. So a root outside these is refused by its name (403
+  `refused`, "… may not write there") when it is asked for, and a hub added there later is reached after the service
+  starts again. A kernel without it runs the service unconfined, with a line in its log.
 - **Large files** (the service's own business, stage 16): never the whole file in memory; a cache beside the service,
   never in the hub, keyed by the part's hash, so an edit or a new file never reads a stale one.
 - **Signatures later:** `signatures/` stays reserved (container.md 5.5); the API answers none.
@@ -348,7 +352,7 @@ What the approved design and the owner's answers left open:
   itself; the two share a socket pair on which the service counts its open connections for paperboatd's idle exit.
 - `results/at` follows each signal's interpolation: a `hold` signal between samples is its value at the earlier one
   (the `results` case had a linear value for one; corrected, and a linear step added).
-- Landlock: the user's home, the runtime dir and the cache, not each root (section 6).
+- Landlock: the folders of section 6, not each root.
 - The readers are fuzzed in CI (section 6): `tests/fuzz`, the zip, the manifest and the CSV dialect under libFuzzer
   with ASan and UBSan, seeded with the fixtures. It found undefined behaviour in toml++ 3.4.0 on a manifest anyone may
   write; toml++ is 3.5.1, which reads TOML 1.1, so a manifest's 1.1 forms are refused after the parse (container.md 2).
