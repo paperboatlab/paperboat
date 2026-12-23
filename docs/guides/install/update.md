@@ -1,0 +1,33 @@
+# Update Paperboat and the apps
+
+Do this to get the newest version on your channel.
+
+## Steps
+
+1. Open the Launcher on **Apps**.
+2. Press **Check for updates** in the bar.
+3. If there is one, press **Update to X**.
+4. Enter your password when the system's installer asks.
+5. In **Restart for Paperboat X**, press **Restart now**, or **When none run**.
+6. For each app whose card has **Update to X**, press it.
+
+## What you see when it worked
+
+**About** shows the new versions.
+
+## Variations
+
+- **In a terminal.** `paperboat update` says if there is a newer version. `paperboat update --install` downloads the packages, checks each against the release's SHA-256 and installs them. `paperboat app update <app>` updates one app.
+- **Ask automatically.** In {menu}`Settings > Launcher`, set **Automatic updates** to **Check and ask**. The Launcher then checks at start and every six hours, and asks before it installs. Nothing installs on its own.
+- **Restart later.** **When none run** waits until the last running app and runtime have ended. **Cancel** keeps the old Launcher open.
+- **Dev channel.** Paperboat has no packaged build of its main branch. The key names the newest commit and opens it on GitHub; build it from a checkout ([Building](../../develop/building.md)).
+
+## If it doesn't work
+
+- The CLI is older than the Launcher: a notification offers **Update the CLI**.
+- A command says `paperboatd` still runs the version before: something runs in it. Stop your sessions, or run `paperboat daemon stop`, which ends them.
+
+## See also
+
+- [Change the update channel](channel.md)
+- [Versions and channels](../../concepts/channels.md)

@@ -1,13 +1,35 @@
 # Paperboat
 
-Paperboat is the platform the apps run on: the Launcher, the `paperboat` command line and its terminal UI, and `paperboatd`, the daemon that starts the Julia, Python and OpenModelica runtimes in containers. This site has two manuals: the **user manual**, for working in the apps, and the **technical manual**, for writing stations, toolkits, models and apps of your own. Each app's own manual is on its site: [Simplicial](https://paperboatlab.org/apps/simplicial/), [Malachite](https://paperboatlab.org/apps/malachite/), [Julix](https://paperboatlab.org/apps/julix/) and [Articula](https://paperboatlab.org/apps/articula/).
+Paperboat is the platform under the Paperboat apps: Simplicial, Malachite, Julix and Articula. It gives you the Launcher, which installs and opens the apps, the `paperboat` command line, hubs that keep your files and their history, packages, and the runtimes that run Julia, Python and OpenModelica code on your computer. Everything the apps share is described here, once; each app's own guide covers the rest.
 
-Paperboat and every app are free and open source, and free to use for any work. paperboatlab sells paid packages and services, and only paperboatlab sells packages. The [open-core charter](https://github.com/paperboatlab/paperboat/blob/main/CHARTER.md) says what stays open and free.
+- [Getting started](getting-started.md): install Paperboat and an app, and run your first script.
+- [Tutorials](tutorials/index.md): longer worked examples, from start to result.
+- [Workflows](workflows/index.md): jobs that go from one app to another.
+- [Guides](guides/index.md): one page for each task.
+- [Concepts](concepts/index.md): what hubs, packages, runtimes and channels are.
+- [Reference](reference/index.md): the window, the Launcher, keys, settings, commands, file formats and messages.
+- [The apps](apps/index.md): what each app is for, with a link to its guide.
+- [With other apps](with-other-apps.md): what Paperboat gives each app and takes from it.
+- [Troubleshooting](troubleshooting.md): a symptom, its cause and the fix.
+- [Release notes](release-notes.md): where the changes of each release are listed.
+- [Develop](develop/index.md): for people who extend Paperboat.
 
-> [!note]
-> Both manuals are an outline for now: each page says what it will cover. They are filled in for the first release.
+Paperboat and the apps are free and open source, and free to use for any work. The [open-core charter](https://github.com/paperboatlab/paperboat/blob/main/CHARTER.md) says what stays open and free.
+
+## See also
+
+- [Getting started](getting-started.md)
 
 ```toctree
-[[user/index]]
-[[technical/index]]
+[[getting-started]]
+[[tutorials/index]]
+[[workflows/index]]
+[[guides/index]]
+[[concepts/index]]
+[[reference/index]]
+[[apps/index]]
+[[with-other-apps]]
+[[troubleshooting]]
+[[release-notes]]
+[[develop/index]]
 ```
