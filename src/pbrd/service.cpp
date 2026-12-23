@@ -696,6 +696,18 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
   for (const auto& p : readonly_paths)
     if (pbr::path_problem(p)) throw ApiError(400, "path", "readonly_paths: " + p + " is not a path in the folder");
   std::lock_guard lock(mutex_);
+  if (reach_) {
+    const auto holds = [&](const std::vector<fs::path>& folders) {
+      return std::any_of(folders.begin(), folders.end(), [&](const fs::path& folder) {
+        return std::mismatch(folder.begin(), folder.end(), real.begin(), real.end()).first == folder.end();
+      });
+    };
+    if (!holds(reach_->write) && (write || !holds(reach_->read)))
+      throw ApiError(403, "refused",
+                     real.string() + ": the results service may not " + (write ? "write" : "read") +
+                         " there. It reaches your home folder, /mnt, /media, /run/media, /srv, /tmp and the hubs "
+                         "Paperboat knew when it started");
+  }
   const std::string id = "r" + instance_ + "-" + std::to_string(++next_root_);
   roots_[id] = {id, real, write, std::move(readonly_paths)};
   return id;
@@ -712,6 +724,11 @@ std::vector<ojson> Service::news(std::uint64_t& seen) { return news_->next(seen)
 void Service::spool_at(fs::path dir) {
   std::lock_guard lock(mutex_);
   spool_ = std::move(dir);
+}
+
+void Service::confined(Reach reach) {
+  std::lock_guard lock(mutex_);
+  reach_ = std::move(reach);
 }
 
 void Service::stamp(Stamp s) {
