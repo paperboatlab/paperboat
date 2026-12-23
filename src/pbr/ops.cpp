@@ -90,7 +90,10 @@ std::string part_hash(const Container& c, const std::string& path) {
 // ---- the plan: what each op does, worked out before anything is written ----
 
 struct Step {
-  enum class Kind { set, delete_rows, add, remove };
+  enum class Kind { set,
+                    delete_rows,
+                    add,
+                    remove };
   Kind kind = Kind::set;
   std::vector<std::size_t> rows = {};  // the rows it is made on, as their numbers in the part, ascending
   std::vector<std::size_t> at = {};    // their indices as the op sees them
@@ -667,7 +670,8 @@ int Plan::write(const fs::path& source, const fs::path& target, const ResultsEdi
     bool tables_differ = false;
     for (const auto& [id, t] : tables_) tables_differ = tables_differ || t.differs;
     const bool data = tables_differ || parameters_differ || data_differs(old_signals, signals_);
-    const std::string what = data ? "data" : extras_differ ? "parts" : "meta";
+    const std::string what = data ? "data" : extras_differ ? "parts"
+                                                           : "meta";
 
     std::string summary = edit.summary;
     if (summary.empty())
