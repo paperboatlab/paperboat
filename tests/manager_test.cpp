@@ -2828,3 +2828,93 @@ TEST_CASE("a background lease has the lowest priority and every limit of another
   CHECK(has(make_oci_backend("podman", "/usr/bin/podman")->command(s), "PAPERBOAT_PRECOMPILE=/work/deps/.paperboat-precompile-x"));
   fs::remove_all(s.deps);
 }
+
+// paperboatd read its runtime folders once: a runtime added while it ran was unknown until it restarted (#478)
+TEST_CASE("a runtime added, changed or removed in a folder is known to the next request", "[manager]") {
+  const fs::path dir = temp_dir("pb-manager-runtimes-");
+  const fs::path file = dir / "runtimes" / "tiny" / "runtime.toml";
+  const auto write = [&](const std::string& version) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file) << "name = \"tiny\"\nversion = \"" << version
+                        << "\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[image]\nref = \"example.org/tiny:1\"\n"
+                           "digest = \"sha256:"
+                        << std::string(64, 'a') << "\"\n";
+  };
+  Catalog c;
+  c.add_dir(dir / "runtimes");  // not there yet, as <home>/runtimes before a first `addon add runtime`
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman"));
+  ManagerOptions o;
+  o.system = "linux";
+  o.daemon_id = "boot:42";
+  o.state = dir / "state";
+  o.backend_order = {"podman"};
+  Manager m(std::move(c), std::move(b), o);
+  AcquireRequest r;
+  r.runtime = "tiny";
+  r.mode = "exec";
+  r.command = {"true"};
+  CHECK(m.runtimes()["runtimes"].empty());
+  CHECK_THROWS_WITH(m.acquire(r, 1), "unknown runtime \"tiny\" (known: none)");
+
+  write("1.0.0");
+  CHECK(m.acquire(r, 1)["runtime"] == "tiny@1.0.0");  // asked for first: no `runtime list` needed
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.0");
+
+  write("1.0.10");  // changed
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.10");
+
+  fs::remove_all(file.parent_path());
+  CHECK(m.runtimes()["runtimes"].empty());
+  CHECK_THROWS_WITH(m.acquire(r, 1), ContainsSubstring("unknown runtime \"tiny\""));
+  CHECK_NOTHROW(m.cancel(m.ps()[0]["id"], 1));  // what runs keeps the manifest it was started with
+  m.stop_all();
+  fs::remove_all(dir);
+}
+
+namespace {
+// PATH for one test case
+struct OnlyOnPath {
+  std::string before = std::getenv("PATH") ? std::getenv("PATH") : "";
+  explicit OnlyOnPath(const fs::path& dir) { ::setenv("PATH", dir.c_str(), 1); }
+  ~OnlyOnPath() { ::setenv("PATH", before.c_str(), 1); }
+};
+}  // namespace
+
+// An engine's program was looked up once, when its backend was made: podman installed afterwards was found only by the
+// next paperboatd (#692)
+TEST_CASE("an engine installed while paperboatd runs is found when somebody asks", "[manager]") {
+  const fs::path dir = temp_dir("pb-manager-standin-");
+  const OnlyOnPath path(dir);
+  Catalog c;
+  Manifest julia = manifest("julia");
+  julia.mounts["lib"] = "/opt/pb";  // the real backend's command names it
+  c.add(julia);
+  ManagerOptions o;
+  o.system = "linux";
+  o.daemon_id = "boot:42";
+  o.state = dir / "state";
+  o.backend_order = {"podman"};
+  const auto make = [&] {
+    std::vector<std::unique_ptr<Backend>> b;
+    b.push_back(make_oci_backend("podman", "", false, false));
+    return std::make_unique<Manager>(c, std::move(b), o);
+  };
+  auto listing = make(), leasing = make();
+  AcquireRequest r;
+  r.runtime = "julia";
+  CHECK(listing->backends()[0]["installed"] == false);
+  CHECK_THROWS_WITH(leasing->acquire(r, 1), ContainsSubstring("there is no podman"));
+
+  std::ofstream(dir / "podman") << "#!/bin/sh\n"
+                                   "case \"$1\" in\n"
+                                   "  info) echo '{\"host\":{\"security\":{}},\"version\":{\"Version\":\"5.0.0\"}}' ;;\n"
+                                   "  ps) echo '[]' ;;\n"
+                                   "esac\n";
+  fs::permissions(dir / "podman", fs::perms::owner_all);
+  CHECK(listing->runtimes()["runtimes"][0]["backends"]["podman"]["usable"] == true);  // `runtime list`
+  CHECK(listing->backends()[0]["available"] == true);
+  CHECK(leasing->acquire(r, 1)["backend"] == "podman");  // and a lease, with no list before it
+  leasing->stop_all();
+  fs::remove_all(dir);
+}
