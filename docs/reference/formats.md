@@ -24,7 +24,7 @@ The keys and their values are in [Settings](settings.md). Two apps add keys of t
 
 ## recent.json
 
-The folders, hubs and files you opened, newest first, at most 40. Each entry has `kind` (`folder`, `hub` or `file`), `path`, the `hub` and `app` where there is one, and `at` (seconds since 1970). **Clear recent** in Julix and Articula empties the list for every app; in Malachite it removes the hubs and Malachite's notes.
+The folders, hubs and files you opened, newest first, at most 40. Each entry has `kind` (`folder`, `hub` or `file`), `path`, the `hub` and `app` where there is one, and `at` (seconds since 1970). **Clear recent** in Julix, Articula and Simplicial empties the list for every app; in Malachite it removes the hubs and Malachite's notes.
 
 ## config.toml
 

@@ -88,7 +88,7 @@ The files of the folder or the hub, as a tree, in a panel at the left of Julix, 
 
 **Choosing several**, in Julix, Articula and Simplicial, for **Make a package from these…**: {kbd}`Ctrl` click or {kbd}`Space` adds a file or takes it away, {kbd}`Shift` click takes all the files up to it; {kbd}`Shift ↑`, {kbd}`Shift ↓` and {kbd}`Ctrl A` do the same from the keyboard, and {kbd}`Esc` lets them go.
 
-**Undo.** What you do to the files can be taken back, up to the last 50 steps, with {kbd}`Ctrl Z` in the tree or **Undo** in the notification that follows each step. In Julix and Malachite the steps are new, rename, move and to the trash, and Julix's **Duplicate**; in Articula, renaming or moving a class, and to the trash. Undo looks at the disk first: when something is in the way it says what, and changes nothing. In the editor, {kbd}`Ctrl Z` is the editor's own undo. Opening another folder or hub starts the steps afresh.
+**Undo.** What you do to the files can be taken back, up to the last 50 steps, with {kbd}`Ctrl Z` in the tree or **Undo** in the notification that follows each step. In Julix and Malachite the steps are new, rename, move and to the trash, Julix's **Duplicate** and, in Malachite, setting a folder's icon; in Articula, renaming or moving a class, and to the trash. Undo looks at the disk first: when something is in the way it says what, and changes nothing. In the editor, {kbd}`Ctrl Z` is the editor's own undo. Opening another folder or hub starts the steps afresh.
 
 **In an example**, which is read-only, the tree opens files and copies paths, and changes nothing.
 

@@ -10,6 +10,7 @@ In a container, the same code meets the same versions on every computer, and it 
 
 - Podman, else Docker, runs the containers. Without either, the runtimes use the Julia, Python or OpenModelica on your `PATH`, and the session says why.
 - On a Mac they run in podman's machine (or Colima), which Paperboat starts when needed and stops when idle if it started it. A folder outside your home may not be shared with it.
+- OpenModelica has no official Mac release: on a Mac it runs in a container. Its Mac pre-release builds ([openmodelica.org](https://openmodelica.org/download/download-mac/)) with Xcode's command line tools are the native way.
 - The first use of a runtime downloads its image.
 - Python packages are installed for you on this computer only.
 
