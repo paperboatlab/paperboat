@@ -11178,7 +11178,7 @@ TEST_CASE("an acquire refused by a stopping paperboatd is asked again of the nex
   fs::remove_all(kHome);
 }
 
-// ── packages-2/: a second folder an index's entries are in, which a Paperboat up to 0.14.0 never reads (P9) ──
+// ── packages-2/: a second folder an index's entries are in, which a Paperboat before 0.15.0 never reads (P9) ──
 
 TEST_CASE("an entry of a later format is passed over: only index list and package doctor say how many (P9)", "[cli][index][index-apps]") {
   fs::remove_all(kHome);

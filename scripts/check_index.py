@@ -47,7 +47,7 @@ import tomllib  # noqa: E402
 from check_toolkits import tag_commits
 
 
-TREES = ("packages", "packages-2")  # paperboat's kIndexTrees: a Paperboat up to 0.14.0 reads only packages/
+TREES = ("packages", "packages-2")  # paperboat's kIndexTrees: a Paperboat before 0.15.0 reads only packages/
 FORMAT = 1  # the paperboat-package number of an entry
 
 
