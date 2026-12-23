@@ -18,6 +18,7 @@ const rel = join(home, 'release'),
   said = join(home, 'stub-said'),
   exitFile = join(home, 'stub-exit'),
   newer = join(home, 'newer'),
+  checks = join(home, 'checks'), // a line per `update --check`
   project = join(home, 'lab');
 const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), XDG_DATA_HOME: join(home, 'xdg')};
 test.describe.configure({mode: 'serial'});
@@ -31,6 +32,10 @@ const version = execFileSync(bin, ['--version'])
   .trim()
   .replace(/^paperboat /, '');
 const toast = () => page.locator('.toast').last();
+// the top bar's version button and channel part (src/VersionButton.tsx)
+const button = () => page.locator('header.bar .launcher-check');
+const channelKey = () => page.locator('header.bar .launcher-channel');
+const checked = () => (existsSync(checks) ? readFileSync(checks, 'utf8').trim().split('\n').length : 0);
 const daemonPid = () => {
   try {
     return JSON.parse(execFileSync(bin, ['daemon', 'status', '--json'], {env}).toString()).pid as number;
@@ -73,10 +78,11 @@ test.beforeAll(async () => {
   // exits with what stub-exit says (126: the password dialog dismissed)
   writeFileSync(join(home, 'stub'), `#!/bin/sh\necho "$1 $6 $7 $9 \${11}" >> ${said}\nexit $(cat ${exitFile} 2>/dev/null || echo 0)\n`);
   chmodSync(join(home, 'stub'), 0o755);
-  // the CLI, saying it is 99.0.1 once `newer` is there: an update installed from a terminal while the Launcher runs
+  // the CLI, saying it is 99.0.1 once `newer` is there: an update installed from a terminal while the Launcher runs;
+  // and counting the checks
   writeFileSync(
     join(home, 'paperboat'),
-    `#!/bin/sh\ncase " $* " in *" about "*) [ -f '${newer}' ] && { '${bin}' "$@" | sed -E 's/("paperboat": *")[^"]*/\\199.0.1/'; exit; };; esac\nexec '${bin}' "$@"\n`,
+    `#!/bin/sh\ncase "$*" in *'update --check'*) echo check >> '${checks}';; esac\ncase " $* " in *" about "*) [ -f '${newer}' ] && { '${bin}' "$@" | sed -E 's/("paperboat": *")[^"]*/\\199.0.1/'; exit; };; esac\nexec '${bin}' "$@"\n`,
   );
   chmodSync(join(home, 'paperboat'), 0o755);
   app = await electron.launch({
@@ -105,6 +111,53 @@ test.afterAll(async () => {
   removeHome(home);
 });
 
+test('the quiet check: with Automatic updates off the button learns of a release shortly after the start, with no toast', async () => {
+  await expect(button()).toHaveClass(/is-outdated/, {timeout: 60_000});
+  await expect(button()).toHaveAttribute('aria-label', `Version ${version} is outdated, 99.0.0 is out. Check for updates`);
+  // a dev build's hint names its commit too
+  await expect(button()).toHaveAttribute(
+    'data-tip',
+    new RegExp(`^Latest on release: 99\\.0\\.0\nYou have ${version.replaceAll('.', '\\.')}(, commit [0-9a-f]{7})?$`),
+  );
+  await expect(page.locator('.toast')).toHaveCount(0);
+  expect(checked()).toBe(1);
+  expect(existsSync(said)).toBe(false);
+  expect(existsSync(join(home, 'cache/updates'))).toBe(false);
+  await shot('quiet');
+});
+
+test('"Check and ask": one check for the offer and the button', async () => {
+  const turn = async (to: 'Off' | 'Check and ask') => {
+    await page.getByRole('button', {name: 'Settings', exact: true}).click();
+    const settings = page.getByRole('dialog', {name: 'Settings'});
+    await settings.getByRole('button', {name: 'Launcher'}).click();
+    await settings.getByRole('radiogroup', {name: 'Automatic updates'}).getByRole('radio', {name: to}).click();
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+  };
+  const before = checked();
+  await turn('Check and ask');
+  await expect(toast()).toContainText('Paperboat 99.0.0 is out', {timeout: 60_000});
+  await page.waitForTimeout(3000); // a second check beside it would have been counted by now
+  expect(checked()).toBe(before + 1);
+  await expect(button()).toHaveClass(/is-outdated/);
+  await toast().getByRole('button', {name: 'Dismiss'}).click();
+  await turn('Off');
+});
+
+test('the channel part opens Settings on the channel selector, with its focus ring', async () => {
+  await expect(channelKey()).toHaveText('release');
+  await channelKey().click();
+  const settings = page.getByRole('dialog', {name: 'Settings'});
+  const picked = settings.getByRole('radiogroup', {name: 'Update channel'}).getByRole('radio', {name: 'Release'});
+  await expect(picked).toBeFocused();
+  expect(await picked.evaluate(el => el.matches(':focus-visible'))).toBe(true);
+  await shot('channel');
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(channelKey()).toBeFocused();
+});
+
 test('settings: automatic updates are off until asked, and never install on their own', async () => {
   await page.getByRole('button', {name: 'Settings', exact: true}).click();
   const settings = page.getByRole('dialog', {name: 'Settings'});
@@ -117,7 +170,7 @@ test('settings: automatic updates are off until asked, and never install on thei
 });
 
 test('check: the newest release in words, inside the window, with one key; nothing downloads before it', async () => {
-  await page.getByRole('button', {name: 'Check for updates'}).click();
+  await button().click();
   await expect(toast()).toContainText('Paperboat 99.0.0 is out');
   await expect(toast()).toContainText(`you have ${version} · release channel`);
   // one key, as an app's card has (the owner, 2026-12-13)
@@ -165,13 +218,13 @@ test("channels: beta offers the newest release, no nightly; dev names main's new
     const settings = page.getByRole('dialog', {name: 'Settings'});
     await settings.getByRole('button', {name: 'Launcher'}).click();
     await settings.getByRole('radiogroup', {name: 'Update channel'}).getByRole('radio', {name: c}).click();
-    await expect(page.locator('.bend .tag')).toContainText(`· ${c.toLowerCase()}`);
+    await expect(channelKey()).toHaveText(c.toLowerCase());
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);
   };
   try {
     await channel('Beta');
-    await page.getByRole('button', {name: 'Check for updates'}).click();
+    await button().click();
     await expect(toast()).toContainText('Paperboat 99.0.0 is out');
     await expect(toast()).toContainText(`you have ${version} · beta channel`);
     await expect(toast().locator('.toast-acts .key')).toHaveCount(1);
@@ -197,7 +250,7 @@ test("channels: beta offers the newest release, no nightly; dev names main's new
 
 test('update now, the password refused: nothing changed, and it says so', async () => {
   writeFileSync(exitFile, '126');
-  await page.getByRole('button', {name: 'Check for updates'}).click();
+  await button().click();
   await toast().getByRole('button', {name: 'Update to 99.0.0'}).click();
   await expect(toast()).toContainText('Paperboat was not updated');
   await expect(toast()).toContainText(`nothing changed: you still have ${version}`);
@@ -227,7 +280,7 @@ test('update now, installed: the restart says what it ends, then restarts paperb
 
   const pid = daemonPid();
   expect(pid).toBeGreaterThan(0);
-  await page.getByRole('button', {name: 'Check for updates'}).click();
+  await button().click();
   await toast().getByRole('button', {name: 'Update to 99.0.0'}).click();
   await expect(toast()).toContainText('Paperboat 99.0.0 is installed');
   await expect(toast()).toContainText('restart to use it');
@@ -266,11 +319,15 @@ test('update now, installed: the restart says what it ends, then restarts paperb
 });
 
 test('a check GitHub does not answer: why, said once, and a restart that waits offered beside it', async () => {
-  await toast().getByRole('button', {name: 'Dismiss'}).click(); // the restart of the test before, which stays: nothing relaunched
-  await expect(page.locator('.toast')).toHaveCount(0);
+  // the restart of the test before stays (nothing relaunched), and so may a word that came up during it: all go
+  await expect(async () => {
+    const left = page.locator('.toast').getByRole('button', {name: 'Dismiss'});
+    if (await left.count()) await left.last().click({timeout: 1000});
+    await expect(page.locator('.toast')).toHaveCount(0, {timeout: 1000});
+  }).toPass();
   rmSync(join(home, 'github'), {recursive: true});
   writeFileSync(newer, '');
-  await page.getByRole('button', {name: 'Check for updates'}).click();
+  await button().click();
   const failed = page.locator('.toast', {hasText: 'Could not check for updates'});
   await expect(failed).toContainText('GitHub is out of reach');
   expect((await failed.innerText()).match(/could not check for updates/gi)).toHaveLength(1);

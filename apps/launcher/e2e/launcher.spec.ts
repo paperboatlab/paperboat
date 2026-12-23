@@ -109,7 +109,10 @@ test.beforeAll(async () => {
       'grep -qx GitPkg "$f" && echo "FROM GitPkg git https://example.org/GitPkg.jl.git"\nexit 0\n',
   );
   chmodSync(join(home, 'fakebin/julia'), 0o755);
-  // GitHub is a folder: General's Registry.toml, DataFrames' folder in it, its repository
+  // GitHub is a folder: General's Registry.toml, DataFrames' folder in it, its repository, and Paperboat with no release
+  // (the Launcher's own check asks for it, and one not answered would hold back the other asks)
+  mkdirSync(join(home, 'github/repos/paperboatlab/paperboat'), {recursive: true});
+  writeFileSync(join(home, 'github/repos/paperboatlab/paperboat/releases'), '[]');
   const general = join(home, 'github/repos/JuliaRegistries/General/contents');
   mkdirSync(join(general, 'D/DataFrames'), {recursive: true});
   mkdirSync(join(home, 'github/repos/JuliaData'), {recursive: true});
