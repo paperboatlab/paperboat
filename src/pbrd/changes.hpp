@@ -5,7 +5,7 @@
 #include "service.hpp"
 
 #include <filesystem>
-#include <map>
+#include <functional>
 #include <memory>
 #include <mutex>
 
@@ -13,17 +13,19 @@ namespace paperboat::pbrd {
 
 class Writes;
 
+// Held while a saved file is changed, and while retention takes one away (api.md 2.3): one for each file on disk.
+std::shared_ptr<std::mutex> lock_of(const std::filesystem::path& file);
+
 class Changes {
  public:
+  using Spools = std::function<std::optional<Root>(const std::string& app)>;  // an app's kept runs, as a root
+
   Response handle(const Root& root, const Request& request, const Limits& limits, const Stamp& stamp,
-                  const std::string& version, Writes& writes);
+                  const std::string& version, Writes& writes, const Spools& spools);
 
  private:
   Response subset(const Root& root, const Request& request, const Limits& limits, const Stamp& stamp,
-                  const std::string& version, Writes& writes);
-  std::shared_ptr<std::mutex> lock_of(const std::filesystem::path& file);
-  std::mutex mutex_;
-  std::map<std::filesystem::path, std::weak_ptr<std::mutex>> files_;
+                  const std::string& version, Writes& writes, const Spools& spools);
 };
 
 }  // namespace paperboat::pbrd

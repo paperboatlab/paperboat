@@ -368,10 +368,25 @@ const std::map<std::string, Value>& kinds() {
   return k;
 }
 
+}  // namespace
+
 const Value* kind_file(const std::string& kind) {
   const auto it = kinds().find(kind);
   return it == kinds().end() ? nullptr : &it->second;
 }
+
+const Value* primary_source(const Value& manifest, const std::string& kind) {
+  std::set<std::string> roles;
+  if (const Value* kf = kind_file(kind))
+    if (const Value* pr = kf->find("primary_roles"); pr && pr->is_array())
+      for (const auto& x : pr->items()) roles.insert(x.as_string());
+  if (const Value* src = manifest.find("source"); src && src->is_array())
+    for (const auto& x : src->items())
+      if (x.is_table() && roles.contains(x.string_or("role"))) return &x;
+  return nullptr;
+}
+
+namespace {
 
 // The first app that views `extension` (apps.toml's views), for a file whose origin names no app.
 std::string first_viewer(const std::string& extension) {
@@ -661,7 +676,7 @@ AwakeClock::time_point AwakeClock::now() noexcept {
 void Service::expire(AwakeClock::time_point now) { writes_->expire(now); }
 
 Service::Service(std::string version)
-    : version_(std::move(version)), writes_(std::make_unique<Writes>()), changes_(std::make_unique<Changes>()) {
+    : version_(std::move(version)), writes_(std::make_unique<Writes>()), changes_(std::make_unique<Changes>()), spool_(paths::home() / "cache" / "pbr" / "spool") {
   std::random_device entropy;
   char nonce[9];
   std::snprintf(nonce, sizeof nonce, "%08x", entropy());
@@ -680,6 +695,11 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
   return id;
 }
 
+void Service::spool_at(fs::path dir) {
+  std::lock_guard lock(mutex_);
+  spool_ = std::move(dir);
+}
+
 void Service::stamp(Stamp s) {
   std::lock_guard lock(mutex_);
   stamp_ = std::move(s);
@@ -692,6 +712,13 @@ void Service::drop_root(const std::string& id) {
 
 std::optional<Root> Service::root(const std::string& id) const {
   std::lock_guard lock(mutex_);
+  if (id.starts_with("spool:")) {
+    // an app's name, which is its folder's: nothing that could name another folder
+    const std::string_view app = std::string_view(id).substr(6);
+    const auto plain = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'; };
+    if (app.empty() || app.size() > 64 || !std::all_of(app.begin(), app.end(), plain)) return std::nullopt;
+    return Root{id, spool_ / fs::path(app), true, {}};
+  }
   const auto it = roots_.find(id);
   if (it == roots_.end()) return std::nullopt;
   return it->second;
@@ -803,7 +830,19 @@ Response Service::route(const Request& r) {
       {"POST", "import"},
   };
   if (writes.contains({m, route}) || route.starts_with("write/")) {
-    const Root rt = the_root();
+    // POST write may name an app, whose kept runs it then writes to instead of a root
+    std::optional<Root> spool;
+    if (m == "POST" && route == "write") {
+      parse_body();
+      if (body.contains("spool")) {
+        if (!query(r, "root").empty()) invalid("write takes a root, or spool");
+        const std::string app = text_of(body, "spool");
+        spool = root("spool:" + app);
+        if (!spool) invalid("spool is an app's name: " + app);
+        t_root_dir = spool->dir.string();
+      }
+    }
+    const Root rt = spool ? *spool : the_root();
     if (!rt.write) throw ApiError(403, "refused", "the folder is read-only");
     std::string target = query(r, "path");
     if (target.empty() && (route == "write" || route == "subset" || route == "export")) {
@@ -816,10 +855,7 @@ Response Service::route(const Request& r) {
       (void)resolve(rt, target, limits_.path_bytes, false);
       if (under(target, rt.readonly_paths)) throw ApiError(403, "refused", target + " is in a read-only path");
     }
-    if (m == "POST" && route == "write") {
-      if (body.is_null()) parse_body();  // a path= in the query is not the body's
-      return writes_->start(rt, query(r, "root"), body, limits_);
-    }
+    if (m == "POST" && route == "write") return writes_->start(rt, body, limits_);
     if (route.starts_with("write/")) return writes_->feed(rt, r, limits_);
     if (route == "file" || route == "edit" || route == "undo" || route == "subset") {
       Stamp as;
@@ -827,7 +863,8 @@ Response Service::route(const Request& r) {
         std::lock_guard lock(mutex_);
         as = stamp_;
       }
-      return changes_->handle(rt, r, limits_, as, version_, *writes_);
+      return changes_->handle(rt, r, limits_, as, version_, *writes_,
+                              [this](const std::string& app) { return root("spool:" + app); });
     }
     throw ApiError(501, "refused", m + " " + route + " is not served yet (paperboat#589)");
   }
@@ -1034,18 +1071,7 @@ Response Service::route(const Request& r) {
     ojson s;
     s["state"] = writes_->writing(f.at) ? "writing" : state_word(c);
     std::string stale = "none";
-    const Value* primary = nullptr;
-    const Value* kf = kind_file(c.kind);
-    std::set<std::string> primary_roles;
-    if (kf)
-      if (const Value* pr = kf->find("primary_roles"); pr && pr->is_array())
-        for (const auto& x : pr->items()) primary_roles.insert(x.as_string());
-    if (const Value* src = c.manifest.find("source"); src && src->is_array())
-      for (const auto& x : src->items())
-        if (x.is_table() && primary_roles.contains(x.string_or("role"))) {
-          primary = &x;
-          break;
-        }
+    const Value* primary = primary_source(c.manifest, c.kind);
     auto source_state = [&](const Value& src) { return source_state_of(rt, src, limits_); };
     if (primary) stale = source_state(*primary);
     s["stale"] = stale;

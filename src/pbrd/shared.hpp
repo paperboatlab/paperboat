@@ -46,6 +46,9 @@ ojson head_json(const File& f, bool live = false);  // `live`: the service is wr
 std::string etag(const paperboat::pbr::Container& c);  // the manifest's hash, as If-Match names it
 ojson value_json(const paperboat::pbr::Value& v);
 [[noreturn]] void not_kind(const paperboat::pbr::Container& c);  // a kind's route on another kind's file
+const paperboat::pbr::Value* kind_file(const std::string& kind);  // the registry's, none for a kind it does not have
+// The [[source]] that decides stale, the first whose role the kind calls primary (container.md 2.3), or none.
+const paperboat::pbr::Value* primary_source(const paperboat::pbr::Value& manifest, const std::string& kind);
 
 // What a caller sends. A time is a string in from_json's Value: whoever knows the keys makes a time of it.
 paperboat::pbr::Value from_json(const ojson& j, int depth = 0);

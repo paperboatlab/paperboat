@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
 
 #include "../pbr/internal.hpp"  // now_utc
 
@@ -208,18 +209,20 @@ Response changed(const Root& root, const std::string& path, const Limits& limits
 
 }  // namespace
 
-std::shared_ptr<std::mutex> Changes::lock_of(const fs::path& file) {
-  const std::lock_guard lock(mutex_);
-  std::erase_if(files_, [](const auto& e) { return e.second.expired(); });
-  std::weak_ptr<std::mutex>& slot = files_[file];
+std::shared_ptr<std::mutex> lock_of(const fs::path& file) {
+  static std::mutex guard;
+  static std::map<fs::path, std::weak_ptr<std::mutex>> files;
+  const std::lock_guard lock(guard);
+  std::erase_if(files, [](const auto& e) { return e.second.expired(); });
+  std::weak_ptr<std::mutex>& slot = files[file];
   std::shared_ptr<std::mutex> one = slot.lock();
   if (!one) slot = one = std::make_shared<std::mutex>();
   return one;
 }
 
 Response Changes::handle(const Root& root, const Request& r, const Limits& limits, const Stamp& stamp,
-                         const std::string& version, Writes& writes) {
-  if (r.route == "subset") return subset(root, r, limits, stamp, version, writes);
+                         const std::string& version, Writes& writes, const Spools& spools) {
+  if (r.route == "subset") return subset(root, r, limits, stamp, version, writes, spools);
   const std::string path = required(r, "path");
   const ojson body = json_body(r, limits);
   if (r.route == "file")
@@ -278,17 +281,27 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
 }
 
 Response Changes::subset(const Root& root, const Request& r, const Limits& limits, const Stamp& stamp,
-                         const std::string& version, Writes& writes) {
+                         const std::string& version, Writes& writes, const Spools& spools) {
   const ojson body = json_body(r, limits);
   only(body, {"app", "app_version", "note", "source", "to", "signals", "range", "parameters", "saved"}, "subset");
   pbr::ResultsSubset subset;
   subset.change = change_of(body, stamp, version);
   if (subset.change.at.empty()) subset.change.at = pbr::now_utc();  // the file's time and its name's are one
 
-  if (!body.contains("source") || !body["source"].is_object()) invalid("subset takes source: { path }");
-  if (body["source"].contains("spool")) throw ApiError(501, "refused", "kept runs are not served yet (paperboat#588)");
-  only(body["source"], {"path"}, "source");
-  const std::string from = text_of(body["source"], "path");
+  // the source is a file of this root, or one of an app's kept runs
+  if (!body.contains("source") || !body["source"].is_object()) invalid("subset takes source: { path } or { spool, run }");
+  const ojson& source_of = body["source"];
+  std::optional<Root> spool;
+  if (source_of.contains("spool")) {
+    only(source_of, {"spool", "run"}, "source");
+    spool = spools(text_of(source_of, "spool"));
+    if (!spool) invalid("spool is an app's name");
+  } else {
+    only(source_of, {"path"}, "source");
+  }
+  const std::string from = text_of(source_of, spool ? "run" : "path");
+  if (spool && from.find('/') != std::string::npos) invalid("run is a kept run's name");
+  const Root& in = spool ? *spool : root;
   subset.from = from;
   if (!body.contains("to") || !body["to"].is_object()) invalid("subset takes to: { path } or { name, dir }");
   only(body["to"], {"path", "name", "dir"}, "to");
@@ -325,15 +338,15 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
   (void)resolve(root, to, limits.path_bytes, false);
   if (under(to, root.readonly_paths)) throw ApiError(403, "refused", to + " is in a read-only path");
   const fs::path target = root.dir / fs::path(to);
-  (void)resolve(root, from, limits.path_bytes);  // a path by the rules, so two that differ are two locks
+  (void)resolve(in, from, limits.path_bytes);  // a path by the rules, so two that differ are two locks
   // Nor the same file by another spelling: a volume that ignores case (macOS) has many.
   std::error_code ec;
-  if (to == from || fs::equivalent(root.dir / fs::path(from), target, ec))
-    invalid("a subset is a new file: to is not its source");
+  const fs::path read = in.dir / fs::path(from);
+  if (read == target || fs::equivalent(read, target, ec)) invalid("a subset is a new file: to is not its source");
 
-  const std::shared_ptr<std::mutex> one = lock_of(root.dir / fs::path(from)), other = lock_of(target);
+  const std::shared_ptr<std::mutex> one = lock_of(read), other = lock_of(target);
   const std::scoped_lock held(*one, *other);
-  const File source = results_file(root, from, limits);
+  const File source = results_file(in, from, limits);
   if (body.contains("signals")) {
     const pbr::Results res = pbr::Results::open(source.at);
     std::vector<std::string> signals;

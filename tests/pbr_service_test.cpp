@@ -1573,10 +1573,10 @@ using pbrd::ojson;
 
 // One caller of a service in this process, with one root it may write.
 struct Writing {
-  TempDir root;
+  TempDir root, spools;
   pbrd::Service service;
   std::string rid = service.add_root(root.path, true);
-  explicit Writing(const std::string& version = "test") : service(version) {}
+  explicit Writing(const std::string& version = "test") : service(version) { service.spool_at(spools.path); }
 
   Answer call(const std::string& method, const std::string& route, const std::string& body = {},
               std::map<std::string, std::string> query = {}, const std::string& type = "application/json") {
@@ -2010,7 +2010,6 @@ TEST_CASE("pbr service: a write is refused where it may not be, and is its root'
   none["title"] = nullptr;
   CHECK(starts({{"manifest", none}}, "null") == 422);
   CHECK(starts({{"name", "x"}}, "a path, or a name") == 422);
-  CHECK(starts({{"spool", "simplicial"}}, "paperboat#588") == 501);
   CHECK(starts({{"path", ".paperboat/r.pbr"}}, "hidden") == 400);
   CHECK(starts({{"path", "../r.pbr"}}, "..") == 400);
   CHECK(starts({{"path", "r.txt"}}, "ends .pbr") == 400);
@@ -2220,8 +2219,6 @@ TEST_CASE("pbr service: a subset is a new file, named or at a path, the source a
   CHECK(w.refused("POST", "subset", "not its source", subset({{"to", {{"path", "runs/r.pbr"}}}})) == 422);
   CHECK(w.refused("POST", "subset", "no signal y", subset({{"to", {{"path", "s.pbr"}}}, {"signals", {"y"}}})) == 404);
   CHECK(w.refused("POST", "subset", "range", subset({{"to", {{"path", "s.pbr"}}}, {"range", {3, 1}}})) == 422);
-  CHECK(w.refused("POST", "subset", "paperboat#588", subset({{"to", {{"path", "s.pbr"}}}, {"source", {{"spool", "a"}}}})) ==
-        501);
   CHECK(w.refused("POST", "subset", "no file", subset({{"to", {{"path", "s.pbr"}}}, {"source", {{"path", "none.pbr"}}}})) ==
         404);
   // If-Match is the target's: a file there is written over only as it was read
@@ -2256,4 +2253,167 @@ TEST_CASE("pbr service: a change over pbr.sock leaves its mark", "[pbr-service]"
   CHECK(mark["via"].get<std::string>().starts_with("paperboatd "));
   CHECK(mark["by"].get<std::string>().find('@') != std::string::npos);
   CHECK(done.headers.at("etag").starts_with("\"sha256:"));
+}
+
+// ---- what is kept (api.md 2.3) ----
+
+namespace {
+
+// A finished results file of one row, made from `source` when one is said.
+void finished(Writing& w, const std::string& path, const std::string& created, const ojson& origin,
+              const std::string& source = {}) {
+  ojson manifest = {{"created", created}, {"origin", origin}, {"results", ojson::object()}};
+  if (!source.empty())
+    manifest["source"] = ojson::array({{{"path", source}, {"role", "flow"}, {"sha256", std::string(64, '0')}, {"bytes", 1}}});
+  const std::string id = w.start(path, manifest);
+  w.table(id);
+  w.rows(id, "0,1\n");
+  w.ok("POST", "write/" + id + "/finish");
+}
+
+std::string second(int n) {
+  char at[32];
+  std::snprintf(at, sizeof at, "2026-12-09T14:%02d:%02dZ", n / 60, n % 60);
+  return at;
+}
+
+}  // namespace
+
+TEST_CASE("pbr service: 21 automatic files leave 20, and nothing a person kept goes", "[pbr-service]") {
+  Writing w;
+  TempDir outside;
+  const ojson automatic = {{"app", "simplicial"}, {"saved", "auto"}};
+  // each older than every run below, and none of them a run of this app and flow
+  finished(w, "runs/user.pbr", "2026-01-01T00:00:00Z", {{"app", "simplicial"}, {"saved", "user"}}, "a.psf");
+  finished(w, "runs/unsaid.pbr", "2026-01-01T00:00:00Z", {{"app", "simplicial"}}, "a.psf");
+  finished(w, "runs/other-app.pbr", "2026-01-01T00:00:00Z", {{"app", "articula"}, {"saved", "auto"}}, "a.psf");
+  finished(w, "runs/other-flow.pbr", "2026-01-01T00:00:00Z", automatic, "b.psf");
+  finished(w, "old/elsewhere.pbr", "2026-01-01T00:00:00Z", automatic, "a.psf");
+  fs::copy_file(w.root.path / "old/elsewhere.pbr", outside.path / "out.pbr");
+  fs::create_symlink(outside.path / "out.pbr", w.root.path / "runs/link.pbr");
+
+  auto run = [](int n) { return "runs/run-" + std::to_string(100 + n) + ".pbr"; };
+  for (int n = 0; n < 20; ++n) finished(w, run(n), second(n), automatic, "a.psf");
+  CHECK(fs::exists(w.root.path / run(0)));
+  finished(w, run(20), second(20), automatic, "a.psf");
+  CHECK_FALSE(fs::exists(w.root.path / run(0)));
+  for (int n = 1; n <= 20; ++n) CHECK(fs::exists(w.root.path / run(n)));
+  for (const char* kept : {"runs/user.pbr", "runs/unsaid.pbr", "runs/other-app.pbr", "runs/other-flow.pbr",
+                           "old/elsewhere.pbr", "runs/link.pbr"})
+    CHECK(fs::exists(w.root.path / kept));
+  CHECK(fs::exists(outside.path / "out.pbr"));
+
+  // the one just finished stays, though it says it is the oldest of them
+  finished(w, "runs/late.pbr", "2026-02-01T00:00:00Z", automatic, "a.psf");
+  CHECK(fs::exists(w.root.path / "runs/late.pbr"));
+  CHECK_FALSE(fs::exists(w.root.path / run(1)));
+  CHECK(fs::exists(w.root.path / run(2)));
+}
+
+TEST_CASE("pbr service: an automatic file a person edited is passed over, a title or a value", "[pbr-service]") {
+  Writing w;
+  const ojson automatic = {{"app", "simplicial"}, {"saved", "auto"}};
+  // both older than every run below
+  finished(w, "runs/titled.pbr", "2026-01-01T00:00:00Z", automatic, "a.psf");
+  finished(w, "runs/corrected.pbr", "2026-01-01T00:00:00Z", automatic, "a.psf");
+  w.ok("PATCH", "file", R"({"app":"simplicial","title":"The good one"})", {{"path", "runs/titled.pbr"}});
+  w.ok("POST", "edit", R"({"app":"simplicial","ops":[{"op":"set","table":"main","column":"x","rows":[0],"value":9}]})",
+       {{"path", "runs/corrected.pbr"}});
+
+  auto run = [](int n) { return "runs/run-" + std::to_string(100 + n) + ".pbr"; };
+  for (int n = 0; n <= 20; ++n) finished(w, run(n), second(n), automatic, "a.psf");
+  CHECK(fs::exists(w.root.path / "runs/titled.pbr"));
+  CHECK(fs::exists(w.root.path / "runs/corrected.pbr"));
+  // neither takes a place among the 20
+  CHECK_FALSE(fs::exists(w.root.path / run(0)));
+  for (int n = 1; n <= 20; ++n) CHECK(fs::exists(w.root.path / run(n)));
+}
+
+TEST_CASE("pbr service: an app's spool keeps the runs it says, and one is saved from there", "[pbr-service]") {
+  Writing w;
+  const fs::path spool = w.spools.path / "articula";
+  const std::map<std::string, std::string> kept = {{"root", "spool:articula"}}, none = {{"root", ""}};
+  auto body = [](const std::string& path, int n, const ojson& over = ojson::object()) {
+    ojson b = {{"kind", "results"},
+               {"spool", "articula"},
+               {"keep", 2},
+               {"path", path},
+               {"manifest", {{"created", second(n)}, {"origin", {{"app", "articula"}}}, {"results", ojson::object()}}}};
+    b.update(over);
+    return b.dump();
+  };
+  auto start = [&](const std::string& path, int n) {
+    const json a = w.ok("POST", "write", body(path, n), none);
+    CHECK(a["root"] == "spool:articula");
+    const std::string id = a["id"];
+    w.ok("POST", "write/" + id + "/results/table",
+         R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})", kept);
+    w.ok("POST", "write/" + id + "/results/rows", "0,1\n1,2\n", {{"root", "spool:articula"}, {"table", "main"}},
+         "text/csv");
+    return id;
+  };
+  auto run = [&](const std::string& path, int n) { w.ok("POST", "write/" + start(path, n) + "/finish", {}, kept); };
+
+  const std::string live = start("live.pbr", 0);
+  run("a.pbr", 1);
+  run("b.pbr", 2);
+  run("c.pbr", 3);
+  CHECK_FALSE(fs::exists(spool / "a.pbr"));
+  CHECK(fs::exists(spool / "b.pbr"));
+  CHECK(fs::exists(spool / "c.pbr"));
+  CHECK(fs::exists(spool / ".live.pbr.writing"));  // being written: neither counted nor touched
+  CHECK(w.ok("GET", "head", {}, {{"root", "spool:articula"}, {"path", "c.pbr"}})["origin"]["app"] == "articula");
+
+  // a run that stopped is one of them
+  w.ok("DELETE", "write/" + live, {}, kept);
+  start("stopped.pbr", 4);
+  w.service.expire(pbrd::AwakeClock::now() + 11min);
+  run("d.pbr", 5);
+  CHECK(fs::exists(spool / ".stopped.pbr.writing"));
+  CHECK_FALSE(fs::exists(spool / "b.pbr"));
+  CHECK_FALSE(fs::exists(spool / "c.pbr"));
+  CHECK(fs::exists(spool / "d.pbr"));
+
+  // Save results…: a subset from the spool into the root
+  const std::string before = slurp(spool / "d.pbr");
+  const json saved = w.ok("POST", "subset",
+                          R"({"app":"articula","source":{"spool":"articula","run":"d.pbr"},"to":{"path":"runs/kept.pbr"},
+                              "saved":"user"})");
+  CHECK(saved["origin"]["saved"] == "user");
+  CHECK(pbr::Results::open(w.root.path / "runs/kept.pbr").series("x").t == std::vector<double>{0, 1});
+  CHECK(slurp(spool / "d.pbr") == before);
+  auto from = [](const std::string& source) {
+    return R"({"app":"articula","to":{"path":"runs/no.pbr"},"source":)" + source + "}";
+  };
+  CHECK(w.refused("POST", "subset", "no file", from(R"({"spool":"articula","run":"a.pbr"})")) == 404);
+  CHECK(w.refused("POST", "subset", "name", from(R"({"spool":"articula","run":"x/d.pbr"})")) == 422);
+  CHECK(w.refused("POST", "subset", "name", from(R"({"spool":"..","run":"d.pbr"})")) == 422);
+
+  CHECK(w.refused("POST", "write", "keep", body("e.pbr", 6, {{"keep", 0}}), none) == 422);
+  CHECK(w.refused("POST", "write", "keep", body("e.pbr", 6, {{"keep", "2"}}), none) == 422);
+  CHECK(w.refused("POST", "write", "one folder", body("sub/e.pbr", 6), none) == 422);
+  CHECK(w.refused("POST", "write", "one folder", body("e.pbr", 6, {{"dir", "x"}}), none) == 422);
+  CHECK(w.refused("POST", "write", "app's name", body("e.pbr", 6, {{"spool", "../x"}}), none) == 422);
+  CHECK(w.refused("POST", "write", "or spool", body("e.pbr", 6)) == 422);  // and root=
+  ojson plainly = ojson::parse(body("e.pbr", 6));
+  plainly.erase("spool");
+  CHECK(w.refused("POST", "write", "kept runs", plainly.dump()) == 422);
+  CHECK(w.refused("GET", "head", "no root", {}, {{"root", "spool:a/.."}, {"path", "d.pbr"}}) == 404);
+}
+
+TEST_CASE("pbr service: the spool is in the Paperboat home", "[pbr-service]") {
+  TempDir home;
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const Answer a = over_http(helper.socket, {.method = "POST",
+                                             .route = "write",
+                                             .headers = {{"Paperboat-Pbr", "0"}},
+                                             .body = ojson{{"kind", "results"},
+                                                           {"spool", "simplicial"},
+                                                           {"keep", 3},
+                                                           {"path", "run.pbr"},
+                                                           {"manifest", {{"origin", {{"app", "simplicial"}}}}}}
+                                                         .dump()});
+  INFO(a.body);
+  REQUIRE(a.status == 200);
+  CHECK(fs::exists(home.path / "cache/pbr/spool/simplicial/.run.pbr.writing"));
 }
