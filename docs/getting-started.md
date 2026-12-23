@@ -8,6 +8,7 @@ On this page you install Paperboat, add Julix from the Launcher, and run a first
 > **Shows:** the Launcher as it opens for the first time, on the Apps page, with the four app cards.
 > **State:** a home with Paperboat and no app installed; no hub in use, so the button in the middle says *connect*; nothing runs; the version button isn't yellow; the rail at its normal width.
 > **Labels:** 1 the rail, 2 the hub button in the middle of the bar, 3 the version button, 4 the running runtimes key and the bell, 5 the card of Julix, 6 its Install key, 7 the foot of the rail (Commands, Settings, Help, About).
+> **Place:** here. Also in reference/launcher.md, section *The window*, with the caption *The Launcher on its Apps page. The numbers are those of the table.*
 > **Crop:** the whole window.
 > **Alt:** The Launcher with the cards of Simplicial, Malachite, Julix and Articula, each with an Install key.
 > **Caption:** The Launcher after installing Paperboat. No app is installed yet.

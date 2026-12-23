@@ -5,6 +5,7 @@ Use this to take a model's linear form to Julia, design a state-feedback gain th
 > [!note] Picture: paperboat-controller-in-julix-result
 > **Shows:** the script and the step response of the controlled motor.
 > **State:** the files of this page in the hub **Furuta Lab**; `arm-motor/design.jl` run in Julix, its figure shown large.
+> **Place:** here, at the top. Also in index.md, table *Featured examples*, column 2; workflows/index.md, the table of examples, column 2.
 > **Crop:** 16:10, the whole window.
 > **Alt:** Julix with the design script and a figure: the speed of the motor with and without the controller.
 > **Caption:** The gain is computed in Julia from the model that Articula made linear.

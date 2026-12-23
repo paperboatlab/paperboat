@@ -5,6 +5,7 @@ Use this to go from one app to another on the same folder or hub.
 > [!note] Picture: paperboat-switch-app-list
 > **Shows:** the Switch app dialog.
 > **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix, with Simplicial and Malachite running on it; Alt A pressed.
+> **Place:** here. Also in reference/interface.md, section *Switch app*, with the same caption.
 > **Crop:** the dialog with a margin of the dimmed window.
 > **Alt:** The Switch app dialog with two running apps and the last files opened.
 > **Caption:** Choose a running app, or a file, which opens in the app it belongs to.

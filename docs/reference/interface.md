@@ -111,14 +111,6 @@ The files of the folder or the hub, as a tree, in a panel at the left of Julix, 
 
 Each app's own: [Julix](pb:julix/reference/interface#files), [Malachite](pb:malachite/getting-started), [Articula](pb:articula/reference/interface#files), [Simplicial](pb:simplicial/reference/interface#open-from-the-hub).
 
-> [!note] Picture: paperboat-interface-files
-> **Shows:** the Files panel with its parts numbered.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix; `arm-motor` unfolded, `design.jl` open and chosen.
-> **Labels:** 1 the keys that make a file or a folder, 2 the menu with undo and the trash, 3 a folder, 4 the open file.
-> **Crop:** the Files panel.
-> **Alt:** The Files panel with a head and a tree of folders and files.
-> **Caption:** The Files panel.
-
 ## Trash
 
 Where **Move to trash** puts a file or a folder, so that you can have it back. Nothing is asked when you move something there, because undo or the trash brings it back.

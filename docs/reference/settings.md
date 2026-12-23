@@ -6,13 +6,6 @@ help: ["launcher.dialog.settings"]
 
 {menu}`File > Settings…` ({kbd}`Ctrl ,`) opens one window in every app and the Launcher. A change applies at once; there is no Save. The settings are for all apps at once and are kept in [settings.json](formats.md#settings-json).
 
-> [!note] Picture: paperboat-settings-general
-> **Shows:** the General page of the Settings.
-> **State:** Settings opened in Julix with Ctrl ,; the page General; Theme on System.
-> **Crop:** the dialog.
-> **Alt:** The Settings dialog on its General page: theme, interface scale and how another app's file opens.
-> **Caption:** The General page is the same in every app.
-
 ## The pages
 
 | Page | What it has | Shown in |

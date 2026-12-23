@@ -5,6 +5,7 @@ In this tutorial you write a Julia function, make it a package and use it from a
 > [!note] Picture: paperboat-own-package-result
 > **Shows:** the package used from another folder.
 > **State:** Julix on the folder `steps-try`, `using MySteps` and `unit_step(2, 1)` run in the REPL.
+> **Place:** here, at the top. Also in tutorials/index.md, table *Tutorials*, column 2.
 > **Crop:** 16:10, the whole window.
 > **Alt:** Julix with using MySteps and unit_step(2, 1) in the REPL, which answers 1.0.
 > **Caption:** A function of your own, used like any other Julia package.

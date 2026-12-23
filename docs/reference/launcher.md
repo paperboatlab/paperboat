@@ -24,24 +24,9 @@ When you give the Launcher a `.pbr` file (**Open with**, or `paperboat-launcher 
 
 Handed a `.pbr` file, the Launcher opens it in the app that wrote it; a script's results open in Julix. With no app installed that shows results, a notification says there is no app to open it in.
 
-> [!note] Picture: paperboat-launcher-window
-> **Shows:** the whole Launcher with its parts numbered.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make in use; the four apps installed, Julix running; the rail widened so that its words show.
-> **Labels:** 1 the pages, 2 the foot of the rail, 3 the hub button, 4 the version button, 5 running runtimes, 6 the bell.
-> **Crop:** the whole window.
-> **Alt:** The Launcher with its rail, its bar and the app cards.
-> **Caption:** The Launcher on its Apps page.
-
 ## About Paperboat
 
 The versions of the Launcher, the command line and `paperboatd` (*not running* when it isn't), the repository, the credits and **Check for updates**.
-
-> [!note] Picture: paperboat-launcher-about
-> **Shows:** About Paperboat.
-> **State:** About pressed at the foot of the rail, paperboatd running.
-> **Crop:** the dialog.
-> **Alt:** The About dialog with the versions of the Launcher, the command line and paperboatd.
-> **Caption:** The three versions are the same after an update and a restart.
 
 ## Apps
 
@@ -87,6 +72,7 @@ A station's detail has **Check**, **Build** (C++ only), **Pack…**, **Rename…
 > **Shows:** the Stations page without a hub.
 > **State:** no hub in use; `paperboat-examples` installed; the example station 02 Cart-Pole chosen.
 > **Labels:** 1 the groups, 2 the keys of the station, 3 About, 4 Location.
+> **Place:** here. Also in guides/launcher/stations.md, below the first paragraph, with the same caption.
 > **Crop:** the whole window.
 > **Alt:** The Stations page with its groups at the left and the detail of the Cart-Pole station at the right.
 > **Caption:** A station of an example package.
@@ -136,13 +122,6 @@ A dialog that makes a package from the files of a hub or a folder, with a previe
 ## A refusal's details
 
 **Details** on a change that was refused shows everything the command said. Nothing was changed.
-
-> [!note] Picture: paperboat-launcher-refusal
-> **Shows:** the details of a refused change.
-> **State:** the add of a Python package refused, because it would change the version of one that is installed; Details pressed.
-> **Crop:** the dialog.
-> **Alt:** A dialog with the full reason of a refusal, tagged nothing was changed.
-> **Caption:** The whole answer of the command.
 
 ## Runtimes
 

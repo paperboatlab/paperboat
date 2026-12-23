@@ -2,13 +2,6 @@
 
 Take a picture of an app window, mark it up and copy or save it.
 
-> [!note] Picture: paperboat-screenshot-dialog
-> **Shows:** the dialog that asks what to capture.
-> **State:** Julix with the example 02 Notebook run; Screenshot and annotate… chosen; What on A panel, Theme on Light and dark.
-> **Crop:** the dialog.
-> **Alt:** The capture dialog with What, Theme, Size and Leave out.
-> **Caption:** Choose what to capture first. Toasts and the pointer are left out unless you want them.
-
 > [!note] Picture: paperboat-screenshot-annotate-window
 > **Shows:** the annotate window with a few marks.
 > **State:** as above, the window captured; a number on the run key, a number on the figure, and an arrow with a text at the fitted curve.

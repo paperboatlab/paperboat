@@ -5,6 +5,7 @@ Use this to run an Articula model as a block in a Simplicial flow. You need Arti
 > [!note] Picture: paperboat-model-to-flow-result
 > **Shows:** the finished flow, running.
 > **State:** the files of this page in the hub **Furuta Lab**; `arm-motor/speed.psf` open in Simplicial and run for ten seconds; the Board with the plot of the speed and the knob for the set point beside the Flow.
+> **Place:** here, at the top. Also in index.md, table *Featured examples*, column 1; workflows/index.md, the table of examples, column 1; tutorials/index.md, table *Tutorials*, column 3.
 > **Crop:** 16:10, the whole window.
 > **Alt:** Simplicial with a flow of a step, the motor from Articula and a plot of its speed.
 > **Caption:** The motor is Articula's model. Simplicial drives it and plots its speed.

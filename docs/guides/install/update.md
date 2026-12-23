@@ -2,16 +2,10 @@
 
 Do this to get the newest version on your channel.
 
-> [!note] Picture: paperboat-update-offer
-> **Shows:** the notification that offers a newer Paperboat, below the yellow version button.
-> **State:** Paperboat one version behind on the release channel; the version button pressed, so that the notification has the key Update to X and Release notes.
-> **Crop:** the top right of the window: the end of the bar and the notification.
-> **Alt:** The yellow version button, and a notification with the keys Update and Release notes.
-> **Caption:** The button turned yellow. Pressing it checked again and made the offer.
-
 > [!note] Picture: paperboat-update-restart-dialog
 > **Shows:** the dialog Restart for Paperboat X.
 > **State:** an update installed a moment ago while Julix runs a Julia session on the folder `pendulum`, so that the dialog lists one runtime and one window.
+> **Place:** here. Also in reference/launcher.md, section *Restart for an update*, with the same caption.
 > **Crop:** the dialog.
 > **Alt:** A dialog that lists what a restart ends, with the keys Restart now, When none run and Cancel.
 > **Caption:** The dialog lists what the restart ends, so you can save first.

@@ -5,6 +5,7 @@ Use this to keep the scripts, models, flows and results of a study next to what 
 > [!note] Picture: paperboat-keep-the-trail-result
 > **Shows:** the finished note.
 > **State:** the files of this page in the hub **Furuta Lab**; the note `arm-motor/arm-motor.md` open in Malachite, its script run, scrolled so that the script's card and the drawing of the flow are both in view.
+> **Place:** here, at the top. Also in index.md, table *Featured examples*, column 3; workflows/index.md, the table of examples, column 3.
 > **Crop:** 16:10, the whole window.
 > **Alt:** A Malachite note with text, the card of a script with its result, and the drawing of a flow.
 > **Caption:** One note with the script, the model, the flow and the measurement of the motor.

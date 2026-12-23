@@ -5,6 +5,7 @@ Do this when an app shows its Start page, or to change what you work on.
 > [!note] Picture: paperboat-open-work-start
 > **Shows:** the Start page of an app.
 > **State:** Julix with no folder open; recent entries: the hub **Furuta Lab**, the folder `pendulum` and two scripts.
+> **Place:** here. Also in reference/interface.md, section *Start*, with the same caption.
 > **Crop:** the whole window.
 > **Alt:** The Start page of Julix: what you can open at the left, recent folders, hubs and scripts at the right.
 > **Caption:** Every app opens on this page.

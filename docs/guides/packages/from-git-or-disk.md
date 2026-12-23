@@ -2,13 +2,6 @@
 
 Use this for a package that is not in an index. It is shown as *unverified*.
 
-> [!note] Picture: paperboat-from-git-dialog
-> **Shows:** the dialog Install from Git or disk.
-> **State:** the path of a file `my-steps-0.1.0.pbpkg` in the field.
-> **Crop:** the dialog.
-> **Alt:** The dialog with a field for a path or a Git address, and the keys Choose a file… and Choose a folder….
-> **Caption:** A folder, one file or a Git address: the same field takes all three.
-
 ## Steps
 
 1. Open **Packages**.

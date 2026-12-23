@@ -3,6 +3,7 @@
 > [!note] Picture: paperboat-trash-dialog
 > **Shows:** the Trash dialog of an app.
 > **State:** Julix on the folder `pendulum`; two files moved to the trash, `old-fit.jl` from the top folder and `noise.csv` from `data`.
+> **Place:** here. Also in reference/interface.md, section *Trash*, with the same caption.
 > **Crop:** the dialog.
 > **Alt:** The Trash dialog with two files, where each was, and the keys Restore and Delete forever.
 > **Caption:** Each row says where the file was, when it went and which app moved it.

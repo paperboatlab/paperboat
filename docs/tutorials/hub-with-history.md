@@ -5,6 +5,7 @@ In this tutorial you make a hub, write a note in it, change the note and get the
 > [!note] Picture: paperboat-hub-with-history-result
 > **Shows:** the history of the note after the last step.
 > **State:** the hub `Tank study` after the steps of this page: four versions of `levels.md`, the newest one the restore; the Hubs window on the History tab.
+> **Place:** here, at the top. Also in tutorials/index.md, table *Tutorials*, column 1.
 > **Crop:** 16:10, the Hubs window over the Launcher.
 > **Alt:** The History tab with four versions of a note, the newest one restored from the second.
 > **Caption:** At the end of this page: the note is back as it was, and nothing in between is lost.

@@ -2,13 +2,6 @@
 
 Share a hub when someone else should use it from their browser. It is served on this computer only, on `127.0.0.1:30470`, with one sign-in.
 
-> [!note] Picture: paperboat-share-sign-in
-> **Shows:** what a guest sees first in the browser.
-> **State:** a terminal has run `paperboat share` on the hub **Furuta Lab**; the address opened in a browser; `Mei` typed as the name, the code field filled (dots).
-> **Crop:** the sign-in form with a margin of the page.
-> **Alt:** A sign-in page with the fields for the developer code and a name.
-> **Caption:** The guest types the code you gave them, and the name the others see.
-
 > [!note] Picture: paperboat-share-hub
 > **Shows:** the shared hub in the browser after signing in.
 > **State:** as above, signed in as Mei; the page that lists the hub's apps.

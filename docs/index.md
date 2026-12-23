@@ -27,24 +27,6 @@ Paperboat is what Simplicial, Malachite, Julix and Articula have in common. Its 
 
 One motor, followed through all four apps.
 
-> [!note] Picture: paperboat-model-to-flow-result
-> **Shows:** the same picture as at the top of [[workflows/model-to-flow|Run a model from Articula in a flow]].
-> **Crop:** 16:10, in the first row of the table below, first column.
-> **Alt:** A flow in Simplicial that runs the motor from Articula, with its speed on the Board.
-> **Caption:** none here, the table has the words.
-
-> [!note] Picture: paperboat-controller-in-julix-result
-> **Shows:** the same picture as at the top of [[workflows/controller-in-julix|Design a controller in Julix]].
-> **Crop:** 16:10, in the first row of the table below, second column.
-> **Alt:** A script in Julix with the step response of the controlled motor.
-> **Caption:** none here, the table has the words.
-
-> [!note] Picture: paperboat-keep-the-trail-result
-> **Shows:** the same picture as at the top of [[workflows/keep-the-trail|Keep the trail in a note]].
-> **Crop:** 16:10, in the first row of the table below, third column.
-> **Alt:** A Malachite note with the script, the model and the flow of the motor in it.
-> **Caption:** none here, the table has the words.
-
 | **[[workflows/model-to-flow\|Run a model from Articula in a flow]]** | **[[workflows/controller-in-julix\|Design a controller in Julix]]** | **[[workflows/keep-the-trail\|Keep the trail in a note]]** |
 | --- | --- | --- |
 | Write the motor in Articula, export it, and drive it with blocks in Simplicial. | Take the model's linear form to Julia, compute a gain, and use it in the flow. | Put the model, the script, the flow and the results in one note that runs. |

@@ -2,14 +2,6 @@
 
 Use this when a file, or the whole hub, should be as it was before.
 
-> [!note] Picture: paperboat-history-tab
-> **Shows:** the History tab of a hub, narrowed to one file.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make, with at least four versions; the History tab, `arm-motor/design.jl` in the field Only this file or folder…, which leaves three versions.
-> **Labels:** 1 the field that narrows the list, 2 a version, 3 Restore.
-> **Crop:** the Hubs window.
-> **Alt:** The versions of one script, each with its time, its author and a Restore key.
-> **Caption:** Three versions of one script. The newest is what you have now, so it has no Restore.
-
 ## Before you start
 
 Versions are recorded by Malachite. A change made while it did not have the hub open goes into the next version Malachite records.
