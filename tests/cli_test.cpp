@@ -4384,6 +4384,7 @@ TEST_CASE("for every folder, the adds are checked on a scratch copy first; a con
 }
 
 TEST_CASE("an add-on waiting for its kind installs when an app that takes it is installed", "[cli][package-install]") {
+  remove_app("demo");  // no app takes demo-kit yet, whatever ran before
   // the app, as a checkout `app install --from` links: its cli logs what it is asked, its addons.toml declares demo-kit
   const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data";
   fs::create_directories(src / "bin");
@@ -4427,6 +4428,7 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
 // written and waited for good: doctor said to install the package again, install said it was installed, and --fix did
 // nothing. Now the failed install takes out what it wrote, its record keeps why, doctor says it, and --fix tries again.
 TEST_CASE("a waiting add-on whose install fails when its kind comes: taken out, said by doctor, installed by --fix", "[cli][package-install]") {
+  remove_app("demo");  // no app takes demo-kit yet, whatever ran before
   const fs::path src = kHome / "demo-checkout", log = kHome / "demo.log", data = kHome / "data", kits = kHome / "demo-kits";
   const fs::path broken = kHome / "demo-broken";  // while it is there, an install writes half the kit, then fails
   fs::create_directories(src / "bin");
@@ -6304,6 +6306,7 @@ TEST_CASE("hub remove: the packages only this hub brought go on a yes; what anot
   REQUIRE(cli({"package", "remove", "sharedkit"}).ok());
   REQUIRE(cli({"package", "remove", "yourkit"}).ok());
   REQUIRE(cli({"hub", "remove", other.string()}).ok());
+  remove_app("demo");
 }
 
 TEST_CASE("hub remove --yes: one that can't be removed stays and is named; the hub still leaves the list", "[cli][hub-packages]") {
@@ -6334,6 +6337,7 @@ TEST_CASE("hub remove --yes: one that can't be removed stays and is named; the h
   CHECK(status_of("freekit").is_null());
   std::ofstream(bin) << whole;
   REQUIRE(cli({"package", "remove", "stuckkit"}).ok());
+  remove_app("demo");
 }
 
 TEST_CASE("package install --hub: recorded from the hub, kept through an update; a clash and a gone hub said", "[cli][hub-packages]") {
