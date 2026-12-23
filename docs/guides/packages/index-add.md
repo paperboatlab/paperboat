@@ -1,26 +1,45 @@
 # Add an index
 
-An index is a list of packages: a folder or a git repository. Add one to find packages from another publisher.
+An index is a list of packages that Paperboat can install by name. Paperboat Lab's own index is always there. If your group, course or company publishes packages, it can keep an index too, and you add it once.
 
-## Steps
+An index is a folder on a drive you all reach, or a Git repository.
 
-1. In a terminal, run `paperboat index add <name> <folder>|<git url>`.
-2. If the publisher signs it, add `--key <ssh-ed25519 public key>`.
-3. Run `paperboat index update <name>`.
+## Add it
 
-## What you see when it worked
+```text
+$ paperboat index add lab ~/lab-index
+added index lab
+$ paperboat index list
+INDEX         FROM                                             PACKAGES
+paperboatlab  https://github.com/paperboatlab/paperboat-index  6         the platform's
+lab           /home/mei/lab-index                              1         yours
+```
 
-`paperboat index list` shows it, and its packages appear in **Available**.
+`lab` is the name you give it. In place of the folder you can write the address of a repository. The packages of the index are now in the Launcher under **Packages › Available**.
 
-## Variations
+If the publisher signs the index, they give you a public key. Add it with `--key`, and Paperboat refuses everything that isn't signed with it:
 
-- **Remove it.** `paperboat index remove <name>`.
-- **Refresh.** `paperboat index update` fetches all indexes again. A copy older than an hour is fetched again by itself.
+```sh
+paperboat index add lab https://github.com/mei/lab-index.git --key "ssh-ed25519 AAAA…"
+```
 
-## If it doesn't work
+## Keep it fresh
 
-`index <name>: offline: using the cache from <time>` means the fetch failed and the copy is used.
+Paperboat reads a folder as it is. Of a repository it keeps a copy, and fetches it again when the copy is older than an hour. `paperboat index update` fetches all of them now, and so does **Update index** on the Packages page.
+
+## Remove it
+
+`paperboat index remove lab` takes the index off your list. The packages you installed from it stay.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| *not an index* | The folder has no `index.toml`. [[develop/package-index\|An index]] shows what belongs in one |
+| *offline: using the cache from …* | The index couldn't be fetched, and Paperboat uses the copy it has. Nothing to do; it tries again later |
 
 ## See also
 
-- [Packages and indexes](../../concepts/packages.md)
+- **Topics:** [[guides/packages/install|Install a Paperboat package]]
+- **Concepts:** [[concepts/packages|Packages and indexes]]
+- **Reference:** [[develop/package-index|An index]], [[develop/package-signing|Signing]]

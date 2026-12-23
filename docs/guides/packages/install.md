@@ -1,39 +1,78 @@
 # Install a Paperboat package
 
-Use this for a toolkit, a set of libraries, examples or anything an index offers.
+A Paperboat package adds something to your apps: blocks for Simplicial, a Modelica library, a Julia package with its examples, or several of these together. You find packages in an index, a published list that Paperboat reads. The index of Paperboat Lab is there from the start.
 
 > [!note] Picture: paperboat-install-packages-available
 > **Shows:** the Available tab with one package chosen.
-> **State:** `control` typed in the search; the control toolkit chosen and not installed.
+> **State:** `control` typed in the search; the package `control` chosen and not installed.
 > **Labels:** 1 the search, 2 the packages found, 3 what the package brings, 4 Install.
 > **Crop:** the page without the rail and the bar.
-> **Alt:** The Available tab with a search for control and the detail of the control toolkit.
-> **Caption:** The detail says what the package brings before you install it.
+> **Alt:** The Available tab with a search for control and the page of the control package.
+> **Caption:** The page of a package says what it brings and what it needs before you install it.
 
-## Steps
+## Install from the index
 
-1. Open **Packages** in the Launcher.
-2. Open **Available**.
-3. Search for the package and choose it.
-4. Read what it brings, then press **Install**.
+1. Open **Packages** in the Launcher, then the tab **Available**.
+2. Type a word into *Search packages and examples…*, for example `control`, and choose a package.
+3. Read its page. **App packages** lists the parts and the app each part is for. **Needs** names other packages, which are installed with it.
+4. Press **Install**.
 
-## What you see when it worked
+A notification says when it is done. The package is then under **Installed**, and apps that are open can use it. Its examples are on its page: **Open** shows one.
 
-A notification says what was installed. It is now on **Installed**.
+## Install in a terminal
 
-## Variations
+```text
+$ paperboat package search modelica
+PACKAGE                    VERSION  INDEX         DESCRIPTION
+modelica-standard-library  4.0.0    paperboatlab  The Modelica Standard Library 4.0.0, from …
+$ paperboat package install modelica-standard-library
+adding Modelica@4.0.0+maint.om for every folder (omc, network allowed for this step)…
+PACKAGE           VERSION
+Complex           4.0.0+maint.om
+Modelica          4.0.0+maint.om
+ModelicaServices  4.0.0+maint.om
+installed modelica-standard-library 4.0.0
+  modelica-library Modelica
+```
 
-- **In a terminal.** `paperboat package search <text>`, then `paperboat package install <name>`. `--dry-run` shows the plan. `<name>@<range>` picks a version; `--pre` allows pre-releases.
-- **Waiting.** A part whose app is not installed yet waits on **Waiting** and is installed when the app is.
-- **For a hub.** A hub can carry packages of its own ([Make a package](make.md)).
+To see first what an install would do, add `--dry-run`:
 
-## If it doesn't work
+```text
+$ paperboat package install control --dry-run
+optimization 0.2.3: the plan (a dry run: nothing is installed)
+  toolkit           optimization                          install       → Simplicial toolkits
+  julia-package     JulixOptim                            install       → julia 1.11.9 runtime
+  example           optimization/opt-01-beam-sizing       install       → Paperboat examples
+  …
+control 0.3.0: the plan (a dry run: nothing is installed)
+  toolkit           control           install       → Simplicial toolkits
+```
 
-- A refusal says why and that nothing changed; **Details** shows everything.
-- *… is running; try again when it is done*: one command changes packages at a time. Run it again when the other ends.
-- To replace a loose add-on in the way, the refusal names `--replace`.
+`paperboat package install control@0.2` takes a certain version, and `--pre` also takes versions that are still being tested.
+
+## Install blocks for Simplicial
+
+A toolkit, a set of blocks, is built on your computer when you install it. That needs CMake and a C++ compiler:
+
+| System | Command |
+| --- | --- |
+| Fedora | `sudo dnf install cmake gcc-c++` |
+| Ubuntu, Debian | `sudo apt install cmake g++` |
+| macOS | `xcode-select --install`, and CMake from [cmake.org](https://cmake.org/download/) |
+
+[Simplicial's guide](pb:simplicial/guides/run/install-toolkits) shows how to use the blocks afterwards.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| *… was not installed*, with a reason | Nothing was changed. Press **Details** to read everything, repair the cause and install again |
+| Some parts are on a tab **Waiting** | They are for an app you don't have. They are installed when you install the app |
+| *… is running; try again when it is done* | One command changes packages at a time. Wait for the other |
+| Something you added by hand is in the way | The message says so. In a terminal, `--replace` puts the package's version in its place |
 
 ## See also
 
-- [Packages and indexes](../../concepts/packages.md)
-- [Repair packages](repair.md)
+- **Topics:** [[guides/packages/from-git-or-disk|Install a package from Git or disk]], [[guides/packages/examples|Open an example]], [[guides/packages/index-add|Add an index]]
+- **Concepts:** [[concepts/packages|Packages and indexes]]
+- **Reference:** [[reference/launcher#packages|The Packages page]]

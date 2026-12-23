@@ -1,42 +1,59 @@
 # Open an example
 
-Examples come with apps and packages. Use one to see how something works.
+Every app comes with examples: scripts, models, flows and whole hubs that work and that you may take apart. They open read-only, so you can run and look at everything without harm. When you want to change one, you make a copy.
 
 > [!note] Picture: paperboat-examples-search
-> **Shows:** the command search of an app, listing examples.
-> **State:** Julix on its Start page; Ctrl K pressed and `example` typed; `paperboat-examples` installed, so that its examples are listed.
+> **Shows:** the search of an app, listing examples.
+> **State:** Julix on its Start page; Ctrl K pressed and `example` typed.
 > **Crop:** the search dialog with a margin of the dimmed window.
-> **Alt:** The command search of Julix with a list of examples.
-> **Caption:** Examples of every app are listed. One of another app opens there.
+> **Alt:** The search of Julix with a list of examples.
+> **Caption:** Type *example* in the search to see them all.
+
+## Open one
+
+1. In an app, press {kbd}`Ctrl K`. The search opens.
+2. Type `example`. To narrow the list, add a word, for example `example pendulum`.
+3. Choose **Open example:** with the name you want.
+
+An example opens in the app it is made for, which need not be the one you are in. At the end of the list are examples of packages that you don't have. When you choose one, the app offers to install its package first.
+
+The Launcher shows examples too: **Packages** has them on the page of the package that brings them, with the key **Open**.
+
+[[tutorials/index|Tutorials and examples]] shows pictures of the best ones.
+
+## Make a copy to change
+
+The line at the top says that the example is read-only. Press **Copy to a folder…** and choose where the copy goes. It opens as an ordinary folder of yours.
 
 > [!note] Picture: paperboat-examples-copy
 > **Shows:** an example open in its app, with the line that offers a copy.
-> **State:** the example 02 Notebook open in Julix, not run.
+> **State:** the example 02 Notebook open in Julix, not run; `main.jl` open.
 > **Crop:** the top of the window: the bar, the line at the top and the first lines of the script.
 > **Alt:** Julix with an example, and a line above it that says it is read-only, with the key Copy to a folder….
-> **Caption:** An example is read-only until you copy it.
+> **Caption:** The original stays as it is, so you can always start again.
 
-## Steps
+## Use a terminal
 
-1. In an app, press {kbd}`Ctrl K`.
-2. Type `example` and choose **Open example: <name>**.
-3. To change it, press **Copy to a folder…** on the line at the top and choose a folder.
+```text
+$ paperboat example search pendulum
+EXAMPLE                      APP       NAME                DESCRIPTION
+julix/01-numerics            julix     01 Numerics         Scripts and cells: linear …
+modelica/05-double-pendulum  articula  05 Double pendulum  MSL MultiBody: two bodies …
+$ paperboat example open julix/01-numerics
+$ paperboat example copy julix/02-notebook --to ~/copies
+/home/mei/copies/02-notebook
+```
 
-## What you see when it worked
+`copy` puts the example into a folder of its own inside the one you name, which must exist. `paperboat example list` shows all of them.
 
-The example opens read-only, in its app. The copy opens as an ordinary folder that is yours.
+## Troubleshooting
 
-## Variations
-
-- **From the Launcher.** A package's detail on **Packages** has **Open** (read-only) and **Install and open**.
-- **One you don't have.** The list has a group **Examples in packages to install**; choosing one installs its package first.
-- **In a terminal.** `paperboat example list`, `paperboat example search <text>`, `paperboat example open <example>`, `paperboat example copy <example> --to <folder>`.
-- **Check them.** `paperboat example check <example>` runs it headless and compares the results with its golden files.
-
-## If it doesn't work
-
-An example that needs a missing app or package says so: install it first.
+| Problem | Cause and fix |
+| --- | --- |
+| No examples in the search | They are downloaded once and need the network the first time. Connect and try again |
+| *… is there already; copy it to another folder* | You have made a copy there before. Choose another folder, or delete the old copy |
 
 ## See also
 
-- [Install a package](install.md)
+- **Examples:** [[tutorials/index|Tutorials and examples]]
+- **Topics:** [[guides/packages/install|Install a Paperboat package]], [[guides/organise/open-work|Open your work]]

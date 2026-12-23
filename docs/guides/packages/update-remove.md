@@ -1,29 +1,43 @@
 # Update and remove packages
 
-## Steps
+Paperboat looks for newer versions in the indexes and shows them on the **Packages** page. It installs them when you say so. Apps that are open take up the change; the table below says how.
 
-1. Open **Packages**.
-2. To update, open **Updates** and press **Update all**, or choose one package and press **Update to X**.
-3. To remove, open **Installed**, choose the package and press **Remove**.
+## Update
 
-## What you see when it worked
+1. Open **Packages** in the Launcher, then the tab **Updates**.
+2. Press **Update all**, or choose one package and press **Update to …** on its page.
 
-A notification says what changed. Open apps that use it pick up the change.
+**Update index**, at the bottom of the page, looks again now. A package that you installed from a repository or a folder is updated from there. One from a `.pbpkg` file isn't: install the newer file over it.
 
-| App | When a package changes |
+```text
+$ paperboat package update
+julixplot 0.2.3 is the newest
+lab-tools 0.1.0: a .pbpkg doesn't update · install the new file (…)
+```
+
+## Remove
+
+Open **Installed**, choose the package and press **Remove**. In a terminal it is `paperboat package remove lab-tools`. Everything that the package brought goes with it. Your own files stay, also those that used it.
+
+A package with the tag *with* and the name of an app belongs to that app. It has no **Remove** and no **Update**, because the app brings the version it was tested with.
+
+## What open apps do
+
+| App | A package was added | A package was updated or removed |
+| --- | --- | --- |
+| Julix, Malachite | A Julia script can say `using` at once, a Python cell `import` | The session keeps the old version until you restart it. The notification offers that |
+| Articula | The library shows in the Library | A newer version is loaded at once. A removed library stays until Articula restarts |
+| Simplicial | Its blocks are there the next time a station starts | A running station keeps its blocks. The notification offers **Restart station** |
+
+## Troubleshooting
+
+| Problem | Cause and fix |
 | --- | --- |
-| Julix, Malachite | A new Julia package loads with `using`; a new Python package imports next time. An update or removal takes effect after the session restarts. |
-| Articula | A new or updated Modelica library loads into the open session. A removed one stays until Articula restarts. |
-| Simplicial | A running station keeps its blocks. It offers **Restart station**. |
-
-## Variations
-
-- **In a terminal.** `paperboat package update [<name>…]`, `paperboat package remove <name>`.
-
-## If it doesn't work
-
-- A package that comes with an app (marked *with* the app) has no **Remove** or **Update**: it changes with the app.
+| Something still uses the old version | A session that was running keeps it. Restart the session in the app |
+| *an update of … is running; try again when it is done* | Another window or terminal is changing packages. Wait for it |
+| The list says it is *offline* | The index couldn't be fetched, and the copy on this computer is shown. **Update index** tries again |
 
 ## See also
 
-- [Repair packages](repair.md)
+- **Topics:** [[guides/packages/repair|Repair packages]], [[guides/install/update|Update Paperboat and its apps]], [restart a session in Julix](pb:julix/guides/run/stop-or-restart)
+- **Reference:** [[reference/packages|Packages]]

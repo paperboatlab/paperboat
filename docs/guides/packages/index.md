@@ -8,7 +8,7 @@ Both are installed once, for you. Every folder, hub and app on your computer the
 
 > [!note] Picture: paperboat-packages-installed
 > **Shows:** the Packages page with what is installed, and the detail of one package.
-> **State:** the four apps, `paperboat-examples` and `julixplot` installed; the Installed tab open, `julixplot` chosen, so that its app packages and examples show at the right.
+> **State:** the four apps installed, and the packages `julixplot` and `lab-tools` (the one that [[guides/packages/make|Make a package]] makes); the Installed tab open, `julixplot` chosen, so that its app packages and examples show at the right.
 > **Crop:** the page without the rail and the bar.
 > **Alt:** The Packages page: a list of installed packages, and julixplot with its parts and examples.
 > **Caption:** What a package brings is listed on its page: julixplot has a Julia package and its examples.

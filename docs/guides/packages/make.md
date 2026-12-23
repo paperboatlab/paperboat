@@ -1,42 +1,70 @@
 # Make a package
 
-Use this to reuse your own scripts, models or blocks, or to share them.
+When you copy the same function or model from project to project, make it a package. Your files are then installed once and work in every folder, and you can give them to others as one file. Paperboat writes everything else that a package needs.
 
 > [!note] Picture: paperboat-make-dialog
 > **Shows:** the dialog Make a package.
 > **State:** the hub **Furuta Lab** chosen; `arm-motor/design.jl` and `arm-motor/ArmMotor.mo` chosen, a `.csv` greyed; the name `lab-tools`; Install it for me now on.
-> **Labels:** 1 where the files are, 2 the files, 3 the name, 4 the licence, 5 what it becomes.
+> **Labels:** 1 the name, 2 where the files are and which, 3 what it becomes, 4 the licence, 5 where the package goes.
 > **Place:** here. Also in reference/launcher.md, section *Make a package*, with the same caption.
 > **Crop:** the dialog.
-> **Alt:** The dialog with a list of files, a name, a licence and the list It becomes.
-> **Caption:** It becomes says what the files turn into: a Julia package and a Modelica library.
+> **Alt:** The dialog with a name, a list of files, the table It becomes, a licence and a place.
+> **Caption:** *It becomes* says what the files turn into: a Julia package and a Modelica library.
 
-## Steps
+## Make it in a window
 
-1. Open **Packages** and press **Make a package…**.
-2. Choose a hub or a folder, then the files. Files that nothing takes are greyed.
-3. Type a name, check the licence and choose where the package goes.
-4. Read **It becomes**, which lists the parts it will have.
-5. Leave **Install it for me now** on, or turn it off to make the package without installing it, then press **Make package**.
+In an app, choose the files in **Files** and take **Make a package from these…** from the menu under the right mouse button. Or start in the Launcher: on **Packages**, press the plus at the end of the tabs, choose **Make a package…**, and pick a hub or a folder in the dialog.
 
-## What you see when it worked
+1. Type a **Name**: small letters, digits and hyphens, such as `lab-tools`.
+2. Tick the **Files**. Those that no app can take are grey.
+3. Look at **It becomes**. It names each part and the app it is for.
+4. Choose a **Licence**, the terms under which others may use your work. Models and subsystems start with CC-BY-4.0, code with MIT.
+5. Choose **Where** the package goes: into the hub, so that it travels with your project, or into a folder.
+6. Press **Make package**.
 
-The package folder is made. With install on, a notification offers **Save as .pbpkg**, one file to share.
+Your files are copied; the originals stay where they are. With **Install it for me now** on, the package is installed too, and you can use it at once. The notification offers **Save as .pbpkg…**, which writes the one file you can send.
 
-## Variations
+## Use what is in it
 
-- **The same dialog in every app.** **Make a package from these…** in an app's **Files** opens it with those files chosen.
-- **What it starts with.** Version 0.1.0. The licence is CC-BY-4.0 for notes, models and subsystems, MIT for code, and both for a mix; you can change it. A name is up to 64 lower-case letters, digits and hyphens. The last folder you chose is remembered.
-- **In a terminal.** `paperboat package make <name> <file>… [--to <folder> | --hub <hub folder>] [--license <spdx>]`. Add `--dry-run` to write nothing.
-- **Share it.** `paperboat package pack <folder>` writes a `.pbpkg`.
-- **In the hub.** A package in a hub's `packages/` folder travels with the hub.
+The name decides how you call the parts. A package `lab-tools` becomes the Julia package and the Modelica library `LabTools`:
 
-Julia `.jl` files become a Julia package and Modelica `.mo` files a Modelica library, named after the package (`my-tools` becomes `MyTools`). Making a package copies your files and never moves them.
+| You put in | You get | You use it as |
+| --- | --- | --- |
+| Julia scripts, `.jl` | A Julia package that offers all functions in them | `using LabTools` |
+| Modelica models, `.mo` | A Modelica library | `LabTools.ArmMotor` in Articula |
+| Subsystems of Simplicial, `.pss` | A library of blocks | A section `lab-tools` in Simplicial's Library |
 
-## If it doesn't work
+## Make it in a terminal
 
-The name is already installed: you are warned, not refused. A licence must be an SPDX identifier such as `MIT`.
+```text
+$ paperboat package make lab-tools ArmMotor.mo design.jl --to ~/made
+made /home/mei/made/lab-tools: julia-package (1 file), modelica-library (1 file)
+$ paperboat package install --from ~/made/lab-tools
+…
+installed lab-tools 0.1.0
+  julia-package LabTools
+  modelica-library LabTools
+$ paperboat package pack ~/made/lab-tools --to ~/made
+packed lab-tools 0.1.0 → /home/mei/made/lab-tools-0.1.0.pbpkg
+```
+
+`--dry-run` says what each file becomes and writes nothing. `--hub <hub folder>` makes the package in a hub.
+
+## Tips
+
+- The package starts at version 0.1.0. Before you send a changed one, raise the version in its `paperboat-package.toml`, so that others can see which is newer.
+- Whoever gets the file installs it as in [[guides/packages/from-git-or-disk|Install a package from Git or disk]].
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| A file is grey | No installed app takes files of this kind. Data such as `.csv` can't be a part on its own |
+| *… isn't a package name* | Only `a` to `z`, `0` to `9` and hyphens are allowed, at most 64 of them |
+| The dialog says that the name is taken | You have a package of that name from elsewhere. You can go on, but only one of the two can be installed |
 
 ## See also
 
-- [Writing a package](../../develop/packages.md)
+- **Examples:** [[tutorials/own-package|Make a package of your own]]
+- **Topics:** [[guides/packages/update-remove|Update and remove packages]], [[guides/hubs/share|Share a hub]]
+- **Reference:** [[develop/packages|The package file]]
