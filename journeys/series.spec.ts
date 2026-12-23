@@ -6,15 +6,12 @@ import {join} from 'node:path';
 import {bin, env, examples, expect, knownBug, openFolder, root, shot, test} from './lib.ts';
 
 const RIG = '10-train-pantograph-cpp';
-/** JulixBase with From and To series (JulixBase.jl#38, #39), added as a folder's Project.toml does. */
+/** JulixBase with From and To series (JulixBase.jl#38, #39), added as a user adds a package from its repository. */
 const JULIXBASE = '871206130496245cf9f1e28c3568828079a1ad97';
 
 /** Plays Simplicial's recorded force back into the rig and compares the contact force with the one Simplicial
  *  recorded, every time and value by its bits. One line, `<samples> <same>`, or the error. */
 const PLAY = `said = try
-    import Pkg
-    Pkg.activate(@__DIR__)
-    Pkg.instantiate()
     @eval using JulixBase
     @eval begin
         st = JulixBase.load_station(joinpath(@__DIR__, "rig.pst"))
@@ -40,24 +37,24 @@ test('a step test recorded in Simplicial plays back in Julix bit for bit', async
   mkdirSync(dir, {recursive: true});
   // the user's own copy: To series writes nothing into the examples
   cpSync(join(examples, 'simplicial', RIG), rig, {recursive: true, filter: from => !from.endsWith('/build')});
-  writeFileSync(
-    join(dir, 'Project.toml'),
-    `[deps]\nJulixBase = "72d29053-f956-442a-9faf-58a0ffe5c22e"\n\n[sources]\nJulixBase = {url = "https://github.com/paperboatlab/JulixBase.jl", rev = "${JULIXBASE}"}\n`,
-  );
   writeFileSync(join(dir, 'play.jl'), PLAY);
   // as typed in the folder; the first run pulls the build image and builds the rig's module
   const typed = (argv: string[]) => execFileSync(bin, argv, {cwd: dir, env, timeout: 900_000, stdio: ['ignore', 'pipe', 'pipe']});
 
   knownBug('julix#265', 'no From series or To series blocks', {simplicial: '0.12.2'});
+  // Paperboat builds the rig's module: its build image's engine has to have the blocks too
+  knownBug('julix#265', 'its module build image has no From series or To series blocks', {paperboat: '0.12.2'});
   typed(['run', `${RIG}/flows/record.psf`]);
   for (const f of ['force', 'contact']) expect(existsSync(join(rig, 'flows/out', `${f}.pbr`)), `${f}.pbr`).toBe(true);
   typed(['pack', RIG, '--out', join(dir, 'rig.pst')]);
+  // Julix's session has no network: the package is installed before it starts
+  typed(['package', 'add', 'julia', `https://github.com/paperboatlab/JulixBase.jl@${JULIXBASE}`, '--yes']);
 
   const page = await openFolder(launcher, await open('julix'), dir);
   await page.getByRole('treeitem', {name: 'play.jl'}).click();
   await page.locator('.cm-content').first().waitFor();
   await page.keyboard.press('F5');
-  // a new folder's first session installs its packages first
+  // a first session precompiles the package first
   await expect.poll(() => (existsSync(parity) ? readFileSync(parity, 'utf8') : ''), {timeout: 900_000}).not.toBe('');
   await shot(page, info);
   expect(readFileSync(parity, 'utf8')).toBe('301 true'); // 5 s at 60 samples a second, both ends

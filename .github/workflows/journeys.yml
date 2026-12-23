@@ -53,7 +53,7 @@ permissions:
   contents: read
 
 env:
-  EXAMPLES: 2b040113b23ea474e7248bb8d3b697b82d1c95fa  # paperboat-examples: the hub, the JulixPlot example, the decay model and the pantograph's record and replay flows (examples#117) they open
+  EXAMPLES: cdba6aaa966ff1f40288ae54676292a9ccb86dc0  # paperboat-examples: the hub, the JulixPlot example, the decay model and the pantograph's record and replay flows (examples#117) they open
 
 jobs:
   plan:
