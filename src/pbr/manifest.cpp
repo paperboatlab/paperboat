@@ -174,11 +174,17 @@ std::string toml_double(double x) {
   return s;
 }
 
-std::string dump_manifest(const Value& manifest, const Kind* kind) {
+namespace {
+
+// A manifest's text, the top level's keys `first` before every other.
+std::string dump(const Value& manifest, const Kind* kind, const std::vector<std::string>& first) {
   Dumper d;
   d.order = container_keys();
   auto& top = d.order[{}];
+  top.insert(top.begin(), first.begin(), first.end());
+  // the kind's own section: a manifest names it, a fragment of one is told by `kind`
   if (const Value* name = manifest.find("kind"); name && name->is_string()) top.push_back(name->as_string());
+  else if (kind) top.push_back(kind->name);
   if (kind) {
     for (const auto& [path, keys] : kind->keys) d.order[path] = keys;
     for (const auto& k : kind->inline_keys) d.inline_paths.insert({kind->name, k});
@@ -188,6 +194,12 @@ std::string dump_manifest(const Value& manifest, const Kind* kind) {
   for (const auto& l : d.lines) out += l + '\n';
   return out;
 }
+
+}  // namespace
+
+std::string dump_manifest(const Value& manifest, const Kind* kind) { return dump(manifest, kind, {}); }
+
+std::string dump_fragment(const Value& fragment, const Kind* kind) { return dump(fragment, kind, {"absent"}); }
 
 // ---- reading ----
 
