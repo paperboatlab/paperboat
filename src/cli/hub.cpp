@@ -663,6 +663,7 @@ struct HubInfo {
   bool missing = false;
   std::vector<std::string> conflicts;
   std::size_t notes = 0;
+  bool counted = false;  // its files were read (count_files): notes and conflicts say what is there
   bool not_hub = false;  // the folder is there and has no .paperboat/hub.toml: it isn't a hub
   std::string problem;   // not empty: the folder is there but its hub.toml can't be read (why)
   std::string notice;   // not empty: hub.toml isn't strict TOML, and what is done with it
@@ -785,6 +786,17 @@ std::vector<std::string> files_in(const fs::path& root) {
   return out;
 }
 
+// The hub's notes and conflict copies. It reads the name of every file the hub has, which takes a while in a large one, so
+// it is asked only for a hub whose counts are about to be shown: the list itself reads each hub's hub.toml and no more.
+void count_files(HubInfo& h) {
+  if (h.missing || h.not_hub || !h.problem.empty()) return;
+  for (const auto& f : files_in(h.path)) {
+    if (f.ends_with(".md")) ++h.notes;
+    if (is_conflict_copy(fs::path(f).filename().string())) h.conflicts.push_back(f);
+  }
+  h.counted = true;
+}
+
 std::vector<HubInfo> list_infos() {
   std::vector<HubInfo> out;
   for (const auto& k : load_known()) {
@@ -823,10 +835,6 @@ std::vector<HubInfo> list_infos() {
     h.name = cfg->name.empty() ? h.name : cfg->name;
     h.notice = cfg->notice;
     h.trusted = is_trusted(cfg->id.empty() ? k.id : cfg->id, k.path);
-    for (const auto& f : files_in(k.path)) {
-      if (f.ends_with(".md")) ++h.notes;
-      if (is_conflict_copy(fs::path(f).filename().string())) h.conflicts.push_back(f);
-    }
     out.push_back(std::move(h));
   }
   return out;
@@ -845,7 +853,8 @@ json info_json(const HubInfo& h) {
   if (h.missing || h.not_hub || !h.problem.empty()) j["missing"] = true;
   if (h.not_hub) j["notHub"] = true;
   else if (!h.problem.empty()) j["problem"] = h.problem;
-  if (!h.missing && !h.not_hub && h.problem.empty()) j["notes"] = h.notes, j["trusted"] = h.trusted;
+  if (!h.missing && !h.not_hub && h.problem.empty()) j["trusted"] = h.trusted;
+  if (h.counted) j["notes"] = h.notes;
   if (!h.notice.empty()) j["notice"] = h.notice;
   if (!h.conflicts.empty()) j["conflicts"] = h.conflicts;
   return j;
@@ -1348,7 +1357,7 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
 }
 
 int run_command(const std::string& id, const std::vector<std::string>& pos, const std::string& in_dir,
-                const std::string& limit_str, bool json_out) {
+                const std::string& limit_str, bool json_out, bool no_counts) {
   auto need = [&](std::size_t i, const std::string& what) -> std::string {
     if (i >= pos.size() || pos[i].empty()) throw HubError("which " + what + "? paperboat hub --help", 2);
     return pos[i];
@@ -1356,7 +1365,10 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
   const auto sync_state = [](const HubInfo& h) { return h.place == "local" ? std::string("on this computer") : place_label(h.place) + "'s app syncs it"; };
 
   if (id == "hub.list") {
-    const auto all = list_infos();
+    auto all = list_infos();
+    // --no-counts: for a list that shows none (the Launcher's)
+    if (!no_counts)
+      for (auto& h : all) count_files(h);
     if (json_out) {
       json out = json::array();
       for (const auto& h : all) out.push_back(info_json(h));
@@ -1382,8 +1394,9 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
   }
 
   if (id == "hub.show") {
-    const HubInfo h = find_hub(need(0, "hub"));
+    HubInfo h = find_hub(need(0, "hub"));
     need_hub(h);
+    count_files(h);
     std::size_t limit = 20;
     if (!limit_str.empty()) {
       try {
@@ -1467,12 +1480,13 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
   }
 
   if (id == "hub.rename") {
-    const HubInfo h = find_hub(need(0, "hub"));
+    HubInfo h = find_hub(need(0, "hub"));
     const std::string name = need(1, "name");
     need_hub(h);
     (void)set_setting(h, "name", name);
     const std::string now = trimmed(name);
     if (json_out) {
+      count_files(h);
       json out = info_json(h);
       out["name"] = now;
       std::cout << dump_json(out) << "\n";
@@ -1513,8 +1527,9 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
   }
 
   if (id == "hub.move") {
-    const HubInfo h = find_hub(need(0, "hub"));
+    HubInfo h = find_hub(need(0, "hub"));
     const fs::path to = fs::weakly_canonical(fs::absolute(need(1, "folder")));
+    if (json_out) count_files(h);  // before the folder moves
     if (h.missing) {
       // the folder was moved by hand: point the hub at where it is now
       const auto cfg = peek_hub(to);
@@ -1645,8 +1660,9 @@ std::vector<Listed> listed_hubs() {
   return out;
 }
 
-Listed listed_hub(const std::string& word) {
-  const HubInfo h = find_hub(word);
+Listed listed_hub(const std::string& word, bool counted) {
+  HubInfo h = find_hub(word);
+  if (counted) count_files(h);
   return {h.id, h.name, h.path, h.shown, info_json(h)};
 }
 

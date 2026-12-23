@@ -7547,6 +7547,43 @@ TEST_CASE("a hub.toml that isn't strict TOML but Malachite reads is read, and sa
   CHECK_FALSE(json::parse(cli({"hub", "show", "hlenient", "--json"}).stdout_text).contains("notice"));
 }
 
+TEST_CASE("hub list --no-counts reads no hub's files; a list or a hub that shows counts still has them", "[cli][hub-cli]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("counted", "Furuta Lab");
+  const HubFx other = make_hub("other", "Pendulum Bench");
+  put(h.dir / "fine.md", "x\n");
+  put(h.dir / "fine (conflicted copy).md", "x\n");
+
+  const auto quick = cli({"hub", "list", "--json", "--no-counts"});
+  INFO(quick.stderr_text);
+  REQUIRE(quick.ok());
+  const json q = json::parse(quick.stdout_text);
+  REQUIRE(q.size() == 2);
+  for (const auto& one : q) {
+    CHECK_FALSE(one.contains("notes"));
+    CHECK_FALSE(one.contains("conflicts"));
+    CHECK(one.contains("trusted"));  // what hub.toml and the list say is all there
+  }
+
+  const json full = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  const json& counted = full[0]["id"] == h.id ? full[0] : full[1];
+  CHECK(counted["notes"] == 2);
+  CHECK(counted["conflicts"].size() == 1);
+  CHECK_THAT(cli({"hub", "list"}).stdout_text, ContainsSubstring("1 conflict copy"));
+
+  // one hub named: its counts are read, as before
+  CHECK(json::parse(cli({"hub", "show", h.id, "--json"}).stdout_text)["conflicts"].size() == 1);
+  const json removal = json::parse(cli({"hub", "remove", h.id, "--dry-run", "--json"}).stdout_text);
+  CHECK(removal["hub"]["notes"] == 2);
+  CHECK(removal["hub"]["conflicts"].size() == 1);
+  const json renamed = json::parse(cli({"hub", "rename", h.id, "Furuta Rig", "--json"}).stdout_text);
+  CHECK(renamed["notes"] == 2);
+  CHECK(renamed["conflicts"].size() == 1);
+  const json moved = json::parse(cli({"hub", "move", h.id, (h.base / "moved").string(), "--json"}).stdout_text);
+  CHECK(moved["notes"] == 2);
+  CHECK(moved["conflicts"].size() == 1);
+}
+
 TEST_CASE("a registered folder that is there and has no hub settings isn't a hub; one that is gone is missing", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx old = make_hub("old-name", "Old Lab");    // a hub made before the settings moved to .paperboat/

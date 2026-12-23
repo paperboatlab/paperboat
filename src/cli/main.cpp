@@ -9515,7 +9515,7 @@ int with_report(Args& a, const Handler& run) {
 
 int hub_command(Args& a) {
   try {
-    return paperboat::hub::run_command(a.cmd->id, a.pos, a.get("--in"), a.get("--limit"), a.json_out);
+    return paperboat::hub::run_command(a.cmd->id, a.pos, a.get("--in"), a.get("--limit"), a.json_out, a.has("--no-counts"));
   } catch (const paperboat::hub::HubError& e) {
     throw Failure(e.what(), e.code, e.extra);
   }
@@ -9620,7 +9620,7 @@ std::pair<json, json> remove_brought(Args& a, std::set<std::string> names) {
 int hub_remove(Args& a) {
   const std::string word = need_arg(a, "hub");
   try {
-    const auto h = paperboat::hub::listed_hub(word);
+    const auto h = paperboat::hub::listed_hub(word, a.json_out);
     const Brought b = brought_by(h);
     const bool dry = a.has("--dry-run"), terminal = !a.json_out && ::isatty(0) && ::isatty(1);
     bool take = a.has("--yes");
