@@ -114,9 +114,10 @@ const around = (width: number) => width - Math.min(1060, width - 32) + 46;
 /** The Hubs dialog's first focus: the list's first key, or, folded in a narrow window, the bar that shows the list. */
 export const HUBS_FOCUS = '.hubs-ws .panel.side:not(.hidden) .tools .key, .hubs-ws .panel-slim';
 
-/** `over`: the window is over an app's (HubsOver), showing `over.app`, and the scope is that window's hub. "Use this hub", a double click and
+/** `over`: the window is over an app's (HubsOver), showing `over.app`, on the folder `over.path` if it is on one of this
+ *  computer, else the scope is that window's remote hub. "Use this hub", a double click and
  *  Enter then take that window to the hub chosen, and "Close hub" closes it there; the Launcher's own hub stays. */
-export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; over?: {app: string}}) {
+export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; over?: {app: string; path: string}}) {
   const {
     scope,
     localClient,
@@ -139,6 +140,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   );
 
   const [list, setList] = useState<HubInfo[] | null>(null);
+  const [listError, setListError] = useState('');
   const [pick, setPick] = useState<Selection | null>(() => {
     if (scope.kind === 'local') return {kind: 'local', id: scope.hub.id};
     if (scope.kind === 'remote') return {kind: 'remote', url: scope.hub.url};
@@ -156,20 +158,22 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const [connectOpen, setConnectOpen] = useState(false);
   const [openingFolder, setOpeningFolder] = useState(false);
   const [rev, setRev] = useState(0);
-  // over an app's window: that app's label, whether this computer has it, and the remote hub that does not share it
-  const [here, setHere] = useState<{label: string; installed: boolean} | null>(null);
+  // over an app's window: that app as `app list` names it, whether this computer has it, and the remote hub that does not
+  // share it. A name the list doesn't have is a remote page's own word: it is shown nowhere and goes into no command
+  const [here, setHere] = useState<{name?: string; label: string; installed: boolean} | null>(null);
   const [unshared, setUnshared] = useState('');
   useEffect(() => {
     if (!over) return;
     void localClient.query('app list').then(
       list => {
         const a = (list as {name: string; label?: string; installed?: unknown}[]).find(x => x.name === over.app);
-        setHere({label: a?.label ?? over.app, installed: Boolean(a?.installed)});
+        setHere({name: a?.name, label: a ? (a.label ?? a.name) : 'This app', installed: Boolean(a?.installed)});
       },
       () => {},
     );
   }, [localClient, over?.app, rev]);
   const notHere = here && !here.installed; // the window is on a remote hub, and this computer has no such app
+  const unlisted = notHere && !here.name;
   // the list folds to its slim bar when the view would get less than 420 px beside it, and then opens over the view
   const [hidden, setHidden] = useState<PanelsHidden>({hubs: false});
   const fit = usePanelFit({hidden, onHidden: setHidden, panels: {hubs: LIST}, main: 420, fixed: around});
@@ -184,6 +188,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const load = useCallback(
     () =>
       localClient.run('hub list').then(j => {
+        setListError(j.state === 'done' ? '' : (j.error ?? ''));
         if (j.state !== 'done') return;
         const rows = j.result as HubInfo[];
         setList(rows);
@@ -191,8 +196,13 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
           const activeRow = rows.find(r => r.id === scope.hub.id);
           setLocalHubMissing(Boolean(activeRow && gone(activeRow)));
         }
+        // over a window on a folder of this computer: that hub is the active and chosen one, now it is known
+        const on = scope.kind === 'none' && rows.find(r => r.path === over?.path);
+        if (!on) return;
+        setPick(p => p ?? {kind: 'local', id: on.id});
+        void connectLocal({id: on.id, name: on.name, path: on.path});
       }),
-    [localClient, scope, setLocalHubMissing],
+    [localClient, scope, setLocalHubMissing, connectLocal, over?.path],
   );
   useEffect(() => {
     void load();
@@ -205,7 +215,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const selectedRemote: RemoteHubConnection | undefined =
     pick?.kind === 'remote'
       ? savedRemoteHubs.find(r => r.url === pick.url)
-      : !selectedLocal && !list?.length
+      : !selectedLocal && !list?.length && (list || !over) // over a window, none is chosen until the list is in
         ? savedRemoteHubs[0]
         : undefined;
 
@@ -470,6 +480,17 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
         {...fit.panel('hubs')}
       >
         <div className="item-list">
+          {over && !list && (
+            <p className="empty-note">
+              {listError ? (
+                `Couldn't read the hubs: ${listError}`
+              ) : (
+                <>
+                  <Spinner size={12} /> reading the hubs
+                </>
+              )}
+            </p>
+          )}
           {list?.length === 0 && savedRemoteHubs.length === 0 && (
             <p className="empty-note">No hubs yet. Make one, add a folder, or connect to a remote hub.</p>
           )}
@@ -576,29 +597,32 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                 selectedLocal.place === 'local' ? 'this computer' : PLACE_NAMES[selectedLocal.place],
                 selectedLocal.shown,
                 ...(shown ? [`hub format ${shown.schema}`] : []),
+                ...(unlisted ? ['this app is not installed on this computer'] : []),
               ]}
             >
               {isLocalActive(selectedLocal) ? (
                 <Key size="sm" onClick={() => void (over ? goThere(selectedLocal.name, {kind: 'none'}) : disconnect())}>
                   {over ? 'Close hub' : 'Disconnect (use this machine)'}
                 </Key>
-              ) : notHere && !unusable(selectedLocal) ? (
-                <Key size="sm" kind="primary" onClick={() => void run(`app install ${over!.app}`, `Installing ${here.label}`)}>
+              ) : notHere && here.name && !unusable(selectedLocal) ? (
+                <Key size="sm" kind="primary" onClick={() => void run(`app install ${here.name}`, `Installing ${here.label}`)}>
                   Install {here.label}
                 </Key>
               ) : (
                 <Key
                   size="sm"
                   kind="primary"
-                  disabled={unusable(selectedLocal)}
+                  disabled={unusable(selectedLocal) || Boolean(unlisted)}
                   title={
-                    gone(selectedLocal)
-                      ? "Can't activate a hub whose folder is missing"
-                      : selectedLocal.notHub
-                        ? "Can't activate a folder that isn't a hub"
-                        : selectedLocal.problem
-                          ? "Can't activate a hub whose hub.toml can't be read"
-                          : undefined
+                    unlisted
+                      ? 'This app is not installed on this computer'
+                      : gone(selectedLocal)
+                        ? "Can't activate a hub whose folder is missing"
+                        : selectedLocal.notHub
+                          ? "Can't activate a folder that isn't a hub"
+                          : selectedLocal.problem
+                            ? "Can't activate a hub whose hub.toml can't be read"
+                            : undefined
                   }
                   onClick={() => void takeLocal(selectedLocal)}
                 >
@@ -830,7 +854,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
               const probe = remoteStatusFor(selectedRemote);
               const host = remoteHostLabel(selectedRemote.url);
               const active = isRemoteActive(selectedRemote);
-              const notShared = !active && unshared === selectedRemote.url ? `${here?.label ?? over?.app} isn't shared on this hub` : '';
+              const notShared = !active && unshared === selectedRemote.url ? `${here?.label ?? 'This app'} isn't shared on this hub` : '';
               // the hub in use goes by the Launcher's check; what only its overview ran into shows here too
               const trouble =
                 remoteTrouble(probe) ??

@@ -20,17 +20,28 @@ void Promise.all([
   bridge()
     .hubStateGet()
     .catch(() => emptyHubState()),
-]).then(async ([settings, hubState]) => {
-  const state = hubState as HubState;
-  createRoot(document.getElementById('root')!).render(
-    <StrictMode>
-      {query.has('over') ? (
-        <HubsOver settings={settings} state={await overState(query, state)} app={query.get('app') ?? ''} keys={query.get('keys')} />
-      ) : (
-        <HubScopeProvider initialState={state}>
-          <App settings={settings} />
-        </HubScopeProvider>
-      )}
-    </StrictMode>,
-  );
-});
+])
+  .then(([settings, hubState]) => {
+    const state = hubState as HubState;
+    createRoot(document.getElementById('root')!).render(
+      <StrictMode>
+        {query.has('over') ? (
+          <HubsOver
+            settings={settings}
+            state={overState(query, state)}
+            app={query.get('app') ?? ''}
+            path={query.get('path') ?? ''}
+            keys={query.get('keys')}
+          />
+        ) : (
+          <HubScopeProvider initialState={state}>
+            <App settings={settings} />
+          </HubScopeProvider>
+        )}
+      </StrictMode>,
+    );
+  })
+  .catch(e => {
+    if (!query.has('over')) throw e;
+    bridge().closeView(); // a page that can't draw leaves no view behind
+  });

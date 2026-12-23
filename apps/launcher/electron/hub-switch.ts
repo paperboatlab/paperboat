@@ -122,7 +122,8 @@ export function switching(x: Windows) {
     if (to.kind === 'remote') return x.savedHubs().some(h => h.url === to.url) ? null : 'The hub is no longer saved.';
     if (to.kind === 'none') return null;
     const local = await appOnThisComputer(x, app);
-    if (!local?.installed) return `${local?.label ?? app} is not installed on this computer.`;
+    // (a name `app list` doesn't know is a remote page's own word: it is not said back)
+    if (!local?.installed) return `${local ? (local.label ?? local.name) : 'This app'} is not installed on this computer.`;
     const hub = ((await x.cli(['hub', 'list'])) as ListedHub[]).find(h => h.path === to.path);
     if (!hub) return 'The hub is no longer on the list.';
     return hub.missing || hub.notHub || hub.problem ? `${hub.name} can't be opened: its folder isn't a hub that reads.` : null;

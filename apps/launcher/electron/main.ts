@@ -43,7 +43,7 @@ import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import {pbrHead} from '@paperboatlab/ui/pbr';
 import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
-import {closeHubsOver, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
+import {closeHubsOver, overDrawn, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
 import {mayAsk} from './permissions.ts';
@@ -816,6 +816,10 @@ ipcMain.handle('view:go', async (e, to: unknown): Promise<string | null> => {
     at = readTo(to);
   if (!w || !at) return null;
   return switches.to(w, at, () => closeHubsOver(w));
+});
+ipcMain.on('view:drawn', e => {
+  launcherOnly(e);
+  overDrawn(e.sender);
 });
 ipcMain.on('view:close', e => {
   launcherOnly(e);

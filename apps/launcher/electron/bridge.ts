@@ -38,6 +38,8 @@ export interface Bridge {
   reveal(path: string): void;
   /** The Hubs window over an app's window closes (its own page asks). */
   closeView(): void;
+  /** That page has drawn: the Launcher puts it over the app's window. */
+  viewDrawn(): void;
   /** The Hubs window over an app's window chose a hub, or none, for that window: null once its app is asked about
    *  unsaved work, else why it can't go there. */
   goToHub(to: {kind: 'local'; path: string} | {kind: 'remote'; url: string} | {kind: 'none'}): Promise<string | null>;

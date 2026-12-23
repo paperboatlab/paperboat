@@ -5,7 +5,7 @@
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
@@ -25,6 +25,10 @@ const env = {
 };
 const args = [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])];
 const cli = (...argv: string[]) => execFileSync(bin, argv, {env, timeout: 30_000}).toString();
+// the CLI the Launcher runs: its `hub list` waits, or fails, while a file says so
+const heldCli = join(home, 'held-cli'),
+  slowList = join(home, 'list-slow'),
+  failList = join(home, 'list-fail');
 
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -50,7 +54,9 @@ function demoApp() {
   writeFileSync(join(start, 'index.html'), PAGE(''));
   writeFileSync(
     join(home, 'data', 'apps.toml'),
-    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47450\n',
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47450\n' +
+      // listed, and not installed
+      '[[apps]]\nname = "bench"\nlabel = "Bench"\nrepo = "x/bench"\ndescription = "Bench app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47451\n',
   );
   // nothing is kept: one folder's server comes after another's on the same port
   writeFileSync(
@@ -147,7 +153,12 @@ test.beforeAll(async () => {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  app = await electron.launch({args, env});
+  writeFileSync(
+    heldCli,
+    `#!/bin/sh\nif [ "$1_$2" = hub_list ]; then\n  n=0; while [ -e '${slowList}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n  [ -e '${failList}' ] && { echo 'the disk does not answer' >&2; exit 1; }\nfi\nexec '${bin}' "$@"\n`,
+  );
+  chmodSync(heldCli, 0o755);
+  app = await electron.launch({args, env: {...env, PAPERBOAT_BIN: heldCli}});
   launcher = await app.firstWindow();
   for (const [id, name] of [
     ['srv1', 'Pump Study'],
@@ -163,6 +174,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  for (const f of [slowList, failList]) rmSync(f, {force: true});
   await closeLauncher(app);
   for (const argv of [
     ['app', 'stop', 'demo'],
@@ -202,7 +214,7 @@ test("a remote hub's window: its hub is active and chosen, the Launcher's chosen
   const before = await views(w);
   await click(w);
   const page = await opened();
-  expect(await views(w)).toBe(before + 1);
+  await expect.poll(() => views(w)).toBe(before + 1); // over the window once it has drawn
   await expect(page.locator('.detail-name')).toHaveText('Pump Study');
   await expect(page.locator('.detail-name-row [role="status"]')).toHaveText('active');
   await expect(page.locator('[aria-label="Remote hubs"]')).toContainText('active');
@@ -364,18 +376,88 @@ test("to a remote hub and back from one: a new window takes the old one's place,
   await start.close();
 });
 
-test('an app that is not on this computer is installed first: no "Use this hub", and nothing closes', async () => {
-  const w = await openWindow('/h/srv1/app/');
+test('an app this computer lacks is installed first: no "Use this hub", and nothing closes', async () => {
+  const w = await openWindow('/h/srv1/bench/');
   await click(w);
   const page = await opened();
   await row(page, 'Local', 'Furuta Lab').click();
-  await expect(page.getByRole('button', {name: 'Install app'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Install Bench'})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Use this hub'})).toHaveCount(0);
   await row(page, 'Local', 'Furuta Lab').dblclick();
   await settle(w);
   expect(over()).toBeDefined();
   await pressEscape(page);
   await gone();
+  await w.close();
+});
+
+test('a name no app list has, as a remote page can make one up: not installed, no key to install it, the name not said', async () => {
+  const w = await openWindow('/h/srv1/Sign-in-again/');
+  await click(w);
+  const page = await opened();
+  await row(page, 'Local', 'Furuta Lab').click();
+  await expect(page.getByText('this app is not installed on this computer')).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Use this hub'})).toBeDisabled();
+  await expect(page.getByRole('button', {name: /^Install/})).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('Sign-in-again');
+  await row(page, 'Local', 'Furuta Lab').dblclick();
+  await settle(w);
+  expect(over()).toBeDefined();
+  await pressEscape(page);
+  await gone();
+  await w.close();
+});
+
+test('a slow "hub list": the dialog is drawn at once and Escape closes it; the window\'s hub is marked when it answers', async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  writeFileSync(slowList, '');
+  await click(w);
+  let page = await opened();
+  await expect(page.getByText('reading the hubs')).toBeVisible();
+  await expect(page.locator('[aria-label="Remote hubs"]')).toContainText('Pump Study');
+  await expect(page.locator('.detail-name')).toHaveCount(0); // none is shown as chosen meanwhile
+  await pressEscape(page);
+  await gone();
+  await click(w);
+  page = await opened();
+  await expect(page.getByText('reading the hubs')).toBeVisible();
+  rmSync(slowList);
+  await expect(page.locator('.detail-name')).toHaveText('Furuta Lab');
+  await expect(page.locator('.detail-name-row [role="status"]')).toHaveText('active');
+  await expect(page.getByText('reading the hubs')).toHaveCount(0);
+  await pressEscape(page);
+  await gone();
+  await w.close();
+});
+
+test('a failing "hub list" is said in the dialog: the remote hubs are still there, and Escape closes it', async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  writeFileSync(failList, '');
+  await click(w);
+  const page = await opened();
+  await expect(page.getByText("Couldn't read the hubs: the disk does not answer")).toBeVisible();
+  await row(page, 'Remote', 'Pump Study').click();
+  await expect(page.getByRole('button', {name: 'Use this hub'})).toBeEnabled();
+  await pressEscape(page);
+  await gone();
+  rmSync(failList);
+  await w.close();
+});
+
+test('a page of the view that cannot load leaves nothing over the window, and the next click opens it', async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  const before = await views(w);
+  await app.evaluate(({session}) =>
+    session.defaultSession.webRequest.onBeforeRequest((d, done) => done({cancel: d.url.includes('over=')})),
+  );
+  await click(w);
+  await settle(w);
+  expect(await views(w)).toBe(before);
+  expect(over()).toBeUndefined();
+  await app.evaluate(({session}) => session.defaultSession.webRequest.onBeforeRequest(null));
+  await click(w);
+  await opened();
+  await expect.poll(() => views(w)).toBe(before + 1);
   await w.close();
 });
 
