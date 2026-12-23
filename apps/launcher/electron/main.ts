@@ -45,6 +45,7 @@ import {displayMediaGrant} from './displayMedia.ts';
 import {closeHubsOver, overDrawn, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
+import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
@@ -83,18 +84,8 @@ function transportForActiveHub(argv: readonly string[]) {
   }
   return cached;
 }
-// each page's streams, by its webContents and the stream's id there: a reload starts the page's ids again at 1, so what
-// the page it replaced followed stops then, never to feed the new page twice (QA of 0.6.0, N9: three toasts a change)
-const streams = new Map<string, () => void>();
+const streams = pageStreams();
 const followed = new Set<number>(); // the webContents whose streams stop when they navigate or go
-const streamKey = (sender: WebContents, id: number) => `${sender.id}:${id}`;
-const stopStreams = (contents: number) => {
-  for (const [key, stop] of streams)
-    if (key.startsWith(`${contents}:`)) {
-      stop();
-      streams.delete(key);
-    }
-};
 const launcherPage = join(__dirname, 'renderer', 'index.html');
 const appPages = new Set<number>(); // webContents ids of the apps' windows
 const remoteAppPages = new Map<number, RemoteHubConnection>(); // remote hub app windows (no local FS IPC): id → its hub
@@ -581,23 +572,20 @@ ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): 
 ipcMain.on('pb:stream', (e, id: number, argv: string[]) => {
   launcherOnly(e);
   const sender: WebContents = e.sender;
-  const key = streamKey(sender, id);
-  streams.get(key)?.(); // the page before a reload's, under the same id
-  const s = t.stream(argv, item => !sender.isDestroyed() && sender.send('pb:item', id, item));
-  streams.set(key, s.stop);
   const wid = sender.id;
+  streams.follow(
+    wid,
+    id,
+    t.stream(argv, item => !sender.isDestroyed() && sender.send('pb:item', id, item)),
+  );
   if (!followed.has(wid)) {
     followed.add(wid);
     // a reload or another page: what the page before followed stops with it
-    sender.on('did-navigate', () => stopStreams(wid));
-    sender.once('destroyed', () => (stopStreams(wid), followed.delete(wid)));
+    sender.on('did-navigate', () => streams.stopPage(wid));
+    sender.once('destroyed', () => (streams.stopPage(wid), followed.delete(wid)));
   }
 });
-ipcMain.on('pb:stop', (e, id: number) => {
-  const key = streamKey(e.sender, id);
-  streams.get(key)?.();
-  streams.delete(key);
-});
+ipcMain.on('pb:stop', (e, id: number) => streams.stop(e.sender.id, id));
 ipcMain.on('pb:window', (e, url: string, title: string) => {
   launcherOnly(e);
   const target = allowedAppWindowTarget(url, hubStateStore().read().remoteHubs);
