@@ -5,7 +5,7 @@ Raises index.toml's `serial` (past the last one, at least the time), which the s
 serial lower than one it has seen, so an old signed snapshot can't be replayed.
 
 Writes SHA256SUMS (one "<sha256>  <path>" line for index.toml and, in packages/ and packages-2/ (the folder a Paperboat
-up to 0.13.1 never reads) alike, each <name>/<version>.toml, each <name>/<version>/paperboat-package.toml (an entry a
+up to 0.14.0 never reads) alike, each <name>/<version>.toml, each <name>/<version>/paperboat-package.toml (an entry a
 Paperboat before 0.6.0 never reads) and each app's <name>/<version>/app.toml, sorted) and
 SHA256SUMS.sig, made with `ssh-keygen -Y sign -n paperboat-index` and the Ed25519 key: what paperboat checks against
 the key it has recorded for the index. A link anywhere in the index is refused. The index's CI runs this with its

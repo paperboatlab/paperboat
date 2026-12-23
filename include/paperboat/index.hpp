@@ -6,7 +6,7 @@
 //   packages/<name>/<version>/app.toml      beside an app's package (P9, pb#261): the app's app.toml, read before install.
 //                                           A folder, so 0.5.0 (which reads every packages/<name>/*.toml) never sees it (QA N11)
 //   packages-2/<name>/<version>/…           a second folder, read the same way beside packages/: a Paperboat that reads only
-//                                           packages/ (0.13.1 and before) never sees what is there, and says nothing of it
+//                                           packages/ (0.14.0 and before) never sees what is there, and says nothing of it
 // Several indexes are read together; the platform's default one is only an entry in a list. Nothing here knows where
 // an index lives. A signed index's SHA256SUMS.sig is checked by the CLI, against the key it recorded (load_index's
 // `signature_checked`).
