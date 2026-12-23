@@ -46,4 +46,12 @@ struct Import {
 void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std::filesystem::path& target,
                 const Import& options = {}, Form form = Form::zip);
 
+// A results file at `target` of the results file OpenModelica (`_res.mat`) or Dymola (`dsres.mat`) writes: MATLAB v4,
+// each variable over time a signal (`x[1]`, `x[2]`, … one signal of that shape), each constant a parameter. `init`, when
+// not empty, is OpenModelica's `_init.xml`, which says of each variable its type, unit, description and variability:
+// parameters and constants go to parameters.csv, discrete ones to a `changes` table, and the initial values of states
+// beside them. Error for a file that is neither, or is cut short; then nothing is written.
+void import_dsres(std::string_view mat, std::string_view init, const std::filesystem::path& target,
+                  const Import& options = {}, Form form = Form::zip);
+
 }  // namespace paperboat::pbr
