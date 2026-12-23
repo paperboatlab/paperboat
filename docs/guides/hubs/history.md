@@ -2,6 +2,10 @@
 
 Use this when a file, or the whole hub, should be as it was before.
 
+## Before you start
+
+Versions are recorded by Malachite. A change made while it did not have the hub open goes into the next version Malachite records.
+
 ## Steps
 
 1. Open the Hubs window (the hub pill) and choose the hub.
@@ -26,7 +30,7 @@ The files are as they were. The version you left stays in the history, so you ca
 
 ## If it doesn't work
 
-The newest version has no **Restore…**: it is what you have now. Versions older than the hub keeps are gone ([Change a hub's settings](settings.md)).
+An empty list means Malachite has not yet recorded a version. The newest version has no **Restore…**: it is what you have now. Versions older than the hub keeps are gone ([Change a hub's settings](settings.md)).
 
 ## See also
 

@@ -10,7 +10,7 @@ Hubs come with Malachite: install it first ([Install an app](../install/add-an-a
 
 1. Open the Launcher and click the hub pill at the top.
 2. Press **New hub…**.
-3. Type a name and confirm.
+3. Type a name and press **Create**.
 
 ## What you see when it worked
 

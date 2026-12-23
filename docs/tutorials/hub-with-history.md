@@ -1,27 +1,28 @@
 # A hub with history
 
-In this tutorial you make a hub, write a script in it, change the script and get the old one back. It takes about ten minutes. You need Malachite and Julix installed.
+In this tutorial you make a hub, write a note in it, change the note and get the old one back. It takes about ten minutes. You need Malachite installed: it is the app that records a hub's versions.
 
 ## Make the hub
 
-1. In the Launcher, click the hub pill and press **New hub…**.
-2. Name it `Tank study` and press **Use this hub**.
-3. On the Julix card, press **Open**. Julix opens on the hub.
+1. In the Launcher, click the hub pill at the top. The Hubs window opens.
+2. Press **New hub…**, type `Tank study` and press **Create**.
+3. Press **Use this hub**.
+4. On the Malachite card, press **Open**.
 
-## Write and change a script
+## Write and change a note
 
-1. Press {kbd}`Ctrl N` for a new script.
-2. Type `level = [1 - exp(-t / 3) for t in 0:10]` and press {kbd}`Ctrl S`.
-3. Wait a moment, then change `3` to `8` and press {kbd}`Ctrl S` again.
+1. Press {kbd}`Ctrl N`, type `levels` as the **Name** and press **Create**.
+2. Type `Time constant: 3` and press {kbd}`Ctrl S`. This saves the note and records a version.
+3. Change `3` to `8` and press {kbd}`Ctrl S` again.
 
 ## Get the old one back
 
-1. In the Launcher, open the Hubs window and choose `Tank study`.
-2. Open **History**.
-3. Type the script's path in **Only this file or folder…**.
-4. Press **Restore…** on the older version and confirm.
+1. In the Launcher, click the hub pill and choose `Tank study`.
+2. Open the **History** tab.
+3. Type `levels.md` in **Only this file or folder…**.
+4. On the second version from the top, press **Restore…**, then **Restore**.
 
-The script has `3` again. The version with `8` stays in the history.
+The note says `3` again. The version with `8` stays in the history.
 
 ## What you made
 
@@ -30,4 +31,5 @@ A hub in `~/Documents/paperboat` whose history lets you go back. Its **Overview*
 ## See also
 
 - [Hubs](../concepts/hubs.md)
+- [Go back to an earlier version](../guides/hubs/history.md)
 - [Change a hub's settings](../guides/hubs/settings.md)
