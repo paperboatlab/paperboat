@@ -6,9 +6,9 @@
 //   paperboat::pbrd::Service s;
 //   auto r = s.handle({.method = "GET", .route = "head", .query = {{"root", "r1"}, {"path", "runs/x.pbr"}}});
 //
-// It serves reading (api.md 2.1, 2.2, 2.8, the roots of 1.2 and the limits of 6) and writing a file as it is made
-// (2.3). A route that changes a saved file keeps its guards (Paperboat-Pbr, a read-only root, If-Match) and answers
-// 501 until it is built.
+// It serves reading (api.md 2.1, 2.2, 2.8, the roots of 1.2 and the limits of 6), writing a file as it is made (2.3)
+// and changing a saved one (2.4). A route that is not built yet keeps its guards (Paperboat-Pbr, a read-only root) and
+// answers 501.
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -93,7 +93,15 @@ struct AwakeClock {
   static time_point now() noexcept;
 };
 
-class Writes;  // the files being written (writes.hpp)
+// What a change's mark says of its writer besides the service itself (container.md 2.8): the person and the time.
+// Empty, they are this computer's user@host and its clock.
+struct Stamp {
+  std::string by = {};
+  std::string at = {};  // RFC 3339 in UTC
+};
+
+class Writes;   // the files being written (writes.hpp)
+class Changes;  // the changes to saved files (changes.hpp)
 
 class Service {
  public:
@@ -106,6 +114,7 @@ class Service {
   std::string add_root(const std::filesystem::path& dir, bool write = false,
                        std::vector<std::string> readonly_paths = {});
   void drop_root(const std::string& id);
+  void stamp(Stamp s);  // the tests give their cases' own
 
   // Files started and not finished: paperboatd does not retire while there is one. expire() leaves those nobody fed
   // for ten minutes as stopped; the helper calls it as time goes by.
@@ -125,6 +134,8 @@ class Service {
   int next_root_ = 0;
   std::string instance_;  // told apart from the roots of an earlier helper: ids carry it
   std::unique_ptr<Writes> writes_;
+  std::unique_ptr<Changes> changes_;
+  Stamp stamp_;
 };
 
 // The kinds registry's files as JSON (api.md 5): GET kinds' entries, in the registry's order.

@@ -1,4 +1,5 @@
 // The pbr service's routes (docs/pbr/api.md): reading. Every answer is built here, whoever carries it.
+#include "changes.hpp"
 #include "shared.hpp"
 #include "writes.hpp"
 
@@ -84,6 +85,8 @@ ojson i64_json(std::int64_t i) {
   return std::to_string(i);
 }
 
+}  // namespace
+
 ojson value_json(const Value& v) {
   switch (v.type()) {
     case Value::Type::boolean: return v.as_bool();
@@ -104,6 +107,8 @@ ojson value_json(const Value& v) {
   }
   return nullptr;
 }
+
+namespace {
 
 ojson datum_json(const pbr::Datum& d) {
   if (const auto* x = std::get_if<double>(&d)) return double_json(*x);
@@ -247,6 +252,7 @@ bool under(const std::string& path, const std::vector<std::string>& dirs) {
 namespace {
 
 void map_library_error(const std::exception& e) {
+  if (dynamic_cast<const pbr::Conflict*>(&e)) throw ApiError(409, "conflict", e.what());
   if (const auto* r = dynamic_cast<const pbr::Refused*>(&e)) {
     if (r->reason == "version") throw ApiError(422, "version", r->what());
     throw ApiError(422, "invalid", r->reason + ": " + r->what(), r->path);
@@ -304,7 +310,7 @@ class Bounded : public pbr::Stream {
 };
 
 std::unique_ptr<pbr::Stream> open_part(const pbr::Container& c, const std::string& part, const Limits& limits) {
-  if (!c.has(part)) missing("no part " + part, part);
+  if (!c.has(part)) missing("no part " + part);
   std::uint64_t most = UINT64_MAX;
   if (const auto packed = c.packed(part)) most = std::max<std::uint64_t>(*packed, 1) * limits.inflate_ratio;
   if (part == pbr::kManifest) most = limits.manifest_bytes;
@@ -338,7 +344,11 @@ std::string source_state_of(const Root& root, const Value& src, const Limits& li
   }
 }
 
+}  // namespace
+
 std::string etag(const pbr::Container& c) { return "sha256:" + pbr::sha256_hex(c.read(std::string(pbr::kManifest))); }
+
+namespace {
 
 std::uint64_t bytes_on_disk(const fs::path& at) {
   if (!fs::is_directory(at)) return fs::file_size(at);
@@ -403,14 +413,14 @@ std::string state_word(const pbr::Container& c) {
 
 bool is_results(const pbr::Container& c) { return c.opens == pbr::Opens::kind && c.kind == "results"; }
 
+}  // namespace
+
 [[noreturn]] void not_kind(const pbr::Container& c) {
   const std::string app = c.manifest.find("origin") ? c.manifest.at("origin").string_or("app") : std::string();
   throw ApiError(422, "version",
                  "a " + c.kind + " " + c.kind_version + " file: this service reads it as a container only" +
                      (app.empty() ? std::string() : "; open it in " + app));
 }
-
-}  // namespace
 
 ojson head_json(const File& f, bool live) {
   const pbr::Container& c = *f.c;
@@ -650,7 +660,8 @@ AwakeClock::time_point AwakeClock::now() noexcept {
 
 void Service::expire(AwakeClock::time_point now) { writes_->expire(now); }
 
-Service::Service(std::string version) : version_(std::move(version)), writes_(std::make_unique<Writes>()) {
+Service::Service(std::string version)
+    : version_(std::move(version)), writes_(std::make_unique<Writes>()), changes_(std::make_unique<Changes>()) {
   std::random_device entropy;
   char nonce[9];
   std::snprintf(nonce, sizeof nonce, "%08x", entropy());
@@ -667,6 +678,11 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
   const std::string id = "r" + instance_ + "-" + std::to_string(++next_root_);
   roots_[id] = {id, real, write, std::move(readonly_paths)};
   return id;
+}
+
+void Service::stamp(Stamp s) {
+  std::lock_guard lock(mutex_);
+  stamp_ = std::move(s);
 }
 
 void Service::drop_root(const std::string& id) {
@@ -800,17 +816,20 @@ Response Service::route(const Request& r) {
       (void)resolve(rt, target, limits_.path_bytes, false);
       if (under(target, rt.readonly_paths)) throw ApiError(403, "refused", target + " is in a read-only path");
     }
-    if (const auto im = r.headers.find("if-match"); im != r.headers.end() && !query(r, "path").empty()) {
-      const File f = open_file(rt, query(r, "path"), limits_);
-      if (im->second != "\"" + etag(*f.c) + "\"" && im->second != etag(*f.c))
-        throw ApiError(412, "hash", query(r, "path") + " changed since it was read");
-    }
     if (m == "POST" && route == "write") {
       if (body.is_null()) parse_body();  // a path= in the query is not the body's
       return writes_->start(rt, query(r, "root"), body, limits_);
     }
     if (route.starts_with("write/")) return writes_->feed(rt, r, limits_);
-    throw ApiError(501, "refused", m + " " + route + " is not served yet (paperboat#588)");
+    if (route == "file" || route == "edit" || route == "undo" || route == "subset") {
+      Stamp as;
+      {
+        std::lock_guard lock(mutex_);
+        as = stamp_;
+      }
+      return changes_->handle(rt, r, limits_, as, version_, *writes_);
+    }
+    throw ApiError(501, "refused", m + " " + route + " is not served yet (paperboat#589)");
   }
 
   if (route == "heads" && m == "POST") {
@@ -1071,7 +1090,7 @@ Response Service::route(const Request& r) {
 
   if (route == "part") {
     const std::string part = required(r, "part");
-    if (!c.has(part)) missing("no part " + part, part);
+    if (!c.has(part)) missing("no part " + part);
     const auto it = c.parts.find(part);
     const std::string type = it != c.parts.end() && it->second.listed && !it->second.type.empty()
                                  ? it->second.type
@@ -1300,7 +1319,7 @@ Response Service::route(const Request& r) {
     const std::string part = required(r, "part");
     if (part != "events.csv" && part != "parameters.csv" && part != "log.csv")
       invalid("records are of events.csv, parameters.csv or log.csv");
-    if (!c.has(part)) missing("no part " + part, part);
+    if (!c.has(part)) missing("no part " + part);
     const std::uint64_t offset = query(r, "offset").empty() ? 0 : count(query(r, "offset"), "offset");
     const std::uint64_t asked = query(r, "limit").empty() ? 1000 : count(query(r, "limit"), "limit");
     if (asked == 0) invalid("limit is at least 1");
