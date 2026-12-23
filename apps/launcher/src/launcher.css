@@ -136,6 +136,8 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .hub-ver time { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .hub-ver small { display: block; font-size: var(--size-2xs); color: var(--text-muted); }
 .hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
+/* a hub's name has no tags under it; the row stays away unless it warns */
+.hubs-ws .detail-tags:empty { display: none; }
 /* the Hubs window, an app window's shell (the kit's .frame): the dialog's head is the bar, the hub list a side panel flat on the
    frame, and the hub's view the one panel in the bay (the well), its tabs in the panel's head */
 .dialog.tall.hubs-dialog { width: min(1060px, calc(100vw / var(--page-zoom, 1) - 32px)); height: min(780px, calc(100vh / var(--page-zoom, 1) - 64px)); overflow: hidden; }

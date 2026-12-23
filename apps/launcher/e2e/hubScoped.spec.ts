@@ -337,6 +337,14 @@ test('Hub Manager opens from pill and --hubs, shows #732 Overview in light & dar
   await expect.poll(() => app.evaluate(() => (globalThis as {openedFolders?: string[]}).openedFolders)).toEqual([hubA]);
   expect(await app.evaluate(() => (globalThis as {revealed?: string[]}).revealed)).toEqual([]);
 
+  // Location holds the hub's size and format: no strip of counts, no tags under the name
+  const facts = dialog.locator('.facts2').first();
+  await expect(facts).toContainText(/On disk\s*\d/);
+  await expect(facts.locator('dt', {hasText: 'Format'})).toHaveAttribute('title', "The layout of the hub's folder");
+  await expect(dialog.locator('.pb-hub-stats')).toHaveCount(0);
+  await expect(dialog.locator('.detail-head .detail-tags')).toHaveText('');
+  await expect(dialog.getByText(/^\d+ hubs$/).first()).toBeVisible();
+
   // Verify HubOverview pie chart & 5-category legend + newest-first recent modifications.
   const overview = dialog.locator('.pb-hub-overview');
   await expect(overview.getByRole('region', {name: 'File types'})).toBeVisible();
@@ -640,10 +648,10 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await page.keyboard.press('Alt+4');
   await expect(page.locator('.phead')).toContainText('Pump Study');
 
-  // 5. Console page: shows `<name> · local` badge and `PAPERBOAT_ACTIVE_HUB=<hub.path>` and executes hub-scoped CLI.
+  // 5. Console page: no head of its own (the hub's name stands in the top bar), and commands run in the hub.
   await page.keyboard.press('Alt+5');
-  await expect(page.locator('.phead')).toContainText('Pump Study · local');
-  await expect(page.locator('.phead')).toContainText(`PAPERBOAT_ACTIVE_HUB=${hubA}`);
+  await expect(page.locator('.console .screen')).toBeVisible();
+  await expect(page.locator('.console .phead')).toHaveCount(0);
   const cmdInput = page.getByRole('textbox', {name: 'Command'});
   await cmdInput.fill('package status --json');
   await cmdInput.press('Enter');
@@ -738,6 +746,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
 
   // Console page runs allowlisted remote command and blocks disallowed command.
   await page.keyboard.press('Alt+5');
+  await expect(page.locator('.console .phead')).toHaveText('Only commands that read work here');
   const cmdInput = page.getByRole('textbox', {name: 'Command'});
   await cmdInput.fill('hub show');
   await cmdInput.press('Enter');
