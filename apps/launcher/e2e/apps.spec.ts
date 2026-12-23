@@ -162,6 +162,10 @@ test('cards name their source and show their own or a generic app icon', async (
   await expect(mine).toContainText('updates with git, not the index');
   await expect(mine.locator('.af')).toContainText('Version'); // its Version row stays: your checkout
   await expect(mine.locator('.af')).toContainText('your checkout');
+  // an app with no release yet says it once, in its tag: no Version row says it again
+  const julix = page.locator('.acard.app-julix');
+  await expect(julix.getByText('no release yet')).toHaveCount(1);
+  await expect(julix.locator('.af')).not.toContainText('Version');
   // the cards are the whole page: no strip of counts over them
   await expect(page.locator('.acard')).toHaveCount(9);
   await expect(page.locator('.phead')).toHaveCount(0);
