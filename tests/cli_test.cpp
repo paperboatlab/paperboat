@@ -1159,6 +1159,46 @@ TEST_CASE("app list keeps GitHub's releases: a 304 renews them, a failed ask lea
   fs::remove_all(kHome);
 }
 
+// pb#206: the token's header was a file in the runtime folder, left there by a command killed while it asked GitHub. A
+// stand-in GitHub that writes down the header and never answers; the command is stopped (Ctrl-C) while it waits.
+TEST_CASE("a command killed while it asks GitHub leaves no token in any file (pb#206)", "[cli]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data", stub = kHome / "github-silent.py", port = kHome / "port", asked = kHome / "asked";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\n";
+  std::ofstream(data / "indexes.toml") << "";
+  std::ofstream(stub) << "import http.server, os, socketserver, sys, time\n" NO_LOOKUP_SERVER
+                         "def put(path, text): open(path + '.new', 'w').write(text); os.rename(path + '.new', path)\n"
+                         "class H(http.server.BaseHTTPRequestHandler):\n"
+                         "  def do_GET(self):\n"
+                         "    put(sys.argv[2], self.headers.get('Authorization') or '')\n"
+                         "    time.sleep(60)\n"
+                         "s = NoLookupServer(('127.0.0.1', 0), H)\n"
+                         "put(sys.argv[1], str(s.server_address[1]))\n"
+                         "s.serve_forever()\n";
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", stub.string(), port.string(), asked.string()})};
+  const auto wait_for_file = [](const fs::path& f) {
+    for (int i = 0; i < 200 && !fs::exists(f); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    REQUIRE(fs::exists(f));
+  };
+  wait_for_file(port);
+  const std::string api = "http://127.0.0.1:" + slurp(port);
+  const int command = ProcessRunner::run_detached({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "app", "list"}, {},
+                                                  {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_DATA_DIR", data.string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", api}, {"PAPERBOAT_GITHUB_TOKEN_API", api}, {"GITHUB_TOKEN", "t0ken"}});
+  wait_for_file(asked);
+  CHECK(slurp(asked) == "Bearer t0ken");  // the token still goes to GitHub
+  ProcessRunner::kill_pid(command, SIGINT);
+  for (const auto& f : fs::recursive_directory_iterator(kHome))
+    if (f.is_regular_file() && f.path() != asked) {
+      INFO(f.path().string());
+      CHECK(slurp(f.path()).find("t0ken") == std::string::npos);
+    }
+  fs::remove_all(kHome);
+}
+
 // The Launcher asks again on open and on Check for update (`app list --refresh`, paperboat#599): a release published since
 // the last ask shows at once, a 304 to the kept ETag keeps the list, and GitHub out of reach or at its limit leaves the
 // kept list. A poll (no flag) keeps taking the list that is under an hour old. GitHub is a stub server whose releases are
