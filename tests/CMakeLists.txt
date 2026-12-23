@@ -66,30 +66,44 @@ if(TARGET paperboat_module_host)
 endif()
 
 # paperboat-station (pb#301) as Simplicial runs it: the test station's module and hungry's, built from the pinned SDK
-# (scripts/station_host_sdk.sh), given as PAPERBOAT_TEST_STATION_MODULE, PAPERBOAT_TEST_HUNGRY_MODULE, PAPERBOAT_TEST_NAN_MODULE and
-# PAPERBOAT_TEST_FILES_MODULE
+# (scripts/station_host_sdk.sh), the page-data station with From series blocks, and the test station as two released
+# Simplicials built it (station ABI 2, and ABI 3 before pb_page_data), given as PAPERBOAT_TEST_*_MODULE
 if(TARGET paperboat-station)
   set(PAPERBOAT_TEST_STATION_MODULE "" CACHE FILEPATH "Simplicial's test station (engine/tests/module-station) as station.wasm")
   set(PAPERBOAT_TEST_STATION_DESCRIPTOR "" CACHE FILEPATH "Simplicial's test station's descriptor.toml")
+  set(PAPERBOAT_TEST_ABI2_MODULE "" CACHE FILEPATH "Released ABI 2 module for page compatibility tests")
+  set(PAPERBOAT_TEST_ABI2_DESCRIPTOR "" CACHE FILEPATH "Released ABI 2 module descriptor")
   set(PAPERBOAT_TEST_HUNGRY_MODULE "" CACHE FILEPATH "tests/station-host/hungry as station.wasm")
   set(PAPERBOAT_TEST_NAN_MODULE "" CACHE FILEPATH "tests/station-host/nan as station.wasm")
   set(PAPERBOAT_TEST_FILES_MODULE "" CACHE FILEPATH "tests/station-host/files as station.wasm")
-  if(PAPERBOAT_TEST_STATION_MODULE AND PAPERBOAT_TEST_HUNGRY_MODULE AND PAPERBOAT_TEST_NAN_MODULE AND PAPERBOAT_TEST_FILES_MODULE)
+  set(PAPERBOAT_TEST_PAGE_DATA_MODULE "" CACHE FILEPATH "tests/station-host/page-data as station.wasm")
+  set(PAPERBOAT_TEST_ABI3_MODULE "" CACHE FILEPATH "Released ABI 3 module without page data exports")
+  set(PAPERBOAT_TEST_ABI3_DESCRIPTOR "" CACHE FILEPATH "Released ABI 3 module descriptor")
+  if(PAPERBOAT_TEST_STATION_MODULE AND PAPERBOAT_TEST_HUNGRY_MODULE AND PAPERBOAT_TEST_NAN_MODULE AND PAPERBOAT_TEST_FILES_MODULE
+     AND PAPERBOAT_TEST_PAGE_DATA_MODULE AND PAPERBOAT_TEST_ABI2_MODULE AND PAPERBOAT_TEST_ABI3_MODULE)
     # the host as a process, and its page in this process (what reaches the Records sink)
     add_executable(paperboat_station_host_tests station_host_test.cpp ${PROJECT_SOURCE_DIR}/src/station/module_page.cpp)
-    target_include_directories(paperboat_station_host_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/station)
+    # Keep the SDK's PBR headers ahead of Paperboat's newer PBR headers. The SDK links its pinned PBR library.
+    target_include_directories(paperboat_station_host_tests BEFORE PRIVATE
+      "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}" ${PROJECT_SOURCE_DIR}/src/station)
     target_link_libraries(paperboat_station_host_tests PRIVATE paperboat::runtime paperboat::module_host paperboat::core ixwebsocket::ixwebsocket
                           nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
     target_compile_definitions(paperboat_station_host_tests PRIVATE
       PAPERBOAT_STATION_BIN="$<TARGET_FILE:paperboat-station>"
       PAPERBOAT_TEST_STATION_MODULE="${PAPERBOAT_TEST_STATION_MODULE}"
       PAPERBOAT_TEST_STATION_DESCRIPTOR="${PAPERBOAT_TEST_STATION_DESCRIPTOR}"
+      PAPERBOAT_TEST_ABI2_MODULE="${PAPERBOAT_TEST_ABI2_MODULE}"
+      PAPERBOAT_TEST_ABI2_DESCRIPTOR="${PAPERBOAT_TEST_ABI2_DESCRIPTOR}"
       PAPERBOAT_TEST_HUNGRY_MODULE="${PAPERBOAT_TEST_HUNGRY_MODULE}"
       PAPERBOAT_TEST_HUNGRY_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/hungry/descriptor.toml"
       PAPERBOAT_TEST_NAN_MODULE="${PAPERBOAT_TEST_NAN_MODULE}"
       PAPERBOAT_TEST_NAN_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/nan/descriptor.toml"
       PAPERBOAT_TEST_FILES_MODULE="${PAPERBOAT_TEST_FILES_MODULE}"
-      PAPERBOAT_TEST_FILES_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/files/descriptor.toml")
+      PAPERBOAT_TEST_FILES_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/files/descriptor.toml"
+      PAPERBOAT_TEST_PAGE_DATA_MODULE="${PAPERBOAT_TEST_PAGE_DATA_MODULE}"
+      PAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/page-data/descriptor.toml"
+      PAPERBOAT_TEST_ABI3_MODULE="${PAPERBOAT_TEST_ABI3_MODULE}"
+      PAPERBOAT_TEST_ABI3_DESCRIPTOR="${PAPERBOAT_TEST_ABI3_DESCRIPTOR}")
     add_dependencies(paperboat_station_host_tests paperboat-station)
     catch_discover_tests(paperboat_station_host_tests PROPERTIES LABELS station-host)
   endif()
