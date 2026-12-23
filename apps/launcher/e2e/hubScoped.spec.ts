@@ -10,7 +10,7 @@
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import {createRequire} from 'node:module';
 import type {AddressInfo} from 'node:net';
@@ -583,7 +583,10 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await expect(page.locator('.phead')).toContainText('Pump Study · local');
   await page.locator('.acard.app-demo').getByRole('button', {name: 'Open'}).click();
   const appWin = await app.waitForEvent('window');
-  await expect(page.locator('.detail-card', {hasText: 'Active sessions'})).toContainText(hubA.replace(/^\/home\/[^/]+/, '~'));
+  // its row has no folder while a hub is open: every session listed is in that hub
+  await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody tr')).toHaveCount(1);
+  const open = JSON.parse(cli('session', 'list', '--json')) as {project: string}[];
+  expect(open.map(s => realpathSync(s.project))).toContain(realpathSync(hubA));
   await appWin.close();
 
   // 2. Stations page: shows Pump Study's `.pst` (`pump`) + create/rename/delete `.pst` file-wise.
@@ -704,6 +707,10 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   // Stations page shows remote built-in + remote `.pst` station (`remote-rig`).
   await page.keyboard.press('Alt+2');
   await expect(page.getByRole('listbox', {name: 'Stations'})).toContainText('remote-rig');
+  // a built-in station of the server's: no folder of its own to name, and no address on the server's loopback
+  await page.getByRole('listbox', {name: 'Stations'}).locator('.item-row', {hasText: 'oscillator'}).click();
+  await expect(page.locator('.bay .detail-name')).toHaveText('oscillator');
+  await expect(page.locator('.bay')).not.toContainText(/builtin:|ws:\/\/|Location/);
 
   // Packages page shows remote `srvpkg` read-only.
   await page.keyboard.press('Alt+3');
@@ -713,6 +720,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   // Runtimes page shows remote lease `srv-lease-1`.
   await page.keyboard.press('Alt+4');
   await expect(page.locator('.detail-card', {hasText: 'Running now'})).toContainText('malachite');
+  await expect(page.locator('.held .owner small')).toHaveText('2 m'); // never ". · 2 m": the hub's own folder says nothing
 
   // Console page runs allowlisted remote command and blocks disallowed command.
   await page.keyboard.press('Alt+5');

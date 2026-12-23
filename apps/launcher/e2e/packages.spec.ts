@@ -220,6 +220,18 @@ const answer = (...paths: string[]) =>
     dialog.showOpenDialog = (async () => ({canceled: false, filePaths: [queue.shift()!]})) as typeof dialog.showOpenDialog;
   }, paths);
 
+test('Install from Git or disk…: a .pbpkg is chosen with the file dialog, not typed', async () => {
+  await page.getByRole('button', {name: 'Packages', exact: true}).click();
+  await page.getByRole('button', {name: 'Install from Git or disk…'}).click();
+  const d = page.getByRole('dialog', {name: 'Install from Git or disk'});
+  await answer(join(home, 'tools.pbpkg'));
+  await d.getByRole('button', {name: 'Choose a file…'}).click();
+  await expect(d.getByRole('textbox', {name: 'Folder, file or Git URL'})).toHaveValue(join(home, 'tools.pbpkg'));
+  // the two keys leave the path its own line
+  expect((await d.getByRole('textbox', {name: 'Folder, file or Git URL'}).boundingBox())!.width).toBeGreaterThan(300);
+  await d.getByRole('button', {name: 'Cancel'}).click();
+});
+
 test("Make a package…: a folder's selected files, preview, output and save", async () => {
   const work = join(home, 'work'),
     made = join(home, 'made');

@@ -746,6 +746,15 @@ function InstallFrom({run, onClose}: {run: (line: string, title: string) => Prom
         <Key
           onClick={() =>
             void bridge()
+              .pickFile(['pbpkg'], 'A package file')
+              .then(f => f && setFrom(f))
+          }
+        >
+          Choose a file…
+        </Key>
+        <Key
+          onClick={() =>
+            void bridge()
               .pickFolder('A package folder')
               .then(d => d && setFrom(d))
           }

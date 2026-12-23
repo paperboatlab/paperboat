@@ -247,9 +247,9 @@ export function Apps({
                   <thead>
                     <tr>
                       <th>Session</th>
-                      <th>Folder</th>
+                      {/* with a hub open every session is in it; a row is a running one, so no State */}
+                      {scope.kind === 'none' && <th>Folder</th>}
                       <th>Address</th>
-                      <th>State</th>
                       <th></th>
                     </tr>
                   </thead>
@@ -265,13 +265,8 @@ export function Apps({
                             </span>
                           </div>
                         </td>
-                        <td className="mono">{home(s.project)}</td>
+                        {scope.kind === 'none' && <td className="mono folder">{home(s.project)}</td>}
                         <td className="mono">{s.url}</td>
-                        <td>
-                          <span className={`app-${s.app}`}>
-                            <Pill state="live" label="running" />
-                          </span>
-                        </td>
                         <td>
                           <div className="acts">
                             <Key size="sm" onClick={() => void again(s)}>
