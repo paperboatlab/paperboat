@@ -1123,6 +1123,17 @@
       "fix": "Remove the link, so the build makes a folder or file of its own, or build to a folder of yours with --to."
     },
     {
+      "id": "paperboat.msg.outside-station",
+      "level": "error",
+      "from": "server",
+      "title": "{file} is outside the station's folder: a module build takes files of that folder alone",
+      "params": {
+        "file": "the file, as station.toml names it"
+      },
+      "meaning": "station.toml names a descriptor that isn't in the station's folder: an absolute path, or one that goes up out of it.",
+      "fix": "Put the descriptor in the station's folder, and name it from there."
+    },
+    {
       "id": "paperboat.msg.cant-copy-sources",
       "level": "error",
       "from": "server",

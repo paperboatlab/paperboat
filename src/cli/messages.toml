@@ -694,6 +694,13 @@ meaning = "build-wasm/, or a file the module is written to, is a link to a place
 fix = "Remove the link, so the build makes a folder or file of its own, or build to a folder of yours with --to."
 
 [[message]]
+id = "paperboat.msg.outside-station"
+title = "{file} is outside the station's folder: a module build takes files of that folder alone"
+params = { file = "the file, as station.toml names it" }
+meaning = "station.toml names a descriptor that isn't in the station's folder: an absolute path, or one that goes up out of it."
+fix = "Put the descriptor in the station's folder, and name it from there."
+
+[[message]]
 id = "paperboat.msg.cant-copy-sources"
 title = "can't copy the station's sources to {path}: {error}"
 params = { path = "where they go", error = "why" }

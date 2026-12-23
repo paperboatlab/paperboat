@@ -269,11 +269,12 @@ TEST_CASE("module build and toolkits read and write a station's folder through n
     if (!manifest.empty()) std::ofstream(s / "station.toml") << manifest;
     return s;
   };
-  const auto refused = [&](const std::string& cmd, const fs::path& s, const std::string& link) {
+  const auto refused = [&](const std::string& cmd, const fs::path& s, const std::string& file,
+                           const std::string& why = " is a link that leads out of the station's folder") {
     const auto r = cli({"module", cmd, s.string()});
     INFO(s.filename() << " " << cmd << ": " << r.stdout_text << r.stderr_text);
     CHECK(r.exit_code == 2);
-    CHECK_THAT(r.stderr_text, ContainsSubstring(link + " is a link that leads out of the station's folder"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring(file + why));
     CHECK_THAT(r.stderr_text, !ContainsSubstring("named-outside"));
   };
   // what is read: each of the three files, and a descriptor in a folder that is the link
@@ -291,6 +292,22 @@ TEST_CASE("module build and toolkits read and write a station's folder through n
     refused(cmd, descriptor, "descriptor.toml");
     refused(cmd, folder, "cfg");
   }
+  // a descriptor named outside with no link out: up out of the folder, an absolute path, and up through a link that stays
+  const fs::path up = station("up", "[station]\ndescriptor = \"../far/descriptor.toml\"\n");
+  const std::string elsewhere = (far / "descriptor.toml").generic_string();
+  const fs::path absolute = station("absolute", "[station]\ndescriptor = \"" + elsewhere + "\"\n");
+  const fs::path self = station("self", "[station]\ndescriptor = \"self/../far/descriptor.toml\"\n");
+  fs::create_directory_symlink(".", self / "self");
+  for (const char* cmd : {"toolkits", "build"}) {
+    refused(cmd, up, "../far/descriptor.toml", " is outside the station's folder");
+    refused(cmd, absolute, elsewhere, " is outside the station's folder");
+    refused(cmd, self, "self/../far/descriptor.toml", " is outside the station's folder");
+  }
+  // as Simplicial asks at a Start: the refusal is the answer's error
+  const auto asked = cli({"module", "toolkits", up.string(), "--json"});
+  INFO(asked.stdout_text << asked.stderr_text);
+  CHECK(asked.exit_code == 2);
+  CHECK_THAT(json::parse(asked.stdout_text).value("error", ""), ContainsSubstring("is outside the station's folder"));
   // where the module goes: build-wasm/ itself, a file it holds, and one that isn't there yet
   const fs::path whole = station("whole");
   fs::create_directory_symlink(far, whole / "build-wasm");
@@ -315,7 +332,11 @@ TEST_CASE("module build and toolkits read and write a station's folder through n
   std::ofstream(inside / "parts" / "station.toml") << "[station]\n";
   fs::create_symlink("parts/station.toml", inside / "station.toml");
   fs::create_directory_symlink(inside, lab / "alias");
-  for (const fs::path& s : {inside, lab / "alias"}) {
+  // and a descriptor named from inside, by way of a folder and back
+  const fs::path round = station("round", "[station]\ndescriptor = \"parts/../descriptor.toml\"\n");
+  fs::create_directories(round / "parts");
+  std::ofstream(round / "descriptor.toml") << "domain = \"round\"\n";
+  for (const fs::path& s : {inside, lab / "alias", round}) {
     const auto r = cli({"module", "toolkits", s.string()});
     INFO(r.stdout_text << r.stderr_text);
     CHECK(r.exit_code == 0);

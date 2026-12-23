@@ -3514,6 +3514,7 @@ struct StationToolkits {
   std::string carried;               // what the image carries, for the message
   std::string digest;                // the image's digest (pinned), "" when not
 };
+bool path_within(const fs::path& inner, const fs::path& outer);
 StationToolkits station_toolkits(const fs::path& station) {
   const Catalog catalog = default_catalog();
   const Manifest* image = catalog.resolve(kBuildRuntime);
@@ -3527,12 +3528,14 @@ StationToolkits station_toolkits(const fs::path& station) {
     if (std::ranges::find(named, n) == named.end()) named.push_back(n);
     if (declaring && std::ranges::find(declared, n) == declared.end()) declared.push_back(n);
   };
-  // the station's own files, never read through a link out of its folder
+  // the station's own files, never one outside its folder: not through a link out of it, nor by a name that leaves it
   const auto read = [&](const fs::path& rel) -> toml::table {
     if (const fs::path link = paths::link_out(station, rel); !link.empty())
       throw say("paperboat.msg.source-leads-out", {{"file", link.generic_string()}}, 2);
     const fs::path f = station / rel;
-    std::error_code ec;
+    std::error_code ec, own_ec;
+    const fs::path real = fs::weakly_canonical(f, ec), own = fs::canonical(station, own_ec);
+    if (!ec && !own_ec && !path_within(real, own)) throw say("paperboat.msg.outside-station", {{"file", rel.generic_string()}}, 2);
     if (!fs::is_regular_file(f, ec)) return {};
     try {
       return toml::parse_file(f.string());
@@ -3681,8 +3684,6 @@ fs::path station_folder(Args& a) {
   if (!p.has_filename() && p.has_parent_path() && p.parent_path() != p) p = p.parent_path();
   return p;
 }
-
-bool path_within(const fs::path& inner, const fs::path& outer);
 
 // A module build takes files of the station's folder alone: `rel` in `station` copied to `to`, each link followed to a
 // place in the folder (`own`, its real path; the folder itself may be reached through a link) and to no other. `above`
