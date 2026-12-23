@@ -407,10 +407,13 @@ export const test = base.extend<{open: (app: App) => Promise<Page>}, Fixtures>({
       await l.bringToFront();
       await l.keyboard.press('Alt+1');
       const card = l.getByRole('article').filter({hasText: label(app)});
-      // its last session gone from the Launcher's own list too: Open uses that list (paperboat#99)
-      await expect(card.getByRole('status')).not.toHaveText(/running/, {timeout: 30_000});
+      const key = card.getByRole('button', {name: 'Open', exact: true});
+      await expect(key).toBeVisible({timeout: 30_000});
+      // its last session gone from the Launcher's own list too: Open uses that list (paperboat#99). No card may say
+      // "running"; at rest it says "installed" up to Paperboat 0.13.1 and has no status at all from 0.14
+      await expect(card.getByRole('status').filter({hasText: /running/})).toHaveCount(0, {timeout: 30_000});
       const next = launcher.waitForEvent('window', {timeout: 60_000});
-      await card.getByRole('button', {name: 'Open', exact: true}).click();
+      await key.click();
       const page = await ready(await next);
       return page;
     });
