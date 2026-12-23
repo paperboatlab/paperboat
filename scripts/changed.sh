@@ -1,27 +1,23 @@
 #!/usr/bin/env bash
 # usage: scripts/changed.sh <name>=<pathspec>[,<pathspec>...]... : prints <name>=true|false per group (and appends it to $GITHUB_OUTPUT in CI)
 # A group is true when a file it names changed since BASE (default: HEAD^1 on a pull request, else the merge-base with
-# origin/<default branch>). Pathspecs are git's, no comma inside one: a folder (engine), a glob (':(glob)**/x.txt'), ':!docs'. Off a pull
-# request in CI (push, schedule, workflow_dispatch) every group is true: those runs do everything. So is every group of a
-# pull request labelled full-ci, read from GitHub when the run starts (GH_TOKEN): label it, then re-run or push. If the
-# labels can't be read, it fails, and a job that runs unless told false runs.
+# origin/<default branch>; in the merge queue the workflow gives it, github.event.merge_group.base_sha, fetched if this
+# clone lacks it). Pathspecs are git's, no comma inside one: a folder (engine), a glob (':(glob)**/x.txt'), ':!docs'.
+# Off a pull request and the merge queue in CI (push, schedule, workflow_dispatch) every group is true: those runs do
+# everything. If the base can't be told, it fails, and a job that runs unless told false runs.
 set -euo pipefail
 [ $# -gt 0 ] || { sed -n 2p "$0" >&2; exit 2; }
 all=
-labels=
-if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ -n "${GH_TOKEN:-}" ]; then
-  pr=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["pull_request"]["number"])' "$GITHUB_EVENT_PATH")
-  labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" --jq '.[].name') || { echo "changed.sh: can't read the pull request's labels" >&2; exit 1; }
-fi
-if [ -n "${GITHUB_EVENT_NAME:-}" ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+if [ -n "${GITHUB_EVENT_NAME:-}" ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_EVENT_NAME" != merge_group ]; then
   all="a $GITHUB_EVENT_NAME run does everything"
-elif grep -qx full-ci <<< "$labels"; then
-  all="the pull request is labelled full-ci"
 else
   if [ -z "${BASE:-}" ]; then
     if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then BASE=HEAD^1  # the merge commit's first parent: the base branch
+    elif [ "${GITHUB_EVENT_NAME:-}" = merge_group ]; then echo "changed.sh: no BASE (github.event.merge_group.base_sha)" >&2; exit 1
     else BASE=$(git merge-base "$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null || echo origin/main)" HEAD); fi
   fi
+  # a queue's base can lie below the checkout's depth
+  [ "${GITHUB_EVENT_NAME:-}" != merge_group ] || git rev-parse -q --verify "$BASE^{commit}" >/dev/null || git fetch -q --depth 1 origin "$BASE" || true
   git rev-parse -q --verify "$BASE^{commit}" >/dev/null || { echo "changed.sh: no commit $BASE (fetch-depth: 2 on a pull request)" >&2; exit 1; }
 fi
 for group in "$@"; do

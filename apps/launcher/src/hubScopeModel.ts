@@ -54,6 +54,18 @@ export function remoteSays(message: string): {words: string; code?: string} {
   return {words, code};
 }
 
+/** A page's failed request: a remote hub's in the words above, this computer's own as it said it (no server to blame). */
+export function failureSays(message: string, remote: boolean): {words: string; code?: string} {
+  return remote ? remoteSays(message) : {words: message};
+}
+
+/** Why the share server refused a developer code sent from the Connect dialog: 401 is the code, 429 too many tries. */
+export function signInSays(status: number): string {
+  if (status === 401) return "That code isn't right. Check it and try again.";
+  if (status === 429) return 'Too many tries. Wait a moment, then try again.';
+  return remoteTrouble({connectivity: 'unavailable', authRequired: false, error: `HTTP ${status}`})!.words;
+}
+
 /** A remote hub's pill while it can't be used as it is, else null. One that only asks for a sign-in is there: neutral. */
 export function remotePill(s: RemoteState): {state: 'working' | 'idle' | 'failed'; label: string} | null {
   if (s.connectivity === 'connecting') return {state: 'working', label: 'connecting'};

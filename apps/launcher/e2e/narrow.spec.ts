@@ -1,0 +1,308 @@
+// The Launcher at its smallest window width, 960 CSS px at every text size: the bar's window keys and bell stay in view,
+// what gives way first is the version, then the words on the keys (the kit's bar fit); nothing in the bar lies over
+// anything else, and nothing on a page leaves its card.
+
+import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {once} from 'node:events';
+import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {createServer, type Server} from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {join} from 'node:path';
+import {gateway} from '../../share/src/gateway.ts';
+import {closeLauncher, removeHome, tempHome} from './home.ts';
+
+const here = new URL('.', import.meta.url).pathname;
+const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
+const home = tempHome('pb-narrow-');
+const data = join(home, 'data'),
+  checkout = join(home, 'bench-src'),
+  hub = join(home, 'hub');
+const env = {
+  ...process.env,
+  PAPERBOAT_BIN: bin,
+  PAPERBOAT_HOME: home,
+  PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+  PAPERBOAT_DATA_DIR: data,
+  PAPERBOAT_BACKENDS: 'native',
+  XDG_DATA_HOME: join(home, 'xdg'),
+  PAPERBOAT_TEST_HTTPS: `file://${join(home, 'web')}`,
+};
+const cli = (...argv: string[]) => execFileSync(bin, argv, {env, timeout: 30_000}).toString();
+
+test.describe.configure({mode: 'serial'});
+let app: ElectronApplication;
+let page: Page;
+
+test.beforeAll(async () => {
+  for (const d of [data, join(checkout, 'bin'), hub]) mkdirSync(d, {recursive: true});
+  // a runtime nothing here can run: the longest words an app card's chip says ("… · no backend")
+  writeFileSync(
+    join(home, 'runtimes/simulator.runtime.toml'),
+    'name = "simulator"\nversion = "1.11.9"\nprotocol = "paperboat-runtime/0"\nmodes = ["session", "exec"]\n' +
+      '[image]\nref = "example.org/simulator:1.11.9"\ndigest = "sha256:' +
+      '0'.repeat(64) +
+      '"\n[entry]\nsession = ["sleep", "300"]\n' +
+      '[native]\nrequires = "no-such-simulator"\nentry.session = ["sleep", "300"]\n',
+  );
+  writeFileSync(
+    join(data, 'apps.toml'),
+    '[[apps]]\nname = "bench"\nlabel = "Bench"\nrepo = "furuta-lab/rotary-pendulum-bench"\ndescription = "Stations of the lab"\n' +
+      'runtimes = ["simulator@1.11.9"]\nlaunch = "bin/serve"\nport = 47470\n',
+  );
+  // an app that brings the Stations page, as Simplicial does
+  writeFileSync(
+    join(checkout, 'commands.toml'),
+    'cli = "bin/stations"\n[[command]]\nid = "station.list"\nname = "station list"\nargs = ""\ndesc = "list"\ngroup = "Stations"\n',
+  );
+  const station = {name: 'pendulum', source: 'installed', language: 'julia', description: 'the pendulum', dir: home, port: 8765};
+  writeFileSync(join(checkout, 'bin/stations'), `#!/bin/sh\necho '${JSON.stringify([station])}'\n`);
+  writeFileSync(join(checkout, 'bin/serve'), '#!/bin/sh\nexit 0\n');
+  for (const f of ['bin/stations', 'bin/serve']) chmodSync(join(checkout, f), 0o755);
+  cli('app', 'install', 'bench', '--from', checkout);
+  // a package of an app's, from an index: its head on the Packages page has the widest keys beside its tags
+  const top = 'pendulum-0.1.0',
+    release = join(home, 'release', top),
+    served = join(home, 'web/example.org'),
+    index = join(home, 'furuta-lab'),
+    version = join(index, 'packages/pendulum');
+  for (const d of [join(release, 'bin'), served, join(version, '0.1.0')]) mkdirSync(d, {recursive: true});
+  const manifest = 'name = "pendulum"\nlabel = "Pendulum"\ndescription = "A rotary pendulum"\nlaunch = "bin/serve"\nport = 47471\n';
+  writeFileSync(join(release, 'app.toml'), manifest);
+  writeFileSync(join(release, 'bin/serve'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(release, 'bin/serve'), 0o755);
+  execFileSync('tar', ['czf', join(served, `${top}.tar.gz`), '-C', join(home, 'release'), top]);
+  const sha = createHash('sha256')
+    .update(readFileSync(join(served, `${top}.tar.gz`)))
+    .digest('hex');
+  writeFileSync(join(index, 'index.toml'), 'paperboat-index = 1\nname = "furuta-lab"\ndescription = "Furuta Lab"\n');
+  writeFileSync(join(version, '0.1.0/app.toml'), manifest);
+  writeFileSync(
+    join(version, '0.1.0.toml'),
+    'paperboat-package = 1\n[package]\nname = "pendulum"\nversion = "0.1.0"\ndescription = "The Pendulum app"\n' +
+      'license = "MIT"\nrepo = "https://example.org/pendulum"\n[[addon]]\nkind = "app"\nname = "pendulum"\n' +
+      `source = { url = "https://example.org/${top}.tar.gz", sha256 = "${sha}" }\n`,
+  );
+  cli('index', 'add', 'furuta-lab', index);
+  cli('app', 'install', 'pendulum');
+  // a long hub name: the bar's middle takes its share
+  cli('hub', 'new', 'Furuta Lab Rotary Pendulum', '--in', hub);
+
+  app = await electron.launch({args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])], env});
+  page = await app.firstWindow();
+  await page.locator('header.bar .pb-hub-pill').click();
+  const hubs = page.getByRole('dialog', {name: 'Hubs'});
+  await hubs.locator('.item-row', {hasText: 'Furuta Lab'}).click();
+  await hubs.getByRole('button', {name: 'Use this hub'}).click();
+  await expect(page.locator('header.bar .pb-hub-pill')).toContainText('Furuta Lab');
+  await page.keyboard.press('Escape');
+  await expect(hubs).toHaveCount(0);
+});
+
+// a remote hub, served as `paperboat hub share` serves one, with nothing in it; locked, its developer code is gone
+const code = 'abcde-fghij-klmno-pqrst-uvwxy';
+let share: ReturnType<typeof gateway> | undefined,
+  locked = false,
+  port = 0;
+const serve = async () => {
+  if (!port) {
+    const probe: Server = createServer().listen(0, '127.0.0.1');
+    await once(probe, 'listening');
+    port = (probe.address() as AddressInfo).port;
+    probe.close();
+    await once(probe, 'close');
+  }
+  const root = join(home, 'remote-hub');
+  mkdirSync(join(root, '.paperboat'), {recursive: true});
+  writeFileSync(
+    join(root, '.paperboat/hub.toml'),
+    'id = "srv1"\nname = "Balance Bench"\nauthor = "Ada"\ncreated = "2026-12-10T00:00:00Z"\nkeep = "1y"\n',
+  );
+  share = gateway(
+    [
+      {
+        id: 'srv1',
+        name: 'Balance Bench',
+        token: 'z'.repeat(64),
+        ports: {malachite: 1, simplicial: 2}, // no app of its is opened here
+        readCode: () => (locked ? null : code),
+        launcher: {
+          root,
+          scrubRoots: [root, home],
+          runCli: async argv => {
+            const line = argv.join(' ');
+            if (line === 'runtime list') return {runtimes: [], errors: [], backends: []};
+            if (line.startsWith('package status')) return {packages: [], loose: [], waiting: [], kinds: [], inheritUser: false};
+            if (line.startsWith('hub show')) return JSON.parse(cli('hub', 'show', root, '--json'));
+            return [];
+          },
+        },
+      },
+    ],
+    `http://127.0.0.1:${port}`,
+  );
+  share.listen(port, '127.0.0.1');
+  await once(share, 'listening');
+};
+const unserve = () => {
+  share?.closeAllConnections();
+  share?.close();
+  share = undefined;
+};
+
+test.afterAll(async () => {
+  await closeLauncher(app);
+  unserve();
+  try {
+    cli('daemon', 'stop');
+  } catch {}
+  removeHome(home);
+});
+
+// the window itself, as a person resizes it
+const size = async (width: number) => {
+  await app.evaluate(({BrowserWindow}, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 800), width);
+  await page.waitForFunction(w => innerWidth === w, width);
+};
+const open = async (name: string) => {
+  const item = page.getByRole('navigation', {name: 'Launcher pages'}).getByRole('button', {name, exact: true});
+  await item.click();
+  await expect(item).toHaveAttribute('aria-current', 'page');
+};
+
+// the bar's parts, the window keys among them: any out of the bar, and any two lying over each other
+const barFaults = () =>
+  page.evaluate(() => {
+    const bar = document.querySelector('header.bar')!;
+    const edges = bar.getBoundingClientRect();
+    const parts = [
+      ...bar.querySelectorAll('.launcher-logo, .pb-hub-pill, .bend .tag, .bend .key, .bend .pill'),
+      ...document.querySelectorAll('.window-keys'),
+    ].filter(e => e.checkVisibility() && e.getBoundingClientRect().width > 1);
+    const name = (e: Element) => e.getAttribute('aria-label') || e.textContent?.trim() || String(e.getAttribute('class'));
+    const faults: string[] = [];
+    parts.forEach((e, i) => {
+      const a = e.getBoundingClientRect();
+      if (a.left < edges.left - 0.5 || a.right > edges.right + 0.5) faults.push(`${name(e)}: out of the bar`);
+      for (const f of parts.slice(i + 1)) {
+        const b = f.getBoundingClientRect();
+        if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1)
+          faults.push(`${name(e)} over ${name(f)}`);
+      }
+    });
+    return faults;
+  });
+
+// what on the page sticks out of its card or panel (a box that scrolls or clips keeps its own inside)
+const pageFaults = () =>
+  page.evaluate(() => {
+    const faults: string[] = [];
+    for (const card of document.querySelectorAll('.pages .acard, .pages .panel, .pages .detail-card')) {
+      const edges = card.getBoundingClientRect();
+      for (const e of card.querySelectorAll('*')) {
+        if (!e.checkVisibility() || e.parentElement?.closest('svg')) continue;
+        let clipped = false;
+        for (let a = e.parentElement; a && a !== card; a = a.parentElement) if (getComputedStyle(a).overflowX !== 'visible') clipped = true;
+        const r = e.getBoundingClientRect();
+        if (!clipped && r.width > 1 && (r.left < edges.left - 0.5 || r.right > edges.right + 0.5))
+          faults.push(`${e.textContent?.trim().slice(0, 60) || e.getAttribute('class')}: out of ${card.getAttribute('class')}`);
+      }
+    }
+    // a head's tags: whole, and no key over them
+    for (const head of document.querySelectorAll('.pages .detail-head, .pages .pp-head'))
+      for (const tag of head.querySelectorAll('.tag')) {
+        const a = tag.getBoundingClientRect();
+        if (tag.scrollWidth > tag.clientWidth) faults.push(`${tag.textContent}: cut`);
+        for (const key of head.querySelectorAll('.key')) {
+          const b = key.getBoundingClientRect();
+          if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1)
+            faults.push(`${key.textContent} over ${tag.textContent}`);
+        }
+      }
+    for (const s of document.querySelectorAll('.pages .scroll'))
+      if (s.scrollWidth > s.clientWidth) faults.push(`${s.getAttribute('class')}: scrolls sideways`);
+    return faults;
+  });
+
+test('the bar at the smallest width: its parts apart, the window keys and the bell in view', async () => {
+  await size(960);
+  for (const name of ['Apps', 'Stations', 'Packages', 'Runtimes', 'Console']) {
+    await open(name);
+    await expect.poll(barFaults, `${name}: the bar`).toEqual([]);
+    await expect(page.locator('header.bar .notes-anchor .key'), `${name}: the bell`).toBeInViewport({ratio: 1});
+    if (process.platform !== 'darwin')
+      await expect(page.getByRole('group', {name: 'Window'}), `${name}: the window keys`).toBeInViewport({ratio: 1});
+  }
+  // the version gives way first, and only then the words; a key keeps its name with its words gone. On macOS, with no
+  // window keys in the bar, there is room for more
+  await open('Apps');
+  if (process.platform !== 'darwin') {
+    await expect(page.locator('header.bar')).toHaveAttribute('data-fit', 'fold1');
+    await expect(page.locator('.launcher-version')).toBeHidden();
+  }
+  await expect(page.getByRole('button', {name: 'Check for updates'})).toBeVisible();
+  await open('Packages');
+  await expect(page.locator('header.bar')).toHaveAttribute('data-fit', /(^| )icons$/);
+  for (const name of [/^Install from Git or disk/, /^Make a package/, /^Update all/])
+    await expect(page.locator('header.bar').getByRole('button', {name})).toBeVisible();
+});
+
+test('the bar in a wide window keeps the version and the words on its keys', async () => {
+  await size(1440);
+  for (const name of ['Apps', 'Packages']) {
+    await open(name);
+    await expect(page.locator('header.bar'), `${name}: nothing folded`).not.toHaveAttribute('data-fit');
+    await expect.poll(barFaults, `${name}: the bar`).toEqual([]);
+  }
+  await open('Apps');
+  await expect(page.locator('.launcher-version')).toBeVisible();
+});
+
+test('every page at the smallest width: nothing leaves its card', async () => {
+  for (const width of [960, 1100]) {
+    await size(width);
+    for (const name of ['Apps', 'Stations', 'Packages', 'Runtimes', 'Console']) {
+      await open(name);
+      if (name === 'Apps') await expect(page.locator('.acard.app-bench .af .tag')).toHaveText('simulator 1.11.9 · no backend');
+      if (name === 'Packages') await page.locator('.pp-row', {hasText: 'pendulum'}).click();
+      await expect.poll(pageFaults, `${name} at ${width} px`).toEqual([]);
+    }
+  }
+});
+
+test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable and sign in', async () => {
+  await serve();
+  await size(1440);
+  await page.locator('header.bar .pb-hub-pill').click();
+  const hubs = page.getByRole('dialog', {name: 'Hubs'});
+  await hubs.getByRole('button', {name: 'Connect to remote hub…'}).click();
+  const connect = page.getByRole('dialog', {name: 'Connect to remote hub'});
+  await connect.getByRole('textbox', {name: 'Remote hub URL'}).fill(`http://127.0.0.1:${port}/h/srv1`);
+  await connect.getByRole('textbox', {name: 'Label (optional)'}).fill('Balance Bench');
+  await connect.getByRole('textbox', {name: 'Developer code (optional)'}).fill(code);
+  await connect.getByRole('textbox', {name: 'Your name'}).fill('Ada');
+  await connect.getByRole('button', {name: 'Connect'}).click();
+  await expect(connect).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(hubs).toHaveCount(0);
+
+  const fits = async (status: string) => {
+    for (const width of [1440, 1124, 960]) {
+      await size(width);
+      await open('Apps');
+      await expect(page.locator('header.bar .pb-hub-pill'), `${status} at ${width} px`).toContainText(status);
+      await expect(page.locator('header.bar .launcher-update'), `${status} at ${width} px`).toBeVisible();
+      await expect.poll(barFaults, `${status} at ${width} px: the bar`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${status} at ${width} px`).toBe(0);
+    }
+  };
+  await fits('available');
+  unserve();
+  await page.reload();
+  await fits('unavailable');
+  locked = true;
+  await serve();
+  await page.reload();
+  await fits('sign in');
+});

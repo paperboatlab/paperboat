@@ -119,3 +119,18 @@ TEST_CASE("tag_commit: a tag's commit, a light or an annotated one, and none for
   CHECK_THROWS_AS(tag_commit(r.url(), "-bad"), FetchError);  // never an option as a tag
   CHECK_THROWS_AS(tag_commit("ext::sh -c touch% /tmp/x", "v1"), FetchError);
 }
+
+TEST_CASE("tag_commit: the settings of the repository in the current folder are not read", "[fetch]") {
+  Repo wanted, other, here;
+  const std::string one = wanted.commit("one\n");
+  wanted.git({"tag", "v1"});
+  other.commit("other\n");
+  other.git({"tag", "v1"});
+  here.commit("here\n");
+  here.git({"config", "url." + other.url() + ".insteadOf", wanted.url()});
+  const fs::path was = fs::current_path();
+  fs::current_path(here.dir);
+  CHECK(here.git({"ls-remote", "--", wanted.url(), "refs/tags/v1"}).substr(0, 40) != one);  // the setting is live
+  CHECK(tag_commit(wanted.url(), "v1") == one);
+  fs::current_path(was);
+}

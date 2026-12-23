@@ -4,7 +4,7 @@
 // where its app came from (its index, signed or not; your checkout; a file) and its package, which opens on the
 // Packages page. An app the kit has no mark for shows its own icon, with a generic fallback (the kit's AppMark).
 
-import {useEffect, useRef, useState} from 'react';
+import {Fragment, useEffect, useRef, useState} from 'react';
 import {AppMark, Dialog, Icon, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
 import {
   plural,
@@ -27,7 +27,7 @@ import {ago} from './indexes.ts';
 import {lateWords, updateLabel} from './update.ts';
 import {runtimeTag} from './runsAs.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
-import {RemoteGate} from './RemoteGate.tsx';
+import {Failure, RemoteGate} from './RemoteGate.tsx';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 /** The second part of a card's Package line (M1): what the app brings (its pins), else how many app packages when its
@@ -82,7 +82,7 @@ export function Apps({
   const isRemote = scope.kind === 'remote';
   const epochRef = useRef(scopeEpoch);
   epochRef.current = scopeEpoch;
-  const {apps, sessions, jobs, packages, runtimes} = useStore(client, s => s);
+  const {apps, sessions, jobs, packages, runtimes, errors} = useStore(client, s => s);
   // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed; and when
   // each index was read, for the head
   const [index, setIndex] = useState<IndexPackage[]>([]);
@@ -113,6 +113,17 @@ export function Apps({
 
   if (isRemote && connectivity !== 'available') {
     return <RemoteGate pageLabel="Apps" onOpenHubs={onOpenHubs} />;
+  }
+  if (errors.apps && !apps.length) {
+    return (
+      <div className="bay">
+        <section className="panel page" aria-label="Apps">
+          <div className="empty-state">
+            <Failure error={errors.apps} />
+          </div>
+        </section>
+      </div>
+    );
   }
   const more = (a: App) => {
     const p: PackageStatusItem | undefined = packages?.packages.find(x => x.name === a.package);
@@ -174,9 +185,11 @@ export function Apps({
       <section className="panel page" aria-label="Apps">
         <div className="phead">
           {scope.kind !== 'none' && (
-            <Tag>
+            <Tag title={scope.hub.name}>
               <Icon name="hub" />
-              {scope.hub.name} · {scope.kind === 'local' ? 'local' : remoteHostLabel(scope.hub.url)}
+              <span>
+                {scope.hub.name} · {scope.kind === 'local' ? 'local' : remoteHostLabel(scope.hub.url)}
+              </span>
             </Tag>
           )}
           <span className="count">
@@ -486,7 +499,17 @@ function AppCard({
         <dt>Runtimes</dt>
         <dd>
           {a.runtimes.map(r => (
-            <Tag key={r}>{runtimeTag(r, runtimes, order)}</Tag>
+            <Tag key={r}>
+              {/* in a narrow card the chip wraps between the runtime and what runs it */}
+              {runtimeTag(r, runtimes, order)
+                .split(/(?<=·) /)
+                .map((part, i) => (
+                  <Fragment key={part}>
+                    {i > 0 && ' '}
+                    <span>{part}</span>
+                  </Fragment>
+                ))}
+            </Tag>
           ))}
         </dd>
       </dl>

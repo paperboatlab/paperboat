@@ -126,9 +126,9 @@ export function Runtimes({
         <div className="phead">
           <b>Catalog</b>
           {scope.kind !== 'none' && (
-            <Tag>
+            <Tag title={scope.hub.name}>
               <Icon name="hub" />
-              {scope.hub.name}
+              <span>{scope.hub.name}</span>
             </Tag>
           )}
           <span className="count">{list.length}</span>

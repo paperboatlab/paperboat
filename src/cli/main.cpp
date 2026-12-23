@@ -80,7 +80,7 @@ struct Command {
   std::string id, name, args, desc, group;
   std::string app;  // the installed app it came with ("" for the platform's own)
   fs::path exec;    // that app's CLI, run with the words as typed
-  std::vector<std::string> alias;
+  std::vector<std::string> alias, flags;
   bool tui = false;
 };
 
@@ -107,6 +107,8 @@ void add_commands(std::vector<Command>& out, const toml::table& t, const std::st
     cmd.exec = exec;
     if (const auto* a = c["alias"].as_array())
       for (const auto& x : *a) cmd.alias.push_back(*x.value<std::string>());
+    if (const auto* a = c["flags"].as_array())
+      for (const auto& x : *a) cmd.flags.push_back(*x.value<std::string>());
     out.push_back(std::move(cmd));
   }
 }
@@ -688,7 +690,8 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
   } else if (!folder.empty() && !hosts.empty()) {
     bad("hosts", "names kinds, but the folder has no addons.toml declaring them");
   }
-  // what its commands.toml adds must be listed, so that before it is installed `paperboat <word>` says to install it
+  // what its commands.toml adds must be listed, so that before it is installed `paperboat <word>` says to install it.
+  // Not a command under a word of paperboat's own (Malachite's `hub site`): the word stays paperboat's
   if (std::error_code ec; !folder.empty() && fs::is_regular_file(folder / "commands.toml", ec)) {
     try {
       std::vector<Command> its;
@@ -696,7 +699,9 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
       const auto listed = app_words(t);
       std::set<std::string> said;
       for (const auto& cmd : its)
-        if (const auto ws = words(cmd.name); !ws.empty() && std::ranges::find(listed, ws.front()) == listed.end() && said.insert(ws.front()).second)
+        if (const auto ws = words(cmd.name); !ws.empty() && std::ranges::find(listed, ws.front()) == listed.end() &&
+                                             !(ws.size() > 1 && platform.contains(ws.front()) && std::ranges::find(hosts, ws.front()) == hosts.end()) &&
+                                             said.insert(ws.front()).second)
           bad("commands", "lacks '" + ws.front() + "', a word its commands.toml adds");
     } catch (const std::exception& e) {
       out.push_back((folder / "commands.toml").string() + ": " + e.what());
@@ -7551,7 +7556,8 @@ int package_remove(Args& a) {
 std::string newest_tag(const std::string& url, bool pre) {
   const auto r = ProcessRunner::run_sync({"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
                                           "ls-remote", "--tags", "--refs", "--", url},
-                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}}, std::chrono::minutes(2));
+                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}, {"GIT_DIR", "/dev/null"}},  // no settings of the repository of this folder
+                                         std::chrono::minutes(2));
   if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", git_not_run(r) ? kGitMissing : r.stderr_text}});
   std::string best;
   std::istringstream in(r.stdout_text);
@@ -8002,7 +8008,7 @@ int index_add(Args& a) {
         std::cerr << "paperboat: index " << name << " is signed: trusting the key it declares, from now on (" << declared << ")\n";
       }
     }
-    read_index(s);
+    for (const auto& w : read_index(s).warnings) std::cerr << "paperboat: index " << name << ": " << w << "\n";
   } catch (const Failure& e) {  // out of reach (offline): said so, not said to be no index (QA N14)
     if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
     if (e.extra.value("msg", "") == "paperboat.msg.index-unreachable") throw;
@@ -8257,7 +8263,9 @@ std::vector<PackageOffer> component_offers(const DirectComponent& component, con
       const json plan = package_plan(entry.manifest);
       // only one that would put the part in here: not one whose part is left out on this system or waits for a taker
       static const std::set<std::string> puts_in = {"install", "replace", "adopt", "share"};
-      if (!plan["ok"].get<bool>() || !puts_in.contains(plan["addons"][addon - entry.manifest.addons.begin()]["state"].get<std::string>())) continue;
+      // the plan's addons are the manifest's, in its order
+      const auto at = static_cast<std::size_t>(addon - entry.manifest.addons.begin());
+      if (!plan["ok"].get<bool>() || !puts_in.contains(plan["addons"][at]["state"].get<std::string>())) continue;
       auto have = newest.find(entry.name());
       if (have == newest.end() || compare_versions(entry.version(), have->second.manifest.version) > 0)
         newest.insert_or_assign(entry.name(), PackageOffer{li.source.name, entry.manifest});
@@ -9022,6 +9030,7 @@ int paperboat_help(Args& a) {
         const std::string args = direct_component_command(c) ? c.args + " [--yes | --only]" : c.args;
         if (a.json_out) return print_json({{"id", c.id}, {"name", c.name}, {"args", args}, {"desc", c.desc}, {"app", app_of(c)}, {"alias", c.alias}}), 0;
         std::cout << "paperboat " << c.name << (args.empty() ? "" : " " + args) << "\n  " << c.desc << "\n";
+        for (const auto& flag : c.flags) std::cout << "  " << flag << "\n";
         if (!c.alias.empty()) std::cout << "  also: paperboat " << c.alias[0] << "\n";
         if (!c.exec.empty()) std::cout << "  from " << app_of(c) << "\n";
         return 0;
@@ -9067,15 +9076,16 @@ bool group_help(const std::string& w, bool json_out) {
 
 int share_hub(Args& a) {
   if (a.pos.size() != 1 || a.json_out) {
-    std::cerr << "usage: paperboat share <hub folder>\n";
+    std::cerr << "usage: paperboat share <hub folder> [--run-code]\n";
     return 2;
   }
+  const char* run = a.has("--run-code") ? "--run-code" : nullptr;  // without it the list of arguments ends at the folder
   const auto prefix = paths::exe_dir().parent_path();
   for (const auto& script : {prefix / "share/paperboat/share/main.mjs", prefix / "apps/share/dist/main.mjs"}) {
     if (!fs::is_regular_file(script)) continue;
     ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
     ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
-    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), static_cast<char*>(nullptr));
+    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), run, static_cast<char*>(nullptr));
     break;
   }
   std::cerr << "paperboat: sharing needs the shared hub server and Node 22.18 or later\n";

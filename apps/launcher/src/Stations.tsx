@@ -201,9 +201,11 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
       <section className="panel" aria-label="Stations">
         <div className="phead">
           {scope.kind !== 'none' && (
-            <Tag>
+            <Tag title={scope.hub.name}>
               <Icon name="hub" />
-              {scope.hub.name} · {scope.kind === 'local' ? 'local' : remoteHostLabel(scope.hub.url)}
+              <span>
+                {scope.hub.name} · {scope.kind === 'local' ? 'local' : remoteHostLabel(scope.hub.url)}
+              </span>
             </Tag>
           )}
           <span className="count">{list ? plural(list.length, 'station') : ''}</span>
