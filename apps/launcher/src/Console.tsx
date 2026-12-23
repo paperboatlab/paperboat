@@ -2,10 +2,10 @@
 // scoped to the active HubScope (`none` | `local` with PAPERBOAT_ACTIVE_HUB | `remote` allowlisted runner).
 
 import {useEffect, useRef, useState} from 'react';
-import {Icon, Key, Spinner, Tag} from '@paperboatlab/ui';
+import {Key, Spinner} from '@paperboatlab/ui';
 import {complete, findCommand, ghost as ghostOf, remember, splitWords, type Client, type Sources} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
-import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {useHubScope} from './hubScope.tsx';
 import {RemoteGate} from './RemoteGate.tsx';
 
 function formatOutput(result: unknown): string {
@@ -117,34 +117,16 @@ export function Console({
   return (
     <div className="bay">
       <section className="panel page console" aria-label="Console">
-        <div className="phead">
-          {scope.kind === 'local' && (
-            <Tag title={scope.hub.name}>
-              <Icon name="hub" />
-              <span>{scope.hub.name} · local</span>
-            </Tag>
-          )}
-          {scope.kind === 'remote' && (
-            <Tag title={scope.hub.name}>
-              <Icon name="hub" />
-              <span>
-                {scope.hub.name} · {remoteHostLabel(scope.hub.url)}
-              </span>
-            </Tag>
-          )}
-          <span className="count">
-            {scope.kind === 'remote'
-              ? 'remote hub read-only runner (/console/exec)'
-              : scope.kind === 'local'
-                ? `PAPERBOAT_ACTIVE_HUB=${scope.hub.path}`
-                : 'the same as paperboat <command> in a shell'}
-          </span>
-        </div>
+        {isRemote && (
+          <div className="phead">
+            <span className="count">Only commands that read work here</span>
+          </div>
+        )}
         <div className="scroll screen transcript">
           {jobs.length === 0 && (
             <div className="d">
               {isRemote
-                ? 'Type an allowlisted remote command: app list, station list, package status, hub show… Tab completes, ↑ history.'
+                ? 'Try app list, station list, package status, hub show… Tab completes, ↑ history.'
                 : 'Type a command: app list, runtime ps, help… Tab completes, ↑ history.'}
             </div>
           )}
