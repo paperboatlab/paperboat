@@ -386,3 +386,6 @@ What the approved design and the owner's answers left open:
   `tolerance`, else the file's, else 0; a signal the run has not is not met. When both are references, `a` is the one.
 - The difference trace is `b` less `a`, in two rows where `a` has two or `b` jumps.
 - Two files whose `t` columns are in different units are refused.
+- A CSV to import may have short or long rows and blank lines; a column with anything but numbers in it is text. A
+  name's brackets become parentheses, an id holding none, and a name met again is `name_2`.
+- A CSV export is in the tables' own time unit, which every table exported must share.
