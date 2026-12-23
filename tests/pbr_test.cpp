@@ -1816,13 +1816,11 @@ TEST_CASE("pbr: Export › MAT writes a MATLAB v7 file, each variable compressed
   CHECK_THROWS_WITH(mat_of(file, {.signals = {"none"}}), "no signal none");
 }
 
-TEST_CASE("pbr: Export › MAT reads back in SciPy", "[pbr][convert]") {
+TEST_CASE("pbr: Export › MAT reads back in SciPy", "[pbr][convert][scipy]") {
   const char* env = std::getenv("PYTHON");
   const std::string python = env && *env ? env : "python3";
   if (std::system(("\"" + python + "\" -c \"import scipy.io\" >/dev/null 2>&1").c_str()) != 0) {
-#ifdef __linux__
-    if (std::getenv("CI")) FAIL("CI installs SciPy");
-#endif
+    if (std::getenv("REQUIRE_SCIPY")) FAIL("SciPy is meant to be here");
     SKIP("SciPy is not installed");
   }
   TempDir tmp, scripts;

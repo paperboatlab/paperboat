@@ -3137,8 +3137,6 @@ TEST_CASE("pbr service: the column caches least lately used go first past their 
   CHECK(fs::exists(dir.path / "making"));
 }
 
-// Stage 16's measure (paperboat#589): the results format's one-hour run, 1 kHz and ten signals, drawn whole the first
-// time within seconds, and each zoom after that faster than the eye notices. Run by name: [large].
 namespace {
 
 // A finished file of one table `main`, whose signals and rows are given, and a [results] of `results`.
@@ -3547,6 +3545,8 @@ TEST_CASE("pbr service: Import makes a .pbr of OpenModelica's results, and CSV a
   CHECK(get_or(csv.trailers, "paperboat-hash") == "sha256:" + pbr::sha256_hex(csv.body));
 }
 
+// Stage 16's measure (paperboat#589): the results format's one-hour run, 1 kHz and ten signals, drawn whole the first
+// time within seconds, and each zoom after that faster than the eye notices. Run by name: [large].
 TEST_CASE("pbr service: a one-hour run is drawn whole within seconds and zoomed in milliseconds", "[.][large][pbr-service]") {
   TempDir home, root;
   constexpr std::size_t kRows = 3'600'000;
