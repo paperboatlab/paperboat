@@ -39,6 +39,7 @@
 #include <poll.h>
 #include <sys/wait.h>
 #include <sys/ioctl.h>
+#include <sys/file.h>
 #include <stdlib.h>
 #include <csignal>
 #endif
@@ -1613,6 +1614,7 @@ TEST_CASE("a paperboatd of another version is restarted when nothing runs in it,
     CHECK(json::parse(r.stdout_text) == json::array());  // the new one's
     CHECK(old.ended());
     CHECK_THAT(old.ops(), ContainsSubstring("shutdown"));
+    CHECK_THAT(slurp(old.said), ContainsSubstring("\"keep_machine\": true"));  // the next one takes it over (pb#703)
     CHECK(r.stderr_text.empty());
     const auto s = cli({"daemon", "status", "--json"});
     REQUIRE(s.ok());
@@ -1656,6 +1658,47 @@ TEST_CASE("daemon stop --if-idle stops paperboatd only when nothing runs in it",
   CHECK(cli({"daemon", "stop", "--if-idle"}).ok());
   CHECK(cli({"daemon", "status"}).exit_code == 1);
   fs::remove_all(kHome);
+}
+
+// pb#703: daemon stop, with --if-idle too, left running the podman machine paperboatd had started: only its idle exit
+// stopped it. A restart leaves it to the next paperboatd. podman is tests/stand_in_podman.sh.
+TEST_CASE("daemon stop stops the podman machine paperboatd started (pb#703)", "[cli]") {
+#ifndef __APPLE__
+  SKIP("a podman machine is a Mac's");
+#endif
+  const fs::path own = kHome / "m703", bin = own / "bin", up = bin / "up";  // up: the stand-in's machine runs
+  fs::create_directories(bin);
+  fs::copy_file(PAPERBOAT_SOURCE_DIR "/tests/stand_in_podman.sh", bin / "podman", fs::copy_options::overwrite_existing);
+  fs::permissions(bin / "podman", fs::perms::owner_all);
+  const std::vector<std::pair<std::string, std::string>> env = {
+      {"PAPERBOAT_HOME", own.string()}, {"PAPERBOAT_RUNTIME_DIR", (own / "run").string()}, {"PATH", bin.string() + ":/usr/bin:/bin"}};
+  const auto start = [&] {  // as any pull or lease does, when the machine is stopped
+    const auto r = cli({"runtime", "pull", "wasm-build"}, {}, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    REQUIRE(fs::exists(up));
+  };
+  for (const auto& stop : {std::vector<std::string>{"daemon", "stop", "--if-idle"}, std::vector<std::string>{"daemon", "stop"}}) {
+    start();
+    CHECK(cli(stop, {}, env).ok());
+    CHECK_FALSE(fs::exists(up));
+  }
+  std::ofstream(up) << "";  // one the user started, before paperboatd asked for anything: left running
+  start();
+  CHECK(cli({"daemon", "stop"}, {}, env).ok());
+  CHECK(fs::exists(up));
+  fs::remove(up);
+  start();
+  ControlClient(own / "run" / "control.sock", false).call("shutdown", {{"if_idle", true}, {"keep_machine", true}});
+  const int lock = ::open((own / "run" / "control.sock.lock").c_str(), O_RDWR | O_CLOEXEC);  // held until it has gone
+  REQUIRE(lock >= 0);
+  for (int i = 0; i < 100 && ::flock(lock, LOCK_EX | LOCK_NB) != 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  ::close(lock);
+  CHECK(fs::exists(up));
+  start();  // the next paperboatd, which has the first one's record of it
+  CHECK(cli({"daemon", "stop"}, {}, env).ok());
+  CHECK_FALSE(fs::exists(up));
+  fs::remove_all(own);
 }
 
 // A paperboatd whose binary was replaced (an upgrade: rpm, deb or the macOS pkg) exits once nothing runs in it and no
