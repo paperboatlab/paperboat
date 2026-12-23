@@ -10845,6 +10845,10 @@ TEST_CASE("scripts/apps_from_index.py: apps.toml's entries for the index's apps,
   app_entry(idx, "demoapp", "1.1.0", 30475,
             "commands = [\"demoapp-word\"]\nopens = [\"demoappx\"]\nruntimes = [\"julia@1.11\"]\n"
             "uses = [\"julia-package\"]\npackages = { julixplot = \"0.2.0\" }\n");
+  // the newer one in packages-2/: one list of versions
+  fs::create_directories(idx / "packages-2" / "demoapp");
+  fs::rename(idx / "packages" / "demoapp" / "1.1.0.toml", idx / "packages-2" / "demoapp" / "1.1.0.toml");
+  fs::rename(idx / "packages" / "demoapp" / "1.1.0", idx / "packages-2" / "demoapp" / "1.1.0");
   fs::create_directories(kHome);
   const std::string hand = "[[apps]]\nname        = \"handapp\"\nlabel       = \"Hand\"   # written by hand\nlaunch      = \"bin/hand\"\nport        = 30477\n";
   std::ofstream(apps) << "# The app registry\n\n"
@@ -11354,4 +11358,143 @@ TEST_CASE("an acquire refused by a stopping paperboatd is asked again of the nex
   ::close(wake);
   ::close(refusing);
   fs::remove_all(kHome);
+}
+
+// ── packages-2/: a second folder an index's entries are in, which a Paperboat before 0.15.0 never reads (P9) ──
+
+TEST_CASE("an entry of a later format is passed over: only index list and package doctor say how many (P9)", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  app_entry(lab, "demoapp", "1.0.0", 47270);
+  for (const auto& [name, version] : {std::pair{"demoapp", "2.0.0"}, std::pair{"laterapp", "3.0.0"}}) {
+    fs::create_directories(lab / "packages-2" / name / version);
+    std::ofstream(lab / "packages-2" / name / version / "paperboat-package.toml") << "paperboat-package = 2\n[shape]\nof = \"another\"\n";
+  }
+  auto r = cli({"index", "add", "lab", lab.string()}, data);
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(r.stderr_text.empty());
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
+           {"app", "list"}, {"package", "search", "app"}, {"package", "list"}, {"app", "install", "demoapp"}, {"package", "update"}, {"app", "update", "demoapp"}}) {
+    r = cli(args, data, web());
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK_THAT(r.stdout_text + r.stderr_text, !ContainsSubstring("laterapp") && !ContainsSubstring("newer Paperboat") && !ContainsSubstring("skipped"));
+  }
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+  r = cli({"index", "list"}, data);
+  CHECK(r.stderr_text.empty());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("lab: 2 packages need a newer Paperboat"));
+  const json row = json::parse(cli({"index", "list", "--json"}, data).stdout_text)[0];
+  CHECK(row["packages"] == 1);  // demoapp: laterapp has nothing this paperboat reads
+  CHECK(row.value("newer", 0) == 2);
+  r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());  // a note, not a problem
+  CHECK_THAT(r.stdout_text, ContainsSubstring("index lab: 2 packages need a newer Paperboat"));
+  fs::remove_all(lab / "packages-2" / "demoapp");
+  CHECK_THAT(cli({"index", "list"}, data).stdout_text, ContainsSubstring("lab: 1 package needs a newer Paperboat"));
+  wipe_home();
+}
+
+TEST_CASE("a signed index's packages-2/ is under its signature as packages/ is: changed, added and missing files are refused (P9)", "[cli][index]") {
+  fs::remove_all(kHome);
+  const fs::path idx = index_folder("two-signed"), key = kHome / "keys" / "two-signed";
+  const std::string pub = test_key(key);
+  const auto second = [&](const std::string& name, const std::string& provides) {
+    index_entry(idx, name, "1.0.0", provides);
+    fs::create_directories(idx / "packages-2" / name);
+    fs::rename(idx / "packages" / name / "1.0.0.toml", idx / "packages-2" / name / "1.0.0.toml");
+    fs::remove(idx / "packages" / name);
+  };
+  const auto later = [&](const std::string& shape) {
+    fs::create_directories(idx / "packages-2" / "later");
+    std::ofstream(idx / "packages-2" / "later" / "2.0.0.toml") << "paperboat-package = 2\n"
+                                                               << shape;
+  };
+  index_entry(idx, "control", "1.0.0", "\"lqr\"");
+  second("optimization", "\"qp\"");
+  second("estimation", "\"kalman\"");
+  later("of = 1\n");
+  auto s = sign(idx, key);
+  INFO(s.stderr_text);
+  REQUIRE(s.ok());
+  for (const std::string line : {"  packages-2/optimization/1.0.0.toml\n", "  packages-2/later/2.0.0.toml\n"})
+    CHECK_THAT(slurp(idx / "SHA256SUMS"), ContainsSubstring(line));
+  auto r = cli({"index", "add", "two-signed", idx.string(), "--key", pub});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  r = cli({"package", "search", "--json"});
+  CHECK(r.stderr_text.empty());
+  CHECK(json::parse(r.stdout_text).size() == 3);
+  CHECK(json::parse(cli({"index", "list", "--json"}).stdout_text)[0]["newer"] == 1);
+
+  second("optimization", "\"qp\", \"backdoor\"");  // changed after signing
+  r = cli({"package", "search", "--json"});
+  CHECK(json::parse(r.stdout_text).size() == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages-2/optimization/1.0.0.toml doesn't match its signature"));
+  second("extra", "\"x\"");  // added after signing
+  r = cli({"package", "search", "--json"});
+  CHECK(json::parse(r.stdout_text).size() == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages-2/extra/1.0.0.toml isn't signed"));
+  fs::remove(idx / "packages-2" / "estimation" / "1.0.0.toml");  // taken away
+  CHECK_THAT(cli({"package", "search"}).stderr_text, ContainsSubstring("packages-2/estimation/1.0.0.toml is signed but isn't there"));
+  later("of = 2\n");  // one that is passed over is checked too, and then not counted
+  r = cli({"package", "search"});
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages-2/later/2.0.0.toml doesn't match its signature"));
+  CHECK(json::parse(cli({"index", "list", "--json"}).stdout_text)[0]["newer"] == 0);
+  fs::remove(idx / "packages" / "control" / "1.0.0.toml");  // and packages/ no longer loses a file without a word
+  CHECK_THAT(cli({"package", "search"}).stderr_text, ContainsSubstring("packages/control/1.0.0.toml is signed but isn't there"));
+  REQUIRE(cli({"index", "remove", "two-signed"}).ok());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("scripts/check_index.py: packages-2/ is checked as packages/ is; a version in both and a later format are refused (P9)",
+          "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path idx = index_folder("two-checked");
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", idx.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  app_entry(idx, "demoapp", "1.0.0", 30475);
+  fs::create_directories(idx / "packages-2");
+  fs::rename(idx / "packages" / "demoapp", idx / "packages-2" / "demoapp");
+  auto r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.ok());
+  const fs::path entry = idx / "packages-2" / "demoapp" / "1.0.0.toml", beside = idx / "packages-2" / "demoapp" / "1.0.0" / "app.toml";
+  const std::string text = slurp(entry), own = slurp(beside);
+  std::ofstream(beside, std::ios::app) << "# not the release's\n";
+  CHECK_THAT(out_of(check_index(idx)), ContainsSubstring("packages-2/demoapp/1.0.0/app.toml isn't the app.toml in its archive"));
+  std::ofstream(beside) << own;
+
+  app_entry(idx, "otherapp", "1.0.0", 30475);  // one list of apps: a home port is one app's, whichever folder it is in
+  CHECK_THAT(out_of(check_index(idx)), ContainsSubstring("port 30475 is both demoapp's and otherapp's"));
+  fs::remove_all(idx / "packages" / "otherapp");
+
+  app_entry(idx, "demoapp", "1.0.0", 30475);  // the same name and version in both
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("are both demoapp 1.0.0: keep one"));
+  fs::remove_all(idx / "packages" / "demoapp");
+
+  replace_in(entry, "paperboat-package = 1", "paperboat-package = 2");
+  r = check_index(idx);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("packages-2/demoapp/1.0.0.toml: paperboat-package = 2, later than 1"));
+  std::ofstream(entry) << text;
+
+  git({"init", "-q", "-b", "main"});  // what is published in packages-2/ stays as it is
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  std::ofstream(entry, std::ios::app) << "# changed\n";
+  git({"commit", "-q", "-am", "two"});
+  const auto w = web();
+  r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string(), "--paperboat",
+                               std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "--base", "HEAD~1"},
+                              {}, {w.begin(), w.end()}, std::chrono::seconds(60));
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("packages-2/demoapp/1.0.0.toml is published"));
+  wipe_home();
 }
