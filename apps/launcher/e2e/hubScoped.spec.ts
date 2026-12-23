@@ -624,7 +624,8 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   // its kind is on its name, and it has no About card: its name and its file say it all
   await expect(page.locator('.bay .detail-card-head b')).toHaveText(['Location']);
   await page.locator('.bay .detail-name').hover();
-  await expect(page.locator('.bay').getByRole('tooltip')).toContainText('Hub .pst');
+  // its language is on its name; that it is the hub's own, its group already says
+  await expect(page.locator('.bay').getByRole('tooltip')).toHaveText('Simplicial .pst');
   await page.getByRole('button', {name: 'Rename…'}).click();
   const renDlg = page.getByRole('dialog', {name: 'Rename station'});
   await renDlg.getByRole('textbox', {name: 'New station path'}).fill('stations/valve-v2.pst');

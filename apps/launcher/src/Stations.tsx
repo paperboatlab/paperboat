@@ -162,7 +162,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
             ? `Package · ${x.package}`
             : 'Package'
           : hubActive
-            ? 'Hub .pst'
+            ? '' // a hub's own: its group says so
             : 'Installed';
 
   const renderRow = (x: ScopedStation) => (
@@ -245,7 +245,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                   tags={
                     <>
                       <Tag>{LANG[st.language] ?? st.language}</Tag>
-                      <Tag>{kindOf(st)}</Tag>
+                      {kindOf(st) && <Tag>{kindOf(st)}</Tag>}
                     </>
                   }
                   keep={
