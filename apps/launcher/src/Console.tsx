@@ -119,15 +119,17 @@ export function Console({
       <section className="panel page console" aria-label="Console">
         <div className="phead">
           {scope.kind === 'local' && (
-            <Tag>
+            <Tag title={scope.hub.name}>
               <Icon name="hub" />
-              {scope.hub.name} · local
+              <span>{scope.hub.name} · local</span>
             </Tag>
           )}
           {scope.kind === 'remote' && (
-            <Tag>
+            <Tag title={scope.hub.name}>
               <Icon name="hub" />
-              {scope.hub.name} · {remoteHostLabel(scope.hub.url)}
+              <span>
+                {scope.hub.name} · {remoteHostLabel(scope.hub.url)}
+              </span>
             </Tag>
           )}
           <span className="count">

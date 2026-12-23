@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createClient, createScopedClient, fakeTransport, type HubScope} from '@paperboat/client';
 import {MISSING_FOLDER, NOT_A_HUB, describeHubButton, hubTrouble} from '@paperboatlab/ui/hub';
-import {remoteHostLabel, remotePill, remoteSays, remoteTrouble, scopeKeyOf, toKitHub, toRecentHubItems} from '../src/hubScopeModel.ts';
+import {
+  failureSays,
+  remoteHostLabel,
+  remotePill,
+  remoteSays,
+  remoteTrouble,
+  scopeKeyOf,
+  signInSays,
+  toKitHub,
+  toRecentHubItems,
+} from '../src/hubScopeModel.ts';
 
 test('toKitHub maps none, local, and remote scopes into exact HubButton states', () => {
   const noneModel = describeHubButton(toKitHub({kind: 'none'}, 'available'));
@@ -99,6 +109,19 @@ test('a remote hub that only asks for a sign-in is there: a neutral "sign in" pi
   assert.equal(top.title, 'Shared Lab · 127.0.0.1:30470 · sign in');
   // while it is being asked again it is connecting, like any other
   assert.equal(describeHubButton(toKitHub(lab, 'connecting', false, false, true)).status, 'connecting');
+});
+
+test("this computer's own failure keeps its own words: no hub's server is blamed for it", () => {
+  const said = `Unexpected token 'e', "error: no"... is not valid JSON`;
+  assert.deepEqual(failureSays(said, false), {words: said});
+  assert.equal(failureSays(said, true).words, "The hub's server answered with an error. Try again, or ask whoever shares it.");
+  assert.deepEqual(failureSays('remote hub error (500)', true), remoteSays('remote hub error (500)'));
+});
+
+test('a refused developer code is said in words, without its number', () => {
+  assert.equal(signInSays(401), "That code isn't right. Check it and try again.");
+  assert.equal(signInSays(429), 'Too many tries. Wait a moment, then try again.');
+  for (const status of [401, 403, 429, 500, 502]) assert.doesNotMatch(signInSays(status), /\d/);
 });
 
 test('toRecentHubItems keeps recent hub entries distinct from apps', () => {
