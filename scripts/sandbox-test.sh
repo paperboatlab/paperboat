@@ -37,6 +37,7 @@ case $sb in "$t/cache/pbs/"?*) ;; *) fail "the sandbox ($sb) is not in XDG_CACHE
 for v in PAPERBOAT_HOME PAPERBOAT_RUNTIME_DIR XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME TMPDIR CONTAINERS_STORAGE_CONF HOME XDG_DOCUMENTS_DIR; do
   case $(get $v) in "$sb"/*) ;; *) fail "$v ($(get $v)) is not in the sandbox $sb" ;; esac
 done
+[ "$(uname)" != Darwin ] || [ -L "$(get TMPDIR)" ] || fail "TMPDIR ($(get TMPDIR)) goes through no link on macOS, as a Mac's does"
 case $(get XDG_RUNTIME_DIR) in "/run/user/$uid/pb-sandbox/"?* | "$sb"/*) ;; *) fail "XDG_RUNTIME_DIR ($(get XDG_RUNTIME_DIR)) is not the sandbox's" ;; esac
 if [ "$(uname)" != Darwin ] && command -v podman >/dev/null; then  # macOS: no podman in a sandbox (#418)
   case $(get GRAPHROOT) in "$sb"/*) ;; *) fail "podman's store ($(get GRAPHROOT)) is not in the sandbox" ;; esac

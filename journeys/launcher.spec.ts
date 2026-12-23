@@ -28,8 +28,10 @@ test('Packages: Available lists the toolkits', async ({launcher}, info) => {
 test('Check for updates: the toast says what is out, and Update to it runs the installer', async ({launcher}, info) => {
   const page = home(launcher);
   await page.setViewportSize({width: 1280, height: 800});
-  await page.keyboard.press('Alt+1'); // Apps: the version and Check for updates in its head
-  await page.getByRole('button', {name: 'Check for updates'}).click();
+  await page.keyboard.press('Alt+1'); // Apps: its top bar checks for updates
+  // paperboat 0.13.0 on, the version part of the channel and version button; else the release before: the newest a pull
+  // request's run installs, until 0.13.0
+  await page.locator('header.bar :is(.launcher-check, .launcher-update)').click();
   const toast = page.locator('.toast').last();
   await expect(toast).toContainText('Paperboat 99.0.0 is out');
   await shot(page, info, 'check');
