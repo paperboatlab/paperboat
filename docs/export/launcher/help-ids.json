@@ -84,11 +84,6 @@
       "title": "Make a package"
     },
     {
-      "id": "launcher.dialog.new-station",
-      "kind": "dialog",
-      "title": "New station"
-    },
-    {
       "id": "launcher.dialog.rename-station",
       "kind": "dialog",
       "title": "Rename station"
@@ -277,11 +272,6 @@
       "id": "launcher.msg.hub-not-opened",
       "kind": "message",
       "title": "Couldn't open {hub} here"
-    },
-    {
-      "id": "launcher.msg.station-created",
-      "kind": "message",
-      "title": "Created {station}"
     },
     {
       "id": "launcher.msg.station-renamed",

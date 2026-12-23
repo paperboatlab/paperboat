@@ -337,6 +337,14 @@ test('Hub Manager opens from pill and --hubs, shows #732 Overview in light & dar
   await expect.poll(() => app.evaluate(() => (globalThis as {openedFolders?: string[]}).openedFolders)).toEqual([hubA]);
   expect(await app.evaluate(() => (globalThis as {revealed?: string[]}).revealed)).toEqual([]);
 
+  // Location holds the hub's size and format: no strip of counts, no tags under the name
+  const facts = dialog.locator('.facts2').first();
+  await expect(facts).toContainText(/On disk\s*\d/);
+  await expect(facts.locator('dt', {hasText: 'Format'})).toHaveAttribute('title', "The layout of the hub's folder");
+  await expect(dialog.locator('.pb-hub-stats')).toHaveCount(0);
+  await expect(dialog.locator('.detail-head .detail-tags')).toHaveText('');
+  await expect(dialog.getByText(/^\d+ hubs$/).first()).toBeVisible();
+
   // Verify HubOverview pie chart & 5-category legend + newest-first recent modifications.
   const overview = dialog.locator('.pb-hub-overview');
   await expect(overview.getByRole('region', {name: 'File types'})).toBeVisible();
@@ -589,7 +597,7 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   expect(open.map(s => realpathSync(s.project))).toContain(realpathSync(hubA));
   await appWin.close();
 
-  // 2. Stations page: shows Pump Study's `.pst` (`pump`) + create/rename/delete `.pst` file-wise.
+  // 2. Stations page: shows Pump Study's `.pst` (`pump`) + rename/delete `.pst` file-wise.
   await page.keyboard.press('Alt+2');
   const stationsList = page.getByRole('listbox', {name: 'Stations'});
   await expect(stationsList).toContainText('pump');
@@ -607,14 +615,17 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await expect.poll(() => app.evaluate(() => (globalThis as {openedFolders?: string[]}).openedFolders)).toEqual([join(hubA, 'stations')]);
   expect(await app.evaluate(() => (globalThis as {revealed?: string[]}).revealed)).toEqual([]);
   await expect(page.getByRole('button', {name: 'Reveal folder'})).toBeEnabled();
-  await page.getByRole('button', {name: 'New station…'}).click();
-  const newDlg = page.getByRole('dialog', {name: 'New hub station (.pst)'});
-  await newDlg.getByRole('textbox', {name: 'Station path'}).fill('stations/valve.pst');
-  await newDlg.getByRole('button', {name: 'Create'}).click();
-  await expect(stationsList).toContainText('valve');
-  expect(existsSync(join(hubA, 'stations', 'valve.pst'))).toBe(true);
-
+  // no key makes a station (`paperboat new` does): one put in the hub is listed on the next look
+  await expect(page.getByRole('button', {name: /New station/})).toHaveCount(0);
+  writeFileSync(join(hubA, 'stations', 'valve.pst'), '{"station":"valve"}');
+  await page.keyboard.press('Alt+1');
+  await page.keyboard.press('Alt+2');
   await stationsList.getByRole('option', {name: /valve/}).click();
+  // its kind is on its name, and it has no About card: its name and its file say it all
+  await expect(page.locator('.bay .detail-card-head b')).toHaveText(['Location']);
+  await page.locator('.bay .detail-name').hover();
+  // its language is on its name; that it is the hub's own, its group already says
+  await expect(page.locator('.bay').getByRole('tooltip')).toHaveText('Simplicial .pst');
   await page.getByRole('button', {name: 'Rename…'}).click();
   const renDlg = page.getByRole('dialog', {name: 'Rename station'});
   await renDlg.getByRole('textbox', {name: 'New station path'}).fill('stations/valve-v2.pst');
@@ -636,14 +647,15 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await page.getByRole('tab', {name: /Waiting/}).click();
   await expect(page.getByRole('listbox', {name: 'Waiting'})).toContainText('userkit');
 
-  // 4. Runtimes page: catalog & hub tag visible.
+  // 4. Runtimes page: its list has no head of its own (the hub's name stands in the top bar).
   await page.keyboard.press('Alt+4');
-  await expect(page.locator('.phead')).toContainText('Pump Study');
+  await expect(page.getByRole('listbox', {name: 'Runtimes'})).toBeVisible();
+  await expect(page.locator('.phead')).toHaveCount(0);
 
-  // 5. Console page: shows `<name> · local` badge and `PAPERBOAT_ACTIVE_HUB=<hub.path>` and executes hub-scoped CLI.
+  // 5. Console page: no head of its own (the hub's name stands in the top bar), and commands run in the hub.
   await page.keyboard.press('Alt+5');
-  await expect(page.locator('.phead')).toContainText('Pump Study · local');
-  await expect(page.locator('.phead')).toContainText(`PAPERBOAT_ACTIVE_HUB=${hubA}`);
+  await expect(page.locator('.console .screen')).toBeVisible();
+  await expect(page.locator('.console .phead')).toHaveCount(0);
   const cmdInput = page.getByRole('textbox', {name: 'Command'});
   await cmdInput.fill('package status --json');
   await cmdInput.press('Enter');
@@ -733,11 +745,13 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
 
   // Runtimes page shows remote lease `srv-lease-1`.
   await page.keyboard.press('Alt+4');
-  await expect(page.locator('.detail-card', {hasText: 'Running now'})).toContainText('malachite');
-  await expect(page.locator('.held .owner small')).toHaveText('2 m'); // never ". · 2 m": the hub's own folder says nothing
+  await expect(page.locator('table.held')).toContainText('malachite');
+  await expect(page.locator('.held .owner small')).toHaveText('2 min'); // a hub is in use: no folder under the app
+  await expect(page.locator('.backends')).toContainText('Where the server runs them');
 
   // Console page runs allowlisted remote command and blocks disallowed command.
   await page.keyboard.press('Alt+5');
+  await expect(page.locator('.console .phead')).toHaveText('Only commands that read work here');
   const cmdInput = page.getByRole('textbox', {name: 'Command'});
   await cmdInput.fill('hub show');
   await cmdInput.press('Enter');

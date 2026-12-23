@@ -13,8 +13,8 @@ import {
   Key,
   Notifications,
   PaperboatLogo,
-  Pill,
   Rail,
+  RuntimesKey,
   Search,
   Segmented,
   SettingRow,
@@ -35,9 +35,11 @@ import {
   type RailItem,
   type Credit,
   type SearchItem,
+  KIT_CREDITS,
 } from '@paperboatlab/ui';
 import {HubButton} from '@paperboatlab/ui/hub';
 import {useStore} from '@paperboat/client/react';
+import {runtimeRows} from './runtimesKey.ts';
 import type {Goto} from '../electron/bridge.ts';
 import {makeAct} from './act.ts';
 import {bridge} from './bridge.ts';
@@ -66,6 +68,8 @@ const OWN: Credit[] = [
   ['Chromium', 'the page, inside Electron', 'BSD-3-Clause', 'https://www.chromium.org'],
   ['Node.js', 'running the CLI, inside Electron', 'MIT', 'https://nodejs.org'],
 ];
+// of the kit's libraries, the ones this build ships: it draws no canvas, editor, plot or maths
+const KIT = KIT_CREDITS.filter(([name]) => name === 'React' || name === 'smol-toml');
 
 type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'console';
 const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'console'].includes(v as string);
@@ -209,7 +213,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     {id: 'apps', label: 'Apps', icon: 'a-apps', count: state.sessions.length ? 'live' : undefined},
     ...(stations ? [{id: 'stations', label: 'Stations', icon: 'a-stations'} as RailItem] : []),
     {id: 'packages', label: 'Packages', icon: 'a-toolkits'},
-    {id: 'runtimes', label: 'Runtimes', icon: 'a-runtimes', count: state.instances.length || undefined},
+    {id: 'runtimes', label: 'Runtimes', icon: 'a-runtimes'},
     {id: 'console', label: 'Console', icon: 'a-console'},
   ];
   const pages = base.map((p, i) => ({...p, keys: `Alt ${i + 1}`}));
@@ -314,7 +318,12 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     return () => removeEventListener('keydown', onKey);
   }, [pages, about]);
 
-  const running = state.instances.filter(l => l.state === 'running' || l.state === 'starting').length;
+  const rows = runtimeRows(
+    state.instances,
+    state.runtimes?.runtimes ?? [],
+    a => state.apps.find(x => x.name === a)?.label ?? a,
+    scope.kind === 'remote' ? undefined : id => void act(`runtime interrupt ${id}`, `Interrupting ${id}`),
+  );
   return (
     <DocsScope docs={docsAt()}>
       <div className="win frame">
@@ -342,7 +351,13 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           <span className="bend">
             {page === 'apps' && <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />}
             <span id="page-keys" className="page-keys" />
-            {page === 'runtimes' && <Pill state={running ? 'live' : 'idle'} label={running ? `${running} running` : 'nothing running'} />}
+            <RuntimesKey
+              runtimes={state.runtimes ? rows : undefined}
+              scope={scope.kind === 'none' ? 'this computer' : 'this hub'}
+              error={state.errors.runtimes ?? state.errors.instances}
+              footer={state.runtimes && !rows.length ? <span>None running. An app starts one when it needs it.</span> : undefined}
+              onOpenChange={open => void (open && client.refresh({instances: true}))}
+            />
             <Notifications {...notes} />
             <WindowKeys />
           </span>
@@ -430,6 +445,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
               }
               repo="paperboatlab/paperboat"
               credits={OWN}
+              kit={KIT}
               onCheckUpdates={checkUpdates}
               onClose={() => setAboutOpen(false)}
             />
