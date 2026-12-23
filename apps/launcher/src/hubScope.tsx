@@ -22,9 +22,18 @@ import {
 } from '@paperboat/client/browser';
 import type {Bridge} from '../electron/bridge.ts';
 import {bridge, bridgeTransport, partitionRemoteFetch} from './bridge.ts';
-import {remoteHostLabel, remotePill, remoteSays, remoteTrouble, scopeKeyOf, toKitHub, toRecentHubItems} from './hubScopeModel.ts';
+import {
+  failureSays,
+  remoteHostLabel,
+  remotePill,
+  remoteTrouble,
+  scopeKeyOf,
+  signInSays,
+  toKitHub,
+  toRecentHubItems,
+} from './hubScopeModel.ts';
 
-export {remoteHostLabel, remotePill, remoteSays, remoteTrouble, scopeKeyOf, toKitHub, toRecentHubItems};
+export {failureSays, remoteHostLabel, remotePill, remoteTrouble, scopeKeyOf, signInSays, toKitHub, toRecentHubItems};
 
 export interface HubScopeBridge {
   hubStateGet(): Promise<unknown>;
@@ -110,7 +119,9 @@ export function HubScopeProvider({
   const scope = hubState.active;
   const scopeKey = useMemo(() => scopeKeyOf(scope), [scope]);
 
-  // Synchronize epoch + AbortController strictly per scopeKey.
+  // A client and an AbortController per hub, and for a remote hub per connect: its check goes with its client, so the one in
+  // use, connected to again, is checked afresh. A local hub keeps its client, and with it the jobs the Console shows.
+  const remoteConnect = scope.kind === 'remote' ? scopeEpoch : 0;
   const abortRef = useRef<AbortController>(new AbortController());
   const scopedBundle = useMemo(() => {
     abortRef.current.abort();
@@ -130,7 +141,7 @@ export function HubScopeProvider({
     });
     const c = scope.kind === 'none' ? localClient : createClient(sc.transport);
     return {scopedClient: sc, client: c, signal: ac.signal, epoch: myEpoch};
-  }, [scopeKey, scope.kind, localClient, localTransport, remoteFetchFor, b]);
+  }, [scopeKey, remoteConnect, scope.kind, localClient, localTransport, remoteFetchFor, b]);
   const scopedBundleRef = useRef(scopedBundle);
   scopedBundleRef.current = scopedBundle;
 
@@ -214,14 +225,15 @@ export function HubScopeProvider({
       .catch(() => {});
   }, [scopeKey, scopedBundle]);
 
-  // Verify local hub folder presence when active scope is local.
+  // Verify local hub folder presence when active scope is local, each time it is picked.
   useEffect(() => {
     if (scope.kind !== 'local') {
       setLocalHubMissing(false);
       setLocalHubNotHub(false);
       return;
     }
-    const {signal, epoch} = scopedBundle;
+    const {signal} = scopedBundle;
+    const epoch = scopeEpoch;
     void b.hubStationsList(scope.hub.path).then(
       () => {
         if (epochRef.current === epoch && !signal.aborted) {
@@ -237,7 +249,7 @@ export function HubScopeProvider({
         setLocalHubMissing(!notHub);
       },
     );
-  }, [scopeKey, scopedBundle, b]);
+  }, [scopeKey, scopeEpoch, scopedBundle, b]);
 
   const connectLocal = useCallback(
     async (hub: LocalHubRef) => {
