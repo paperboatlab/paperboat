@@ -5291,6 +5291,7 @@ void reinstall_hosted_by(Args& a, const std::string& app) {
 // and drops records with nothing behind them; what it can't fix (a kind two apps declare, a file it skipped) it says.
 std::string rewritten(const std::string& source, const std::string& name, const std::string& version);
 fs::path kept_source(const std::string& name, const std::string& version);
+std::vector<std::string> indexes_needing_newer();  // below, with the indexes
 int package_doctor(Args& a) {
   std::vector<std::pair<std::string, std::string>> skipped;
   const auto kinds = declared_kinds(&skipped);
@@ -5317,6 +5318,7 @@ int package_doctor(Args& a) {
     else if (d.note) notes.push_back({{"what", d.what}, {"fix", d.fix}});
     else problem(d.what, d.fix);
   for (const auto& d : apps_off_their_index()) problem(d.what, d.fix);
+  for (const auto& what : indexes_needing_newer()) notes.push_back({{"what", what}, {"fix", "update Paperboat"}});
   {  // an installed app whose folder isn't there (QA of 0.6.0, N1): a checkout moved or deleted, a link to nothing
     std::error_code aec;
     std::vector<std::string> apps;
@@ -6246,10 +6248,10 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
   return fetched;
 }
 
-// A signed index (pb#256): SHA256SUMS lists index.toml and every entry with its SHA-256, and SHA256SUMS.sig is
-// `ssh-keygen -Y sign -n paperboat-index` over it. Checked against the key recorded for the index (never one the index
-// itself brings, except to trust it on first add). A signature that doesn't verify refuses the whole index; an entry not
-// listed, or not matching, is skipped and said.
+// A signed index (pb#256): SHA256SUMS lists index.toml and every entry of packages/ and packages-2/ with its SHA-256,
+// and SHA256SUMS.sig is `ssh-keygen -Y sign -n paperboat-index` over it. Checked against the key recorded for the index
+// (never one the index itself brings, except to trust it on first add). A signature that doesn't verify refuses the whole
+// index; an entry not listed, or not matching, is skipped and said, as is a listed file that isn't there.
 // An Ed25519 public key, wherever it comes from (--key, [signing] key, indexes.toml): exactly one key, `.pub` text with
 // its comment allowed (printable, one line) and dropped, so a hand-edited indexes.toml can't slip a second line into
 // allowed_signers. Recorded and used bare (bare_key). scripts/check_index.py reads it the same way.
@@ -6316,21 +6318,27 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
     } catch (const std::exception& e) {  // the index read is checked already: only its record is lost, never the read (pb#367)
       i.warnings.push_back("couldn't record serial " + std::to_string(i.serial) + ": " + e.what());
     }
-  std::erase_if(i.entries, [&](const IndexEntry& e) {
-    const std::string rel = e.file.lexically_relative(dir).generic_string();  // packages/<name>/<version>.toml, or …/<version>/paperboat-package.toml
+  const auto refused = [&](const fs::path& file) {  // an entry's file, not as it was signed: said
+    const std::string rel = file.lexically_relative(dir).generic_string();  // packages/<name>/<version>.toml, or …/<version>/paperboat-package.toml
     const auto it = sums.find(rel);
     if (it == sums.end()) i.warnings.push_back(rel + " isn't signed: skipped");
-    else if (it->second != update::sha256_file(e.file)) i.warnings.push_back(rel + " doesn't match its signature: skipped");
+    else if (it->second != update::sha256_file(file)) i.warnings.push_back(rel + " doesn't match its signature: skipped");
     else return false;
     return true;
-  });
+  };
+  std::erase_if(i.entries, [&](const IndexEntry& e) { return refused(e.file); });
+  std::erase_if(i.newer, [&](const NewerEntry& e) { return refused(e.file); });  // passed over, but never unchecked
   for (auto& e : i.entries)  // an app's app.toml beside its entry (P9): signed as the entry is, else not read
     if (!e.app_toml.empty()) {
-      const std::string rel = (fs::path("packages") / e.name() / e.version() / "app.toml").generic_string();
+      const std::string rel = e.app_toml.lexically_relative(dir).generic_string();
       const auto it = sums.find(rel);
       if (it == sums.end()) i.warnings.push_back(rel + " isn't signed: its app isn't read from the index"), e.app_toml.clear();
       else if (it->second != update::sha256_file(e.app_toml)) i.warnings.push_back(rel + " doesn't match its signature: its app isn't read from the index"), e.app_toml.clear();
     }
+  std::error_code ec;
+  for (const auto& [rel, sum] : sums)  // taken away since it was signed
+    if ((only.empty() || rel.find("/" + only + "/") != std::string::npos) && !fs::exists(fs::symlink_status(dir / rel, ec)))
+      i.warnings.push_back(rel + " is signed but isn't there");
   return i;
 }
 
@@ -6342,7 +6350,7 @@ struct LoadedIndex {
 
 // Every index, read and checked; one that can't be is skipped and said, so one broken index never hides the others.
 // Without `fetch`, only the copies already here: a git index never fetched is skipped, unsaid, and none is refreshed.
-std::vector<LoadedIndex> load_indexes(bool fetch = true) {
+std::vector<LoadedIndex> load_indexes(bool fetch = true, bool say_warnings = true) {
   std::vector<LoadedIndex> out;
   for (const auto& s : index_sources()) {
     try {
@@ -6355,7 +6363,8 @@ std::vector<LoadedIndex> load_indexes(bool fetch = true) {
       }
       test_hold("index-refreshed");
       Index i = read_index(s);
-      for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
+      if (say_warnings)
+        for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
       out.push_back({s, std::move(i), reading});
     } catch (const std::exception& e) {
       // once for each index in a command, on one line without git's repeated url: a failed fetch's answer is 250 characters (QA of 0.6.0, N14a)
@@ -6369,6 +6378,25 @@ std::vector<LoadedIndex> load_indexes(bool fetch = true) {
       std::shared_ptr<IndexRead> again;
       refresh_index(li.source, true, again);
     }
+  return out;
+}
+
+// The packages of an index with an entry of a later format than this paperboat reads, which it passed over: what
+// `index list` and `package doctor` say, so that it is not lost without a trace (nothing else says it).
+std::set<std::string> packages_passed_over(const Index& i) {
+  std::set<std::string> names;
+  for (const auto& e : i.newer) names.insert(e.package);
+  return names;
+}
+std::string need_newer(std::size_t n) {
+  return n == 1 ? std::string("1 package needs a newer Paperboat") : std::to_string(n) + " packages need a newer Paperboat";
+}
+
+// "index <name>: 2 packages need a newer Paperboat", for each index that has some (package doctor's notes)
+std::vector<std::string> indexes_needing_newer() {
+  std::vector<std::string> out;
+  for (const auto& li : load_indexes(false, false))
+    if (const std::size_t n = packages_passed_over(li.index).size(); n > 0) out.push_back("index " + li.source.name + ": " + need_newer(n));
   return out;
 }
 
@@ -6417,7 +6445,7 @@ const std::vector<IndexApp>& index_apps(bool fetch) {
       if (const auto it = newest.find(e.name()); it == newest.end() || compare_versions(e.version(), it->second->version()) > 0) newest[e.name()] = &e;
     }
     for (const auto& [package, e] : newest) {
-      const std::string shown = "index " + li.source.name + ": " + (fs::path("packages") / package / e->version() / "app.toml").generic_string();
+      const std::string shown = "index " + li.source.name + ": " + e->app_toml.lexically_relative(li.index.root).generic_string();
       toml::table t;
       try {
         t = toml::parse_file(e->app_toml.string());
@@ -7200,9 +7228,13 @@ std::string rewritten(const std::string& source, const std::string& name, const 
   if (was.empty()) return "";
   for (const auto& s : index_sources())
     if (s.name == idx) {
-      fs::path entry = index_dir(s) / "packages" / name / (version + ".toml");
+      fs::path entry;
       std::error_code ec;
-      if (!fs::exists(fs::symlink_status(entry, ec))) entry = index_dir(s) / "packages" / name / version / "paperboat-package.toml";  // NB3
+      for (const char* tree : kIndexTrees) {  // the later folder's, as the loader takes it
+        fs::path f = index_dir(s) / tree / name / (version + ".toml");
+        if (!fs::exists(fs::symlink_status(f, ec))) f = index_dir(s) / tree / name / version / "paperboat-package.toml";  // NB3
+        if (fs::exists(fs::symlink_status(f, ec))) entry = f;
+      }
       if (!fs::is_regular_file(entry, ec) || fs::is_symlink(entry, ec)) return "";
       if (update::sha256_file(entry) != was)
         return "index " + idx + " rewrote " + name + " " + version + " since it was installed here: the installed one keeps its pins";
@@ -7987,12 +8019,18 @@ int index_list(Args& a) {
         std::ifstream in(index_dir(s) / ".paperboat-fetched");
         if (std::string t; std::getline(in, t) && !t.empty()) row["fetched"] = t;
       }
-      read_index(s, "\x01");  // its index.toml (and signature) only: no package is named so
-      std::size_t n = 0;
-      std::error_code dec;
-      for (const auto& d : fs::directory_iterator(index_dir(s) / "packages", dec))
-        if (!d.is_symlink(dec) && d.is_directory(dec)) ++n;
-      row["packages"] = n;
+      const Index i = read_index(s);  // every entry: how many packages have one only a newer paperboat reads
+      std::set<std::string> names;
+      for (const char* tree : kIndexTrees) {
+        std::error_code dec;
+        for (const auto& d : fs::directory_iterator(index_dir(s) / tree, dec))
+          if (!d.is_symlink(dec) && d.is_directory(dec)) names.insert(d.path().filename().string());
+      }
+      const std::set<std::string> newer = packages_passed_over(i);
+      for (const auto& n : newer)  // one with no entry read here isn't counted among the packages it has
+        if (std::ranges::none_of(i.entries, [&](const IndexEntry& e) { return e.name() == n; })) names.erase(n);
+      row["packages"] = names.size();
+      row["newer"] = newer.size();
     } catch (const std::exception& e) {
       row["error"] = e.what();
       row["state"] = std::string(e.what()).find("can't be reached") != std::string::npos ? "unreachable" : "unreadable";  // no copy to read
@@ -8011,6 +8049,8 @@ int index_list(Args& a) {
                     r["platform"].get<bool>() ? "the platform's" : "yours"});
   }
   print_table({"INDEX", "FROM", "PACKAGES", ""}, rows);
+  for (const auto& r : out)
+    if (const std::size_t n = r.value("newer", std::size_t{0}); n > 0) std::cout << r["name"].get<std::string>() << ": " << need_newer(n) << "\n";
   if (!errors.empty()) std::cout << "\n"
                                  << errors << "\n";
   return 0;

@@ -5,7 +5,9 @@ checks a Paperboat index's CI runs (pb#256)
 Each add-on's pinned git source must still be what its tag points at (a tag gone or moved fails: the install
 would be refused). With --base (the index is a git repository, e.g. a PR's base), a packages/<name>/<version>.toml
 that already existed at that revision must be unchanged: a published version is never rewritten, add a new one; one
-version has one entry.
+version has one entry. packages-2/ is read as packages/ is, and every check here holds for both, taken as one list: a
+name and version in both is refused. So is an entry whose paperboat-package number is later than 1, which Paperboat
+would pass over without a word.
 With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
 key recorded for it there: a Paperboat without it refuses the index, so the key ships in a release first.
 Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, pb#296) must say its `description` and
@@ -45,23 +47,39 @@ import tomllib  # noqa: E402
 from check_toolkits import tag_commits
 
 
+TREES = ("packages", "packages-2")  # paperboat's kIndexTrees: a Paperboat up to 0.13.1 reads only packages/
+FORMAT = 1  # the paperboat-package number of an entry
+
+
 def entries(root: Path) -> list[Path]:
-    """Every packages/<name>/<version>.toml and packages/<name>/<version>/paperboat-package.toml (an app's app.toml is in
-    the folder <version>/ beside it)."""
-    return sorted([f for f in root.glob("packages/*/*.toml") if not f.name.endswith(".app.toml")] +
-                  list(root.glob("packages/*/*/paperboat-package.toml")))
+    """Every <name>/<version>.toml and <name>/<version>/paperboat-package.toml of packages/ and packages-2/ (an app's
+    app.toml is in the folder <version>/ beside it)."""
+    return sorted(f for tree in TREES for f in
+                  [f for f in root.glob(f"{tree}/*/*.toml") if not f.name.endswith(".app.toml")] +
+                  list(root.glob(f"{tree}/*/*/paperboat-package.toml")))
 
 
 def version_dir(f: Path) -> Path:
-    """packages/<name>/<version>/ of an entry, wherever the entry sits: its app.toml's folder."""
+    """<tree>/<name>/<version>/ of an entry, wherever the entry sits: its app.toml's folder."""
     return f.parent if f.name == "paperboat-package.toml" else f.parent / f.stem
 
 
 def layout(root: Path) -> list[str]:
     """One entry per version: <version>.toml, or <version>/paperboat-package.toml, which a Paperboat before 0.6.0 never
-    reads (QA of 0.6.0, NB3): an entry it can't read goes there, and paperboat skips the folder's when both are."""
-    return [f"{f.relative_to(root)} and {f.parent.name}.toml beside its folder are both version {f.parent.name}: keep one"
-            for f in sorted(root.glob("packages/*/*/paperboat-package.toml")) if (f.parent.parent / f"{f.parent.name}.toml").exists()]
+    reads (QA of 0.6.0, NB3): an entry it can't read goes there, and paperboat skips the folder's when both are. Nor is
+    a version in both packages/ and packages-2/, and every entry is format 1."""
+    bad = [f"{f.relative_to(root)} and {f.parent.name}.toml beside its folder are both version {f.parent.name}: keep one"
+           for tree in TREES for f in sorted(root.glob(f"{tree}/*/*/paperboat-package.toml"))
+           if (f.parent.parent / f"{f.parent.name}.toml").exists()]
+    at: dict[tuple[str, str], dict[str, Path]] = {}  # (name, version) -> tree -> its entry
+    for f in entries(root):
+        tree, name, version = version_dir(f).relative_to(root).parts
+        at.setdefault((name, version), {})[tree] = f.relative_to(root)
+        n = tomllib.loads(f.read_text()).get("paperboat-package")
+        if isinstance(n, int) and n > FORMAT:
+            bad.append(f"{f.relative_to(root)}: paperboat-package = {n}, later than {FORMAT}: Paperboat would pass over it without a word")
+    return bad + [f"{' and '.join(str(f) for f in both.values())} are both {name} {version}: keep one"
+                  for (name, version), both in sorted(at.items()) if len(both) > 1]
 
 
 def pins(root: Path) -> list[str]:
@@ -241,11 +259,11 @@ def platform_kinds(paperboat: str) -> set[str] | None:
 
 
 def apps(root: Path, paperboat: str | None = None) -> list[str]:
-    bad, newest = [], {}  # package -> (version, its app.toml) of its newest version
+    bad, newest = [], {}  # package -> (version, its app.toml, where that is) of its newest version
     # 0.5.0 reads every packages/<name>/*.toml as an entry and warns about one that isn't, on every command (QA N11)
-    for f in sorted(root.glob("packages/*/*.app.toml")):
-        bad.append(f"{f.relative_to(root)}: an app's app.toml is packages/<name>/<version>/app.toml; here Paperboat 0.5.0 "
-                   "reads it as an entry and warns on every command")
+    for f in sorted(f for tree in TREES for f in root.glob(f"{tree}/*/*.app.toml")):
+        bad.append(f"{f.relative_to(root)}: an app's app.toml is {f.relative_to(root).parts[0]}/<name>/<version>/app.toml; "
+                   "here Paperboat reads it as an entry and warns on every command")
     for f in entries(root):
         e = tomllib.loads(f.read_text())
         pkg, ver = e.get("package", {}).get("name", ""), e.get("package", {}).get("version", "")
@@ -283,13 +301,13 @@ def apps(root: Path, paperboat: str | None = None) -> list[str]:
                     bad += [f"{at}: app {name}{on}: {p}" for p in app_check(paperboat, t, folder)]
             if beside.is_file() and (pkg not in newest or vkey(ver) > vkey(newest[pkg][0])):
                 try:
-                    newest[pkg] = ver, tomllib.loads(beside.read_text())
+                    newest[pkg] = ver, tomllib.loads(beside.read_text()), shown
                 except tomllib.TOMLDecodeError as err:
                     bad.append(f"{shown} doesn't read: {err}")
     ports, opens, words, hosts = {}, {}, {}, {}
     for pkg in sorted(newest):
-        ver, t = newest[pkg]
-        app, at = t.get("name", pkg), f"packages/{pkg}/{ver}/app.toml"
+        ver, t, at = newest[pkg]
+        app = t.get("name", pkg)
         port = t.get("port")
         if not isinstance(port, int) or not 30471 <= port <= 30499:
             bad.append(f"{at}: port {port} isn't a home port (30471-30499)")
@@ -317,10 +335,10 @@ def apps(root: Path, paperboat: str | None = None) -> list[str]:
             bad.append("the kinds an app uses can't be checked: `paperboat addon kinds` failed")
         else:
             for pkg in sorted(newest):
-                ver, t = newest[pkg]
+                _, t, at = newest[pkg]
                 for k in t.get("uses", []):
                     if k not in own and k not in hosts:
-                        bad.append(f"packages/{pkg}/{ver}/app.toml: uses has '{k}', a kind no runtime, app or index declares")
+                        bad.append(f"{at}: uses has '{k}', a kind no runtime, app or index declares")
     return bad
 
 
@@ -373,7 +391,7 @@ def runtimes(root: Path) -> list[str]:
 
 
 def rewritten(root: Path, base: str) -> list[str]:
-    out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--no-renames", base, "HEAD", "--", "packages"],
+    out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--no-renames", base, "HEAD", "--", *TREES],
                          check=True, capture_output=True, text=True).stdout
     changes = [line.split("\t", 1) for line in out.splitlines()]
     return [f"{path} is published: add a new version instead of changing it" for status, path in changes if status != "A"]

@@ -5,6 +5,8 @@
 //   packages/<name>/<version>.toml          a package manifest (paperboat-package.toml) for that version
 //   packages/<name>/<version>/app.toml      beside an app's package (P9, pb#261): the app's app.toml, read before install.
 //                                           A folder, so 0.5.0 (which reads every packages/<name>/*.toml) never sees it (QA N11)
+//   packages-2/<name>/<version>/…           a second folder, read the same way beside packages/: a Paperboat that reads only
+//                                           packages/ (0.13.1 and before) never sees what is there, and says nothing of it
 // Several indexes are read together; the platform's default one is only an entry in a list. Nothing here knows where
 // an index lives. A signed index's SHA256SUMS.sig is checked by the CLI, against the key it recorded (load_index's
 // `signature_checked`).
@@ -23,10 +25,16 @@ struct IndexError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// An entry of a later format than this paperboat reads (kPackageFormat): passed over without a warning.
+struct NewerEntry {
+  std::string package;  // its folder's name
+  std::filesystem::path file;
+};
+
 struct IndexEntry {
   PackageManifest manifest;
-  std::filesystem::path file;  // packages/<name>/<version>.toml, or packages/<name>/<version>/paperboat-package.toml
-  std::filesystem::path app_toml;  // packages/<name>/<version>/app.toml when there (a file, never a link); else empty
+  std::filesystem::path file;  // <tree>/<name>/<version>.toml, or <tree>/<name>/<version>/paperboat-package.toml
+  std::filesystem::path app_toml;  // <tree>/<name>/<version>/app.toml when there (a file, never a link); else empty
   const std::string& name() const { return manifest.name; }
   const std::string& version() const { return manifest.version; }
 };
@@ -36,6 +44,7 @@ struct Index {
   std::filesystem::path root;
   std::vector<IndexEntry> entries;
   std::vector<std::string> warnings;  // the entries skipped, and why: one bad entry never hides the rest
+  std::vector<NewerEntry> newer;      // the entries passed over as of a later format: `index list` says how many packages
   std::string signing_key;            // what index.toml's [signing] key says (the key it is signed with), if any
   std::int64_t serial = 0;            // index.toml's `serial`: a signed index's goes up with every signing, so an older one is refused
 
@@ -49,14 +58,19 @@ struct IndexLimits {
   std::uintmax_t index_bytes = std::uintmax_t{64} << 20;  // past this, nothing more of the index is read
 };
 
-// Reads the index's entries, or only packages/<only>/ when `only` is given. index.toml must read, be format 1, not be
-// signed unless `signature_checked`, and be no link, nor may packages/ be one: else an
-// IndexError. An entry is packages/<name>/<version>.toml or packages/<name>/<version>/paperboat-package.toml (which a
-// Paperboat before 0.6.0 never reads; both for one version: the folder's is skipped and said). An entry that can't be
-// used is skipped and said in `warnings`: one that doesn't read, whose file isn't
-// named after its name and version, with a path source (an entry has no folder of its own), too big, or a link (links
-// are never followed). An entry's <version>/app.toml is the app.toml of that entry, kept in
-// `app_toml` when it is a file no bigger than an entry may be (else said and left out).
+// The folders an index's entries are in, in reading order: a name and version in both is packages-2/'s.
+inline constexpr const char* kIndexTrees[] = {"packages", "packages-2"};
+
+// Reads the index's entries, or only those of the package `only` when given. index.toml must read, be format 1, not be
+// signed unless `signature_checked`, and be no link, nor may packages/ or packages-2/ be one: else an
+// IndexError. In each of the two, an entry is <name>/<version>.toml or <name>/<version>/paperboat-package.toml (which a
+// Paperboat before 0.6.0 never reads; both for one version: the folder's is skipped and said). The two hold one list of
+// versions for a name; the same name and version in both is a fault of the index (check_index.py refuses it), and
+// packages-2/'s is taken, with nothing said. An entry whose paperboat-package number is later than kPackageFormat is
+// passed over, kept in `newer` and not in `warnings`. An entry that can't be used is skipped and said in `warnings`: one
+// that doesn't read, whose file isn't named after its name and version, with a path source (an entry has no folder of
+// its own), too big, or a link (links are never followed). An entry's <version>/app.toml is the app.toml of that entry,
+// kept in `app_toml` when it is a file no bigger than an entry may be (else said and left out).
 // `signature_checked`: the caller checked SHA256SUMS.sig against a key it trusts (and drops entries that don't match);
 // without it, an index whose index.toml declares [signing] is refused, so it is never read unchecked.
 Index load_index(const std::filesystem::path& root, const std::string& only = "", const IndexLimits& limits = {}, bool signature_checked = false);
