@@ -3469,7 +3469,7 @@ namespace {
 // The kit's signals of Export › CSV (test/pbr/resultsImport.test.ts) that are on two time bases.
 void traces(const fs::path& file) {
   fs::create_directories(file.parent_path());
-  const double nan = std::nan(""), inf = std::numeric_limits<double>::infinity();
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
   auto signal = [](const std::string& id, const std::string& table) {
     pbr::Value s;
     s.set("id", id);
