@@ -3,6 +3,7 @@
 // registry (docs/pbr/kinds) write the manifests the library's own table wrote before the registry.
 //
 // PBR_FIXTURES in the environment names another folder of fixtures.
+#include <paperboat/pbr/convert.hpp>
 #include <paperboat/pbr/pbr.hpp>
 #include <paperboat/pbr/results.hpp>
 
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 
 #include <catch2/catch_test_macros.hpp>
@@ -1593,4 +1595,139 @@ TEST_CASE("pbr: keys, tokens and passwords are left out, and the log says so", "
   // an edit leaves them out too
   pbr::edit_results(file, file, {.ops = {pbr::SetParameter{.name = "note", .value = token}}}, by("articula", "a@one", at(5)), pbr::Form::folder);
   CHECK(pbr::Results::open(file).parameters().at(1).value == pbr::Datum(std::string("[removed]")));
+}
+
+namespace {
+
+// A CSV in hand, as import_csv reads one.
+std::function<std::unique_ptr<pbr::Stream>()> csv_of(const std::string& text) {
+  struct Text : pbr::Stream {
+    explicit Text(std::string s) : bytes(std::move(s)) {}
+    std::size_t read(char* out, std::size_t n) override {
+      const std::size_t take = std::min(n, bytes.size() - at);
+      std::memcpy(out, bytes.data() + at, take);
+      at += take;
+      return take;
+    }
+    std::string bytes;
+    std::size_t at = 0;
+  };
+  return [text] { return std::make_unique<Text>(text); };
+}
+
+std::string exported(const fs::path& file, const pbr::Export& what = {}) {
+  std::string out;
+  pbr::export_csv(pbr::Results::open(file), what, [&](std::string_view s) {
+    out += s;
+    return true;
+  });
+  return out;
+}
+
+// The kit's signals of Export › CSV (test/pbr/resultsImport.test.ts), each on a table of its own.
+fs::path traces(const fs::path& dir) {
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  auto signal = [](const std::string& id, const std::string& table) {
+    pbr::Value s;
+    s.set("id", id);
+    s.set("table", table);
+    return s;
+  };
+  pbr::Value w = signal("motor.w", "a"), u = signal("u", "b"), c = signal("c", "c"), pos = signal("pos", "a");
+  w.set("unit", "rad/s");
+  u.set("name", "say, \"u\"");
+  pos.set("name", "Position");
+  pos.set("unit", "m");
+  pos.set("shape", pbr::Value::array({pbr::Value(2)}));
+  pbr::Value results, manifest;
+  results.set("signal", pbr::Value::array({w, u, c, pos}));
+  manifest.set("results", results);
+  pbr::ResultsWriter out(dir / "traces.pbr", manifest);
+  auto& a = out.open_table("a", {"t", "motor.w", "pos[1]", "pos[2]"});
+  const double times[] = {0, 0.5, 1, 1, 1.5}, speeds[] = {-0.0, nan, 2, 3, inf};
+  for (int i = 0; i < 5; ++i) a.append({times[i], speeds[i], 1.0 * i, std::monostate{}});
+  auto& b = out.open_table("b", {"t", "u"});
+  b.append({0.0, -inf});
+  b.append({1.0, 1e-300});
+  b.append({2.0, 5.0});
+  auto& n = out.open_table("c", {"t", "c"});
+  n.append({nan, 1.0});
+  n.append({0.5, 2.0});
+  out.close();
+  return dir / "traces.pbr";
+}
+
+}  // namespace
+
+TEST_CASE("pbr: Export › CSV writes the signals on one time base, as the kit does", "[pbr][convert]") {
+  TempDir tmp;
+  const fs::path file = traces(tmp.path);
+  // the kit's golden text
+  CHECK(exported(file, {.signals = {"motor.w", "u"}}) ==
+        "t (s),motor.w (rad/s),\"say, \"\"u\"\"\"\n0,-0,-Inf\n0.5,NaN,\n1,2,1e-300\n1,3,\n1.5,Inf,\n2,,5\n");
+  // a range, both ends in; a time that is NaN is no row
+  CHECK(exported(file, {.signals = {"motor.w", "c"}, .from = 0.5, .to = 1}) ==
+        "t (s),motor.w (rad/s),c\n0.5,NaN,2\n1,2,\n1,3,\n");
+  // an element is its signal's name with its index; a missing cell is empty
+  CHECK(exported(file, {.signals = {"pos[2]", "pos[1]"}, .to = 0.5}) ==
+        "t (s),Position[2] (m),Position[1] (m)\n0,,0\n0.5,,1\n");
+  CHECK(exported(file).starts_with("t (s),motor.w (rad/s),\"say, \"\"u\"\"\",c,Position[1] (m),Position[2] (m)\n"));
+  CHECK_THROWS_WITH(exported(file, {.signals = {"none"}}), "no signal none");
+  // two tables whose t are in different units are no one time base
+  pbr::Value ms, x, y, results, manifest;
+  ms.set("id", "m");
+  ms.set("unit", "ms");
+  x.set("id", "x");
+  x.set("table", "m");
+  y.set("id", "y");
+  y.set("table", "s");
+  results.set("table", pbr::Value::array({ms}));
+  results.set("signal", pbr::Value::array({x, y}));
+  manifest.set("results", results);
+  pbr::ResultsWriter out(tmp.path / "units.pbr", manifest);
+  out.open_table("m", {"t", "x"}).append({0.0, 1.0});
+  out.open_table("s", {"t", "y"}).append({0.0, 1.0});
+  out.close();
+  CHECK_THROWS_WITH(exported(tmp.path / "units.pbr"), "t is in ms in one table and in s in another");
+  CHECK(exported(tmp.path / "units.pbr", {.signals = {"x"}}) == "t (ms),x\n0,1\n");
+}
+
+TEST_CASE("pbr: Import › CSV makes a results file of a CSV, units from its headers", "[pbr][convert]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "bench.pbr";
+  pbr::import_csv(csv_of("\xEF\xBB\xBFt (s),motor.w (rad/s),i,note,i\r\n0,-0,1,start,\r\n0.5,NaN,2,,7\r\n"
+                         "1,Inf,-Inf,load on,8\r\n\r\n1,-inf,nan,,9\r\n"),
+                  file, {.title = "Bench", .app = "julix", .created = "2026-12-09T12:00:00Z", .units = {{"i", "A"}}});
+  const auto r = pbr::Results::open(file);
+  CHECK(r.manifest().at("title").as_string() == "Bench");
+  CHECK(r.manifest().at("origin").at("app").as_string() == "julix");
+  CHECK(r.manifest().at("results").at("run").at("stop").as_double() == 1);
+  std::vector<std::string> signals;
+  for (const auto* s : r.signals)
+    signals.push_back(s->string_or("id") + " " + s->string_or("unit", "-") + " " + pbr::signal_type(*s));
+  CHECK(signals == std::vector<std::string>{"motor.w rad/s f64", "i A f64", "note - text", "i_2 A f64"});
+  CHECK(r.container.read("tables/main.csv") ==
+        "t,motor.w,i,note,i_2\n0,-0,1,start,\n0.5,NaN,2,,7\n1,Inf,-Inf,load on,8\n1,-Inf,NaN,,9\n");
+  CHECK(r.check().at("tables/main.csv") == "ok");
+
+  // what Export › CSV writes reads back to the same columns
+  const std::string csv = exported(file);
+  CHECK(csv.starts_with("t (s),motor.w (rad/s),i (A),note,i_2 (A)\n"));
+  pbr::import_csv(csv_of(csv), tmp.path / "again.pbr");
+  CHECK(exported(tmp.path / "again.pbr") == csv);
+
+  // a header's unit, a column with no name, brackets (an id holds none), short and long rows
+  pbr::import_csv(csv_of("time, f(x) (1) ,,pos[1] (m)\n0,1,2,3,4\n1\n"), tmp.path / "heads.pbr");
+  CHECK(exported(tmp.path / "heads.pbr") == "t (s),f(x) (1),c2,pos(1) (m)\n0,1,2,3\n1,,,\n");
+}
+
+TEST_CASE("pbr: Import › CSV refuses a CSV without its times, and writes nothing", "[pbr][convert]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "out.pbr";
+  CHECK_THROWS_WITH(pbr::import_csv(csv_of("t,x\n1,0\n0,1\n"), file), "row 3: the time 0 comes before 1");
+  CHECK_THROWS_WITH(pbr::import_csv(csv_of("t,x\nsoon,0\n"), file), "row 2: the time is not a number");
+  CHECK_THROWS_WITH(pbr::import_csv(csv_of("t,x\n,0\n"), file), "row 2: the time is not a number");
+  CHECK_THROWS_WITH(pbr::import_csv(csv_of("t\n0\n"), file), "a CSV to import needs a time column and another");
+  CHECK_THROWS_AS(pbr::import_csv(csv_of(""), file), pbr::Error);
+  CHECK(fs::is_empty(tmp.path));
 }
