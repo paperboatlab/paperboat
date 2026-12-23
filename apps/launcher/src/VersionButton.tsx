@@ -18,7 +18,7 @@ export function VersionButton({
   const v = versionView({launcher: PAPERBOAT_VERSION, about, looked, now: Date.now()});
   return (
     // biome-ignore lint/a11y/useSemanticElements: two keys of one control, not a form's fieldset
-    <span ref={tipsRef} className="well-pair launcher-version" role="group" aria-label="Paperboat's update channel and version">
+    <span ref={tipsRef} className="well-pair launcher-version" role="group" aria-label="Update channel and version">
       {about && (
         <button
           type="button"
