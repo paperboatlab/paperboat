@@ -236,7 +236,7 @@ test('a server that answers with an error has its own words, at the gate and in 
 
 test("a page's own request the server fails is in the same words, the hub still there", async () => {
   await openHubs();
-  await dialog().getByRole('button', {name: 'Disconnect (use this machine)'}).click();
+  await dialog().getByRole('button', {name: 'Close hub'}).click();
   breaks = /\/api\/launcher\/(overview|stations|packages|runtimes)/;
   await dialog().getByRole('button', {name: 'Use this hub'}).click();
   await says(SERVER, 'Try again');
@@ -290,7 +290,7 @@ test('an address that is not found and a certificate that is not trusted say whi
 test('the sign-in window opens for the hub being connected, not for the one in use before', async () => {
   const at = `http://127.0.0.1:${port}`;
   await openHubs();
-  await dialog().getByRole('button', {name: 'Disconnect (use this machine)'}).click(); // whichever hub the test before left
+  await dialog().getByRole('button', {name: 'Close hub'}).click(); // whichever hub the test before left
   await connect(`${at}/h/srv1`, 'Shared Lab', code); // the one in use before: it asks for nothing now
   await expect(beside()).toHaveText('available');
   const opened = app.waitForEvent('window', {timeout: 30_000});
@@ -324,7 +324,7 @@ test('a hub left before it answered is "saved" again, not "connecting" for good'
 test('Apps says so when only its own request fails, in the words of the other pages', async () => {
   await openHubs();
   await connect(`http://127.0.0.1:${port}/h/srv1`, 'Shared Lab', code);
-  await dialog().getByRole('button', {name: 'Disconnect (use this machine)'}).click();
+  await dialog().getByRole('button', {name: 'Close hub'}).click();
   breaks = /\/api\/launcher\/apps/;
   await dialog().getByRole('button', {name: 'Use this hub'}).click();
   await expect(beside()).toHaveText('available');
@@ -348,7 +348,7 @@ test('a wrong developer code is said in words, with no number', async () => {
 // Shared Lab in use and available, whichever hub the test before left
 async function useSharedLab() {
   await openHubs();
-  await dialog().getByRole('button', {name: 'Disconnect (use this machine)'}).click();
+  await dialog().getByRole('button', {name: 'Close hub'}).click();
   await connect(`http://127.0.0.1:${port}/h/srv1`, 'Shared Lab', code);
   await expect(beside()).toHaveText('available');
 }

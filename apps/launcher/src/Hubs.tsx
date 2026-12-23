@@ -13,6 +13,7 @@ import {
   Pill,
   Spinner,
   Tabs,
+  formatBytes,
   useDismiss,
   usePanelFit,
   type Ask,
@@ -22,7 +23,6 @@ import {
   HubHead,
   HubOverview,
   HubSettings,
-  HubStats,
   PLACE_NAMES,
   hubStatus,
   hubTrouble,
@@ -42,7 +42,6 @@ import {makeAct, type Show} from './act.ts';
 import type {Bridge} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
-import {counted} from './hubCounts.ts';
 import {useReveal} from './reveal.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 import {localDay, localMinute} from './when.ts';
@@ -465,7 +464,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
         showName={false}
         icon="hub"
         width={LIST}
-        count={list ? `${totalCount} known` : ''}
+        count={list ? `${totalCount} hub${totalCount === 1 ? '' : 's'}` : ''}
         tools={
           <>
             <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={newHub} />
@@ -589,16 +588,11 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
             <HubHead
               name={selectedLocal.name}
               status={isLocalActive(selectedLocal) ? {state: 'live', label: 'active'} : undefined}
-              facts={[
-                selectedLocal.place === 'local' ? 'this computer' : PLACE_NAMES[selectedLocal.place],
-                selectedLocal.shown,
-                ...(shown ? [`hub format ${shown.schema}`] : []),
-                ...(unlisted ? ['this app is not installed on this computer'] : []),
-              ]}
+              facts={unlisted ? ['this app is not installed on this computer'] : []}
             >
               {isLocalActive(selectedLocal) ? (
                 <Key size="sm" onClick={() => void (over ? goThere(selectedLocal.name, {kind: 'none'}) : disconnect())}>
-                  {over ? 'Close hub' : 'Disconnect (use this machine)'}
+                  Close hub
                 </Key>
               ) : notHere && here.name && !unusable(selectedLocal) ? (
                 <Key size="sm" kind="primary" onClick={() => void run(`app install ${here.name}`, `Installing ${here.label}`)}>
@@ -702,7 +696,6 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
 
                 {tab === 'overview' && shown && (
                   <>
-                    <HubStats holds={counted(shown.holds, shown.fileTypes)} />
                     <div className="detail-card">
                       <div className="detail-card-head">
                         <b>Location</b>
@@ -725,6 +718,8 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       <dl className="facts2">
                         <dt>Folder</dt>
                         <dd title={shown.path}>{shown.shown}</dd>
+                        <dt>On disk</dt>
+                        <dd>{formatBytes(shown.holds.bytes)}</dd>
                         <dt>History</dt>
                         <dd>
                           {versions ? `${versions.length} versions` : <Spinner size={12} label="reading the history" />} · kept{' '}
@@ -734,6 +729,8 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                         <dd>
                           {localDay(shown.created)} by {shown.author || 'unknown'}
                         </dd>
+                        <dt title="The layout of the hub's folder">Format</dt>
+                        <dd title="The layout of the hub's folder">{shown.schema}</dd>
                       </dl>
                     </div>
                     <HubOverview
@@ -862,11 +859,11 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                   <HubHead
                     name={selectedRemote.name}
                     status={remotePill(probe) ?? {state: 'live', label: over && active ? 'active' : 'available'}}
-                    facts={['remote', host, ...(notShared ? [notShared] : [])]}
+                    facts={notShared ? [notShared] : []}
                   >
                     {active ? (
                       <Key size="sm" onClick={() => void (over ? goThere(selectedRemote.name, {kind: 'none'}) : disconnect())}>
-                        {over ? 'Close hub' : 'Disconnect (use this machine)'}
+                        Close hub
                       </Key>
                     ) : (
                       <Key
@@ -898,16 +895,19 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                   </HubHead>
                   <div className="scroll">
                     <div className="dbody">
-                      {remoteOverview && <HubStats holds={counted(remoteOverview.holds, remoteOverview.fileTypes)} />}
                       <div className="detail-card">
                         <div className="detail-card-head">
                           <b>Location</b>
                         </div>
                         <dl className="facts2">
-                          <dt>Server</dt>
-                          <dd>remote · {host}</dd>
                           <dt>Address</dt>
                           <dd title={selectedRemote.url}>{selectedRemote.url}</dd>
+                          {remoteOverview && (
+                            <>
+                              <dt>On disk</dt>
+                              <dd>{formatBytes(remoteOverview.holds.bytes)}</dd>
+                            </>
+                          )}
                         </dl>
                         <div className="detail-card-foot">Remote hubs live on the server.</div>
                       </div>
