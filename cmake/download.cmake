@@ -1,0 +1,17 @@
+# usage: PAPERBOAT_DOWNLOADS=<folder> cmake -P cmake/download.cmake : every archive of cmake/pins.cmake into <folder>
+# (a copy already there is checked against its pin, not downloaded again), so the configures that follow download nothing
+cmake_minimum_required(VERSION 3.25)
+if("$ENV{PAPERBOAT_DOWNLOADS}" STREQUAL "")
+  message(FATAL_ERROR "set PAPERBOAT_DOWNLOADS to the folder the archives are kept in")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/pins.cmake")
+set(PAPERBOAT_DOWNLOADED 0)
+foreach(name IN LISTS PAPERBOAT_ARCHIVES)
+  paperboat_url(file ${name})
+endforeach()
+list(LENGTH PAPERBOAT_ARCHIVES count)
+if(PAPERBOAT_DOWNLOADED EQUAL 0)
+  message(STATUS "nothing downloaded: all ${count} archives were in $ENV{PAPERBOAT_DOWNLOADS}")
+else()
+  message(STATUS "downloaded ${PAPERBOAT_DOWNLOADED} of ${count} archives into $ENV{PAPERBOAT_DOWNLOADS}")
+endif()

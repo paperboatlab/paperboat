@@ -3,7 +3,7 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories: ["/", "/.github/actions/*"]  # the workflows' and the composite actions'
     schedule:
       interval: weekly
     groups:
