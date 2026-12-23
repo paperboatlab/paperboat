@@ -25,7 +25,7 @@ import {
 import {makeAct, type Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
-import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 
 /** `hub list --json` */
 interface HubInfo {
@@ -221,7 +221,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
       const myReq = ++requestIdRef.current;
       const myKey = `remote:${remote.url}`;
       setRemoteOverview(null);
-      setOverviewError('');
       setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'connecting', authRequired: false}}));
       const fetcher = remoteFetchFor(remote.id);
       const ac = new AbortController();
@@ -232,26 +231,23 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
           headers: {accept: 'application/json'},
         });
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
-        if (res.status === 401 || res.status === 403) {
+        // a 403 is a server that doesn't share this hub there, not one that waits for a sign-in
+        if (res.status === 401) {
           setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'unavailable', authRequired: true}}));
-          setOverviewError('Sign in required to view this remote hub.');
           return;
         }
         if (!res.ok) {
           setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'unavailable', authRequired: false, error: `HTTP ${res.status}`}}));
-          setOverviewError(`Remote hub returned HTTP ${res.status}.`);
           return;
         }
         const data = (await res.json()) as HubOverviewData;
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
         setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'available', authRequired: false}}));
         setRemoteOverview(data);
-        setOverviewError('');
       } catch (err) {
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
         const msg = err instanceof Error ? err.message : String(err);
         setRemoteProbes(p => ({...p, [remote.url]: {connectivity: 'unavailable', authRequired: false, error: msg}}));
-        setOverviewError(msg);
       }
     },
     [remoteFetchFor],
@@ -264,6 +260,15 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
     if (scope.kind === 'remote' && scope.hub.url === selectedRemote.url) {
       void checkRemoteHealth();
     }
+    const {url} = selectedRemote;
+    // left before it answered, a hub is "saved" again, not "connecting" for good: its late answer is dropped
+    return () =>
+      setRemoteProbes(p => {
+        if (p[url]?.connectivity !== 'connecting') return p;
+        const rest = {...p};
+        delete rest[url];
+        return rest;
+      });
   }, [selectedRemote?.url, rev, loadRemoteOverview, scope, checkRemoteHealth]);
 
   const run = async (line: string, title: string) => {
@@ -427,23 +432,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 <div className="item-group">Remote hubs</div>
                 {savedRemoteHubs.map(r => {
                   const active = isRemoteActive(r);
-                  const probe = remoteStatusFor(r);
-                  const pillState =
-                    probe.connectivity === 'connecting'
-                      ? 'working'
-                      : probe.connectivity === 'unavailable'
-                        ? 'failed'
-                        : active
-                          ? 'live'
-                          : 'idle';
-                  const pillLabel =
-                    probe.connectivity === 'unavailable'
-                      ? 'unavailable'
-                      : probe.connectivity === 'connecting'
-                        ? 'connecting'
-                        : active
-                          ? 'active'
-                          : 'saved';
+                  const usable = active ? ({state: 'live', label: 'active'} as const) : ({state: 'idle', label: 'saved'} as const);
                   return (
                     <div
                       key={r.url}
@@ -461,7 +450,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                         <b>{r.name}</b>
                         <small>remote · {remoteHostLabel(r.url)}</small>
                       </span>
-                      <Pill state={pillState} label={pillLabel} />
+                      <Pill {...(remotePill(remoteStatusFor(r)) ?? usable)} />
                     </div>
                   );
                 })}
@@ -808,6 +797,12 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
               const probe = remoteStatusFor(selectedRemote);
               const host = remoteHostLabel(selectedRemote.url);
               const active = isRemoteActive(selectedRemote);
+              // the hub in use goes by the Launcher's check; what only its overview ran into shows here too
+              const trouble =
+                remoteTrouble(probe) ??
+                (probe.connectivity === 'available' && !remoteOverview && remoteProbes[selectedRemote.url]
+                  ? remoteTrouble(remoteProbes[selectedRemote.url]!)
+                  : null);
               return (
                 <>
                   <div className="detail-head">
@@ -819,10 +814,7 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                         <div className="detail-name" title={selectedRemote.name}>
                           {selectedRemote.name}
                         </div>
-                        <Pill
-                          state={probe.connectivity === 'connecting' ? 'working' : probe.connectivity === 'unavailable' ? 'failed' : 'live'}
-                          label={probe.connectivity}
-                        />
+                        <Pill {...(remotePill(probe) ?? {state: 'live', label: 'available'})} />
                       </div>
                       <div className="detail-tags">
                         <Tag>remote</Tag>
@@ -837,11 +829,6 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                       ) : (
                         <Key size="sm" kind="primary" onClick={() => void connectRemote(selectedRemote)}>
                           Use this hub
-                        </Key>
-                      )}
-                      {probe.authRequired && (
-                        <Key size="sm" onClick={() => void signInRemoteHub(selectedRemote)}>
-                          Sign in…
                         </Key>
                       )}
                       <Key
@@ -902,18 +889,25 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                           <Spinner /> connecting to {host}
                         </div>
                       )}
-                      {probe.connectivity !== 'connecting' && remoteOverview && (
+                      {probe.connectivity !== 'connecting' && !trouble && remoteOverview && (
                         <HubOverview counts={remoteOverview.fileTypes} recent={remoteOverview.recent} />
                       )}
-                      {probe.connectivity === 'unavailable' && (
-                        <HubOverview
-                          state="unavailable"
-                          error={
-                            probe.authRequired
-                              ? 'Sign in required to load overview.'
-                              : overviewError || probe.error || 'Remote hub is unavailable.'
-                          }
-                        />
+                      {trouble && (
+                        <div className="detail-card remote-trouble">
+                          {/* the code is on the words, not on the status itself, where it would be read out as its name */}
+                          <p role="status">
+                            <span title={trouble.code}>{trouble.words}</span>
+                          </p>
+                          {trouble.signIn ? (
+                            <Key size="sm" onClick={() => void signInRemoteHub(selectedRemote)}>
+                              Sign in…
+                            </Key>
+                          ) : (
+                            <Key size="sm" icon="debug-restart" onClick={() => setRev(v => v + 1)}>
+                              Try again
+                            </Key>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -939,8 +933,10 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
           onConnected={async (url, name, code, displayName) => {
             const saved = (await bridge().hubRemoteSave({url, name})) as RemoteHubConnection;
             if (code.trim()) {
+              // a name the server would refuse would read as a wrong code
+              const who = displayName.trim().slice(0, 60);
               const body = new URLSearchParams({
-                name: displayName.trim() || 'Launcher',
+                name: /[\p{L}\p{N}]/u.test(who) ? who : 'Launcher',
                 code: code.trim(),
               }).toString();
               const res = await bridge()
@@ -951,13 +947,14 @@ export function Hubs({show, onClose}: {show: Show; onClose?: () => void}) {
                 })
                 .catch(() => null);
               if (res && res.status >= 400) {
-                show({...toast('launcher.msg.remote-open-failed', {app: saved.name, error: `Sign-in failed (${res.status})`})});
+                show({...toast('launcher.msg.remote-open-failed', {app: saved.name, error: signInSays(res.status)})});
               }
             }
             await connectRemote(saved);
-            const status = await checkRemoteHealth();
-            if (status.authRequired && !code.trim()) {
-              await signInRemote(saved);
+            if (!code.trim()) {
+              // ask the hub being connected: the Launcher's own check holds the one in use until the page has switched
+              const health = await remoteFetchFor(saved.id)(`${saved.url}/api/launcher/health`, {credentials: 'include'}).catch(() => null);
+              if (health?.status === 401) await signInRemote(saved);
             }
             setPick({kind: 'remote', url: saved.url});
             setConnectOpen(false);

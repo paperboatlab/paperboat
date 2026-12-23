@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(paperboat VERSION 0.12.1 LANGUAGES CXX)
+project(paperboat VERSION 0.12.2 LANGUAGES CXX)
 set(PAPERBOAT_PRERELEASE "dev" CACHE STRING "After the -: dev on main; a tag sets it (beta.1 for v0.2.0-beta.1, empty for v0.2.0)")
 set(PAPERBOAT_VERSION "${PROJECT_VERSION}")
 if(PAPERBOAT_PRERELEASE)
@@ -31,10 +31,12 @@ FetchContent_Declare(nlohmann_json
   DOWNLOAD_NAME json.tar.xz
   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
   FIND_PACKAGE_ARGS 3.11)
-# This is Paperboat's parser for its own runtime and PBR targets. A station SDK imports a separate, prebuilt PBR target.
+# Paperboat's TOML parser, and the one scripts/station_host_sdk.sh builds the station SDK with (it reads these two lines)
+set(PAPERBOAT_TOML_URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz)
+set(PAPERBOAT_TOML_SHA256 4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b)
 FetchContent_Declare(tomlplusplus
-  URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz
-  URL_HASH SHA256=4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
+  URL ${PAPERBOAT_TOML_URL}
+  URL_HASH SHA256=${PAPERBOAT_TOML_SHA256}
   FIND_PACKAGE_ARGS 3.5)
 FetchContent_MakeAvailable(nlohmann_json tomlplusplus)
 
@@ -117,6 +119,15 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   get_target_property(PAPERBOAT_SDK_PBR_IMPORTED paperboat::pbr IMPORTED)
   if(NOT PAPERBOAT_SDK_PBR_IMPORTED)
     message(FATAL_ERROR "paperboat-station requires the SDK's prebuilt paperboat::pbr target")
+  endif()
+  # toml++ is header-only and every 3.x is toml::v3, so two releases in one binary run one's parser on the other's
+  # data. The SDK is built with this build's (scripts/station_host_sdk.sh records which).
+  set(PAPERBOAT_SDK_TOML "")
+  if(EXISTS "${PAPERBOAT_SIMPLICIAL_SDK}/tomlplusplus.sha256")
+    file(STRINGS "${PAPERBOAT_SIMPLICIAL_SDK}/tomlplusplus.sha256" PAPERBOAT_SDK_TOML LIMIT_COUNT 1)
+  endif()
+  if(NOT PAPERBOAT_SDK_TOML STREQUAL PAPERBOAT_TOML_SHA256)
+    message(FATAL_ERROR "paperboat-station requires an SDK built with this build's toml++: scripts/station_host_sdk.sh")
   endif()
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)

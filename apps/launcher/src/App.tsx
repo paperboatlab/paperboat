@@ -26,6 +26,7 @@ import {
   chordMatches,
   dialogOpen,
   useShortcuts,
+  useBarFit,
   readStored,
   useScale,
   useTheme,
@@ -78,12 +79,15 @@ const first: Goto = {
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
 export function App({settings: loaded}: {settings: LoadedSettings}) {
-  const {scope, scopeKey, recentHubs, client, localClient, connectivity, localHubMissing, localHubNotHub, connectRecent} = useHubScope();
+  const {scope, scopeKey, recentHubs, client, localClient, connectivity, authRequired, localHubMissing, localHubNotHub, connectRecent} =
+    useHubScope();
   const state = useStore(client, s => s);
   // every app's settings ($PAPERBOAT_HOME/settings.json through the kit's schema), live: a change anywhere shows here
   const [shared, set] = useSettings(settingsIO, loaded);
   useTheme(shared.theme);
   useScale(shared.scale);
+  // out of room, the version goes, then the words on the bar's keys (the kit's bar fit, as in the apps)
+  const barFit = useBarFit();
   const auto = shared['launcher.updates'] as AutoUpdate;
   const [wide, setWide] = useState(() => readStored('paperboat.launcher.rail.wide', isBool) ?? false);
   const [page, setPage] = useState<Page>(isPage(first.page) ? first.page : 'apps');
@@ -284,14 +288,14 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   return (
     <DocsScope docs={docsAt()}>
       <div className="win frame">
-        <header className="bar launcher-bar">
+        <header className="bar launcher-bar" ref={barFit}>
           <span className="launcher-logo">
             <PaperboatLogo />
             <Icon name="mark-paperboat" className="launcher-logo-small" label="Paperboat" />
           </span>
           <div className="launcher-hub-slot">
             <HubButton
-              hub={toKitHub(scope, connectivity, localHubMissing, localHubNotHub)}
+              hub={toKitHub(scope, connectivity, localHubMissing, localHubNotHub, authRequired)}
               recentHubs={toRecentHubItems(recentHubs)}
               managerOpen={hubManagerOpen}
               expanded={hubManagerOpen}
@@ -309,7 +313,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             {page === 'apps' && (
               <>
                 {about && (
-                  <span className="tag launcher-version">
+                  <span className="tag launcher-version" data-bar-fold="1">
                     paperboat {about.paperboat} · {about.channel}
                   </span>
                 )}
@@ -320,7 +324,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
                   aria-label="Check for updates"
                   onClick={checkUpdates}
                 >
-                  <span>Check for updates</span>
+                  <span className="bar-label">Check for updates</span>
                 </Key>
               </>
             )}

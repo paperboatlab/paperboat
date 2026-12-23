@@ -517,6 +517,16 @@ test('missing local folder flags the hub and the top-bar pill', async () => {
   const movedA = `${hubA}-moved`;
   renameSync(hubA, movedA);
   try {
+    // the hub in use, picked again from the recent list, is looked at again
+    const pill = page.locator('header.bar .pb-hub-pill');
+    await pill.hover();
+    await page.mouse.move(10, 400);
+    await pill.hover();
+    await page
+      .getByRole('region', {name: 'Recently connected hubs'})
+      .getByRole('button', {name: /Pump Study/})
+      .click();
+    await expect(pill.locator('.pb-hub-pill-status.is-missing')).toHaveText("can't find the folder");
     await page.locator('header.bar .pb-hub-pill').click();
     const dialog = page.getByRole('dialog', {name: 'Hubs'});
     await dialog.locator('.item-row', {hasText: /Pump Study|hub-a/}).click();
@@ -565,8 +575,9 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.locator('.agrid')).not.toContainText('A demo app');
 
   // Opening Malachite opens isolated remote partition window!
+  const opening = app.waitForEvent('window'); // before the click: the window can be there before it returns
   await page.locator('.acard.app-malachite').getByRole('button', {name: 'Open'}).click();
-  const remoteWin = await app.waitForEvent('window');
+  const remoteWin = await opening;
   await expect(remoteWin).toHaveTitle('Malachite remote');
   await remoteWin.close();
 
@@ -601,7 +612,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await pill.click();
   await dialog.locator('.item-row', {hasText: 'Shared Lab'}).click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.remote-gate')).toContainText(/Sign in required|unavailable/);
+  await expect(page.locator('.remote-gate')).toContainText('Sign in with your developer code to see this hub.');
   await expect(page.locator('.agrid')).toHaveCount(0);
 
   // Disconnect returns cleanly to local machine scope.

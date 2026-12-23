@@ -399,6 +399,8 @@ function fakeRuntime(home: string, log: string) {
   const station = join(home, 'bin', 'paperboat-station');
   const signalLog = log + '.signals';
   const readerLog = log + '.readers';
+  const envLog = log + '.env';
+  const shareHome = join(home, 'cache', 'shares', 'one');
   mkdirSync(join(app, 'bin'), {recursive: true});
   mkdirSync(join(home, 'bin'), {recursive: true});
   writeFileSync(
@@ -431,11 +433,11 @@ else unpack();
   );
   writeFileSync(
     station,
-    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);const token=process.env.PAPERBOAT_STATION_TOKEN;fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');process.on('SIGTERM',()=>{fs.appendFileSync(${JSON.stringify(signalLog)},String(process.pid)+'\\n');setTimeout(()=>process.exit(0),100);});const server=http.createServer((req,res)=>{if(!token||req.headers['x-paperboat-station-token']!==token){res.writeHead(403).end();return;}if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{if(!token||req.headers['x-paperboat-station-token']!==token){socket.end('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n');return;}const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.on('data',data=>{if((data[0]&15)===8)socket.end(Buffer.from([0x88,0x02,0x03,0xe8]));});socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
+    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);const token=process.env.PAPERBOAT_STATION_TOKEN;fs.appendFileSync(${JSON.stringify(envLog)},JSON.stringify(process.env)+'\\n');fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');process.on('SIGTERM',()=>{fs.appendFileSync(${JSON.stringify(signalLog)},String(process.pid)+'\\n');setTimeout(()=>process.exit(0),100);});const server=http.createServer((req,res)=>{if(!token||req.headers['x-paperboat-station-token']!==token){res.writeHead(403).end();return;}if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{if(!token||req.headers['x-paperboat-station-token']!==token){socket.end('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n');return;}const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.on('data',data=>{if((data[0]&15)===8)socket.end(Buffer.from([0x88,0x02,0x03,0xe8]));});socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
   );
   chmodSync(engine, 0o755);
   chmodSync(station, 0o755);
-  return {app, engine, station, signalLog, readerLog};
+  return {app, engine, station, signalLog, readerLog, envLog, shareHome};
 }
 
 test('operator bindings are consumed before child processes inherit the environment', () => {
@@ -602,7 +604,7 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
   const clearStation = (path: string) => {
     hubRows = hubRows.map(row => (row.path === path ? {kind: 'file', path} : row));
   };
-  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app);
+  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app, runtime.shareHome);
   t.after(async () => {
     await stations.close();
     if (previousTmp === undefined) delete process.env.TMPDIR;
@@ -653,6 +655,13 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
   const twoPort = ((await twoStarted.json()) as {port: number}).port;
   assert.notEqual(twoPort, onePort);
   assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 2);
+  // a host keeps its runs in the share's folder, and gets nothing else of the gateway's environment
+  for (const line of readFileSync(runtime.envLog, 'utf8').trim().split('\n')) {
+    const env = JSON.parse(line) as NodeJS.ProcessEnv;
+    assert.equal(env.PAPERBOAT_HOME, runtime.shareHome);
+    assert.equal(env.HOME, undefined);
+    assert.equal(env.TMPDIR, undefined);
+  }
   const active = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
     path?: string;
     port: number;
@@ -802,7 +811,7 @@ test('a full hub protects connected stations and coalesces starts while reclaimi
     makePst(root, `${name}.pst`, name, '1.0', false, true, i < 2 ? 400 : 0);
     return {kind: 'file', path: `${name}.pst`, station: {name, version: '1.0'}};
   });
-  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app);
+  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app, runtime.shareHome);
   t.after(async () => {
     await stations.close();
     rmSync(root, {recursive: true, force: true});

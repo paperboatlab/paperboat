@@ -688,7 +688,8 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
   } else if (!folder.empty() && !hosts.empty()) {
     bad("hosts", "names kinds, but the folder has no addons.toml declaring them");
   }
-  // what its commands.toml adds must be listed, so that before it is installed `paperboat <word>` says to install it
+  // what its commands.toml adds must be listed, so that before it is installed `paperboat <word>` says to install it.
+  // Not a command under a word of paperboat's own (Malachite's `hub site`): the word stays paperboat's
   if (std::error_code ec; !folder.empty() && fs::is_regular_file(folder / "commands.toml", ec)) {
     try {
       std::vector<Command> its;
@@ -696,7 +697,9 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
       const auto listed = app_words(t);
       std::set<std::string> said;
       for (const auto& cmd : its)
-        if (const auto ws = words(cmd.name); !ws.empty() && std::ranges::find(listed, ws.front()) == listed.end() && said.insert(ws.front()).second)
+        if (const auto ws = words(cmd.name); !ws.empty() && std::ranges::find(listed, ws.front()) == listed.end() &&
+                                             !(ws.size() > 1 && platform.contains(ws.front()) && std::ranges::find(hosts, ws.front()) == hosts.end()) &&
+                                             said.insert(ws.front()).second)
           bad("commands", "lacks '" + ws.front() + "', a word its commands.toml adds");
     } catch (const std::exception& e) {
       out.push_back((folder / "commands.toml").string() + ": " + e.what());
@@ -3646,6 +3649,31 @@ fs::path station_folder(Args& a) {
   return p;
 }
 
+bool path_within(const fs::path& inner, const fs::path& outer);
+
+// A module build takes files of the station's folder alone: `rel` in `station` copied to `to`, each link followed to a
+// place in the folder (`own`, its real path; the folder itself may be reached through a link) and to no other. `above`
+// holds the folders being copied, so that a link back to one of them ends.
+void copy_station_source(const fs::path& station, const fs::path& own, const fs::path& rel, const fs::path& to, std::set<fs::path>& above, std::error_code& ec) {
+  const fs::path real = fs::canonical(station / rel, ec);
+  if (ec) return;
+  if (!path_within(real, own)) throw say("paperboat.msg.source-leads-out", {{"file", rel.generic_string()}}, 2);
+  if (!fs::is_directory(real, ec)) {
+    if (!ec) fs::copy_file(real, to, ec);
+    return;
+  }
+  if (!above.insert(real).second) {
+    ec = std::make_error_code(std::errc::too_many_symbolic_link_levels);
+    return;
+  }
+  fs::create_directory(to, ec);
+  for (fs::directory_iterator it(real, ec), end; !ec && it != end; it.increment(ec)) {
+    const fs::path name = it->path().filename();
+    copy_station_source(station, own, rel / name, to / name, above, ec);
+  }
+  above.erase(real);
+}
+
 int module_build(Args& a) {
   const fs::path station = station_folder(a);
   if (!fs::is_directory(station)) throw say("paperboat.msg.no-folder", {{"path", station.string()}}, 2);
@@ -3655,6 +3683,29 @@ int module_build(Args& a) {
   if (!all.missing.empty()) throw missing_toolkits(station, all);
   const auto& kits = all.linked;
   const fs::path out = fs::absolute(a.has("--to") ? fs::path(a.get("--to")) : station / "build-wasm").lexically_normal();
+  // The lease builds a copy of what the module is made of, main.cpp and domain/ (what the sources hash reads; never
+  // build-wasm/), in Paperboat's own folder: a station in a FUSE-mounted cloud folder would lose podman's keep-id and
+  // build as root. It writes into a folder of its own beside it (a read-only project's work folder can't be inside
+  // it, and the default out, build-wasm/, is), then the two files move to out.
+  std::error_code ec;
+  const fs::path root = paths::home() / "tmp" / ("module-" + std::to_string(::getpid()));
+  const fs::path sources = root / "station", work = root / "out";
+  fs::remove_all(root, ec);
+  fs::create_directories(work, ec);
+  if (ec) throw say("paperboat.msg.cant-make", {{"path", work.string()}, {"error", ec.message()}});
+  struct Gone {
+    fs::path p;
+    ~Gone() {
+      std::error_code e;
+      fs::remove_all(p, e);
+    }
+  } gone{root};
+  fs::create_directories(sources, ec);
+  const fs::path own = ec ? fs::path() : fs::canonical(station, ec);
+  std::set<fs::path> above;
+  if (!ec) copy_station_source(station, own, "main.cpp", sources / "main.cpp", above, ec);
+  if (!ec && fs::is_directory(station / "domain")) copy_station_source(station, own, "domain", sources / "domain", above, ec);
+  if (ec) throw say("paperboat.msg.cant-copy-sources", {{"path", sources.string()}, {"error", ec.message()}});
   ControlClient& c = daemon(a);
   const json listed = c.call("runtimes.list");
   const json* rt = nullptr;
@@ -3675,27 +3726,6 @@ int module_build(Args& a) {
     }
     throw say("paperboat.msg.no-container");
   }
-  // The lease builds a copy of what the module is made of, main.cpp and domain/ (what the sources hash reads; never
-  // build-wasm/), in Paperboat's own folder: a station in a FUSE-mounted cloud folder would lose podman's keep-id and
-  // build as root. It writes into a folder of its own beside it (a read-only project's work folder can't be inside
-  // it, and the default out, build-wasm/, is), then the two files move to out.
-  std::error_code ec;
-  const fs::path root = paths::home() / "tmp" / ("module-" + std::to_string(::getpid()));
-  const fs::path sources = root / "station", work = root / "out";
-  fs::remove_all(root, ec);
-  fs::create_directories(work, ec);
-  if (ec) throw say("paperboat.msg.cant-make", {{"path", work.string()}, {"error", ec.message()}});
-  struct Gone {
-    fs::path p;
-    ~Gone() {
-      std::error_code e;
-      fs::remove_all(p, e);
-    }
-  } gone{root};
-  fs::create_directories(sources, ec);
-  if (!ec) fs::copy_file(station / "main.cpp", sources / "main.cpp", ec);
-  if (!ec && fs::is_directory(station / "domain")) fs::copy(station / "domain", sources / "domain", fs::copy_options::recursive, ec);
-  if (ec) throw say("paperboat.msg.cant-copy-sources", {{"path", sources.string()}, {"error", ec.message()}});
   if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
   // the toolkits it links, by name: the image's station_module finds them in its SDK (STATION_TOOLKITS). The station
   // sees PAPERBOAT_HAS_<TOOLKIT> for each, as its native CMakeLists.txt gives it (example 08 takes its OpenCV path by
@@ -7538,7 +7568,8 @@ int package_remove(Args& a) {
 std::string newest_tag(const std::string& url, bool pre) {
   const auto r = ProcessRunner::run_sync({"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
                                           "ls-remote", "--tags", "--refs", "--", url},
-                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}}, std::chrono::minutes(2));
+                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}, {"GIT_DIR", "/dev/null"}},  // no settings of the repository of this folder
+                                         std::chrono::minutes(2));
   if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", git_not_run(r) ? kGitMissing : r.stderr_text}});
   std::string best;
   std::istringstream in(r.stdout_text);
@@ -7989,7 +8020,7 @@ int index_add(Args& a) {
         std::cerr << "paperboat: index " << name << " is signed: trusting the key it declares, from now on (" << declared << ")\n";
       }
     }
-    read_index(s);
+    for (const auto& w : read_index(s).warnings) std::cerr << "paperboat: index " << name << ": " << w << "\n";
   } catch (const Failure& e) {  // out of reach (offline): said so, not said to be no index (QA N14)
     if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
     if (e.extra.value("msg", "") == "paperboat.msg.index-unreachable") throw;
