@@ -342,7 +342,7 @@ std::string given_part(const Request& r) {
 
 }  // namespace
 
-Writes::Writes() = default;
+Writes::Writes(Bell& bell) : bell_(bell) {}
 Writes::~Writes() = default;
 
 // ---- starting one ----
@@ -378,7 +378,7 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
     keep = n.get<std::size_t>();
     if (body.contains("dir") || path.find('/') != std::string::npos)
       invalid("the kept runs of an app are in one folder: a run has a name, not a path");
-    retain_runs(root.dir, keep, {}, [this](const fs::path& folder) { return writing(folder); });
+    retain_runs(root.dir, keep, {}, [this](const fs::path& folder) { return writing(folder); }, bell_);
   } else if (body.contains("keep")) {
     invalid("keep is for kept runs (spool)");
   }
@@ -666,9 +666,9 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     // the file is there: what goes now to keep the number is not this request's to fail for
     try {
       if (write->keep)
-        retain_runs(root.dir, write->keep, write->path, [this](const fs::path& folder) { return writing(folder); });
+        retain_runs(root.dir, write->keep, write->path, [this](const fs::path& folder) { return writing(folder); }, bell_);
       else
-        retain_auto(root, write->path, limits);
+        retain_auto(root, write->path, limits, bell_);
     } catch (const std::exception&) {
     }
     return json_answer(head_json(open_file(root, write->path, limits)));

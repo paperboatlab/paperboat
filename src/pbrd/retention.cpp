@@ -3,6 +3,7 @@
 
 #include "changes.hpp"  // lock_of
 #include "shared.hpp"
+#include "watch.hpp"
 
 #include <algorithm>
 #include <tuple>
@@ -18,12 +19,13 @@ namespace {
 struct Run {
   std::string created;  // the manifest's time, without its Z, so that a fraction sorts after the whole second
   fs::file_time_type changed;
-  fs::path at;
+  fs::path at, file;  // on disk, and the file's name it is known by
 };
 
 Run run_of(const fs::path& at, const Value* manifest) {
   Run r;
   r.at = at;
+  r.file = at;
   if (const Value* v = manifest ? manifest->find("created") : nullptr; v && v->is_datetime()) {
     r.created = v->as_string();
     if (r.created.ends_with('Z')) r.created.pop_back();
@@ -35,7 +37,8 @@ Run run_of(const fs::path& at, const Value* manifest) {
 
 // Deletes all but the `keep` newest. One whose time cannot be read is the oldest. Each goes under the lock an edit of
 // it takes, unless `spare` answers true for it then.
-void remove_past(std::vector<Run> runs, std::size_t keep, const std::function<bool(const fs::path&)>& spare = {}) {
+void remove_past(std::vector<Run> runs, std::size_t keep, Bell& bell,
+                 const std::function<bool(const fs::path&)>& spare = {}) {
   std::sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) {
     return std::tie(a.created, a.changed, a.at) > std::tie(b.created, b.changed, b.at);
   });
@@ -43,6 +46,7 @@ void remove_past(std::vector<Run> runs, std::size_t keep, const std::function<bo
     const std::shared_ptr<std::mutex> one = lock_of(runs[i].at);
     const std::lock_guard held(*one);
     if (spare && spare(runs[i].at)) continue;
+    bell.retired(runs[i].file);
     std::error_code ec;
     fs::remove_all(runs[i].at, ec);
   }
@@ -75,7 +79,7 @@ bool marked(const pbr::Container& c) { return c.manifest.find("edit") != nullptr
 
 }  // namespace
 
-void retain_auto(const Root& root, const std::string& made, const Limits& limits) {
+void retain_auto(const Root& root, const std::string& made, const Limits& limits, Bell& bell) {
   const File mine = open_file(root, made, limits);
   if (origin(*mine.c, "saved") != "auto") return;
   const Value* kind = kind_file(mine.c->kind);
@@ -98,7 +102,7 @@ void retain_auto(const Root& root, const std::string& made, const Limits& limits
     }
   }
   // `made` is one of those kept. One edited since it was read above stays too.
-  remove_past(std::move(runs), static_cast<std::size_t>(keep->as_int()) - 1, [&](const fs::path& at) {
+  remove_past(std::move(runs), static_cast<std::size_t>(keep->as_int()) - 1, bell, [&](const fs::path& at) {
     try {
       return marked(*open_file(root, dir + at.filename().string(), limits).c);
     } catch (const std::exception&) {
@@ -108,21 +112,24 @@ void retain_auto(const Root& root, const std::string& made, const Limits& limits
 }
 
 void retain_runs(const fs::path& spool, std::size_t keep, const std::string& made,
-                 const std::function<bool(const fs::path&)>& writing) {
+                 const std::function<bool(const fs::path&)>& writing, Bell& bell) {
   std::vector<Run> runs;
   for (const fs::path& at : entries(spool)) {
     const std::string name = at.filename().string();
     const bool finished = name.ends_with(".pbr") && !name.starts_with(".");
     const bool left = name.starts_with(".") && name.ends_with(".pbr.writing");
     if ((!finished && !left) || name == made || (left && writing(at))) continue;
+    Run run;
     try {
       const pbr::Container c = pbr::Container::open(at);
-      runs.push_back(run_of(at, &c.manifest));
+      run = run_of(at, &c.manifest);
     } catch (const std::exception&) {  // the spool is the service's own: what cannot be read goes first
-      runs.push_back(run_of(at, nullptr));
+      run = run_of(at, nullptr);
     }
+    if (left) run.file = spool / name.substr(1, name.size() - 1 - std::string_view(".writing").size());
+    runs.push_back(std::move(run));
   }
-  remove_past(std::move(runs), made.empty() ? keep : keep - 1);
+  remove_past(std::move(runs), made.empty() ? keep : keep - 1, bell);
 }
 
 }  // namespace paperboat::pbrd

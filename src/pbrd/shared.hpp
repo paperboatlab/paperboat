@@ -47,6 +47,8 @@ std::string etag(const paperboat::pbr::Container& c);  // the manifest's hash, a
 ojson value_json(const paperboat::pbr::Value& v);
 [[noreturn]] void not_kind(const paperboat::pbr::Container& c);  // a kind's route on another kind's file
 const paperboat::pbr::Value* kind_file(const std::string& kind);  // the registry's, none for a kind it does not have
+// A source file against the hash kept of it: current, stale or missing (container.md 2.3).
+std::string source_state_of(const Root& root, const std::string& path, const std::string& sha256, const Limits& limits);
 // The [[source]] that decides stale, the first whose role the kind calls primary (container.md 2.3), or none.
 const paperboat::pbr::Value* primary_source(const paperboat::pbr::Value& manifest, const std::string& kind);
 

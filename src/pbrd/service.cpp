@@ -2,6 +2,7 @@
 #include "changes.hpp"
 #include "find.hpp"
 #include "shared.hpp"
+#include "watch.hpp"
 #include "writes.hpp"
 
 #include <paperboat/paths.hpp>
@@ -333,19 +334,19 @@ std::string sha256_of(pbr::Stream& in) {
   return h.hex();
 }
 
+}  // namespace
+
 // A [[source]]'s state by the stale rule (container.md 2.3): its file beside the container, hashed where it is.
-std::string source_state_of(const Root& root, const Value& src, const Limits& limits) {
+std::string source_state_of(const Root& root, const std::string& path, const std::string& sha256, const Limits& limits) {
   try {
-    const fs::path at = resolve(root, src.string_or("path"), limits.path_bytes);
+    const fs::path at = resolve(root, path, limits.path_bytes);
     if (!fs::is_regular_file(at)) return "missing";
     auto in = pbr::open_file(at);
-    return sha256_of(*in) == bare_hash(src.string_or("sha256")) ? "current" : "stale";
+    return sha256_of(*in) == bare_hash(sha256) ? "current" : "stale";
   } catch (const std::exception&) {
     return "missing";
   }
 }
-
-}  // namespace
 
 std::string etag(const pbr::Container& c) { return "sha256:" + pbr::sha256_hex(c.read(std::string(pbr::kManifest))); }
 
@@ -674,10 +675,13 @@ AwakeClock::time_point AwakeClock::now() noexcept {
   return time_point(std::chrono::seconds(t.tv_sec) + std::chrono::nanoseconds(t.tv_nsec));
 }
 
-void Service::expire(AwakeClock::time_point now) { writes_->expire(now); }
+void Service::expire(AwakeClock::time_point now) {
+  writes_->expire(now);
+  bell_->ring();
+}
 
 Service::Service(std::string version)
-    : version_(std::move(version)), writes_(std::make_unique<Writes>()), changes_(std::make_unique<Changes>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool") {
+    : version_(std::move(version)), bell_(std::make_unique<Bell>()), writes_(std::make_unique<Writes>(*bell_)), changes_(std::make_unique<Changes>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool") {
   std::random_device entropy;
   char nonce[9];
   std::snprintf(nonce, sizeof nonce, "%08x", entropy());
@@ -729,7 +733,9 @@ Response Service::handle(const Request& request) {
   t_limit = false;
   t_root_dir.clear();
   try {
-    return route(request);
+    Response out = route(request);
+    if (request.method != "GET") bell_->ring();  // a change of the service's own is seen at once
+    return out;
   } catch (const ApiError& e) {
     return error_answer(e.status, e.code, e.what(), e.part);
   } catch (const std::exception& e) {
@@ -900,7 +906,8 @@ Response Service::route(const Request& r) {
 
   // ---- not served yet ----
   if (route == "find") return index_->find(the_root(), r, limits_, *writes_);
-  static const std::set<std::string> later = {"results/thin", "results/difference", "compare", "export", "events"};
+  if (route == "events") return events(the_root(), r, *writes_, *bell_, limits_);
+  static const std::set<std::string> later = {"results/thin", "results/difference", "compare", "export"};
   if (later.contains(route)) throw ApiError(501, "refused", "GET " + route + " is not served yet (paperboat#588, #589)");
 
   static const std::set<std::string> reads = {"head", "manifest", "parts", "check", "state", "edits", "part",
@@ -1074,7 +1081,9 @@ Response Service::route(const Request& r) {
     s["state"] = writes_->writing(f.at) ? "writing" : state_word(c);
     std::string stale = "none";
     const Value* primary = primary_source(c.manifest, c.kind);
-    auto source_state = [&](const Value& src) { return source_state_of(rt, src, limits_); };
+    auto source_state = [&](const Value& src) {
+      return source_state_of(rt, src.string_or("path"), src.string_or("sha256"), limits_);
+    };
     if (primary) stale = source_state(*primary);
     s["stale"] = stale;
     if (primary) s["source"] = {{"path", primary->string_or("path")}, {"role", primary->string_or("role")}};
@@ -1109,7 +1118,7 @@ Response Service::route(const Request& r) {
         const Value* b = x.find("bytes");
         j["bytes"] = b && b->is_integer() ? ojson(b->as_int()) : ojson(nullptr);
         j["copied"] = string_or_null(x, "copied");
-        const std::string st = source_state_of(rt, x, limits_);
+        const std::string st = source_state_of(rt, x.string_or("path"), x.string_or("sha256"), limits_);
         j["state"] = st;
         list.push_back(j);
       }

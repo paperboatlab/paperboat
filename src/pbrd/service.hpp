@@ -103,6 +103,7 @@ struct Stamp {
 class Writes;   // the files being written (writes.hpp)
 class Changes;  // the changes to saved files (changes.hpp)
 class Index;    // what find keeps of the files it has read (find.hpp)
+class Bell;     // rung when a file changes, for those who watch (watch.hpp)
 
 class Service {
  public:
@@ -136,6 +137,7 @@ class Service {
   std::map<std::string, Root> roots_;
   int next_root_ = 0;
   std::string instance_;  // told apart from the roots of an earlier helper: ids carry it
+  std::unique_ptr<Bell> bell_;  // before those that ring it
   std::unique_ptr<Writes> writes_;
   std::unique_ptr<Changes> changes_;
   std::unique_ptr<Index> index_;

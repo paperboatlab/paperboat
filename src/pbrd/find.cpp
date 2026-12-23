@@ -20,8 +20,6 @@ namespace {
 constexpr int kDeepest = 64;      // folders inside folders
 constexpr std::size_t kKept = 4096;  // heads kept at once, those of files since gone among them
 
-// The .pbr files under `dir` (empty, or ending in /): no link is followed and no hidden folder entered. A file that is
-// being written, or was left, is named as the file it will be.
 void walk(const Root& root, const std::string& dir, bool deep, std::vector<std::string>& out, int depth = 0) {
   std::error_code ec;
   for (fs::directory_iterator it(root.dir / fs::path(dir), ec), end; !ec && it != end; it.increment(ec)) {
@@ -66,6 +64,12 @@ std::string created_of(const ojson& head) {
 }
 
 }  // namespace
+
+std::vector<std::string> pbr_files(const Root& root, const std::string& dir, bool deep) {
+  std::vector<std::string> out;
+  walk(root, dir, deep, out);
+  return out;
+}
 
 Index::Entry Index::entry(const Root& root, const std::string& path, const Limits& limits, const Writes& writes) {
   const fs::path at = resolve(root, path, limits.path_bytes);
@@ -115,8 +119,7 @@ Response Index::find(const Root& root, const Request& r, const Limits& limits, c
   const std::optional<bool> edited = flag_of(r, "edited");
   const bool deep = flag_of(r, "deep").value_or(false);
 
-  std::vector<std::string> paths;
-  walk(root, dir, deep, paths);
+  const std::vector<std::string> paths = pbr_files(root, dir, deep);
   std::vector<std::pair<std::string, ojson>> found;  // by when each was made
   for (const std::string& path : paths) {
     Entry e;

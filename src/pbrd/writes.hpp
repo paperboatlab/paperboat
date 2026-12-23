@@ -12,12 +12,14 @@
 
 namespace paperboat::pbrd {
 
+class Bell;
+
 class Writes {
  public:
   using Time = AwakeClock::time_point;
   static constexpr std::chrono::minutes kIdle{10};
 
-  Writes();
+  explicit Writes(Bell& bell);
   ~Writes();  // what is unfinished is left stopped
 
   Response start(const Root& root, const ojson& body, const Limits& limits);
@@ -36,6 +38,7 @@ class Writes {
   void drop(const std::string& id);
   std::string free_path(const Root& root, const std::string& dir, const std::string& name,
                         const std::string& created) const;  // with mutex_ held
+  Bell& bell_;  // what retention deletes is told it
   mutable std::mutex mutex_;
   std::map<std::string, std::shared_ptr<Write>> writes_;
   std::set<std::filesystem::path> reserved_;
