@@ -7436,6 +7436,183 @@ TEST_CASE("hub move: the list, the trust and the packages' record follow all tog
   fs::remove(record);
 }
 
+// The notes left in $PAPERBOAT_HOME/hubs/<id>/ of commands that were stopped
+std::vector<std::string> notes_of(const HubFx& h) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(kHome / "hubs" / h.id, ec))
+    if (const std::string n = e.path().filename().string(); n.ends_with(".json")) out.push_back(n);
+  return out;
+}
+
+TEST_CASE("a hub move that was killed: the next command says where the hub is, and only a copy that holds nothing else goes", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("killed");
+  put(h.dir / "notes" / "a.md", "a\n");
+  put(h.dir / "big.txt", std::string(3 << 20, 'a'));
+  const fs::path base = fs::canonical(h.base), from = base / "lab", to = base / "moved";
+  const auto listed = [] { return json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["path"].get<std::string>(); };
+  const auto copies = [&] {
+    std::vector<fs::path> out;
+    for (const auto& e : fs::directory_iterator(base))
+      if (e.path().filename().string().starts_with(".moved.moving-")) out.push_back(e.path());
+    return out;
+  };
+  // a file past the limit ends the process (SIGXFSZ), in the middle of the copy to another disk
+  const auto killed = [&] {
+    const auto r = cli_sh(R"(ulimit -c 0; ulimit -f 1024; PAPERBOAT_TEST_EXDEV=1; export PAPERBOAT_TEST_EXDEV; exec "$1" hub move "$2" "$3")", {h.id, to.string()});
+    CHECK_FALSE(r.ok());
+    REQUIRE(copies().size() == 1);
+    REQUIRE(notes_of(h).size() == 1);
+  };
+  const auto whole = [&](const fs::path& at) {
+    CHECK(slurp(at / "notes" / "a.md") == "a\n");
+    CHECK(slurp(at / "big.txt").size() == 3u << 20);
+    CHECK(listed() == at.string());
+  };
+  const auto silent = [&] {
+    CHECK(cli({"hub", "list"}).stderr_text.empty());
+    CHECK(notes_of(h).empty());
+  };
+
+  // the unfinished copy goes; an app that reads --json shows nothing, so that run leaves it to the next command
+  killed();
+  CHECK(cli({"hub", "list", "--json"}).stderr_text.empty());
+  REQUIRE(copies().size() == 1);
+  const auto said = cli({"hub", "list"});
+  CHECK(said.ok());
+  CHECK_THAT(said.stderr_text, ContainsSubstring("a move of Furuta Lab was stopped part way") && ContainsSubstring("the copy that was being made is removed"));
+  CHECK(copies().empty());
+  whole(from);
+  silent();
+
+  // with a file in it that the hub hasn't, it stays, and is named
+  killed();
+  const fs::path copy = copies()[0];
+  put(copy / "notes" / "mine.md", "mine\n");
+  const auto kept = cli({"hub", "show", h.id});
+  CHECK(kept.ok());
+  CHECK_THAT(kept.stderr_text, ContainsSubstring(copy.filename().string()) && ContainsSubstring("remove it by hand"));
+  CHECK(slurp(copy / "notes" / "mine.md") == "mine\n");
+  whole(from);
+  silent();
+  fs::remove_all(copy);
+
+  // stopped later than a limit can stop it: the note, and what is there then
+  const auto note = [&] {
+    put(kHome / "hubs" / h.id / "move-1.json",
+        json{{"id", h.id}, {"hub", h.id}, {"name", h.name}, {"from", from.string()}, {"to", to.string()}, {"copy", (base / ".moved.moving-1").string()}}.dump());
+  };
+  const auto copied = [&] { REQUIRE(cli_sh(R"(cp -a "$2" "$3")", {from.string(), to.string()}).ok()); };
+  // the whole copy is in place, and the packages' record and the trust name it already
+  const fs::path record = kHome / "packages" / "installed.toml";
+  put(record, "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" + h.id + "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" + to.string() + "\"\n");
+  json trust = json::parse(slurp(kHome / "trusted-hubs.json"));
+  trust["hubs"][0]["path"] = to.string();
+  put(kHome / "trusted-hubs.json", trust.dump());
+  copied();
+  note();
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("the copy that was being made is removed"));
+  CHECK_FALSE(fs::exists(to));
+  whole(from);
+  CHECK(trusted_hubs()[0]["path"] == from.string());
+  CHECK(toml::parse_file(record.string())["package"][0]["hub_path"].value_or(std::string()) == from.string());
+  fs::remove(record);
+  silent();
+
+  // the same, and one of the two has changed since: both stay
+  copied();
+  put(to / "notes" / "a.md", "b\n");
+  note();
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("a copy that isn't the same"));
+  CHECK(slurp(to / "notes" / "a.md") == "b\n");
+  whole(from);
+  silent();
+  fs::remove_all(to);
+
+  // a link to the hub in the copy's place is the hub, no copy of it
+  fs::create_directory_symlink(from, to);
+  note();
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("remove it by hand"));
+  whole(from);
+  silent();
+  fs::remove(to);
+
+  // the folder has moved and the list doesn't say so yet: it is said until the hub is pointed at it
+  fs::rename(from, to);
+  note();
+  const std::string point = "paperboat hub move " + h.id + " " + to.string();
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring(point));
+  CHECK_THAT(cli({"hub", "show", h.id}).stderr_text, ContainsSubstring(point));
+  REQUIRE(cli({"hub", "move", h.id, to.string()}).ok());
+  whole(to);
+
+  // the list says the new folder, and the original isn't gone: it is named, and stays
+  put(from / "notes" / "a.md", "a\n");
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("/lab is its old folder"));
+  CHECK(slurp(from / "notes" / "a.md") == "a\n");
+  whole(to);
+  silent();
+}
+
+TEST_CASE("a hub restore that was killed: the next command clears what it left and says how to finish it or go back", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("killedback");
+  const std::string big(3 << 20, 'a');
+  put(h.dir / "a note.md", "one\n");
+  put(h.dir / "big.txt", big);
+  const std::string v1 = save_version(h, "One");
+  put(h.dir / "a note.md", "two\n");
+  put(h.dir / "big.txt", "small\n");
+  const auto temporary = [&] {
+    std::vector<fs::path> out;
+    for (const auto& e : fs::directory_iterator(h.dir))
+      if (e.path().extension() == ".tmp") out.push_back(e.path());
+    return out;
+  };
+  const auto killed = [&] {
+    const auto r = cli_sh(R"(ulimit -c 0; ulimit -f 1024; exec "$1" hub restore "$2" "$3")", {h.id, v1});
+    CHECK_FALSE(r.ok());
+    REQUIRE(notes_of(h).size() == 1);
+    REQUIRE(temporary().size() == 1);
+    CHECK(slurp(h.dir / "a note.md") == "one\n");
+    CHECK(slurp(h.dir / "big.txt") == "small\n");
+  };
+
+  killed();
+  const fs::path git = kHome / "hubs" / h.id / "git";
+  put(git / "index.lock", "");  // as a Git that was killed with it leaves
+  const fs::path mine = h.dir / "mine.md.4242.tmp";
+  put(mine, "mine\n");
+  const std::string before = trimmed(hub_git(h, {"rev-parse", "--short=12", "HEAD"}).stdout_text);
+  const auto said = cli({"hub", "history", h.id});
+  INFO(said.stderr_text);
+  CHECK(said.ok());
+  const std::string again = "paperboat hub restore " + h.id + " ";
+  CHECK_THAT(said.stderr_text, ContainsSubstring("a restore of Furuta Lab from " + v1 + " was stopped part way") && ContainsSubstring(again + v1 + " finishes it") && ContainsSubstring(again + before + " goes back"));
+  CHECK(temporary() == std::vector<fs::path>{mine});
+  CHECK_FALSE(fs::exists(git / "index.lock"));
+  CHECK(notes_of(h).empty());
+  CHECK(cli({"hub", "history", h.id}).stderr_text.empty());
+
+  // both work
+  REQUIRE(cli({"hub", "restore", h.id, before}).ok());
+  CHECK(slurp(h.dir / "a note.md") == "two\n");
+  REQUIRE(cli({"hub", "restore", h.id, v1}).ok());
+  CHECK(slurp(h.dir / "a note.md") == "one\n");
+  CHECK(slurp(h.dir / "big.txt") == big);
+  CHECK(notes_of(h).empty());
+
+  // a temporary file with something else in it is not the restore's
+  fs::remove(mine);
+  put(h.dir / "a note.md", "two\n");
+  put(h.dir / "big.txt", "small\n");
+  killed();
+  put(temporary()[0], "mine too\n");
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("was stopped part way"));
+  CHECK(temporary().size() == 1);
+}
+
 TEST_CASE("hub files are written whole or not at all: a write that fails leaves the old file as it was", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("failwrite");

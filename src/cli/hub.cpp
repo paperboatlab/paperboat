@@ -1108,6 +1108,9 @@ std::string differs(const fs::path& a, const fs::path& b) {
   return "";
 }
 
+// The hidden folder beside `to` where a copy from another disk is made.
+fs::path copy_beside(const fs::path& to) { return to.parent_path() / ("." + to.filename().string() + ".moving-" + std::to_string(::getpid())); }
+
 // The folder `from` at `to`: renamed where both are one disk. A rename that finds another disk (EXDEV, and only that) copies the whole
 // tree beside `to`, checks it against the original, and puts it in place: the original stays until the caller has done the rest.
 // What a failed copy made is removed, and the original is as it was. True: a copy was made and the original is still there.
@@ -1120,7 +1123,7 @@ bool move_folder(const fs::path& from, const fs::path& to, const std::string& na
   else if (::rename(from.c_str(), to.c_str()) != 0) err = errno;
   if (!err) return false;
   if (err != EXDEV) throw HubError(name + " couldn't be moved: " + plain_errno(err), 1);
-  const fs::path beside = to.parent_path() / ("." + to.filename().string() + ".moving-" + std::to_string(::getpid()));
+  const fs::path beside = copy_beside(to);
   const auto undo = [&] {
     std::error_code rc;
     fs::remove_all(beside, rc);
@@ -1211,6 +1214,129 @@ void follow_move(const std::string& listed_id, const std::string& hub_id, const 
   if (!ec) throw HubError(stays, 1);
   // it can't go back: the list still names the old folder, so the hub is found again by pointing at it
   throw HubError(name + " is at " + tilde(to.string()) + " now, but " + why + " · paperboat hub move " + name + " " + to.string() + " points to it", 1);
+}
+
+// ── a move or a restore that was stopped part way ──
+
+bool is_there(const fs::path& p) {
+  std::error_code ec;
+  return fs::exists(fs::symlink_status(p, ec));
+}
+
+bool is_hub(const fs::path& p, const std::string& id) {
+  try {
+    const auto cfg = peek_hub(p);
+    return cfg && cfg->id == id;
+  } catch (const HubError&) {
+    return false;
+  }
+}
+
+// Whether `part` holds nothing but what a copy of `whole` holds that was stopped: names `whole` has, of the same kind, a link to
+// the same place, and of each file its first bytes.
+bool part_of(const fs::path& part, const fs::path& whole) {
+  struct stat sp{}, sw{};
+  if (::lstat(part.c_str(), &sp) != 0 || ::lstat(whole.c_str(), &sw) != 0 || (sp.st_mode & S_IFMT) != (sw.st_mode & S_IFMT)) return false;
+  std::error_code ec, wc;
+  if (S_ISLNK(sp.st_mode)) return fs::read_symlink(part, ec) == fs::read_symlink(whole, wc) && !ec && !wc;
+  if (S_ISREG(sp.st_mode)) {
+    std::ifstream p(part, std::ios::binary), w(whole, std::ios::binary);
+    if (!p || !w || sp.st_size > sw.st_size) return false;
+    std::vector<char> x(1 << 20), y(1 << 20);
+    for (;;) {
+      p.read(x.data(), static_cast<std::streamsize>(x.size()));
+      const std::streamsize n = p.gcount();
+      if (n == 0) return p.eof();
+      w.read(y.data(), n);
+      if (w.gcount() != n || !std::equal(x.begin(), x.begin() + n, y.begin())) return false;
+    }
+  }
+  if (!S_ISDIR(sp.st_mode)) return false;
+  fs::directory_iterator it(part, ec);
+  for (const fs::directory_iterator end; !ec && it != end; it.increment(ec))
+    if (!part_of(it->path(), whole / it->path().filename())) return false;
+  return !ec;
+}
+
+// A word of a command that is typed again as it is printed: in quotes where the shell would read it as something else.
+std::string typed(const std::string& s) {
+  if (!s.empty() && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:@%+=,") == std::string::npos) return s;
+  std::string out = "'";
+  for (const char c : s) out += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return out + "'";
+}
+
+// Where the list says a hub is, or "".
+std::string listed_folder(const std::string& id) {
+  for (const auto& k : load_known())
+    if (k.id == id) return k.path;
+  return "";
+}
+
+// A move that was stopped, by what is there now. The hub is where the list says; what the move made of it elsewhere goes only when
+// it holds nothing the hub hasn't, and its old folder is never touched. False: it can't be told now, or there is still something to do.
+bool settle_move(const json& n) {
+  const std::string id = n.at("id"), hub_id = n.at("hub"), name = n.at("name");
+  const fs::path from = n.at("from").get<std::string>(), to = n.at("to").get<std::string>(), copy = n.at("copy").get<std::string>();
+  const std::string listed = listed_folder(id);
+  const fs::path now = listed.empty() ? from : fs::path(listed);
+  const auto say = [&](const std::string& what) { std::cerr << "paperboat: a move of " << name << " was stopped part way: " << what << "\n"; };
+  const auto look = [&](const fs::path& at, const std::string& is) {
+    say(name + " is in " + tilde(now.string()) + ", and " + tilde(at.string()) + " " + is + " · look into it, then remove it by hand");
+  };
+  const auto remove = [&](const fs::path& at) {
+    std::error_code ec, sc;
+    // the hub itself by another way (a link or a mount made since) is no copy of it
+    if (fs::canonical(at, ec) != at || fs::equivalent(at, now, sc) || ec || sc) return look(at, "was to be a copy of it");
+    fs::remove_all(at, ec);
+    if (ec) look(at, "is a copy of it that couldn't be removed (" + plain_errno(ec.value()) + ")");
+    else say(name + " is in " + tilde(now.string()) + ", and the copy that was being made is removed");
+  };
+  if (!is_there(to.parent_path())) return false;  // its disk isn't here
+  if (is_there(now) && is_there(copy)) {
+    if (part_of(copy, now)) remove(copy);
+    else look(copy, "is an unfinished copy with something in it that isn't there");
+    return true;
+  }
+  if (now == to) {
+    const auto other = peek_hub(from);
+    if (is_there(from) && (!other || other->id == hub_id)) look(from, "is its old folder, or what is left of it");
+    return true;
+  }
+  if (!is_there(now)) {
+    if (now != from || !is_hub(to, hub_id)) return false;
+    say(name + " is in " + tilde(to.string()) + " now · paperboat hub move " + typed(id) + " " + typed(to.string()) + " points to it");
+    return false;  // said until it is done
+  }
+  if (now != from || !is_hub(to, hub_id)) return true;
+  // the copy was in place, and what is kept for the hub may name it already: all of it says the hub's folder again
+  PackageRecords(name).follow(to.string(), from.string());
+  move_trust(hub_id, to.string(), from.string());
+  if (differs(from, to).empty()) remove(to);
+  else look(to, "is a copy that isn't the same");
+  return true;
+}
+
+// A restore that was stopped: what it left behind goes, and how to finish it or go back is said.
+bool settle_restore(const json& n) {
+  const std::string id = n.at("id"), name = n.at("name"), version = n.at("version"), rel = n.at("path");
+  const std::string listed = listed_folder(id);
+  const fs::path root = listed.empty() ? fs::path(n.at("root").get<std::string>()) : fs::path(listed);
+  if (!is_hub(root, id)) return false;  // its folder isn't here now
+  const long long pid = n.at("pid");
+  clear_stopped_git(id, pid);
+  if (!n.contains("before")) return true;  // it had written nothing yet
+  try {
+    History(root, *peek_hub(root)).drop_stopped(version, rel, pid);
+  } catch (const HubError&) {
+    // a version Git can't read: what is left stays, and the rest is said
+  }
+  const auto again = [&](const std::string& v) {
+    return "paperboat hub restore " + typed(listed.empty() ? root.string() : id) + " " + v + (rel.empty() ? "" : " " + typed(rel));
+  };
+  std::cerr << "paperboat: a restore of " << (rel.empty() ? name : name + " · " + rel) << " from " << version << " was stopped part way: some files may be that version's now · "
+            << again(version) << " finishes it, " << again(n.at("before")) << " goes back\n";
+  return true;
 }
 
 }  // namespace
@@ -1406,6 +1532,9 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     return pos[i];
   };
   const auto sync_state = [](const HubInfo& h) { return h.place == "local" ? std::string("on this computer") : place_label(h.place) + "'s app syncs it"; };
+
+  // --json is read by an app, which shows none of it: what was stopped waits for a command somebody reads
+  if (!json_out) each_stopped([](const json& n) { return n["what"] == "move" ? settle_move(n) : settle_restore(n); });
 
   if (id == "hub.list") {
     const auto all = list_infos();
@@ -1605,6 +1734,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     if (h.problem.empty())
       if (const auto cfg = peek_hub(from); cfg && !cfg->id.empty()) hub_id = cfg->id;
     const PackageRecords records(h.name);  // before anything moves
+    const UnderWay under_way(valid_hub_id(hub_id) ? hub_id : "_", "move", {{"id", h.id}, {"hub", hub_id}, {"name", h.name}, {"from", from.string()}, {"to", to.string()}, {"copy", copy_beside(to).string()}});
     const bool copied = move_folder(from, to, h.name);
     try {
       follow_move(h.id, hub_id, from.string(), to, records);

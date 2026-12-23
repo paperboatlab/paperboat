@@ -3,7 +3,10 @@
 // write through here.
 #include "hub.hpp"
 
+#include "paperboat/paths.hpp"
+
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -16,7 +19,9 @@
 #include <ctime>
 #include <fstream>
 #include <map>
+#include <regex>
 #include <system_error>
+#include <vector>
 
 namespace paperboat::hub {
 
@@ -137,6 +142,77 @@ DirLock::~DirLock() {
   held().erase(it);
   std::error_code ec;
   fs::remove_all(key_, ec);
+}
+
+// ── what a command is in the middle of ──
+
+UnderWay::UnderWay(const std::string& hub_id, const std::string& what, const json& says)
+    : file_(paths::home() / "hubs" / hub_id / (what + "-" + std::to_string(::getpid()) + ".json")) {
+  say(says);
+}
+
+void UnderWay::say(const json& says) {
+  std::error_code ec;
+  fs::create_directories(file_.parent_path(), ec);
+  const fs::path tmp = file_.string() + ".tmp";
+  ::unlink(tmp.c_str());
+  // no O_CLOEXEC: a Git that outlives this process still holds the note
+  const int fd = ::open(tmp.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+  int err = fd < 0 ? errno : 0;
+  const std::string text = dump_json(says) + "\n";
+  // locked before it has its name: never there and not held while the command runs
+  if (!err && ::flock(fd, LOCK_EX | LOCK_NB) != 0) err = errno;
+  if (const ssize_t n = err ? 0 : ::write(fd, text.data(), text.size()); !err && n != static_cast<ssize_t>(text.size())) err = n < 0 ? errno : ENOSPC;
+  if (!err && ::fsync(fd) != 0) err = errno;
+  if (!err && ::rename(tmp.c_str(), file_.c_str()) != 0) err = errno;
+  if (err) {
+    if (fd >= 0) ::close(fd);
+    ::unlink(tmp.c_str());
+    if (disk_full(err)) return;
+    throw HubError(file_.string() + " couldn't be written: " + plain_errno(err), 1);
+  }
+  if (fd_ >= 0) ::close(fd_);  // the note before, whose name this one took
+  fd_ = fd;
+}
+
+UnderWay::~UnderWay() {
+  if (fd_ < 0) return;
+  ::unlink(file_.c_str());
+  ::close(fd_);
+}
+
+void each_stopped(const std::function<bool(const json& says)>& settled) {
+  std::error_code ec;
+  std::vector<fs::path> notes;
+  for (const auto& hub : fs::directory_iterator(paths::home() / "hubs", ec)) {
+    std::error_code hc;
+    for (const auto& f : fs::directory_iterator(hub.path(), hc)) notes.push_back(f.path());
+  }
+  static const std::regex named(R"re((move|restore)-([0-9]{1,18})\.json)re");
+  for (const auto& file : notes) {
+    const std::string name = file.filename().string();
+    std::smatch m;
+    if (!std::regex_match(name, m, named)) continue;
+    const int fd = ::open(file.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) continue;
+    struct stat mine{}, there{};
+    // held: its command runs, or another one settles it now; another file by now, or none: settled meanwhile
+    if (::flock(fd, LOCK_EX | LOCK_NB) == 0 && ::fstat(fd, &mine) == 0 && ::stat(file.c_str(), &there) == 0 && mine.st_ino == there.st_ino) {
+      std::ifstream in(file, std::ios::binary);
+      json says = json::parse(in, nullptr, false);
+      bool done = !says.is_object();
+      if (!done) {
+        says["what"] = m[1].str(), says["pid"] = std::stoll(m[2].str());
+        try {
+          done = settled(says);
+        } catch (const std::exception&) {
+          // not now (a lock is held, a file can't be read): the next command tries again
+        }
+      }
+      if (done) ::unlink(file.c_str());
+    }
+    ::close(fd);
+  }
 }
 
 void write_file(const fs::path& to, std::string_view data, const WriteOptions& o) {
