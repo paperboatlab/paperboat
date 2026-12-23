@@ -479,6 +479,11 @@
       "title": "can't write {path}: {error}"
     },
     {
+      "id": "paperboat.msg.source-leads-out",
+      "kind": "message",
+      "title": "{file} is a link that leads out of the station's folder: a module build takes files of that folder alone"
+    },
+    {
       "id": "paperboat.msg.cant-copy-sources",
       "kind": "message",
       "title": "can't copy the station's sources to {path}: {error}"
