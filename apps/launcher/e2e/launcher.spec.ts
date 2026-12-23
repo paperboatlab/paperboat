@@ -43,7 +43,7 @@ test.beforeAll(async () => {
   // a pull held back is never made: the test looks at the wait, not at a download
   writeFileSync(
     held,
-    `#!/bin/sh\nf="${slowDir}/$1_$2"; [ "$1_$2" = package_info ] && echo "$4" >> "${slowDir}/info-calls"; [ -e "$f" ] && sleep "$(cat "$f")"\n[ "$1_$2" = runtime_pull ] && [ -e "$f" ] && exit 1\nexec "${bin}" "$@"\n`,
+    `#!/bin/sh\nf="${slowDir}/$1_$2"; [ "$1_$2" = package_info ] && echo "$4" >> "${slowDir}/info-calls"; [ -e "$f" ] && sleep "$(cat "$f")"\n[ "$1_$2" = runtime_pull ] && [ -e "$f" ] && exit 1\n[ "$1_$2" = runtime_list ] && [ -e "${slowDir}/engine" ] && { "${bin}" "$@" | python3 -I "${slowDir}/engine"; exit; }\nexec "${bin}" "$@"\n`,
   );
   chmodSync(held, 0o755);
   slow('runtime list', 4); // the first thing the Runtimes page asks: the first test looks at the wait
@@ -109,7 +109,10 @@ test.beforeAll(async () => {
       'grep -qx GitPkg "$f" && echo "FROM GitPkg git https://example.org/GitPkg.jl.git"\nexit 0\n',
   );
   chmodSync(join(home, 'fakebin/julia'), 0o755);
-  // GitHub is a folder: General's Registry.toml, DataFrames' folder in it, its repository
+  // GitHub is a folder: General's Registry.toml, DataFrames' folder in it, its repository, and Paperboat with no release
+  // (the Launcher's own check asks for it, and one not answered would hold back the other asks)
+  mkdirSync(join(home, 'github/repos/paperboatlab/paperboat'), {recursive: true});
+  writeFileSync(join(home, 'github/repos/paperboatlab/paperboat/releases'), '[]');
   const general = join(home, 'github/repos/JuliaRegistries/General/contents');
   mkdirSync(join(general, 'D/DataFrames'), {recursive: true});
   mkdirSync(join(home, 'github/repos/JuliaData'), {recursive: true});
@@ -170,8 +173,8 @@ test.afterAll(async () => {
 });
 
 test('runtimes: while paperboatd is asked for them, the folding paper stands beside its words', async () => {
-  await page.getByRole('button', {name: 'Runtimes', exact: true}).click();
-  const asking = page.locator('.empty-state', {hasText: 'asking paperboatd'});
+  await page.getByRole('navigation', {name: 'Launcher pages'}).getByRole('button', {name: 'Runtimes', exact: true}).click();
+  const asking = page.locator('.empty-state', {hasText: 'reading the runtimes'});
   await expect(asking.locator('.spinner')).toBeVisible();
   // it draws: the kit's turn runs (an animation that isn't `none`), in an accent that shows on the page
   expect(
@@ -224,7 +227,13 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await expect(card).toContainText('available');
   // what runs it here (runsAs): natively the host's `sleep`, whose --version is coreutils' on Linux, none on a Mac
   await expect(card).toContainText(/this computer's demo( \d+\.\d+)?/);
-  await expect(page.locator('.phead .count')).toContainText('GitHub limit reached, retrying at');
+  // GitHub at its limit: the bell says it once, and the page has no strip for it
+  await page.getByRole('button', {name: /^Notifications/}).click();
+  const bell = page.getByRole('dialog', {name: 'Notifications'});
+  await expect(bell.locator('li', {hasText: 'New app releases not checked'})).toHaveCount(1);
+  await expect(bell).toContainText('GitHub limit reached, retrying at');
+  await page.keyboard.press('Escape');
+  await expect(bell).toHaveCount(0);
   await shot('apps');
   await answerFolder(checkout);
   await card.getByRole('button', {name: 'More'}).click();
@@ -245,9 +254,9 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
     ]),
   ).toEqual(['object', 'undefined']);
 
-  const row = page.locator('table.table tr', {hasText: 'demo-47410'});
+  const row = page.locator('table.table tr', {hasText: '47410/'});
   await expect(row).toBeVisible();
-  await expect(card).toContainText('running · :47410');
+  await expect(card.locator('.pill')).toHaveText('running');
   await shot('apps-running');
   // the table fits its card at the least width: the page never scrolls sideways
   const size = page.viewportSize() ?? {width: 1440, height: 900};
@@ -256,8 +265,9 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await page.setViewportSize(size);
   // its last window closed, the app's server ends
   await w.close();
-  await expect(page.locator('table.table tr', {hasText: 'demo-47410'})).toHaveCount(0, {timeout: 15_000});
+  await expect(page.locator('table.table tr', {hasText: '47410/'})).toHaveCount(0, {timeout: 15_000});
   await expect(page.getByText('Nothing is running.')).toBeVisible();
+  await expect(card.locator('.pill')).toHaveCount(0); // installed and at rest: its keys say it
 });
 
 test('apps: closed and opened again at once, the new window works (pb#99)', async () => {
@@ -266,7 +276,7 @@ test('apps: closed and opened again at once, the new window works (pb#99)', asyn
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
   await expect(w).toHaveTitle('demo hub');
-  await expect(card).toContainText('running · :47410');
+  await expect(card.locator('.pill')).toHaveText('running');
   // Open again before the closed window's session has stopped, or the Launcher has seen it stop
   opened = app.waitForEvent('window');
   await w.close();
@@ -283,7 +293,7 @@ test('apps: closed and opened again at once, the new window works (pb#99)', asyn
 
 test("the Active sessions row's Open, just after its window closed: a working window too (pb#99)", async () => {
   const card = page.locator('.acard.app-demo'),
-    row = page.locator('table.table tr', {hasText: 'demo-47410'});
+    row = page.locator('table.table tr', {hasText: '47410/'});
   let opened = app.waitForEvent('window');
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
@@ -314,7 +324,7 @@ test("a hub example's row Open, just after its window closed: waits out the stop
     },
     timeout: 30_000,
   });
-  const row = page.locator('table.table tr', {hasText: 'demo-47410'}),
+  const row = page.locator('table.table tr', {hasText: '47410/'}),
     key = row.getByRole('button', {name: 'Open', exact: true});
   let opened = app.waitForEvent('window');
   await key.press('Enter');
@@ -421,13 +431,21 @@ test('a failure says why: no release to install', async () => {
 test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await page.keyboard.press('Alt+3');
   await expect(page.locator('.item-row', {hasText: 'julia'})).toBeVisible();
-  await expect(page.locator('.backends')).toContainText('native');
+  await expect(page.locator('.backends')).toContainText('this computer');
   await page.locator('.item-row', {hasText: 'demo'}).click();
   await expect(page.locator('.detail-name')).toContainText('demo');
+  // what only describes it shows on the name; that it is unsigned stays in view
+  await expect(page.getByRole('tooltip')).toBeHidden();
+  await page.locator('.detail-name').hover();
+  await expect(page.getByRole('tooltip')).toContainText(/sessions|stations|commands/);
+  await expect(page.locator('.detail-head .pb-name-tags > .tag')).toHaveText('unsigned');
+  // the hint lies over the tabs while the pointer is on the name: move away, as a person would
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole('tooltip')).toBeHidden();
   await page.getByRole('tab', {name: /Image/}).click();
   await expect(page.locator('.facts2')).toContainText('paperboat-runtime/0');
   // natively there is no sandbox: the card says so, and draws none of a container's checks
-  const isolation = page.locator('.detail-card', {has: page.locator('.detail-card-head b', {hasText: 'Isolation'})});
+  const isolation = page.locator('.detail-card', {has: page.locator('.detail-card-head b', {hasText: 'Sandbox'})});
   await expect(isolation).toContainText('Runs on this computer without a sandbox');
   await expect(isolation).not.toContainText(/No network|Read-only|capabilities|not root|approve/);
   await shot('runtimes');
@@ -524,6 +542,19 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await page.getByRole('tab', {name: /Running/}).click();
   const card = page.locator('.dbody .detail-card').first();
   await expect(card.locator('table.table tbody tr')).toHaveCount(3);
+  // the bar's runtimes key counts them, and its peek has a row for each, with who uses it
+  const key = page.locator('header.bar .runtimes-key > button');
+  await expect(key).toHaveAccessibleName('Running runtimes: 3 sessions, running');
+  await key.click();
+  const peek = page.getByRole('dialog', {name: 'Runtimes'});
+  await expect(peek.locator('.runtime')).toHaveCount(3);
+  await expect(peek).toContainText('julix-e2e-held');
+  await expect(peek.getByRole('button', {name: 'Interrupt'})).toHaveCount(3);
+  await page.keyboard.press('Escape');
+  await expect(peek).toHaveCount(0);
+  // the rail counts no runtimes
+  const item = page.getByRole('navigation', {name: 'Launcher pages'}).getByRole('button', {name: 'Runtimes', exact: true});
+  await expect(item.locator('.rail-count')).toHaveCount(0);
   // the kit's .table (paperboat-ui#169): the head in muted sans over a hairline; the launcher keeps no table style of its own
   expect(
     await card
@@ -562,11 +593,9 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
         await expect.poll(() => page.evaluate(() => innerWidth), at).toBeCloseTo(width, -1);
         await expect.poll(() => page.locator('.bay .scroll').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0); // nothing scrolls the page sideways
         expect(await page.locator('.held-wrap').evaluate(e => e.scrollWidth - e.clientWidth), at).toBe(0); // nor the table in its card
-        const [c, tabs, title] = await Promise.all(
-          [card, page.locator('.bay .tabs'), card.locator('.detail-card-head b')].map(l => l.boundingBox()),
-        );
+        const [c, tabs, head] = await Promise.all([card, page.locator('.bay .tabs'), card.locator('thead')].map(l => l.boundingBox()));
         expect(inside(c, tabs), `${at}: the card within the page`).toBe(true);
-        expect(inside(title, c), `${at}: the title`).toBe(true);
+        expect(inside(head, c), `${at}: the table's head`).toBe(true);
         for (const row of await card.locator('tbody tr').all()) {
           const [cell, name, up, keys] = await Promise.all(
             [row.locator('td').first(), row.locator('.owner b'), row.locator('.owner time'), row.locator('.acts')].map(l =>
@@ -663,7 +692,8 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   await expect(interrupt).toHaveAttribute('aria-busy', 'true');
   await expect(interrupt.locator('.spinner')).toBeVisible();
   slow('runtime interrupt', null);
-  await expect(interrupt).not.toHaveAttribute('aria-busy', 'true', {timeout: 15_000});
+  // the demo's session is a `sleep`, which the interrupt ends: its row may be gone before the key stops
+  await expect(rows.locator('button[aria-busy="true"]')).toHaveCount(0, {timeout: 15_000});
   await page.getByRole('tab', {name: /Image/}).click();
   slow('runtime prune', 3);
   const prune = page.getByRole('button', {name: /Remov(e unused|ing…)/});
@@ -673,14 +703,33 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   await expect(prune).toContainText('Removing…');
   slow('runtime prune', null);
   await expect(prune).toContainText('Remove unused', {timeout: 15_000});
-  // a runtime that isn't pulled: its Pull key, in the catalog and at the head (held back, and never made)
+  // what nothing here runs (no container engine in the order, and no OpenModelica) is offered no download
   const omc = page.locator('.item-row', {hasText: 'omc'});
+  await omc.click();
+  await expect(omc).toContainText("can't run here");
+  await expect(page.getByRole('button', {name: /^Download/})).toHaveCount(0);
+  // nor what runs on this computer's own program: there is nothing to fetch
+  await page.locator('.item-row', {hasText: 'demo'}).click();
+  await expect(page.getByRole('region', {name: 'demo 1.0'})).toBeVisible();
+  await expect(page.getByRole('button', {name: /^Download/})).toHaveCount(0);
+  // with a container engine (made up, in the list alone) omc has its key and its wait (held back, and never made); the
+  // list is read again on coming back to the window
+  writeFileSync(
+    join(slowDir, 'engine'),
+    'import json, sys\nd = json.load(sys.stdin)\nd["order"] = ["podman", *d["order"]]\n' +
+      'for r in d["runtimes"]:\n    if r["name"] == "omc": r["backends"]["podman"] = {"usable": True, "ready": False}\n' +
+      'print(json.dumps(d))\n',
+  );
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
   slow('runtime pull', 3);
-  await omc.getByRole('button', {name: 'Pull'}).click();
-  await expect(omc.getByRole('button', {name: 'Pulling…'})).toHaveAttribute('aria-busy', 'true');
+  await omc.getByRole('button', {name: 'Download'}).click();
+  await expect(omc.getByRole('button', {name: 'Downloading…'})).toHaveAttribute('aria-busy', 'true');
   await expect(omc.locator('.spinner')).toBeVisible();
   slow('runtime pull', null);
-  await expect(omc.getByRole('button', {name: 'Pull'})).toBeVisible({timeout: 15_000});
+  await expect(omc.getByRole('button', {name: 'Download', exact: true})).toBeVisible({timeout: 15_000});
+  await omc.click();
+  await expect(page.locator('.detail-head').getByRole('button', {name: 'Download', exact: true})).toBeVisible();
+  rmSync(join(slowDir, 'engine'));
   kernels.end();
 });
 

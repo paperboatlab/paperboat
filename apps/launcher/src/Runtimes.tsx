@@ -2,7 +2,7 @@
 // chosen runtime's instances (stats, logs, interrupt), your packages (in every folder), its image, the events.
 
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {AppMark, APPS, formatBytes, Icon, Key, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {AppMark, APPS, formatBytes, Icon, Key, NameTags, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {PackagePanel, type InstalledPackage, type RegistryDetail, type RegistryItem} from '@paperboatlab/ui/packages';
 import {
   engineStatuses,
@@ -22,16 +22,21 @@ import {EngineStatus} from './EngineStatus.tsx';
 import {PartOfferDialog, type Offer, type PartOffers} from './PartOffer.tsx';
 import {containerChecks, isolationTag} from './isolation.ts';
 import {expectEvent, runtimePackage, settle} from './notes.ts';
-import {runsAs, runsOn} from './runsAs.ts';
+import {backendWords, modeWords, needs, runsAs, runsOn} from './runsAs.ts';
 import {lateWords} from './update.ts';
-import {remoteHostLabel, useHubScope} from './hubScope.tsx';
+import {useHubScope} from './hubScope.tsx';
+import {age} from './when.ts';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 
 type View = 'running' | 'packages' | 'image' | 'events';
 const ownerApp = (owner: string) => owner.split(':')[0];
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
-const ready = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable && b.ready);
-const usable = (r: Runtime) => Object.values(r.backends ?? {}).some(b => b.usable);
+/** The container that would run a runtime here: what a Download key is about. None when the runtime runs on this
+ *  computer's own program (nothing to fetch) or nothing here can run it. */
+const container = (r: Runtime, order?: string[]) => {
+  const name = runsOn(r, order);
+  return name && name !== 'native' ? r.backends[name] : undefined;
+};
 const alive = (l: Lease) => l.state !== 'exited' && l.state !== 'failed';
 
 /** What this page is waiting for, by name (`pull julia`, `interrupt <id>`): a key shows the kit's spinner and says what it is
@@ -51,6 +56,18 @@ function useWorking() {
     }
   }, []);
   return {working: (id: string) => working.has(id), work};
+}
+
+/** A row's state words: what follows the version stays in one piece when the line breaks. */
+function RunsAs({words}: {words: string}) {
+  const [first, ...state] = words.split(' · ');
+  return state.length ? (
+    <>
+      {first} <span>· {state.join(' · ')}</span>
+    </>
+  ) : (
+    first
+  );
 }
 
 export function Runtimes({
@@ -88,7 +105,7 @@ export function Runtimes({
   const {working, work} = useWorking();
   // the machine is made only by this key (paperboat runtime machine init), never behind the user's back
   const make = () => void act(MAKE_MACHINE, "Making Podman's virtual machine", {quiet: true});
-  const pull = (name: string) => void work(`pull ${name}`, () => act(`runtime pull ${name}`, `Pulling ${name}`));
+  const pull = (name: string) => void work(`pull ${name}`, () => act(`runtime pull ${name}`, `Downloading ${name}`));
 
   if (isRemote && connectivity !== 'available') {
     return <RemoteGate pageLabel="Runtimes" onOpenHubs={onOpenHubs} />;
@@ -103,7 +120,7 @@ export function Runtimes({
               <Failure error={errors.runtimes} />
             ) : (
               <span>
-                <Spinner /> {isRemote ? `reading runtimes on ${scope.hub.name}` : 'asking paperboatd'}
+                <Spinner /> reading the runtimes
               </span>
             )}
           </div>
@@ -125,20 +142,11 @@ export function Runtimes({
   return (
     <div className="main">
       <section className="panel" aria-label="Runtimes">
-        <div className="phead">
-          <b>Catalog</b>
-          {scope.kind !== 'none' && (
-            <Tag title={scope.hub.name}>
-              <Icon name="hub" />
-              <span>{scope.hub.name}</span>
-            </Tag>
-          )}
-          <span className="count">{list.length}</span>
-        </div>
         <div className="scroll">
-          <div className="item-list" role="listbox" aria-label="Catalog">
+          <div className="item-list" role="listbox" aria-label="Runtimes">
             {list.map(r => {
               const n = instances.filter(l => l.runtime.startsWith(r.name + '@') && alive(l)).length;
+              const box = container(r, runtimes.order);
               return (
                 <div key={r.name} className="item-row" onClick={() => setPick(r.name)} role="option" aria-selected={r === rt} tabIndex={0}>
                   <span className="item-mark">
@@ -146,18 +154,21 @@ export function Runtimes({
                   </span>
                   <span className="item-row-name">
                     <b>{r.name}</b>
-                    <small className="runs-as">{runsAs(r, runtimes.order, isRemote ? "the server's" : undefined)}</small>
+                    <small className="runs-as" title={runsOn(r, runtimes.order) ? undefined : needs(r, isRemote)}>
+                      <RunsAs words={runsAs(r, runtimes.order, isRemote)} />
+                    </small>
                   </span>
                   {n ? (
                     <Pill state="live" label={`${n} running`} />
-                  ) : !isRemote && !ready(r) && usable(r) ? (
+                  ) : !isRemote && box && !box.ready ? (
                     <Key
                       size="sm"
+                      title={`paperboat runtime pull ${r.name}`}
                       busy={working(`pull ${r.name}`)}
                       disabled={working(`pull ${r.name}`)}
                       onClick={e => (e.stopPropagation(), pull(r.name))}
                     >
-                      {working(`pull ${r.name}`) ? 'Pulling…' : 'Pull'}
+                      {working(`pull ${r.name}`) ? 'Downloading…' : 'Download'}
                     </Key>
                   ) : (
                     <span />
@@ -168,22 +179,17 @@ export function Runtimes({
           </div>
         </div>
         <div className="backends">
-          <div className="label">{isRemote ? `Server backends · ${remoteHostLabel(scope.hub.url)}` : 'Where runtimes run'}</div>
-          {runtimes.backends.map(b => (
-            <div className="be" key={b.name}>
-              <Icon name={b.available ? 'check' : 'circle-slash'} className={b.available ? '' : 'no'} />
-              <span>{b.name}</span>
-              <small title={b.reason || undefined}>
-                {b.available
-                  ? [b.detail, b.vm && b.vm !== b.name && b.vm, b.rootless && 'rootless', b.selinux && 'SELinux']
-                      .filter(Boolean)
-                      .join(' · ')
-                  : b.installed
-                    ? 'installed, not running'
-                    : 'not installed'}
-              </small>
-            </div>
-          ))}
+          <div className="label">{isRemote ? 'Where the server runs them' : 'Where runtimes run'}</div>
+          {runtimes.backends.map(b => {
+            const words = backendWords(b, isRemote);
+            return (
+              <div className="be" key={b.name}>
+                <Icon name={b.available ? 'check' : 'circle-slash'} className={b.available ? '' : 'no'} />
+                <span title={words.hint}>{words.name}</span>
+                <small title={words.more}>{words.detail}</small>
+              </div>
+            );
+          })}
           {!isRemote && <EngineStatus statuses={engineStatuses(events, runtimes.backends, jobs)} onMake={make} />}
         </div>
       </section>
@@ -196,24 +202,33 @@ export function Runtimes({
                 <RuntimeMark lang={rt.name} />
               </span>
               <div className="detail-head-text">
-                <div className="detail-name">
-                  {rt.name}
-                  <small>{rt.version}</small>
-                </div>
-                <div className="detail-tags">
-                  <Tag>{rt.modes.join(' · ')}</Tag>
-                  {image(rt).digest && (
-                    <Tag>
-                      pinned {image(rt).digest.slice(0, 15)}…{image(rt).digest.slice(-4)}
-                    </Tag>
-                  )}
-                  <Tag>{image(rt).signer ? 'signed' : 'unsigned upstream image'}</Tag>
-                </div>
+                <NameTags
+                  name={
+                    <>
+                      {rt.name}
+                      <small>{rt.version}</small>
+                    </>
+                  }
+                  className="detail-name"
+                  tags={
+                    <>
+                      <Tag title={rt.modes.join(', ')}>{modeWords(rt.modes)}</Tag>
+                      {image(rt).digest && <Tag>pinned {image(rt).digest}</Tag>}
+                      {image(rt).signer && <Tag>signed</Tag>}
+                    </>
+                  }
+                  keep={!image(rt).signer && <Tag title={UNSIGNED}>unsigned</Tag>}
+                />
               </div>
               <span className="detail-end">
-                {!isRemote && usable(rt) && (
-                  <Key busy={working(`pull ${rt.name}`)} disabled={working(`pull ${rt.name}`)} onClick={() => pull(rt.name)}>
-                    {working(`pull ${rt.name}`) ? 'Pulling…' : ready(rt) ? 'Pull again' : 'Pull'}
+                {!isRemote && container(rt, runtimes.order) && (
+                  <Key
+                    title={`paperboat runtime pull ${rt.name}`}
+                    busy={working(`pull ${rt.name}`)}
+                    disabled={working(`pull ${rt.name}`)}
+                    onClick={() => pull(rt.name)}
+                  >
+                    {working(`pull ${rt.name}`) ? 'Downloading…' : container(rt, runtimes.order)?.ready ? 'Download again' : 'Download'}
                   </Key>
                 )}
               </span>
@@ -231,7 +246,16 @@ export function Runtimes({
             />
             <div className="scroll">
               <div className="dbody">
-                {view === 'running' && <Running client={client} act={act} leases={leases} remote={isRemote} scopeEpoch={scopeEpoch} />}
+                {view === 'running' && (
+                  <Running
+                    client={client}
+                    act={act}
+                    leases={leases}
+                    remote={isRemote}
+                    hub={scope.kind !== 'none'}
+                    scopeEpoch={scopeEpoch}
+                  />
+                )}
                 {view === 'packages' && packagesOf(rt) && !isRemote && (
                   <Packages
                     key={`${scopeKey}:${rt.name}`}
@@ -254,18 +278,22 @@ export function Runtimes({
 }
 
 const image = (rt: Runtime) => (rt.image ?? {}) as {ref?: string; digest: string; signer?: string};
+const UNSIGNED = 'From its makers, not signed by Paperboat';
 
 function Running({
   client,
   act,
   leases,
   remote,
+  hub,
   scopeEpoch,
 }: {
   client: Client;
   act: Act;
   leases: Lease[];
   remote?: boolean;
+  /** A hub is in use: every instance here is its own, so no folder is named under each. */
+  hub?: boolean;
   scopeEpoch: number;
 }) {
   const [stats, setStats] = useState<Record<string, {cpu_percent: number; memory_bytes: number; pids: number}>>({});
@@ -311,10 +339,6 @@ function Running({
   return (
     <>
       <div className="detail-card">
-        <div className="detail-card-head">
-          <b>Running now</b>
-          <span className="label">instances of this runtime</span>
-        </div>
         {live.length === 0 ? (
           <div className="empty-note">None running. An app starts one when it needs it.</div>
         ) : (
@@ -322,13 +346,13 @@ function Running({
             <table className="table held">
               <thead>
                 <tr>
-                  <th>Held by</th>
+                  <th>Used by</th>
                   <th>Mode</th>
                   <th>State</th>
                   <th>CPU</th>
                   <th>Memory</th>
                   <th>Processes</th>
-                  <th>Isolation</th>
+                  <th>Sandbox</th>
                   <th></th>
                 </tr>
               </thead>
@@ -336,9 +360,8 @@ function Running({
                 {live.map(l => {
                   const st = stats[l.id];
                   const app = ownerApp(l.owner);
-                  // a remote hub names its own folder ".": that says nothing
-                  const folder = remote && l.project === '.' ? '' : home(l.project || '') || l.id;
-                  const up = `${Math.floor((l.uptime_s ?? 0) / 60)} m`;
+                  const folder = hub ? '' : home(l.project || '') || l.id;
+                  const up = age(l.uptime_s ?? 0);
                   return (
                     <tr key={l.id} aria-selected={logs?.id === l.id || undefined}>
                       <td>
@@ -353,7 +376,15 @@ function Running({
                           </span>
                         </div>
                       </td>
-                      <td className="mono">{l.mode === 'session' ? 'kernel' : l.mode}</td>
+                      <td className="mono">
+                        {l.mode === 'session' ? (
+                          <span title="A kernel: it keeps your variables">session</span>
+                        ) : l.mode === 'exec' ? (
+                          'command'
+                        ) : (
+                          l.mode
+                        )}
+                      </td>
                       <td>
                         <span className={`app-${app}`}>
                           <Pill
@@ -392,7 +423,7 @@ function Running({
                                 size="sm"
                                 round
                                 icon="debug-pause"
-                                label="Interrupt the kernel (SIGINT)"
+                                label="Interrupt"
                                 busy={working(`interrupt ${l.id}`)}
                                 disabled={working(`interrupt ${l.id}`)}
                                 onClick={() =>
@@ -689,7 +720,10 @@ function Image({
   const img = image(rt);
   const limits = (rt.limits ?? {}) as {memory?: string; cpus?: number | string; pids?: number};
   const backends = Object.entries(rt.backends ?? {})
-    .map(([n, b]) => `${n} ${b.ready ? 'ready' : b.usable ? 'usable' : 'no'}`)
+    .map(
+      ([n, b]) =>
+        `${n === 'native' ? (remote ? "the hub's server" : 'this computer') : n} ${b.ready ? 'ready' : b.usable ? 'usable' : "can't run"}`,
+    )
     .join(' · ');
   return (
     <>
@@ -704,24 +738,24 @@ function Image({
             <dt>Runs</dt>
             <dd title={img.digest}>{img.digest || 'unpinned'}</dd>
             <dt>Signature</dt>
-            <dd>{img.signer ? `signed by ${img.signer}` : 'unsigned (upstream image, pinned by digest)'}</dd>
+            <dd title={img.signer ? undefined : UNSIGNED}>{img.signer ? `signed by ${img.signer}` : 'unsigned'}</dd>
             <dt>Protocol</dt>
             <dd>{String(rt.protocol ?? '')}</dd>
             <dt>Modes</dt>
-            <dd>{rt.modes.join(' · ')}</dd>
+            <dd title={rt.modes.join(', ')}>{modeWords(rt.modes)}</dd>
             <dt>Limits</dt>
             <dd>
               {[limits.memory, limits.cpus && `${limits.cpus} CPUs`, limits.pids && `${limits.pids} processes`]
                 .filter(Boolean)
                 .join(' · ') || '–'}
             </dd>
-            <dt>Backends</dt>
+            <dt>Runs with</dt>
             <dd>{backends}</dd>
           </dl>
         </div>
         <div className="detail-card">
           <div className="detail-card-head">
-            <b>Isolation</b>
+            <b>Sandbox</b>
             {on && on !== 'native' && <span className="label">in a {on === 'docker' ? 'Docker' : 'Podman'} container</span>}
           </div>
           <div className="checks">
@@ -732,7 +766,7 @@ function Image({
               </div>
             ) : on ? (
               <>
-                {containerChecks(!!engine?.rootless, !!packagesOf(rt)).map(([t, c]) => (
+                {containerChecks(!!engine?.rootless, !!packagesOf(rt), remote).map(([t, c]) => (
                   <div key={t}>
                     <Icon name="check" />
                     <span className="check">
@@ -758,8 +792,7 @@ function Image({
       {!remote && (
         <div className="detail-card">
           <div className="detail-card-head">
-            <b>Package volumes</b>
-            <span className="label">of projects that no longer exist</span>
+            <b>Packages kept for folders that are gone</b>
             <span className="detail-end">
               <Key
                 size="sm"
@@ -782,9 +815,9 @@ const EVENT: Record<string, [string, 'play' | 'debug-stop' | 'cloud-download' | 
   'runtime.stopped': ['Stopped', 'debug-stop'],
   'runtime.exited': ['Ended', 'debug-stop'],
   'runtime.failed': ['Failed to start', 'error'],
-  'runtime.pulling': ['Pulling', 'cloud-download'],
-  'runtime.pulled': ['Pulled', 'cloud-download'],
-  'runtime.pull_failed': ['Pull failed', 'error'],
+  'runtime.pulling': ['Downloading', 'cloud-download'],
+  'runtime.pulled': ['Downloaded', 'cloud-download'],
+  'runtime.pull_failed': ['Download failed', 'error'],
   'runtime.reaped': ['Cleaned up', 'trash'],
   'precompile.started': ['Building the precompiled image of', 'play'],
   'precompile.done': ['Built the precompiled image of', 'check'],

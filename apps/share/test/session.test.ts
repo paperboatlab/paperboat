@@ -5,13 +5,35 @@ import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {createHash, randomBytes} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync, symlinkSync} from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  symlinkSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {provision, runningStations, takeBindings, type PackageStation} from '../src/station.ts';
 import {StationLifecycle} from '../src/station-lifecycle.ts';
 import {gateway} from '../src/gateway.ts';
 import type {Julix} from '../src/julix.ts';
+
+/** As Simplicial's servers: one answer on a connection, and no word of closing it, so what comes on it next is lost. */
+function answersOnce() {
+  const used = new WeakSet<object>();
+  return (socket: import('node:stream').Duplex) => {
+    const again = used.has(socket);
+    used.add(socket);
+    if (again) socket.destroy();
+    return again;
+  };
+}
 
 async function start(
   t: import('node:test').TestContext,
@@ -30,8 +52,10 @@ async function start(
   const told: Told[] = [];
   const upgrades: http.IncomingMessage[] = [];
   async function backend() {
+    const lost = answersOnce();
     const server = http
       .createServer((req, res) => {
+        if (lost(req.socket)) return;
         if (req.url === '/_paperboat/revoke') {
           if (req.headers['x-paperboat-station-token']) return hear(told, req, res);
           revoked.push(String(req.headers['x-paperboat-gateway']));
@@ -51,6 +75,7 @@ async function start(
       })
       .listen(0, host);
     server.on('upgrade', (req, socket) => {
+      if (lost(socket)) return;
       upgrades.push(req);
       socket.on('error', () => socket.destroy());
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -292,8 +317,14 @@ async function stationEndpoint(t: import('node:test').TestContext, token: string
   const heard: http.IncomingHttpHeaders[] = [];
   const told: Told[] = [];
   const sockets = new Set<import('node:stream').Duplex>();
-  const server = http.createServer((req, res) => (req.url === '/_paperboat/revoke' ? hear(told, req, res) : res.writeHead(404).end()));
+  const lost = answersOnce();
+  const server = http.createServer((req, res) => {
+    if (lost(req.socket)) return;
+    if (req.url === '/_paperboat/revoke') return hear(told, req, res);
+    res.writeHead(404).end();
+  });
   server.on('upgrade', (req, socket) => {
+    if (lost(socket)) return;
     received.push(String(req.headers['x-paperboat-station-token'] ?? ''));
     heard.push(req.headers);
     if (req.headers['x-paperboat-station-token'] !== token) {
@@ -467,7 +498,7 @@ test('operator bindings are consumed before child processes inherit the environm
 });
 
 test('a station hears who opens its socket, and is told when they sign out, however the socket ended', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'shared-station-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-station-')));
   t.after(() => rmSync(root, {recursive: true, force: true}));
   writeFileSync(join(root, 'one.pst'), 'synthetic package');
   const token = randomBytes(32).toString('hex');
@@ -519,8 +550,28 @@ test('a station hears who opens its socket, and is told when they sign out, howe
   assert.deepEqual(endpoint.told, [{token, ...said}]);
 });
 
+// Node keeps a connection for the next request unless told not to, and Simplicial's servers close each after one answer
+test('each request, socket and sign-out has a connection of its own to the servers', async t => {
+  const {base, origin, post, login, a, revoked, told, upgrades} = await start(t);
+  const cookie = await login();
+  for (let i = 0; i < 3; i++) assert.equal((await fetch(base + '/simplicial/', {headers: {cookie}})).status, 200);
+  await post('/auth/sign-out', new URLSearchParams(), cookie);
+  await until(() => revoked.length === 2 && told.length === 1);
+  assert.deepEqual([revoked.length, told.length], [2, 1], 'both apps and the station hear of the sign-out');
+  const again = await login();
+  await new Promise<void>(resolve => {
+    const headers = {cookie: again, origin, upgrade: 'websocket', connection: 'upgrade'};
+    http
+      .get(base + '/simplicial/ws/station/' + a.station, {headers})
+      .on('response', response => resolve(void response.resume()))
+      .on('upgrade', (_, socket) => resolve(void socket.destroy()))
+      .on('error', () => resolve());
+  });
+  assert.equal(upgrades.length, 1, 'the station gets the socket');
+});
+
 test('two approved stations stay isolated from the default scratchpad', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'shared-station-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-station-')));
   t.after(() => rmSync(root, {recursive: true, force: true}));
   const oneBytes = 'synthetic package one';
   const twoBytes = 'synthetic package two';
@@ -646,7 +697,7 @@ test('two approved stations stay isolated from the default scratchpad', async t 
 });
 
 test('visible station packages start with protected hosts under aliased TMPDIR and retire on invalidation', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'shared-discovery-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-discovery-')));
   const home = mkdtempSync(join(tmpdir(), 'shared-station-home-'));
   const log = join(home, 'station-starts.txt');
   const runtime = fakeRuntime(home, log);
@@ -873,7 +924,7 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
 });
 
 test('a full hub protects connected stations and coalesces starts while reclaiming one idle host', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'shared-capacity-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-capacity-')));
   const home = mkdtempSync(join(tmpdir(), 'shared-capacity-home-'));
   const log = join(home, 'station-starts.txt');
   const runtime = fakeRuntime(home, log);

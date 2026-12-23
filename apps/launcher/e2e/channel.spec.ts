@@ -73,6 +73,9 @@ test.beforeAll(async () => {
     '[[apps]]\nname = "demo"\nlabel = "Demo"\ndescription = "Demo, on every channel"\nrepo = "x/demo"\nlaunch = "bin/serve"\nport = 30490\n',
   );
   writeFileSync(join(data, 'indexes.toml'), '');
+  // Paperboat with no release: the Launcher's own check asks for it, and one not answered would hold back the other asks
+  mkdirSync(join(gh, 'repos/paperboatlab/paperboat'), {recursive: true});
+  writeFileSync(join(gh, 'repos/paperboatlab/paperboat/releases'), '[]');
   const k = release(`v${K}`, K, false);
   releases([k]);
   cli('app', 'install', 'demo'); // at K
@@ -94,14 +97,15 @@ test.afterAll(async () => {
 });
 
 const card = () => page.locator('.acard.app-demo');
-const updateKey = () => card().getByRole('button', {name: /^Update to/});
+const updateKey = () => card().getByRole('button', {name: 'Update', exact: true});
+const offered = () => card().locator('.af .newer'); // the version the key takes to
 // the channel as a user changes it: Settings › Launcher › Update channel, no reload (P4 of the channels' QA)
 async function on(channel: 'Release' | 'Beta' | 'Dev') {
   await page.getByRole('button', {name: 'Settings', exact: true}).click();
   const settings = page.getByRole('dialog', {name: 'Settings'});
   await settings.getByRole('button', {name: 'Launcher'}).click();
   await settings.getByRole('radiogroup', {name: 'Update channel'}).getByRole('radio', {name: channel}).click();
-  await expect(page.locator('.bend .tag')).toContainText(`· ${channel.toLowerCase()}`);
+  await expect(page.locator('header.bar .launcher-channel')).toHaveText(channel.toLowerCase());
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);
   await expect(card()).toContainText('Demo');
@@ -110,7 +114,7 @@ async function on(channel: 'Release' | 'Beta' | 'Dev') {
 
 test('release offers J, the newest release', async () => {
   await expect(card()).toContainText('Demo');
-  await expect(updateKey()).toHaveText(`Update to ${J}`);
+  await expect(offered()).toHaveText(`→ ${J}`);
   await expect(card().locator('.af')).toContainText(K);
   await shot('release');
 });
@@ -118,13 +122,13 @@ test('release offers J, the newest release', async () => {
 test('beta offers J too: the newest of beta and release (K beta is older than K)', async () => {
   await on('Beta');
   await expect(card().locator('.af')).toContainText(K);
-  await expect(updateKey()).toHaveText(`Update to ${J}`);
+  await expect(offered()).toHaveText(`→ ${J}`);
   await shot('beta');
 });
 
 test("dev offers I, last night's nightly of main, at once after the switch, and Update installs it", async () => {
   await on('Dev');
-  await expect(updateKey()).toHaveText('Update to nightly 1a2b3c4');
+  await expect(offered()).toContainText('1a2b3c4');
   await shot('dev');
   await updateKey().click();
   await expect(card().locator('.af')).toContainText(I);
