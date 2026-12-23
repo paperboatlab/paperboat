@@ -54,6 +54,7 @@ add_library(paperboat_pbr ${PAPERBOAT_LIB_TYPE}
   kinds.cpp
   manifest.cpp
   numbers.cpp
+  ops.cpp
   results.cpp
   sha256.cpp
   text.cpp
