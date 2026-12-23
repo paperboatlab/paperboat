@@ -66,26 +66,25 @@ An installed app can add commands of its own, such as Simplicial's `station` com
 
 | Command | What it does |
 | --- | --- |
-| `package list [<runtime>] [--hub <hub folder>]` | The Paperboat packages installed, or a runtime's packages (yours, or a hub's). |
-| `package add <runtime> <package>[@<version>]\|<git url>[@<tag>\|@<commit>] [--hub <hub folder>] [--dry-run] [--yes \| --only]` | Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit); the new form is addon add. |
-| `package remove <package> \| <runtime> <package> [--hub <hub folder>]` | Remove a Paperboat package and its app packages (or a runtime package: addon remove). |
+| `package list [<runtime>]` | The Paperboat packages installed, or a runtime's packages. |
+| `package add <runtime> <package>[@<version>]\|<git url>[@<tag>\|@<commit>] [--dry-run] [--yes \| --only]` | Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit); the new form is addon add. |
+| `package remove <package> \| <runtime> <package>` | Remove a Paperboat package and its app packages (or a runtime package: addon remove). |
 | `package search [<text>] \| julia <name> [--refresh]` | Search the Paperboat indexes, every package without a word (or Julia's General registry). |
 | `package info --from <folder> \| julia <package> [--refresh]` | A Paperboat package's app packages, or a package in Julia's General registry. |
 | `package install <name>[@<range>] \| --from <folder>\|<file.pbpkg>\|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite] [--replace]` | Install a Paperboat package: each app package where its kind goes. |
-| `package update [<package>…] [--hub <hub folder>] [--pre] [--dry-run]` | Update packages to the newer version where each came from. |
+| `package update [<package>…] [--pre] [--dry-run]` | Update packages to the newer version where each came from. |
 | `package new <name> [--to <folder>]` | Start a Paperboat package: a folder with its manifest. |
 | `package make <name> <file>… [--to <folder> \| --hub <hub folder>] [--license <spdx>] [--dry-run]` | Make a package from your own files: each to the kind that takes it. |
 | `package pack [<folder>] [--to <folder>]` | Check a package and write it as one .pbpkg file to share. |
 | `package check --needs <json> \| <hub folder>` | What a file or a hub needs: what you have, and the install known to fit. |
 | `package provides <kind> <symbol>` | Which packages provide a block, a module or a library. |
-| `package offer <kind> <name>[@<version>] [--hub <hub folder>]` | Which packages contain one app package, and what each brings. |
+| `package offer <kind> <name>[@<version>]` | Which packages contain one app package, and what each brings. |
 | `index list` | The indexes packages are found in. Also `indexes`. |
 | `index add <name> <folder>\|<git url> [--key <ssh-ed25519 public key>]` | Add an index: a folder or a git repository of packages. |
 | `index remove <name>` | Remove an index you added. |
 | `index update [<name>]` | Fetch the indexes again. |
-| `package doctor [--hub <hub folder>] [--fix]` | Check that every app package is where its record says; --fix makes them agree. |
-| `package status [--hub <hub folder>]` | What is installed for you (or a hub): each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds. |
-| `package hub-policy <hub> [--inherit-user true\|false]` | Show or set whether a hub inherits user-scope packages and runtime dependencies. |
+| `package doctor [--fix]` | Check that every app package is where its record says; --fix makes them agree. |
+| `package status [--hub <hub folder>]` | What is installed for you: each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds. |
 | `addon kinds` | The app package kinds installed apps and runtimes take, and where each goes. |
 | `addon add <kind> <folder>\|<git url>[@<tag>\|@<commit>]\|<file>\|<name>[@<version>] [--name <name>] [--dry-run] [--yes \| --only]` | Add one app package, with no package: a toolkit, a runtime package, a library. |
 | `addon list [<kind>] [--loose]` | The app packages your packages and you added. Also `addons`. |
@@ -100,7 +99,7 @@ An installed app can add commands of its own, such as Simplicial's `station` com
 | `hub new <name> [--in <folder>]` | Create a new hub folder and register it. |
 | `hub add <folder>` | Register an existing hub folder. |
 | `hub rename <hub> <name>` | Rename a hub (the folder keeps its name). |
-| `hub config <hub> [<key> [<value>]]` | Show or change a hub setting (author, keep, ignore, inherit_user). |
+| `hub config <hub> [<key> [<value>]]` | Show or change a hub setting (author, keep, ignore). |
 | `hub move <hub> <folder>` | Move a hub folder, or point a missing hub at its new folder. |
 | `hub history <hub> [<path>]` | Versions saved for a hub or one file in it. |
 | `hub restore <hub> <version> [<path>]` | Restore a hub or file from a saved version. |

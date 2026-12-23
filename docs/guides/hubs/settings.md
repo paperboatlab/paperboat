@@ -14,7 +14,7 @@ A choice applies at once; a typed value applies when you press {kbd}`Enter` or l
 
 ## Variations
 
-- **In a terminal.** `paperboat hub config <hub>` shows every setting; `paperboat hub config <hub> keep 1y` sets one. The keys are `author`, `keep`, `ignore` and `inherit_user`.
+- **In a terminal.** `paperboat hub config <hub>` shows every setting; `paperboat hub config <hub> keep 1y` sets one. The keys are `author`, `keep` and `ignore`.
 - **In Malachite.** {menu}`Settings > Hub`.
 
 ## If it doesn't work

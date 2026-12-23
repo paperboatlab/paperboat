@@ -22,7 +22,7 @@ The interrupted cell stops with an error in its app, and the kernel stays. Remov
 ## If it doesn't work
 
 - A runtime says it runs natively: no container engine was found. Install podman or docker.
-- After you add a package, restart a running app or notebook to use it.
+- An old version of a package still runs: restart the session. A new package needs no restart.
 
 ## See also
 

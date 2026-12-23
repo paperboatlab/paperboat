@@ -42,7 +42,7 @@ Paperboat's own settings in its folder, such as the update `channel`. See [Confi
 | `author`, `created` | Who made it, and when |
 | `keep` | How long history and the trash are kept: `90d`, `1y` or `always` |
 | `ignore` | What the history leaves out |
-| `[packages] inherit_user` | Whether the hub takes your packages and runtime dependencies |
+| `[packages]` | The packages the hub needs, each with where it comes from |
 
 The `.paperboat` folder also holds `history/` and `trash/`. Change these settings with [the hub controls](../guides/hubs/settings.md).
 

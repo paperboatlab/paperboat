@@ -72,9 +72,9 @@ To act on a change, an app subscribes on its paperboat-control/0 connection (`su
 - **Julix** and **Malachite**: a new package needs no restart. The julia runtime's load path has the
   user's environment (`@paperboat`), so a new Julia package works with `using` in the running session,
   and completions are asked of the session each time; the app says which package is ready. A new
-  Python package imports in a running session only after `importlib.invalidate_caches()` (a
-  site-packages that didn't exist when the session started is otherwise never looked in again), which
-  Malachite runs on the news. An update reaches only a restarted Julia or Python session: one that
+  Python package imports at the next cell: the python runtime puts the user's site-packages on the path
+  before every cell, the first package you add included, and Malachite also runs
+  `importlib.invalidate_caches()` on the news. An update reaches only a restarted Julia or Python session: one that
   loaded the old version keeps it, so the app says the update takes effect after a session restart and
   offers it.
 - **Articula**: loads a new Modelica library into its omc session with `loadModel`, and loads an updated

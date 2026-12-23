@@ -179,7 +179,7 @@ A remote hub has **Forget…** instead. It removes the saved address from your c
 
 ## Console
 
-A command line that takes every `paperboat` command. {kbd}`Tab` completes, {kbd}`↑` and {kbd}`↓` go through the history, {kbd}`Esc` clears and **Run** runs. `clear` empties it. With a local hub in use, commands act on it. With a remote hub, only commands that read run.
+A command line that takes every `paperboat` command. {kbd}`Tab` completes, {kbd}`↑` and {kbd}`↓` go through the history, {kbd}`Esc` clears and **Run** runs. `clear` empties it. With a local hub in use, `package install`, `package status` and `runtime ps` act on it; your installed packages are the same everywhere. With a remote hub, only commands that read run.
 
 > [!note] Screenshot placeholder: paperboat-launcher-console
 > **Shows:** the Console page with one command and its output.

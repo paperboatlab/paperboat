@@ -1,6 +1,6 @@
 # Review of the 1.0.0 documentation (Paperboat)
 
-Branch `docs/1.0.0`. Checked with Malachite 0.14.0: `malachite hub site docs <out> --check` gives 0 errors and 30 warnings, all of them `pb:` links that need `--guides`. Help ids: 394 resolved before, 394 after, none lost its section. `npm run docs:export -w @paperboat/launcher -- --check` passes. Pages: 33 before, 94 after. Nothing was run in a window: labels come from the code.
+Branch `docs/1.0.0`, with `origin/main` at `d0a385622` merged in (#768, #799, #800). Checked with Malachite 0.14.0: `malachite hub site docs <out> --check` gives 0 errors and 30 warnings, all of them `pb:` links that need `--guides`. Help ids: 394 resolved before, 394 after, none lost its section. `npm run docs:export -w @paperboat/launcher -- --check` passes. Pages: 33 before, 94 after. Nothing was run in a window: labels come from the code.
 
 ## 1. What changed, page by page
 
@@ -234,12 +234,14 @@ Checked with all five guides' `docs/1.0.0` exported together and `--guides` give
 
 ### Features not on main
 
-No open-PR feature is documented. None of these open pull requests has a milestone, so which are meant for 1.0.0 is not known. They would change pages:
+No open-PR feature is documented. These open pull requests would change pages:
 
-- #768, #769, #774, #783: removing hubs' packages and adding held app packages (`guides/packages/`, `reference/launcher.md`)
+- #769, #774, #783: what removing a hub takes with it, and adding an app package that packages hold (`guides/packages/`, `guides/hubs/`, `reference/launcher.md`)
+- #805, #806, #807: Launcher counts and versions, choosing a package file to install, "Reveal folder" (`reference/launcher.md`, `guides/packages/`)
+- #808: moves the pinned module build image (`develop/stations.md`)
+- #809: version 0.12.2
 - #802: what the Isolation card says (`reference/launcher.md`, `concepts/runtimes.md`)
 - #803: undo an edit of a results file (`concepts/results.md`)
-- #800, #799: `paperboat share --run-code` with Simplicial's server, and which files `module build` takes
 - #736: app action metadata in the command registry (`reference/commands.md`)
 
 ## Cross-check of the five guides
@@ -255,11 +257,20 @@ Changed:
 - `develop/packages`, `develop/toolkits`: links to Simplicial's old `technical_manual.html` now go to its 1.0.0 page.
 - Category pages use the contents list's labels, so titles no longer show twice. Eight placeholders renamed to `paperboat-<page>-<what>`.
 
-Not done: `main` has since moved to 68987eda6. #800 changes nothing in the pages. #799 makes `module build` refuse a link that leads out of the station's folder, with a new message (`paperboat.msg.source-leads-out`). Its export arrives with the merge of `main`; `develop/stations.md` could say the rule.
-
 **App bug (Malachite's reader, `shared/reader/reference.ts`), affects the four app guides:** the line a `reference` block writes about shared entries links `user/shortcuts`, `user/commands`, `user/settings` and `user/messages-launcher` in the Paperboat guide. At 1.0.0 those pages are `reference/...`, so 16 links (four in each app guide) lead nowhere on the site. The export's `--check` does not report them. No docs change can fix it without stand-in pages at the old addresses.
 
 To check by hand:
 
 - [ ] `guides/packages/runtime-package`: add a Julia package while Julix is open, then `using` it.
 - [ ] `guides/packages/make`: open the dialog and check its defaults.
+
+## Since the cross-check: main merged
+
+- #768: `--hub` is gone from `package list`, `add`, `remove`, `update`, `doctor` and `offer` (`reference/commands.md`), `package hub-policy` and `inherit_user` are gone (`reference/commands.md`, `reference/formats.md`, `guides/hubs/settings.md`), and the Console passes the hub to `package install`, `package status` and `runtime ps` only (`reference/launcher.md`).
+- #799: a module build refuses a link that leads out of the station's folder (`develop/stations.md`, `guides/terminal/build-module.md`).
+- #800: no page changed. The share tells Simplicial's server `--run-code` (`PAPERBOAT_SHARE_RUN_CODE=1`), and nothing in Simplicial reads it. No open Simplicial pull request reads it either. When one does, say in `guides/hubs/share.md` and in Simplicial's shared-hub page what the flag then decides.
+- Picking up a new package: a running session needs no restart, for Julia and Python, from the Runtimes page or from a package (both install into the same environment for you). `guides/launcher/runtimes.md`, `troubleshooting.md` and `apps.md` now agree. Why: the julia runtime's load path has `@paperboat` (`runtimes/julia/runtime.toml`, `JULIA_LOAD_PATH`), which Julia reads at each `using`; the python runtime adds the user's site-packages before every cell (`runtimes/python/lib/paperboat_runtime/__init__.py`, `Session.eval` calls `_add_package_volume`). Both were run with a package added after the start.
+
+**App bug:** the Launcher says "Restart a running app or notebook to use a package you just added." (`apps/launcher/src/Runtimes.tsx`, about line 622). It is needed only after an update or a removal.
+
+**App bug:** `package list`'s description in `src/cli/commands.toml` still says "(yours, or a hub's)".
