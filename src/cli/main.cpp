@@ -5321,6 +5321,7 @@ void reinstall_hosted_by(Args& a, const std::string& app) {
 
 // The record against what each handler says it installed. --fix adopts what is installed but not recorded (as loose)
 // and drops records with nothing behind them; what it can't fix (a kind two apps declare, a file it skipped) it says.
+fs::path update_journal(const std::string& name);
 std::string rewritten(const std::string& source, const std::string& name, const std::string& version);
 fs::path kept_source(const std::string& name, const std::string& version);
 int package_doctor(Args& a) {
@@ -5386,7 +5387,8 @@ int package_doctor(Args& a) {
       const std::string pkg = r["name"].value_or(std::string()), ver = r["version"].value_or(std::string());
       std::error_code mec;
       const fs::path m = kept_source(pkg, ver) / "paperboat-package.toml";
-      if (!fs::is_regular_file(m, mec)) continue;
+      // an update of it, running or cut short, is said above: what it has taken out so far isn't missing (pb#360)
+      if (!fs::is_regular_file(m, mec) || fs::exists(update_journal(pkg), mec)) continue;
       std::optional<PackageManifest> man;
       json plan;
       try {
