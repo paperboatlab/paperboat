@@ -5,6 +5,7 @@
 # has it as /work/deps, which is HOME, and omc keeps them in ~/.openmodelica/libraries); every other lease reads it at
 # /work/user, after its folder's own (where a folder's libraries from before 2026-12-06 still are).
 name     = "omc"
+label    = "OpenModelica"
 version  = "1.27.1"
 protocol = "paperboat-runtime/0"
 modes    = ["session", "exec"]
@@ -37,7 +38,7 @@ pids   = 1024
 # package volume in the image; natively the user's own). omc can't uninstall: remove deletes the folders.
 [packages]
 kind           = "modelica-library"  # the add-on kind this runtime installs for Paperboat packages (pb#253)
-registry       = "OpenModelica index"
+registry       = "the OpenModelica index"
 run            = ["sh", "-c", "{script}"]
 start          = '''L="$HOME/.openmodelica/libraries"; '''
 user_start     = '''L="$HOME/.openmodelica/libraries"; '''  # for every folder: HOME is the user volume in a user-scope lease

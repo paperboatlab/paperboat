@@ -376,6 +376,11 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   await expect(page.getByRole('group', {name: 'Installed'}).locator('.item-row')).toHaveCount(3);
   await expect(page.getByRole('group', {name: 'Installed'})).toContainText('jl');
   await expect(page.getByRole('button', {name: 'Fetch examples'})).toHaveCount(0); // examples open from each app's Ctrl+K
+  // a station's language, by the name its runtime's manifest gives (paperboat#164)
+  await page.locator('.item-row', {hasText: 'pendulum'}).click();
+  await page.locator('.bay .detail-name').hover();
+  await expect(page.locator('.bay').getByRole('tooltip')).toContainText('Julia');
+  await page.mouse.move(0, 0);
   await page.locator('.item-row', {hasText: '02-cart-pole'}).click();
   await expect(page.locator('.detail-name')).toHaveText('02-cart-pole');
   // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised

@@ -7,6 +7,7 @@
 # session and station speak paperboat-runtime/0 through lib/ (the PaperboatRuntime package, stdlib only),
 # which the daemon mounts at /opt/pb. Its precompiled image goes in the deps volume (lib/serve.jl).
 name     = "julia"
+label    = "Julia"
 version  = "1.11.9"
 protocol = "paperboat-runtime/0"
 modes    = ["session", "station", "exec"]
@@ -48,7 +49,7 @@ granularities = ["step", "segment", "subgraph", "block"]
 # the deps volume; the Launcher's registry is General, searched through the CLI.
 [packages]
 kind           = "julia-package"  # the add-on kind this runtime installs for Paperboat packages (pb#253)
-registry       = "General"
+registry       = "Julia's General registry"
 source         = "github.com/JuliaRegistries"
 search         = "julia-general"
 shelf          = [

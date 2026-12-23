@@ -97,6 +97,10 @@ TEST_CASE("a manifest parses with defaults", "[manifest]") {
   CHECK(m.mounts.at("project") == "/work/project");
   CHECK(m.has_mode("station"));
   CHECK_FALSE(m.has_mode("session"));
+  CHECK(m.label == "tiny");  // what a client shows: the name, until the manifest says it better (paperboat#164)
+  const auto shown = to_json(parse_manifest("label = \"Tiny Lang\"\n" + std::string(kMinimal)));
+  CHECK(shown["name"] == "tiny");
+  CHECK(shown["label"] == "Tiny Lang");
 }
 
 TEST_CASE("an image ref with a registry port keeps it", "[manifest]") {

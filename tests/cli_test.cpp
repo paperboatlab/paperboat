@@ -1427,6 +1427,16 @@ TEST_CASE("package search and info read Julia's General registry, cache it, and 
              ContainsSubstring("(the last copy of General: GitHub is out of reach · tries again at "));
   CHECK(cli({"package", "info", "julia", "Frobnicate"}, {}, {api}).exit_code == 2);
   CHECK(cli({"package", "search", "python", "numpy"}).exit_code == 2);  // the others add by name
+  // a runtime the code doesn't name, whose runtime.toml says it searches General: the answer and its next step are its own (paperboat#164)
+  put(kHome / "runtimes" / "jl-next.runtime.toml",
+      "name = \"jl-next\"\nversion = \"2.0.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+      "[image]\nref = \"example.org/jl-next:2.0.0\"\n"
+      "[packages]\nkind = \"jl-next-package\"\nsearch = \"julia-general\"\nrun = [\"sh\", \"-c\", \"{script}\"]\nadd = \"a\"\nremove = \"r\"\nlist = \"l\"\n");
+  CHECK(json::parse(cli({"package", "search", "jl-next", "data", "--json"}, {}, {api}).stdout_text)["runtime"] == "jl-next");
+  CHECK(json::parse(cli({"package", "info", "jl-next", "DataFrames", "--json"}, {}, {api}).stdout_text)["runtime"] == "jl-next");
+  CHECK_THAT(cli({"package", "info", "jl-next", "DataFrames"}, {}, {api}).stdout_text, ContainsSubstring("add it: paperboat addon add jl-next-package DataFrames"));
+  CHECK_THAT(cli({"package", "info", "julia", "DataFrames"}, {}, {api}).stdout_text, ContainsSubstring("add it: paperboat addon add julia-package DataFrames"));
+  fs::remove(kHome / "runtimes" / "jl-next.runtime.toml");
   // which runtimes have packages: those whose runtime.toml has [packages]
   const auto none = cli({"package", "list", "nosuch"});
   CHECK(none.exit_code == 2);

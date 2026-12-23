@@ -243,14 +243,14 @@ group = "Packages"
 [[command]]
 id = "package.search"
 name = "package search"
-args = "[<text>] | julia <name> [--refresh]"
+args = "[<text>] | <runtime> <name> [--refresh]"
 desc = "Search the Paperboat indexes, every package without a word (or Julia's General registry)"
 group = "Packages"
 
 [[command]]
 id = "package.info"
 name = "package info"
-args = "--from <folder> | julia <package> [--refresh]"
+args = "--from <folder> | <runtime> <package> [--refresh]"
 desc = "A Paperboat package's app packages, or a package in Julia's General registry"
 group = "Packages"
 

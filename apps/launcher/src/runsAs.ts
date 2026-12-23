@@ -4,6 +4,7 @@
 // engine's image's version, ready, its machine to start or not pulled yet; natively, the host's own interpreter's
 // version, which paperboatd reads (`version` of the native backend); else what it lacks.
 import type {Runtime, RuntimeList} from '@paperboat/client/browser';
+import {labelOf} from './languages.ts';
 
 // paperboatd tries the backends in its order (`order` of runtimes.list; Manager::pick_backend) and takes the first that
 // can run it: an engine even with its machine stopped or its image not pulled (paperboat#715), native only with the
@@ -17,13 +18,10 @@ export function runsOn(r: Runtime, order: string[] = ORDER): string | undefined 
   });
 }
 
-/** A runtime's program by the name people know it. */
-const known = (r: Runtime) => (({julia: 'Julia', python: 'Python', omc: 'OpenModelica'}) as Record<string, string>)[r.name] ?? r.name;
-
 /** The program that runs a runtime natively, with its version (major.minor). */
 function program(r: Runtime): string {
   const version = r.backends.native?.version?.match(/^\d+(\.\d+)?/)?.[0];
-  return version ? `${known(r)} ${version}` : known(r);
+  return version ? `${labelOf(r)} ${version}` : labelOf(r);
 }
 
 /** `remote`: the runtimes of a remote hub, so what is here is the hub's server, not this computer. */
@@ -39,7 +37,7 @@ export function runsAs(r: Runtime, order: string[] = ORDER, remote = false): str
 
 /** What a runtime that can't run here lacks, for the hint on those words. */
 export function needs(r: Runtime, remote = false): string {
-  const host = r.backends.native ? `, or ${known(r)} on ${remote ? "the hub's server" : 'this computer'}` : '';
+  const host = r.backends.native ? `, or ${labelOf(r)} on ${remote ? "the hub's server" : 'this computer'}` : '';
   return `Needs Podman or Docker${host}`;
 }
 
