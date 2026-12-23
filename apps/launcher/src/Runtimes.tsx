@@ -53,6 +53,18 @@ function useWorking() {
   return {working: (id: string) => working.has(id), work};
 }
 
+/** A row's state words: what follows the version stays in one piece when the line breaks. */
+function RunsAs({words}: {words: string}) {
+  const [first, ...state] = words.split(' · ');
+  return state.length ? (
+    <>
+      {first} <span>· {state.join(' · ')}</span>
+    </>
+  ) : (
+    first
+  );
+}
+
 export function Runtimes({
   client,
   act,
@@ -137,7 +149,7 @@ export function Runtimes({
                   <span className="item-row-name">
                     <b>{r.name}</b>
                     <small className="runs-as" title={runsOn(r, runtimes.order) ? undefined : needs(r, isRemote)}>
-                      {runsAs(r, runtimes.order, isRemote)}
+                      <RunsAs words={runsAs(r, runtimes.order, isRemote)} />
                     </small>
                   </span>
                   {n ? (

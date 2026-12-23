@@ -52,8 +52,9 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
 /* the lists at the left, one item at the right and its cards: the kit's .item-* and .detail-* (ui.css, paperboat-ui#158) */
 
 /* the Runtimes list's foot: where runtimes run */
-.backends { border-top: 1px solid var(--line); padding: var(--space-3) var(--panel-pad); display: flex; flex-direction: column; gap: 6px; flex: none; }
-.be { display: grid; grid-template-columns: 16px 58px 1fr; gap: var(--space-2); align-items: center; font-size: var(--size-2xs); }
+.backends { border-top: 1px solid var(--line); padding: var(--space-3) var(--panel-pad); display: grid; grid-template-columns: 16px minmax(58px, max-content) 1fr; gap: 6px var(--space-2); flex: none; }
+.backends > .label { grid-column: 1 / -1; }
+.be { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; font-size: var(--size-2xs); }  /* the names' column is as wide as the longest: "this computer" */
 .be span { font-family: var(--font-mono); } .be small { color: var(--text-muted); } .be .no { color: var(--text-muted); }
 
 .dbody { padding: var(--panel-pad); display: flex; flex-direction: column; gap: var(--gutter); }  /* the cards under the head */
@@ -76,6 +77,7 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .screen .d { color: var(--text-on-screen-muted); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--gutter); }  /* one column where two would cut their values */
 .item-row-name small.runs-as { white-space: normal; }  /* "uses this computer's Python 3.15" is read whole, on two lines */
+.runs-as > span { white-space: nowrap; }  /* "· can't run here" goes to the next line whole */
 td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a long path wraps, never widens the table */
 .facts2 { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
 .facts2 dt { color: var(--text-muted); } .facts2 dd { margin: 0; font: var(--size-2xs) var(--font-mono); overflow-wrap: anywhere; }  /* a value is read whole: it wraps, never cut */
