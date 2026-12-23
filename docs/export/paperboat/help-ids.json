@@ -284,11 +284,6 @@
       "title": "no page '{page}' · apps, stations, packages, runtimes or console"
     },
     {
-      "id": "paperboat.msg.hub-inherit-user-bool",
-      "kind": "message",
-      "title": "--inherit-user must be true or false (got '{value}')"
-    },
-    {
       "id": "paperboat.msg.hub-bad-id",
       "kind": "message",
       "title": "hub id '{id}' in {file} contains unsupported characters"

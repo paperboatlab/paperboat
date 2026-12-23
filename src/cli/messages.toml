@@ -408,13 +408,6 @@ meaning = "The Launcher has no page of that name."
 fix = "Give one of the pages it lists."
 
 [[message]]
-id = "paperboat.msg.hub-inherit-user-bool"
-title = "--inherit-user must be true or false (got '{value}')"
-params = { value = "the value passed" }
-meaning = "The hub package inheritance setting only accepts true or false."
-fix = "Pass --inherit-user true or --inherit-user false."
-
-[[message]]
 id = "paperboat.msg.hub-bad-id"
 title = "hub id '{id}' in {file} contains unsupported characters"
 params = { id = "the hub id", file = "hub.toml" }
