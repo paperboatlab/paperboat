@@ -33,12 +33,13 @@ const settings = (s: object) => writeFileSync(join(home, 'settings.json'), JSON.
 let app: ElectronApplication;
 
 test.beforeAll(async () => {
-  for (const name of ['alpha', 'beta']) ports[name] = await freePort();
-  // the sessions on those ports, as paperboat session list has them; every other call written down
-  const list = JSON.stringify(Object.entries(ports).map(([a, port]) => ({id: `${a}-${port}`, app: a, port})));
+  for (const name of ['alpha', 'beta', 'dev']) ports[name] = await freePort();
+  // the sessions on alpha's and beta's ports, as paperboat session list has them (dev is a server that is none); every
+  // other call written down
+  const list = JSON.stringify(['alpha', 'beta'].map(a => ({id: `${a}-${ports[a]}`, app: a, port: ports[a]})));
   writeFileSync(cli, `#!/bin/sh\ncase "$1 $2" in\n  "session list") echo '${list}' ;;\n  *) echo "$*" >> '${stops}'; echo '{}' ;;\nesac\n`);
   chmodSync(cli, 0o755);
-  for (const name of ['alpha', 'beta']) {
+  for (const name of ['alpha', 'beta', 'dev']) {
     const dir = join(home, name);
     mkdirSync(dir);
     // titled as the apps title themselves, the workspace first: the window's app is never read from it
@@ -129,4 +130,28 @@ test('a page still cannot navigate off to a site', async () => {
   await w.evaluate(() => location.assign('https://example.org/'));
   await expect.poll(() => app.evaluate(() => (globalThis as {browsed?: string}).browsed)).toBe('https://example.org/');
   expect(w.url()).toBe(was);
+});
+
+test('a local port with no running session is given no window, and no app window goes to it (#225)', async () => {
+  const browsed = () => app.evaluate(() => (globalThis as {browsed?: string}).browsed);
+  const w = app.windows()[0],
+    was = w.url(),
+    open = app.windows().length;
+  await w.evaluate(to => location.assign(to), url('dev'));
+  await expect.poll(browsed).toBe(url('dev')); // to the browser, as any other link
+  expect(w.url()).toBe(was);
+  await w.evaluate(to => void window.open(to, 'Dev'), `${url('dev')}?new`);
+  await expect.poll(browsed).toBe(`${url('dev')}?new`);
+  expect(app.windows()).toHaveLength(open);
+  // opened from the command line (`--open`), such a server has its window, and that one opens its own pages
+  const next = app.waitForEvent('window');
+  await app.evaluate(
+    ({app}, to) => app.emit('second-instance', {}, [], '/', {argv: ['electron', '--open', to, '--title', 'Dev']}),
+    url('dev'),
+  );
+  const dev = await next;
+  await expect(dev).toHaveTitle('lab · Dev');
+  const again = app.waitForEvent('window');
+  await dev.evaluate(to => void window.open(to, 'Dev'), `${url('dev')}?again`);
+  await expect(await again).toHaveTitle('lab · Dev');
 });
