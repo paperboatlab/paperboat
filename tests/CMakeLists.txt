@@ -8,7 +8,8 @@ add_executable(paperboat_tests
   fetch_test.cpp
   index_test.cpp
   module_cache_test.cpp
-  exec_relay_test.cpp)
+  exec_relay_test.cpp
+  runtime_client_test.cpp)
 target_link_libraries(paperboat_tests PRIVATE paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
 target_include_directories(paperboat_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # a child the process tests start: a program built here, not /bin/sleep, whose environment macOS 27 hides (#541)
