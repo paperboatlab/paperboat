@@ -6226,6 +6226,11 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
     } else {
       waited.emplace(fetch_lock);
     }
+    // with the fetch lock held no other fetch of this index is alive: a folder of one is what a killed command left (pb#374)
+    std::vector<fs::path> left;
+    for (const auto& e : fs::directory_iterator(dir.parent_path(), ec))
+      if (e.path().filename().string().starts_with(dir.filename().string() + ".fetching-")) left.push_back(e.path());
+    for (const auto& f : left) fs::remove_all(f, ec);
     if (!force && current()) return true;  // fetched by another command while this one waited
     if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
       std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
@@ -6234,7 +6239,6 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
       return false;
     }
     const fs::path fresh = dir.string() + ".fetching-" + std::to_string(::getpid());
-    fs::remove_all(fresh, ec);  // a process of the same pid killed mid-fetch
     try {
       fetch_git(s.source, "", fresh);
     } catch (const std::exception& e) {
@@ -6289,17 +6293,17 @@ std::int64_t seen_serial(const std::string& index) {
 }
 // Written by every read that sees a newer serial, so under its own lock, from a temp file of this process's own (pb#367:
 // two reads at once renamed one shared temp file away from each other). A serial only goes up.
+void write_whole(const fs::path& to, const std::string& text, const std::string& hold = {});
 void set_serial(const std::string& index, std::optional<std::int64_t> serial) {
   const FileLock writing(serials_file().string() + ".lock");
   std::error_code ec;
   toml::table t = fs::exists(serials_file(), ec) ? toml::parse_file(serials_file().string()) : toml::table{};
   if (serial) t.insert_or_assign(index, std::max(*serial, t[index].value_or(std::int64_t{0})));
   else t.erase(index);
-  const fs::path tmp = serials_file().string() + ".new-" + std::to_string(::getpid());
-  std::ofstream(tmp) << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n"
-                     << t << "\n";
-  test_hold("serial-written");
-  fs::rename(tmp, serials_file());
+  std::ostringstream text;
+  text << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n"
+       << t << "\n";
+  write_whole(serials_file(), text.str(), "serial-written");
 }
 
 std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs::path& dir) {
@@ -6326,7 +6330,7 @@ std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs:
 }
 
 // An index read for use: a signed one checked first, its entries that don't match its signature dropped.
-Index read_index(const IndexSource& s, const std::string& only = "") {
+Index checked_index(const IndexSource& s, const std::string& only) {
   const fs::path dir = index_dir(s);
   if (s.key.empty()) return load_index(dir, only);
   const auto sums = verified_sums(s, dir);
@@ -6363,6 +6367,14 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
   return i;
 }
 
+// checked_index, with what it found wrong said here, so that no command that reads an index drops it (pb#374).
+Index read_index(const IndexSource& s, const std::string& only = "", bool say_warnings = true) {
+  Index i = checked_index(s, only);
+  if (say_warnings)
+    for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
+  return i;
+}
+
 struct LoadedIndex {
   IndexSource source;
   Index index;
@@ -6383,9 +6395,7 @@ std::vector<LoadedIndex> load_indexes(bool fetch = true, bool say_warnings = tru
         reading = std::make_shared<IndexRead>(index_dir(s).string() + ".lock", s.name);
       }
       test_hold("index-refreshed");
-      Index i = read_index(s);
-      if (say_warnings)
-        for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
+      Index i = read_index(s, "", say_warnings);
       out.push_back({s, std::move(i), reading});
     } catch (const std::exception& e) {
       // once for each index in a command, on one line without git's repeated url: a failed fetch's answer is 250 characters (QA of 0.6.0, N14a)
@@ -8264,7 +8274,7 @@ int index_add(Args& a) {
         std::cerr << "paperboat: index " << name << " is signed: trusting the key it declares, from now on (" << declared << ")\n";
       }
     }
-    for (const auto& w : read_index(s).warnings) std::cerr << "paperboat: index " << name << ": " << w << "\n";
+    read_index(s);
   } catch (const Failure& e) {  // out of reach (offline): said so, not said to be no index (QA N14)
     if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
     if (e.extra.value("msg", "") == "paperboat.msg.index-unreachable") throw;
@@ -8850,8 +8860,9 @@ json read_settings(bool* broken = nullptr) {
   if (broken) *broken = !j.is_object() && text.find_first_not_of(" \t\r\n") != std::string::npos;
   return j.is_object() ? j : json::object();
 }
-// `text` to `to`, all of it or nothing: a temp file written, synced and closed, each checked, then renamed over.
-void write_whole(const fs::path& to, const std::string& text) {
+// `text` to `to`, all of it or nothing: a temp file written, synced and closed, each checked, then renamed over. `hold`
+// names a test's stop between the two (test_hold).
+void write_whole(const fs::path& to, const std::string& text, const std::string& hold) {
   const fs::path tmp = to.string() + "." + std::to_string(::getpid()) + ".tmp";
   const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   bool ok = fd >= 0;
@@ -8865,10 +8876,12 @@ void write_whole(const fs::path& to, const std::string& text) {
   const std::string why = std::strerror(errno);
   if (fd >= 0 && ::close(fd) != 0) ok = false;
   std::error_code ec;
+  if (ok && !hold.empty()) test_hold(hold);
   if (ok) fs::rename(tmp, to, ec);
   if (!ok || ec) {
+    const std::string error = ok ? ec.message() : why;  // before the remove, which clears `ec`
     fs::remove(tmp, ec);
-    throw say("paperboat.msg.cant-write-kept", {{"path", to.string()}, {"error", ok ? ec.message() : why}});
+    throw say("paperboat.msg.cant-write-kept", {{"path", to.string()}, {"error", error}});
   }
 }
 int paperboat_settings(Args& a) {

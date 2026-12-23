@@ -9812,6 +9812,47 @@ TEST_CASE("two reads of a signed index at once both read it: its serial is recor
   REQUIRE(cli({"index", "remove", "serialrace"}).ok());
 }
 
+TEST_CASE("index files aren't left behind: a serial that can't be recorded says why, and a killed fetch's folder goes (pb#374)", "[cli][index]") {
+  signed_git_index("leftover");
+  const fs::path serials = kHome / "index-serials.toml";
+  const auto temps = [] {
+    std::vector<std::string> out;
+    for (const auto& e : fs::directory_iterator(kHome))
+      if (const auto n = e.path().filename().string(); n.starts_with("index-serials.toml.") && n != "index-serials.toml.lock") out.push_back(n);
+    return out;
+  };
+  const auto said = ContainsSubstring("index leftover: couldn't record serial");
+
+  // the record can't be renamed into place (a folder is there): every command that reads the index says so
+  fs::remove(serials);
+  fs::create_directories(serials);
+  const auto r = cli({"package", "search", "control", "--json"});
+  CHECK(lists_control(r));
+  CHECK_THAT(r.stderr_text, said && ContainsSubstring("can't write " + serials.string() + ": Is a directory"));
+  CHECK_THAT(cli({"index", "list"}).stderr_text, said);
+  CHECK_THAT(cli({"index", "update", "leftover"}).stderr_text, said);
+  CHECK(temps() == std::vector<std::string>{});
+  fs::remove_all(serials);
+
+  // the record can't be written at all, the home read-only (root writes it anyway): the write's own error
+  if (::geteuid() != 0) {
+    const struct ReadOnly {
+      fs::perms was = fs::status(kHome).permissions();
+      ReadOnly() { fs::permissions(kHome, fs::perms::owner_read | fs::perms::owner_exec); }
+      ~ReadOnly() { fs::permissions(kHome, was); }
+    } read_only;
+    for (const auto& args : {std::vector<std::string>{"package", "search", "control", "--json"}, {"index", "list"}})
+      CHECK_THAT(cli(args).stderr_text, said && ContainsSubstring("Permission denied") && !ContainsSubstring("cannot rename"));
+  }
+
+  // what a fetch killed before its swap leaves: the next fetch takes it away
+  const fs::path left = kHome / "cache" / "indexes" / "leftover.fetching-1";
+  fs::create_directories(left / "packages");
+  REQUIRE(cli({"index", "update", "leftover"}).ok());
+  CHECK_FALSE(fs::exists(left));
+  REQUIRE(cli({"index", "remove", "leftover"}).ok());
+}
+
 TEST_CASE("a read during index update never sees the copy half swapped: reads hold the index shared, the fetch exclusive (pb#367)", "[cli][index]") {
   signed_git_index("swaprace");
   const fs::path go_read = kHome / "go-read", go_swap = kHome / "go-swap";
