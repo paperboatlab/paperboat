@@ -112,7 +112,7 @@ answers 422 `version`.
 
 | Route | Answers |
 | --- | --- |
-| `GET hello` | `{ protocol: "paperboat-pbr/0", version, container: { reads: "1.1", writes: "1.1" }, kinds: [{ kind, kind_version, label, served }], limits }`: `served` is true for the kinds with routes (results only in 1.0) |
+| `GET hello` | `{ protocol: "paperboat-pbr/0", version, container: { reads: "1.1", writes: "1.1" }, kinds: [{ kind, kind_version, label, served }], features, limits }`: `served` is true for the kinds with routes (results only in 1.0). `features` names what an earlier service may not serve, `difference` (`results/difference`), `export` and `import` (`dir=` and `name=` among them): a client offers none of these where the name, or the key, is missing |
 | `GET head?path=` | `{ path, form: "zip"\|"folder", kind, label, icon, title, state: "complete"\|"writing"\|"stopped", created, version, kind_version, origin: { app, app_version, saved }, opens, edited, edits: { marks, data }, etag, bytes }`; reads only the first zip entry. `opens` is the app it opens in (the kind's `opens`), `edits.data` counts the `data` and `subset` marks, `edited` is container.md 2.8's rule |
 | `POST heads` | `{ paths: […] }` → `{ heads: [head or { path, error }] }`, for Files' listings and the Launcher |
 | `GET manifest?path=&as=` | the manifest as JSON, or with `as=toml` its exact text. `ETag: "sha256:…"` is the hash of `manifest.toml`'s bytes, which edits take as `If-Match` |
@@ -203,7 +203,7 @@ A transform (scale, filter, a formula) is not an op: the caller computes the val
 | Route | Does |
 | --- | --- |
 | `GET export?path=&as=&signals=&from=&to=` | `csv` (the plotted signals on one time base, `name (unit)` headers, the canonical spelling), `mat` (MATLAB v7) or `pbr` (a subset), streamed as a download named by the kit's rule. `POST export` with `{ …, target: { path } \| { name, dir } }` writes it into the root instead |
-| `POST import?as=&target=&from=&init=` | `csv` (first column time; units given or none) or `mat` (OpenModelica's and Dymola's `dsres`, with `init=` the path of omc's `_init.xml`); the body uploaded, or `from=` a file in the root; writes a `.pbr` at `target` and answers its head |
+| `POST import?as=&target=&from=&init=`, or `name=&dir=` for `target` | `csv` (first column time; units given or none) or `mat` (OpenModelica's and Dymola's `dsres`, with `init=` the path of omc's `_init.xml`); the body uploaded, or `from=` a file in the root; writes a `.pbr` at `target`, or under a free name made as `POST write` makes it from `name` (`dir` is `runs` unless said), never over a file, and answers its head |
 
 Pictures (PNG, SVG, Copy picture) stay the kit's: drawn in the page from what the plot shows.
 

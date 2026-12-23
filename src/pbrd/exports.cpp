@@ -339,17 +339,8 @@ Response Exports::export_into(const Root& root, const Request& r, const Limits& 
   std::string to = text_of(target_of, "path");
   const std::string name = text_of(target_of, "name");
   if (to.empty() == name.empty()) invalid("target is a path, or a name");
-  // a name is held until the file is there
-  struct Held {
-    Writes& names;
-    const Root& in;
-    std::string path = {};
-    ~Held() {
-      if (!path.empty()) names.release(in, path);
-    }
-  } reserved{writes, root};
-  if (!name.empty())
-    to = reserved.path = writes.reserve(root, text_of(target_of, "dir", "runs"), name, now, extension);
+  NameHeld held_name(writes, root);
+  if (!name.empty()) to = held_name.take(text_of(target_of, "dir", "runs"), name, now, extension);
   if (!to.ends_with(extension)) throw ApiError(400, "path", to + ": this export ends " + extension);
 
   const fs::path source = resolve(root, path, limits.path_bytes), target = root.dir / fs::path(to);
@@ -366,17 +357,21 @@ Response Exports::export_into(const Root& root, const Request& r, const Limits& 
 }
 
 Response Exports::import_file(const Root& root, const Request& r, const Limits& limits, const Stamp& stamp,
-                              const Writes& writes) {
-  const std::string as = required(r, "as"), to = required(r, "target");
+                              Writes& writes) {
+  const std::string as = required(r, "as"), name = query(r, "name");
+  std::string to = query(r, "target");
   if (as != "csv" && as != "mat") invalid("as is csv or mat");
-  if (!to.ends_with(".pbr")) throw ApiError(400, "path", to + ": a results file ends .pbr");
+  if (to.empty() == name.empty()) invalid("import takes target=, or name= and dir=");
+  if (name.empty() && r.query.contains("dir")) invalid("dir= goes with name=");
   const std::string from = query(r, "from"), init = query(r, "init");
   if (from.empty() == r.body.empty()) invalid("import takes the file as its body, or from= one of the folder");
   if (!init.empty() && as != "mat") invalid("init= goes with as=mat");
 
   pbr::Import options;
   options.created = stamp.at.empty() ? pbr::now_utc() : stamp.at;
-  options.title = query(r, "title", fs::path(from.empty() ? to : from).stem().string());
+  options.title =
+      query(r, "title", !from.empty() ? fs::path(from).stem().string() : name.empty() ? fs::path(to).stem().string()
+                                                                                      : name);
   options.app = query(r, "app");
   if (const std::string given = query(r, "units"); !given.empty()) {
     const ojson units = ojson::parse(given, nullptr, false);
@@ -389,6 +384,9 @@ Response Exports::import_file(const Root& root, const Request& r, const Limits& 
 
   fs::path source;
   if (!from.empty()) source = input(root, from, limits.upload_bytes, limits);
+  NameHeld held_name(writes, root);  // a free name, so that no file is written over
+  if (!name.empty()) to = held_name.take(query(r, "dir", "runs"), name, options.created);
+  if (!to.ends_with(".pbr")) throw ApiError(400, "path", to + ": a results file ends .pbr");
   const fs::path target = root.dir / fs::path(to);
   const std::shared_ptr<std::mutex> one = lock_of(target);
   const std::lock_guard held(*one);

@@ -21,7 +21,7 @@ class Exports {
                        const std::string& version, Writes& writes, Changes& changes, const Changes::Spools& spools);
   // POST import: the .pbr made, and its head.
   Response import_file(const Root& root, const Request& request, const Limits& limits, const Stamp& stamp,
-                       const Writes& writes);
+                       Writes& writes);
 
  private:
   Before before_;
