@@ -5,7 +5,7 @@ import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {HUB_META_DIR, HUB_TOML_NAME} from '@paperboat/client';
+import {HUB_META_DIR, HUB_TOML_NAME, remoteHubPartition} from '@paperboat/client';
 import {allowedAppWindowTarget, createHubStateStore, parseGotoArgs, validateOpenHubFolder, writeWhole} from '../electron/hubHost.ts';
 
 test('validateOpenHubFolder accepts only real hub directories', t => {
@@ -106,4 +106,50 @@ test('writeWhole: a write that fails leaves the old file whole and no temporary 
   assert.equal(said, 'EFBIG');
   assert.equal(readFileSync(file, 'utf8'), 'new\n', 'the old file is as it was');
   assert.deepEqual(readdirSync(base), ['hub-state.json'], 'no temporary file is left');
+});
+
+test('two servers that share a hub id are two saved hubs, each with its own session partition', t => {
+  const base = mkdtempSync(join(tmpdir(), 'pb-hub-twins-'));
+  t.after(() => rmSync(base, {recursive: true, force: true}));
+  const file = join(base, 'hub-state.json');
+  const store = createHubStateStore(file);
+  const one = 'https://one.example.org/h/lab',
+    two = 'https://two.example.org/h/lab';
+  const idOf = (url: string) => store.read().remoteHubs.find(h => h.url === url)?.id;
+
+  const a = store.saveRemoteHub({url: one}),
+    b = store.saveRemoteHub({url: two});
+  assert.notEqual(remoteHubPartition(a.id), remoteHubPartition(b.id));
+  assert.equal(store.saveRemoteHub({url: one}).id, a.id); // saved again, the same session
+  // forgotten and added again: the same partition for the same address, and no other address takes it
+  store.removeRemoteHub(one);
+  assert.equal(store.saveRemoteHub({url: one}).id, a.id);
+  // the longest hub id still gives an id the file keeps
+  const long = store.saveRemoteHub({url: `https://one.example.org/h/${'x'.repeat(64)}`});
+  assert.equal(idOf(long.url), long.id);
+
+  // saved before this: two hubs under one id. The last used (the first) keeps it, the other gets its own, and the
+  // recent list follows
+  const old = (url: string) => ({id: 'remote-lab', url, hubId: 'lab', name: 'Lab', lastConnectedAt: '2026-12-01T00:00:00Z'});
+  writeFileSync(
+    file,
+    JSON.stringify({
+      active: {kind: 'remote', hub: old(two)},
+      remoteHubs: [old(two), old(one)],
+      recent: [two, one].map(u => ({kind: 'remote', ...old(u)})),
+    }),
+  );
+  const read = store.read();
+  const given = read.remoteHubs[1]!.id;
+  assert.equal(read.remoteHubs[0]!.id, 'remote-lab');
+  assert.notEqual(given, 'remote-lab');
+  assert.deepEqual(
+    read.recent.map(r => r.id),
+    ['remote-lab', given],
+  );
+  assert.equal(read.active.kind === 'remote' && read.active.hub.id, 'remote-lab');
+  // written, the ids stay whichever is used next
+  store.setActive({kind: 'remote', hub: read.remoteHubs[1]!});
+  assert.equal(idOf(one), given);
+  assert.equal(idOf(two), 'remote-lab');
 });

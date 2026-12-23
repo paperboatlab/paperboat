@@ -65,7 +65,7 @@ export function Runtimes({
 }) {
   const {scope, scopeKey, scopeEpoch, connectivity} = useHubScope();
   const isRemote = scope.kind === 'remote';
-  const {runtimes, instances, events, errors, jobs, packages} = useStore(client, s => s);
+  const {runtimes, instances, events, errors, jobs} = useStore(client, s => s);
   const list = runtimes?.runtimes ?? [];
   const [pick, setPick] = useState<string>(want?.runtime ?? '');
   // `paperboat launcher --page runtimes --runtime <name>` (an app's Manage runtimes…): that runtime, each time it asks
@@ -125,9 +125,9 @@ export function Runtimes({
         <div className="phead">
           <b>Catalog</b>
           {scope.kind !== 'none' && (
-            <Tag>
+            <Tag title={scope.hub.name}>
               <Icon name="hub" />
-              {scope.hub.name}
+              <span>{scope.hub.name}</span>
             </Tag>
           )}
           <span className="count">{list.length}</span>
@@ -237,8 +237,6 @@ export function Runtimes({
                     rt={rt}
                     scopeKey={scopeKey}
                     scopeEpoch={scopeEpoch}
-                    inheritUser={scope.kind === 'local' ? packages?.inheritUser : undefined}
-                    hubName={scope.kind === 'local' ? scope.hub.name : undefined}
                   />
                 )}
                 {view === 'image' && <Image act={act} rt={rt} work={work} working={working} remote={isRemote} />}
@@ -477,23 +475,18 @@ interface Info {
   topics: string[];
 }
 type Late = Parameters<typeof lateWords>[0]; // `package search`'s `stale`, as `app list`'s
-// Packages are user-scoped when no hub is active, or scoped to the active hub (reflecting inherit_user vs isolated depot).
 function Packages({
   client,
   show,
   rt,
   scopeKey,
   scopeEpoch,
-  inheritUser,
-  hubName,
 }: {
   client: Client;
   show: Show;
   rt: Runtime;
   scopeKey: string;
   scopeEpoch: number;
-  inheritUser?: boolean;
-  hubName?: string;
 }) {
   const [pkgs, setPkgs] = useState<InstalledPackage[] | null>(null);
   const [error, setError] = useState('');
@@ -597,12 +590,6 @@ function Packages({
   };
   return (
     <div className="detail-card">
-      {hubName && (
-        <div className="detail-card-head">
-          <b>{hubName}</b>
-          <Tag>{inheritUser === false ? 'isolated hub depot' : 'inherits user packages'}</Tag>
-        </div>
-      )}
       <PackagePanel
         runtime={null}
         busy={busy}
@@ -612,10 +599,7 @@ function Packages({
         environment={
           pkgs && {
             packages: pkgs,
-            empty:
-              hubName && inheritUser === false
-                ? `No packages in ${hubName}'s isolated depot yet.`
-                : 'No packages yet. A package you add works in all your projects.',
+            empty: 'No packages yet. A package you add works in all your projects.',
             actions: [{label: 'Reload', run: load}],
             remove: name => void change('remove', name),
             info: reg.search ? info : async () => null, // a runtime with no lookup (Python, OpenModelica): what is known, and no more

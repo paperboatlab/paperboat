@@ -3,12 +3,13 @@
 import {spawn, type ChildProcess} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {realpathSync, rmSync} from 'node:fs';
+import {existsSync, realpathSync, rmSync} from 'node:fs';
 import net from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
-import {grantFor, startJulix, type Julix} from './julix.ts';
+import {articulaShares, startArticula, type Articula} from './articula.ts';
+import {installedJulix, startJulix, type Julix} from './julix.ts';
 import {makeShareHome} from './share-home.ts';
 import {provision, takeBindings} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
@@ -25,12 +26,14 @@ async function freePort() {
 }
 const children = new Set<ChildProcess>();
 let julix: Julix | undefined;
+let articula: Articula | undefined;
 let stations: StationLifecycle | undefined;
 let stopping = false;
 function stop(status: number) {
   if (stopping) return;
   stopping = true;
   julix?.close();
+  articula?.close();
   const pending = [...children].map(child => {
     if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
     const exited = once(child, 'exit').then(() => undefined);
@@ -85,12 +88,32 @@ async function start() {
         throw Error('Expected a current private token-protected station');
     }
   }
-  const grant = grantFor(process.env.PAPERBOAT_SHARE_JULIX, root, hub.id);
+  // Only `paperboat share --run-code` lets guests run code, in Julix and in Malachite's cells: no setting, hub file or
+  // request does. The settings that did are taken out of what the apps are given.
+  const runCode = process.argv.slice(3).includes('--run-code');
+  const list = process.env.PAPERBOAT_SHARE_JULIX,
+    cells = process.env.PAPERBOAT_SHARE_CELLS;
   delete process.env.PAPERBOAT_SHARE_JULIX;
-  if (grant) {
-    if (exampleAbove(root)) throw Error('Cannot share a read-only example in Julix.');
-    julix = await startJulix(apps, root, hub.id, grant);
+  delete process.env.PAPERBOAT_SHARE_CELLS;
+  const example = exampleAbove(root);
+  if (runCode && example) throw Error('A read-only example runs no code for guests.');
+  if (cells !== undefined)
+    console.error('PAPERBOAT_SHARE_CELLS is gone: only --run-code lets guests run code, any code on this computer. Unset it.');
+  if (list !== undefined)
+    console.error(
+      'Julix is not shared: the script list is gone. Unset PAPERBOAT_SHARE_JULIX to share the whole hub, and add --run-code only if guests may run any code on this computer.',
+    );
+  // a read-only example is not shared in the apps that write its files through a server of their own
+  const julixThere = list === undefined && !example && existsSync(join(apps, 'julix/server/gateway.ts'));
+  const installed = julixThere ? await installedJulix(apps) : undefined;
+  if (julixThere && !installed) console.error('Julix is not shared. Update Julix to share it.');
+  if (!example && articulaShares(apps)) {
+    // a file has one live copy, and a .mo file's is Articula's: a Julix beside it has to leave them to it
+    if (installed && !installed.leaves) console.error('Articula is not shared. Update Julix to share it too.');
+    else articula = await startArticula(apps, root, hub.id, runCode, shareHome);
   }
+  const grant = {execute: runCode, home: shareHome, ...(articula ? {leave: ['mo']} : {})};
+  if (installed) julix = await startJulix(installed, root, hub.id, grant);
   const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
   const token = randomBytes(32).toString('hex');
   const ports = {malachite: await freePort(), simplicial: await freePort()},
@@ -107,21 +130,23 @@ async function start() {
         packages,
         stations,
         julix,
+        articula,
         launcher: {
           root,
           bin: process.env.PAPERBOAT_BIN,
           scrubRoots: [root, ...(process.env.PAPERBOAT_HOME ? [process.env.PAPERBOAT_HOME] : [])],
         },
-        readCode: () => ((julix || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
+        readCode: () => ((julix || articula || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
       },
     ],
     origin,
   );
-  function run(program: string, args: string[], backend: boolean) {
+  function run(program: string, args: string[], backend: boolean, own?: NodeJS.ProcessEnv) {
     const child = spawn(program, args, {
       cwd: root,
       env: {
         ...process.env,
+        ...own,
         PAPERBOAT_ROOT: simp,
         PAPERBOAT_NO_SCRATCHPAD: '1',
         PAPERBOAT_SHARE_HOME: shareHome,
@@ -141,7 +166,9 @@ async function start() {
       if (!stopping) stop(1);
     });
   }
-  run(process.execPath, [join(mal, 'server/main.ts'), root, '--port', String(ports.malachite)], true);
+  run(process.execPath, [join(mal, 'server/main.ts'), root, '--port', String(ports.malachite)], true, {
+    PAPERBOAT_SHARE_CELLS: runCode ? JSON.stringify({root, hub: hub.id, execute: 'julia'}) : undefined,
+  });
   run(join(simp, 'bin/simplicial-engine'), ['web', 'start', '--host', host, '--port', String(ports.simplicial), '--folder', root], true);
   run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
   for (const address of [...Object.values(ports), station]) {
@@ -158,6 +185,10 @@ async function start() {
   server.listen(port, host);
   await once(server, 'listening');
   console.log('Shared hub', origin + '/h/' + hub.id + '/');
+  if (runCode) {
+    console.log('Running code is on: anyone who signs in can run any code on this computer, as your user.');
+    console.log('Give the code only to people you trust with this computer.');
+  }
   console.log('Developer code', process.stdout.isTTY ? spoken(code) : 'in ' + codeFile(root));
 }
 start().catch(e => {
