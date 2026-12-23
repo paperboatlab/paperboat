@@ -786,6 +786,11 @@ TEST_CASE("pbr service: a part's bytes by Range, its hash as a trailer", "[pbr-s
   CHECK(get_or(some.headers, "content-range") == "bytes 4-9/" + std::to_string(whole.size()));
   CHECK(over_http(helper.socket, call, "bytes=-5").body == whole.substr(whole.size() - 5));
   CHECK(over_http(helper.socket, call, "bytes=900-").status == 416);
+  // several ranges would inflate the part once each: the whole part answers them, its hash with it
+  const Answer many = over_http(helper.socket, call, "bytes=0-3,10-12");
+  CHECK(many.status == 200);
+  CHECK(many.body == whole);
+  CHECK(get_or(many.trailers, "paperboat-hash") == "sha256:" + pbr::sha256_hex(whole));
 }
 
 // The QA nits on 0.9.0 (S2, S3, S4): the helper restarting, and what a caller can get wrong.
