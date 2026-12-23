@@ -36,6 +36,7 @@
 #include <csignal>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "module_page.hpp"
@@ -142,9 +143,10 @@ struct Client {
   std::vector<json> messages;
   bool open = false;
 
-  explicit Client(int port) {
+  explicit Client(int port, const std::string& token = "") {
     ws.setUrl("ws://127.0.0.1:" + std::to_string(port) + "/");
     ws.disableAutomaticReconnection();
+    if (!token.empty()) ws.setExtraHeaders({{"X-Paperboat-Station-Token", token}});  // a shared station's
     ws.setOnMessageCallback([this](const ix::WebSocketMessagePtr& m) {
       std::lock_guard lock(mutex);
       if (m->type == ix::WebSocketMessageType::Open) open = true;
@@ -214,9 +216,9 @@ struct Live {
     if (pid > 0) ProcessRunner::kill_pid(pid);
   }
   // A client connected once the host listens
-  std::unique_ptr<Client> connect() {
+  std::unique_ptr<Client> connect(const std::string& token = "") {
     for (int i = 0; i < 150; ++i) {  // 30 s: a busy runner compiles the module first
-      auto c = std::make_unique<Client>(port);
+      auto c = std::make_unique<Client>(port, token);
       c->ws.start();
       {
         std::unique_lock lock(c->mutex);
@@ -776,6 +778,38 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
   CHECK(narrower.exit_code == 1);
   CHECK_THAT(narrower.stdout_text, ContainsSubstring("must be in the hub"));
   CHECK(shared("").exit_code == 1);
+
+  // A person there names the flow's folder. Outside the shared one, a folder that is there and one that is not get the
+  // same answer
+  fs::create_directories(area / "elsewhere");
+  Live guests(kPageData, descriptor_path, {{"PAPERBOAT_STATION_TOKEN", "test"}, {"PAPERBOAT_STATION_ROOT", hub.string()}});
+  const auto answer = [&](const fs::path& folder) {
+    auto guest = guests.connect("test");
+    REQUIRE(guest->wait_for("graph.load"));
+    guest->ws.send(json({{"type", "graph.run"},
+                         {"graph", flow_reading("")},
+                         {"flow_file", (folder / "flow.psf").string()},
+                         {"settings", json::object()}})
+                       .dump());
+    REQUIRE(guest->wait_for("run.finished", std::chrono::seconds(60)));
+    const std::string error = of_type(guest->all(), "run.finished").back().value("error", "");
+    guest->ws.stop();
+    return error;
+  };
+  const std::string there = answer(area / "elsewhere");
+  CHECK_THAT(there, ContainsSubstring("must be in the hub"));
+  CHECK(answer(area / "nowhere") == there);
+}
+
+TEST_CASE("the copy of a recording a run reads is in a folder its owner alone can read") {
+  const fs::path recording = home() / "private-copy.pbr";
+  write_series(recording, {0, 1}, {1, 2}, {3, 4});
+  const mode_t before = ::umask(022);  // whatever the runner's, one that would leave a new folder open to others
+  const paperboat::station::SeriesSnapshot copy = paperboat::station::snapshot_series_source(recording);
+  ::umask(before);
+  CHECK(fs::is_regular_file(copy.path));
+  CHECK(copy.path.parent_path() == copy.root);
+  CHECK(fs::status(copy.root).permissions() == fs::perms::owner_all);
 }
 
 TEST_CASE("a sample's node and port stay good while the run lasts, and its series is its (node, port) (pb#473)") {

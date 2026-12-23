@@ -7,10 +7,10 @@
 #include <paperboat/system.h>
 #include <paperboat/toolkit/variables.hpp>
 
+#include <unistd.h>
 #include <wasi.h>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +30,57 @@
 #include <vector>
 
 namespace paperboat::station {
+
+SeriesSnapshot snapshot_series_source(const fs::path& source) {
+  // mkdtemp makes the folder readable by its owner alone (0700), so it is that before anything is copied in
+  std::string made = (fs::temp_directory_path() / "paperboat-series-XXXXXX").string();
+  if (!::mkdtemp(made.data())) throw std::runtime_error("cannot create a temporary source snapshot");
+  SeriesSnapshot snapshot{fs::path(made)};
+  std::error_code ec;
+  if (fs::is_regular_file(source, ec)) {
+    snapshot.path = snapshot.root / "source.pbr";
+    fs::copy_file(source, snapshot.path, fs::copy_options::none, ec);
+    if (ec) throw std::runtime_error("cannot snapshot source bytes");
+    snapshot.byte_count = fs::file_size(snapshot.path, ec);
+    if (ec) throw std::runtime_error("cannot measure source bytes");
+    snapshot.sha256 = "sha256:" + paperboat::sha256_file(snapshot.path);
+    return snapshot;
+  }
+  if (!fs::is_directory(source, ec)) throw std::runtime_error("the PBR source is not a file or folder");
+
+  snapshot.path = snapshot.root / "container";
+  fs::create_directory(snapshot.path);
+  std::vector<fs::path> files;
+  for (const auto& entry : fs::recursive_directory_iterator(source)) {
+    if (entry.is_symlink()) throw std::runtime_error("the PBR source folder contains a symbolic link");
+    if (entry.is_regular_file()) files.push_back(entry.path());
+  }
+  std::sort(files.begin(), files.end(), [&](const fs::path& a, const fs::path& b) {
+    return a.lexically_relative(source).generic_string() < b.lexically_relative(source).generic_string();
+  });
+  const auto append_file = [&](const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot read source bytes");
+    std::string contents{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (in.bad()) throw std::runtime_error("cannot read source bytes");
+    snapshot.bytes += contents;
+    snapshot.byte_count += contents.size();
+    const fs::path copy = snapshot.path / file.lexically_relative(source);
+    fs::create_directories(copy.parent_path());
+    std::ofstream out(copy, std::ios::binary | std::ios::trunc);
+    out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    if (!out) throw std::runtime_error("cannot snapshot source bytes");
+  };
+  const auto manifest = std::find(files.begin(), files.end(), source / "manifest.toml");
+  if (manifest == files.end()) throw std::runtime_error("the PBR source folder has no manifest.toml");
+  // A folder-form PBR has no archive byte stream; the manifest's named parts followed by their exact bytes form its
+  // stable source byte sequence.
+  append_file(*manifest);
+  for (const fs::path& file : files)
+    if (file != *manifest) append_file(file);
+  snapshot.sha256 = "sha256:" + pbr::sha256_hex(snapshot.bytes);
+  return snapshot;
+}
 
 namespace {
 
@@ -492,98 +543,6 @@ struct PageSeriesData {
   int32_t interpolation = PB_TABLE_LINEAR;
 };
 
-struct SeriesSnapshot {
-  fs::path root;
-  fs::path path;
-  std::string bytes;
-  std::uint64_t byte_count = 0;
-  std::string sha256;
-  explicit SeriesSnapshot(fs::path p) : root(std::move(p)) {}
-  SeriesSnapshot(const SeriesSnapshot&) = delete;
-  SeriesSnapshot& operator=(const SeriesSnapshot&) = delete;
-  SeriesSnapshot(SeriesSnapshot&& other) noexcept
-      : root(std::move(other.root)),
-        path(std::move(other.path)),
-        bytes(std::move(other.bytes)),
-        byte_count(other.byte_count),
-        sha256(std::move(other.sha256)) {}
-  SeriesSnapshot& operator=(SeriesSnapshot&& other) noexcept {
-    if (this != &other) {
-      std::error_code ec;
-      fs::remove_all(root, ec);
-      root = std::move(other.root);
-      path = std::move(other.path);
-      bytes = std::move(other.bytes);
-      byte_count = other.byte_count;
-      sha256 = std::move(other.sha256);
-    }
-    return *this;
-  }
-  ~SeriesSnapshot() {
-    std::error_code ec;
-    fs::remove_all(root, ec);
-  }
-};
-
-SeriesSnapshot snapshot_series_source(const fs::path& source) {
-  static std::atomic_uint64_t serial = 0;
-  fs::path root;
-  for (;;) {
-    const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
-    root = fs::temp_directory_path() /
-           ("paperboat-series-" + std::to_string(tick) + "-" + std::to_string(serial.fetch_add(1)));
-    std::error_code create_error;
-    if (fs::create_directory(root, create_error)) break;
-    if (create_error && create_error != std::errc::file_exists)
-      throw std::runtime_error("cannot create a temporary source snapshot");
-  }
-  SeriesSnapshot snapshot(std::move(root));
-  std::error_code ec;
-  if (fs::is_regular_file(source, ec)) {
-    snapshot.path = snapshot.root / "source.pbr";
-    fs::copy_file(source, snapshot.path, fs::copy_options::none, ec);
-    if (ec) throw std::runtime_error("cannot snapshot source bytes");
-    snapshot.byte_count = fs::file_size(snapshot.path, ec);
-    if (ec) throw std::runtime_error("cannot measure source bytes");
-    snapshot.sha256 = "sha256:" + paperboat::sha256_file(snapshot.path);
-    return snapshot;
-  }
-  if (!fs::is_directory(source, ec)) throw std::runtime_error("the PBR source is not a file or folder");
-
-  snapshot.path = snapshot.root / "container";
-  fs::create_directory(snapshot.path);
-  std::vector<fs::path> files;
-  for (const auto& entry : fs::recursive_directory_iterator(source)) {
-    if (entry.is_symlink()) throw std::runtime_error("the PBR source folder contains a symbolic link");
-    if (entry.is_regular_file()) files.push_back(entry.path());
-  }
-  std::sort(files.begin(), files.end(), [&](const fs::path& a, const fs::path& b) {
-    return a.lexically_relative(source).generic_string() < b.lexically_relative(source).generic_string();
-  });
-  const auto append_file = [&](const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot read source bytes");
-    std::string contents{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    if (in.bad()) throw std::runtime_error("cannot read source bytes");
-    snapshot.bytes += contents;
-    snapshot.byte_count += contents.size();
-    const fs::path copy = snapshot.path / file.lexically_relative(source);
-    fs::create_directories(copy.parent_path());
-    std::ofstream out(copy, std::ios::binary | std::ios::trunc);
-    out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
-    if (!out) throw std::runtime_error("cannot snapshot source bytes");
-  };
-  const auto manifest = std::find(files.begin(), files.end(), source / "manifest.toml");
-  if (manifest == files.end()) throw std::runtime_error("the PBR source folder has no manifest.toml");
-  // A folder-form PBR has no archive byte stream; the manifest's named parts followed by their exact bytes form its
-  // stable source byte sequence.
-  append_file(*manifest);
-  for (const fs::path& file : files)
-    if (file != *manifest) append_file(file);
-  snapshot.sha256 = "sha256:" + pbr::sha256_hex(snapshot.bytes);
-  return snapshot;
-}
-
 bool under(const fs::path& path, const fs::path& root) {
   const fs::path relative = path.lexically_relative(root);
   return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
@@ -599,21 +558,21 @@ fs::path hub_or_folder(const fs::path& folder) {
   return folder;
 }
 
-// The file a From series names, from its flow's folder (`base`), and only inside `within`. A file outside is refused
-// before it is looked at, so the error says nothing of what is there.
+// The file a From series names, from its flow's folder (`base`), and only inside `within`. The flow's folder and the
+// file get the one answer when either can't be resolved or is outside, whether or not anything is there.
 fs::path series_file(const fs::path& base, const fs::path& within, const std::string& file, const std::string& node,
                      const std::string& signal) {
   const std::string what = "From series " + node + ": file '" + file + "' for signal '" + signal + "'";
   const fs::path requested(file);
   if (requested.empty() || requested.is_absolute()) throw std::runtime_error(what + " must be a relative path");
   std::error_code ec;
-  const fs::path from = fs::canonical(base, ec);
-  if (ec || !fs::is_directory(from, ec)) throw std::runtime_error(what + " cannot be read: its flow's folder is unavailable");
   const fs::path root = fs::canonical(within, ec);
   if (ec) throw std::runtime_error(what + " cannot be read: its hub is unavailable");
+  const std::string outside = what + " must be in the hub";
+  const fs::path from = fs::canonical(base, ec);
+  if (ec || !under(from, root) || !fs::is_directory(from, ec)) throw std::runtime_error(outside);
   const fs::path path = fs::weakly_canonical(from / requested, ec);
-  if (ec) throw std::runtime_error(what + " cannot be read");
-  if (!under(path, root)) throw std::runtime_error(what + " must be in the hub");
+  if (ec || !under(path, root)) throw std::runtime_error(outside);
   if (!fs::is_regular_file(path, ec) && !fs::is_directory(path, ec)) throw std::runtime_error(what + " cannot be read");
   return path;
 }
