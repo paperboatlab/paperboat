@@ -1,7 +1,8 @@
 # paperboat_pbr (paperboat::pbr): the Paperboat container, .pbr, and its results kind (docs/pbr/), held byte for byte
 # to the conformance fixtures (tests/pbr_test.cpp). It ships in paperboat-devel; it needs nothing else of paperboat, so
 # another project builds it alone from this folder (Simplicial: FetchContent at a paperboat commit with SOURCE_SUBDIR
-# src/pbr). toml++ reads the manifest and the kinds registry; miniz deflates and inflates; the zip is its own.
+# src/pbr). toml++ reads the manifest and the kinds registry; nlohmann_json the undo records; miniz deflates and
+# inflates; the zip is its own.
 cmake_minimum_required(VERSION 3.25)
 project(paperboat_pbr LANGUAGES C CXX)
 include(GNUInstallDirs)
@@ -9,17 +10,27 @@ include(GNUInstallDirs)
 set(_pbr_root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 include(FetchContent)
+include("${_pbr_root}/cmake/pins.cmake")
 if(NOT TARGET tomlplusplus::tomlplusplus)  # paperboat's, or the project's that builds it, else the same pinned release
+  paperboat_url(toml_url TOML)
   FetchContent_Declare(tomlplusplus
-    URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz
-    URL_HASH SHA256=4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
+    URL ${toml_url}
+    URL_HASH SHA256=${PAPERBOAT_TOML_SHA256}
     FIND_PACKAGE_ARGS 3.5)
   FetchContent_MakeAvailable(tomlplusplus)
 endif()
+if(NOT TARGET nlohmann_json::nlohmann_json)  # the same, for the undo records' JSON
+  FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    FIND_PACKAGE_ARGS 3.11)
+  FetchContent_MakeAvailable(nlohmann_json)
+endif()
 # miniz (MIT): its single-file release, compiled into the library; only its deflate and inflate are used.
+paperboat_url(miniz_url MINIZ)
 FetchContent_Declare(paperboat_miniz
-  URL https://github.com/richgel999/miniz/releases/download/3.1.1/miniz-3.1.1.zip
-  URL_HASH SHA256=cb28402bb2af93bdc331b60d16807e89727d1712a2d0a7ba0cac79a3e406fe40
+  URL ${miniz_url}
+  URL_HASH SHA256=${PAPERBOAT_MINIZ_SHA256}
   DOWNLOAD_EXTRACT_TIMESTAMP ON
   SOURCE_SUBDIR "cmake/do-not-build")
 FetchContent_MakeAvailable(paperboat_miniz)
@@ -56,6 +67,7 @@ add_library(paperboat_pbr ${PAPERBOAT_LIB_TYPE}
   numbers.cpp
   ops.cpp
   results.cpp
+  secrets.cpp
   sha256.cpp
   text.cpp
   value.cpp
@@ -73,7 +85,8 @@ target_include_directories(paperboat_pbr PUBLIC $<BUILD_INTERFACE:${CMAKE_CURREN
 target_include_directories(paperboat_pbr PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(paperboat_pbr SYSTEM PRIVATE "${paperboat_miniz_SOURCE_DIR}")
 target_compile_definitions(paperboat_pbr PRIVATE ${_pbr_miniz_options})
-target_link_libraries(paperboat_pbr PRIVATE $<BUILD_INTERFACE:tomlplusplus::tomlplusplus>)
+target_link_libraries(paperboat_pbr PRIVATE $<BUILD_INTERFACE:tomlplusplus::tomlplusplus>
+  $<BUILD_INTERFACE:nlohmann_json::nlohmann_json>)
 if(TARGET paperboat_warnings)
   target_link_libraries(paperboat_pbr PRIVATE $<BUILD_INTERFACE:paperboat_warnings>)
 endif()

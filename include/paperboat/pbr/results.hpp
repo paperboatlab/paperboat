@@ -15,6 +15,7 @@
 // on rewrite and counted in `unknown`.
 #include <paperboat/pbr/pbr.hpp>
 
+#include <deque>
 #include <variant>
 
 namespace paperboat::pbr {
@@ -107,6 +108,9 @@ class Results {
 //
 // While it writes, the file is the folder `.<name>.writing/` beside the target, a valid results file a crash leaves
 // behind; close() makes the zip and renames it onto the target (Form::folder: the folder form).
+// What looks like a key, token or password is left out of the log, the parameters and the solver's settings, each
+// replaced with [removed] and counted in a last line of the log; a source that holds a private key or a token is not
+// copied (container.md 5.6). The log keeps its first 10 000 lines and its last 1 000 (4.5).
 class ResultsWriter {
  public:
   ResultsWriter(const std::filesystem::path& target, Value manifest = {}, std::size_t copy_limit = kCopyLimit);
@@ -137,8 +141,8 @@ class ResultsWriter {
   // Any other part, whole: an app's own under extensions/<app>/ (container.md 5.2).
   void add(const std::string& path, std::string_view data, const std::string& type, const std::string& role = {});
   void events(const std::vector<Event>& rows);
-  void parameters(const std::vector<Parameter>& rows);  // a value that isn't text is spelt as its type
-  void log(const std::vector<LogLine>& rows);
+  void parameters(const std::vector<Parameter>& rows);  // a value that isn't text is spelt as its type; more may follow
+  void log(const std::vector<LogLine>& rows);           // more may follow
   void close(Form form = Form::zip);
   void abort();
 
@@ -147,6 +151,22 @@ class ResultsWriter {
   std::vector<std::string> column_types(const std::string& table_id, const std::vector<std::string>& ids,
                                         const std::vector<Column>* columns);
   void set_version();
+  Value manifest_to_write();  // manifest_, the solver's settings less their secrets
+  std::ofstream& log_out();   // log.csv, begun
+  void log_line(const std::string& wall, const std::string& line);
+  void cut_log();  // log.csv as its first lines, what was left out and its last lines
+  // log.csv while it is written
+  struct Log {
+    std::ofstream* out = nullptr;
+    std::uint64_t lines = 0, head = 0, after = 0, left_out = 0;  // head: the bytes of the first lines; after: on disk past them
+    std::deque<std::pair<std::string, std::string>> last = {};    // the last lines, each with its wall
+    std::string left_out_wall = {};
+  };
+  Log log_;
+  bool parameters_begun_ = false, key_open_ = false;
+  int removed_ = 0;                          // secrets left out
+  std::string removed_wall_;                 // of the first log line one was left out of
+  std::vector<std::string> not_copied_;      // the sources that hold a key
   Value manifest_;
   bool caller_kind_version_ = false;
   bool event_signals_ = false;
@@ -227,6 +247,14 @@ struct ResultsEdit {
 // is not written). Invalid for an op that can't apply, and then nothing is written; a file still being written, or
 // stopped, is refused.
 int edit_results(const std::filesystem::path& source, const std::filesystem::path& target, const ResultsEdit& edit,
+                 const Change& change = {}, Form form = Form::zip);
+
+// `source` written as `target` (the same path is fine) with what mark `mark` replaced put back, or with `mark` 0 what
+// the newest mark in force that is not an undo replaced. It leaves a mark of its own (`undo`), so undoing that one is
+// a redo (container.md 2.8). Returns the new mark's number. Invalid when there is no such mark; Conflict when it may
+// not be undone or a part has changed since; and then nothing is written. A file still being written, or stopped, is
+// refused.
+int undo_results(const std::filesystem::path& source, const std::filesystem::path& target, int mark = 0,
                  const Change& change = {}, Form form = Form::zip);
 
 // Some of a results file: the paperboat-ui kit's resultsSubset (Export › Results), and Simplicial's Save results.
