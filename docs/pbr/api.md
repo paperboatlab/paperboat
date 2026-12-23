@@ -336,8 +336,12 @@ spec's later kinds are added as they are specified, and every other kind goes th
   narrows a process once it is set, never adds a folder later. So a root outside these is refused by its name (403
   `refused`, "… may not write there") when it is asked for, and a hub added there later is reached after the service
   starts again. A kernel without it runs the service unconfined, with a line in its log.
-- **Large files** (the service's own business, stage 16): never the whole file in memory; a cache beside the service,
-  never in the hub, keyed by the part's hash, so an edit or a new file never reads a stale one.
+- **Large files** (the service's own business): never the whole file in memory. The first `thin` or `at` of a table past
+  4 MiB in a saved zip makes its column cache, `cache/pbr/columns/<the part's sha256>/` in Paperboat's home, never in
+  the hub: each numeric column's raw values and the lowest and highest of each block of them. Keyed by the part's hash,
+  checked as it is made, so an edit or a new file never reads a stale one; anything there can be removed at any time.
+  Calls that come for one table while its cache is made wait for it. What a service that stopped half-way left there
+  is removed when the next one starts. Past `cache_bytes` (4 GiB) the least lately used go.
 - **Signatures later:** `signatures/` stays reserved (container.md 5.5); the API answers none.
 
 ## 7. Conformance

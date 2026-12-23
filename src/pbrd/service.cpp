@@ -1,5 +1,6 @@
 // The pbr service's routes (docs/pbr/api.md): reading. Every answer is built here, whoever carries it.
 #include "changes.hpp"
+#include "columns.hpp"
 #include "find.hpp"
 #include "shared.hpp"
 #include "thin.hpp"
@@ -14,6 +15,8 @@
 #include <bit>
 #include <cctype>
 #include <fstream>
+#include <future>
+#include <thread>
 #include <variant>
 #include <cmath>
 #include <cstdio>
@@ -312,6 +315,8 @@ class Bounded : public pbr::Stream {
   std::string part_;
 };
 
+}  // namespace
+
 std::unique_ptr<pbr::Stream> open_part(const pbr::Container& c, const std::string& part, const Limits& limits) {
   if (!c.has(part)) missing("no part " + part);
   std::uint64_t most = UINT64_MAX;
@@ -323,6 +328,8 @@ std::unique_ptr<pbr::Stream> open_part(const pbr::Container& c, const std::strin
       most = std::min<std::uint64_t>(most, static_cast<std::uint64_t>(b->as_int()));
   return std::make_unique<Bounded>(c.open_part(part), most, part);
 }
+
+namespace {
 
 pbr::Rows csv(const pbr::Container& c, const std::string& part, const Limits& limits) {
   return pbr::Rows(part, open_part(c, part, limits), limits.row_bytes);
@@ -644,9 +651,76 @@ Response streamed(std::string type, std::function<Headers(const Write&)> body) {
   return r;
 }
 
-// results/thin: each column's frames of what its buckets keep, "for" the column, in one pass over the table's rows
-// (two when the range is the table's own, to find it).
-Response thin(const Request& r, const std::shared_ptr<pbr::Container>& file, const TableInfo& info, const Limits& limits) {
+// The columns a table's cache keeps (columns.hpp): all its numeric ones, whatever is asked for now.
+std::vector<std::pair<std::string, std::string>> cached_columns(const pbr::Container& file, const TableInfo& info,
+                                                                const Limits& limits) {
+  std::vector<std::pair<std::string, std::string>> out;
+  pbr::Rows head = csv(file, info.part, limits);
+  for (const auto& id : head.header()) {
+    const auto signal = info.signal_of.find(id);
+    if (signal == info.signal_of.end()) continue;
+    const std::string type = pbr::signal_type(*signal->second);
+    if (type == "f64" || type == "i64" || type == "bool") out.emplace_back(id, type);
+  }
+  return out;
+}
+
+// What says the columns' values at a time: the sample there (at an event's two rows, the side's), or the rows before
+// and after it. Nothing of either outside the table's times.
+struct Around {
+  std::vector<pbr::Datum> on, before, after;
+  double before_t = 0, after_t = 0;
+};
+
+Around around(const pbr::Container& file, const TableInfo& info, const std::vector<std::string>& ids,
+              const std::vector<std::string>& types, double t, bool left, const Limits& limits) {
+  Around a;
+  TableReader reader(file, info, ids, limits);
+  std::vector<pbr::Datum> prev(ids.size()), cur(ids.size());
+  bool have_prev = false;
+  double prev_t = 0;
+  while (reader.next()) {
+    for (std::size_t k = 0; k < ids.size(); ++k) cur[k] = pbr::decode(reader.cell(k), types[k]);
+    if (reader.t == t) {
+      if (a.on.empty() || !left) a.on = cur;
+    } else if (reader.t > t) {
+      if (a.on.empty() && have_prev) a = {{}, prev, cur, prev_t, reader.t};
+      break;
+    }
+    prev = cur;
+    prev_t = reader.t;
+    have_prev = true;
+  }
+  return a;
+}
+
+// The same from the cache, whose t never falls.
+Around around(const Columns& kept, const std::vector<std::string>& ids, double t, bool left) {
+  std::uint64_t lo = 0, hi = kept.rows();
+  while (lo < hi) {
+    const std::uint64_t mid = lo + (hi - lo) / 2;
+    if (kept.t(mid) < t) lo = mid + 1;
+    else hi = mid;
+  }
+  auto at = [&](std::uint64_t row) {
+    std::vector<pbr::Datum> out;
+    for (const auto& id : ids) out.push_back(kept.value(id, row));
+    return out;
+  };
+  Around a;
+  if (lo < kept.rows() && kept.t(lo) == t) {
+    while (!left && lo + 1 < kept.rows() && kept.t(lo + 1) == t) ++lo;
+    a.on = at(lo);
+  } else if (lo > 0 && lo < kept.rows()) {
+    a = {{}, at(lo - 1), at(lo), kept.t(lo - 1), kept.t(lo)};
+  }
+  return a;
+}
+
+// results/thin: each column's frames of what its buckets keep, "for" the column. A large table's come from its column
+// cache under `cache`; else in one pass over its rows (two when the range is the table's own, to find it).
+Response thin(const Request& r, const std::shared_ptr<pbr::Container>& file, const TableInfo& info, const Limits& limits,
+              const fs::path& cache) {
   const std::uint64_t buckets = count(required(r, "buckets"), "buckets");
   if (buckets == 0) invalid("buckets is at least 1");
   if (buckets > limits.buckets)
@@ -675,7 +749,35 @@ Response thin(const Request& r, const std::shared_ptr<pbr::Container>& file, con
   TableInfo own;  // what the stream reads: info's table and signals point into the results, which end with the request
   own.id = info.id;
   own.part = info.part;
+  const auto numeric = cached_columns(*file, info, limits);
   return streamed("application/vnd.paperboat.columns", [=](const Write& write) -> Headers {
+    if (const auto kept = Columns::of(cache, *file, own.part, numeric, ids, limits); kept && kept->rows() > 0) {
+      const double first = from ? *from : kept->t(0), last = to ? *to : kept->t(kept->rows() - 1);
+      // columns are thinned side by side, a machine's worth at a time so that the points held stay few
+      using Points = std::vector<std::pair<double, pbr::Datum>>;
+      const std::size_t together = std::max(std::thread::hardware_concurrency(), 1u);
+      for (std::size_t i = 0; i < ids.size();) {
+        std::vector<std::future<Points>> found;
+        for (std::size_t k = i; k < std::min(ids.size(), i + together); ++k)
+          found.push_back(std::async(std::launch::async, [&, k] {
+            Points points;
+            if (first <= last)
+              kept->thin(ids[k], first, last, buckets, [&](double t, const pbr::Datum& v) {
+                points.emplace_back(t, v);
+                return true;
+              });
+            return points;
+          }));
+        for (auto& column : found) {
+          Frames out({{"t", "f64"}, {ids[i], types[i]}}, limits.frame_rows, limits.frame_bytes);
+          out.for_ = ids[i++];
+          for (const auto& [t, v] : column.get())
+            if (!out.add({t, v}, write)) return {};
+          if (!out.flush(write, true)) return {};
+        }
+      }
+      return {};
+    }
     std::optional<double> first = from, last = to;
     if (!from || !to) {
       TableReader rows(*file, own, {}, limits);
@@ -767,13 +869,15 @@ AwakeClock::time_point AwakeClock::now() noexcept {
   return time_point(std::chrono::seconds(t.tv_sec) + std::chrono::nanoseconds(t.tv_nsec));
 }
 
+void Service::tidy() { clear_unfinished_columns(columns_); }
+
 void Service::expire(AwakeClock::time_point now) {
   writes_->expire(now);
   bell_->ring();
 }
 
 Service::Service(std::string version)
-    : version_(std::move(version)), bell_(std::make_unique<Bell>()), writes_(std::make_unique<Writes>(*bell_)), changes_(std::make_unique<Changes>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool") {
+    : version_(std::move(version)), bell_(std::make_unique<Bell>()), writes_(std::make_unique<Writes>(*bell_)), changes_(std::make_unique<Changes>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool"), columns_(paths::home() / "cache" / "pbr" / "columns") {
   news_ = std::make_unique<News>(*writes_, *bell_, limits_);
   std::random_device entropy;
   char nonce[9];
@@ -1397,7 +1501,7 @@ Response Service::route(const Request& r) {
                     });
   }
 
-  if (route == "results/thin") return thin(r, f.c, table_info(res, required(r, "table")), limits_);
+  if (route == "results/thin") return thin(r, f.c, table_info(res, required(r, "table")), limits_, columns_);
 
   if (route == "results/at") {
     const double t = number(required(r, "t"), "t");
@@ -1424,38 +1528,27 @@ Response Service::route(const Request& r) {
     for (const auto& id : wanted) values[id] = nullptr;
     for (const auto& [table, ids] : by_table) {
       const TableInfo info = table_info(res, table);
-      TableReader reader(c, info, ids, limits_);
       std::vector<std::string> types;
       for (const auto& id : ids) types.push_back(pbr::signal_type(*signal_of.at(id)));
-      bool have_prev = false, done = false;
-      double prev_t = 0;
-      std::vector<pbr::Datum> prev(ids.size()), cur(ids.size());
-      std::vector<pbr::Datum> at_t(ids.size());
-      bool hit = false;
-      while (!done && reader.next()) {
-        for (std::size_t k = 0; k < ids.size(); ++k) cur[k] = pbr::decode(reader.cell(k), types[k]);
-        if (reader.t == t) {
-          // on a sample: an event's two rows give the left limit first, the right one after
-          if (!hit || side == "right") at_t = cur;
-          hit = true;
-        } else if (reader.t > t) {
-          if (!hit && have_prev) {
-            for (std::size_t k = 0; k < ids.size(); ++k) {
-              const std::string how = types[k] == "f64" ? interpolation(*signal_of.at(ids[k]), info.table) : "hold";
-              const auto* a = std::get_if<double>(&prev[k]);
-              const auto* b = std::get_if<double>(&cur[k]);
-              if (how == "linear" && a && b) values[ids[k]] = double_json(*a + (*b - *a) * (t - prev_t) / (reader.t - prev_t));
-              else if (how == "hold") values[ids[k]] = datum_json(prev[k]);
-            }
-          }
-          done = true;
+      const auto numeric = cached_columns(c, info, limits_);
+      const bool all = std::all_of(ids.begin(), ids.end(), [&](const std::string& id) {
+        return std::any_of(numeric.begin(), numeric.end(), [&](const auto& n) { return n.first == id; });
+      });
+      const auto kept = all ? Columns::of(columns_, c, info.part, numeric, ids, limits_) : nullptr;
+      const bool left = side == "left";
+      const Around a = kept ? around(*kept, ids, t, left) : around(c, info, ids, types, t, left, limits_);
+      for (std::size_t k = 0; k < ids.size(); ++k) {
+        if (!a.on.empty()) {
+          values[ids[k]] = datum_json(a.on[k]);
+        } else if (!a.before.empty()) {
+          const std::string how = types[k] == "f64" ? interpolation(*signal_of.at(ids[k]), info.table) : "hold";
+          const auto* x = std::get_if<double>(&a.before[k]);
+          const auto* y = std::get_if<double>(&a.after[k]);
+          if (how == "linear" && x && y)
+            values[ids[k]] = double_json(*x + (*y - *x) * (t - a.before_t) / (a.after_t - a.before_t));
+          else if (how == "hold") values[ids[k]] = datum_json(a.before[k]);
         }
-        prev = cur;
-        prev_t = reader.t;
-        have_prev = true;
       }
-      if (hit)
-        for (std::size_t k = 0; k < ids.size(); ++k) values[ids[k]] = datum_json(at_t[k]);
     }
     return json_answer({{"t", double_json(t)}, {"values", values}});
   }

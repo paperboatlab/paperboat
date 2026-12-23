@@ -52,6 +52,10 @@ std::string source_state_of(const Root& root, const std::string& path, const std
 // The [[source]] that decides stale, the first whose role the kind calls primary (container.md 2.3), or none.
 const paperboat::pbr::Value* primary_source(const paperboat::pbr::Value& manifest, const std::string& kind);
 
+// A part's bytes, never more than it may hold (api.md 6).
+std::unique_ptr<paperboat::pbr::Stream> open_part(const paperboat::pbr::Container& c, const std::string& part,
+                                                  const Limits& limits);
+
 // What a caller sends. A time is a string in from_json's Value: whoever knows the keys makes a time of it.
 paperboat::pbr::Value from_json(const ojson& j, int depth = 0);
 void make_time(paperboat::pbr::Value& table, const std::string& key);  // its string at `key` as a time, checked

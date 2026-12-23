@@ -124,6 +124,8 @@ class Service {
   void drop_root(const std::string& id);
   // Once confined, a root it could not reach is refused by name when it is asked for.
   void confined(Reach reach);
+  // Removes what a service that stopped half-way left of a column cache: for the one that has the socket, at its start.
+  void tidy();
   void stamp(Stamp s);  // the tests give their cases' own
   // What becomes of the files the service writes, for paperboatd's subscribers (api.md 4): follow_changes() before the
   // first request, then each news() waits for some and answers it.
@@ -156,6 +158,7 @@ class Service {
   std::unique_ptr<Index> index_;
   Stamp stamp_;
   std::filesystem::path spool_;
+  std::filesystem::path columns_;  // the column cache (columns.hpp)
   std::optional<Reach> reach_;
 };
 
