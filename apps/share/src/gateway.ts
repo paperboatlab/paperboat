@@ -39,6 +39,9 @@ type Session = {
 const random = () => randomBytes(32).toString('hex');
 const digest = (s: string) => createHash('sha256').update(s.replace(/[\s-]/g, '').toLowerCase()).digest();
 const host = '127.0.0.1';
+// A connection of its own for every request, socket and sign-out: Simplicial's servers answer one request on a
+// connection and close it without saying so, and what Node's agent kept for the next one was lost on it.
+const agent = false;
 const week = 7 * 86400_000;
 const pendingStationLeaseMs = 60_000;
 function pick(headers: http.IncomingHttpHeaders, keys: string[]) {
@@ -196,7 +199,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       // A closed socket may only be a lost network: the apps' servers and the stations are told this session is over.
       const tell = (port: number, proof: http.OutgoingHttpHeaders) => {
         const request = http.request(
-          {host, port, path: '/_paperboat/revoke', method: 'POST', headers: {...proof, 'Content-Type': 'application/json'}},
+          {agent, host, port, path: '/_paperboat/revoke', method: 'POST', headers: {...proof, 'Content-Type': 'application/json'}},
           r => r.resume(),
         );
         request
@@ -477,7 +480,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         headers['X-Paperboat-Gateway'] = mounted.token;
         headers.Origin = 'http://' + host + ':' + port;
       }
-      const upstream = http.request({host, port, method: req.method, path: path + url.search, headers}, r => {
+      const upstream = http.request({agent, host, port, method: req.method, path: path + url.search, headers}, r => {
         if (app === 'simplicial' && path === '/__paperboat/hub/files' && req.method === 'GET' && r.statusCode === 200) {
           void listPackages(r, res, packages, hub.stations)
             .then(visible => {
@@ -541,6 +544,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         hub.stations?.touch(packaged);
       }
       const request = http.request({
+        agent,
         host,
         port: note ? hub.ports.malachite : (mounted?.port ?? station),
         path: note ? edit : mounted ? script || model : '/',
