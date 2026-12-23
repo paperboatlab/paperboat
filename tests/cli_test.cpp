@@ -4650,6 +4650,7 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("packed", kKit), out = kHome / "out";
   fs::remove_all(out);
+  std::ofstream(dir / "kits" / "kit-a" / "._kit.toml") << "as a Mac leaves one on a drive without extended attributes";
   auto r = cli({"package", "pack", dir.string(), "--to", out.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
@@ -4658,6 +4659,7 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   const auto list = ProcessRunner::run_sync({"tar", "-tzf", file.string()}, {}, {}, std::chrono::seconds(20));
   CHECK_THAT(list.stdout_text, ContainsSubstring("paperboat-package.toml"));
   CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
+  CHECK_THAT(list.stdout_text, !ContainsSubstring("._"));
   // every header: owner and group 0 and no names, so a package says nothing of who packed it
   const std::string who =
       "import sys, tarfile\n"
@@ -4682,6 +4684,33 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   REQUIRE(cli({"package", "remove", "packed"}).ok());
   remove_app("demo");
 }
+
+#ifdef __APPLE__
+TEST_CASE("package pack on a Mac: no extended attribute of a file goes into the .pbpkg", "[cli][package-install]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("attributed", kKit), out = kHome / "out-attributed";
+  fs::remove_all(out);
+  REQUIRE(ProcessRunner::run_sync({"xattr", "-w", "com.apple.metadata:kMDItemWhereFroms", "https://example.org/got-from",
+                                   (dir / "kits" / "kit-a" / "kit.toml").string()},
+                                  {}, {}, std::chrono::seconds(20))
+              .ok());
+  const auto r = cli({"package", "pack", dir.string(), "--to", out.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  // each member with the attributes its header carries: Python's reader shows a ._ file as the member it is
+  const std::string what =
+      "import sys, tarfile\n"
+      "for m in tarfile.open(sys.argv[1]).getmembers():\n"
+      "    print(m.name, *sorted(k for k in m.pax_headers if 'xattr' in k))\n";
+  const auto got = ProcessRunner::run_sync({"python3", "-c", what, (out / "attributed-1.0.0.pbpkg").string()}, {}, {}, std::chrono::seconds(20));
+  REQUIRE(got.ok());
+  INFO(got.stdout_text);
+  CHECK_THAT(got.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
+  CHECK_THAT(got.stdout_text, !ContainsSubstring("xattr"));
+  CHECK_THAT(got.stdout_text, !ContainsSubstring("._"));
+  remove_app("demo");
+}
+#endif
 
 TEST_CASE("package pack refuses what can't install; a .pbpkg that reaches out is refused", "[cli][package-install]") {
   const fs::path out = kHome / "out";

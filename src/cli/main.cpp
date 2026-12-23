@@ -6025,10 +6025,12 @@ int package_pack(Args& a) {
   // no header names who packed it: owner and group 0, without names. GNU tar and bsdtar (a Mac's) each have their own words
   std::vector<std::string> tar{"tar", "-czf", tmp.string()};
   if (ProcessRunner::run_sync({"tar", "--version"}, {}, {}, std::chrono::seconds(10)).stdout_text.find("bsdtar") != std::string::npos)
-    tar.insert(tar.end(), {"--uid", "0", "--gid", "0", "--uname", "", "--gname", ""});
+    // and none of a Mac's extended attributes, in headers or as ._ files: they can say where a file was downloaded from
+    tar.insert(tar.end(), {"--uid", "0", "--gid", "0", "--uname", "", "--gname", "", "--no-mac-metadata", "--no-xattrs"});
   else
     tar.insert(tar.end(), {"--owner=0", "--group=0", "--numeric-owner"});
-  tar.insert(tar.end(), {"--exclude=.git", "--exclude=*.pbpkg", "-C", dir.string(), "."});
+  // ._*: the same attributes as files, where a Mac wrote them on a drive that holds none
+  tar.insert(tar.end(), {"--exclude=.git", "--exclude=*.pbpkg", "--exclude=._*", "-C", dir.string(), "."});
   const auto r = ProcessRunner::run_sync(tar, {}, {}, std::chrono::minutes(5));
   if (!r.ok()) {
     fs::remove(tmp, ec);
