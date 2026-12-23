@@ -342,6 +342,23 @@ TEST_CASE("isolation defaults are the strictest", "[policy]") {
     CHECK(has(f, "/home/u/Cloud/Drive/hub:/work/project:ro"));
     CHECK(has(f, "--cap-drop=all"));
   }
+  SECTION("a folder with a ':' in its path is mounted with --mount: -v would split the path there (pb#204)") {
+    spec.project = "/home/u/lab: run 2";
+    spec.policy.writable_project = true;
+    spec.readonly_paths = {".paperboat"};
+    const auto f = isolation_flags(spec, "podman", false);
+    CHECK(has(f, "type=bind,src=/home/u/lab: run 2,dst=/work/project"));
+    CHECK(has(f, "type=bind,src=/home/u/lab: run 2/.paperboat,dst=/work/project/.paperboat,ro"));
+    CHECK(has(f, "/state/leases/L/ipc:/run/pb:rw"));  // no ':', no change
+    spec.project = "/home/u/a:\"b\",c";               // --mount reads its fields as CSV
+    CHECK(has(isolation_flags(spec, "docker", false), "type=bind,\"src=/home/u/a:\"\"b\"\",c\",dst=/work/project"));
+    spec.project.clear();  // SELinux's label is --mount's relabel
+    spec.deps = "/data: 1/deps/tiny/none";
+    spec.ipc = "/data: 1/leases/L/ipc";
+    const auto g = isolation_flags(spec, "podman", true);
+    CHECK(has(g, "type=bind,src=/data: 1/deps/tiny/none,dst=/work/deps,relabel=shared"));
+    CHECK(has(g, "type=bind,src=/data: 1/leases/L/ipc,dst=/run/pb,relabel=private"));
+  }
   SECTION("a policy only weakens what it names") {
     spec.policy.network = true;
     spec.policy.devices = {"/dev/video0"};

@@ -105,6 +105,13 @@ std::string docker_vm(const std::string& exe) {
   return "";
 }
 
+// A field of --mount's, which reads them as CSV: one with a ',' or a '"' is quoted, its quotes doubled
+std::string csv_field(std::string f) {
+  if (f.find_first_of(",\"") == std::string::npos) return f;
+  for (auto at = f.find('"'); at != std::string::npos; at = f.find('"', at + 2)) f.insert(at, 1, '"');
+  return '"' + f + '"';
+}
+
 std::map<std::string, std::string> labels_of(const json& j) {
   std::map<std::string, std::string> out;
   if (j.is_object()) {
@@ -526,27 +533,35 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   // never is, so a project mount turns labelling off for this container (as Squero MX#73 found).
   const bool user_files = !spec.project.empty() || !spec.source.empty();  // a source folder is the user's too
   if (selinux && user_files) a.insert(a.end(), {"--security-opt", "label=disable"});
-  const std::string own = selinux && !user_files ? ",Z" : "";
-  if (!spec.project.empty())
-    a.insert(a.end(), {"-v", spec.project.string() + ":" + m.mounts.at("project") + (p.writable_project ? ":rw" : ":ro")});
+  const bool relabel = selinux && !user_files;
+  // A host folder at `at`: -v, but for a path with a ':' in it (a drive's aside), which -v would split there (pb#204),
+  // --mount. z: SELinux's label for every container that mounts it, Z: for this one alone.
+  const auto mount = [&a](const fs::path& host, const std::string& at, bool ro, char label = 0) {
+    const std::string from = host.string();
+    if (host.relative_path().string().find(':') == std::string::npos)
+      a.insert(a.end(), {"-v", from + ":" + at + (ro ? ":ro" : ":rw") + (label ? std::string(",") + label : "")});
+    else
+      a.insert(a.end(), {"--mount", "type=bind," + csv_field("src=" + from) + "," + csv_field("dst=" + at) + (ro ? ",ro" : "") +
+                                        (label ? std::string(",relabel=") + (label == 'z' ? "shared" : "private") : "")});
+  };
+  const char z = relabel ? 'z' : 0, big_z = relabel ? 'Z' : 0;
+  if (!spec.project.empty()) mount(spec.project, m.mounts.at("project"), !p.writable_project);
   // a hub's own metadata folder in a writable project (.paperboat): read-only over it, so the runtime can't change,
   // remove or rename it (a mount point can't be). A read-only project holds them already.
   if (!spec.project.empty() && p.writable_project)
-    for (const auto& r : spec.readonly_paths)
-      a.insert(a.end(), {"-v", (spec.project / r).string() + ":" + m.mounts.at("project") + "/" + r + ":ro"});
+    for (const auto& r : spec.readonly_paths) mount(spec.project / r, m.mounts.at("project") + "/" + r, true);
   // The deps volume is the project's, shared by every instance of the runtime for it: ":z" too. ":Z" relabels
   // it for the newest instance alone, and the one already running loses its packages (pb#168).
-  if (!spec.deps.empty()) a.insert(a.end(), {"-v", spec.deps.string() + ":" + m.mounts.at("deps") + ":rw" + (own.empty() ? "" : ",z")});
+  if (!spec.deps.empty()) mount(spec.deps, m.mounts.at("deps"), false, z);
   // every project's packages: a read-only lease (always with a project, so never relabelled) reads them only
-  if (!spec.shared_deps.empty()) a.insert(a.end(), {"-v", spec.shared_deps.string() + ":" + m.mounts.at("shared_deps") + ":ro"});
+  if (!spec.shared_deps.empty()) mount(spec.shared_deps, m.mounts.at("shared_deps"), true);
   // the user's packages (pb#257), shared by every instance of the runtime: read-only, ":z" as the deps volume
-  if (!spec.user.empty()) a.insert(a.end(), {"-v", spec.user.string() + ":" + m.mounts.at("user") + ":ro" + (own.empty() ? "" : ",z")});
+  if (!spec.user.empty()) mount(spec.user, m.mounts.at("user"), true, z);
   // a part of a package volume kept apart for this system (a Python venv on a Mac: venv-linux, paperboat#1), over it
-  for (const auto& o : spec.overlays)
-    a.insert(a.end(), {"-v", o.host.string() + ":" + o.container + (o.readonly ? ":ro" : ":rw") + (own.empty() ? "" : ",z")});
+  for (const auto& o : spec.overlays) mount(o.host, o.container, o.readonly, z);
   // a folder a user-scope lease installs from (paperboat#259): the user's, read-only, never relabelled
-  if (!spec.source.empty()) a.insert(a.end(), {"-v", spec.source.string() + ":" + m.mounts.at("source") + ":ro"});
-  if (!spec.work.empty()) a.insert(a.end(), {"-v", spec.work.string() + ":" + m.mounts.at("work") + ":rw" + own});
+  if (!spec.source.empty()) mount(spec.source, m.mounts.at("source"), true);
+  if (!spec.work.empty()) mount(spec.work, m.mounts.at("work"), false, big_z);
   if (!spec.ipc.empty() && spec.relayed) {
     // The exec transport: the ipc folder is the container's own, in the VM, for the runtime's socket and its files
     // (Julia's `cell`), owned by the user the runtime runs as. podman: U, its own option, chowns it to the container's
@@ -559,11 +574,10 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
 #endif
     a.insert(a.end(), {"--tmpfs", m.mounts.at("ipc") + ":rw,size=16m,mode=0700," + ids});
   } else if (!spec.ipc.empty()) {
-    a.insert(a.end(), {"-v", spec.ipc.string() + ":" + m.mounts.at("ipc") + ":rw" + own});
+    mount(spec.ipc, m.mounts.at("ipc"), false, big_z);
   }
   // The library is the daemon's copy, shared by every instance of the runtime: ":z", not ":Z".
-  if (!spec.lib.empty())
-    a.insert(a.end(), {"-v", spec.lib.string() + ":" + m.mounts.at("lib") + ":ro" + (own.empty() ? "" : ",z")});
+  if (!spec.lib.empty()) mount(spec.lib, m.mounts.at("lib"), true, z);
   for (const auto& d : p.devices) a.insert(a.end(), {"--device", d});
   if (p.gpu) {
     if (engine == "podman") a.insert(a.end(), {"--device", "nvidia.com/gpu=all"});
