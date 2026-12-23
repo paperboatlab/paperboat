@@ -63,6 +63,7 @@ endif()
 add_library(paperboat_pbr ${PAPERBOAT_LIB_TYPE}
   container.cpp
   convert.cpp
+  dsres.cpp
   edit.cpp
   kinds.cpp
   manifest.cpp

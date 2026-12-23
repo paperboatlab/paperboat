@@ -2126,6 +2126,12 @@ struct AppSwap {
 std::vector<AppSwap> g_app_swaps;
 fs::path put_aside(const std::string& app) { return paths::home() / "apps" / ("." + app + ".was"); }
 
+// The version of the copy of `app` in <home>/apps: "" when none is installed, or what is there is a link to your checkout.
+std::string app_copy_version(const std::string& app) {
+  const json i = installed(app);
+  return i.is_null() || !i["from"].get<std::string>().empty() ? "" : i["version"].get<std::string>();
+}
+
 // An app from an archive (P9): copied, never linked, from `from` (the archive's folder in the cache) to <home>/apps/<app>.
 // As `app install --from` it needs an app.toml naming it (or an apps.toml entry), and no clash with an installed app.
 void refuse_links_out(const fs::path& dir, const std::string& what);
@@ -2228,6 +2234,9 @@ struct AppAdoption {
 std::vector<AppAdoption> adopt_release_apps(Args& a, bool fix);
 inline bool g_adopting = false;  // adopt_release_apps under way, or held off (app update installing an app's package in its place)
 std::vector<AppAdoption> apps_off_their_index();
+std::vector<AppAdoption> apps_behind_their_package(Args& a, bool fix);
+std::string app_behind_package(const std::string& app, const std::string& package);
+void repair_app(Args& a, const std::string& app, const std::string& package);
 std::vector<toml::table> load_state();
 void save_state(const std::vector<toml::table>& rows);
 
@@ -2323,6 +2332,13 @@ void refuse_update_version(const Args& a) {
       throw say("paperboat.msg.update-takes-no-version", {{"command", a.cmd ? a.cmd->name : std::string("update")}, {"name", w.substr(0, at)}, {"version", w.substr(at + 1)}}, 2);
 }
 
+// `app update` of an app newer than its index's newest: it stays, since an update never puts an app back.
+int app_newer_than_index(Args& a, const std::string& app, const IndexApp& x) {
+  if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", false}, {"package", x.package}}), 0;
+  std::cout << app << " " << installed(app)["version"].get<std::string>() << " is newer than the " << x.version << " in index " << x.index << ": it stays\n";
+  return 0;
+}
+
 int app_update(Args& a) {
   refuse_update_version(a);
   const std::string app = need_arg(a, "app");
@@ -2355,6 +2371,7 @@ int app_update(Args& a) {
       for (const auto& d : adopt_release_apps(a, true))
         if (d.done) std::cerr << "paperboat: " << d.what << "\n";
       if (app_package(app).empty()) {
+        if (compare_versions(i["version"].get<std::string>(), x->version) > 0) return app_newer_than_index(a, app, *x);
         if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
         auto rows = load_state();
         const auto rec = std::ranges::find_if(rows, [&](const toml::table& r) { return r["kind"].value_or(std::string()) == "app" && r["name"].value_or(std::string()) == app; });
@@ -2384,12 +2401,17 @@ int app_update(Args& a) {
     }
   if (const std::string package = app_package(app); !package.empty() && i["from"].get<std::string>().empty()) {  // its package's update (P9)
     const std::string was = i["version"].get<std::string>();
+    // said here for an index's package, which would else call a newer app the newest
+    if (const auto x = index_app(app); x && x->package == package && compare_versions(was, x->version) > 0)
+      if (const auto rec = package_record(package); rec && (*rec)["source"].value_or(std::string()).starts_with("index:"))
+        return app_newer_than_index(a, app, *x);
     if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
     Args sub = as_command(a, "package.update", {package});
     {
       StdoutToStderr quiet;
       if (const int code = package_update(sub); code != 0) return code;
     }
+    if (!app_behind_package(app, package).empty()) repair_app(a, app, package);  // the package is the newest, its app isn't
     const std::string now = installed(app)["version"].get<std::string>();
     if (now != was) reinstall_hosted_by(a, app);
     if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", now != was}, {"package", package}}), 0;
@@ -4407,6 +4429,16 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
           else state = "share", why = "came with package " + owner + ": shared, removed with the last package that needs it";
         }
     }
+    // An app's folder holds one version. A copy at another one that no package put there is never adopted, which would
+    // record a version that isn't on disk: an older one gives way to the package's, a newer one stays unless --replace.
+    if (const std::string have = (state == "install" || state == "adopt") && by[0]->via == "app" ? app_copy_version(a.name) : ""; !have.empty()) {
+      const std::string wants = addon_version(a, p);
+      if (const int cmp = compare_versions(have, wants); cmp < 0 || (cmp > 0 && replace))
+        state = "replace", why = "replaces your " + a.name + " " + have + " with " + wants + " → " + by[0]->goes();
+      else if (cmp > 0)
+        state = "conflict", why = p.name + " has " + a.name + " " + wants + ", and you have " + have + ", which is newer: it stays; " +
+                                  (again.empty() ? "paperboat package install " + p.name : again) + " --replace puts " + wants + " in its place";
+    }
     if (!a.optional && (state == "unsupported" || state == "no-build")) problems.push_back(a.kind + " " + a.name + ": " + why);
     if (!a.optional && (state == "conflict" || state == "incompatible")) problems.push_back(a.kind + " " + a.name + ": " + why);
     x["state"] = state, x["why"] = why;
@@ -5301,6 +5333,9 @@ int package_doctor(Args& a) {
     if (d.done) fixed.push_back(d.what);
     else if (d.note) notes.push_back({{"what", d.what}, {"fix", d.fix}});
     else problem(d.what, d.fix);
+  for (const auto& d : apps_behind_their_package(a, fix))
+    if (d.done) fixed.push_back(d.what);
+    else problem(d.what, d.fix);
   for (const auto& d : apps_off_their_index()) problem(d.what, d.fix);
   {  // an installed app whose folder isn't there (QA of 0.6.0, N1): a checkout moved or deleted, a link to nothing
     std::error_code aec;
@@ -5348,7 +5383,7 @@ int package_doctor(Args& a) {
       const std::string again = "paperboat package remove " + shell_word(pkg) + ", then install it again";
       for (const auto& x : plan["addons"]) {
         const std::string state = x.value("state", ""), kind = x.value("kind", ""), name = x.value("name", "");
-        if (x.value("optional", false) || !std::set<std::string>{"install", "adopt", "share", "conflict", "pending"}.contains(state)) continue;
+        if (x.value("optional", false) || !std::set<std::string>{"install", "replace", "adopt", "share", "conflict", "pending"}.contains(state)) continue;
         const auto row = std::ranges::find_if(st.addons, [&](const toml::table& t) { return same_addon(t, kind, name); });
         const std::vector<std::string> owners = row != st.addons.end() ? owners_of(*row) : std::vector<std::string>{};
         if (std::ranges::find(owners, pkg) != owners.end()) continue;
@@ -6600,6 +6635,7 @@ std::vector<AppAdoption> adopt_release_apps(Args& a, bool fix) {
         for (const auto& e : li.index.entries)
           if (e.name() == x->package && e.version() == version) entry = e;
     if (!entry) {
+      if (compare_versions(version, x->version) > 0) continue;  // newer than the index has: it stays, with nothing to do
       out.push_back({"app " + app + " " + version + " is in no index at that version (package " + x->package + " has " + x->version + ")",
                      false, "paperboat app update " + app + " installs its package in its place", true});
       continue;
@@ -6655,6 +6691,103 @@ std::vector<AppAdoption> adopt_release_apps(Args& a, bool fix) {
   return out;
 }
 
+// The package's manifest as it was installed (its kept source), and its app add-on `app`: none when there is no such one.
+std::optional<std::pair<PackageManifest, Addon>> app_in_package(const std::string& app, const std::string& package) {
+  const auto rec = package_record(package);
+  if (!rec) return std::nullopt;
+  const fs::path file = kept_source(package, (*rec)["version"].value_or(std::string())) / "paperboat-package.toml";
+  std::error_code ec;
+  if (!fs::is_regular_file(file, ec)) return std::nullopt;
+  const auto kinds = declared_kinds();
+  try {
+    PackageManifest m = package_from(file.string());
+    for (const Addon& x : m.addons)
+      if (x.name == app && std::ranges::any_of(kinds, [&](const KindHandler& k) { return k.via == "app" && k.kind == x.kind; })) {
+        Addon found = x;
+        return std::pair{std::move(m), std::move(found)};
+      }
+  } catch (const std::exception&) {
+  }
+  return std::nullopt;
+}
+
+// The version package `package` has its app `app` at, when the copy on disk is older: what is left where a loose app at
+// another version was adopted (P9). "" else: your checkout, as recorded, or newer (a nightly's `app update`).
+std::string app_behind_package(const std::string& app, const std::string& package) {
+  const std::string have = app_copy_version(app);
+  if (have.empty()) return "";
+  const auto in = app_in_package(app, package);
+  if (!in) return "";
+  const std::string wants = addon_version(in->second, in->first);
+  return compare_versions(have, wants) < 0 ? wants : "";
+}
+
+// Puts the package's app in the place of an older copy, all or nothing: what it installs from is fetched and checked
+// first, then the copy is swapped, and the old one is put back if anything fails.
+void repair_app(Args& a, const std::string& app, const std::string& package) {
+  const auto in = app_in_package(app, package);
+  if (!in) return;
+  const auto& [m, x] = *in;
+  if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+  const std::string version = addon_version(x, m);
+  const fs::path from = x.source.type == "url"   ? fs::path(in_subdir(fetch_archive(x.source.url, x.source.sha256).string(), x.source.subdir, "archive"))
+                        : x.source.type == "git" ? fs::path(in_subdir(kept_addon(package, m.version, x.kind, x.name, x.source.commit).string(), x.source.subdir))
+                                                 : kept_source(package, m.version) / x.source.path;
+  const std::size_t swaps = g_app_swaps.size();
+  try {
+    StdoutToStderr quiet;
+    install_app_copy(a, app, from, version);
+  } catch (...) {
+    put_back_apps(a, swaps);
+    throw;
+  }
+  drop_put_aside(swaps);
+  auto rows = load_state();  // its record says what is on disk; the package put it there, so it goes with the package
+  for (auto& r : rows)
+    if (same_addon(r, x.kind, app)) {
+      r.insert_or_assign("version", version);
+      if (x.source.type == "url") r.insert_or_assign("source", x.source.url + (x.source.subdir.empty() ? "" : "#" + x.source.subdir));
+      r.erase("yours");
+    }
+  save_state(rows);
+}
+
+// What doctor says of an app older than its package's record says (and, with `fix`, repairs).
+std::vector<AppAdoption> apps_behind_their_package(Args& a, bool fix) {
+  std::vector<AppAdoption> out;
+  const auto kinds = declared_kinds();
+  for (const auto& r : load_state()) {
+    const std::string app = r["name"].value_or(std::string()), package = r["owner"].value_or(std::string("loose"));
+    const bool is_app = std::ranges::any_of(kinds, [&](const KindHandler& k) { return k.via == "app" && k.kind == r["kind"].value_or(std::string()); });
+    if (!is_app || package == "loose") continue;
+    const std::string wants = app_behind_package(app, package);
+    if (wants.empty()) continue;
+    const std::string what = "app " + app + " is " + app_copy_version(app) + ", but its package " + package + " has it at " + wants;
+    if (!fix) {
+      out.push_back({what, false, "paperboat package doctor --fix puts " + wants + " in its place"});
+      continue;
+    }
+    try {
+      repair_app(a, app, package);
+      out.push_back({"put app " + app + " " + wants + " in place of the older copy, as its package " + package + " has it", true, ""});
+    } catch (const std::exception& e) {
+      out.push_back({what + ", and it couldn't be replaced: " + e.what(), false, "paperboat app update " + app});
+    }
+  }
+  return out;
+}
+
+// What keeps a package's update from putting an app back to an older version: the app of `next` whose copy here is newer
+// than `next` has it, said in words; "" when there is none.
+std::string app_newer_than(const PackageManifest& next) {
+  const auto kinds = declared_kinds();
+  for (const Addon& x : next.addons)
+    if (std::ranges::any_of(kinds, [&](const KindHandler& k) { return k.via == "app" && k.kind == x.kind; }))
+      if (const std::string have = app_copy_version(x.name), wants = addon_version(x, next); !have.empty() && compare_versions(have, wants) > 0)
+        return "app " + x.name + " " + have + " is newer than the " + wants + " of " + next.name + " " + next.version + ": it stays";
+  return "";
+}
+
 // What doctor says of the apps of index packages (P9): an installed app whose app.toml isn't its index's for its version.
 std::vector<AppAdoption> apps_off_their_index() {
   std::vector<AppAdoption> out;
@@ -6671,7 +6804,7 @@ std::vector<AppAdoption> apps_off_their_index() {
             for (const Addon& x : e.manifest.addons)
               // a release from before app.toml has none (QA of 0.6.0, N4): nothing differs, and nothing could mend it
               if (std::error_code aec; x.kind == "app" && !installed(x.name).is_null() && installed(x.name)["from"].get<std::string>().empty() &&
-                                       fs::is_regular_file(app_dir(x.name) / "app.toml", aec) &&
+                                       fs::is_regular_file(app_dir(x.name) / "app.toml", aec) && app_behind_package(x.name, package).empty() &&
                                        !read_file(app_dir(x.name) / "app.toml").starts_with(kWrittenAppToml) &&
                                        read_file(app_dir(x.name) / "app.toml") != read_file(e.app_toml))
                 out.push_back({"app " + x.name + "'s app.toml isn't the one index " + index + " has for " + package + " " + version, false,
@@ -6787,7 +6920,12 @@ int package_install(Args& a) {
   };
   std::vector<Done> installed, adopted, shared;
   std::vector<Done> replaced;  // yours, at the version you had (`source`): put back if the install fails
+  std::vector<toml::table> replaced_apps;  // your app's record, when its copy gives way: put back as it was if the install fails
   json pending = json::array(), skipped = json::array();
+  // an app whose copy gives way to the package's: never while it runs, as `app update` refuses it, and before any download
+  for (std::size_t i = 0; i < p.addons.size(); ++i)
+    if (const Addon& x = p.addons[i]; plan["addons"][i]["state"] == "replace" && x.source.type != "registry" && !sessions_of(x.name).empty())
+      throw say("paperboat.msg.app-running", {{"app", x.name}}, 2);
   const std::size_t swaps = g_app_swaps.size();
   {
     StdoutToStderr quiet;
@@ -6857,7 +6995,10 @@ int package_install(Args& a) {
         if (!for_everyone.empty()) sub.opt["checked"] = "1";  // checked above, with the package's others
         if (state == "replace")  // the version you had, kept to put back: the add removes it as it replaces its record
           for (const auto& r : load_state())
-            if (same_addon(r, x.kind, x.name)) replaced.push_back({x.kind, x.name, r["version"].value_or(std::string()), ""});
+            if (same_addon(r, x.kind, x.name)) {
+              if (x.source.type == "registry") replaced.push_back({x.kind, x.name, r["version"].value_or(std::string()), ""});
+              else replaced_apps.push_back(r);  // an app: its copy is put aside, and put_back_apps brings it back
+            }
         if (const int code = addon_add(sub); code != 0) throw say("paperboat.msg.addon-step-failed", {{"kind", x.kind}, {"name", x.name}, {"code", std::to_string(code)}}, code);
         {  // the package's until the end, never yours, even if this is cut short here
           State m = load_all();
@@ -6894,6 +7035,14 @@ int package_install(Args& a) {
         }
       }
       undone += put_back_apps(a, swaps);
+      if (!replaced_apps.empty()) {
+        auto rows = load_state();
+        for (const auto& r : replaced_apps) {
+          std::erase_if(rows, [&](const toml::table& t) { return same_addon(t, r["kind"].value_or(std::string()), r["name"].value_or(std::string())); });
+          rows.push_back(r);
+        }
+        save_state(rows);
+      }
       const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
       // one line, each piece once: "… · rolled back: example qapp/hello; app qapp" (QA N13: a line break, then ";)")
       undone.erase(0, undone.find_first_not_of(' ') == std::string::npos ? undone.size() : undone.find_first_not_of(' '));
@@ -7755,6 +7904,10 @@ int package_update(Args& a) {
       continue;
     }
     if (next->name != name) throw say("paperboat.msg.package-renamed", {{"source", from}, {"name", next->name}, {"package", name}}, 2);
+    if (const std::string stays = app_newer_than(*next); !stays.empty()) {
+      (a.json_out ? std::cerr : std::cout) << stays << "\n";
+      continue;
+    }
     for (const auto& r : s.packages)
       if (const auto* d = r["dependencies"].as_table(); d && d->contains(name))
         if (const std::string range = (*d)[name].value_or(std::string()); !fits(next->version, range))
