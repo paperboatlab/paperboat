@@ -3527,7 +3527,11 @@ StationToolkits station_toolkits(const fs::path& station) {
     if (std::ranges::find(named, n) == named.end()) named.push_back(n);
     if (declaring && std::ranges::find(declared, n) == declared.end()) declared.push_back(n);
   };
-  const auto read = [&](const fs::path& f) -> toml::table {
+  // the station's own files, never read through a link out of its folder
+  const auto read = [&](const fs::path& rel) -> toml::table {
+    if (const fs::path link = paths::link_out(station, rel); !link.empty())
+      throw say("paperboat.msg.source-leads-out", {{"file", link.generic_string()}}, 2);
+    const fs::path f = station / rel;
     std::error_code ec;
     if (!fs::is_regular_file(f, ec)) return {};
     try {
@@ -3547,14 +3551,14 @@ StationToolkits station_toolkits(const fs::path& station) {
     }
   };
   declaring = true;
-  const toml::table manifest = read(station / "station.toml");
+  const toml::table manifest = read("station.toml");
   names(manifest["station"]["toolkits"].node());
   names(manifest["station"]["toolkit"].node());
-  const toml::table reqs = read(station / "toolkit_requirements.toml");
+  const toml::table reqs = read("toolkit_requirements.toml");
   names(reqs.get("toolkits"));
   names(reqs.get("required"));
   declaring = false;
-  const toml::table descriptor = read(station / manifest["station"]["descriptor"].value_or(std::string("descriptor.toml")));
+  const toml::table descriptor = read(manifest["station"]["descriptor"].value_or(std::string("descriptor.toml")));
   names(descriptor.get("import"));
   for (const char* section : {"blocks", "objects"})
     if (const auto* arr = descriptor[section].as_array())
@@ -3712,6 +3716,15 @@ int module_build(Args& a) {
   if (!all.missing.empty()) throw missing_toolkits(station, all);
   const auto& kits = all.linked;
   const fs::path out = fs::absolute(a.has("--to") ? fs::path(a.get("--to")) : station / "build-wasm").lexically_normal();
+  // In the station's folder, the module is written through no link out of it (--to may name a folder of the caller's own)
+  const auto stays_in = [&] {
+    const fs::path rel = out.lexically_relative(station);
+    if (rel.empty() || *rel.begin() == "..") return;
+    for (const char* f : {"station.wasm", "station.wasm.json"})
+      if (const fs::path link = paths::link_out(station, (rel / f).lexically_normal()); !link.empty())
+        throw say("paperboat.msg.output-leads-out", {{"file", link.generic_string()}}, 2);
+  };
+  stays_in();
   // The lease builds a copy of what the module is made of, main.cpp and domain/ (what the sources hash reads; never
   // build-wasm/), in Paperboat's own folder: a station in a FUSE-mounted cloud folder would lose podman's keep-id and
   // build as root. It writes into a folder of its own beside it (a read-only project's work folder can't be inside
@@ -3806,6 +3819,7 @@ int module_build(Args& a) {
     record << about.dump() << "\n";
     if (!record) throw say("paperboat.msg.cant-write", {{"path", (work / "station.wasm.json").string()}, {"error", "write failed"}});
   }
+  stays_in();  // again: a synced folder may have changed while it built
   fs::create_directories(out, ec);
   if (ec) throw say("paperboat.msg.cant-make", {{"path", out.string()}, {"error", ec.message()}});
   for (const char* f : {"station.wasm", "station.wasm.json"}) {
