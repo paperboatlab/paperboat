@@ -342,9 +342,9 @@ The keys, in this order (a writer keeps unknown keys, 5.1):
   under its 1 MiB: the earlier mark's `at`, `app_version` and `via` take the later edit's, its `summary` names
   every key changed, and its undo part keeps the oldest values (below).
 
-**Undo.** Every mark but a `subset` can be undone, and an undo is itself a mark (`what = "undo"`), so it keeps
-what it replaced too and can be undone (a redo). A mark is *in force* unless a later mark in force names it in
-`undoes`. A mark can be undone when it is in force and every mark after it that is in force is an undo; an undo
+**Undo.** Every mark but a `subset` and one without `undo` can be undone, and an undo is itself a mark
+(`what = "undo"`), so it keeps what it replaced too and can be undone (a redo). A mark is *in force* unless a later
+mark in force names it in `undoes`. A mark can be undone when it is in force and every mark after it that is in force is an undo; an undo
 can be undone when no mark after it is in force. A writer refuses (`conflict`) anything else, and anything whose
 parts no longer have the hash `after` says. Nothing is ever deleted: the marks and the `edits/` parts stay, so
 the run's own data can always be rebuilt by undoing every edit, newest first.

@@ -1,11 +1,12 @@
-// The edit operations on a results file (results.md "Edits"). Each table is read once for its rows' times, which says
-// the rows every op means, then written row by row with the ops made, and what they replaced is kept in
-// edits/<n>.ndjson (container.md 2.8).
+// The edit operations on a results file, and their undo (results.md "Edits"). Each table is read once for its rows'
+// times, which says the rows every op or undo record means, then written row by row with them made, and what they
+// replaced is kept in edits/<n>.ndjson (container.md 2.8), so an undo is itself undone the same way.
 #include <paperboat/pbr/results.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <nlohmann/json.hpp>
 #include <numeric>
 
 #include "internal.hpp"
@@ -46,6 +47,27 @@ std::string json_string(std::string_view s) {
 }
 
 std::string json_cell(const Cell& c) { return c ? json_string(*c) : "null"; }
+
+using Json = nlohmann::json;
+
+Cell cell_of(const Json& x) { return x.is_null() ? Cell() : Cell(x.get<std::string>()); }
+
+std::size_t number_of(const Json& x) {
+  if (!x.is_number_unsigned()) throw Error("an undo record names a row or a column that is not a number");
+  return x.get<std::size_t>();
+}
+
+// A record's list of rows, as json_rows writes it, each below `limit`.
+std::vector<std::size_t> rows_of(const Json& list, std::size_t limit) {
+  std::vector<std::size_t> out;
+  for (const auto& x : list) {
+    const std::size_t first = number_of(x.is_array() ? x.at(0) : x), last = number_of(x.is_array() ? x.at(1) : x);
+    if (first > last || last >= limit || (!out.empty() && first <= out.back()))
+      throw Error("an undo record names rows the table does not have");
+    for (std::size_t i = first; i <= last; ++i) out.push_back(i);
+  }
+  return out;
+}
 
 template <typename List, typename Text>
 std::string json_list(const List& items, const Text& text) {
@@ -89,16 +111,18 @@ std::string part_hash(const Container& c, const std::string& path) {
 
 // ---- the plan: what each op does, worked out before anything is written ----
 
+// A row is numbered as it is in the part; one an undo puts back gets a number of its own after them.
 struct Step {
   enum class Kind { set,
                     delete_rows,
+                    insert,
                     add,
                     remove };
   Kind kind = Kind::set;
-  std::vector<std::size_t> rows = {};  // the rows it is made on, as their numbers in the part, ascending
-  std::vector<std::size_t> at = {};    // their indices as the op sees them
-  std::vector<std::string> columns = {};  // set: the column; add, remove: the signal's columns
-  std::vector<std::size_t> position = {};  // set, remove: where those are as the op sees them
+  std::vector<std::size_t> rows = {};  // the rows it is made on, by number, in the table's order
+  std::vector<std::size_t> at = {};    // their indices as the op sees them (insert: once they are in)
+  std::vector<std::string> columns = {};  // set: the column; add, remove: the columns
+  std::vector<std::size_t> position = {};  // set, remove: where those are as the op sees them; add: where each goes
   std::vector<Cell> values = {};               // set: a new cell for each row
   std::vector<std::vector<Cell>> added = {};   // add: each new column's cells
   std::vector<std::vector<Cell>> was = {};     // as the rows go by: each row's cells that it replaced or removed
@@ -108,12 +132,16 @@ struct Table {
   std::string id = {}, part = {};
   std::vector<std::string> header = {};   // the part's columns, before the edit
   std::vector<double> t = {};             // each row's t, NaN when it has none
-  std::vector<std::size_t> alive = {};    // the rows still there, as their numbers in the part
+  std::size_t count = 0;                  // the part's rows
+  std::vector<Row> back = {};             // the rows put back, numbered from count, as they go in
+  std::vector<std::size_t> order = {};    // every row there is or was, in the table's order
+  std::vector<std::size_t> alive = {};    // the rows still there, in the same order
   std::vector<std::string> columns = {};  // the columns as the ops so far leave them
   std::vector<Step*> steps = {};          // in the ops' order
   std::map<std::string, std::vector<bool>> replaced = {};  // the cells set or cleared, by column
-  bool deleted = false, reshaped = false;                  // rows deleted; columns added or removed
+  bool resized = false, reshaped = false;                  // rows deleted or put back; columns added or removed
   bool whole = false, differs = false;                     // kept whole; its bytes changed
+  std::string from = {};                                   // the kept copy an undo puts back as it is
   std::string before = {}, after = {};
 };
 
@@ -155,7 +183,7 @@ class Plan {
     std::set_difference(t.alive.begin(), t.alive.end(), out.step->rows.begin(), out.step->rows.end(),
                         std::back_inserter(left));
     t.alive = std::move(left);
-    t.deleted = true;
+    t.resized = true;
     out.word = "Deleted " + counted(out.step->rows.size(), "row") + " of " + op.table;
   }
   void add(const AddSignal& op) {
@@ -185,9 +213,11 @@ class Plan {
     Op& out = step(t, Step::Kind::add);
     Step& s = *out.step;
     s.columns = element_ids(entry);
-    for (const auto& column : s.columns)
+    for (const auto& column : s.columns) {
       if (std::find(t.columns.begin(), t.columns.end(), column) != t.columns.end())
         throw Invalid("add_signal: " + op.table + " has a column " + column);
+      s.position.push_back(t.columns.size() + s.position.size());
+    }
     every_row(t, s);
     if (op.values.size() != s.rows.size())
       throw Invalid("add_signal: " + std::to_string(op.values.size()) + " values for " + counted(s.rows.size(), "row"));
@@ -287,34 +317,228 @@ class Plan {
     extras_[op.path] = std::nullopt;
   }
 
-  // Writes the edit. 0 when nothing differs.
-  int write(const fs::path& source, const fs::path& target, const ResultsEdit& edit, const Change& change, Form form);
+  // One undo record (container.md 2.8, results.md "Edits"), made as an op is.
+  void undo(const Json& r) {
+    const std::string what = r.at("do").get<std::string>();
+    if (what == "manifest") return put_keys_back(kept(r.at("from").get<std::string>()));
+    const std::string part = r.at("part").get<std::string>();
+    if (what == "remove") return add(RemovePart{part});
+    if (what == "put")
+      return add(PutPart{part, r.at("type").get<std::string>(), r.at("role").get<std::string>(),
+                         c_.read(kept(r.at("from").get<std::string>()))});
+    Table& t = table_of(part);
+    if (what == "restore") return restore(t, kept(r.at("from").get<std::string>()));
+    if ((what == "cells" || what == "drop") && r.at("column").get<std::string>() == "t")
+      throw Error("an undo record changes a t column");
+    if (what == "cells") {
+      const std::string column = r.at("column").get<std::string>();
+      Step& s = *step(t, Step::Kind::set).step;
+      s.columns = {column};
+      s.position = {position(t, column)};
+      s.at = rows_of(r.at("rows"), t.alive.size());
+      for (const auto i : s.at) s.rows.push_back(t.alive[i]);
+      for (const auto& x : r.at("was")) s.values.push_back(cell_of(x));
+      if (s.values.size() != s.rows.size()) throw Error("an undo record has not a value for each row");
+    } else if (what == "rows") {
+      put_rows_back(t, r.at("at"), r.at("rows"));
+    } else if (what == "delete") {
+      Step& s = *step(t, Step::Kind::delete_rows).step;
+      s.at = rows_of(r.at("rows"), t.alive.size());
+      std::vector<std::size_t> left;
+      for (std::size_t i = 0, k = 0; i < t.alive.size(); ++i) {
+        if (k < s.at.size() && s.at[k] == i) s.rows.push_back(t.alive[i]), ++k;
+        else left.push_back(t.alive[i]);
+      }
+      t.alive = std::move(left);
+      t.resized = true;
+    } else if (what == "column") {
+      const std::string column = r.at("column").get<std::string>();
+      const std::size_t k = number_of(r.at("at"));
+      if (k == 0 || k > t.columns.size() || std::find(t.columns.begin(), t.columns.end(), column) != t.columns.end())
+        throw Error("an undo record puts back a column the table can't take: " + column);
+      Step& s = *step(t, Step::Kind::add).step;
+      s.columns = {column};
+      s.position = {k};
+      every_row(t, s);
+      s.added.assign(1, {});
+      for (const auto& x : r.at("was")) s.added[0].push_back(cell_of(x));
+      if (s.added[0].size() != s.rows.size()) throw Error("an undo record has not a value for each row");
+      t.columns.insert(t.columns.begin() + static_cast<std::ptrdiff_t>(k), column);
+      t.reshaped = true;
+    } else if (what == "drop") {
+      const std::string column = r.at("column").get<std::string>();
+      const std::size_t k = position(t, column);
+      Step& s = *step(t, Step::Kind::remove).step;
+      s.columns = {column};
+      s.position = {k};
+      every_row(t, s);
+      t.columns.erase(t.columns.begin() + static_cast<std::ptrdiff_t>(k));
+      t.reshaped = true;
+    } else {
+      throw Conflict("this writer can't undo a " + what + " record");
+    }
+  }
+
+  // Writes what was planned, one mark with it: an edit's, or with `undoes` that undo's. Returns the mark's number,
+  // 0 for an edit that changes nothing.
+  int write(const fs::path& source, const fs::path& target, const std::string& words, int undoes, const Change& change,
+            Form form);
 
  private:
-  Table& table(const std::string& id) {
-    if (const auto it = tables_.find(id); it != tables_.end()) return it->second;
+  const Value* table_list() const {
     const Value* section = c_.manifest.find("results");
     const Value* list = section ? section->find("table") : nullptr;
-    if (list && list->is_array())
+    return list && list->is_array() ? list : nullptr;
+  }
+
+  Table& table(const std::string& id) {
+    if (const auto it = tables_.find(id); it != tables_.end()) return it->second;
+    if (const Value* list = table_list())
       for (const auto& e : list->items()) {
         if (!e.is_table() || e.string_or("id") != id) continue;
-        Table t;
-        t.id = id;
-        t.part = e.string_or("part");
-        if (!c_.parts.contains(t.part)) break;
-        Rows rows = c_.csv(t.part);
-        t.header = rows.header();
-        t.columns = t.header;
-        const auto time = std::find(t.header.begin(), t.header.end(), "t");
-        const auto ti = static_cast<std::size_t>(time - t.header.begin());
-        Row row;
-        while (rows.next(row)) {
-          t.alive.push_back(t.t.size());
-          t.t.push_back(ti < row.size() && row[ti] ? parse_double(*row[ti]) : std::nan(""));
-        }
-        return tables_.emplace(id, std::move(t)).first->second;
+        if (!c_.parts.contains(e.string_or("part"))) break;
+        return load(id, e.string_or("part"));
       }
     throw Invalid("there is no table " + id);
+  }
+
+  // The table an undo record names by its part; parameters.csv is one here too, with no id and no t.
+  Table& table_of(const std::string& part) {
+    if (c_.parts.contains(part)) {
+      if (part == "parameters.csv") return load("", part);
+      if (const Value* list = table_list())
+        for (const auto& e : list->items())
+          if (e.is_table() && e.string_or("part") == part) return table(e.string_or("id"));
+    }
+    throw Error("an undo record names a table that is not there: " + part);
+  }
+
+  Table& load(const std::string& id, const std::string& part) {
+    if (const auto it = tables_.find(id); it != tables_.end()) return it->second;
+    Table t;
+    t.id = id;
+    t.part = part;
+    Rows rows = c_.csv(t.part);
+    t.header = rows.header();
+    t.columns = t.header;
+    Row row;
+    while (rows.next(row)) {
+      t.alive.push_back(t.count++);
+      t.t.push_back(time_of(t.columns, row));
+    }
+    t.order = t.alive;
+    return tables_.emplace(id, std::move(t)).first->second;
+  }
+
+  static double time_of(const std::vector<std::string>& columns, const Row& row) {
+    const auto i = static_cast<std::size_t>(std::find(columns.begin(), columns.end(), "t") - columns.begin());
+    return i < row.size() && row[i] ? parse_double(*row[i]) : std::nan("");
+  }
+
+  // Deleted rows, each back so that it has the index `at` says.
+  void put_rows_back(Table& t, const Json& at, const Json& rows) {
+    Step& s = *step(t, Step::Kind::insert).step;
+    const std::size_t total = t.alive.size() + rows.size();
+    s.at = rows_of(at, total);
+    if (s.at.size() != rows.size()) throw Error("an undo record has not a row for each place");
+    std::vector<bool> there(t.count + t.back.size() + rows.size());
+    for (const auto row : t.alive) there[row] = true;
+    std::vector<std::size_t> alive;
+    alive.reserve(total);
+    for (std::size_t i = 0, old = 0, k = 0; i < total; ++i) {
+      if (k == s.at.size() || s.at[k] != i) {
+        alive.push_back(t.alive[old++]);
+        continue;
+      }
+      Row row;
+      for (const auto& x : rows.at(k)) row.push_back(cell_of(x));
+      if (row.size() != t.columns.size()) throw Error("an undo record has a row of another width than the table");
+      ++k;
+      s.rows.push_back(t.count + t.back.size());
+      alive.push_back(s.rows.back());
+      t.t.push_back(time_of(t.columns, row));
+      t.back.push_back(std::move(row));
+    }
+    // in every row there is or was, a row put back goes before the row still there that follows it
+    std::vector<std::size_t> order;
+    order.reserve(t.order.size() + rows.size());
+    std::size_t next = 0;
+    for (const auto row : t.order) {
+      if (there[row]) {
+        while (alive[next] != row) order.push_back(alive[next++]);
+        ++next;
+      }
+      order.push_back(row);
+    }
+    order.insert(order.end(), alive.begin() + static_cast<std::ptrdiff_t>(next), alive.end());
+    t.order = std::move(order);
+    t.alive = std::move(alive);
+    t.resized = true;
+  }
+
+  // The kept copy goes back as it is; the cells it changes are what the redo keeps.
+  void restore(Table& t, const std::string& from) {
+    if (!t.steps.empty()) throw Error("an undo record restores a table another record changes: " + t.part);
+    Rows now = c_.csv(t.part), kept_rows = c_.csv(from);
+    if (now.header() != kept_rows.header()) throw Error(from + " is not " + t.part + " as it was");
+    std::vector<Step> changes(t.header.size());
+    Row is, was;
+    for (std::size_t i = 0;; ++i) {
+      const bool more = now.next(is), kept_more = kept_rows.next(was);
+      if (more != kept_more || (more && (is.size() != t.header.size() || was.size() != t.header.size())))
+        throw Error(from + " is not " + t.part + " as it was");
+      if (!more) break;
+      for (std::size_t c = 0; c < t.header.size(); ++c) {
+        if (is[c] == was[c]) continue;
+        changes[c].rows.push_back(i);
+        changes[c].values.push_back(was[c]);
+        changes[c].was.push_back({is[c]});
+      }
+    }
+    for (std::size_t c = 0; c < changes.size(); ++c) {
+      if (changes[c].rows.empty()) continue;
+      Step& s = *step(t, Step::Kind::set).step;
+      s = std::move(changes[c]);
+      s.at = s.rows;
+      s.columns = {t.header[c]};
+      s.position = {c};
+    }
+    t.from = from;
+  }
+
+  // A kept copy a record takes.
+  std::string kept(const std::string& from) const {
+    if (!from.starts_with("edits/") || !c_.parts.contains(from))
+      throw Error("an undo record takes a kept copy that is not there: " + from);
+    return from;
+  }
+
+  // The manifest keys of a kept fragment (container.md 2.8): every `absent` one removed, the others set.
+  void put_keys_back(const std::string& from) {
+    const Value fragment = parse_manifest(c_.read(from));
+    const auto back = [&](const KeyPath& path, std::optional<Value> value) {
+      if (path == KeyPath{"results", "signal"}) signals_ = value ? *value : Value::array();
+      keys_back_.emplace_back(path, std::move(value));
+    };
+    for (std::size_t i = 0; i < fragment.size(); ++i) {
+      const std::string& key = fragment.keys()[i];
+      const Value& value = fragment.items()[i];
+      if (key == "absent") {
+        for (const auto& name : value.items()) {
+          const std::string& dotted = name.as_string();
+          const auto dot = dotted.find('.');
+          const std::string head = dotted.substr(0, dot);
+          if (dot != std::string::npos && (head == "results" || head == "extensions"))
+            back({head, dotted.substr(dot + 1)}, std::nullopt);
+          else
+            back({dotted}, std::nullopt);
+        }
+      } else if ((key == "results" || key == "extensions") && value.is_table()) {
+        for (std::size_t j = 0; j < value.size(); ++j) back({key, value.keys()[j]}, value.items()[j]);
+      } else {
+        back({key}, value);
+      }
+    }
   }
 
   Value* find_signal(const std::string& id) {
@@ -352,6 +576,7 @@ class Plan {
   }
 
   Op& step(Table& t, Step::Kind kind) {
+    if (!t.from.empty()) throw Error("an undo record changes a table another record restores: " + t.part);
     ops_.emplace_back();
     Op& op = ops_.back();
     op.table = &t;
@@ -454,6 +679,7 @@ class Plan {
   std::map<std::string, std::optional<NewPart>> extras_;  // nullopt: removed
   std::map<std::string, NewPart> copies_;                 // the kept copies of extra parts
   std::vector<Changed> named_;                            // set_signal's keys, as a meta mark names them
+  std::vector<std::pair<KeyPath, std::optional<Value>>> keys_back_;  // an undo's; nullopt: removed
 };
 
 // A table written again with its steps made, its new hash worked out as it goes.
@@ -473,7 +699,9 @@ void write_table(const Container& c, Writer& w, Table& t, const std::map<std::st
   Rows rows = c.csv(t.part);
   std::vector<std::size_t> next(t.steps.size(), 0);  // each step's next row
   Row row;
-  for (std::size_t i = 0; rows.next(row); ++i) {
+  for (const auto i : t.order) {
+    if (i >= t.count) row = t.back[i - t.count];
+    else if (!rows.next(row)) throw Error(t.part + " is shorter than it was");
     bool alive = true;
     for (std::size_t k = 0; alive && k < t.steps.size(); ++k) {
       Step& s = *t.steps[k];
@@ -488,8 +716,11 @@ void write_table(const Container& c, Writer& w, Table& t, const std::map<std::st
           s.was.push_back(row);
           alive = false;
           break;
+        case Step::Kind::insert:
+          break;
         case Step::Kind::add:
-          for (const auto& column : s.added) row.push_back(column[p]);
+          for (std::size_t a = 0; a < s.added.size(); ++a)
+            row.insert(row.begin() + static_cast<std::ptrdiff_t>(s.position[a]), s.added[a][p]);
           break;
         case Step::Kind::remove: {
           std::vector<Cell> gone;
@@ -522,6 +753,9 @@ std::string step_records(const Step& s, const std::string& part) {
       out = record("rows", part, ",\"at\":" + json_rows(s.at) + ",\"rows\":" + json_list(s.was, [](const auto& row) {
                                    return json_list(row, json_cell);
                                  }));
+      break;
+    case Step::Kind::insert:
+      out = record("delete", part, ",\"rows\":" + json_rows(s.at));
       break;
     case Step::Kind::add:
       for (auto column = s.columns.rbegin(); column != s.columns.rend(); ++column)
@@ -563,20 +797,26 @@ bool data_differs(const Value& was, const Value& now) {
   return units(was) != units(now);
 }
 
-int Plan::write(const fs::path& source, const fs::path& target, const ResultsEdit& edit, const Change& change,
-                Form form) {
+int Plan::write(const fs::path& source, const fs::path& target, const std::string& words, int undoes,
+                const Change& change, Form form) {
   const Value was = again_manifest(c_);
   Value manifest = was;
   const auto listed = listed_parts(c_);
+  for (const auto& [path, value] : keys_back_) {
+    if (value) set_at(manifest, path, *value);
+    else erase_at(manifest, path);
+  }
 
-  // more than half of a table's cells replaced, with its rows and columns as they were: it is kept whole, once
+  // more than half of a table's cells replaced, with its rows and columns as they were: it is kept whole, once. An
+  // undo keeps values only.
   for (auto& [id, t] : tables_) {
+    if (undoes) break;
     std::size_t replaced = 0;
     for (const auto& [column, rows] : t.replaced) replaced += static_cast<std::size_t>(std::ranges::count(rows, true));
     const std::string kept = "/" + t.part;
     const bool already = std::ranges::any_of(
         c_.parts, [&](const auto& p) { return p.first.starts_with("edits/") && p.first.ends_with(kept); });
-    t.whole = !t.deleted && !t.reshaped && !already && !t.header.empty() &&
+    t.whole = !t.resized && !t.reshaped && !already && !t.header.empty() &&
               replaced * 2 > t.t.size() * (t.header.size() - 1);
   }
 
@@ -589,7 +829,15 @@ int Plan::write(const fs::path& source, const fs::path& target, const ResultsEdi
     for (auto& [id, t] : tables_) {
       if (t.steps.empty()) continue;
       t.before = part_hash(c_, t.part);
-      write_table(c_, w, t, listed);
+      if (t.from.empty()) {
+        write_table(c_, w, t, listed);
+      } else {
+        const auto it = listed.find(t.part);
+        const Value entry = it == listed.end() ? Value() : it->second;
+        const std::string text = c_.read(t.from);
+        t.after = "sha256:" + sha256_hex(text);
+        new_parts[t.part] = {text, "text/csv", entry.string_or("role"), entry_extra(entry)};
+      }
       written.insert(t.part);
       t.differs = t.before != t.after;
       if (!t.differs) {
@@ -648,19 +896,23 @@ int Plan::write(const fs::path& source, const fs::path& target, const ResultsEdi
       for (auto& e : list->items()) {
         const auto it = e.is_table() ? tables_.find(e.string_or("id")) : tables_.end();
         if (it == tables_.end() || !it->second.differs) continue;
-        if (it->second.deleted) e.set("rows", static_cast<std::int64_t>(it->second.alive.size()));
+        if (it->second.resized) e.set("rows", static_cast<std::int64_t>(it->second.alive.size()));
         if (auto span = span_of(it->second)) spans.push_back(std::move(*span));
       }
     make_doubles(manifest);
 
     std::vector<Changed> keys;  // of the fragment
-    for (const char* key : {"table", "signal"}) {
-      const Value* before = find_at(was, {"results", key});
-      const Value* after = find_at(manifest, {"results", key});
-      if (before ? !after || !(*before == *after) : after != nullptr) keys.push_back({{"results", key}, {}});
+    std::vector<KeyPath> touched = {{"results", "table"}, {"results", "signal"}};
+    for (const auto& [path, value] : keys_back_)
+      if (std::find(touched.begin(), touched.end(), path) == touched.end()) touched.push_back(path);
+    for (const auto& path : touched) {
+      const Value* before = find_at(was, path);
+      const Value* after = find_at(manifest, path);
+      if (before ? !after || !(*before == *after) : after != nullptr) keys.push_back({path, {}});
     }
 
-    if (changed_parts.empty() && keys.empty()) {
+    // an undo leaves its mark whatever it changes: the mark it names is no longer in force
+    if (!undoes && changed_parts.empty() && keys.empty()) {
       w.abort();
       std::error_code ec;
       if (!fs::equivalent(source, target, ec)) write_again(c_, target, was, {}, form);
@@ -670,16 +922,17 @@ int Plan::write(const fs::path& source, const fs::path& target, const ResultsEdi
     bool tables_differ = false;
     for (const auto& [id, t] : tables_) tables_differ = tables_differ || t.differs;
     const bool data = tables_differ || parameters_differ || data_differs(old_signals, signals_);
-    const std::string what = data ? "data" : extras_differ ? "parts"
+    const std::string what = undoes ? "undo" : data        ? "data"
+                                           : extras_differ ? "parts"
                                                            : "meta";
 
-    std::string summary = edit.summary;
+    std::string summary = words;
     if (summary.empty())
       for (const auto& op : ops_)
         if (!op.word.empty()) summary += (summary.empty() ? "" : "; ") + op.word;
 
     int number = static_cast<int>(mark_);
-    if (what == "meta" && edit.summary.empty()) {
+    if (what == "meta" && words.empty()) {
       number = meta_mark(c_, manifest, was, named_, change, new_parts);
     } else {
       // the records in the order they are applied: the last op's first, then each whole table, then the manifest
@@ -702,6 +955,7 @@ int Plan::write(const fs::path& source, const fs::path& target, const ResultsEdi
       Value mark;
       mark.set("what", what);
       mark.set("summary", summary);
+      if (undoes) mark.set("undoes", static_cast<std::int64_t>(undoes));
       if (!changed_parts.empty()) {
         Value paths = Value::array(), before = Value::array(), after = Value::array();
         for (const auto& [path, hashes] : changed_parts) {
@@ -746,7 +1000,55 @@ int edit_results(const fs::path& source, const fs::path& target, const ResultsEd
     throw Error(source.string() + " is still being written, or stopped: it can't be changed");
   Plan plan(r, marks(r.manifest()).size() + 1);
   for (const auto& op : edit.ops) std::visit([&](const auto& o) { plan.add(o); }, op);
-  return plan.write(source, target, edit, filled(change), form);
+  return plan.write(source, target, edit.summary, 0, filled(change), form);
+}
+
+int undo_results(const fs::path& source, const fs::path& target, int mark, const Change& change, Form form) {
+  const Results r = Results::open(source);
+  const Container& c = r.container;
+  if (c.stopped) throw Error(source.string() + " is still being written, or stopped: it can't be changed");
+  const std::vector<Mark> all = marks(r.manifest());
+  if (mark == 0) {
+    const auto newest = std::find_if(all.rbegin(), all.rend(),
+                                     [](const Mark& m) { return m.in_force && m.what != "undo"; });
+    if (newest == all.rend()) throw Conflict("there is nothing to undo");
+    mark = newest->n;
+  }
+  const std::string named = "edit " + std::to_string(mark);
+  if (mark < 1 || static_cast<std::size_t>(mark) > all.size()) throw Invalid("there is no " + named);
+  const Mark& m = all[static_cast<std::size_t>(mark - 1)];
+  if (!m.undoable) {
+    if (!m.in_force) throw Conflict(named + " is undone already");
+    if (m.what == "subset") throw Conflict("a subset can't be undone: " + named);
+    if (!m.entry->is_table() || !m.entry->find("undo")) throw Conflict(named + " kept nothing to undo it with");
+    throw Conflict(named + " can't be undone before the edits after it are");
+  }
+  // every part is as the edit left it
+  const Value* parts = m.entry->find("parts");
+  const Value* after = m.entry->find("after");
+  if (parts) {
+    if (!parts->is_array() || !after || !after->is_array() || after->size() != parts->size())
+      throw Error(named + " does not say what its parts became");
+    for (std::size_t i = 0; i < parts->size(); ++i) {
+      const std::string& path = parts->items()[i].as_string();
+      const std::string has = c.parts.contains(path) ? part_hash(c, path) : "";
+      if (has != after->items()[i].as_string()) throw Conflict(path + " has changed since " + named);
+    }
+  }
+
+  const std::string records = c.read(m.entry->string_or("undo"));
+  Plan plan(r, all.size() + 1);
+  for (std::size_t start = 0; start < records.size();) {
+    const std::size_t end = std::min(records.find('\n', start), records.size());
+    try {
+      plan.undo(Json::parse(records.begin() + static_cast<std::ptrdiff_t>(start),
+                            records.begin() + static_cast<std::ptrdiff_t>(end)));
+    } catch (const Json::exception&) {
+      throw Error(m.entry->string_or("undo") + " is not the records of an undo");
+    }
+    start = end + 1;
+  }
+  return plan.write(source, target, "Undid " + named, mark, filled(change), form);
 }
 
 }  // namespace paperboat::pbr

@@ -53,6 +53,10 @@ class Refused : public Error {
 struct Invalid : Error {
   using Error::Error;
 };
+// A change the file's state does not allow: an undo of a mark that may not be undone, or of parts changed since.
+struct Conflict : Error {
+  using Error::Error;
+};
 
 // ---- numbers (container.md 3.3) ----
 

@@ -364,6 +364,11 @@ void write_case(const fs::path& c, const fs::path& out, pbr::Form form) {
     CHECK(pbr::edit_results(source, out, edit, change_of(given, what), form) > 0);
     return;
   }
+  if (given.contains("undo")) {
+    const auto& what = given["undo"];
+    CHECK(pbr::undo_results(source, out, what.at("edit").get<int>(), change_of(given, what), form) > 0);
+    return;
+  }
   if (given.contains("subset")) {
     const auto& what = given["subset"];
     pbr::ResultsSubset subset;
@@ -560,8 +565,6 @@ TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {
   TempDir tmp;
   int n = 0;
   for (const auto& [name, c] : cases("write")) {
-    const auto given = read_json<json>(c / "input.json");
-    if (given.contains("undo")) continue;  // an edit's undo: not written yet
     const auto want = files_of(c / "folder");
     for (const auto form : {pbr::Form::folder, pbr::Form::zip}) {
       const std::string form_name = form == pbr::Form::folder ? "folder" : "zip";
@@ -588,7 +591,7 @@ TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {
     }
     ++n;
   }
-  CHECK(n >= 16);
+  CHECK(n >= 18);
 }
 
 TEST_CASE("pbr: a writer appends rows as it goes, and a crash leaves a readable folder", "[pbr]") {
@@ -806,6 +809,26 @@ std::vector<std::string> strings_of(const pbr::Value& list) {
   std::vector<std::string> out;
   for (const auto& v : list.items()) out.push_back(v.as_string());
   return out;
+}
+
+int undo(const fs::path& file, int mark = 0) {
+  return pbr::undo_results(file, file, mark, by("articula", "a@one", "2026-12-14T11:00:00Z"));
+}
+
+// What a file holds apart from its history: every part an edit can change, and the manifest less the marks.
+struct Holds {
+  std::map<std::string, std::string> parts;
+  pbr::Value manifest;
+  bool operator==(const Holds&) const = default;
+};
+
+Holds holds(const fs::path& file) {
+  const auto r = pbr::Results::open(file);
+  Holds h{{}, r.manifest()};
+  for (const auto* key : {"edit", "part", "version", "kind_version"}) h.manifest.erase(key);
+  for (const auto& [path, part] : r.container.parts)
+    if (!path.starts_with("edits/")) h.parts[path] = r.container.read(path);
+  return h;
 }
 
 }  // namespace
@@ -1297,4 +1320,140 @@ TEST_CASE("pbr: a zip whose Zip64 extra field runs past its end is refused, neve
   REQUIRE(fs::file_size(f) == 104);
   CHECK_THROWS_MATCHES(pbr::Container::open(f), pbr::Error,
                        Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("a broken central directory")));
+}
+
+TEST_CASE("pbr: undo puts back what each edit replaced, and undoing the undo makes it again", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+
+  pbr::Value w;
+  w.set("id", "w");
+  w.set("shape", pbr::Value::array({pbr::Value(std::int64_t{2})}));
+  const std::vector<std::vector<pbr::ResultsOp>> edits = {
+      // cells by time range, rows deleted on both sides of a kept one, a parameter
+      {pbr::SetCells{.table = "main", .column = "x", .at = {.range = std::pair{0.5, 1.0}}, .value = 9.0},
+       pbr::DeleteRows{.table = "main", .at = {.rows = {0, 2}}}, pbr::SetParameter{.name = "k", .value = 3.5}},
+      // a vector added, a signal removed
+      {pbr::AddSignal{.table = "main", .signal = w, .values = {{1.0, 2.0}, {3.0, {}}}},
+       pbr::RemoveSignal{.signal = "v"}},
+      {pbr::SetSignal{.signal = "x", .unit = "mm", .description = "where it is"}},
+      {pbr::PutPart{.path = "notes/a.md", .type = "text/markdown", .role = "note", .text = "one\n"}},
+      {pbr::PutPart{.path = "notes/a.md", .type = "text/markdown", .role = "note", .text = "two\n"}},
+      {pbr::RemovePart{.path = "notes/a.md"}},
+      // every cell of the table: kept whole
+      {pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {0, 1}}, .value = 7.0},
+       pbr::ClearCells{.table = "main", .column = "w[1]", .at = {.rows = {0, 1}}},
+       pbr::ClearCells{.table = "main", .column = "w[2]", .at = {.rows = {0, 1}}}},
+      {pbr::DeleteRows{.table = "main", .at = {.rows = {0, 1}}}},
+  };
+
+  std::vector<Holds> was;
+  for (std::size_t i = 0; i < edits.size(); ++i) {
+    INFO("edit " << i);
+    was.push_back(holds(file));
+    const int made = edit(file, edits[i]);
+    const Holds now = holds(file);
+    CHECK(!(now == was.back()));
+
+    const int undone = undo(file);
+    CHECK(holds(file) == was.back());
+    {
+      const auto r = pbr::Results::open(file);
+      const auto& mark = mark_of(r, static_cast<std::size_t>(undone));
+      CHECK(mark.at("what").as_string() == "undo");
+      CHECK(mark.at("summary").as_string() == "Undid edit " + std::to_string(made));
+      CHECK(mark.at("undoes").as_int() == made);
+      CHECK(!pbr::marks(r.manifest())[static_cast<std::size_t>(made - 1)].in_force);
+      for (const auto& [part, status] : r.check()) CHECK(status == "ok");
+    }
+
+    undo(file, undone);  // a redo
+    CHECK(holds(file) == now);
+    CHECK(pbr::marks(pbr::Results::open(file).manifest())[static_cast<std::size_t>(made - 1)].undoable);
+    for (const auto& [part, status] : pbr::Results::open(file).check()) CHECK(status == "ok");
+  }
+
+  // back to the run as it was written, the newest edit first
+  for (std::size_t i = edits.size(); i-- > 0;) {
+    INFO("edit " << i);
+    undo(file);
+    CHECK(holds(file) == was[i]);
+  }
+  CHECK(!pbr::edited(pbr::marks(pbr::Results::open(file).manifest())));
+  CHECK_THROWS_AS(undo(file), pbr::Conflict);
+  CHECK(hidden_in(tmp.path).empty());
+}
+
+TEST_CASE("pbr: a title changed is undone and redone like data", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file);
+  const Holds was = holds(file);
+  pbr::patch_results(file, file, {.title = "Another", .description = "with one"},
+                     by("articula", "a@one", "2026-12-14T10:00:00Z"));
+  const Holds now = holds(file);
+  const int undone = undo(file);
+  CHECK(holds(file) == was);
+  undo(file, undone);
+  CHECK(holds(file) == now);
+}
+
+TEST_CASE("pbr: an undo that is not allowed writes nothing", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  write_small(file, pbr::Form::folder);
+  CHECK_THROWS_AS(undo(file), pbr::Conflict);  // nothing to undo
+  const auto set = [&](double x) {
+    return pbr::edit_results(file, file, {.ops = {pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {0}}, .value = x}}},
+                             by("articula", "a@one", "2026-12-14T10:00:00Z"), pbr::Form::folder);
+  };
+  const auto back = [&](int mark) {
+    return pbr::undo_results(file, file, mark, by("articula", "a@one", "2026-12-14T11:00:00Z"), pbr::Form::folder);
+  };
+  set(5.0);
+  set(6.0);
+  const auto unchanged = [&](const auto& attempt) {
+    const auto before = files_of(file);
+    attempt();
+    CHECK(files_of(file) == before);
+    CHECK(hidden_in(tmp.path).empty());
+  };
+  unchanged([&] { CHECK_THROWS_AS(back(1), pbr::Conflict); });  // edit 2 first
+  unchanged([&] { CHECK_THROWS_AS(back(3), pbr::Invalid); });
+  CHECK(back(2) == 3);
+  unchanged([&] { CHECK_THROWS_AS(back(2), pbr::Conflict); });  // undone already
+  CHECK(back(1) == 4);
+  CHECK(back(4) == 5);                                          // a redo
+  unchanged([&] { CHECK_THROWS_AS(back(3), pbr::Conflict); });  // of the newest undo only (container.md 2.8)
+
+  // records this writer can't read
+  const fs::path records = file / "edits/5.ndjson";
+  const std::string good = slurp(records);
+  std::ofstream(records, std::ios::binary) << "{\"do\":\"reshape\",\"part\":\"tables/main.csv\"}\n";
+  unchanged([&] { CHECK_THROWS_AS(back(5), pbr::Conflict); });
+  for (const char* damaged :
+       {"not json\n", "{\"do\":\"cells\"}\n", "{\"do\":\"drop\",\"part\":\"tables/main.csv\",\"column\":\"t\"}\n",
+        "{\"do\":\"cells\",\"part\":\"tables/main.csv\",\"column\":\"x\",\"rows\":[[0,1000000000000]],\"was\":[]}\n"}) {
+    INFO(damaged);
+    std::ofstream(records, std::ios::binary | std::ios::trunc) << damaged;
+    unchanged([&] { CHECK_THROWS_AS(back(5), pbr::Error); });
+  }
+  std::ofstream(records, std::ios::binary | std::ios::trunc) << good;
+
+  // a part changed by a writer that left no mark
+  std::ofstream(file / "tables/main.csv", std::ios::binary | std::ios::app) << "2,4,8\n";
+  unchanged([&] { CHECK_THROWS_AS(back(5), pbr::Conflict); });
+}
+
+TEST_CASE("pbr: a subset has nothing to undo", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr", some = tmp.path / "b.pbr";
+  write_small(file);
+  edit(file, {pbr::SetCells{.table = "main", .column = "x", .at = {.rows = {0}}, .value = 5.0}});
+  pbr::ResultsSubset subset;
+  subset.range = std::pair{0.0, 0.5};
+  pbr::subset_results(file, some, subset);
+  CHECK_THROWS_AS(undo(some), pbr::Conflict);
+  CHECK_THROWS_AS(undo(some, 1), pbr::Conflict);  // the source's edit, whose values the subset may not have
 }

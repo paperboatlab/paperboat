@@ -42,6 +42,8 @@ struct Changed {
   std::string word;
 };
 const Value* find_at(const Value& table, const KeyPath& path);  // the value at a path of keys, nullptr when not there
+void set_at(Value& table, const KeyPath& path, Value value);    // the tables on the way added
+void erase_at(Value& table, const KeyPath& path);  // the tables on the way that it leaves empty removed too
 // The text of a manifest fragment that puts back `changed`'s old values, `was`'s (container.md 2.8), added to
 // `fragment` (empty, or the one a merged mark already has, whose older values stay).
 std::string fragment_of(Value fragment, const Value& was, const std::vector<Changed>& changed, const Kind* kind);
