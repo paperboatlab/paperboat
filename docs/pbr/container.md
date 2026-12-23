@@ -356,7 +356,7 @@ undo. Each object starts with `do`, the kind's spec lists the ones it has; the c
 | Object | Does |
 | --- | --- |
 | `{"do":"restore","part":P,"from":F}` | replaces the part `P` with the kept copy `F` (an `edits/<n>/…` part: the part as it was before the edit) |
-| `{"do":"put","part":P,"from":F,"type":T,"role":R}` | puts back a part the edit removed, from the kept copy `F` |
+| `{"do":"put","part":P,"from":F,"type":T,"role":R}` | puts back a part the edit removed or replaced, with the type and role it had, from the kept copy `F` |
 | `{"do":"remove","part":P}` | removes a part the edit added |
 | `{"do":"manifest","from":F}` | puts back the manifest keys the edit changed, from the kept fragment `F` |
 

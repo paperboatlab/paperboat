@@ -1,6 +1,6 @@
 #pragma once
 // What the library's sources share and its users don't see.
-#include <paperboat/pbr/pbr.hpp>
+#include <paperboat/pbr/results.hpp>  // pbr.hpp with it
 
 #include <array>
 #include <cstdint>
@@ -35,6 +35,23 @@ void write_again(const Container& c, const std::filesystem::path& target, Value 
 
 // A manifest fragment's text (edits/<n>/manifest.toml): the canonical manifest, `absent` first (manifest.cpp).
 std::string dump_fragment(const Value& fragment, const Kind* kind);
+
+// One key a change changed: where it is in the manifest, and the word a meta mark's summary names it by.
+struct Changed {
+  KeyPath path;
+  std::string word;
+};
+const Value* find_at(const Value& table, const KeyPath& path);  // the value at a path of keys, nullptr when not there
+// The text of a manifest fragment that puts back `changed`'s old values, `was`'s (container.md 2.8), added to
+// `fragment` (empty, or the one a merged mark already has, whose older values stay).
+std::string fragment_of(Value fragment, const Value& was, const std::vector<Changed>& changed, const Kind* kind);
+// The meta mark for `changed`: the last mark's when that is a meta mark of the same app and person, else a new one.
+// `parts` gets the undo parts to write. Returns the mark's number.
+int meta_mark(const Container& c, Value& manifest, const Value& was, const std::vector<Changed>& changed,
+              const Change& change, std::map<std::string, NewPart>& parts);
+
+// A value as a cell of its type; nullopt for missing (results.cpp).
+Cell to_cell(const Datum& d, const std::string& type);
 
 // `change` with everything it leaves empty filled in.
 Change filled(Change change);
