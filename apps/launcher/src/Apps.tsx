@@ -25,6 +25,7 @@ import {appIcon} from './Packages.tsx';
 import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
 import {ago} from './indexes.ts';
 import {lateWords, updateLabel} from './update.ts';
+import {noteRows} from './releasePage.ts';
 import {runtimeTag} from './runsAs.ts';
 import {remoteHostLabel, useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
@@ -426,9 +427,15 @@ function AppCard({
   // its newest has no archive for this computer: no Install that can succeed, a checkout still installs (#637)
   const noBuild = !a.installed && typeof available === 'string' && hasNoBuild(a.no_build, {version: available});
   const platform = a.platform_name ?? a.platform ?? 'this computer';
-  const items: MenuEntry[] = [
-    {id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom},
-  ];
+  // the release notes on GitHub, the offered version's first (#750)
+  const items: MenuEntry[] = noteRows(a, offer).map(n => ({
+    id: n.url,
+    label: n.label,
+    icon: 'link-external',
+    run: () => void window.open(n.url, '_blank', 'noreferrer'),
+  }));
+  if (items.length) items.push('-');
+  items.push({id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom});
   if (a.installed) items.push('-', {id: 'rm', label: `Uninstall ${a.label} (your projects stay)`, icon: 'trash', run: onUninstall});
   return (
     <article ref={card} className={`acard app-${a.name}${absent || noBuild ? ' absent' : ''}${picked ? ' picked' : ''}`}>

@@ -25,6 +25,7 @@ import {
   updateLabel,
 } from './update.ts';
 import {HELP, cliHelp, news, toast} from './docs.ts';
+import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
 
 const INSTALL = 'update --install --yes';
 const ASKED = 'paperboat.launcher.updates.later'; // the version "Check and ask" offered: it doesn't ask again
@@ -199,6 +200,7 @@ export function useUpdates({
       const c = job.result as Check,
         offer = checkOffer(c),
         words = checkWords(c, offer);
+      onAbout(); // the release list is as GitHub last gave it: about names this version's page (#750)
       if (!offer) {
         // installed but not running (the terminal's update, dnf upgrade): the CLI on disk is newer than this Launcher,
         // so "up to date" with the new version beside a bar with the old one would be wrong: offer the restart again
@@ -211,6 +213,8 @@ export function useUpdates({
         writeStored(ASKED, offer.version);
       }
       const url = offer.url ?? c.newest?.url ?? '';
+      // the offered release's page on GitHub (#750); main's commit on dev has none, its Update key opens GitHub itself
+      const notes = !offer.commit && c.newest?.version === offer.version ? releasePage(c.newest.url, PAPERBOAT_REPO) : null;
       note.current = offerNote.current = show({
         id,
         ...news(words),
@@ -220,10 +224,11 @@ export function useUpdates({
             primary: true,
             run: () => (offer.commit || !c.installable ? void window.open(url) : void install(c)),
           },
+          ...(notes ? [{label: 'Release notes', run: () => void window.open(notes, '_blank', 'noreferrer')}] : []),
         ],
       });
     },
-    [client, show, install, noticeInstalled],
+    [client, show, install, noticeInstalled, onAbout],
   );
   // Check for updates asks GitHub for the apps' releases again too, so a card shows a release published since the last
   // ask at once (pb#599); "Check and ask" and a channel change in Settings leave the cards to their polls
