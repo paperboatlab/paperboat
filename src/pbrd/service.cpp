@@ -205,6 +205,68 @@ ojson json_body(const Request& r, const Limits& limits) {
   return body;
 }
 
+namespace {
+
+// A guest's name as a server sends it, percent-encoded UTF-8, made fit for a mark: without what doesn't show or turns
+// text around, trimmed, and 60 characters at most, as the share's sign-in takes it. "" when nothing is left of it, or
+// it isn't such text.
+std::string guest_name(const std::string& sent) {
+  const auto hex = [](char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  std::string bytes;
+  for (std::size_t i = 0; i < sent.size(); ++i) {
+    if (sent[i] != '%') {
+      bytes += sent[i];
+      continue;
+    }
+    if (i + 2 >= sent.size() || hex(sent[i + 1]) < 0 || hex(sent[i + 2]) < 0) return {};
+    bytes += static_cast<char>(hex(sent[i + 1]) * 16 + hex(sent[i + 2]));
+    i += 2;
+  }
+  if (!pbr::is_utf8(bytes)) return {};
+  std::string out;
+  std::size_t kept = 0;
+  for (std::size_t i = 0, n = 0; i < bytes.size() && kept < 60; i += n) {
+    const auto lead = static_cast<unsigned char>(bytes[i]);
+    n = lead < 0x80 ? 1 : static_cast<std::size_t>(std::countl_one(lead));
+    char32_t c = n == 1 ? lead : lead & (0x7f >> n);
+    for (std::size_t k = 1; k < n; ++k) c = (c << 6) | (static_cast<unsigned char>(bytes[i + k]) & 0x3f);
+    // controls, line and paragraph breaks, and the marks that hide or reorder text
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) ||
+        (c >= 0x2060 && c <= 0x2069) || c == 0xfeff)
+      continue;
+    if (c == ' ' && out.empty()) continue;
+    out.append(bytes, i, n);
+    ++kept;
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+
+}  // namespace
+
+// The one place that decides whose name a mark says (container.md 2.8). A server that relays for a guest of a shared
+// hub sends the name the guest signed in with as X-Paperboat-Person-Name, only for a request it knows came through the
+// share gateway, and the mark says name@host. Without one it is this computer's user@host.
+Stamp Service::stamp_for(const Request& r) const {
+  Stamp as;
+  {
+    std::lock_guard lock(mutex_);
+    as = stamp_;
+  }
+  const auto given = r.headers.find("x-paperboat-person-name");
+  if (given == r.headers.end()) return as;
+  if (const std::string name = guest_name(given->second); !name.empty()) {
+    const std::string host = pbr::this_host();
+    as.by = name + "@" + (host.empty() ? "unknown" : host);
+  }
+  return as;
+}
+
 std::string query(const Request& r, const std::string& key, const std::string& fallback) {
   const auto it = r.query.find(key);
   return it == r.query.end() ? fallback : it->second;
@@ -1252,11 +1314,7 @@ Response Service::route(const Request& r) {
     }
     if (m == "POST" && route == "write") return writes_->start(rt, body, limits_);
     if (route.starts_with("write/")) return writes_->feed(rt, r, limits_);
-    Stamp as;
-    {
-      std::lock_guard lock(mutex_);
-      as = stamp_;
-    }
+    const Stamp as = stamp_for(r);
     const Changes::Spools spools = [this](const std::string& app) { return root("spool:" + app); };
     if (route == "export") return exports_->export_into(rt, r, limits_, as, version_, *writes_, *changes_, spools);
     if (route == "import") return exports_->import_file(rt, r, limits_, as, *writes_);
@@ -1293,14 +1351,8 @@ Response Service::route(const Request& r) {
 
   if (route == "find") return index_->find(the_root(), r, limits_, *writes_);
   if (route == "events") return events(the_root(), r, *writes_, *bell_, limits_);
-  if (route == "export") {
-    Stamp as;
-    {
-      std::lock_guard lock(mutex_);
-      as = stamp_;
-    }
-    return exports_->download(the_root(), r, limits_, as, version_, *writes_, exports_scratch_);
-  }
+  if (route == "export")
+    return exports_->download(the_root(), r, limits_, stamp_for(r), version_, *writes_, exports_scratch_);
 
   if (route == "compare" || route == "results/difference") {  // two files of one root, a= and b=
     const Root rt = the_root();
