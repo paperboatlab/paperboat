@@ -73,6 +73,9 @@ test.beforeAll(async () => {
     '[[apps]]\nname = "demo"\nlabel = "Demo"\ndescription = "Demo, on every channel"\nrepo = "x/demo"\nlaunch = "bin/serve"\nport = 30490\n',
   );
   writeFileSync(join(data, 'indexes.toml'), '');
+  // Paperboat with no release: the Launcher's own check asks for it, and one not answered would hold back the other asks
+  mkdirSync(join(gh, 'repos/paperboatlab/paperboat'), {recursive: true});
+  writeFileSync(join(gh, 'repos/paperboatlab/paperboat/releases'), '[]');
   const k = release(`v${K}`, K, false);
   releases([k]);
   cli('app', 'install', 'demo'); // at K
@@ -101,7 +104,7 @@ async function on(channel: 'Release' | 'Beta' | 'Dev') {
   const settings = page.getByRole('dialog', {name: 'Settings'});
   await settings.getByRole('button', {name: 'Launcher'}).click();
   await settings.getByRole('radiogroup', {name: 'Update channel'}).getByRole('radio', {name: channel}).click();
-  await expect(page.locator('.bend .tag')).toContainText(`· ${channel.toLowerCase()}`);
+  await expect(page.locator('header.bar .launcher-channel')).toHaveText(channel.toLowerCase());
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);
   await expect(card()).toContainText('Demo');
