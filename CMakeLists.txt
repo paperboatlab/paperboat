@@ -172,7 +172,7 @@ add_library(paperboat_httplib INTERFACE)
 target_include_directories(paperboat_httplib SYSTEM INTERFACE "${paperboat_httplib_SOURCE_DIR}")
 target_link_libraries(paperboat_httplib INTERFACE Threads::Threads)
 add_library(paperboat_pbr_service STATIC src/pbrd/changes.cpp src/pbrd/find.cpp src/pbrd/reach.cpp src/pbrd/retention.cpp
-  src/pbrd/service.cpp src/pbrd/watch.cpp src/pbrd/writes.cpp)
+  src/pbrd/service.cpp src/pbrd/thin.cpp src/pbrd/watch.cpp src/pbrd/writes.cpp)
 target_include_directories(paperboat_pbr_service PUBLIC src/pbrd)
 target_link_libraries(paperboat_pbr_service PUBLIC paperboat_pbr nlohmann_json::nlohmann_json PRIVATE paperboat::runtime tomlplusplus::tomlplusplus
   paperboat_warnings)

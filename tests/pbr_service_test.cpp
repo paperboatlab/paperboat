@@ -18,6 +18,7 @@
 #include <csignal>
 #include <ctime>
 #include <fstream>
+#include <limits>
 #include <cstring>
 #include <functional>
 #include <random>
@@ -319,7 +320,7 @@ std::vector<std::pair<std::string, fs::path>> api_cases() {
 // step after a write left out too. Any other route answering 501 fails.
 bool later(const std::string& method, const std::string& route) {
   if (method != "GET") return route == "export" || route == "import";
-  return route == "results/thin" || route == "results/difference" || route == "compare" || route == "export" ||
+  return route == "results/difference" || route == "compare" || route == "export" ||
          route == "find" || route == "events";
 }
 
@@ -570,8 +571,7 @@ TEST_CASE("pbr service: the API cases, in this process and over pbr.sock", "[pbr
   }
 }
 
-TEST_CASE("pbr service: results' data routes, thin aside, as the results case says", "[pbr-service]") {
-  // the case's thin step is stage 16's; its other steps are this stage's
+TEST_CASE("pbr service: results' data routes as the results case says", "[pbr-service]") {
   const json c = json::parse(slurp(kFixtures / "api/results/case.json"));
   TempDir root;
   fill_root(root.path, c["root"]["files"]);
@@ -580,13 +580,12 @@ TEST_CASE("pbr service: results' data routes, thin aside, as the results case sa
   int served = 0;
   for (const auto& step : c["steps"]) {
     const Call call = call_of(step["request"], id, "");
-    if (call.route == "results/thin") continue;
     DYNAMIC_SECTION(call.route << " " << step["request"].value("query", json::object()).dump()) {
       check_answer(step["response"], in_process(s, call));
     }
     ++served;
   }
-  CHECK(served == 6);
+  CHECK(served == 7);
 }
 
 TEST_CASE("pbr service: every read fixture through the service gives what the library gives alone", "[pbr-service]") {
@@ -2928,4 +2927,70 @@ TEST_CASE("pbr service: paperboat pbr edit and find change and list as the route
     ::kill(pid, SIGTERM);
     ::waitpid(pid, nullptr, 0);
   }
+}
+
+TEST_CASE("pbr service: thin keeps each bucket's first, lowest, highest and last sample", "[pbr-service]") {
+  Writing w;
+  const std::string id = w.start("r.pbr");
+  w.ok("POST", "write/" + id + "/results/table",
+       R"({"table":{"id":"main","kind":"variable"},)"
+       R"("signals":[{"id":"x"},{"id":"n","type":"i64"},{"id":"on","type":"bool"},{"id":"what","type":"text"}]})");
+  // x has a NaN at t = 4 and nothing at t = 5
+  w.rows(id, "0,1,0,0,a\n1,5,1,1,a\n2,-2,2,0,a\n3,3,3,0,a\n4,NaN,4,0,a\n5,,5,0,a\n6,9,6,1,a\n7,0,7,0,a\n");
+  w.ok("POST", "write/" + id + "/finish");
+
+  // a column's (t, value) pairs, as the cells of its frames
+  using Points = std::vector<std::pair<double, std::string>>;
+  auto thinned = [&](std::map<std::string, std::string> query) {
+    query.insert({{"path", "r.pbr"}, {"table", "main"}});
+    const Answer a = w.call("GET", "results/thin", {}, query);
+    INFO(a.body);
+    REQUIRE(a.status == 200);
+    std::map<std::string, Points> out;
+    for (const Frame& f : frames(a.body)) {
+      const std::string column = f.head["for"];
+      Points& points = out[column];
+      for (std::size_t r = 0; r < f.head["rows"].get<std::size_t>(); ++r)
+        points.emplace_back(std::bit_cast<double>(std::stoull(f.cells.at("t")[r], nullptr, 16)), f.cells.at(column)[r]);
+    }
+    return out;
+  };
+  auto x = [](std::initializer_list<std::pair<double, double>> points) {
+    Points out;
+    for (const auto& [t, v] : points) out.emplace_back(t, bits(v));
+    return out;
+  };
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+
+  auto one = thinned({{"buckets", "1"}});
+  CHECK(one.size() == 3);  // the text column is not thinned
+  CHECK(one["x"] == x({{0, 1}, {2, -2}, {6, 9}, {7, 0}}));
+  CHECK(one["n"] == Points{{0, "0"}, {7, "7"}});
+  CHECK(one["on"] == Points{{0, "false"}, {1, "true"}, {7, "false"}});
+  // [0, 3.5) and [3.5, 7]: the NaN is the second's first sample, never its lowest or highest
+  CHECK(thinned({{"buckets", "2"}, {"columns", "x"}})["x"] ==
+        x({{0, 1}, {1, 5}, {2, -2}, {3, 3}, {4, nan}, {6, 9}, {7, 0}}));
+  // a sample on an edge is the upper bucket's: [1, 3), [3, 5), [5, 7]
+  CHECK(thinned({{"buckets", "3"}, {"columns", "n"}, {"from", "1"}, {"to", "7"}})["n"] ==
+        Points{{1, "1"}, {2, "2"}, {3, "3"}, {4, "4"}, {5, "5"}, {7, "7"}});
+  CHECK(thinned({{"buckets", "1"}, {"columns", "n"}, {"from", "2"}, {"to", "6"}})["n"] == Points{{2, "2"}, {6, "6"}});
+  CHECK(thinned({{"buckets", "8192"}, {"columns", "n"}})["n"].size() == 8);
+  CHECK(thinned({{"buckets", "4"}, {"columns", "n"}, {"from", "3"}, {"to", "3"}})["n"] == Points{{3, "3"}});
+  // nothing in the range: each column still has its frame
+  auto none = thinned({{"buckets", "4"}, {"from", "100"}});
+  CHECK(none.size() == 3);
+  CHECK(none["x"].empty());
+
+  const std::map<std::string, std::string> main = {{"path", "r.pbr"}, {"table", "main"}};
+  auto refused = [&](std::map<std::string, std::string> query, const std::string& says) {
+    query.insert(main.begin(), main.end());
+    return w.refused("GET", "results/thin", says, {}, query);
+  };
+  CHECK(refused({}, "buckets") == 422);
+  CHECK(refused({{"buckets", "0"}}, "at least 1") == 422);
+  CHECK(refused({{"buckets", "8193"}}, "at most 8192") == 413);
+  CHECK(refused({{"buckets", "2"}, {"from", "3"}, {"to", "2"}}, "from is after to") == 422);
+  CHECK(refused({{"buckets", "2"}, {"to", "Inf"}}, "not a time") == 422);
+  CHECK(refused({{"buckets", "2"}, {"columns", "what"}}, "what is text") == 422);
+  CHECK(refused({{"buckets", "2"}, {"columns", "none"}}, "no column none") == 404);
 }
