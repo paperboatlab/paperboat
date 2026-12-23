@@ -466,6 +466,9 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         'x-paperboat-page',
         'x-paperboat-server',
         'if-none-match',
+        // what a write to the pbr service carries (docs/pbr/api.md 1)
+        'if-match',
+        'paperboat-pbr',
       ]);
       Object.assign(headers, {
         'X-Paperboat-Station': String(stationPort ?? ''),
@@ -501,9 +504,20 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
             'x-paperboat-msg',
             'x-paperboat-server',
             'x-frame-options',
+            'etag',
+            'trailer',
           ]),
         );
-        r.on('error', () => res.destroy()).pipe(res);
+        // A trailer (the hash a pbr data stream ends with) follows the body. An answer cut upstream stays cut here,
+        // never ended as if whole.
+        r.on('aborted', () => res.destroy())
+          .on('error', () => res.destroy())
+          .on('end', () => {
+            if (r.errored || r.aborted) return res.destroy();
+            if (Object.keys(r.trailers).length) res.addTrailers(r.trailers as Record<string, string>);
+            res.end();
+          })
+          .pipe(res, {end: false});
       });
       const stop = () => {
         upstream.destroy();
