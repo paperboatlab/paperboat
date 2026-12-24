@@ -451,6 +451,7 @@ group = "Paperboat"
 id = "hub.list"
 name = "hub list"
 alias = ["hubs"]
+also = ["--no-counts"]
 desc = "The hubs this machine knows"
 group = "Hubs"
 

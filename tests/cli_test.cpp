@@ -2038,7 +2038,7 @@ TEST_CASE("every command refuses a flag it doesn't take, and takes those our cal
     refused(line);
   // and what a command reads though its usage doesn't show it
   for (const char* line : {"app open demo --port 1", "example open x --port 1", "example copy x --to folder --no-open --port 1", "session logs s --tail 5",
-                           "runtime logs i --tail 5", "runtime pull julia --backend native", "module build folder --backend native",
+                           "runtime logs i --tail 5", "hub list --no-counts", "runtime pull julia --backend native", "module build folder --backend native",
                            "package list julia --backend native", "package add julia X --name x --backend native --pre --replace --accept-rewrite",
                            "package remove x --backend native", "package install x --backend native", "package update x --backend native",
                            "package check --needs {} --hub hub", "addon add julia-package X --backend native --pre --replace --accept-rewrite",
