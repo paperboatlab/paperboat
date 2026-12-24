@@ -2,6 +2,10 @@
 import {parseRemoteHubUrl, type HubConnectivity, type HubScope, type RecentHubEntry} from '@paperboat/client/browser';
 import type {Hub as KitHub, RecentHubItem} from '@paperboatlab/ui/hub';
 
+/** The command the Launcher lists hubs with. It shows no hub's counts, and without them `hub list` reads no hub's files, which
+ *  takes a while in a large one. */
+export const HUB_LIST = 'hub list --no-counts';
+
 export function scopeKeyOf(scope: HubScope): string {
   if (scope.kind === 'none') return 'none';
   if (scope.kind === 'local') return `local:${scope.hub.id}:${scope.hub.path}`;

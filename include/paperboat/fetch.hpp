@@ -26,8 +26,10 @@ struct FetchError : std::runtime_error {
 
 // A checkout of `url` in `dir` (replaced), and its commit. `tag`: that tag, else the default branch. `pin`: the commit it
 // must be; with a tag, the tag must still point at it (a moved tag is refused), without one that commit is checked out.
+// `only`: the one folder of it that is needed: nothing else is in `dir`, nor downloaded where the server can leave it out
+// (GitHub does); a folder that isn't there as one is looked for in a whole checkout.
 // No ext:: helper, file:// only when `url` is one, no submodules, no credential prompt.
-std::string fetch_git(const std::string& url, const std::string& tag, const std::filesystem::path& dir, const std::string& pin = "");
+std::string fetch_git(const std::string& url, const std::string& tag, const std::filesystem::path& dir, const std::string& pin = "", const std::string& only = "");
 
 // The commit `tag` points at in `url` (an annotated tag's commit, not the tag object), asked of the remote without a
 // checkout, with the same protocols as fetch_git. FetchError 1 when it can't be reached or has no such tag; 2 for a tag

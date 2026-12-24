@@ -196,6 +196,30 @@ test('without --run-code no app is given a way to run code', async t => {
   assert.equal(s.err, '');
 });
 
+/** A system that gives out the first of these ports nobody holds: one let go is the next one given. */
+const firstFree = async () => {
+  const held = Array.from({length: 5}, () => net.createServer().listen(0, '127.0.0.1'));
+  await Promise.all(held.map(s => once(s, 'listening')));
+  const [first, ...rest] = held.map(s => (s.address() as net.AddressInfo).port);
+  await Promise.all(held.map(s => once(s.close(), 'close')));
+  const patch = `import net from 'node:net';
+const {listen} = net.Server.prototype, held = new Set();
+const ports = [${first}, Number(process.env.PAPERBOAT_SHARE_PORT), ${rest}];
+net.Server.prototype.listen = function (port, ...more) {
+  if (port !== 0) return listen.call(this, port, ...more);
+  const given = ports.find(p => !held.has(p));
+  held.add(given);
+  this.once('close', () => held.delete(given));
+  return listen.call(this, given, ...more);
+};`;
+  return {NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(patch)};
+};
+
+test("each app gets a port of its own, none the share's, also where a port let go is given out again at once", async t => {
+  const s = await share(t, [], await firstFree());
+  assert.equal(s.err, '');
+});
+
 test('--run-code is the one permission for Julix, cells and Simplicial, said above the code', async t => {
   const s = await share(t, ['--run-code']);
   assert.equal(JSON.parse(s.grant!).execute, true);

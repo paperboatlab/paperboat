@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <random>
 #include <regex>
@@ -36,6 +37,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <poll.h>
 #include <sys/wait.h>
@@ -166,6 +168,10 @@ TEST_CASE("the platform names no app: an installed app brings its commands", "[c
   const auto r = cli({"run", "pendulum", "--port", "7400"});
   CHECK(r.ok());
   CHECK(r.stdout_text == "demo got: run pendulum --port 7400\n");
+  // --version is the app's in its own command (Malachite's `hub site … --version 1.2`), Paperboat's everywhere else
+  CHECK(cli({"run", "pendulum", "--version", "1.2"}).stdout_text == "demo got: run pendulum --version 1.2\n");
+  for (const std::vector<std::string>& own : std::vector<std::vector<std::string>>{{"--version"}, {"app", "list", "--version"}})
+    CHECK(cli(own).stdout_text.starts_with("paperboat "));
   CHECK_THAT(cli({"help"}).stdout_text, ContainsSubstring("run <station>"));
   CHECK(json::parse(cli({"help", "run", "--json"}).stdout_text)["app"] == "demo");
   fs::remove_all(app);
@@ -1497,6 +1503,16 @@ TEST_CASE("package search and info read Julia's General registry, cache it, and 
              ContainsSubstring("(the last copy of General: GitHub is out of reach · tries again at "));
   CHECK(cli({"package", "info", "julia", "Frobnicate"}, {}, {api}).exit_code == 2);
   CHECK(cli({"package", "search", "python", "numpy"}).exit_code == 2);  // the others add by name
+  // a runtime the code doesn't name, whose runtime.toml says it searches General: the answer and its next step are its own (paperboat#164)
+  put(kHome / "runtimes" / "jl-next.runtime.toml",
+      "name = \"jl-next\"\nversion = \"2.0.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+      "[image]\nref = \"example.org/jl-next:2.0.0\"\n"
+      "[packages]\nkind = \"jl-next-package\"\nsearch = \"julia-general\"\nrun = [\"sh\", \"-c\", \"{script}\"]\nadd = \"a\"\nremove = \"r\"\nlist = \"l\"\n");
+  CHECK(json::parse(cli({"package", "search", "jl-next", "data", "--json"}, {}, {api}).stdout_text)["runtime"] == "jl-next");
+  CHECK(json::parse(cli({"package", "info", "jl-next", "DataFrames", "--json"}, {}, {api}).stdout_text)["runtime"] == "jl-next");
+  CHECK_THAT(cli({"package", "info", "jl-next", "DataFrames"}, {}, {api}).stdout_text, ContainsSubstring("add it: paperboat addon add jl-next-package DataFrames"));
+  CHECK_THAT(cli({"package", "info", "julia", "DataFrames"}, {}, {api}).stdout_text, ContainsSubstring("add it: paperboat addon add julia-package DataFrames"));
+  fs::remove(kHome / "runtimes" / "jl-next.runtime.toml");
   // which runtimes have packages: those whose runtime.toml has [packages]
   const auto none = cli({"package", "list", "nosuch"});
   CHECK(none.exit_code == 2);
@@ -1586,6 +1602,41 @@ TEST_CASE("daemon stop: paperboatd is gone in moments", "[cli]") {
   fs::remove_all(kHome);
 }
 
+#ifndef _WIN32
+// #199: a client that sent no newline grew paperboatd's memory without bound
+TEST_CASE("paperboatd drops a client whose request line passes 1 MiB, and serves the others", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, env).ok());  // starts it
+  const std::string sock = (kHome / "run" / "control.sock").string();
+  sockaddr_un sa{};
+  sa.sun_family = AF_UNIX;
+  REQUIRE(sock.size() < sizeof sa.sun_path);
+  std::memcpy(sa.sun_path, sock.c_str(), sock.size() + 1);
+  const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  REQUIRE(::connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  const timeval wait{10, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+  const auto pipe_was = std::signal(SIGPIPE, SIG_IGN);  // it closes while the line is still being written
+  const std::string chunk(64 * 1024, 'x');
+  int error = 0;
+  for (int i = 0; i < 64 && !error; ++i)  // 4 MiB at most, never a newline
+    if (::write(fd, chunk.data(), chunk.size()) < 0) error = errno;
+  if (!error) {
+    char c = 0;
+    const ssize_t r = ::read(fd, &c, 1);
+    // a client that was kept gets nothing, and the read times out
+    if (r == 0) error = EPIPE;
+    else if (r < 0) error = errno;
+  }
+  CHECK((error == EPIPE || error == ECONNRESET));
+  ::close(fd);
+  std::signal(SIGPIPE, pipe_was);
+  CHECK(cli({"runtime", "list", "--json"}, {}, env).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+}
+#endif
+
 // A runtime that runs natively (a Mac's sessions and packages, pb#1; or PAPERBOAT_BACKENDS=native) has no image to pull:
 // `runtime pull` named the image as pulled, though nothing was fetched
 TEST_CASE("runtime pull: natively it says there is no image to pull", "[cli]") {
@@ -1617,6 +1668,7 @@ struct OldDaemon {
            "    r = json.loads(line)\n    op = r['op']\n    open(said, 'a').write(json.dumps(r) + '\\n')\n"
            "    if op == 'hello': res = {'protocol': 'paperboat-control/0', 'version': '0.0.1', 'pid': os.getpid()}\n"
            "    elif op == 'ps': res = [lease] if busy else []\n"
+           "    elif op == 'prune': res = {'removed': [{'path': '/v', 'project': '/p'}], 'dry_run': True}\n"
            "    elif op == 'shutdown' and busy and r.get('args', {}).get('if_idle'):\n"
            "      f.write(json.dumps({'id': r['id'], 'ok': False, 'error': 'a runtime runs'}) + '\\n'); f.flush(); continue\n"
            "    elif op == 'shutdown': os.unlink(path); res = {}\n"
@@ -1895,6 +1947,111 @@ TEST_CASE("runtime prune: cached modules unused for 30 days too", "[cli]") {
   fs::remove_all(kHome);
 }
 
+// #373: a volume a shared one replaced read "(<project> is gone)" with the project there, a venv whose volume was gone
+// "( is gone)", and a temp file "a module no run used for 30 days"
+TEST_CASE("runtime prune says why each thing goes", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  const fs::path state = kHome / "state", here = kHome / "here", gone_project = kHome / "gone-project";
+  const fs::path gone = state / "deps" / "python-3" / "a1", replaced = state / "deps" / "julia-1" / "b2";
+  const fs::path venv = state / "deps-linux" / "python-3" / "c3";
+  for (const auto& d : {here, gone, replaced, venv, state / "deps" / "julia-1" / "shared"}) fs::create_directories(d);
+  std::ofstream(gone / "project.txt") << gone_project.string() << "\n";
+  std::ofstream(replaced / "project.txt") << here.string() << "\n";
+  const fs::path cache = kHome / "cache" / "modules" / "48.0.11" / "x86_64-0123456789abcdef";
+  fs::create_directories(cache);
+  const fs::path old = cache / (std::string(64, 'a') + ".cwasm"), temp = cache / ".b.cwasm.tmp-1";
+  std::ofstream(old) << "old", std::ofstream(temp) << "half";
+  fs::last_write_time(old, fs::file_time_type::clock::now() - std::chrono::hours(24 * 31));
+  fs::last_write_time(temp, fs::file_time_type::clock::now() - std::chrono::hours(25));
+
+  const auto dry = cli({"runtime", "prune", "--dry-run", "--json"}, {}, env);
+  INFO(dry.stdout_text << dry.stderr_text);
+  REQUIRE(dry.ok());
+  auto j = json::parse(dry.stdout_text);
+  std::map<std::string, std::string> why;
+  for (const char* list : {"removed", "modules"})
+    for (const auto& x : j[list]) why[x.value("path", "")] = x.value("reason", "");
+  CHECK(why == std::map<std::string, std::string>{{gone.string(), "gone"},
+                                                  {replaced.string(), "replaced by the shared volume"},
+                                                  {venv.string(), "its volume is gone"},
+                                                  {old.string(), "unused for 30 days"},
+                                                  {temp.string(), "a temp file left by a run that stopped"}});
+
+  const auto r = cli({"runtime", "prune"}, {}, env);
+  REQUIRE(r.ok());
+  for (const auto& line : {gone.string() + " (" + gone_project.string() + " is gone)", replaced.string() + " (replaced by the shared volume)",
+                           venv.string() + " (its volume is gone)", old.string() + " (a module no run used for 30 days)",
+                           temp.string() + " (a temp file left by a run that stopped)"})
+    CHECK_THAT(r.stdout_text, ContainsSubstring("removed " + line + "\n"));
+  CHECK(cli({"daemon", "stop"}).ok());
+
+  OldDaemon before(true);  // one that still runs after an upgrade, and says no reason
+  CHECK(cli({"runtime", "prune", "--dry-run"}).stdout_text == "would remove /v (/p is gone)\n");
+  fs::remove_all(kHome);
+}
+
+// commands.toml says which flags a command takes; any other is refused before anything is done.
+TEST_CASE("a mistyped --dry-run is refused and changes nothing (pb#684)", "[cli]") {
+  fs::remove_all(kHome);
+  // it names the flag that was meant, and the module it would have removed is still there
+  const fs::path module = kHome / "cache" / "modules" / "1" / "x" / (std::string(64, 'a') + ".cwasm");
+  fs::create_directories(module.parent_path());
+  std::ofstream(module) << "old";
+  fs::last_write_time(module, fs::file_time_type::clock::now() - std::chrono::hours(24 * 31));
+  const auto r = cli({"runtime", "prune", "--dryrun"}, {}, {{"PAPERBOAT_BACKENDS", "native"}});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("runtime prune doesn't take --dryrun, so nothing was done; the nearest it takes is --dry-run"));
+  CHECK(fs::exists(module));
+  const auto j = json::parse(cli({"package", "install", "optimization", "--dryrun", "--json"}).stdout_text);
+  CHECK(j["msg"] == "paperboat.msg.unknown-flag");
+  CHECK_THAT(j["error"].get<std::string>(), ContainsSubstring("--dry-run"));
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("every command refuses a flag it doesn't take, and takes those our callers pass (pb#684)", "[cli]") {
+  fs::remove_all(kHome);
+  const auto words = [](const std::string& line) {
+    std::istringstream in(line);
+    return std::vector<std::string>{std::istream_iterator<std::string>(in), {}};
+  };
+  // The flag refused is the one added here, which sorts after every other of the line. REQUIRE: a line that isn't refused
+  // runs (`update --install --yes`), so the first ends the test, and none reaches GitHub.
+  const auto refused = [&](const std::string& line) {
+    auto args = words(line);
+    args.push_back("--zz-unknown");
+    const auto r = cli(args, {}, {{"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_LAUNCHER", "/bin/true"}, {"PAPERBOAT_BACKENDS", "native"}});
+    INFO(line << ": " << r.stdout_text << r.stderr_text);
+    REQUIRE_THAT(r.stderr_text, ContainsSubstring(" doesn't take --zz-unknown, so nothing was done"));
+    REQUIRE(r.exit_code == 2);
+  };
+  const auto registry = toml::parse_file(std::string(PAPERBOAT_SOURCE_DIR) + "/src/cli/commands.toml");
+  for (const auto& node : *registry["command"].as_array()) {
+    const toml::table& c = *node.as_table();
+    if (!c["tui"].value_or(false)) refused(c["name"].value_or(std::string()));
+  }
+
+  // what our own callers pass is taken: the Launcher and the terminal UI, the shared hub's server, the apps and their
+  // journeys, the packages' scripts and desktop entries
+  for (const char* line : {"app list --refresh", "app open demo --start", "app open demo folder --no-open", "app install demo --from folder",
+                           "app uninstall --all", "session stop --all", "example list --app demo --index", "example open x --to folder --no-open",
+                           "example copy x --to folder --open", "runtime ps --hub hub", "runtime prune --dry-run", "package status --hub hub",
+                           "package install x --hub hub --dry-run", "package install --from folder --replace", "package add julia X --yes",
+                           "package make x a.jl --to folder --license MIT --dry-run", "package make x a.jl --hub hub", "package pack --to folder",
+                           "package check --needs {}", "package doctor --fix", "index add x folder --key k", "hub remove hub --dry-run --yes",
+                           "update --check", "update --install --yes", "daemon stop --if-idle --socket s", "launcher --page runtimes --runtime julia",
+                           "launcher --hubs"})
+    refused(line);
+  // and what a command reads though its usage doesn't show it
+  for (const char* line : {"app open demo --port 1", "example open x --port 1", "example copy x --to folder --no-open --port 1", "session logs s --tail 5",
+                           "runtime logs i --tail 5", "hub list --no-counts", "runtime pull julia --backend native", "module build folder --backend native",
+                           "package list julia --backend native", "package add julia X --name x --backend native --pre --replace --accept-rewrite",
+                           "package remove x --backend native", "package install x --backend native", "package update x --backend native",
+                           "package check --needs {} --hub hub", "addon add julia-package X --backend native --pre --replace --accept-rewrite",
+                           "addon remove julia-package X --backend native"})
+    refused(line);
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("the channel is kept", "[cli]") {
   CHECK(cli({"channel"}).stdout_text == "release\n");
   CHECK(cli({"channel", "beta"}).ok());
@@ -2018,6 +2175,19 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   for (int i = 0; i < 50 && !(fs::exists(seen) && fs::file_size(seen) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   CHECK(fs::exists(seen));
   ProcessRunner::kill_pgid(fake);
+  fs::remove(known);
+  // only a socket of this user's own is asked (pb#103): not a link left at the known path, though a Launcher of ours
+  // answers behind it
+  const fs::path behind = kHome / "behind.sock";
+  const int linked = fake_at(behind);
+  fs::create_symlink(behind, known);
+  fs::remove(seen);
+  const auto before = requests().size();
+  REQUIRE(cli({"app", "open", "demo", p1.string()}, data, {with_stub}).ok());
+  CHECK(requests().size() == before);
+  for (int i = 0; i < 50 && !(fs::exists(seen) && fs::file_size(seen) > 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  CHECK(fs::exists(seen));  // the Launcher is run instead
+  ProcessRunner::kill_pgid(linked);
   fs::remove(known);
 
   // a Launcher whose start dies at once (a runner's: no usable sandbox): the browser, said so
@@ -2881,6 +3051,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   // the server notes what it was told: PAPERBOAT_EXAMPLE, by its port; and who it is and the kinds it uses (pb#258)
   put(checkout / "bin" / "serve", "#!/bin/sh\nprintf %s \"$PAPERBOAT_EXAMPLE\" > " + (kHome / "told-").string() + "$3\n" +
                                       "printf %s \"$PAPERBOAT_FROM $PAPERBOAT_USES\" > " + (kHome / "env-").string() + "$3\n" +
+                                      "printf %s \"$PAPERBOAT_ACTIVE_HUB\" > " + (kHome / "hub-").string() + "$3\n" +
                                       "printf %s \"$PAPERBOAT_BIN|${PATH%%:*}\" > " + (kHome / "bin-").string() + "$3\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n");
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   const auto told = [](const json& session) {
@@ -2906,8 +3077,12 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   const fs::path lab = repo / "hubs" / "lab", mine = kHome / "my hubs";
   // the folder opened by `app open` (another app's morph into Malachite on the example): still the example, told so,
   // never a plain folder Malachite offers to make a hub of (QA of Morph mode, X3)
-  const auto plain = json::parse(run({"app", "open", "malachite", lab.string(), "--no-open", "--json"}).stdout_text);
+  const auto plain = json::parse(cli({"app", "open", "malachite", lab.string(), "--no-open", "--json"}, data, {dir, {"PAPERBOAT_ACTIVE_HUB", (kHome / "gone").string()}}).stdout_text);
   CHECK(plain["example"] == "hubs/lab");
+  // the hub the Launcher ran this command for isn't the server's: moved or changed later, it would fail the server's own commands
+  const fs::path its_hub = kHome / ("hub-" + std::to_string(plain["port"].get<int>()));
+  REQUIRE(fs::exists(its_hub));
+  CHECK(fs::file_size(its_hub) == 0);
   CHECK(told(plain) == "hubs/lab");
   // a folder in the examples that is none (no example.toml) is a plain folder
   CHECK(json::parse(run({"app", "open", "malachite", (repo / "legacy").string(), "--no-open", "--json"}).stdout_text)["example"] == "");
@@ -3585,6 +3760,34 @@ TEST_CASE("addon add runtime while paperboatd runs: the next command knows it, a
   CHECK(cli({"daemon", "stop"}).ok());
 }
 
+// #752: the record was written through a stream checked before it was closed, so a disk that filled as the file was closed
+// left a cut record, and the command said it had worked
+TEST_CASE("installed.toml on a full disk: the record stays as it was, and the command says so", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "full-disk", record = kHome / "packages" / "installed.toml";
+  fs::create_directories(src);
+  fs::remove(record);
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());
+  // a few KiB of records: past what `ulimit -f 1` lets a process write, and less than a stream holds back until it is closed
+  {
+    std::ofstream more(record, std::ios::app);
+    for (int i = 0; i < 20; ++i)
+      more << "\n[[addon]]\nkind = 'demo-kit'\nname = 'kit-" << i << "'\nowner = 'loose'\nby = 'app demo'\nsource = '/nowhere/kit-" << i << "'\n";
+  }
+  const std::string before = slurp(record);
+  REQUIRE(before.size() > 1500);
+  const auto cut = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" addon remove demo-kit full-disk)");
+  INFO(cut.stdout_text << cut.stderr_text);
+  CHECK(cut.exit_code != 0);
+  CHECK_THAT(cut.stderr_text, ContainsSubstring("the file stays as it was"));
+  CHECK(slurp(record) == before);
+  for (const auto& e : fs::directory_iterator(record.parent_path())) CHECK(e.path().extension() != ".tmp");
+  REQUIRE(cli({"addon", "remove", "demo-kit", "full-disk"}).ok());  // with room again, it goes
+  CHECK(addons().size() == 20);
+  fs::remove(record);
+  remove_app("demo");
+}
+
 // ── doctor and the old words (pb#254) ──
 
 TEST_CASE("package doctor: the record against what each handler says is installed; --fix makes them agree", "[cli][addon]") {
@@ -3760,6 +3963,41 @@ TEST_CASE("an add-on of an app's kind, installed for another version of the app:
   CHECK(packages_installed().size() == 1);
   j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
   CHECK(j.dump().find("kit-a went in for") == std::string::npos);  // installed for 0.2.0 now
+  fs::remove_all(kHome);
+}
+
+// pb#537: one installed before 0.6.0 has no note of the version it went in for, and was never said nor installed again
+TEST_CASE("an add-on of an app's kind with no noted version: doctor says it, --fix installs it again and notes it", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path log = handler_app("demo-kit");
+  REQUIRE(cli({"package", "install", "--from", package_folder("tools", kKit).string()}).ok());
+  const fs::path state = kHome / "packages" / "installed.toml";
+  {  // as 0.5.0 recorded it
+    auto t = toml::parse_file(state.string());
+    auto* rows = t["addon"].as_array();
+    REQUIRE(rows);
+    REQUIRE(rows->at(0).as_table()->erase("host_version") == 1);
+    std::ofstream(state) << t << "\n";
+  }
+  auto j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  CHECK_THAT(j.dump(), ContainsSubstring("demo-kit kit-a was installed before Paperboat noted which demo it was for: demo 0.1.6 may not load it"));
+
+  fs::remove(log);
+  const auto r = cli({"package", "doctor", "--fix", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed demo-kit kit-a again for demo 0.1.6\""));
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a --path "));
+  CHECK(record("kit-a")["owner"] == "tools");
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  CHECK(j.dump().find("kit-a was installed before") == std::string::npos);
+  CHECK(slurp(state).find("host_version") != std::string::npos);
+
+  // one doctor found has nothing to be installed again from: never said
+  REQUIRE(cli({"package", "remove", "tools"}).ok());
+  std::ofstream(kHome / "apps" / "demo" / "kits.txt", std::ios::app) << "found\n";
+  REQUIRE(cli({"package", "doctor", "--fix"}).exit_code >= 0);
+  j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
+  CHECK(j.dump().find("noted which demo") == std::string::npos);
   fs::remove_all(kHome);
 }
 
@@ -4247,6 +4485,78 @@ TEST_CASE("addon add --dry-run checks and adds nothing; a killed check says it s
 
 // Natively omc's user scope is the host's ~/.openmodelica/libraries, a folder per name and version, shared with
 // OMEdit. An add records the version that is new in the list, so remove never takes a copy that was there before.
+// pb#477: omc installs a library's dependencies and keeps a folder per version, so nothing else takes them out
+TEST_CASE("removing a runtime's package takes out what its add brought, unless it is yours or was there before", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path host = kHome / "hostlibs", file = kHome / "src" / "dep.runtime.toml";
+  fs::create_directories(host);
+  fs::create_directories(file.parent_path());
+  std::ofstream(host / "Lib 4.1.0").put('\n');  // another tool's copy
+  std::ofstream(host / "Dep 4.1.0").put('\n');
+  const std::string start = "L='" + host.string() + "'; ";
+  std::ofstream(file) << "name = \"deprt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n"
+                         "[packages]\nkind = \"dep-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                      << "start = \"" << start << "\"\nuser_start = \"" << start << "\"\n"
+                      // Lib brings Dep at its own version, as Modelica brings Complex
+                      << "add = 'touch \"$L/{name} 4.0.0\"; '\n"
+                         "add_version = 'touch \"$L/{name} {version}\"; if [ {name} = Lib ]; then touch \"$L/Dep {version}\"; fi; '\n"
+                         "remove = 'rm -f \"$L/{name} \"*; '\nremove_version = 'rm \"$L/{name} {version}\"; '\n"
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/}\"; done; true'\n";
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}).ok());
+  const auto add = [](const std::string& what) {
+    const auto r = cli({"addon", "add", "dep-lib", what}, {}, kNative);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+  };
+  const auto remove = [](const std::string& name) {
+    const auto r = cli({"addon", "remove", "dep-lib", name}, {}, kNative);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return r.stderr_text;
+  };
+
+  add("Lib@4.0.0");
+  CHECK_THAT(remove("Lib"), ContainsSubstring("removed Dep 4.0.0: it came with Lib"));
+  CHECK_FALSE(fs::exists(host / "Dep 4.0.0"));
+  CHECK(fs::exists(host / "Dep 4.1.0"));
+  CHECK(fs::exists(host / "Lib 4.1.0"));
+
+  // switched to another version: what both brought goes when it is removed
+  add("Lib@4.0.0");
+  add("Lib@4.2.0");
+  CHECK(fs::exists(host / "Dep 4.0.0"));  // kept while Lib is: the new version may use it
+  remove("Lib");
+  CHECK_FALSE(fs::exists(host / "Dep 4.0.0"));
+  CHECK_FALSE(fs::exists(host / "Dep 4.2.0"));
+
+  // added by you since: it stays, and is then yours to remove
+  add("Lib@4.0.0");
+  add("Dep@4.0.0");
+  remove("Lib");
+  CHECK(fs::exists(host / "Dep 4.0.0"));
+  remove("Dep");
+  CHECK_FALSE(fs::exists(host / "Dep 4.0.0"));
+
+  // one added since may use it: it stays for that one, whatever goes or is added again first, and goes with the last
+  add("Lib@4.0.0");
+  add("Other@1.0.0");
+  remove("Lib");
+  CHECK(fs::exists(host / "Dep 4.0.0"));
+  add("Lib@4.2.0");  // brings its own
+  remove("Other");
+  CHECK(fs::exists(host / "Dep 4.0.0"));
+  add("Other@1.0.0");
+  add("Lib@4.3.0");  // Other may use what the 4.2.0 brought
+  remove("Lib");
+  CHECK_FALSE(fs::exists(host / "Dep 4.3.0"));
+  CHECK(fs::exists(host / "Dep 4.2.0"));
+  CHECK_THAT(remove("Other"), ContainsSubstring("removed Dep 4.2.0: it came with Other"));
+  CHECK_FALSE(fs::exists(host / "Dep 4.0.0"));
+  CHECK(fs::exists(host / "Dep 4.1.0"));
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("an add records the version it put in, not one the folder already had (pb#257)", "[cli][package-install]") {
   const fs::path host = kHome / "hostlibs", file = kHome / "src" / "multi.runtime.toml";
   fs::create_directories(host);
@@ -5113,7 +5423,9 @@ TEST_CASE("package install: a pin another version two packages hold names both (
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("you have 1 (from own-a, own-b): paperboat package remove own-a, then paperboat package remove own-b"));
   REQUIRE(cli({"package", "remove", "own-a"}, {}, kNative).ok());
-  REQUIRE(cli({"package", "remove", "own-b"}, {}, kNative).ok());
+  r = cli({"package", "remove", "own-b"}, {}, kNative);  // failed once on a Mac, in a run of all these tests
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
@@ -7293,14 +7605,38 @@ TEST_CASE("hub history waits for the lock Malachite's History holds, and takes o
   CHECK(seconds(from) < 5);
   CHECK_FALSE(fs::exists(lock));
 
-  // held by a process that is there, for longer than two minutes: nobody's
+  // older than two minutes, with the pid of a process that started after it was made (this one): its owner's pid, given
+  // again. A day old: in a run of all these tests at once this process is there for more than five minutes
   take(static_cast<long>(::getpid()));
   const timespec old[2] = {{std::time(nullptr) - 300, 0}, {std::time(nullptr) - 300, 0}};
-  REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), old, 0) == 0);
+  const timespec day[2] = {{std::time(nullptr) - 86400, 0}, {std::time(nullptr) - 86400, 0}};
+  REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), day, 0) == 0);
   from = std::chrono::steady_clock::now();
   CHECK(cli({"hub", "history", h.id}).ok());
   CHECK(seconds(from) < 5);
   CHECK_FALSE(fs::exists(lock));
+
+  // older than two minutes, and its owner was there before it (the system's first process, up for longer): it works on, so the
+  // verb waits, and says for whom
+  const auto up = ProcessRunner::run_sync({"/bin/ps", "-o", "etime=", "-p", "1"});
+  if (std::regex_search(up.stdout_text, std::regex(R"(\d[-:]\d\d:\d\d|[1-9]\d:\d\d)"))) {  // an hour, or ten minutes
+    take(1);
+    REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), old, 0) == 0);
+    std::thread done([&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(3000));
+      std::error_code ec;
+      fs::remove_all(lock, ec);
+    });
+    from = std::chrono::steady_clock::now();
+    const auto busy = cli({"hub", "history", h.id, "--json"});
+    const double held = seconds(from);
+    done.join();
+    INFO(busy.stderr_text);
+    REQUIRE(busy.ok());
+    CHECK(held >= 2.8);
+    CHECK_THAT(busy.stderr_text, ContainsSubstring("the hub's history is in use by process 1: waiting for it"));
+    CHECK(json::parse(busy.stdout_text).size() == 1);
+  }
 
   // a restore holds it too, and lets it go (a failed one as well)
   put(h.dir / "a.md", "b\n");
@@ -7433,6 +7769,15 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
       << "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" << h.id << "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" << was << "\"\n";
   put(h.base / "empty-place" / "keep", "");
   fs::remove(h.base / "empty-place" / "keep");
+  // the recent list every app shares: the hub and its files; not a folder beside it whose name only begins the same
+  const std::string there = fs::weakly_canonical(h.base / "empty-place").string();
+  put(kHome / "recent.json", json{{"version", 1},
+                                  {"recent",
+                                   {{{"kind", "file"}, {"path", was + "/notes/a.md"}, {"hub", h.id}, {"app", "malachite"}, {"at", 5}},
+                                    {{"kind", "hub"}, {"path", there}, {"hub", h.id}, {"at", 4}},
+                                    {{"kind", "hub"}, {"path", was}, {"hub", h.id}, {"at", 3}},
+                                    {{"kind", "folder"}, {"path", was + "-2"}, {"at", 2}}}}}
+                                 .dump());
 
   const auto moved = cli({"hub", "move", h.id, (h.base / "empty-place").string(), "--json"});
   INFO(moved.stderr_text);
@@ -7449,6 +7794,21 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
   CHECK(trust_now[0]["path"] == fs::canonical(now).string());
   const toml::table record = toml::parse_file(packages_record.string());
   CHECK(record["package"][0]["hub_path"].value_or(std::string()) == fs::weakly_canonical(now).string());
+  const json recent = json::parse(slurp(kHome / "recent.json"))["recent"];
+  REQUIRE(recent.size() == 3);  // the hub once, though it was opened at both places
+  CHECK(recent[0] == json{{"kind", "file"}, {"path", there + "/notes/a.md"}, {"hub", h.id}, {"app", "malachite"}, {"at", 5}});
+  CHECK(recent[1]["path"] == there);
+  CHECK(recent[2]["path"] == was + "-2");
+
+  // pointed at a place it was moved to by hand; and a recent list that is broken stops no move
+  const fs::path by_hand = h.base / "by-hand", last = h.base / "last";
+  fs::rename(now, by_hand);
+  REQUIRE(cli({"hub", "move", h.id, by_hand.string()}).ok());
+  CHECK(json::parse(slurp(kHome / "recent.json"))["recent"][0]["path"] == fs::weakly_canonical(by_hand).string() + "/notes/a.md");
+  put(kHome / "recent.json", "{broken");
+  CHECK(cli({"hub", "move", h.id, last.string()}).ok());
+  CHECK(slurp(kHome / "recent.json") == "{broken");
+  fs::remove(kHome / "recent.json");
 
   // taking it off the list takes its trust off with it
   REQUIRE(cli({"hub", "remove", h.id}).ok());
@@ -7532,6 +7892,407 @@ TEST_CASE("hub move across disks: copied with dates and modes, checked, then the
   }
 }
 
+// #752: the move went through and the packages' record didn't: it kept the old folder, and the command it said to run was
+// refused as "the folder it is in already"
+TEST_CASE("hub move: the list, the trust and the packages' record follow all together, or the hub stays where it was", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("moveall");
+  put(h.dir / "notes" / "a.md", "a\n");
+  const std::string was = fs::canonical(h.dir).string();
+  const fs::path record = kHome / "packages" / "installed.toml", to = h.base / "moved";
+  put(record, "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" + h.id + "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" + was + "\"\n");
+  const std::string record_before = slurp(record), list_before = slurp(kHome / "hubs.toml");
+  const json trust_before = trusted_hubs();
+  const std::string trust_file_before = slurp(kHome / "trusted-hubs.json");
+  const auto untouched = [&](const fs::path& at) {
+    CHECK(slurp(at / "notes" / "a.md") == "a\n");
+    CHECK_FALSE(fs::exists(to));
+    CHECK(slurp(record) == record_before);
+    CHECK(slurp(kHome / "hubs.toml") == list_before);
+    CHECK(trusted_hubs() == trust_before);
+  };
+
+  // a package command holds the record: nothing moves
+  {
+    const int lock = ::open((kHome / "packages" / "write.lock").c_str(), O_RDWR | O_CREAT, 0644);
+    REQUIRE(lock >= 0);
+    REQUIRE(::flock(lock, LOCK_EX | LOCK_NB) == 0);
+    const auto busy = cli({"hub", "move", h.id, to.string()});
+    ::close(lock);
+    CHECK(busy.exit_code == 1);
+    CHECK_THAT(busy.stderr_text, ContainsSubstring("a package command is running"));
+    untouched(h.dir);
+  }
+
+  // so does the first package command of all, before there is a record: the hub it installs for doesn't move under it
+  {
+    fs::rename(record, record.string() + ".aside");
+    const int lock = ::open((kHome / "packages" / "write.lock").c_str(), O_RDWR | O_CREAT, 0644);
+    REQUIRE(lock >= 0);
+    REQUIRE(::flock(lock, LOCK_EX | LOCK_NB) == 0);
+    const auto busy = cli({"hub", "move", h.id, to.string()});
+    ::close(lock);
+    fs::rename(record.string() + ".aside", record);
+    CHECK(busy.exit_code == 1);
+    CHECK_THAT(busy.stderr_text, ContainsSubstring("a package command is running"));
+    untouched(h.dir);
+  }
+
+  // and a package command waits for a move, which it names: this one stands still at the list of hubs, held here
+  {
+    const fs::path list_lock = kHome / "hubs.lock";
+    fs::create_directory(list_lock);
+    put(list_lock / "pid", std::to_string(::getpid()));
+    ProcessResult moved, refused;
+    std::thread move([&] { moved = cli({"hub", "move", h.id, to.string()}); });
+    for (int i = 0; i < 1000 && !fs::exists(to); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    refused = cli({"package", "remove", "p"});
+    fs::remove_all(list_lock);
+    move.join();
+    INFO(moved.stderr_text << refused.stderr_text);
+    CHECK(moved.ok());
+    CHECK(refused.exit_code == 2);
+    CHECK_THAT(refused.stderr_text, ContainsSubstring("paperboat hub move Furuta Lab is running"));
+    CHECK(slurp(kHome / "packages" / "write.lock").empty());
+    REQUIRE(cli({"hub", "move", h.id, was}).ok());
+    CHECK(slurp(kHome / "hubs.toml") == list_before);
+    put(record, record_before);
+    put(kHome / "trusted-hubs.json", trust_file_before);
+  }
+
+  // the list fails last, when the trust and the record say the new folder already (a folder is in its place, so the hub is
+  // named by its own): they say the old one again
+  {
+    fs::rename(kHome / "hubs.toml", kHome / "hubs.aside");
+    fs::create_directory(kHome / "hubs.toml");
+    for (const bool other_disk : {false, true}) {
+      INFO("another disk: " << other_disk);
+      std::vector<std::pair<std::string, std::string>> env;
+      if (other_disk) env.emplace_back("PAPERBOAT_TEST_EXDEV", "1");
+      const auto failed = cli({"hub", "move", was, to.string()}, {}, env);
+      CHECK(failed.exit_code == 1);
+      CHECK_THAT(failed.stderr_text, ContainsSubstring("it stays where it was"));
+      CHECK(slurp(h.dir / "notes" / "a.md") == "a\n");
+      CHECK_FALSE(fs::exists(to));
+      CHECK(trusted_hubs()[0]["path"] == was);
+      CHECK(toml::parse_file(record.string())["package"][0]["hub_path"].value_or(std::string()) == was);
+    }
+    fs::remove(kHome / "hubs.toml");
+    fs::rename(kHome / "hubs.aside", kHome / "hubs.toml");
+    put(record, record_before);
+    put(kHome / "trusted-hubs.json", trust_file_before);
+  }
+
+  // a name the list can't hold is refused before anything is copied
+  const auto bytes = cli({"hub", "move", h.id, h.base.string() + "/l\xe9"
+                                                                 "b"},
+                         {}, {{"PAPERBOAT_TEST_EXDEV", "1"}});
+  CHECK(bytes.exit_code == 2);
+  CHECK_THAT(bytes.stderr_text, ContainsSubstring("isn't UTF-8 text") && !ContainsSubstring("couldn't be moved"));
+  untouched(h.dir);
+
+  // a record that can't be written once the folder has moved (read-only; root writes it anyway): the folder goes back, or
+  // the copy made on another disk goes, and the original is there
+  if (::geteuid() != 0) {
+    fs::permissions(record, fs::perms::owner_read);
+    for (const bool other_disk : {false, true}) {
+      INFO("another disk: " << other_disk);
+      std::vector<std::pair<std::string, std::string>> env;
+      if (other_disk) env.emplace_back("PAPERBOAT_TEST_EXDEV", "1");
+      const auto failed = cli({"hub", "move", h.id, to.string()}, {}, env);
+      CHECK(failed.exit_code == 1);
+      CHECK_THAT(failed.stderr_text, ContainsSubstring("installed.toml is read-only"));
+      CHECK_THAT(failed.stderr_text, ContainsSubstring("it stays where it was"));
+      untouched(h.dir);
+    }
+
+    // moved by hand, then pointed at: the same, and the same command does it once the record can be written
+    fs::rename(h.dir, to);
+    const auto failed = cli({"hub", "move", h.id, to.string()});
+    CHECK(failed.exit_code == 1);
+    CHECK(slurp(kHome / "hubs.toml") == list_before);
+    CHECK(trusted_hubs() == trust_before);
+    fs::permissions(record, fs::perms::owner_read | fs::perms::owner_write);
+  } else {
+    fs::rename(h.dir, to);
+  }
+  const auto found = cli({"hub", "move", h.id, to.string()});
+  INFO(found.stderr_text);
+  REQUIRE(found.ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["path"] == fs::weakly_canonical(to).string());
+  CHECK(trusted_hubs()[0]["path"] == fs::canonical(to).string());
+  CHECK(toml::parse_file(record.string())["package"][0]["hub_path"].value_or(std::string()) == fs::weakly_canonical(to).string());
+  fs::remove(record);
+}
+
+// The notes left in $PAPERBOAT_HOME/hubs/<id>/ of commands that were stopped
+std::vector<std::string> notes_of(const HubFx& h) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(kHome / "hubs" / h.id, ec))
+    if (const std::string n = e.path().filename().string(); n.ends_with(".json")) out.push_back(n);
+  return out;
+}
+
+TEST_CASE("a hub move that was killed: the next command says where the hub is, and only a copy that holds nothing else goes", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("killed");
+  put(h.dir / "notes" / "a.md", "a\n");
+  put(h.dir / "big.txt", std::string(3 << 20, 'a'));
+  const fs::path base = fs::canonical(h.base), from = base / "lab", to = base / "moved";
+  const auto listed = [] { return json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["path"].get<std::string>(); };
+  const auto copies = [&] {
+    std::vector<fs::path> out;
+    for (const auto& e : fs::directory_iterator(base))
+      if (e.path().filename().string().starts_with(".moved.moving-")) out.push_back(e.path());
+    return out;
+  };
+  // a file past the limit ends the process (SIGXFSZ), in the middle of the copy to another disk
+  const auto killed = [&] {
+    const auto r = cli_sh(R"(ulimit -c 0; ulimit -f 1024; PAPERBOAT_TEST_EXDEV=1; export PAPERBOAT_TEST_EXDEV; exec "$1" hub move "$2" "$3")", {h.id, to.string()});
+    CHECK_FALSE(r.ok());
+    REQUIRE(copies().size() == 1);
+    REQUIRE(notes_of(h).size() == 1);
+  };
+  const auto whole = [&](const fs::path& at) {
+    CHECK(slurp(at / "notes" / "a.md") == "a\n");
+    CHECK(slurp(at / "big.txt").size() == 3u << 20);
+    CHECK(listed() == at.string());
+  };
+  const auto silent = [&] {
+    CHECK(cli({"hub", "list"}).stderr_text.empty());
+    CHECK(notes_of(h).empty());
+  };
+
+  // the unfinished copy goes; an app that reads --json shows nothing, so that run leaves it to the next command
+  killed();
+  CHECK(cli({"hub", "list", "--json"}).stderr_text.empty());
+  REQUIRE(copies().size() == 1);
+  const auto said = cli({"hub", "list"});
+  CHECK(said.ok());
+  CHECK_THAT(said.stderr_text, ContainsSubstring("a move of Furuta Lab was stopped part way") && ContainsSubstring("the copy that was being made is removed"));
+  CHECK(copies().empty());
+  whole(from);
+  silent();
+
+  // with a file in it that the hub hasn't, it stays, and is named
+  killed();
+  const fs::path copy = copies()[0];
+  put(copy / "notes" / "mine.md", "mine\n");
+  const auto kept = cli({"hub", "show", h.id});
+  CHECK(kept.ok());
+  CHECK_THAT(kept.stderr_text, ContainsSubstring(copy.filename().string()) && ContainsSubstring("remove it by hand"));
+  CHECK(slurp(copy / "notes" / "mine.md") == "mine\n");
+  whole(from);
+  silent();
+  fs::remove_all(copy);
+
+  // stopped later than a limit can stop it: the note, and what is there then
+  const auto note = [&] {
+    put(kHome / "hubs" / h.id / "move-1.json",
+        json{{"id", h.id}, {"hub", h.id}, {"name", h.name}, {"from", from.string()}, {"to", to.string()}, {"copy", (base / ".moved.moving-1").string()}}.dump());
+  };
+  const auto copied = [&] { REQUIRE(cli_sh(R"(cp -a "$2" "$3")", {from.string(), to.string()}).ok()); };
+  // the whole copy is in place, and the packages' record and the trust name it already
+  const fs::path record = kHome / "packages" / "installed.toml";
+  put(record, "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" + h.id + "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" + to.string() + "\"\n");
+  json trust = json::parse(slurp(kHome / "trusted-hubs.json"));
+  trust["hubs"][0]["path"] = to.string();
+  put(kHome / "trusted-hubs.json", trust.dump());
+  copied();
+  note();
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("the copy that was being made is removed"));
+  CHECK_FALSE(fs::exists(to));
+  whole(from);
+  CHECK(trusted_hubs()[0]["path"] == from.string());
+  CHECK(toml::parse_file(record.string())["package"][0]["hub_path"].value_or(std::string()) == from.string());
+  fs::remove(record);
+  silent();
+
+  // the same, and one of the two has changed since: both stay
+  copied();
+  put(to / "notes" / "a.md", "b\n");
+  note();
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("a copy that isn't the same"));
+  CHECK(slurp(to / "notes" / "a.md") == "b\n");
+  whole(from);
+  silent();
+  fs::remove_all(to);
+
+  // a link to the hub in the copy's place is the hub, no copy of it
+  fs::create_directory_symlink(from, to);
+  note();
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("remove it by hand"));
+  whole(from);
+  silent();
+  fs::remove(to);
+
+  // the folder has moved and the list doesn't say so yet: it is said until the hub is pointed at it
+  fs::rename(from, to);
+  note();
+  const std::string point = "paperboat hub move " + h.id + " " + to.string();
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring(point));
+  CHECK_THAT(cli({"hub", "show", h.id}).stderr_text, ContainsSubstring(point));
+  REQUIRE(cli({"hub", "move", h.id, to.string()}).ok());
+  whole(to);
+
+  // the list says the new folder, and the original isn't gone: it is named, and stays
+  put(from / "notes" / "a.md", "a\n");
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("/lab is its old folder"));
+  CHECK(slurp(from / "notes" / "a.md") == "a\n");
+  whole(to);
+  silent();
+}
+
+TEST_CASE("a hub restore that was killed: the next command clears what it left and says how to finish it or go back", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("killedback");
+  const std::string big(3 << 20, 'a');
+  put(h.dir / "a note.md", "one\n");
+  put(h.dir / "big.txt", big);
+  const std::string v1 = save_version(h, "One");
+  put(h.dir / "a note.md", "two\n");
+  put(h.dir / "big.txt", "small\n");
+  const auto temporary = [&] {
+    std::vector<fs::path> out;
+    for (const auto& e : fs::directory_iterator(h.dir))
+      if (e.path().extension() == ".tmp") out.push_back(e.path());
+    return out;
+  };
+  const auto killed = [&] {
+    const auto r = cli_sh(R"(ulimit -c 0; ulimit -f 1024; exec "$1" hub restore "$2" "$3")", {h.id, v1});
+    CHECK_FALSE(r.ok());
+    REQUIRE(notes_of(h).size() == 1);
+    REQUIRE(temporary().size() == 1);
+    CHECK(slurp(h.dir / "a note.md") == "one\n");
+    CHECK(slurp(h.dir / "big.txt") == "small\n");
+  };
+
+  killed();
+  const fs::path git = kHome / "hubs" / h.id / "git";
+  put(git / "index.lock", "");  // as a Git that was killed with it leaves
+  const fs::path mine = h.dir / "mine.md.4242.tmp";
+  put(mine, "mine\n");
+  const std::string before = trimmed(hub_git(h, {"rev-parse", "--short=12", "HEAD"}).stdout_text);
+  const auto said = cli({"hub", "history", h.id});
+  INFO(said.stderr_text);
+  CHECK(said.ok());
+  const std::string again = "paperboat hub restore " + h.id + " ";
+  CHECK_THAT(said.stderr_text, ContainsSubstring("a restore of Furuta Lab from " + v1 + " was stopped part way") && ContainsSubstring(again + v1 + " finishes it") && ContainsSubstring(again + before + " goes back"));
+  CHECK(temporary() == std::vector<fs::path>{mine});
+  CHECK_FALSE(fs::exists(git / "index.lock"));
+  CHECK(notes_of(h).empty());
+  CHECK(cli({"hub", "history", h.id}).stderr_text.empty());
+
+  // both work
+  REQUIRE(cli({"hub", "restore", h.id, before}).ok());
+  CHECK(slurp(h.dir / "a note.md") == "two\n");
+  REQUIRE(cli({"hub", "restore", h.id, v1}).ok());
+  CHECK(slurp(h.dir / "a note.md") == "one\n");
+  CHECK(slurp(h.dir / "big.txt") == big);
+  CHECK(notes_of(h).empty());
+
+  // a temporary file with something else in it is not the restore's
+  fs::remove(mine);
+  put(h.dir / "a note.md", "two\n");
+  put(h.dir / "big.txt", "small\n");
+  killed();
+  put(temporary()[0], "mine too\n");
+  CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("was stopped part way"));
+  CHECK(temporary().size() == 1);
+}
+
+TEST_CASE("hub history where there is no Git: no versions, and nothing is made or waited for", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("nogit");
+  const fs::path none = h.base / "none";
+  fs::create_directory(none);
+  const auto history = cli({"hub", "history", h.id}, {}, {{"PATH", none.string()}});
+  INFO(history.stderr_text);
+  CHECK(history.ok());
+  CHECK_THAT(history.stdout_text, ContainsSubstring("has no versions yet"));
+  CHECK_FALSE(fs::exists(kHome / "hubs" / h.id));
+}
+
+TEST_CASE("a hub is moved or restored by one command at a time", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("onlyone");
+  put(h.dir / "a.md", "one\n");
+  const std::string v1 = save_version(h, "One");
+  put(h.dir / "a.md", "two\n");
+  const fs::path to = h.base / "moved";
+  // the note of a restore that works, held as the restore holds it
+  const fs::path note = kHome / "hubs" / h.id / "restore-1.json";
+  put(note, "{}");
+  const int works = ::open(note.c_str(), O_RDWR | O_CLOEXEC);
+  REQUIRE(works >= 0);
+  REQUIRE(::flock(works, LOCK_EX | LOCK_NB) == 0);
+  for (const std::vector<std::string>& second : {std::vector<std::string>{"hub", "move", h.id, to.string()}, {"hub", "restore", h.id, v1}}) {
+    const auto refused = cli(second);
+    CHECK(refused.exit_code == 1);
+    CHECK_THAT(refused.stderr_text, ContainsSubstring("Furuta Lab is being restored by process 1"));
+  }
+  CHECK_FALSE(fs::exists(to));
+  CHECK(slurp(h.dir / "a.md") == "two\n");
+  CHECK(notes_of(h) == std::vector<std::string>{"restore-1.json"});
+  ::close(works);
+  fs::remove(note);
+  REQUIRE(cli({"hub", "restore", h.id, v1}).ok());
+  REQUIRE(cli({"hub", "move", h.id, to.string()}).ok());
+  CHECK(slurp(to / "a.md") == "one\n");
+  CHECK(notes_of(h).empty());
+}
+
+// the folder has moved, the list can't be written and the folder can't go back: what is said to type works, spaces and all
+TEST_CASE("hub move: the command that points to a hub which couldn't go back works as it is printed", "[cli][hub-cli][hub-safe]") {
+  if (::geteuid() == 0) SKIP("root writes a read-only folder");
+  const HubSlate slate;
+  const HubFx h = make_hub("noback");
+  const fs::path to = h.base / "a new place" / "lab", shut = h.base / "shut", list_lock = kHome / "hubs.lock";
+  fs::create_directory(shut);
+  REQUIRE(cli({"hub", "move", h.id, (shut / "lab").string()}).ok());
+  // the move stands still at the list of hubs, held here, while its old place and the list are made read-only
+  fs::create_directory(list_lock);
+  put(list_lock / "pid", std::to_string(::getpid()));
+  ProcessResult moved;
+  std::thread move([&] { moved = cli({"hub", "move", h.id, to.string()}); });
+  for (int i = 0; i < 1000 && !fs::exists(to); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  fs::permissions(shut, fs::perms::owner_read | fs::perms::owner_exec);
+  fs::permissions(kHome / "hubs.toml", fs::perms::owner_read);
+  fs::remove_all(list_lock);
+  move.join();
+  fs::permissions(shut, fs::perms::owner_all);
+  fs::permissions(kHome / "hubs.toml", fs::perms::owner_read | fs::perms::owner_write);
+  INFO(moved.stderr_text);
+  CHECK(moved.exit_code == 1);
+  std::smatch m;
+  const std::string said = moved.stderr_text;
+  REQUIRE(std::regex_search(said, m, std::regex("· paperboat (hub move .*) points to it")));
+  REQUIRE(cli_sh(R"(eval "\"\$1\" $2")", {m[1].str()}).ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["path"] == fs::weakly_canonical(to).string());
+}
+
+TEST_CASE("hub move across disks: what is saved in the original after the copy was checked is not removed with it", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("lateedit");
+  put(h.dir / "notes" / "a.md", "a\n");
+  const fs::path to = h.base / "moved", list_lock = kHome / "hubs.lock";
+  // the move stands still at the list of hubs, held here: the copy is checked and in place
+  fs::create_directory(list_lock);
+  put(list_lock / "pid", std::to_string(::getpid()));
+  ProcessResult moved;
+  std::thread move([&] { moved = cli({"hub", "move", h.id, to.string()}, {}, {{"PAPERBOAT_TEST_EXDEV", "1"}}); });
+  for (int i = 0; i < 1000 && !fs::exists(to); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  put(h.dir / "notes" / "new.md", "new\n");
+  fs::remove_all(list_lock);
+  move.join();
+  INFO(moved.stderr_text);
+  CHECK(moved.ok());
+  CHECK_THAT(moved.stderr_text, ContainsSubstring("changed while it was copied") && ContainsSubstring("so it stays"));
+  CHECK(slurp(h.dir / "notes" / "new.md") == "new\n");
+  CHECK(slurp(to / "notes" / "a.md") == "a\n");
+}
+
 TEST_CASE("hub files are written whole or not at all: a write that fails leaves the old file as it was", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("failwrite");
@@ -7578,6 +8339,24 @@ TEST_CASE("hub files are written whole or not at all: a write that fails leaves 
     fs::permissions(toml_file, fs::perms::owner_read | fs::perms::owner_write);
   }
 }
+
+#ifdef PAPERBOAT_TEST_NO_FOLDER_SYNC
+// #752: the file is in place once it is renamed over the old one: a folder that can't be synced then is not a failed save
+TEST_CASE("a saved file is not said to have failed when its folder can't be synced afterwards", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("nofoldersync");
+  const std::vector<std::pair<std::string, std::string>> broken = {{"LD_PRELOAD", PAPERBOAT_TEST_NO_FOLDER_SYNC}};
+  const auto r = cli({"hub", "rename", h.id, "Pendulum"}, {}, broken);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["name"] == "Pendulum");
+  const auto set = cli({"settings", "set", R"({"scale": 1.5})"}, {}, broken);
+  INFO(set.stderr_text);
+  CHECK(set.ok());
+  CHECK(json::parse(cli({"settings"}).stdout_text)["scale"] == 1.5);
+  fs::remove(kHome / "settings.json");
+}
+#endif
 
 TEST_CASE("hub rename and config: a value is written as typed, or refused in words", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
@@ -7781,6 +8560,43 @@ TEST_CASE("a hub.toml that isn't strict TOML but Malachite reads is read, and sa
   CHECK_FALSE(json::parse(cli({"hub", "show", "hlenient", "--json"}).stdout_text).contains("notice"));
 }
 
+TEST_CASE("hub list --no-counts reads no hub's files; a list or a hub that shows counts still has them", "[cli][hub-cli]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("counted", "Furuta Lab");
+  const HubFx other = make_hub("other", "Pendulum Bench");
+  put(h.dir / "fine.md", "x\n");
+  put(h.dir / "fine (conflicted copy).md", "x\n");
+
+  const auto quick = cli({"hub", "list", "--json", "--no-counts"});
+  INFO(quick.stderr_text);
+  REQUIRE(quick.ok());
+  const json q = json::parse(quick.stdout_text);
+  REQUIRE(q.size() == 2);
+  for (const auto& one : q) {
+    CHECK_FALSE(one.contains("notes"));
+    CHECK_FALSE(one.contains("conflicts"));
+    CHECK(one.contains("trusted"));  // what hub.toml and the list say is all there
+  }
+
+  const json full = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  const json& counted = full[0]["id"] == h.id ? full[0] : full[1];
+  CHECK(counted["notes"] == 2);
+  CHECK(counted["conflicts"].size() == 1);
+  CHECK_THAT(cli({"hub", "list"}).stdout_text, ContainsSubstring("1 conflict copy"));
+
+  // one hub named: its counts are read, as before
+  CHECK(json::parse(cli({"hub", "show", h.id, "--json"}).stdout_text)["conflicts"].size() == 1);
+  const json removal = json::parse(cli({"hub", "remove", h.id, "--dry-run", "--json"}).stdout_text);
+  CHECK(removal["hub"]["notes"] == 2);
+  CHECK(removal["hub"]["conflicts"].size() == 1);
+  const json renamed = json::parse(cli({"hub", "rename", h.id, "Furuta Rig", "--json"}).stdout_text);
+  CHECK(renamed["notes"] == 2);
+  CHECK(renamed["conflicts"].size() == 1);
+  const json moved = json::parse(cli({"hub", "move", h.id, (h.base / "moved").string(), "--json"}).stdout_text);
+  CHECK(moved["notes"] == 2);
+  CHECK(moved["conflicts"].size() == 1);
+}
+
 TEST_CASE("a registered folder that is there and has no hub settings isn't a hub; one that is gone is missing", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx old = make_hub("old-name", "Old Lab");    // a hub made before the settings moved to .paperboat/
@@ -7979,6 +8795,32 @@ TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-o
   REQUIRE(cli({"hub", "add", moved.string()}).ok());
   CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text).size() == 1);
   REQUIRE(cli({"hub", "remove", made["id"].get<std::string>()}).ok());
+}
+
+// The one rule of `ignore`: the table Malachite's ignoreTest and @paperboat/client's hubIgnoreTest are held to as well
+TEST_CASE("hub show leaves out what tests/data/hub-ignore.json says each ignore pattern does", "[cli][hub-cli]") {
+  std::ifstream in(fs::path(PAPERBOAT_SOURCE_DIR) / "tests" / "data" / "hub-ignore.json");
+  const json table = json::parse(in);
+  const fs::path base = kHome / "hub-ignore";
+  std::error_code ec;
+  fs::remove_all(base, ec);
+  int n = 0;
+  for (const auto& c : table["cases"]) {
+    const std::string patterns = c["patterns"].get<std::string>(), path = c["path"].get<std::string>();
+    INFO(c["why"].get<std::string>() << ": " << patterns << " · " << path);
+    const fs::path hub = base / std::to_string(n++);
+    fs::create_directories(hub / ".paperboat");
+    std::ofstream(hub / ".paperboat" / "hub.toml") << "id = \"hignore\"\nname = \"Furuta Lab\"\nignore = " << c["patterns"].dump() << "\n";
+    fs::create_directories((hub / path).parent_path());
+    std::ofstream(hub / path) << "x";
+    const auto shown = cli({"hub", "show", hub.string(), "--json"});
+    INFO(shown.stderr_text);
+    REQUIRE(shown.ok());
+    const json overview = json::parse(shown.stdout_text);
+    std::vector<std::string> counted;
+    for (const auto& row : overview["recent"]) counted.push_back(row["path"].get<std::string>());
+    CHECK(counted == (c["leftOut"].get<bool>() ? std::vector<std::string>{} : std::vector<std::string>{path}));
+  }
 }
 
 // tests/data/hub-overview.json: one small hub and its overview, kept equal by this command, @paperboat/client's fallback
@@ -8204,6 +9046,18 @@ TEST_CASE("a command that changes packages while another one does is refused, na
       CHECK(r.exit_code != 2);
       CHECK_THAT(r.stderr_text, !ContainsSubstring("is running"));
     }
+    // the package is in the list all along, said to be updating, though no record has it while the new version goes in;
+    // and a dry run of every update names the command that has it (pb#360)
+    const std::string from = step == "removing" ? "1.0.0" : "1.1.0", to = step == "removing" ? "1.1.0" : "1.2.0";
+    CHECK_THAT(cli({"package", "list"}).stdout_text, ContainsSubstring("upbusy") && ContainsSubstring(from + " → " + to + ", updating now"));
+    const auto rows = json::parse(cli({"package", "list", "--json"}).stdout_text);
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0]["name"] == "upbusy");
+    CHECK(rows[0]["version"] == from);
+    CHECK(rows[0].value("updating", "") == to);
+    const auto dry = cli({"package", "update", "--dry-run"});
+    CHECK(dry.ok());
+    CHECK_THAT(dry.stderr_text, ContainsSubstring(running));
     std::ofstream(go) << "";
     const auto r = update.get();
     INFO(r.stderr_text);
@@ -8213,6 +9067,7 @@ TEST_CASE("a command that changes packages while another one does is refused, na
   const auto pk = json::parse(cli({"package", "list", "--json"}).stdout_text);
   REQUIRE(pk.size() == 1);
   CHECK(pk[0]["version"] == "1.2.0");
+  CHECK_FALSE(pk[0].contains("updating"));
   CHECK(record("kit-a")["owner"] == "upbusy");
   CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
   // a lock file no one holds (its holder died) blocks nothing
@@ -8267,6 +9122,7 @@ TEST_CASE("doctor reports a package whose add-ons aren't recorded, and a loose a
   CHECK_THAT(all, ContainsSubstring("upasks 1.0.0 asks for demo-kit kit-a, which isn't recorded as its"));
   CHECK_THAT(all, ContainsSubstring("julia-package Crayons 4.1.1 is loose, but upasks 1.0.0 asks for it at 4.1.0"));
   CHECK_THAT(all, ContainsSubstring("paperboat package remove upasks, then install it again"));
+  CHECK_THAT(all, ContainsSubstring("asks for it at 4.1.0 · paperboat addon remove julia-package Crayons, then paperboat package remove upasks"));
   fs::remove(installed);  // the julia record has no runtime behind it here (a runtime's add-ons need paperboatd)
   fs::remove_all(kHome / "packages" / "src" / "upasks");
   remove_app("demo");
@@ -8382,6 +9238,10 @@ TEST_CASE("an update killed while the old version is half removed is finished an
   CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall c"));
   CHECK(record("b")["owner"] == "loose");
   CHECK(record("c").is_null());
+  // doctor says the cut-short update, not also that the package lacks what the update had taken out (pb#360)
+  const std::string said = cli({"package", "doctor", "--json"}).stdout_text;
+  CHECK_THAT(said, ContainsSubstring("rk2"));
+  CHECK_THAT(said, !ContainsSubstring("which isn't recorded as its"));
 
   const auto r = cli({"package", "list", "--json"});
   INFO(r.stderr_text);
@@ -9828,7 +10688,7 @@ TEST_CASE("index files aren't left behind: a serial that can't be recorded says 
   fs::create_directories(serials);
   const auto r = cli({"package", "search", "control", "--json"});
   CHECK(lists_control(r));
-  CHECK_THAT(r.stderr_text, said && ContainsSubstring("can't write " + serials.string() + ": Is a directory"));
+  CHECK_THAT(r.stderr_text, said && ContainsSubstring("can't write " + serials.string() + ": is a directory"));
   CHECK_THAT(cli({"index", "list"}).stderr_text, said);
   CHECK_THAT(cli({"index", "update", "leftover"}).stderr_text, said);
   CHECK(temps() == std::vector<std::string>{});
@@ -9842,7 +10702,7 @@ TEST_CASE("index files aren't left behind: a serial that can't be recorded says 
       ~ReadOnly() { fs::permissions(kHome, was); }
     } read_only;
     for (const auto& args : {std::vector<std::string>{"package", "search", "control", "--json"}, {"index", "list"}})
-      CHECK_THAT(cli(args).stderr_text, said && ContainsSubstring("Permission denied") && !ContainsSubstring("cannot rename"));
+      CHECK_THAT(cli(args).stderr_text, said && ContainsSubstring("permission is denied") && !ContainsSubstring("cannot rename"));
   }
 
   // what a fetch killed before its swap leaves: the next fetch takes it away
@@ -10156,6 +11016,24 @@ TEST_CASE("toolkit list: base, then the indexes' toolkit packages, with needs, b
   CHECK(std::ranges::all_of(t, [](const json& k) { return k.contains("commits"); }));
 }
 
+TEST_CASE("the platform names no app for toolkits and hub examples: apps.toml and the example do", "[cli][index]") {
+  const fs::path data = kHome / "data", repo = kHome / "examples-src";
+  fs::create_directories(data);
+  fs::create_directories(repo / "hubs" / "lab");
+  std::ofstream(data / "indexes.toml") << "";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"bench\"\nlabel = \"Bench\"\nlaunch = \"bin/serve\"\nport = 47222\nhosts = [\"toolkit\"]\n";
+  std::ofstream(repo / "golden.py") << "";
+  std::ofstream(repo / "hubs" / "lab" / "example.toml") << "kind = \"hub\"\napp = \"bench\"\nname = \"Lab\"\n";
+  const auto kits = cli({"toolkit", "list"}, data);
+  INFO(kits.stderr_text);
+  CHECK_THAT(kits.stdout_text, ContainsSubstring("Toolkits install into Bench, which isn't installed yet."));
+  const auto listed = json::parse(cli({"example", "list", "--json"}, data, {{"PAPERBOAT_EXAMPLES_DIR", repo.string()}}).stdout_text);
+  REQUIRE(listed.size() == 1);
+  CHECK(listed[0]["app"] == "bench");
+  fs::remove_all(repo);
+  fs::remove_all(data);
+}
+
 TEST_CASE("toolkit list: with no index ever fetched, base and the toolkits installed, and it says why", "[cli][index]") {
   const fs::path data = kHome / "data";
   fs::create_directories(data);
@@ -10315,6 +11193,31 @@ TEST_CASE("packages.changed and packages.failed reach a subscriber, from the CLI
   // the daemon checks what it relays
   CHECK_THROWS(c.call("packages.changed", {{"kinds", "demo-kit"}}));
   CHECK_THROWS(c.call("packages.failed", {{"package", "x"}}));
+  CHECK(cli({"daemon", "stop"}).ok());
+  remove_app("demo");
+  fs::remove_all(kHome);
+}
+
+// pb#360: refused because another command is changing packages, which only its own terminal heard of
+TEST_CASE("a command refused while another changes packages sends packages.failed too", "[cli][package-events]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("tools", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "native"}}).ok());  // starts paperboatd
+  Listener l(kHome / "run" / "control.sock");
+
+  const fs::path go = kHome / "go-remove", lock = kHome / "packages" / "write.lock";
+  auto remove = std::async(std::launch::async, [&] { return cli({"package", "remove", "tools"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "remove:" + go.string()}}); });
+  for (int i = 0; i < 200 && slurp(lock).find("package remove") == std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  CHECK(cli({"addon", "add", "demo-kit", "kit-b"}, {}, {{"PAPERBOAT_FROM", "launcher"}}).exit_code == 2);
+  const json e = l.next();
+  std::ofstream(go) << "";  // whatever it sent, the remove is let go before anything is checked
+  CHECK(remove.get().ok());
+  REQUIRE(e.is_object());
+  CHECK(e["event"] == "packages.failed");
+  CHECK(e["package"] == "kit-b");
+  CHECK_THAT(e["why"].get<std::string>(), ContainsSubstring("paperboat package remove tools is running"));
+  CHECK(e["from"] == "launcher");
   CHECK(cli({"daemon", "stop"}).ok());
   remove_app("demo");
   fs::remove_all(kHome);
@@ -10660,7 +11563,33 @@ TEST_CASE("every message the CLI says is in its catalogue, and its {values} fill
   CHECK(said::words("paperboat.msg.no-session", {{"session", "julix-8080"}}) == "no session named julix-8080; paperboat session list shows them");
   CHECK(said::words("paperboat.msg.no-session") == "no session named {session}; paperboat session list shows them");  // a miss shows
   CHECK_THROWS(said::words("paperboat.msg.no-such-message"));
+  // the library says it itself in events, paperboatd from the catalogue: the same words
+  CHECK(said::words("paperboat.msg.not-on-path", {{"program", "pasta"}}) == NotOnPath("pasta", "").what());
 }
+
+#ifdef __linux__
+// #388: a Mac's podman runs in a machine, whose PATH is its own
+TEST_CASE("paperboatd says which program podman didn't find on its PATH, and what to do", "[cli]") {
+  const fs::path bin = kHome / "bare-podman";
+  fs::create_directories(bin);
+  std::ofstream(bin / "podman") << "#!/bin/sh\n"
+                                   "case \"$1\" in\n"
+                                   "  info) echo '{\"host\":{\"security\":{}},\"version\":{}}' ;;\n"
+                                   "  run) echo 'exec: \"pasta\": executable file not found in $PATH' >&2; exit 127 ;;\n"
+                                   "  ps) echo '[]' ;;\n"
+                                   "esac\n";
+  fs::permissions(bin / "podman", fs::perms::owner_all);
+  const std::string path = std::getenv("PATH");
+  const auto r = cli({"package", "list", "julia", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "podman"}, {"PATH", bin.string() + ":" + path}});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  auto e = json::parse(r.stdout_text);
+  CHECK(e["error"] == "paperboatd didn't find pasta on its PATH: run `paperboat daemon stop`, then try again");
+  CHECK(e["msg"] == "paperboat.msg.not-on-path");
+  CHECK(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+}
+#endif
 
 // ── apps through the index (P9 PR 4, pb#261): an app is a package; its app.toml beside the entry ──
 
@@ -10897,8 +11826,9 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
   auto r = make();
   INFO(out_of(r));
   REQUIRE(r.ok());
-  const fs::path at = idx / "packages" / "demoapp" / "1.0.0";
+  const fs::path at = idx / "packages-2" / "demoapp" / "1.0.0";
   CHECK(slurp(at / "app.toml") == slurp(rel / "app.toml"));
+  CHECK_FALSE(fs::exists(idx / "packages" / "demoapp"));
   r = check_index(idx);
   INFO(out_of(r));
   CHECK(r.ok());
@@ -10910,14 +11840,14 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
   CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp"));
 
   // an app.toml paperboat refuses: said, and nothing written
-  fs::remove_all(idx / "packages");
+  fs::remove_all(idx / "packages-2");
   std::ofstream(rel / "app.toml", std::ios::app) << "colour = \"teal\"\n";
   publish(release + "demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
   publish(release + "demoapp-1.0.0-darwin-arm64.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
   r = make();
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("colour"));
-  CHECK_FALSE(fs::exists(idx / "packages"));
+  CHECK_FALSE(fs::exists(idx / "packages-2"));
   fs::remove_all(kHome);
 }
 

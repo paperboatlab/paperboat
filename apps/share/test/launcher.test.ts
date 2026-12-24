@@ -218,6 +218,20 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
   assert.equal(JSON.parse(execText).result.version, '0.11.0');
 });
 
+test('a guest is told which command failed, and nothing of the server it failed on', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'pb-share-fails-'));
+  t.after(() => rmSync(base, {recursive: true, force: true}));
+  const bin = join(base, 'paperboat');
+  writeFileSync(bin, '#!/bin/sh\necho "paperboat: cannot read /srv/Ada Lovelace/hub.toml" >&2\nexit 2\n', {mode: 0o755});
+  const hub = {id: 'h1', name: 'Furuta Lab', base: '/h/h1', ports: {malachite: 1}, token: 't', apps: []};
+  for (const at of [bin, join(base, 'gone')]) // it fails, and it can't start
+    assert.deepEqual(await createLauncherService(hub, {root: '/srv/hubs/furuta', bin: at}).consoleExec({argv: ['hub', 'show']}), {
+      ok: false,
+      status: 500,
+      error: 'paperboat hub show failed on the server',
+    });
+});
+
 // What the CLI answers is the host's own view of the hub (its folder as `path`, `shown` and `locationLabel`): a fake that returns
 // what this test wants can't show a leak, so this one runs the real `paperboat` (PAPERBOAT_BIN, else build/paperboat) in a home of its own.
 const realCli = process.env.PAPERBOAT_BIN || new URL('../../../build/paperboat', import.meta.url).pathname;

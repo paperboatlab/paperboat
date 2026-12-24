@@ -88,6 +88,11 @@ bool RuntimeClient::read_frame(json& out) {
   };
   std::uint32_t n = 0;
   if (!exact(&n, 4)) return false;
+  // a runtime that says more is broken: its frame is never read, nor anything after it (as simplicial#723)
+  if (n > 256U << 20) {
+    ::shutdown(fd_, SHUT_RDWR);
+    throw RuntimeError("Protocol", "the runtime sent a frame over 256 MiB");
+  }
   std::string body(n, '\0');
   if (!exact(body.data(), n)) return false;
   out = json::parse(body);

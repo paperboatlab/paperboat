@@ -52,18 +52,11 @@ html[data-window="darwin"] .launcher-logo { margin-left: calc(80px - var(--space
 .bay { display: flex; flex-direction: column; } .bay > .panel { flex: 1; }
 .main { display: grid; grid-template-columns: 312px 1fr; min-height: 0; }
 .main > .panel:first-child { background: none; border-color: transparent; border-radius: 0; }  /* the list is the frame */
-.main > .panel:first-child .phead, .main > .panel:first-child .backends { border-color: transparent; }
+.main > .panel:first-child .backends { border-color: transparent; }
 
 /* panels */
 .phead { height: var(--panel-head-height); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 var(--panel-pad); border-bottom: 1px solid var(--line); flex: none; }
-.phead b { font: 600 var(--size-md) var(--font-display); } .phead .count { margin-left: auto; font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
-.phead > .count:first-child { margin-left: 0; }  /* the rail names the page, so a head may open on its count (REBRAND "A name once") */
-/* a long hub name: its chip ends in an ellipsis. In a list's head the chip gives way to the count; in a wide head the
-   count wraps first, and the chip takes half the head at most */
-.phead > .tag { min-width: 0; }
-.phead > .tag > span { overflow: hidden; text-overflow: ellipsis; }
-.main .phead .count { flex: none; }
-.bay .phead > .tag { flex: none; max-width: 50%; }
+.phead .count { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .bay .phead .count { min-width: 0; overflow-wrap: anywhere; }
 /* in a narrow column a head's keys go below it rather than over its text */
 .pages .detail-head, .pages .pp-head { flex-wrap: wrap; }
@@ -149,8 +142,11 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .console-prompt input, .console-prompt .ghost { position: absolute; inset: 0; padding: 0 10px; font: inherit; line-height: 30px; white-space: pre; }
 .console-prompt input { z-index: 1; }
 .console-prompt .ghost { color: var(--text-muted); pointer-events: none; overflow: hidden; } .console-prompt .ghost span { visibility: hidden; }
-.complete { position: absolute; left: 30px; bottom: calc(100% - var(--space-1)); min-width: 420px; margin: 0; list-style: none; }
-.complete b { font: 500 var(--size-xs) var(--font-mono); }
+.complete {
+  --room: calc(100% - 30px - var(--space-3)); position: absolute; left: 30px; bottom: calc(100% - var(--space-1)); margin: 0; list-style: none;
+  min-width: min(420px, var(--room)); max-width: var(--room); max-height: calc(50vh / var(--page-zoom, 1)); overflow: hidden auto;
+}
+.complete b { flex: none; font: 500 var(--size-xs) var(--font-mono); }
 .complete .menu-item[aria-selected="true"] { background: var(--surface-sunken); }
 
 /* Hubs (paperboat#16): the versions */

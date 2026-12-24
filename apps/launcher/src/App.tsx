@@ -192,14 +192,16 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
   // GitHub not answering the apps' release check goes to the bell, once until a check works (the cards keep what was read)
   const late = lateWords(state.apps.find(a => a.stale)?.stale);
+  // a check of this computer's worked: another hub starts from an empty list, and a remote one lists its own apps
+  const checked = scope.kind !== 'remote' && state.apps.length > 0 && !late;
   const toldLate = useRef(false);
   useEffect(() => {
-    if (!late) toldLate.current = false;
-    else if (!toldLate.current) {
+    if (checked) toldLate.current = false;
+    else if (late && !toldLate.current) {
       toldLate.current = true;
       show(toast('launcher.msg.app-releases-late', {why: late}));
     }
-  }, [late, show]);
+  }, [checked, late, show]);
 
   // what the main process says: a results file it couldn't open (electron/results.ts)
   useEffect(() => bridge().onSay((id, values) => void show(toast(id as MessageId, values))), [show]);

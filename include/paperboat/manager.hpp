@@ -71,6 +71,9 @@ struct AcquireRequest {
   // A user-scope lease only: a folder to install from (a package made from the user's files, paperboat#259), read-only at
   // mounts.source, $PAPERBOAT_SOURCE.
   fs::path source;
+  // A station's runtime that nobody else gets, and that ends with its release (pb#917): a warm one, or one that others
+  // use, keeps the station's modules as it first read them.
+  bool own = false;
   std::string backend;                  // "" = the manager's preference
   std::string owner;                    // "simplicial", "articula", "cli": shown in ps
   bool allow_unpinned = false;
@@ -86,6 +89,7 @@ struct Lease {
   fs::path user;  // the runtime's user volume, read at mounts.user (none for a [deps] shared runtime: its deps is it)
   Policy policy;
   bool readonly = false;
+  bool own = false;  // never reused, and stopped by its release
   std::vector<std::string> readonly_paths;  // those kept read-only, relative to the project (a container's only)
   Instance instance;
   std::set<int> holders;                // client ids

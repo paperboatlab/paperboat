@@ -28,16 +28,20 @@ Catalog::Files Catalog::files_in(const fs::path& dir) {
   return files;
 }
 
-void Catalog::add_dir(const fs::path& dir) {
+void Catalog::add_dir(const fs::path& dir, const std::map<fs::path, Manifest>& before) {
   dirs_.push_back(dir);
   const Files files = files_in(dir);  // looked at before they are read: a change in between is told later
   for (const auto& [f, stamp] : files) {  // in the paths' order, so "a later one replaces" means something
     files_.insert_or_assign(f, stamp);
     try {
-      if (Manifest m = load_manifest(f); m.enabled) add(std::move(m));
+      read_.insert_or_assign(f, load_manifest(f));
     } catch (const ManifestError& e) {
-      errors_.emplace_back(e.what());
+      const auto was = before.find(f);
+      (was == before.end() ? errors_ : kept_).emplace_back(e.what());
+      if (was == before.end()) continue;
+      read_.insert_or_assign(f, was->second);  // an update's file can have a key this older paperboatd doesn't know
     }
+    if (const Manifest& m = read_.at(f); m.enabled) add(m);
   }
 }
 
@@ -50,7 +54,7 @@ bool Catalog::stale() const {
 
 Catalog Catalog::reread() const {
   Catalog c;
-  for (const auto& d : dirs_) c.add_dir(d);
+  for (const auto& d : dirs_) c.add_dir(d, read_);
   return c;
 }
 

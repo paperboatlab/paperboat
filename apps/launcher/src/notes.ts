@@ -3,14 +3,21 @@
 // the event's words when the event comes back (from = launcher), a refusal included. A refusal says the resolver's
 // words, and its Details open the whole of what the CLI said.
 
-import {packageNote, refusalReason, type Job, type PackagesChanged, type RuntimeEvent} from '@paperboat/client/browser';
+import {
+  packageNote,
+  refusalReason,
+  type Job,
+  type PackagesChanged,
+  type PackagesFailed,
+  type RuntimeEvent,
+} from '@paperboat/client/browser';
 import type {Show} from './act.ts';
 import {cliHelp, toast} from './docs.ts';
 
 /** How a job words its own end, in place of the event's words (Make: "mytools 0.1.0 made"): the event's note, or
  *  the job's own words when no event came; `failed` when it was refused, `version` what the event says it added or removed. */
 export type Word = (end: {title: string; detail: string; failed: boolean; why: string; version?: string}) => Parameters<Show>[0];
-type Wait = {id: number; word?: Word};
+type Wait = {id: number; line: string; word?: Word};
 const pending: Wait[] = []; // working toasts waiting for their event, oldest first
 
 /** A runtime's package added or removed from its Packages tab, in one toast: "DataFrames added", its version under it. */
@@ -26,7 +33,15 @@ export const runtimePackage =
         ? toast('launcher.msg.command-done', {title: end.title, said: end.version})
         : toast('launcher.msg.command-done', {title: `${title.replace(/^\w+ /, '')} ${op === 'add' ? 'added' : 'removed'}`, said: 'done'});
 
-export const expectEvent = (id: number, word?: Word) => void pending.push({id, word});
+/** `line`: the command the toast works for, which a refusal finds it by. */
+export const expectEvent = (id: number, line: string, word?: Word) => void pending.push({id, line, word});
+
+/** The toast an event of the Launcher's ends: the oldest, as one command changes packages at a time. A refusal's is the
+ *  last whose command names its package: one refused because another is running comes back before that one's end. */
+function takeWait(e: RuntimeEvent): Wait | undefined {
+  const at = e.event === 'packages.failed' ? pending.findLastIndex(w => w.line.includes((e as PackagesFailed).package)) : 0;
+  return pending.splice(Math.max(at, 0), 1)[0];
+}
 
 /** Forget a command whose kit-owned result toast already settled before its package event arrived. */
 export const forgetEvent = (id: number) => {
@@ -74,7 +89,7 @@ export function settle(id: number, job: Job, show: Show, title: string) {
 export function noteEvent(e: RuntimeEvent, show: Show, label?: (app: string) => string | undefined) {
   const note = packageNote(e, label);
   if (!note) return;
-  const wait = e.from === 'launcher' ? pending.shift() : undefined,
+  const wait = e.from === 'launcher' ? takeWait(e) : undefined,
     id = wait?.id;
   if (wait?.word) {
     const changed = e.event === 'packages.changed' ? (e as PackagesChanged) : undefined;
