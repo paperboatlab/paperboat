@@ -175,7 +175,7 @@ export function MakeDialog({
         const line = `package install --from ${q(folder)}${hub ? ` --hub ${q(hub)}` : ''}`;
         const toastId = installToast.current;
         if (toastId !== undefined) {
-          expectEvent(toastId);
+          expectEvent(toastId, line);
           setTimeout(() => forgetEvent(toastId), 3000);
         }
         lastProgress.current = '';
