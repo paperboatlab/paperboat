@@ -102,7 +102,8 @@ class DirLock {
 // note nobody holds is of a command that was stopped part way.
 class UnderWay {
  public:
-  // Where the disk has no room for the note, the work goes on without.
+  // Where the disk has no room for the note, the work goes on without. HubError while another command moves or restores the
+  // same hub: a restore would write into the folder a move took away, and make it again.
   UnderWay(const std::string& hub_id, const std::string& what, const json& says);
   ~UnderWay();
   UnderWay(const UnderWay&) = delete;

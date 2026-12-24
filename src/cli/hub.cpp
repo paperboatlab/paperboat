@@ -1202,6 +1202,14 @@ void follow_move(const std::string& listed_id, const std::string& hub_id, const 
   remember_hub(listed_id, to, [&] { move_trust(hub_id, from, to.string(), [&] { records.follow(from, to.string()); }); });
 }
 
+// A word of a command that is typed again as it is printed: in quotes where the shell would read it as something else.
+std::string typed(const std::string& s) {
+  if (!s.empty() && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:@%+=,") == std::string::npos) return s;
+  std::string out = "'";
+  for (const char c : s) out += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return out + "'";
+}
+
 // A move that what is kept for the hub couldn't follow is undone: the folder goes back, or the copy made on another disk goes.
 [[noreturn]] void undo_move(const std::string& name, const fs::path& from, const fs::path& to, bool copied, const std::string& why) {
   const std::string stays = name + " couldn't be moved: " + why + " · it stays where it was";
@@ -1213,7 +1221,7 @@ void follow_move(const std::string& listed_id, const std::string& hub_id, const 
   fs::rename(to, from, ec);
   if (!ec) throw HubError(stays, 1);
   // it can't go back: the list still names the old folder, so the hub is found again by pointing at it
-  throw HubError(name + " is at " + tilde(to.string()) + " now, but " + why + " · paperboat hub move " + name + " " + to.string() + " points to it", 1);
+  throw HubError(name + " is at " + tilde(to.string()) + " now, but " + why + " · paperboat hub move " + typed(name) + " " + typed(to.string()) + " points to it", 1);
 }
 
 // ── a move or a restore that was stopped part way ──
@@ -1256,14 +1264,6 @@ bool part_of(const fs::path& part, const fs::path& whole) {
   for (const fs::directory_iterator end; !ec && it != end; it.increment(ec))
     if (!part_of(it->path(), whole / it->path().filename())) return false;
   return !ec;
-}
-
-// A word of a command that is typed again as it is printed: in quotes where the shell would read it as something else.
-std::string typed(const std::string& s) {
-  if (!s.empty() && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:@%+=,") == std::string::npos) return s;
-  std::string out = "'";
-  for (const char c : s) out += c == '\'' ? std::string("'\\''") : std::string(1, c);
-  return out + "'";
 }
 
 // Where the list says a hub is, or "".

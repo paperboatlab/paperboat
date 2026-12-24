@@ -146,9 +146,26 @@ DirLock::~DirLock() {
 
 // ── what a command is in the middle of ──
 
+namespace {
+const std::regex kNote(R"re((move|restore)-([0-9]{1,18})\.json)re");
+}
+
 UnderWay::UnderWay(const std::string& hub_id, const std::string& what, const json& says)
     : file_(paths::home() / "hubs" / hub_id / (what + "-" + std::to_string(::getpid()) + ".json")) {
   say(says);
+  // each looks once its own note is there: of two at once, one at least sees the other
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(file_.parent_path(), ec)) {
+    const std::string name = e.path().filename().string();
+    std::smatch m;
+    if (e.path() == file_ || !std::regex_match(name, m, kNote)) continue;
+    const int fd = ::open(e.path().c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    const bool works = fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0;
+    if (fd >= 0) ::close(fd);
+    if (!works) continue;
+    if (fd_ >= 0) ::unlink(file_.c_str()), ::close(fd_);
+    throw HubError(says.value("name", hub_id) + (m[1] == "move" ? " is being moved" : " is being restored") + " by process " + m[2].str() + " · try again when it is done", 1);
+  }
 }
 
 void UnderWay::say(const json& says) {
@@ -157,8 +174,9 @@ void UnderWay::say(const json& says) {
   const fs::path tmp = file_.string() + ".tmp";
   ::unlink(tmp.c_str());
   // no O_CLOEXEC: a Git that outlives this process still holds the note
-  const int fd = ::open(tmp.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-  int err = fd < 0 ? errno : 0;
+  const int fd = ec ? -1 : ::open(tmp.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+  int err = ec ? ec.value() : fd < 0 ? errno
+                                     : 0;
   const std::string text = dump_json(says) + "\n";
   // locked before it has its name: never there and not held while the command runs
   if (!err && ::flock(fd, LOCK_EX | LOCK_NB) != 0) err = errno;
@@ -188,11 +206,10 @@ void each_stopped(const std::function<bool(const json& says)>& settled) {
     std::error_code hc;
     for (const auto& f : fs::directory_iterator(hub.path(), hc)) notes.push_back(f.path());
   }
-  static const std::regex named(R"re((move|restore)-([0-9]{1,18})\.json)re");
   for (const auto& file : notes) {
     const std::string name = file.filename().string();
     std::smatch m;
-    if (!std::regex_match(name, m, named)) continue;
+    if (!std::regex_match(name, m, kNote)) continue;
     const int fd = ::open(file.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) continue;
     struct stat mine{}, there{};
