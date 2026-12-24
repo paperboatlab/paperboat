@@ -101,7 +101,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     fail(source, "toml", msg.str());
   }
   for (const auto& [k, v] : t) {
-    static const std::vector<std::string> known = {"name", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
+    static const std::vector<std::string> known = {"name", "label", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
                                                    "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps",
                                                    "toolkits", "cancel", "precompile"};
     if (std::ranges::find(known, std::string(k.str())) == known.end()) fail(source, std::string(k.str()), "unknown key");
@@ -112,6 +112,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   m.name = str(t, "name", source, true);
   static const std::regex name_re("^[a-z][a-z0-9-]*$");
   if (!std::regex_match(m.name, name_re)) fail(source, "name", "lowercase letters, digits and '-', starting with a letter");
+  m.label = str(t, "label", source, false, m.name);
   m.version = str(t, "version", source, true);
   if (numbers(m.version).empty()) fail(source, "version", "must start with a number (\"1.11.6\")");
   m.protocol = str(t, "protocol", source, true);
@@ -134,6 +135,13 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     m.image_signer = str(*image, "signer", source, false);
     m.image_issuer = str(*image, "issuer", source, false, m.image_issuer);
     if (!m.image_signer.empty() && m.image_digest.empty()) fail(source, "image.signer", "a signed image must be pinned (image.digest)");
+    if (const auto* cannot = image->get("cannot")) {
+      const auto* c = cannot->as_table();
+      if (!c) fail(source, "image.cannot", "a table: rootless_docker = \"what to say there\"");
+      for (const auto& [k, v] : *c)
+        if (k.str() != "rootless_docker") fail(source, "image.cannot." + std::string(k.str()), "unknown key (rootless_docker)");
+      m.cannot_rootless_docker = str(*c, "rootless_docker", source, true);
+    }
   }
 
   m.entry = entries(t["entry"].as_table(), source, "entry");
@@ -298,6 +306,7 @@ Manifest load_manifest(const fs::path& file) {
 nlohmann::json to_json(const Manifest& m) {
   return {{"id", m.id()},
           {"name", m.name},
+          {"label", m.label},
           {"version", m.version},
           {"protocol", m.protocol},
           {"modes", m.modes},

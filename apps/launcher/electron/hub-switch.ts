@@ -105,7 +105,11 @@ export function switching(x: Windows) {
     // a hub of another computer closed: the app as it is on this one (its running window, else its Start page), and
     // where it isn't installed the window goes
     if (to.kind === 'none' && !local?.installed) return void w.close();
-    const hub = to.kind === 'local' ? ((await x.cli(['hub', 'list'])) as ListedHub[]).find(h => h.path === to.path) : undefined;
+    // the hub's name, for a new window's title only: a window that stays isn't made to wait for a second list
+    const hub =
+      here && to.kind === 'local'
+        ? ((await x.cli(['hub', 'list', '--no-counts'])) as ListedHub[]).find(h => h.path === to.path)
+        : undefined;
     let page = (await x.cli(['app', 'open', app, ...(to.kind === 'local' ? [to.path] : ['--start']), '--no-open'])) as Running;
     // a server taken off its folder inside the app (its Close hub, its Open recent) is still that folder's for the CLI:
     // one known to be, this window's own or one whose hub was closed here, is started there again
@@ -124,7 +128,7 @@ export function switching(x: Windows) {
     const local = await appOnThisComputer(x, app);
     // (a name `app list` doesn't know is a remote page's own word: it is not said back)
     if (!local?.installed) return `${local ? (local.label ?? local.name) : 'This app'} is not installed on this computer.`;
-    const hub = ((await x.cli(['hub', 'list'])) as ListedHub[]).find(h => h.path === to.path);
+    const hub = ((await x.cli(['hub', 'list', '--no-counts'])) as ListedHub[]).find(h => h.path === to.path);
     if (!hub) return 'The hub is no longer on the list.';
     return hub.missing || hub.notHub || hub.problem ? `${hub.name} can't be opened: its folder isn't a hub that reads.` : null;
   }

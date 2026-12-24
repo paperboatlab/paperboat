@@ -14,7 +14,6 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
-#include <csignal>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -42,26 +41,6 @@ constexpr const char* kAttributes = "* !text !eol !crlf !ident !working-tree-enc
 // The empty tree, by the repository's kind of object id: where Git reads attributes from (2.41 and later), not the hub's files.
 constexpr const char* kEmptyTree1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 constexpr const char* kEmptyTree256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
-
-bool disk_full(int e) { return e == ENOSPC || e == EDQUOT; }
-
-std::map<std::string, int>& held() {
-  static std::map<std::string, int> h;
-  return h;
-}
-
-bool alive(long pid) { return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM; }
-
-// A lock whose owner is gone (its pid isn't running), or that is older than two minutes, is nobody's.
-bool stale_lock(const fs::path& dir) {
-  struct stat st{};
-  if (::stat(dir.c_str(), &st) != 0) return false;  // gone meanwhile
-  if (std::time(nullptr) - st.st_mtime > 120) return true;
-  std::ifstream in(dir / "pid");
-  long pid = 0;
-  if (!(in >> pid)) return false;  // no pid yet: its owner is between mkdir and writing it
-  return pid != static_cast<long>(::getpid()) && !alive(pid);
-}
 
 std::string trim(std::string s) {
   const auto not_space = [](unsigned char c) { return !std::isspace(c); };
@@ -305,49 +284,6 @@ std::string inside_hub(const std::string& rel) {
   return norm.empty() ? "." : norm;
 }
 
-// ── the lock ──
-
-GitLock::GitLock(const fs::path& dir) : key_(dir.string()) {
-  int& n = held()[key_];
-  if (n > 0) {
-    ++n;
-    return;
-  }
-  held().erase(key_);
-  std::error_code ec;
-  fs::create_directories(dir.parent_path(), ec);
-  if (ec) {
-    if (disk_full(ec.value())) return;  // no room for the lock: the work goes on without it
-    throw HubError("can't make " + dir.parent_path().string() + ": " + plain_errno(ec.value()), 1);
-  }
-  for (int wait = 5;; wait = std::min(wait * 2, 50)) {
-    if (::mkdir(dir.c_str(), 0777) == 0) break;
-    const int e = errno;
-    if (disk_full(e)) return;
-    if (e != EEXIST) throw HubError("can't lock the history: " + plain_errno(e), 1);
-    if (stale_lock(dir)) {
-      fs::remove_all(dir, ec);
-      continue;
-    }
-    ::usleep(static_cast<useconds_t>(wait) * 1000);
-  }
-  std::ofstream(dir / "pid") << ::getpid();  // a lock without its pid is still a lock: it ages out
-  held()[key_] = 1;
-  owner_ = true;
-}
-
-GitLock::~GitLock() {
-  auto it = held().find(key_);
-  if (it == held().end()) return;
-  if (!owner_) {
-    --it->second;  // a lock this process held already
-    return;
-  }
-  held().erase(it);
-  std::error_code ec;
-  fs::remove_all(key_, ec);
-}
-
 // ── Git ──
 
 History::History(const fs::path& root, const HubConfig& cfg, bool example)
@@ -355,6 +291,7 @@ History::History(const fs::path& root, const HubConfig& cfg, bool example)
       git_dir_(paths::home() / "hubs" / cfg.id / "git"),
       lock_dir_(paths::home() / "hubs" / cfg.id / "git.lock"),
       id_(cfg.id),
+      name_(cfg.name),
       author_(cfg.author.empty() ? "user" : cfg.author),
       ignore_(cfg.ignore) {
   if (example) return;
@@ -363,7 +300,7 @@ History::History(const fs::path& root, const HubConfig& cfg, bool example)
   ok_ = !program_.empty() && ProcessRunner::run_sync({program_, "--version"}).ok();  // no Git: no history, the hub still works
   if (!ok_) return;
   const Env kept = user_settings(root_, program_);
-  GitLock lock(lock_dir_);
+  DirLock lock(lock_dir_);
   std::error_code ec;
   const bool fresh = !fs::exists(git_dir_ / "HEAD", ec), there = fs::exists(git_dir_, ec);
   bool guarded = false;
@@ -445,14 +382,14 @@ History::Run History::exec(const std::vector<std::string>& args, const std::vect
 }
 
 std::string History::git(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env) const {
-  GitLock lock(lock_dir_);
+  DirLock lock(lock_dir_);
   const Run r = exec(args, env, nullptr);
   if (r.code != 0) throw_git(r.code, r.err);
   return r.out;
 }
 
 std::string History::batch(const std::vector<std::string>& args, const std::string& input) const {
-  GitLock lock(lock_dir_);
+  DirLock lock(lock_dir_);
   const Run r = exec(args, {}, &input);
   if (r.code != 0) throw_git(r.code, r.err);
   return r.out;
@@ -533,7 +470,7 @@ History::Folders History::folders(bool untracked) const {
 void History::add(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env, const std::string* input) const {
   std::vector<std::string> cmd = {"add", "--ignore-errors"};
   cmd.insert(cmd.end(), args.begin(), args.end());
-  GitLock lock(lock_dir_);
+  DirLock lock(lock_dir_);
   const Run r = exec(cmd, env, input);
   if (r.code == 0) return;
   static const std::regex unread(R"re(^error: (open\(".*"\): Permission denied|unable to index file '.*')$)re");
@@ -598,7 +535,9 @@ std::string History::save_locked(const std::string& what) {
 }
 
 json History::versions(const std::string& rel_in, int limit) {
-  if (!ok_ || !has_head()) return json::array();
+  if (!ok_) return json::array();  // no Git, or an example: nothing to wait for, and nothing made in the data folder
+  DirLock lock(lock_dir_);         // once for all of it: a wait that ends without the lock is said, not read as "no versions"
+  if (!has_head()) return json::array();
   const std::string rel = rel_in.empty() || rel_in == "." ? rel_in : inside_hub(rel_in);
   std::error_code ec;
   const bool one = !rel.empty() && rel != "." && fs::is_regular_file(root_ / rel, ec);
@@ -654,7 +593,7 @@ void History::check_paths(const std::string& id) const {
   {
     // Git's own refusals, asked for as on every system: an empty, `.` or `..` part, an absolute path, and `.git` however it is
     // spelt, or however Windows or macOS would read it
-    GitLock lock(lock_dir_);
+    DirLock lock(lock_dir_);
     const Run r = exec({"-c", "core.protectNTFS=true", "-c", "core.protectHFS=true", "read-tree", id}, {{"GIT_INDEX_FILE", index.string()}}, nullptr);
     drop();
     if (r.code != 0) {
@@ -799,6 +738,33 @@ void History::checkout(const std::string& id, const std::string& under) const {
   }
 }
 
+void clear_stopped_git(const std::string& hub_id, long long pid) {
+  const fs::path home = paths::home() / "hubs" / hub_id, git = home / "git";
+  const std::string p = std::to_string(pid);
+  DirLock lock(home / "git.lock");
+  for (const std::string& left : {std::string("index.lock"), std::string("HEAD.lock"), std::string("refs/heads/main.lock"),
+                                  "restore-" + p + ".index", "restore-" + p + ".index.lock", "stdin-" + p + ".tmp"})
+    ::unlink((git / left).c_str());
+}
+
+void History::drop_stopped(const std::string& id, const std::string& rel, long long pid) const {
+  if (!ok_) return;
+  for (const auto& entry : split(git({"ls-tree", "-r", "-z", id, "--", rel.empty() ? "." : rel}), '\0')) {
+    const std::size_t tab = entry.find('\t');  // "<mode> <type> <sha><TAB><path>"
+    if (tab == std::string::npos) continue;
+    const auto cols = split(entry.substr(0, tab), ' ');
+    const std::string file = entry.substr(tab + 1);
+    if (cols.size() != 3 || inside_hub(file) != file) continue;
+    const fs::path tmp = root_ / (file + "." + std::to_string(pid) + ".tmp");  // as write_file and checkout name it
+    struct stat st{};
+    if (::lstat(tmp.c_str(), &st) != 0) continue;
+    std::error_code ec;
+    const bool ours = cols[0] == "120000" ? S_ISLNK(st.st_mode) && fs::read_symlink(tmp, ec).string() == git({"cat-file", "blob", cols[2]})
+                                          : S_ISREG(st.st_mode) && from_pointer(git_dir_, git({"cat-file", "--filters", "--path=" + file, cols[2]})).starts_with(read_whole(tmp));
+    if (ours) ::unlink(tmp.c_str());
+  }
+}
+
 std::string History::restore(const std::string& id, const std::string& rel_in) {
   if (!ok_) throw HubError("this hub keeps no versions", 2);
   static const std::regex ver("^[0-9a-f]{7,40}$");
@@ -807,13 +773,17 @@ std::string History::restore(const std::string& id, const std::string& rel_in) {
   const std::string rel = named == "." ? "" : named;  // "." is the whole hub
   const std::string under = rel.empty() ? "." : rel;
   {
-    GitLock lock(lock_dir_);
+    DirLock lock(lock_dir_);
     const Run known = exec({"rev-parse", "-q", "--verify", id + "^{commit}"}, {}, nullptr);
     if (known.code != 0) throw HubError("no version " + id, 2);  // before a version is made of what is there now
   }
   check_paths(id);  // before anything is written
-  GitLock lock(lock_dir_);
+  DirLock lock(lock_dir_);
+  json note = {{"id", id_}, {"name", name_}, {"root", root_.string()}, {"version", id}, {"path", rel}};
+  UnderWay under_way(id_, "restore", note);
   (void)save_locked("Before a restore");
+  note["before"] = head_id();
+  under_way.say(note);
   try {
     checkout(id, under);
   } catch (const HubError& e) {

@@ -10,7 +10,7 @@
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import {createRequire} from 'node:module';
 import type {AddressInfo} from 'node:net';
@@ -71,6 +71,9 @@ test.beforeAll(async () => {
     mkdirSync(d, {recursive: true});
   }
 
+  mkdirSync(join(home, 'cache/releases'), {recursive: true});
+  writeFileSync(join(home, 'cache/releases/x_demo.ask'), JSON.stringify({limit: true, retry: Math.floor(Date.now() / 1000) + 1800}));
+
   // Wrapper CLI allowing `slow('hub show', ...)` for race-guard testing.
   writeFileSync(heldBin, `#!/bin/sh\nf="${slowDir}/$1_$2"; [ -e "$f" ] && sleep "$(cat "$f")"\nexec "${bin}" "$@"\n`);
   chmodSync(heldBin, 0o755);
@@ -78,7 +81,7 @@ test.beforeAll(async () => {
   // Demo app serving its project arg (so `app open demo <hub> --no-open` records the hub as session.project).
   writeFileSync(
     join(data, 'apps.toml'),
-    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47430\n',
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 27430\n',
   );
   writeFileSync(
     join(checkout, 'bin/serve'),
@@ -299,12 +302,18 @@ test('sidebar has no Hubs button and top-bar Hub pill is centered in disconnecte
   await expect(pill).toBeVisible();
   await expect(pill).toContainText('connect');
   // Horizontally centered in header.bar:
-  const box = await pill.boundingBox();
-  const barBox = await page.locator('header.bar').boundingBox();
-  expect(box && barBox).toBeTruthy();
-  const pillCenter = box!.x + box!.width / 2;
-  const barCenter = barBox!.x + barBox!.width / 2;
-  expect(Math.abs(pillCenter - barCenter)).toBeLessThan(8);
+  const offCentre = async () => {
+    const box = await pill.boundingBox();
+    const barBox = await page.locator('header.bar').boundingBox();
+    return Math.abs(box!.x + box!.width / 2 - (barBox!.x + barBox!.width / 2));
+  };
+  expect(await offCentre()).toBeLessThan(8);
+  // on a Mac the bar starts after the system's window buttons: the pill is still in the window's middle, the logo past them
+  const own = await page.evaluate(() => document.documentElement.dataset.window);
+  await page.evaluate(() => (document.documentElement.dataset.window = 'darwin'));
+  await expect.poll(offCentre).toBeLessThan(8);
+  expect((await page.locator('header.bar .launcher-logo').boundingBox())!.x).toBeGreaterThanOrEqual(80);
+  await page.evaluate(w => (document.documentElement.dataset.window = w), own!);
   await shot(page, '01-topbar-disconnected');
 });
 
@@ -556,6 +565,11 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  // GitHub at its limit: the bell says it once, not again for each hub taken into use
+  await expect(page.locator('.acard.app-demo')).toBeVisible();
+  await page.getByRole('button', {name: /^Notifications/}).click();
+  await expect(page.getByRole('dialog', {name: 'Notifications'}).locator('li', {hasText: 'New app releases not checked'})).toHaveCount(1);
+  await page.keyboard.press('Escape');
   await page.mouse.move(10, 400);
   await page.locator('header.bar .pb-hub-pill').evaluate(el => (el as HTMLElement).blur());
   await expect(page.locator('header.bar .pb-hub-peek')).toHaveCount(0);
@@ -635,11 +649,13 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(true);
   expect(existsSync(join(hubA, 'stations', 'valve.pst'))).toBe(false);
 
-  await page.getByRole('button', {name: 'Delete…'}).click();
-  const delDlg = page.getByRole('dialog', {name: /Delete stations\/valve-v2\.pst/});
-  await delDlg.getByRole('button', {name: 'Delete'}).click();
+  await page.getByRole('button', {name: 'Move to trash…'}).click();
+  const delDlg = page.getByRole('dialog', {name: /Move stations\/valve-v2\.pst to the trash/});
+  await delDlg.getByRole('button', {name: 'Move to trash'}).click();
   await expect(stationsList).not.toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(false);
+  const trash = join(hubA, '.paperboat', 'trash');
+  expect(readdirSync(trash).map(id => existsSync(join(trash, id, 'stations', 'valve-v2.pst')))).toEqual([true]);
 
   // 3. Packages page: no bar of its own (the hub's name stands in the top bar); what is installed for the user is listed.
   await page.keyboard.press('Alt+3');

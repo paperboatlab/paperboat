@@ -204,7 +204,7 @@ export function Packages({
   const run = async (line: string, title: string, name = '', step = 'checking it fits with what you have…') => {
     if (name) setBusy(b => ({...b, [name]: step}));
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
-    expectEvent(id);
+    expectEvent(id, line);
     const job = await client.run(line, {text: true});
     if (name) setBusy(({[name]: _, ...b}) => b);
     settle(id, job, show, title);

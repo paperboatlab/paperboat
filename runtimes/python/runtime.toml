@@ -2,6 +2,7 @@
 # match its libc: the user's in Python's user volume (/work/user/venv, on every session's path), a folder's own in its deps volume
 # (/work/deps/venv, first on the path). The image holds the interpreter only.
 name     = "python"
+label    = "Python"
 version  = "3.12"
 protocol = "paperboat-runtime/0"
 modes    = ["session", "station", "exec"]

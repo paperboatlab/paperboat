@@ -100,6 +100,30 @@ bool write_replacing(const fs::path& p, const std::string& text) {
   return !ec;
 }
 
+// The mount point of the disk `p` is on: the highest folder above it on the same device. Empty when `p` isn't there.
+fs::path mount_point(fs::path p) {
+#ifndef _WIN32
+  struct stat st{}, up{};
+  if (::stat(p.c_str(), &st) != 0) return {};
+  while (p.has_relative_path() && ::stat(p.parent_path().c_str(), &up) == 0 && up.st_dev == st.st_dev) p = p.parent_path();
+  return p;
+#else
+  std::error_code ec;
+  return fs::exists(p, ec) ? p.root_path() : fs::path();
+#endif
+}
+
+// Whether a volume's project, which isn't there, is on a disk that isn't either (pb#202): the mount point project.txt
+// records on its second line is none now. A volume from before that line: the folder the project was in is gone too.
+bool disk_away(const fs::path& volume, const fs::path& project) {
+  std::istringstream f(read_regular(volume / "project.txt"));
+  std::string line, mount;
+  std::getline(f, line);
+  std::error_code ec;
+  if (!std::getline(f, mount) || mount.empty()) return !fs::exists(project.parent_path(), ec);
+  return mount_point(mount) != fs::path(mount);
+}
+
 std::string running_cell(const fs::path& ipc) {  // the request a runtime runs, "" for none
   std::istringstream in(read_regular(ipc / "cell", 4096));
   std::string cell;
@@ -186,7 +210,7 @@ json to_json(const Lease& l) {
 }
 
 Manager::Manager(Catalog catalog, std::vector<std::unique_ptr<Backend>> backends, ManagerOptions options, EventSink events)
-    : catalog_(std::move(catalog)), backends_(std::move(backends)), options_(std::move(options)), events_(std::move(events)) {
+    : catalog_(std::make_shared<const Catalog>(std::move(catalog))), backends_(std::move(backends)), options_(std::move(options)), events_(std::move(events)) {
   for (auto& b : backends_) availability_[b->name()], refreshed_[b->name()];
   if (options_.probe_later) {
     probed_ = ready_ = false;
@@ -231,6 +255,16 @@ Manager::~Manager() {
 #ifndef _WIN32
   if (build_ && build_->lock >= 0) ::close(build_->lock);
 #endif
+}
+
+std::shared_ptr<const Catalog> Manager::catalog() {
+  std::lock_guard lock(catalog_mutex_);
+  if (catalog_->stale()) {
+    catalog_ = std::make_shared<const Catalog>(catalog_->reread());
+    for (const auto& e : catalog_->errors()) std::cerr << "paperboatd: runtime manifest skipped: " << e << std::endl;
+    for (const auto& e : catalog_->kept()) std::cerr << "paperboatd: runtime manifest can't be read any more, so what it said before stays: " << e << std::endl;
+  }
+  return catalog_;
 }
 
 void Manager::emit(Event e) {
@@ -294,17 +328,21 @@ std::string Manager::start_fix(const std::string& name) const {
 }
 
 void Manager::refresh(const std::string& name, Backend& b) {
-  // What was probed once goes stale: docker, Colima or podman started as a lease advised, a machine stopped after use.
-  // Probed again: an engine marked stopped, and, where engines run in a VM, one marked running whose machine isn't.
-  // An engine with a machine marked stopped is looked at under machine_mutex_ by start_machines, once for every waiter.
+  // What was probed once goes stale: docker, Colima or podman started or installed as a lease advised, a machine
+  // stopped after use. Probed again: an engine marked stopped or not there (its program is looked for again, #692),
+  // and, where engines run in a VM, one marked running whose machine isn't. An engine with a machine marked stopped is
+  // looked at under machine_mutex_ by start_machines, once for every waiter.
   const auto asked = Clock::now();
-  if (const Availability a = availability(name); a.ok ? options_.system == "linux" : !a.installed) return;
+  if (availability(name).ok && options_.system == "linux") return;
   Refreshed& last = refreshed_.at(name);
   std::lock_guard one(last.mutex);
   if (last.began >= asked) return;  // another caller's probe, begun after this one asked: its answer is this one's
   const Availability a = availability(name);
-  const auto machine = b.machine();
-  const bool again = machine ? a.ok && !machine->name.empty() && !machine->running : a.installed && !a.ok;
+  bool again = !a.ok && !a.installed;
+  if (!again) {
+    const auto machine = b.machine();
+    again = machine ? a.ok && !machine->name.empty() && !machine->running : a.installed && !a.ok;
+  }
   if (!again) return;
   last.began = Clock::now();
   set_availability(name, probe_engine(name, b));
@@ -537,15 +575,16 @@ json Manager::acquire(const AcquireRequest& req, int client) { return acquire_on
 
 json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   wait_ready();  // the backends probed and the dead daemons' instances reaped (probe_later)
-  // a stopped podman machine first in the order is started before the lock: about 10 s (the catalog never changes)
+  // a stopped podman machine first in the order is started before the lock: about 10 s
   const bool building = !req.precompile.empty();  // an image's build: on an engine that is up, or not at all
-  if (const Manifest* first = catalog_.resolve(req.runtime); first && first->has_mode(req.mode) && !building) start_machines(*first, req.backend, req.mode);
+  const auto cat = catalog();  // this request's, whatever its folders hold by the end of it
+  if (const Manifest* first = cat->resolve(req.runtime); first && first->has_mode(req.mode) && !building) start_machines(*first, req.backend, req.mode);
   Later later{*this, {}};  // declared first: emits after the lock is let go
   std::unique_lock lock(mutex_);
-  const Manifest* m = catalog_.resolve(req.runtime);
+  const Manifest* m = cat->resolve(req.runtime);
   if (!m) {
     std::string known;
-    for (const auto& x : catalog_.all()) known += (known.empty() ? "" : ", ") + x.id();
+    for (const auto& x : cat->all()) known += (known.empty() ? "" : ", ") + x.id();
     throw std::runtime_error("unknown runtime \"" + req.runtime + "\" (known: " + (known.empty() ? "none" : known) + ")");
   }
   if (!m->has_mode(req.mode)) throw std::runtime_error(m->id() + " has no " + req.mode + " mode");
@@ -578,6 +617,9 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
 
   std::string why_native;
   Backend* backend = pick_backend(*m, req.backend, req.mode, req.readonly, &why_native);
+  // refused before anything is pulled or started (pb#695): a rootless docker's container runs as its root
+  if (req.mode != "exec" && backend->name() == "docker" && !m->cannot_rootless_docker.empty() && availability("docker").rootless)
+    throw std::runtime_error(m->cannot_rootless_docker);
   if (backend->name() != "native" && !m->pinned() && !req.allow_unpinned)
     throw std::runtime_error(m->id() + " is not pinned to an image digest (" + m->source.string() +
                              "); refusing to run a moving tag");
@@ -622,13 +664,13 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   }
 
   std::ostringstream key;
-  key << m->id() << '|' << req.mode << '|' << backend->name() << '|' << project.string() << '|' << to_json(req.policy).dump()
+  key << m->id() << '|' << m->image() << '|' << req.mode << '|' << backend->name() << '|' << project.string() << '|' << to_json(req.policy).dump()
       << (req.readonly ? "|readonly" : "") << (user ? "|user" : "")
       << (source.empty() ? "" : "|source:" + source.string());
   for (const auto& r : readonly_paths) key << "|ro:" << r;
 
   // A warm station-mode instance for the same key is reused; one still starting is waited for.
-  if (req.mode == "station") {
+  if (req.mode == "station" && !req.own) {
     std::set<std::string> unknown;  // idle, and podman can't say: start another, and leave it to tick()
     for (;;) {
       const auto it = std::ranges::find_if(leases_, [&](const auto& kv) {
@@ -682,8 +724,10 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   id << std::hex << ++next_;
 #endif
   l.id = id.str();
-  l.key = key.str();
+  l.key = key.str() + (req.own ? "|own:" + l.id : "");
+  l.own = req.own;
   l.runtime = m->id();
+  l.manifest = std::shared_ptr<const Manifest>(cat, m);
   l.mode = req.mode;
   l.owner = req.owner.empty() ? "unknown" : req.owner;
   l.backend = backend->name();
@@ -732,7 +776,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
     for (std::string line; !listed && std::getline(in, line);) listed = line == project.string();
     if (!listed) write_replacing(l.deps / "projects.txt", had + (had.empty() || had.ends_with('\n') ? "" : "\n") + project.string() + "\n");
   } else if (!project.empty() && !l.deps.empty()) {
-    write_replacing(l.deps / "project.txt", project.string() + "\n");
+    write_replacing(l.deps / "project.txt", project.string() + "\n" + mount_point(project).string() + "\n");
   }
 
   LaunchSpec spec;
@@ -895,6 +939,12 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
       if (error.find("statfs " + folder.string() + ":") != std::string::npos)
         error = not_shared(m->name + " " + m->version, backend->name(), {folder}, backend->machine_shares());
   }
+  // a helper the engine didn't find (its download's or its start's failure): what to do, not the engine's words (pb#388)
+  std::optional<NotOnPath> missing;
+  if (const std::string program = backend->missing_program(error); !program.empty()) {
+    missing.emplace(program, error);
+    error = missing->what();
+  }
   lock.lock();
   Lease& done = *leases_.at(spec.labels["paperboat.lease"]);
   if (!error.empty()) {
@@ -914,6 +964,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
       later.flush();
       return acquire_once(req, client, true);
     }
+    if (missing) throw *missing;
     throw std::runtime_error(error);
   }
   done.instance = instance;
@@ -1184,7 +1235,7 @@ void Manager::release(const std::string& id, int client, bool stop) {
     Lease& l = *it->second;
     later({{"event", "lease.released"}, {"lease", l.id}, {"runtime", l.runtime}, {"holders", l.holders.size()}});
     if (!l.holders.empty()) return;
-    if (!stop && l.mode == "station" && l.state == "running" && options_.idle_timeout.count() > 0) {
+    if (!stop && !l.own && l.mode == "station" && l.state == "running" && options_.idle_timeout.count() > 0) {
       l.state = "idle";
       l.idle_since = Clock::now();
       return;
@@ -1289,8 +1340,7 @@ void Manager::tick() {
         l->state = e.code == 0 && l->mode == "exec" ? "exited" : "failed";
         l->error = l->state == "exited" ? "" : l->runtime + " exited" + (e.code >= 0 ? " with code " + std::to_string(e.code) : "") + (e.code == 137 ? " (killed: out of memory or SIGKILL)" : "");
         if (e.code == kFolderNotShared && !l->checked.empty()) {
-          const Manifest* rm = catalog_.resolve(l->runtime);
-          const std::string rt = rm ? rm->name + " " + rm->version : l->runtime;
+          const std::string rt = l->manifest->name + " " + l->manifest->version;
           // an entry gone meanwhile (a lock file) is no unshared folder: said as it is
           std::string gone;
           for (const auto& entry : l->check_entries) {
@@ -1416,7 +1466,8 @@ bool Manager::start_build(const Wanted& w) {
   }
   b.since = options_.now();
   build_ = b;
-  const Manifest* m = catalog_.resolve(w.runtime);
+  const auto cat = catalog();
+  const Manifest* m = cat->resolve(w.runtime);
   AcquireRequest r;
   r.runtime = w.runtime;
   r.mode = "exec";
@@ -1571,7 +1622,8 @@ json Manager::runtimes() {
     starts[b->name()] = would_start(b->name(), *b);
   }
   json out = json::array();
-  for (const auto& m : catalog_.all()) {
+  const auto cat = catalog();
+  for (const auto& m : cat->all()) {
     json j = to_json(m);
     json on = json::object();
     for (auto& b : backends_) {
@@ -1602,7 +1654,7 @@ json Manager::runtimes() {
     out.push_back(std::move(j));
   }
   json errors = json::array();
-  for (const auto& e : catalog_.errors()) errors.push_back(e);
+  for (const auto& e : cat->errors()) errors.push_back(e);
   return {{"runtimes", out}, {"errors", errors}, {"order", options_.backend_order}};  // the order leases try them
 }
 
@@ -1683,10 +1735,10 @@ json Manager::cancel(const std::string& id, int client) {
     backend = l.backend;
     instance = l.instance;
     // the work folder as the runtime sees it: the host's natively, its mount in a container
-    const Manifest* m = catalog_.resolve(l.runtime);
-    work = backend == "native" ? l.work.string() : m && m->mounts.contains("work") ? m->mounts.at("work")
-                                                                                   : "";
-    if (m) keep = m->cancel_keep;
+    const Manifest& m = *l.manifest;
+    work = backend == "native" ? l.work.string() : m.mounts.contains("work") ? m.mounts.at("work")
+                                                                             : "";
+    keep = m.cancel_keep;
   }
   Backend* b = backend_named(backend);
   const auto stopped = b && !work.empty() ? b->cancel(instance, work, keep) : std::nullopt;
@@ -1775,7 +1827,8 @@ void Manager::reinterrupt() {
 
 json Manager::pull(const std::string& runtime, const std::string& backend, ProcessOutputCallback progress) {
   wait_probed();
-  const Manifest* m = catalog_.resolve(runtime);
+  const auto cat = catalog();
+  const Manifest* m = cat->resolve(runtime);
   if (!m) throw std::runtime_error("unknown runtime \"" + runtime + "\"");
   start_machines(*m, backend, "session");  // a stopped podman machine is started to pull into it, as for a session
   Backend* b = pick_backend(*m, backend, "session");
@@ -1783,6 +1836,7 @@ json Manager::pull(const std::string& runtime, const std::string& backend, Proce
   const auto r = b->pull(*m, progress);
   if (!r.ok()) {
     emit({{"event", "runtime.pull_failed"}, {"runtime", m->id()}, {"backend", b->name()}, {"error", r.stderr_text}});
+    if (const std::string program = b->missing_program(r.stderr_text); !program.empty()) throw NotOnPath(program, r.stderr_text);
     throw std::runtime_error("pull of " + m->image() + " failed: " + r.stderr_text);
   }
   emit({{"event", "runtime.pulled"}, {"runtime", m->id()}, {"backend", b->name()}, {"digest", m->image_digest}});
@@ -1921,14 +1975,17 @@ json Manager::prune(bool dry_run) {
     std::lock_guard lock(mutex_);
     for (const auto& [id, l] : leases_) in_use.insert(l->deps.string());
   }
-  // A dependency volume whose project is gone, or that a shared one replaced (a project's own, from before its
-  // runtime shared them; a read-only lease's is "-ro"). The shared ones and those in use stay.
+  // A dependency volume whose project is gone (not merely on a disk that isn't mounted), or that a shared one replaced
+  // (a project's own, from before its runtime shared them; a read-only lease's is "-ro"). The shared ones and those in
+  // use stay.
   std::error_code ec;
   for (const auto& v : volumes()) {
     const fs::path path = v["path"].get<std::string>();
     const bool replaced = fs::exists(path.parent_path() / "shared", ec) && !path.filename().string().ends_with("-ro");
-    if (v.value("shared", false) || (v["exists"].get<bool>() && !replaced) || in_use.contains(path.string())) continue;
-    removed.push_back({{"path", v["path"]}, {"project", v["project"]}});
+    if (v.value("shared", false) || in_use.contains(path.string())) continue;
+    const bool gone = !v["exists"].get<bool>() && !disk_away(path, v["project"].get<std::string>());
+    if (!replaced && !gone) continue;
+    removed.push_back({{"path", v["path"]}, {"project", v["project"]}, {"reason", gone ? "gone" : "replaced by the shared volume"}});
     if (!dry_run) fs::remove_all(v["path"].get<std::string>(), ec), fs::remove_all(linux_beside(path), ec);  // and its venv-linux
   }
   // a container's part kept beside a volume that is gone (<state>/deps-linux/<runtime>/<volume>)
@@ -1937,7 +1994,7 @@ json Manager::prune(bool dry_run) {
       const fs::path volume = options_.state / "deps" / runtime.path().filename() / vol.path().filename();
       if (fs::exists(volume, ec) && !std::ranges::any_of(removed, [&](const json& r) { return r["path"] == volume.string(); })) continue;
       if (std::ranges::any_of(removed, [&](const json& r) { return r["path"] == volume.string(); })) continue;  // said above
-      removed.push_back({{"path", vol.path().string()}, {"project", ""}});
+      removed.push_back({{"path", vol.path().string()}, {"project", ""}, {"reason", "its volume is gone"}});
       if (!dry_run) fs::remove_all(vol.path(), ec);
     }
   return {{"removed", removed}, {"dry_run", dry_run}};

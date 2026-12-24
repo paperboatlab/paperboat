@@ -10,13 +10,12 @@ import {reopen} from './Apps.tsx';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
 import {useHubScope} from './hubScope.tsx';
+import {stationLanguage} from './languages.ts';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 import {useReveal} from './reveal.ts';
 import {localMinute} from './when.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
-const SHORT: Record<string, string> = {cpp: 'c++', python: 'py', julia: 'jl', pst: 'pst'};
-const LANG: Record<string, string> = {cpp: 'C++', python: 'Python', julia: 'Julia', pst: 'Simplicial .pst'};
 
 const USER_GROUPS: [StationKind, string][] = [
   ['builtin', 'Built-in'],
@@ -39,7 +38,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
   epochRef.current = scopeEpoch;
   const reqIdRef = useRef(0);
 
-  const {sessions, jobs, apps, commands} = useStore(client, s => s);
+  const {sessions, jobs, apps, commands, runtimes} = useStore(client, s => s);
   const hasStationCli = commands.some(c => c.group === 'Stations');
   const simplicialApp = apps.find(a => a.name === 'simplicial' && a.installed);
 
@@ -118,7 +117,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     } catch (e) {
       show({
         ...toast('launcher.msg.station-file-failed', {
-          action: `Delete ${target.relPath}`,
+          action: `Move ${target.relPath} to the trash`,
           error: e instanceof Error ? e.message : String(e),
         }),
       });
@@ -175,7 +174,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
       onClick={() => setPick(x.relPath ?? x.name)}
       onKeyDown={e => e.key === 'Enter' && setPick(x.relPath ?? x.name)}
     >
-      <span className="item-mark">{SHORT[x.language] ?? x.language}</span>
+      <span className="item-mark">{stationLanguage(x.language).mark}</span>
       <span className="item-row-name">
         <b>{x.name}</b>
         <small>{x.relPath ?? x.description}</small>
@@ -236,7 +235,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
         {st && (
           <section className="panel" aria-label={st.name}>
             <div className="detail-head">
-              <span className="item-mark big">{SHORT[st.language] ?? st.language}</span>
+              <span className="item-mark big">{stationLanguage(st.language).mark}</span>
               <div className="detail-head-text">
                 {/* what only describes it is on its name, on hover or focus; a running station says so in view */}
                 <NameTags
@@ -244,7 +243,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                   className="detail-name"
                   tags={
                     <>
-                      <Tag>{LANG[st.language] ?? st.language}</Tag>
+                      <Tag>{stationLanguage(st.language, runtimes?.runtimes).name}</Tag>
                       {kindOf(st) && <Tag>{kindOf(st)}</Tag>}
                     </>
                   }
@@ -273,7 +272,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                       Rename…
                     </Key>
                     <Key kind="danger" icon="trash" onClick={() => setAsk('uninstall')}>
-                      Delete…
+                      Move to trash…
                     </Key>
                   </>
                 )}
@@ -382,9 +381,9 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
             isCustomHubPst(st)
               ? {
                   help: HELP['uninstall-station'],
-                  title: `Delete ${st.relPath ?? st.name}?`,
-                  note: `Removes ${st.relPath ?? st.name} from ${scope.kind === 'local' ? scope.hub.name : 'this hub'}.`,
-                  ok: 'Delete',
+                  title: `Move ${st.relPath ?? st.name} to the trash?`,
+                  note: `It goes to the trash of ${scope.kind === 'local' ? scope.hub.name : 'this hub'}: Malachite can restore it.`,
+                  ok: 'Move to trash',
                   danger: true,
                   run: () => void deleteHubPst(st),
                 }

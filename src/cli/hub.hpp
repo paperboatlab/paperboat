@@ -61,6 +61,7 @@ struct OverviewStats {
 struct HubError : std::runtime_error {
   int code;
   json extra;  // what --json adds to {"error": …}: {"missing": true}, {"notHub": true}, {"problem": "…"}
+  std::string reason;  // of a write that failed (write_file): why, without the file's name
   explicit HubError(const std::string& msg, int c = 1, json x = json::object()) : std::runtime_error(msg), code(c), extra(std::move(x)) {}
 };
 // A write that found no room: a history is still made without its lock, and a failed restore says so.
@@ -71,16 +72,53 @@ struct DiskFull : HubError {
 // ── what the verbs and the Launcher's hub files share (hub.cpp, hub_history.cpp, main.cpp) ──
 
 // A file as it must be written: its new bytes in a temporary file beside it (same folder, so the rename is one file system's),
-// every write, the flush and the close checked, the file and then its folder synced, and only then renamed over the old
-// one. Any failure removes the temporary file, leaves the old file whole and says why in words (HubError, exit 1). A link
-// in the file's place is replaced, never written through; a file with no write permission is refused. `mode` is the new
-// file's (else the old file's, else the umask's); `before_rename` runs once the bytes are safe, to make room.
+// every write, the flush and the close checked and the file synced, and only then renamed over the old one; then its folder
+// is synced. A failure up to the rename removes the temporary file, leaves the old file whole and says why in words
+// (HubError, exit 1). A link in the file's place is replaced, never written through; a file with no write permission is
+// refused. `mode` is the new file's (else the old file's, else the umask's); `before_rename` runs once the bytes are safe,
+// to make room.
 struct WriteOptions {
   std::optional<mode_t> mode;
   std::function<void()> before_rename;
 };
 void write_file(const fs::path& file, std::string_view bytes, const WriteOptions& options = {});
 inline void write_whole(const fs::path& file, const std::string& text) { write_file(file, text); }
+
+// A lock between processes: a folder made by mkdir, holding the owner's pid (Malachite's fileLock.ts, which takes the same
+// folders): one left by a process that died is taken over, never one whose owner still runs, however long it works; it is
+// waited for up to two minutes, said on stderr after two seconds, then refused (HubError, exit 1). Held again by this
+// process, it is not waited for twice; where the disk has no room for it, the work goes on without.
+class DirLock {
+ public:
+  explicit DirLock(const fs::path& dir);
+  ~DirLock();
+  DirLock(const DirLock&) = delete;
+  DirLock& operator=(const DirLock&) = delete;
+
+ private:
+  std::string key_;
+  bool owner_ = false;
+};
+
+// What a command is in the middle of doing to a hub (a move, a restore), in <home>/hubs/<id>/<what>-<pid>.json until it is done.
+// The process holds a lock on that file, and so does every Git it runs; the system drops it when the last of them has ended. A
+// note nobody holds is of a command that was stopped part way.
+class UnderWay {
+ public:
+  // Where the disk has no room for the note, the work goes on without. HubError while another command moves or restores the
+  // same hub: a restore would write into the folder a move took away, and make it again.
+  UnderWay(const std::string& hub_id, const std::string& what, const json& says);
+  ~UnderWay();
+  UnderWay(const UnderWay&) = delete;
+  UnderWay& operator=(const UnderWay&) = delete;
+  void say(const json& says);
+
+ private:
+  fs::path file_;
+  int fd_ = -1;
+};
+// Each note of a command that was stopped, with what it says ("what" and "pid" added). A note goes once `settled` is true for it.
+void each_stopped(const std::function<bool(const json& says)>& settled);
 
 // The system's reason for a failed write, in words ("the disk is full").
 std::string plain_errno(int error);
@@ -133,13 +171,13 @@ struct Listed {
   std::string id, name, path, shown;
   json info;  // as --json says a hub
 };
-std::vector<Listed> listed_hubs();
-Listed listed_hub(const std::string& word);
+std::vector<Listed> listed_hubs();  // no hub's files are read: info has no counts
+Listed listed_hub(const std::string& word, bool counted);
 // Off the list and no longer trusted; its files stay.
 void forget_listed(const Listed& hub);
 
 // Dispatch `paperboat hub <verb> ...`. Returns process exit code.
 int run_command(const std::string& id, const std::vector<std::string>& pos, const std::string& in_dir,
-                const std::string& limit_str, bool json_out);
+                const std::string& limit_str, bool json_out, bool no_counts);
 
 }  // namespace paperboat::hub

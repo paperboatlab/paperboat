@@ -50,6 +50,11 @@ export function Console({
   useEffect(() => {
     end.current?.scrollIntoView({block: 'end'}); // it returns a Promise in Chromium 14x: not an effect's clean-up
   }, [shown.length, state.jobs]);
+  // the chosen completion stays in view where the window is too low for the whole list
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block: 'nearest'});
+  }, [pick, text]);
 
   if (isRemote && connectivity !== 'available') {
     return <RemoteGate pageLabel="Console" onOpenHubs={onOpenHubs} />;
@@ -169,7 +174,7 @@ export function Console({
             Run
           </Key>
           {text && menu.length > 0 && (
-            <ul className="menu complete" role="listbox">
+            <ul ref={list} className="menu complete" role="listbox">
               {menu.map((c, i) => (
                 <li
                   key={c.value}

@@ -1,5 +1,5 @@
 #pragma once
-// `paperboat pbr inspect | check | kinds | edit | find` (pbr.cpp): through paperboatd's pbr service when it runs, else
+// `paperboat pbr inspect | check | kinds | edit | find | export | convert` (pbr.cpp): through paperboatd's pbr service when it runs, else
 // alone.
 #include <filesystem>
 #include <map>

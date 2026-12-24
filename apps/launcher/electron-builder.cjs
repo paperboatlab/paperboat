@@ -20,6 +20,9 @@ const {Exec, Comment, ...entry} = Object.fromEntries(
     .map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
 );
 
+// a .pbr's type for the desktop, which the entry's MimeType opens in the Launcher (pb#535): %post reads it in
+const fileType = `${path.join(__dirname, 'linux/paperboat.xml')}=/usr/share/mime/packages/paperboat-launcher.xml`;
+
 module.exports = {
   appId: 'dev.paperboatlab.launcher',
   // the folder in /opt: no space, or Chromium's setuid sandbox (no user namespaces) can't start its zygote
@@ -75,7 +78,7 @@ module.exports = {
       `paperboat-cli = ${cli}`,
     ],
     // the /usr/bin link again once an update's old %postun has removed it (linux/posttrans.sh)
-    fpm: ['--rpm-posttrans', path.join(__dirname, 'linux/posttrans.sh'), '--iteration', release],
+    fpm: ['--rpm-posttrans', path.join(__dirname, 'linux/posttrans.sh'), '--iteration', release, fileType],
   },
   deb: {
     packageName: 'paperboat-launcher',
@@ -94,7 +97,7 @@ module.exports = {
       'libasound2t64 | libasound2',
       `paperboat-cli (= ${cli})`,
     ],
-    fpm: ['--iteration', release],
+    fpm: ['--iteration', release, fileType],
     artifactName: `paperboat-launcher_\${version}-${release}_\${arch}.\${ext}`,
   },
 };

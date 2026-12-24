@@ -12,23 +12,50 @@ void Catalog::add(Manifest m) {
   manifests_.push_back(std::move(m));
 }
 
-void Catalog::add_dir(const fs::path& dir) {
+Catalog::Files Catalog::files_in(const fs::path& dir) {
+  Files files;
   std::error_code ec;
-  if (!fs::is_directory(dir, ec)) return;
-  std::vector<fs::path> files;
+  if (!fs::is_directory(dir, ec)) return files;
   for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
        !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
     const std::string name = it->path().filename().string();
-    if (it->is_regular_file(ec) && (name == "runtime.toml" || name.ends_with(".runtime.toml"))) files.push_back(it->path());
+    if (!it->is_regular_file(ec) || (name != "runtime.toml" && !name.ends_with(".runtime.toml"))) continue;
+    std::error_code gone;  // one removed meanwhile is told by the next look
+    const auto changed = fs::last_write_time(it->path(), gone);
+    const auto size = fs::file_size(it->path(), gone);
+    files.emplace(it->path(), std::pair{changed, size});
   }
-  std::ranges::sort(files);  // a stable order, so "a later one replaces" means something
-  for (const auto& f : files) {
+  return files;
+}
+
+void Catalog::add_dir(const fs::path& dir, const std::map<fs::path, Manifest>& before) {
+  dirs_.push_back(dir);
+  const Files files = files_in(dir);  // looked at before they are read: a change in between is told later
+  for (const auto& [f, stamp] : files) {  // in the paths' order, so "a later one replaces" means something
+    files_.insert_or_assign(f, stamp);
     try {
-      if (Manifest m = load_manifest(f); m.enabled) add(std::move(m));
+      read_.insert_or_assign(f, load_manifest(f));
     } catch (const ManifestError& e) {
-      errors_.emplace_back(e.what());
+      const auto was = before.find(f);
+      (was == before.end() ? errors_ : kept_).emplace_back(e.what());
+      if (was == before.end()) continue;
+      read_.insert_or_assign(f, was->second);  // an update's file can have a key this older paperboatd doesn't know
     }
+    if (const Manifest& m = read_.at(f); m.enabled) add(m);
   }
+}
+
+bool Catalog::stale() const {
+  Files now;
+  for (const auto& d : dirs_)
+    for (const auto& [f, stamp] : files_in(d)) now.insert_or_assign(f, stamp);
+  return now != files_;
+}
+
+Catalog Catalog::reread() const {
+  Catalog c;
+  for (const auto& d : dirs_) c.add_dir(d, read_);
+  return c;
 }
 
 std::pair<std::string, std::string> split_spec(std::string_view spec) {

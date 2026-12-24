@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <optional>
 #include <poll.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -39,6 +40,30 @@ void signal_handler(int sig) {
     kill(-pgid, sig);
   }
 }
+
+// This process's SIGINT and SIGTERM passed to a child's group while this lives; the handlers it found are put back.
+// The handlers are the process's: one at a time.
+class SignalsTo {
+ public:
+  explicit SignalsTo(pid_t pgid) {
+    g_active_child_pgid.store(pgid);
+    struct sigaction forward{};
+    forward.sa_handler = signal_handler;
+    sigemptyset(&forward.sa_mask);
+    sigaction(SIGINT, &forward, &int_);
+    sigaction(SIGTERM, &forward, &term_);
+  }
+  ~SignalsTo() {
+    g_active_child_pgid.store(0);
+    sigaction(SIGINT, &int_, nullptr);
+    sigaction(SIGTERM, &term_, nullptr);
+  }
+  SignalsTo(const SignalsTo&) = delete;
+  SignalsTo& operator=(const SignalsTo&) = delete;
+
+ private:
+  struct sigaction int_{}, term_{};
+};
 
 using Env = std::vector<std::pair<std::string, std::string>>;
 
@@ -127,9 +152,23 @@ struct Pipes {
   int err = -1;
 };
 
-// Fork `args` in its own process group with stdout and stderr on pipes. Returns the child
+// The read end of a pipe that holds all of `text` and then ends, or -1. Written while nobody reads yet, so text that
+// does not fit fails here instead of waiting.
+int filled_pipe(const std::string& text) {
+  int fds[2];
+  if (posix::pipe_cloexec(fds) != 0) return -1;
+  fcntl(fds[1], F_SETFL, O_NONBLOCK);
+  const bool whole = write(fds[1], text.data(), text.size()) == static_cast<ssize_t>(text.size());
+  close(fds[1]);
+  if (whole) return fds[0];
+  close(fds[0]);
+  return -1;
+}
+
+// Fork `args` in its own process group with stdout and stderr on pipes, and `input`, if any, on stdin. Returns the child
 // pid and the read ends (non-blocking), or -1.
-pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, const Env& env, Pipes& pipes) {
+pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, const Env& env, const std::string& input,
+                  Pipes& pipes) {
   const Exec e(args, env);
   // close-on-exec: a child another thread forks meanwhile must not keep our write ends (we would wait for its end)
   int pipe_out[2];
@@ -140,9 +179,11 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     close(pipe_out[1]);
     return -1;
   }
+  const int in = input.empty() ? -1 : filled_pipe(input);
 
-  pid_t pid = fork();
+  pid_t pid = !input.empty() && in < 0 ? -1 : fork();
   if (pid < 0) {
+    if (in >= 0) close(in);
     close(pipe_out[0]);
     close(pipe_out[1]);
     close(pipe_err[0]);
@@ -155,6 +196,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     setpgid(0, 0);
     close(pipe_out[0]);
     close(pipe_err[0]);
+    if (in >= 0) dup2(in, STDIN_FILENO);  // `in` is never 0 itself: a free 0 went to the pipes above
     dup2(pipe_out[1], STDOUT_FILENO);
     dup2(pipe_err[1], STDERR_FILENO);
     close(pipe_out[1]);
@@ -162,6 +204,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     exec_child(e, cwd);
   }
 
+  if (in >= 0) close(in);
   close(pipe_out[1]);
   close(pipe_err[1]);
   fcntl(pipe_out[0], F_SETFL, O_NONBLOCK);
@@ -242,12 +285,13 @@ ProcessResult ProcessRunner::run_sync(
     const fs::path& cwd,
     const Env& env,
     std::chrono::milliseconds timeout,
-    int timeout_signal) {
+    int timeout_signal,
+    const std::string& input) {
   ProcessResult result;
   if (args.empty()) return result;
 
   Pipes pipes;
-  pid_t pid = spawn_piped(args, cwd, env, pipes);
+  pid_t pid = spawn_piped(args, cwd, env, input, pipes);
   if (pid < 0) {
     result.exit_code = -1;
     return result;
@@ -285,21 +329,16 @@ int ProcessRunner::run_stream(
     const fs::path& cwd,
     const Env& env,
     ProcessOutputCallback on_output,
-    std::stop_token stop) {
+    std::stop_token stop,
+    bool forward_signals) {
   if (args.empty()) return -1;
 
   Pipes pipes;
-  pid_t pid = spawn_piped(args, cwd, env, pipes);
+  pid_t pid = spawn_piped(args, cwd, env, {}, pipes);
   if (pid < 0) return -1;
 
-  g_active_child_pgid.store(pid);
-  struct sigaction sa_int{}, sa_term{}, old_int{}, old_term{};
-  sa_int.sa_handler = signal_handler;
-  sigemptyset(&sa_int.sa_mask);
-  sa_term.sa_handler = signal_handler;
-  sigemptyset(&sa_term.sa_mask);
-  sigaction(SIGINT, &sa_int, &old_int);
-  sigaction(SIGTERM, &sa_term, &old_term);
+  std::optional<SignalsTo> signals;
+  if (forward_signals) signals.emplace(pid);
 
   int status = 0;
   bool reaped = false;
@@ -334,13 +373,7 @@ int ProcessRunner::run_stream(
   kill_pgid(pid, SIGTERM, 1000);
 
   if (!reaped) reaped = waitpid(pid, &status, 0) == pid;
-  const int exit_code = reaped ? exit_code_of(status, -1) : -1;
-
-  g_active_child_pgid.store(0);
-  sigaction(SIGINT, &old_int, nullptr);
-  sigaction(SIGTERM, &old_term, nullptr);
-
-  return exit_code;
+  return reaped ? exit_code_of(status, -1) : -1;
 }
 
 int ProcessRunner::spawn_on(const std::vector<std::string>& args, int fd) {

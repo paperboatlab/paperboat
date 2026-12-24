@@ -31,21 +31,28 @@ class ProcessRunner {
  public:
   // Synchronous execution: waits for exit, captures stdout and stderr text. At the timeout its process group gets
   // `timeout_signal`, then SIGKILL 10 s later if it is still there (SIGKILL: at once).
+  // `input`, if any, is the child's stdin: it waits in a pipe before the child starts, so only a little (a header: a
+  // secret that must be in no file and no command line).
   static ProcessResult run_sync(
       const std::vector<std::string>& args,
       const std::filesystem::path& cwd = {},
       const std::vector<std::pair<std::string, std::string>>& env = {},
       std::chrono::milliseconds timeout = std::chrono::milliseconds(0),
-      int timeout_signal = 9 /*SIGKILL*/);
+      int timeout_signal = 9 /*SIGKILL*/,
+      const std::string& input = {});
 
   // Streaming execution: forwards stdout and stderr lines to callback in real-time.
-  // Handles process group isolation and ensures children are cleanly reaped on stop or signal.
+  // Handles process group isolation and ensures children are cleanly reaped on stop.
+  // forward_signals: a SIGINT or SIGTERM to this process goes to the child's group while the call lasts, as a
+  // terminal's Ctrl-C would. It swaps the process's handlers: for a command line's one call at a time, never for a
+  // server's threads (#203).
   static int run_stream(
       const std::vector<std::string>& args,
       const std::filesystem::path& cwd = {},
       const std::vector<std::pair<std::string, std::string>>& env = {},
       ProcessOutputCallback on_output = nullptr,
-      std::stop_token stop = {});
+      std::stop_token stop = {},
+      bool forward_signals = false);
 
   // Detached daemon execution: runs in a new session (setsid), redirecting output to log_file.
   // `in_child` (POSIX) runs in the child just before exec, its output already in the log: a sandbox

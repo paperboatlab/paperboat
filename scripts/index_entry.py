@@ -2,7 +2,7 @@
 """usage: scripts/index_entry.py <out folder> <platform>=<archive>... --repo <url> --license <id> --requires <range> --paperboat <CLI>
 
 The index entry of an app's release (P9, pb#261), written from the release's own archives (platform: linux-x86_64,
-darwin-arm64): <out>/packages/<app>/<version>/ with paperboat-package.toml and the app.toml in the archives. The entry
+darwin-arm64): <out>/packages-2/<app>/<version>/ with paperboat-package.toml and the app.toml in the archives. The entry
 has the app add-on, one source per platform, and an example add-on for each examples/<name>/ they hold. The app's folder
 passes `paperboat app check`, run with --paperboat, or nothing is written. An app's release attaches the folder to
 itself; the index's pull request is those two files.
@@ -82,8 +82,8 @@ def main() -> None:
         entry += (f'\n[[addon]]\nkind = "example"\nname = {quoted(example)}\ndescription = {quoted(meta["description"])}\n'
                   f'app = {quoted(name)}\n' + source(f"examples/{example}"))
 
-    # in the version's folder, which a Paperboat before 0.6.0 never reads (check_index.py, "layout")
-    at = a.out / "packages" / name / version
+    # packages-2/: an app's entry, which a Paperboat before 0.15.0 never reads
+    at = a.out / "packages-2" / name / version
     at.mkdir(parents=True, exist_ok=True)
     (at / "paperboat-package.toml").write_text(entry, encoding="utf-8")
     (at / "app.toml").write_bytes(toml)

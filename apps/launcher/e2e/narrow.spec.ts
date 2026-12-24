@@ -49,7 +49,7 @@ test.beforeAll(async () => {
   writeFileSync(
     join(data, 'apps.toml'),
     '[[apps]]\nname = "bench"\nlabel = "Bench"\nrepo = "furuta-lab/rotary-pendulum-bench"\ndescription = "Stations of the lab"\n' +
-      'runtimes = ["simulator@1.11.9"]\nlaunch = "bin/serve"\nport = 47470\n',
+      'runtimes = ["simulator@1.11.9"]\nlaunch = "bin/serve"\nport = 27470\n',
   );
   // an app that brings the Stations page, as Simplicial does
   writeFileSync(
@@ -68,7 +68,7 @@ test.beforeAll(async () => {
     index = join(home, 'furuta-lab'),
     version = join(index, 'packages/pendulum');
   for (const d of [join(release, 'bin'), served, join(version, '0.1.0')]) mkdirSync(d, {recursive: true});
-  const manifest = 'name = "pendulum"\nlabel = "Pendulum"\ndescription = "A rotary pendulum"\nlaunch = "bin/serve"\nport = 47471\n';
+  const manifest = 'name = "pendulum"\nlabel = "Pendulum"\ndescription = "A rotary pendulum"\nlaunch = "bin/serve"\nport = 27471\n';
   writeFileSync(join(release, 'app.toml'), manifest);
   writeFileSync(join(release, 'bin/serve'), '#!/bin/sh\nexit 0\n');
   chmodSync(join(release, 'bin/serve'), 0o755);
@@ -266,6 +266,34 @@ test('every page at the smallest width: nothing leaves its card', async () => {
       await expect.poll(pageFaults, `${name} at ${width} px`).toEqual([]);
     }
   }
+});
+
+test("a small window: the Console's completions open inside the page, and the chosen one is in view", async () => {
+  await app.evaluate(({BrowserWindow}) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.setMinimumSize(1, 1);
+    win.setContentSize(480, 400);
+  });
+  await page.waitForFunction(() => innerWidth === 480 && innerHeight === 400);
+  await open('Console');
+  await page.locator('.console-prompt input').fill('app ');
+  const list = page.locator('.complete');
+  await expect(list.locator('[aria-selected="true"]')).toHaveText(/^app list/);
+  const outside = () =>
+    list.evaluate(e => {
+      const card = e.closest('.panel, .bay')!.getBoundingClientRect(),
+        box = e.getBoundingClientRect(),
+        chosen = e.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
+      const out = (a: DOMRect, b: DOMRect) =>
+        a.left < b.left - 0.5 || a.right > b.right + 0.5 || a.top < b.top - 0.5 || a.bottom > b.bottom + 0.5;
+      return [out(box, card) && 'the list', out(chosen, box) && 'the chosen one'].filter(Boolean);
+    });
+  expect(await outside()).toEqual([]);
+  await page.keyboard.press('ArrowUp'); // round to the last
+  await expect(list.locator('[role="option"]').last()).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(outside).toEqual([]);
+  await page.locator('.console-prompt input').fill('');
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setMinimumSize(960, 600));
 });
 
 test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable and sign in', async () => {

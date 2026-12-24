@@ -71,6 +71,10 @@ test.afterAll(async () => {
   removeHome(home);
 });
 
+test("a test's home has the indexes the test gives it, and not Paperboat's live one", () => {
+  expect(JSON.parse(cli('index', 'list', '--json')).map((i: {name: string}) => i.name)).toEqual(['faraway']);
+});
+
 test('the index read: its packages, no note', async () => {
   await page.getByRole('button', {name: 'Packages'}).click();
   await page.getByRole('tab', {name: /Available/}).click();

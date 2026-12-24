@@ -107,6 +107,12 @@ TEST_CASE("process: run_sync passes the working directory and the environment") 
   fs::remove_all(dir);
 }
 
+TEST_CASE("process: run_sync gives the child its input on stdin, and the end of it") {
+  const auto r = ProcessRunner::run_sync(sh("cat", "findstr x*"), {}, {}, 10s, SIGKILL, "a line\n");
+  CHECK(trimmed(r.stdout_text) == "a line");
+  CHECK(r.ok());
+}
+
 TEST_CASE("process: run_sync stops a command that runs past its timeout") {
   const auto start = std::chrono::steady_clock::now();
   const auto r = ProcessRunner::run_sync(sleeper(20), {}, {}, 300ms);
@@ -136,6 +142,33 @@ TEST_CASE("process: run_stream ends its child when asked to stop") {
   ProcessRunner::run_stream(sleeper(20), {}, {}, nullptr, stop.get_token());
   CHECK(std::chrono::steady_clock::now() - start < 10s);
 }
+
+#ifndef _WIN32
+// #203: paperboatd streams on its clients' threads (a pull), where swapping the process's handlers raced
+TEST_CASE("process: run_stream leaves the signal handlers alone") {
+  struct sigaction before{}, during{};
+  sigaction(SIGINT, nullptr, &before);
+  ProcessRunner::run_stream(sh("echo x", ""), {}, {}, [&](std::string_view, std::string_view) { sigaction(SIGINT, nullptr, &during); });
+  CHECK(during.sa_handler == before.sa_handler);
+}
+
+TEST_CASE("process: run_stream passes a SIGINT to its child when asked, and puts the handler back") {
+  struct sigaction before{}, after{};
+  sigaction(SIGINT, nullptr, &before);
+  std::vector<std::string> lines;
+  const int code = ProcessRunner::run_stream(
+      sh("trap 'echo interrupted; sleep 0.3; exit 3' INT; echo ready; for i in $(seq 100); do sleep 0.1; done; exit 9", ""), {}, {},
+      [&](std::string_view, std::string_view line) {
+        lines.emplace_back(line);
+        if (line == "ready") std::raise(SIGINT);
+      },
+      {}, /*forward_signals=*/true);
+  CHECK(code == 3);
+  CHECK(lines == std::vector<std::string>{"ready", "interrupted"});
+  sigaction(SIGINT, nullptr, &after);
+  CHECK(after.sa_handler == before.sa_handler);
+}
+#endif
 
 TEST_CASE("process: run_detached logs to a file, and a detached process can be found and killed") {
   const fs::path log = fs::temp_directory_path() / "pb_process_detached.log";

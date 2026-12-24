@@ -77,6 +77,19 @@
       "fix": "Run it again with what it names, as the usage line shows."
     },
     {
+      "id": "paperboat.msg.unknown-flag",
+      "level": "error",
+      "from": "server",
+      "title": "{command} doesn't take {flag}, so nothing was done; the nearest it takes is {near}",
+      "params": {
+        "command": "the command",
+        "flag": "the flag as typed",
+        "near": "the flag it takes that is spelled most like it"
+      },
+      "meaning": "The command was given a flag it doesn't have, often a typo: it stopped before doing anything.",
+      "fix": "Run it again with the flag it names, or without; paperboat help <command> shows what it takes."
+    },
+    {
       "id": "paperboat.msg.usage",
       "level": "error",
       "from": "server",
@@ -632,6 +645,49 @@
       "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
     },
     {
+      "id": "paperboat.msg.hosted-unnoted",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} was installed before Paperboat noted which {app} it was for: {app} {now} may not load it",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "An app installs the app packages of its kinds, and one built for another version of the app may not be loaded by this one. Paperboat before 0.6.0 didn't note which version it was installed for. app update installs it again when the app's version changes.",
+      "fix": "Run paperboat package doctor --fix: it installs the app package again for the version installed now, with its package, from the package's kept source."
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-reinstalled",
+      "level": "warning",
+      "from": "server",
+      "title": "installed {kind} {name} again for {app} {now}",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "An app package that Paperboat before 0.6.0 installed, with no note of which version of the app it was for, was installed again for the version here now.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-not-reinstalled",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} couldn't be installed again for {app} {now}: {error}",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now",
+        "error": "why"
+      },
+      "meaning": "An app package that Paperboat before 0.6.0 installed couldn't be installed again for the app's version here now: the app may not load it.",
+      "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "level": "error",
       "from": "server",
@@ -744,17 +800,6 @@
       },
       "meaning": "Paperboat takes a lock so that two commands don't change the same thing at once, and couldn't take it.",
       "fix": "Check that the folder is writable and there is room on the disk."
-    },
-    {
-      "id": "paperboat.msg.update-running",
-      "level": "error",
-      "from": "server",
-      "title": "an update of {package} is running; try again when it is done",
-      "params": {
-        "package": "the package"
-      },
-      "meaning": "The package is being updated by another command.",
-      "fix": "Wait for it to end, then run this again."
     },
     {
       "id": "paperboat.msg.command-running",
@@ -1058,14 +1103,6 @@
       "fix": "Update Paperboat."
     },
     {
-      "id": "paperboat.msg.no-container",
-      "level": "error",
-      "from": "server",
-      "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again",
-      "meaning": "The build image runs in a container, and there is no podman or docker.",
-      "fix": "Install podman, then try again."
-    },
-    {
       "id": "paperboat.msg.no-container-why",
       "level": "error",
       "from": "server",
@@ -1216,7 +1253,7 @@
         "path": "the file",
         "error": "why"
       },
-      "meaning": "The settings couldn't be written; the file wasn't changed.",
+      "meaning": "A file couldn't be written; the one that was there wasn't changed.",
       "fix": "Check that the folder is writable and there is room on the disk."
     },
     {
@@ -1665,17 +1702,6 @@
       },
       "meaning": "A file Paperboat keeps (what is installed, your indexes) isn't one it can read.",
       "fix": "Fix it where the error says, or remove it: Paperboat starts afresh."
-    },
-    {
-      "id": "paperboat.msg.write-failed",
-      "level": "error",
-      "from": "server",
-      "title": "could not write {file}",
-      "params": {
-        "file": "the file"
-      },
-      "meaning": "A file couldn't be written.",
-      "fix": "Check that the folder is writable and there is room on the disk."
     },
     {
       "id": "paperboat.msg.cant-remove",
@@ -2714,6 +2740,20 @@
       "fix": "Read why, and try again."
     },
     {
+      "id": "paperboat.msg.update-not-fetched",
+      "level": "error",
+      "from": "server",
+      "title": "{package} {version} couldn't be fetched ({error}); {package} {was} is as it was",
+      "params": {
+        "package": "the package",
+        "version": "the new version",
+        "error": "why",
+        "was": "the version you have"
+      },
+      "meaning": "Part of the newer version couldn't be downloaded or didn't match its checksum. Nothing was changed.",
+      "fix": "Read why, and try again."
+    },
+    {
       "id": "paperboat.msg.comes-with-app",
       "level": "error",
       "from": "server",
@@ -3127,6 +3167,17 @@
       },
       "meaning": "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. On a Mac a session or a station runs only natively, as a container's socket doesn't cross the VM. paperboatd's log says why each backend can't.",
       "fix": "Do what the message says: start the engine that is installed, or install podman, or the runtime's own program. Then try again."
+    },
+    {
+      "id": "paperboat.msg.not-on-path",
+      "level": "error",
+      "from": "server",
+      "title": "paperboatd didn't find {program} on its PATH: run `paperboat daemon stop`, then try again",
+      "params": {
+        "program": "the program podman needs (pasta, newuidmap)"
+      },
+      "meaning": "podman needs a program that isn't on paperboatd's PATH. paperboatd keeps the PATH of whatever first started it, such as a build script or an editor's task.",
+      "fix": "Run paperboat daemon stop, which ends what runs in it, then your command again from a terminal. If it says the same, install the program."
     },
     {
       "id": "paperboat.msg.runtimes-running",
