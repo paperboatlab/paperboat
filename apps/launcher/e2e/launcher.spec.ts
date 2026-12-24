@@ -849,6 +849,9 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
     await box.fill(name.toLowerCase());
     await expect(page.locator('.search-row').first(), name).toContainText(`Go to ${name}`);
   }
+  // a word only the sentence of a command has
+  await box.fill('memory');
+  await expect(page.locator('.search-row').first()).toContainText('runtime stats');
   await box.fill('app open');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('textbox', {name: 'Command'})).toHaveValue('app open ');

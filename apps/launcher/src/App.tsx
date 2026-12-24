@@ -274,6 +274,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             id: c.id,
             label: c.name + (c.args ? ` ${c.args}` : ''),
             detail: c.desc,
+            description: c.desc, // found by what it does too (memory: `runtime stats`)
             group: c.group,
             run: () => {
               if (/</.test(c.args)) {
