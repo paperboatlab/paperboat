@@ -8,7 +8,7 @@ import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {dirname, join} from 'node:path';
 import {gateway} from '../src/gateway.ts';
-import {guestAnswers} from '../src/guest.ts';
+import {guestAnswers, ListUnread} from '../src/guest.ts';
 import {createLauncherService, resolveAllowlistedArgv, toGuestOverview} from '../src/launcher.ts';
 
 test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', () => {
@@ -59,6 +59,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
     return (s.address() as AddressInfo).port;
   };
   const code = 'k'.repeat(25);
+  let unread = false;
   // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
   const held = http.createServer().listen(0, host);
   await once(held, 'listening');
@@ -121,6 +122,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
                 {id: 'l2', runtime: 'julia@1.11', project: '/other/hub', deps: '/other/deps', state: 'running'},
               ];
             if (key === 'about') return {paperboat: '0.11.0', home: '/home/secret', apps: [], toolkits: [{name: 'mine', version: '1'}]};
+            if (key === `list --guest ${root}` && unread) throw Error(`${root}: timed out`);
             if (key === `list --guest ${root}`)
               return [
                 {id: 'package:kit', kind: 'package', label: 'Kit', description: '', alias: [], installed: true},
@@ -228,6 +230,18 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
   const execText = await execOk.text();
   assert.ok(!execText.includes('/home/secret'));
   assert.deepEqual(JSON.parse(execText).result, {paperboat: '0.11.0', apps: []});
+
+  // what may be told can't be read: that is said, never "there is none"; the shared apps are known without it
+  unread = true;
+  for (const ep of ['/packages', '/list', '/runtimes']) {
+    const res = await fetch(`${base}/api/launcher${ep}`, {headers: {cookie}});
+    assert.equal(res.status, 502, ep);
+    assert.deepEqual(await res.json(), {
+      error: 'The server could not read what it has. Try again, or tell the person who shares the hub.',
+    });
+  }
+  assert.equal((await getJson('/apps')).apps[0].name, 'malachite');
+  assert.equal((await getJson('/stations')).stations.length, 2);
 });
 
 test('a server that cannot read its list of apps still names the ones it shares, and reads the list again next time', async () => {
@@ -394,7 +408,7 @@ test("every answer names only what the guest's list has, field by field", () => 
   ];
   const guest = guestAnswers(list, [{name: 'malachite'}], hub);
   assert.deepEqual(
-    guest.list.map(r => r.id),
+    guest.list().map(r => r.id),
     ['app:solid', 'runtime:julia', 'package:kit', 'example:kit/hello'],
     'a guest installs nothing',
   );
@@ -578,9 +592,9 @@ test("every answer names only what the guest's list has, field by field", () => 
     {paperboat: '0.16.0', apps: [{name: 'malachite', version: '1'}]},
   );
 
-  // the list unread: the shared apps, and nothing else
+  // the list unread: the shared apps, and of the rest that it couldn't be read
   const blind = guestAnswers(null, [{name: 'malachite'}], hub);
-  assert.deepEqual(blind.list, []);
+  assert.throws(() => blind.list(), ListUnread);
   assert.deepEqual(
     blind
       .apps([
@@ -590,8 +604,7 @@ test("every answer names only what the guest's list has, field by field", () => 
       .map(a => a.name),
     ['malachite'],
   );
-  assert.deepEqual(blind.packages({packages: [{name: 'kit'}]}).packages, []);
-  assert.deepEqual(blind.runtimes({runtimes: [{name: 'julia'}]}).runtimes, []);
+  for (const answer of [blind.packages, blind.runtimes, blind.instances, blind.examples]) assert.throws(() => answer([]), ListUnread);
 });
 
 test("a guest's answers from the real CLI: Paperboat's and the hub's packages, not the host's own", {

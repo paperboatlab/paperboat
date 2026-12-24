@@ -23,11 +23,22 @@ const rowsOf = (v: unknown): Row[] => (Array.isArray(v) ? v.filter(isRow) : []);
 /** These fields of an answer, and none that the CLI grows later. */
 const only = (r: Row, ...keys: string[]): Row => Object.fromEntries(keys.filter(k => r[k] !== undefined).map(k => [k, r[k]]));
 
+/** The list could not be read, so nothing can be said of what rests on it: an empty answer would be "there is nothing". */
+export class ListUnread extends Error {
+  constructor() {
+    super('The server could not read what it has. Try again, or tell the person who shares the hub.');
+  }
+}
+
 /**
  * The CLI's answers as a guest gets them. `list` is `paperboat list --guest <root>` (null when it could not be read: a guest is
- * then told of the shared apps alone), `served` the apps this hub is shared in, which a guest uses whatever they came from.
+ * then told of the shared apps and the built-in stations alone, and of the rest that it could not be read), `served` the apps
+ * this hub is shared in, which a guest uses whatever they came from.
  */
 export function guestAnswers(list: unknown, served: readonly {name: string}[], root?: string) {
+  const read = () => {
+    if (!Array.isArray(list)) throw new ListUnread();
+  };
   const known = rowsOf(list).filter(r => r.installed === true) as unknown as GuestRow[]; // a guest installs nothing
   const ids = new Set(known.map(r => r.id));
   const packages = new Set(known.map(r => r.package));
@@ -50,7 +61,10 @@ export function guestAnswers(list: unknown, served: readonly {name: string}[], r
   });
 
   return {
-    list: known,
+    list(): GuestRow[] {
+      read();
+      return known;
+    },
 
     /** `app list`: the installed apps. Of a shared one that isn't Paperboat's: its name, version and what it opens. */
     apps: (raw: unknown): Row[] =>
@@ -79,13 +93,16 @@ export function guestAnswers(list: unknown, served: readonly {name: string}[], r
         .map(s => only(s, 'name', 'description', 'language', 'source', 'package')),
 
     /** `example list` */
-    examples: (raw: unknown): Row[] =>
-      rowsOf(raw)
+    examples(raw: unknown): Row[] {
+      read();
+      return rowsOf(raw)
         .filter(e => ids.has(`example:${e.id}`))
-        .map(e => only(e, 'id', 'name', 'app', 'kind', 'description', 'source', 'package', 'version')),
+        .map(e => only(e, 'id', 'name', 'app', 'kind', 'description', 'source', 'package', 'version'));
+    },
 
     /** `runtime list`: of several versions the newest, the one the list speaks of. */
     runtimes(raw: unknown): Row {
+      read();
       const catalog = isRow(raw) ? raw : {};
       const newest = new Map<string, Row>();
       for (const r of rowsOf(catalog.runtimes).filter(r => runtime(r.name))) {
@@ -109,8 +126,9 @@ export function guestAnswers(list: unknown, served: readonly {name: string}[], r
     },
 
     /** `runtime ps`: what runs in this hub. */
-    instances: (raw: unknown): Row[] =>
-      rowsOf(raw)
+    instances(raw: unknown): Row[] {
+      read();
+      return rowsOf(raw)
         .filter(l => inHub(l.project) && runtime(l.runtime))
         .map(l => {
           const owner = String(l.owner ?? '').split(':')[0]; // `malachite:…`, or `cli`
@@ -120,10 +138,12 @@ export function guestAnswers(list: unknown, served: readonly {name: string}[], r
             project: '.',
             error: '',
           };
-        }),
+        });
+    },
 
     /** `package status`: no loose app package, each of which the host added by hand. */
     packages(raw: unknown): Row {
+      read();
       const status = isRow(raw) ? raw : {};
       return {
         packages: rowsOf(status.packages)

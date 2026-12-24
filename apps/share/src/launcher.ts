@@ -329,7 +329,7 @@ export function createLauncherService(
     },
 
     async list() {
-      return scrub({rows: (await known()).list});
+      return scrub({rows: (await known()).list()});
     },
 
     async runtimes() {
