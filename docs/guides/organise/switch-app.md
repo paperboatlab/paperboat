@@ -4,7 +4,7 @@ Use this to go from one app to another on the same folder or hub.
 
 > [!note] Picture: paperboat-switch-app-list
 > **Shows:** the Switch app dialog.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix, with Simplicial and Malachite running on it; Alt A pressed.
+> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix, with Simplicial and Malachite running on it; Alt A pressed.
 > **Place:** here. Also in reference/interface.md, section *Switch app*, with the same caption.
 > **Crop:** the dialog with a margin of the dimmed window.
 > **Alt:** The Switch app dialog with two running apps and the last files opened.
@@ -12,7 +12,7 @@ Use this to go from one app to another on the same folder or hub.
 
 > [!note] Picture: paperboat-switch-app-file-preview
 > **Shows:** the preview of another app's file.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix; `arm-motor/speed.psf` clicked in Files, with the setting Preview first.
+> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix; `speed.psf` clicked in Files, with the setting Preview first.
 > **Crop:** the whole window.
 > **Alt:** The drawing of a Simplicial flow shown in Julix, with the key Open in Simplicial above it.
 > **Caption:** A flow, looked at from Julix.

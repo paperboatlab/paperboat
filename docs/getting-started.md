@@ -23,7 +23,7 @@ The numbers are those in the picture.
 4. **Running runtimes and notifications.** The Julia, Python and OpenModelica that compute right now, and what the Launcher told you.
 5. **An app's card.** What the app is, where it comes from and which runtimes it uses.
 6. **Install.** Becomes **Open** once the app is there.
-7. **Commands, settings and help.** {kbd}`Ctrl K` finds every page and command.
+7. **Commands, settings and help.** {kbd}`Ctrl K` finds every page and command by your own words.
 
 ## Install Paperboat
 

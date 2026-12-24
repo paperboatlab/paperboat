@@ -4,7 +4,7 @@ When you copy the same function or model from project to project, make it a pack
 
 > [!note] Picture: paperboat-make-dialog
 > **Shows:** the dialog Make a package.
-> **State:** the hub **Furuta Lab** chosen; `arm-motor/design.jl` and `arm-motor/ArmMotor.mo` chosen, a `.csv` greyed; the name `lab-tools`; Install it for me now on.
+> **State:** the hub **Furuta Lab** chosen; `design.jl` and `ArmMotor.mo` chosen, a `.csv` greyed; the name `lab-tools`; Install it for me now on.
 > **Labels:** 1 the name, 2 where the files are and which, 3 what it becomes, 4 the licence, 5 where the package goes.
 > **Place:** here. Also in reference/launcher.md, section *Make a package*, with the same caption.
 > **Crop:** the dialog.

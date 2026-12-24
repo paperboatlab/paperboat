@@ -1,75 +1,149 @@
 # Design a controller in Julix
 
-Use this to take a model's linear form to Julia, design a state-feedback gain there, and put the gain back into the model.
+In [[workflows/model-to-flow|Run a model from Articula in a flow]] the gains of the controller were a guess. Here a script computes them from the model. The flow takes them from the running script, and a small file carries them back into Articula.
 
 > [!note] Picture: paperboat-controller-in-julix-result
 > **Shows:** the script and the step response of the controlled motor.
-> **State:** the files of this page in the hub **Furuta Lab**; `arm-motor/design.jl` run in Julix, its figure shown large.
+> **State:** the files of this page in the hub **Furuta Lab**; `design.jl` open in Julix and run with F5; its figure in the Figure panel, wide enough for the legend; `kp` and `ki` in view in the Workspace.
 > **Place:** here, at the top. Also in index.md, table *Featured examples*, column 2; workflows/index.md, the table of examples, column 2.
 > **Crop:** 16:10, the whole window.
-> **Alt:** Julix with the design script and a figure: the speed of the motor with and without the controller.
-> **Caption:** The gain is computed in Julia from the model that Articula made linear.
-
-> [!note] Picture: paperboat-controller-in-julix-variable
-> **Shows:** a block of the flow that takes its gain from Julix.
-> **State:** Julix open on the hub with `design.jl` run; Simplicial on `arm-motor/speed.psf`, running; the controller block chosen, its gain bound to `K` under From Julix.
-> **Crop:** the Flow and the properties of the block.
-> **Alt:** Simplicial with the controller block chosen and its gain taken from Julix.
-> **Caption:** Run the script again and the flow has the new gain.
+> **Alt:** Julix with the design script and a figure: the speed of the motor with the controller and with a constant voltage.
+> **Caption:** With the controller, the arm is at its speed after a quarter of a second.
 
 ## Before you start
 
-You need Articula and Julix on the same folder or hub, and a model with at least one state, one input and one output. This page takes it to be a model `Plant` saved in the top folder; use your model's name instead.
+You need Articula, Simplicial and Julix, and the files of the first example in one hub or folder: `ArmMotor.mo`, `stations/arm-motor.pst` and `speed.psf`.
 
-Add the control package once, in a terminal:
+## 1. Get the motor as matrices
 
-```sh
-paperboat addon add julia-package ControlSystemsBase
+A controller is designed from a *linear model*: matrices that say how the states change with the states and the inputs. Articula computes them.
+
+1. Open `ArmMotor` in Articula and press {kbd}`Ctrl E`.
+2. Choose **Linear model**. Leave the language on **Julia**.
+3. Press **Export linear model**.
+
+This writes `out/ArmMotor-lin.jl`, a Julia function that returns the matrices. For the motor each has a single number:
+
+```julia
+  local A = [-0.9130434782608697]
+
+  local B = [21.73913043478261]
 ```
 
-## Steps
+In words: the speed $w$ changes by $\dot w = a\,w + b\,u$, with $a = -0.913$ and $b = 21.7$.
 
-1. In Articula, open `Plant` and press {kbd}`Ctrl E`.
-2. Choose **Linear model**, keep the **Language** at **Julia**, give the operating point if it is not zero, and press **Export linear model**. This writes `out/Plant-lin.jl`.
-3. Press {kbd}`Alt A` and choose Julix.
-4. Press {kbd}`Ctrl N`, type `design.jl` as the **Name** and press **Create**.
-5. Replace what is in the script with:
+## 2. Compute the gains
 
-   ```julia
-   include("out/Plant-lin.jl")
-   n, m, p, x0, u0, A, B, C, D, states, inputs, outputs = linearized_model()
+The controller of the flow gives the voltage $u = k_p\,(r - w) + k_i \int (r - w)\,dt$ for a wanted speed $r$. Put into the equation of the motor, it makes a loop with the polynomial
 
-   using ControlSystemsBase, LinearAlgebra, TOML
-   B = reshape(B, n, m)  # one input arrives as a vector
-   K = lqr(Continuous, A, B, Matrix(1.0I, n, n), Matrix(1.0I, m, m))
+$$s^2 + (b\,k_p - a)\,s + b\,k_i.$$
 
-   open("gain.toml", "w") do io
-       TOML.print(io, Dict("K" => [K[i, :] for i in axes(K, 1)]))
-   end
-   println(states)
-   ```
+A loop that is as fast as $\omega$ and has the damping $\zeta$ has $s^2 + 2\zeta\omega\,s + \omega^2$. Compare the two, and the gains are
 
-6. Press {kbd}`F5`. The REPL prints the states' names in the order of the columns of `K`. The two identity matrices are the weights on the states and the inputs; change them to tune the design.
-7. Press {kbd}`Alt A` and go back to Articula.
-8. Choose {menu}`Model > Import > Linear model`, choose `gain.toml` as the **File** and press **Import linear model**. A block `gain` appears, with no wires.
-9. Drag the signals that measure the states, in the printed order, to the input of `gain`, and drag from its output to the model's input. With more than one state, join them first with a `Multiplex` block from the Library ({kbd}`Ctrl B`).
-10. Press {kbd}`Ctrl S`, then {kbd}`Ctrl Shift C`.
+$$k_p = \frac{2\zeta\omega + a}{b}, \qquad k_i = \frac{\omega^2}{b}.$$
 
-## What you see when it worked
+Open the same hub in Julix, press {kbd}`Ctrl N`, name the script `design.jl` and paste this into it:
 
-The model has a `MatrixGain` block holding −K, so that u = −K x. Press {kbd}`Ctrl R` to simulate the closed loop, then export it as a station ([From a model to a flow](model-to-flow.md)).
+```julia
+# The gains of the speed controller, from the linear model of the motor
+using JulixPlot, LinearAlgebra, TOML
 
-## Variations
+include("out/ArmMotor-lin.jl")
+A, B = linearized_model()[6:7]
+a, b = A[1], B[1]            # the motor: dw/dt = a*w + b*u
 
-- **A whole state-space controller:** a TOML file with `A`, `B`, `C` and `D` adds a `StateSpace` block.
-- **Watch Julix's values in a flow:** while Julix is open and a station runs on this computer, its session variables show in Simplicial under **From Julix** and can be bound to a block's setting.
+ω, ζ = 5.0, 1.0              # how fast the loop is, in rad/s, and how well damped
+kp = (2ζ * ω + a) / b
+ki = ω^2 / b
+println("kp = ", round(kp; digits = 3), ", ki = ", round(ki; digits = 3))
 
-## If it doesn't work
+open("gains.toml", "w") do io
+    TOML.print(io, Dict("kp" => kp, "ki" => ki))
+end
 
-- A linearisation may take up to 10 minutes, and fails on a model OpenModelica refuses: check it first.
-- The import shows nothing: the file needs a matrix `K`, or `A`, `B`, `C` and `D`.
+# A step to 10 rad/s; the states of the loop are the speed and the integral of the error
+M = [a-b*kp b*ki; -1 0]
+N = [b * kp, 1]
+ts = 0:0.01:4
+controlled = [10 * (M \ ((exp(M * t) - I) * N))[1] for t in ts]
+constant = [10 * (1 - exp(a * t)) for t in ts]
+println("largest speed: ", round(maximum(controlled); digits = 1), " rad/s")
+
+fig = Figure()
+ax = Axis(fig[1, 1]; title = "Speed of the arm", xlabel = "t (s)", ylabel = "w (rad/s)")
+lines!(ax, ts, constant; label = "constant voltage", color = :gray)
+lines!(ax, ts, controlled; label = "with the controller")
+axislegend(ax; position = :rb)
+fig
+```
+
+Press {kbd}`F5`. The REPL shows:
+
+```text
+kp = 0.418, ki = 1.15
+largest speed: 10.9 rad/s
+```
+
+The figure compares two ways to bring the arm to 10 rad/s. A constant voltage needs two and a half seconds for the first 9 rad/s. The controller needs 0.18 s, goes over the mark by 9 % and is steady after one second.
+
+## 3. Use them in the flow
+
+While Julix is open, Simplicial sees the variables of its session. Open `speed.psf` in Simplicial and look at the **Variables** card at the right: `kp` and `ki` stand under **From Julix**.
+
+1. Double-click the PID.
+2. Click the value of **kp**, type `kp` and press {kbd}`Enter`. Do the same with **ki**.
+3. Press {kbd}`Ctrl R`.
+
+> [!note] Picture: paperboat-controller-in-julix-variable
+> **Shows:** a block of the flow that takes its gains from Julix.
+> **State:** Julix open on the hub with `design.jl` run; Simplicial on `speed.psf`, view **Navigator**, page Flow; the PID double-clicked, its settings `kp` and `ki` bound to the variables of the same names; the Variables card with **From Julix** at the right.
+> **Labels:** 1 the settings that name a variable, 2 the values from Julix.
+> **Crop:** the Flow from the Sum to the right, with the Variables card.
+> **Alt:** Simplicial with the card of the PID open, its gains named kp and ki, and the list From Julix with their values.
+> **Caption:** The PID names the variables. Their values come from the script's last run.
+
+Now the design and the flow go together. Change `ω` to `8.0` in the script, press {kbd}`F5`, and run the flow again: the PID has the new gains, 0.694 and 2.94, and the arm is steady after two thirds of a second. It also starts with 7 V instead of 4 V, which a real supply has to give.
+
+The flow keeps the names, not the values. To make it work without Julix, type the two numbers into the PID.
+
+## 4. Take them back into the model
+
+The script also wrote `gains.toml`:
+
+```toml
+kp = 0.418
+ki = 1.15
+```
+
+In Articula, make a model `SpeedLoop` with {kbd}`Ctrl N`, and give it this text. It is the motor with its controller, and the gains are still the old guess:
+
+```modelica
+model SpeedLoop "The motor with its speed controller"
+  parameter Real kp = 0.1 "Volts for each rad/s that is missing";
+  parameter Real ki = 0.1 "Volts for each rad/s that has been missing for a second";
+  parameter Real r = 10 "Wanted speed in rad/s";
+  ArmMotor motor;
+  Real q(start = 0, fixed = true) "Integral of the error";
+equation
+  der(q) = r - motor.w;
+  motor.u = kp * (r - motor.w) + ki * q;
+end SpeedLoop;
+```
+
+Choose {menu}`Model > Import > Parameters…` and the file `gains.toml`. The dialog puts the old values beside the new ones, 0.1 → 0.418 and 0.1 → 1.15. Press **Import parameters**, then {kbd}`Ctrl R`. The plot of `motor.w` has the same peak of 10.9 rad/s as the script's figure.
+
+The motor of this example is linear, so model and script agree. With a pendulum on the arm they don't, and the model shows how far the design holds.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| *opening file "…/out/ArmMotor-lin.jl": No such file or directory* | Export the linear model first, and keep `design.jl` in the top folder, beside `out`. |
+| **From Julix** isn't there | Julix is closed, or the script hasn't run since it was opened. |
+| The run fails with *unknown variable "kp"* | The same: open Julix and run the script, or type numbers into the PID. |
 
 ## See also
 
-- [Export a linear model](pb:articula/guides/share/export-a-linear-model)
-- [Add a runtime package](../guides/packages/runtime-package.md)
+- **Topics:** [Export a linear model](pb:articula/guides/share/export-a-linear-model), [Use variables](pb:simplicial/guides/write/use-variables), [Import parameters and data](pb:articula/guides/share/import-data)
+- **Examples:** [[workflows/keep-the-trail|Keep the trail in a note]], [Balance a cart-pole](pb:julix/tutorials/balance-a-cart-pole)
+- **Concepts:** [[concepts/sessions|Sessions]]

@@ -4,7 +4,7 @@ When you share a hub, other people work in it from their browser, with nothing t
 
 > [!note] Picture: paperboat-share-hub
 > **Shows:** a shared hub in the browser of a guest.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor`, shared with `paperboat share`; opened in two browsers, by Mei and by Tomas, both with the note `arm-motor.md` open in Malachite.
+> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, shared with `paperboat share`; opened in two browsers, by Mei and by Tomas, both with the note `arm-motor.md` open in Malachite.
 > **Crop:** the browser page.
 > **Alt:** Malachite in a browser with the note arm-motor open and, in the bar, the disc of a second person.
 > **Caption:** Tomas sees the hub of Mei in his browser. The disc in the bar shows that both have the note open.

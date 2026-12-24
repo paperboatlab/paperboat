@@ -152,7 +152,7 @@ The Hubs window also opens over an app's window, from the app's hub key. **Use t
 
 > [!note] Picture: paperboat-launcher-hubs
 > **Shows:** the Hubs window with its parts numbered.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make, in use, on the tab Overview; a second hub **Tank Lab**; one remote hub `Furuta Lab (lab server)`.
+> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, in use, on the tab Overview; a second hub **Tank Lab**; one remote hub `Furuta Lab (lab server)`.
 > **Labels:** 1 the keys that make or add a hub, 2 the hubs, 3 the tabs, 4 Use this hub or Close hub, 5 Commands.
 > **Crop:** the Hubs window.
 > **Alt:** The Hubs window with local and remote hubs, and the overview of Furuta Lab.

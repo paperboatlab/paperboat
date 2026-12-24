@@ -2,7 +2,7 @@
 
 > [!note] Picture: paperboat-files-tree
 > **Shows:** the Files panel after a file was moved, with the notification that can undo it.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make in Julix; the file `step.csv` just dragged into `arm-motor`; the menu of the row `design.jl` open.
+> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix; the file `step.csv` just dragged into `arm-motor`; the menu of the row `design.jl` open.
 > **Place:** here. Also in reference/interface.md, section *Files*, with the same caption.
 > **Crop:** the Files panel with the menu, and the notification.
 > **Alt:** The tree of files in Julix with the menu of one file: Open, Rename, Copy path and Move to trash.

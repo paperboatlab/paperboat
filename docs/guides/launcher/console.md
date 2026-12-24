@@ -25,9 +25,19 @@ What the command prints appears above the line. `help` lists every command, `hel
 
 If a hub is in use, the commands about packages work in that hub, as the rest of the Launcher does. In a remote hub only commands that read something run.
 
-## Start from the command search
+## Find a command by your own words
 
-Press {kbd}`Ctrl K` anywhere in the Launcher and type a few letters of what you want, such as `history`. A command that needs nothing more runs at once. One that needs a name or a folder is put on the Console's line, and you type the rest.
+You don't have to know what a command is called. Press {kbd}`Ctrl K` anywhere in the Launcher and type what you want:
+
+| You type | The search finds |
+| --- | --- |
+| `memory` | `runtime stats` |
+| `old versions` | `hub history` |
+| `print screen` | **Screenshot the window to the clipboard** |
+
+It forgives a typo too. The sentence below the list says what the chosen row does, and the line at the foot what {kbd}`Enter` does with it: **run**, or **fill in** for a command that needs a name or a folder. That one goes to the Console's line, where you type the rest.
+
+Before you type anything, the list offers what you used lately.
 
 ## See also
 

@@ -4,7 +4,7 @@ A session is one app running on one folder. Each app you open starts one, and th
 
 > [!note] Picture: paperboat-sessions-table
 > **Shows:** the Active sessions table with two sessions.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make in use; Simplicial and Julix open on it, Julix after a run.
+> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, in use; Simplicial and Julix open on it, Julix after a run.
 > **Crop:** the Active sessions table with its head.
 > **Alt:** Two sessions, Simplicial and Julix, each with its address and the keys Open, Restart, Logs and Stop.
 > **Caption:** One row for each app that is open.

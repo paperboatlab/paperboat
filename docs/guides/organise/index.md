@@ -6,7 +6,7 @@ The four apps look different in the middle and the same around it. Each opens on
 
 > [!note] Picture: paperboat-organise-folder-menu
 > **Shows:** the left of an app's window: the bar with the menu under the hub's name open, and the files below it.
-> **State:** Julix on the hub **Furuta Lab**, its folders `arm-motor` and `tank` open in Files; the hub's name in the bar clicked, so that its menu shows the other hubs, New hub… and Close hub.
+> **State:** Julix on the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, the folders `data` and `stations` open in Files; the hub's name in the bar clicked, so that its menu shows the other hubs, New hub… and Close hub.
 > **Crop:** the bar and the Files panel, down to the last file.
 > **Alt:** The menu under the hub's name in Julix, above the tree of the hub's files.
 > **Caption:** The name in the bar says where you are. Its menu takes you to another folder or hub.

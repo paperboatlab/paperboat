@@ -39,7 +39,7 @@ The rest is the app's: [Julix](pb:julix/reference/interface#the-bar), [Malachite
 
 > [!note] Picture: paperboat-interface-bar
 > **Shows:** the bar of an app with its parts numbered.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix, after a run, one session.
+> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix, after a run, one session.
 > **Labels:** 1 the app, 2 its menus, 3 the folder or hub, 4 the app's own keys, 5 the runtimes, 6 the notifications, 7 the panels, 8 the window's keys.
 > **Crop:** the bar over its whole width.
 > **Alt:** The bar of Julix.
@@ -168,7 +168,7 @@ Each app's own: [Julix](pb:julix/reference/interface#script), [Malachite](pb:mal
 
 > [!note] Picture: paperboat-interface-preview-tab
 > **Shows:** a preview tab beside an ordinary one.
-> **State:** the hub **Furuta Lab** with the folder `arm-motor` that the examples in [[workflows/index|Work across apps]] make open in Julix; `design.jl` open and kept, `ArmMotor.mo` or another script clicked once, so that its tab is in italic.
+> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix; `design.jl` open and kept, `ArmMotor.mo` or another script clicked once, so that its tab is in italic.
 > **Crop:** the row of tabs with the first lines of the file.
 > **Alt:** Two tabs, the second in italic.
 > **Caption:** The tab in italic is the preview. The next file you click takes its place.

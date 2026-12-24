@@ -7,11 +7,11 @@ The Launcher is Paperboat's own window, and its rail has five pages. **Apps** in
 You can close the Launcher while you work. The apps keep running without it, and it shows them again when you open it.
 
 > [!note] Picture: paperboat-launcher-commands
-> **Shows:** the command search over the Launcher, with a few letters typed.
-> **State:** the four apps installed, nothing running; Ctrl K pressed and `run` typed, so that pages and commands about runtimes are listed.
+> **Shows:** the search over the Launcher, with a few words typed.
+> **State:** the four apps installed, nothing running; Ctrl K pressed and `install julia` typed, so that commands and a page are listed, each with the words that found it.
 > **Crop:** the search dialog with a margin of the dimmed page around it.
-> **Alt:** The Launcher's command search, listing pages and commands that match "run".
-> **Caption:** Ctrl K goes to a page or runs a command from a few letters.
+> **Alt:** The Launcher's search, listing the commands and pages for "install julia".
+> **Caption:** Ctrl K finds a page or a command by your own words. The sentence below the list says what the chosen one does.
 
 ## Topics
 
