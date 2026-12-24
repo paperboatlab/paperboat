@@ -23,7 +23,7 @@ On a Mac, press {kbd}`⌘` for {kbd}`Ctrl` and {kbd}`Option` for {kbd}`Alt`. {kb
 | {kbd}`Ctrl Shift Z` | Redo |
 | {kbd}`Ctrl X`, {kbd}`Ctrl C`, {kbd}`Ctrl V` | Cut, copy, paste |
 | {kbd}`Ctrl A` | Select all |
-| {kbd}`Ctrl F` | Find, in Julix, Malachite and Simplicial |
+| {kbd}`Ctrl F` | Find. In Articula it works in the **Text** view |
 
 ## Window
 

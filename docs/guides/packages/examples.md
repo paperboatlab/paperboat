@@ -40,6 +40,7 @@ EXAMPLE                      APP       NAME                DESCRIPTION
 julix/01-numerics            julix     01 Numerics         Scripts and cells: linear …
 modelica/05-double-pendulum  articula  05 Double pendulum  MSL MultiBody: two bodies …
 $ paperboat example open julix/01-numerics
+$ mkdir ~/copies
 $ paperboat example copy julix/02-notebook --to ~/copies
 /home/mei/copies/02-notebook
 ```

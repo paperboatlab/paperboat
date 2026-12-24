@@ -62,11 +62,12 @@ paperboat example copy <example> --to <folder> [--open]
 ```
 
 ```text
+$ mkdir ~/copies
 $ paperboat example copy julix/02-notebook --to ~/copies
 /home/mei/copies/02-notebook
 ```
 
-The folder has to be there. `--open` opens the copy at once.
+The folder has to be there already, and `--to .` takes the one you are in. `--open` opens the copy at once.
 
 ## example check
 
