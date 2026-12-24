@@ -9,6 +9,7 @@
 // connections and its unfinished writes), which paperboatd counts against its idle exit, and the events of the files
 // it writes ("event {…}\n"), which paperboatd passes to its subscribers; when paperboatd goes, the socket closes and
 // the service stops.
+#include "../lib/posix.hpp"
 #include "reach.hpp"
 #include "service.hpp"
 
@@ -244,6 +245,11 @@ int main(int argc, char** argv) {
     return 1;
   }
   ::chmod(socket.c_str(), 0600);
+  const auto own_socket = paperboat::posix::file_id(socket.c_str());
+  const auto stop = [&] {  // its socket first, while it is still open
+    paperboat::posix::unlink_own(socket.c_str(), own_socket);
+    server.stop();
+  };
   service.tidy();  // it is the one service now: nothing else is making what it finds half made
 
   // stops when asked, and when paperboatd is gone (its end of --parent closes)
@@ -254,7 +260,7 @@ int main(int argc, char** argv) {
   std::thread([&] {
     int sig = 0;
     sigwait(&sigs, &sig);
-    server.stop();
+    stop();
   }).detach();
   if (g_parent >= 0) {
     std::thread([&] {
@@ -262,7 +268,7 @@ int main(int argc, char** argv) {
       while (::read(g_parent, buf, sizeof buf) > 0) {
       }
       log("paperboatd is gone: stopping");
-      server.stop();
+      stop();
     }).detach();
     report();
     // what becomes of the files it writes, for paperboatd's subscribers
@@ -291,6 +297,5 @@ int main(int argc, char** argv) {
   }).detach();
   log("serving " + std::string(paperboat::pbrd::kProtocol) + " on " + socket);
   server.listen_after_bind();
-  ::unlink(socket.c_str());
   std::_Exit(0);  // connection threads are detached and may still hold the service
 }

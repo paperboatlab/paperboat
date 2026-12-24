@@ -92,6 +92,17 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
     for (std::size_t i = 1; i < args.size(); ++i) std::cerr << " " << args[i];
     std::cerr << ": killed after 45 s; its stderr: " << r.stderr_text << "\n";
   }
+  // why paperboatd didn't start is in its log, which goes with kHome
+  constexpr std::string_view kNoDaemon = "paperboatd did not start; see ";
+  if (const auto at = r.stderr_text.find(kNoDaemon); at != std::string::npos) {
+    const auto from = at + kNoDaemon.size();
+    std::ifstream in(r.stderr_text.substr(from, r.stderr_text.find('\n', from) - from));
+    const std::string log((std::istreambuf_iterator<char>(in)), {});
+    static std::mutex m;
+    const std::lock_guard lock(m);
+    std::cerr << "paperboatd did not start; the end of its log:\n"
+              << log.substr(log.size() - std::min<std::size_t>(log.size(), 4000)) << "\n";
+  }
   return r;
 }
 
@@ -1835,6 +1846,71 @@ TEST_CASE("paperboatd exits when its binary is replaced and nothing runs in it",
   std::ifstream in(kHome / "daemon.log");
   CHECK_THAT(std::string((std::istreambuf_iterator<char>(in)), {}), ContainsSubstring("was replaced"));
   fs::remove_all(kHome);
+}
+
+// A daemon's folder can go while it serves: the last logout takes /run/user/<id>, a Mac cleans its temporary folder. The
+// next command starts another one at the same path. The first one, as it ended, removed the sockets of the second, which
+// held its lock and was reached by nobody: every command said "paperboatd did not start" (the tests' run on a Mac, 0.15.0).
+TEST_CASE("a paperboatd that ends leaves the sockets of the one that serves in its place", "[cli]") {
+  const auto inode = [](const fs::path& p) {
+    struct stat st{};
+    return ::stat(p.c_str(), &st) == 0 ? st.st_ino : 0;
+  };
+  const auto wait = [](const std::function<bool()>& until) {
+    for (int i = 0; i < 300 && !until(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return until();
+  };
+  const auto log_of = [](const fs::path& file) {
+    std::ifstream in(file);
+    return std::string((std::istreambuf_iterator<char>(in)), {});
+  };
+  for (const std::string how : {"idle", "shutdown", "signal", "replaced"}) {
+    INFO(how);
+    const fs::path own = kHome / "taken", bin = own / "bin", run = own / "run", sock = run / "control.sock", pbr = run / "pbr.sock";
+    fs::create_directories(bin);
+    for (const char* exe : {"paperboatd", "paperboat-pbr"}) fs::copy_file(std::string(PAPERBOAT_BIN_DIR) + "/" + exe, bin / exe);
+    const auto start = [&](const fs::path& from, const std::string& log, const std::string& idle_exit) {
+      const int pid = ProcessRunner::run_detached({(from / "paperboatd").string(), "--socket", sock.string(), "--state", (own / "state").string(), "--idle-exit", idle_exit}, {},
+                                                  {{"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_HOME", own.string()}}, own / log);
+      REQUIRE(pid > 0);
+      const bool serves = wait([&] { return log_of(own / log).find("serving paperboat-pbr/0") != std::string::npos; });
+      INFO(log_of(own / log));
+      REQUIRE(serves);
+      return pid;
+    };
+    const auto ended = [&](int pid) {
+      const bool gone = wait([&, reaped = false]() mutable { return reaped = reaped || ::waitpid(pid, nullptr, WNOHANG) == pid; });
+      if (!gone) ::kill(pid, SIGKILL), ::waitpid(pid, nullptr, 0);
+      return gone;
+    };
+    const int first = start(bin, "first.log", how == "idle" ? "1" : "0");
+    auto client = std::make_unique<ControlClient>(sock, false);  // it doesn't go idle before the second one serves
+    REQUIRE(client->call("hello")["pid"] == first);
+    fs::remove_all(run);
+    const int second = start(PAPERBOAT_BIN_DIR, "second.log", "0");
+    const auto control_ino = inode(sock), pbr_ino = inode(pbr);
+    if (how == "signal") {  // its helper ends first: it starts no other one on the second's socket
+      REQUIRE(ProcessRunner::run_sync({"pkill", "-9", "-P", std::to_string(first), "paperboat-pbr"}, {}, {}, std::chrono::seconds(10)).ok());
+      CHECK(wait([&] { return log_of(own / "first.log").find("not started, as another paperboatd serves on") != std::string::npos; }));
+      ::kill(first, SIGTERM);
+    } else if (how == "shutdown") {
+      client->call("shutdown");
+    } else if (how == "idle") {
+      client.reset();
+    } else {
+      fs::copy_file(bin / "paperboatd", bin / "paperboatd.new");
+      fs::rename(bin / "paperboatd.new", bin / "paperboatd");
+    }
+    CHECK(ended(first));
+    CHECK(inode(sock) == control_ino);
+    CHECK(inode(pbr) == pbr_ino);
+    if (fs::exists(sock)) CHECK(ControlClient(sock, false).call("hello")["pid"] == second);
+    ::kill(second, SIGTERM);
+    CHECK(ended(second));
+    CHECK_FALSE(fs::exists(sock));  // its own go with it
+    CHECK_FALSE(fs::exists(pbr));
+    fs::remove_all(own);
+  }
 }
 
 // The daemon listens before it asks podman and docker what they are (QA of 0.7.0, P5): each `info` can take 20 s, and a
