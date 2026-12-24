@@ -48,6 +48,11 @@ namespace paperboat::hub {
 
 namespace {
 
+std::string to_lower(std::string s) {
+  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+
 std::string env_str(const char* key) {
   const char* v = std::getenv(key);
   return v ? v : "";
