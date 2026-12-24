@@ -19,7 +19,6 @@ import {
   HUB_META_DIR,
   HUB_TOML_NAME,
   createScopedClient,
-  deleteHubPstFile,
   discoverHubPstFiles,
   fakeTransport,
   isPathWithinRoot,
@@ -28,7 +27,6 @@ import {
   readHubMeta,
   readHubOverviewFallback,
   remoteHubPartition,
-  renameHubPstFile,
   sanitizeHostPaths,
   withRecentHub,
   type RecentHubEntry,
@@ -93,16 +91,13 @@ test('discoverHubPstFiles finds custom .pst stations and skips hidden/ignored/sy
     ],
   );
 
-  writeFileSync(join(hub, 'stations', 'controller.pst'), 'data');
-  const renamed = renameHubPstFile(hub, 'stations/controller.pst', 'stations/pid.pst');
-  assert.equal(renamed.relPath, 'stations/pid.pst');
-  assert.equal(renamed.name, 'pid');
-  assert.throws(() => renameHubPstFile(hub, 'stations/pid.pst', 'pump.pst'));
-  assert.throws(() => renameHubPstFile(hub, 'stations/pid.pst', '../escape.pst'));
-  assert.throws(() => renameHubPstFile(hub, 'stations/pid.pst', `${HUB_META_DIR}/bad.pst`));
-  assert.throws(() => deleteHubPstFile(hub, '../escape.pst'));
-  deleteHubPstFile(hub, 'stations/pid.pst');
-  assert.throws(() => deleteHubPstFile(hub, 'escape.pst'));
+  // the hub's `ignore` as every list of the hub reads it
+  mkdirSync(join(hub, 'drafts'));
+  for (const f of ['old.pst', 'stations/old.pst', 'p1.pst', 'p12.pst', 'drafts/new.pst', 'drafts.pst']) writeFileSync(join(hub, f), '');
+  assert.deepEqual(
+    discoverHubPstFiles(hub, {ignore: '/old.pst p?.pst drafts/ scratch/ stations/* !stations/old.pst'}).map(f => f.relPath),
+    ['drafts.pst', 'p12.pst', 'pump.pst', 'stations/old.pst'],
+  );
 });
 
 test('mergeScopedStations keeps built-in and example/package stations and scopes custom .pst to active hub', () => {
