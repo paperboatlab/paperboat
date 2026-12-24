@@ -976,6 +976,21 @@ TEST_CASE("app actions: app check validates declarations and app list reads them
                                           json{{"id", "run"}, {"name", "good.run"}, {"label", "Run file"}, {"types", {"mo", "@station"}}, {"run", "cli"}, {"cli", "good-go run {file} {hub} {port}"}}}));
   CHECK(listed["actions"][1]["cli"] == "good-go run {file} {hub} {port}");
   CHECK_FALSE(fs::exists(kHome / "action-ran"));
+  REQUIRE(cli({"app", "uninstall", "good"}, data).ok());
+
+  // what a newer Paperboat may read: the action is left out, or its new key passed over, and the app installs all the same
+  std::ofstream(good / "app.toml") << "name = \"good\"\nlabel = \"good app\"\nlaunch = \"bin/serve\"\nport = 27259\ncommands = [\"good-go\"]\nopens = [\"mo\"]\n"
+                                   << "[types.psf]\nlabel = \"Not its own\"\n[types.mo]\nlabel = \"Model\"\ncolour = \"red\"\n"
+                                   << "[[actions]]\nid = \"open\"\nlabel = \"Open\"\ntypes = [\"mo\"]\nrun = \"page\"\nhint = \"new\"\n"
+                                   << "[[actions]]\nid = \"ask\"\nlabel = \"Ask\"\ntypes = [\"mo\"]\nrun = \"server\"\n"
+                                   << "[[actions]]\nid = \"held\"\nlabel = \"Held\"\ntypes = [\"mo\"]\nrun = \"page\"\npermissions = [\"network\"]\n"
+                                   << "[[actions]]\nid = \"other\"\nlabel = \"Other\"\ntypes = [\"mo\"]\nrun = \"cli\"\ncli = \"runtime prune\"\n";
+  CHECK(json::parse(cli({"app", "check", good.string(), "--json"}, data).stdout_text)["problems"].size() == 6);
+  REQUIRE(cli({"app", "install", "good", "--from", good.string()}, data).ok());
+  const json newer = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "good");
+  CHECK(newer["types"] == json{{"mo", {{"label", "Model"}}}});
+  REQUIRE(newer["actions"].size() == 1);
+  CHECK(newer["actions"][0]["name"] == "good.open");
   fs::remove_all(kHome);
 }
 
@@ -996,9 +1011,9 @@ TEST_CASE("app check and package check name a key Paperboat doesn't know, and an
     return j["problems"].get<std::vector<std::string>>();
   };
 
-  const fs::path app = app_folder("later", 27258, "colour = \"red\"\n[[actions]]\nid = \"check\"\n");
-  CHECK(problems({"app", "check", app.string()}) == std::vector<std::string>{(app / "app.toml").string() + ": actions is unknown (a typo, or a newer format?)",
-                                                                             (app / "app.toml").string() + ": colour is unknown (a typo, or a newer format?)"});
+  const fs::path app = app_folder("later", 27258, "colour = \"red\"\n[[gestures]]\nid = \"check\"\n");
+  CHECK(problems({"app", "check", app.string()}) == std::vector<std::string>{(app / "app.toml").string() + ": colour is unknown (a typo, or a newer format?)",
+                                                                             (app / "app.toml").string() + ": gestures is unknown (a typo, or a newer format?)"});
   auto r = cli({"app", "install", "later", "--from", app.string()}, data);
   INFO(r.stderr_text);
   CHECK(r.ok());

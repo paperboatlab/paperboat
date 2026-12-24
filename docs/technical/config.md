@@ -54,8 +54,36 @@ julixplot = "0.4.1"
 | `commands` | the first words it adds; every first word its `commands.toml` adds is listed. A word of paperboat's own only when it is a kind the app hosts: Simplicial adds `toolkit install` to paperboat's `toolkit list` and `toolkit info` |
 | `hosts` | optional: the add-on kinds it hosts. Given, it is exactly the kinds its `addons.toml` declares (`[[handles]]`), never one paperboat installs itself (`app`, `runtime`, `example`); in the index, a kind is one app's. An app without it hosts its kinds as before 0.6.0, but adds to no word of paperboat's own |
 | `opens`, `views`, `uses`, `packages` | as in `apps.toml`, below |
+| `[types.<ext>]` | optional: how a type it opens looks. `label` ("Modelica model"), and optional `icon` (a kit icon's name) and `new` (what New file… calls it) |
+| `[[actions]]` | optional: what it can do with a file or a place, below |
 
 It has no `version` and no `repo`: the version is its package's, and so is where it comes from. `app check` names a key it doesn't know (a typo, or a newer format); an install passes over it, unless it decides what may run or be reached ([Packages](packages.md)). An app is refused at install when it opens a type or adds a first word that an installed app already does, the clash named: one app opens a type, and one adds a word.
+
+### What an app can do: `[[actions]]`
+
+Each says one thing the app does with a file, its own or another app's, so that other apps can offer it. `app list --json` lists them, of installed apps and of the apps in the indexes, each with its full `name` (`demo.check`), beside the app's `types`. Paperboat only lists them: it runs none.
+
+```toml
+[[actions]]
+id    = "check"
+label = "Check model"
+types = ["mo"]
+run   = "cli"
+cli   = "demo check {file}"
+```
+
+| Key | What it is |
+| --- | --- |
+| `id` | lower case letters, digits and `-`; one of its kind in the app |
+| `label` | what menus call it |
+| `types` | the file types it is for (any app's), or a place: `@hub` (the hub or folder a window works in), `@station` (a running station) |
+| `run` | `page`: the app's page opens on the file; `cli`: a command of the app |
+| `cli` | with `run = "cli"`: the words after `paperboat`, with `{file}`, `{hub}` and `{port}` filled in. The first is one of the app's `commands` |
+| `icon`, `key` | optional: a kit icon's name, and the app's own shortcut for it |
+| `where` | optional: where it is offered: `menu`, `search`, `card`, `notch`. Everywhere when it is left out |
+| `primary` | optional: `true` on what a double click does. One for each type, over all the apps of an index |
+
+`app check` names everything that is wrong with them. An action this Paperboat can't read is left out of the list, and the app installs and opens all the same: a newer Paperboat may read it.
 
 ## The app registry: `apps.toml`
 

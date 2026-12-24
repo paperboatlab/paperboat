@@ -601,9 +601,16 @@ bool app_extension(std::string_view ext) {
   return !ext.empty() && std::ranges::all_of(ext, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); });
 }
 
-std::vector<std::string> app_action_problems(const toml::table& t, const std::string& file) {
+// What is wrong with an app.toml's `[types]` and `[[actions]]`: what `app check` says. `unread`, when given, gets the
+// place of each action that can't be read here. It is left out where the app is listed, and the app opens all the same:
+// a newer Paperboat may read it. A key alone that isn't known leaves none out, unless it decides something (decides()).
+std::vector<std::string> app_action_problems(const toml::table& t, const std::string& file, std::set<std::size_t>* unread = nullptr) {
   std::vector<std::string> out;
-  const auto bad = [&](const std::string& key, const std::string& what) { out.push_back(file + ": " + key + " " + what); };
+  std::optional<std::size_t> at;  // the action it reads
+  const auto bad = [&](const std::string& key, const std::string& what) {
+    out.push_back(file + ": " + key + " " + what);
+    if (at && unread) unread->insert(*at);
+  };
   std::set<std::string> opened;
   if (const auto* opens = t["opens"].as_array())
     for (const auto& x : *opens)
@@ -646,13 +653,17 @@ std::vector<std::string> app_action_problems(const toml::table& t, const std::st
   const auto commands = app_words(t);
   for (std::size_t i = 0; i < actions->size(); ++i) {
     const std::string path = "actions[" + std::to_string(i) + "]";
+    at = i;
     const auto* action = (*actions)[i].as_table();
     if (!action) {
       bad(path, "must be a table");
       continue;
     }
     for (const auto& [key, _] : *action)
-      if (!allowed_keys.contains(std::string(key.str()))) bad(path + "." + std::string(key.str()), "is unknown");
+      if (const std::string k(key.str()); !allowed_keys.contains(k)) {
+        if (decides(k)) bad(path + "." + k, "is unknown");
+        else out.push_back(file + ": " + path + "." + k + " is unknown");
+      }
 
     if (const auto* n = action->get("id")) {
       const auto id = n->value<std::string>();
@@ -747,8 +758,10 @@ std::vector<std::string> app_action_problems(const toml::table& t, const std::st
 
 json app_types_json(const toml::table& e) {
   json out = json::object();
+  const json opens = app_opens(e);
   if (const auto* types = e["types"].as_table())
     for (const auto& [key, node] : *types) {
+      if (std::none_of(opens.begin(), opens.end(), [&](const json& x) { return x == std::string(key.str()); }) || !node.is_table() || !(*node.as_table())["label"].is_string()) continue;
       json value = json::object();
       if (const auto* type = node.as_table())
         for (const auto& [field, v] : *type)
@@ -762,9 +775,11 @@ json app_types_json(const toml::table& e) {
 json app_actions_json(const toml::table& e) {
   json out = json::array();
   const std::string app = e["name"].value_or(std::string());
+  std::set<std::size_t> unread;
+  app_action_problems(e, "", &unread);
   if (const auto* actions = e["actions"].as_array())
-    for (const auto& node : *actions)
-      if (const auto* action = node.as_table()) {
+    for (std::size_t i = 0; i < actions->size(); ++i)
+      if (const auto* action = (*actions)[i].as_table(); action && !unread.contains(i)) {
         json value = json::object();
         if (const auto id = (*action)["id"].value<std::string>()) {
           value["id"] = *id;
@@ -965,7 +980,8 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
       out.emplace_back(f.what());
     }
   }
-  for (const auto& problem : app_action_problems(t, file)) out.push_back(problem);
+  if (every)
+    for (const auto& problem : app_action_problems(t, file)) out.push_back(problem);
   return out;
 }
 
@@ -2231,7 +2247,6 @@ int app_list(Args& a) {
       for (const auto& v : newest) named.push_back(v);
     json rts = json::array();
     const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e), views = app_views(e);
-    if (const auto problems = app_action_problems(e, entry_of(e)); !problems.empty()) throw Failure(problems.front(), 2);
     const json types = app_types_json(e), actions = app_actions_json(e);
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
