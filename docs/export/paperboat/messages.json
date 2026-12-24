@@ -632,6 +632,49 @@
       "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
     },
     {
+      "id": "paperboat.msg.hosted-unnoted",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} was installed before Paperboat noted which {app} it was for: {app} {now} may not load it",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "An app installs the app packages of its kinds, and one built for another version of the app may not be loaded by this one. Paperboat before 0.6.0 didn't note which version it was installed for. app update installs it again when the app's version changes.",
+      "fix": "Run paperboat package doctor --fix: it installs the app package again for the version installed now, with its package, from the package's kept source."
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-reinstalled",
+      "level": "warning",
+      "from": "server",
+      "title": "installed {kind} {name} again for {app} {now}",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "An app package that Paperboat before 0.6.0 installed, with no note of which version of the app it was for, was installed again for the version here now.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-not-reinstalled",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} couldn't be installed again for {app} {now}: {error}",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now",
+        "error": "why"
+      },
+      "meaning": "An app package that Paperboat before 0.6.0 installed couldn't be installed again for the app's version here now: the app may not load it.",
+      "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "level": "error",
       "from": "server",

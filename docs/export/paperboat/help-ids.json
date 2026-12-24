@@ -264,6 +264,21 @@
       "title": "{kind} {name} went in for {app} {was}, and couldn't be installed again for {now}: {error}"
     },
     {
+      "id": "paperboat.msg.hosted-unnoted",
+      "kind": "message",
+      "title": "{kind} {name} was installed before Paperboat noted which {app} it was for: {app} {now} may not load it"
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-reinstalled",
+      "kind": "message",
+      "title": "installed {kind} {name} again for {app} {now}"
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-not-reinstalled",
+      "kind": "message",
+      "title": "{kind} {name} couldn't be installed again for {app} {now}: {error}"
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "kind": "message",
       "title": "{app} ended while starting:\n{log}"
