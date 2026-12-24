@@ -188,7 +188,7 @@ The hubs you know, those on this computer above those on others. It opens from t
 | **Close hub** | Works without a hub again |
 | **Overview** | Where the hub is, its size, how many notes, models and runs it has, and what changed last |
 | **History** | Its versions. **Only this file or folder…** shortens the list, and **Restore…** brings one back |
-| **Settings** | Its name and author, **Move…**, how long versions are kept, what is left out of them, and **Remove from the list** |
+| **Settings** | Its name and author, **Move…**, how long its trash keeps deleted files, what gets no versions, and **Remove from the list** |
 | **Commands** | Shows the command behind each key, for the terminal |
 
 Tasks: [[guides/hubs/create|Make a hub]], [[guides/hubs/open|Open and close a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/settings|Change a hub's settings]].
