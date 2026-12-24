@@ -1,5 +1,5 @@
 ---
-help: ["launcher.panel.rail#the-window", "launcher.dialog.about#about-paperboat", "launcher.page.apps#apps", "launcher.dialog.logs#an-app-s-logs", "launcher.page.stations#stations", "launcher.dialog.rename-station#rename-a-station", "launcher.dialog.uninstall-station#uninstall-a-station", "launcher.page.packages#packages", "launcher.dialog.install-from#install-from-git-or-disk", "launcher.dialog.make-package#make-a-package", "launcher.dialog.details#a-refusal-s-details", "launcher.page.runtimes#runtimes", "launcher.dialog.hubs#hubs", "launcher.dialog.new-hub#new-hub", "launcher.dialog.connect-remote#connect-to-remote-hub", "launcher.dialog.rename-hub#rename-a-hub", "launcher.dialog.remove-hub#take-a-hub-off-the-list", "launcher.dialog.restore-version#restore-a-hub-s-version", "launcher.page.console#console", "launcher.dialog.restart#restart-for-an-update"]
+help: ["launcher.panel.rail#the-window", "launcher.dialog.about#about-paperboat", "launcher.page.apps#apps", "launcher.dialog.logs#an-app-s-logs", "launcher.page.stations#stations", "launcher.dialog.rename-station#rename-a-station", "launcher.dialog.uninstall-station#uninstall-a-station", "launcher.page.packages#packages", "launcher.dialog.install-from#install-from-git-or-disk", "launcher.dialog.make-package#make-a-package", "launcher.page.runtimes#runtimes", "launcher.dialog.hubs#hubs", "launcher.dialog.new-hub#new-hub", "launcher.dialog.connect-remote#connect-to-remote-hub", "launcher.dialog.rename-hub#rename-a-hub", "launcher.dialog.remove-hub#take-a-hub-off-the-list", "launcher.dialog.restore-version#restore-a-hub-s-version", "launcher.page.console#console", "launcher.dialog.restart#restart-for-an-update"]
 ---
 
 # The Launcher
@@ -74,7 +74,7 @@ Every package you have and every package the indexes offer, of every kind: toolk
 
 A package's detail shows its icon (the package's own, else the generic one), its licence, where each add-on goes, its examples (each with the icon of the app it opens in, once its index entry names the app), its dependencies, which installed apps use it and where it came from.
 
-While a change runs, a notification says so; when paperboatd hears how it ended it says what changed, for example *control 0.3.1 installed · 1 add-on · from the Launcher*. A change from a terminal or from an app shows the same way. One that was refused says why in the resolver's own words, that nothing changed and where it started (*robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control) · nothing was changed · from the terminal*); its **Details** show all that the command said. The open apps that use the kind pick the change up themselves ([When a package changes while an app is open](tasks.md#when-a-package-changes-while-an-app-is-open)).
+While a change runs, a notification says so; when paperboatd hears how it ended it says what changed, for example *control 0.3.1 installed · 1 add-on · from the Launcher*. A change from a terminal or from an app shows the same way. One that was refused says why in the resolver's own words, that nothing changed and where it started (*robotics-lab can't be installed · RigidBodyDynamics needs StaticArrays 2; you have 1.9 (from control) · nothing was changed · from the terminal*); when the command said more than that, **Details** shows all of it. The open apps that use the kind pick the change up themselves ([When a package changes while an app is open](tasks.md#when-a-package-changes-while-an-app-is-open)).
 
 One change runs at a time. A change asked for while another runs (in the Launcher, a terminal or an app) is refused at once, nothing changed, with the one that runs: *paperboat package update qa-crayons is running; try again when it is done* ([When another command is changing packages](tasks.md#when-another-command-is-changing-packages)). Browsing the page never waits for a change or for an index being fetched: it shows the copy of the index it has.
 
@@ -88,10 +88,6 @@ One change runs at a time. A change asked for while another runs (in the Launche
 ### Make a package
 
 **Make a package…** in the bar makes one from your own files (`paperboat package make`). Choose a hub (when Malachite is installed) or a folder: its files show under their folders, each with what takes it, as the apps and runtimes you have declare (a file nothing takes is greyed: *nothing takes .csv*). Name it (a name an installed package already has is warned, not refused), check the licence and choose where: in the hub's `packages/` or in a folder of yours. **It becomes** shows the add-ons it will have. With **Install it for me now** on, it is installed as well; one notification says how it went, with **Show in Packages** and **Save as .pbpkg…** (`paperboat package pack`). Make copies the files, never moves them; a version you share later is a new version.
-
-### A refusal's details
-
-**Details** on a refused change shows all that the command said, under *nothing was changed*.
 
 ## Runtimes
 

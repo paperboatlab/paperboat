@@ -14,7 +14,8 @@ test("a runtime's package, added or refused from its Packages tab: one toast, wi
     show,
   );
   expectEvent(9, 'package add julia Nope', runtimePackage('add', 'Adding Nope'));
-  noteEvent({event: 'packages.failed', package: 'Nope', why: 'no package Nope', command: 'package add', from: 'launcher'} as never, show);
+  const why = "Nope can't be installed; nothing was changed:\n  no package Nope\n  no registry has it";
+  noteEvent({event: 'packages.failed', package: 'Nope', why, command: 'package add', from: 'launcher'} as never, show);
   assert.deepEqual(
     shown.map(t => [t.id, t.title, t.detail]),
     [
@@ -23,8 +24,8 @@ test("a runtime's package, added or refused from its Packages tab: one toast, wi
       [9, 'Adding Nope: failed', shown[2].detail],
     ],
   );
-  assert.match(String(shown[2].detail), /no package Nope/);
-  assert.equal((shown[2].actions as {label: string}[])[0].label, 'Details');
+  assert.equal(shown[2].detail, 'no package Nope; no registry has it · nothing was changed · from the Launcher');
+  assert.equal((shown[2].actions as {label: string}[])[0].label, 'Details'); // the kit's: all of a refusal of several lines
 });
 
 test('a command refused while another one works: its own toast says it, and the other works on', () => {
@@ -43,4 +44,5 @@ test('a command refused while another one works: its own toast says it, and the 
       [1, 'DataFrames added'],
     ],
   );
+  assert.equal(shown[0].actions, undefined); // one line, which the toast has whole
 });

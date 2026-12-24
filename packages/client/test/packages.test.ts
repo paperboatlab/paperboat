@@ -104,6 +104,15 @@ test('an event in words: what changed, how many app packages, where it started',
     ),
     'Unsatisfiable requirements detected for package OrderedCollections [bac558e1]',
   );
+  // pip's words: its error, without the line that opens what caused it, and whole however long it is
+  const pip = 'Cannot install numpy==1.26.4 and scipy==1.17.0 because these package versions have conflicting dependencies.';
+  assert.equal(
+    refusalReason(
+      `numpy can't be installed: nothing was changed:\n${pip}\nThe conflict is caused by:\nscipy 1.17.0 depends on numpy>=2.0\n`,
+    ),
+    pip,
+  );
+  assert.equal(refusalReason(`${'long '.repeat(60)}line`), `${'long '.repeat(60)}line`);
   // a refusal that says nothing of what was changed: still after its progress lines (pb#687)
   assert.equal(
     refusalReason('checking https://example.invalid/kit.git…\npaperboat: kit needs a paperboat-package.toml at its root\n'),

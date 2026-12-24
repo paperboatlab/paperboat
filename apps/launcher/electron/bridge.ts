@@ -24,6 +24,8 @@ export interface RemoteFetchResult {
 }
 
 export interface Bridge {
+  /** The person's home folder: the page writes a path in it from `~`. */
+  home?: string;
   /** `paperboat <argv> [--json]`; progress lines come to onLine. */
   call(argv: string[], json: boolean, onLine: (line: string) => void): Promise<CallResult>;
   /** A command printing JSON lines (`runtime events`); returns stop. */

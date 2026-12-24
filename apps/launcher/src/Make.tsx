@@ -3,14 +3,13 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {quoteWord as q, type Client, type Job} from '@paperboat/client/browser';
-import {HelpScope, Key, Select, kitToast} from '@paperboatlab/ui';
+import {HelpScope, Key, Select} from '@paperboatlab/ui';
 import {MakePackage, type MakeCalls, type MakePackageShow} from '@paperboatlab/ui/packages';
 import {useStore} from '@paperboat/client/react';
 import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
-import {detailsAction, expectEvent, forgetEvent} from './notes.ts';
-import {HELP, cliHelp, toast} from './docs.ts';
-import {makeFeedback, type MakeFeedbackFailure, type MakeFeedbackPackage} from './makeFeedback.ts';
+import {expectEvent, forgetEvent} from './notes.ts';
+import {HELP, cliHelp, jobFailed} from './docs.ts';
 import {ignorePackageFromSelectedHub, makeCommand, sourcePaths} from './makePackage.ts';
 import {useHubScope} from './hubScope.tsx';
 import {HUB_LIST} from './hubScopeModel.ts';
@@ -27,8 +26,6 @@ type Dry = {
   installed?: {hub?: string | null} | null;
 };
 type Source = {root: string; paths: string[]; hub: Hub | null};
-type OperationFailure = MakeFeedbackFailure & {job: Job};
-type OperationFailureInput = Omit<MakeFeedbackFailure, 'error'>;
 
 const FOLDER_KEY = 'paperboat.make.folder'; // the last folder made into: a convenience of this computer only
 
@@ -47,20 +44,15 @@ export function MakeDialog({
   const apps = useStore(client, s => s.apps);
   const [hubs, setHubs] = useState<Hub[]>([]);
   const [source, setSource] = useState<Source | null>(null);
-  const pendingFailure = useRef<OperationFailure | null>(null);
+  const refused = useRef<Job | null>(null); // the command the kit's next failure is about
   const outputHub = useRef<string | undefined>(undefined);
-  const lastDry = useRef<Dry | null>(null);
-  const packageInfo = useRef<MakeFeedbackPackage | undefined>(undefined);
-  const lastProgress = useRef('');
-  const lastInstalledCount = useRef<number | undefined>(undefined);
-  const lastPackLine = useRef('');
+  const made = useRef('');
   const installToast = useRef<number | undefined>(undefined);
 
   const read = useCallback(
     async (dir: string, from: Hub | null) => {
       const j = await client.run(`package make ${q('package')} ${q(dir)} --dry-run`);
-      if (j.state !== 'done')
-        return void show({...toast('launcher.msg.folder-unreadable', {folder: dir, error: j.error ?? ''}), ...cliHelp(j)});
+      if (j.state !== 'done') return void show({...jobFailed('launcher.msg.folder-unreadable', j, {folder: dir})});
       const dry = j.result as Dry;
       setSource({root: dir, paths: sourcePaths(dry, dir, !!from), hub: from});
     },
@@ -110,65 +102,32 @@ export function MakeDialog({
     [client],
   );
 
+  // the kit words every notification of this dialog; one that says a command failed links Learn more to the CLI's message
   const showKit = useCallback<MakePackageShow>(
     item => {
-      const notice = makeFeedback(item, {
-        package: packageInfo.current,
-        failure: pendingFailure.current ?? undefined,
-        progress: lastProgress.current,
-        installedCount: lastInstalledCount.current,
-        packLine: lastPackLine.current,
-      });
-      const failure = notice.failure ? pendingFailure.current : null;
-      const details = failure?.job.error ? detailsAction({title: failure.title, text: failure.job.error}) : [];
-      const shown = show({
-        ...kitToast(notice.id, notice.params),
-        ...notice.metadata,
-        ...(failure ? cliHelp(failure.job) : {}),
-        ...(details.length ? {actions: [...(notice.metadata.actions ?? []), ...details]} : {}),
-      });
-      if (failure) pendingFailure.current = null;
-      if (notice.id === 'kit.msg.package-making' && item.state === 'working') installToast.current = shown;
-      if (
-        notice.id === 'kit.msg.package-installed' ||
-        notice.id === 'kit.msg.package-not-installed' ||
-        notice.id === 'kit.msg.package-no-addon'
-      )
-        installToast.current = undefined;
+      const job = item.state === 'failed' ? refused.current : null;
+      if (job) refused.current = null;
+      const shown = show({...item, ...(job ? cliHelp(job) : {})});
+      if (item.msg === 'kit.msg.package-making') installToast.current = shown;
+      else if (item.state !== 'working' && item.id === installToast.current) installToast.current = undefined;
       return shown;
     },
     [show],
   );
 
   const calls = useMemo<MakeCalls>(() => {
-    const fail = (job: Job, failure?: OperationFailureInput) => {
-      if (job.state === 'failed') {
-        if (failure) pendingFailure.current = {job, ...failure, error: job.error ?? 'failed'};
-        throw new Error(job.error ?? 'failed');
-      }
+    const done = (job: Job) => {
+      refused.current = job.state === 'failed' ? job : null;
+      if (refused.current) throw new Error(job.error ?? 'failed');
       return job;
     };
     return {
       make: async request => {
-        const job = fail(
-          await run(makeCommand(request, source?.root ?? '', source?.hub?.path)),
-          request.dry ? undefined : {kind: 'make', title: `${request.name} can't be made`, name: request.name},
-        );
-        const dry = job.result as Dry;
+        const dry = done(await run(makeCommand(request, source?.root ?? '', source?.hub?.path))).result as Dry;
         if (!request.dry) {
           outputHub.current = request.to ? undefined : source?.hub?.path;
-          const addons = dry.addons ?? lastDry.current?.addons ?? [];
-          const kinds = new Set((lastDry.current?.addons ?? []).map(addon => addon.kind)).size;
-          const count = addons.length || kinds;
-          packageInfo.current = {
-            name: request.name,
-            version: dry.version,
-            place: request.to ? dry.folder : source?.hub ? `${source.hub.name}/packages/${request.name}` : dry.folder,
-            file: `${request.name}${dry.version ? `-${dry.version}` : ''}.pbpkg`,
-            count: `${count} app package${count === 1 ? '' : 's'}`,
-          };
+          made.current = request.name;
         }
-        if (request.dry) lastDry.current = dry;
         return ignorePackageFromSelectedHub(dry, request.dry ? source?.hub?.name : undefined) as Awaited<ReturnType<MakeCalls['make']>>;
       },
       install: async (folder, onLine) => {
@@ -179,35 +138,11 @@ export function MakeDialog({
           expectEvent(toastId, line);
           setTimeout(() => forgetEvent(toastId), 3000);
         }
-        lastProgress.current = '';
-        lastInstalledCount.current = undefined;
-        const job = fail(
-          await run(line, line => {
-            lastProgress.current = line;
-            onLine(line);
-          }),
-          {
-            kind: 'install',
-            title: `${packageInfo.current?.name ?? folder} couldn't be installed`,
-            name: packageInfo.current?.name ?? folder,
-          },
-        );
-        const result = job.result as {installed?: unknown[]} | null;
-        lastInstalledCount.current = Array.isArray(result?.installed) ? result.installed.length : undefined;
-        return lastInstalledCount.current;
+        const result = done(await run(line, onLine)).result as {installed?: unknown[]} | null;
+        return Array.isArray(result?.installed) ? result.installed.length : undefined;
       },
-      pack: async (folder, to) => {
-        const line = `package pack ${q(folder)} --to ${q(to)}`;
-        lastPackLine.current = '';
-        const job = fail(await run(line, undefined, true), {
-          kind: 'pack',
-          title: `Saving ${packageInfo.current?.file ?? folder}`,
-          name: packageInfo.current?.name ?? folder,
-        });
-        lastPackLine.current = String(job.result ?? '').trim();
-        return lastPackLine.current;
-      },
-      openPackages: async () => onShow(packageInfo.current?.name ?? ''),
+      pack: async (folder, to) => String(done(await run(`package pack ${q(folder)} --to ${q(to)}`, undefined, true)).result ?? '').trim(),
+      openPackages: async () => onShow(made.current),
     };
   }, [onShow, run, source]);
 
@@ -244,6 +179,7 @@ export function MakeDialog({
         paths={source?.paths ?? []}
         root={source?.root ?? ''}
         hub={source?.hub?.name}
+        home={bridge().home}
         source={sourceSlot}
         lead="Pick files from a hub or a folder. Your apps say which files they can use."
         apps={labels}

@@ -56,8 +56,8 @@ export const MESSAGES = msg([
     level: 'info',
     from: 'page',
     title: 'The index is in use',
-    detail: '{why}',
-    params: {why: "the CLI's words: which index, and the copy it kept"},
+    detail: '{error}',
+    params: {error: "the CLI's words: which index, and the copy it kept"},
     meaning: 'Another command is reading or fetching the index, so the update kept the copy as it was and did not wait for it.',
     fix: 'Nothing is wrong. Update index again when the other command is done.',
   },
@@ -406,7 +406,7 @@ export const MESSAGES = msg([
     detail: '{detail}',
     params: {title: "the package, and what couldn't be done", detail: 'why, and from where'},
     meaning: "paperboat refused to install, update or remove a package (a version that doesn't fit, a name taken); nothing was changed.",
-    fix: 'Details shows all the resolver said; change what it names and try again.',
+    fix: 'Read the reason; Details (when the toast has it) shows all the resolver said. Change what it names and try again.',
   },
 ]);
 
