@@ -15,7 +15,7 @@ What Paperboat knows about apps, runtimes and indexes stands in files in the [TO
 
 `<PAPERBOAT_HOME>` is `~/.local/share/paperboat`, unless the variable `PAPERBOAT_HOME` names another folder.
 
-Files of a hub and your settings are in [[reference/formats|File formats]], a package's in [[develop/packages|The package file]] and an example's in [[develop/examples|Examples and their checks]]. A station's and a toolkit's are in [Simplicial's guide](pb:simplicial/reference/station-files).
+Files of a hub and your settings are in [[reference/formats|File formats]], a package's in [[develop/packages|The package file]] and an example's in [[develop/examples|Write an example]]. A station's and a toolkit's are in [Simplicial's guide](pb:simplicial/reference/station-files).
 
 ## Your files
 

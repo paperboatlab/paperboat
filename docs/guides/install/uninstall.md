@@ -61,5 +61,5 @@ A Mac has no uninstaller for the command line, so you remove the parts one by on
 
 ## See also
 
-- **Topics:** [[guides/install/linux|Install on Linux]], [[guides/install/macos|Install on a Mac]], [[guides/launcher/manage-apps|Open, update and remove apps]]
+- **Topics:** [[guides/install/linux|Install on Linux]], [[guides/install/macos|Install on a Mac]], [[guides/launcher/manage-apps|Manage apps]]
 - **Reference:** [[reference/formats#folders|Where Paperboat keeps files]]

@@ -41,9 +41,19 @@ Every guest needs two things: the address after *Shared hub* and the developer c
 
 A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher to the hub]] instead of using a browser. A sign-in lasts a week.
 
+## What guests can do
+
+| Guests can | Guests can't |
+| --- | --- |
+| Open, make, change and delete the files of this hub | See your other hubs and folders |
+| Check models and run flows | Run scripts, cells and simulations, unless you allow it |
+| Bring back an older version of a note | Install packages or change the hub's settings |
+
+The [[guides/hubs/history|history]] names the guest beside each version they made, so you see who wrote what and can go back.
+
 ## Let guests run code
 
-Guests read and change files, check models and run flows. Scripts, cells and simulations of models run for them only when you share with `--run-code`:
+Scripts, cells and simulations of models run for guests only when you share with `--run-code`:
 
 ```text
 $ paperboat share ~/Documents/paperboat/"Furuta Lab" --run-code

@@ -18,6 +18,5 @@ You put together a circuit, a drive or a mechanism from the parts of the Modelic
 
 ## See also
 
-- [[guides/packages/runtime-package|Add a Julia, Python or Modelica package]]
-- [[guides/install/add-an-app|Install an app]]
-- [[workflows/model-to-flow|Run a model from Articula in a flow]]
+- **Topics:** [[guides/install/add-an-app|Install an app]], [[guides/packages/runtime-package|Add a Julia, Python or Modelica package]]
+- **Examples:** [[workflows/model-to-flow|Run a model from Articula in a flow]]

@@ -15,7 +15,7 @@ Julia, Python and OpenModelica compute for the apps. Paperboat starts each of th
 2. On the tab **Running**, find the row of your app. **CPU** and **Memory** are measured every three seconds.
 3. Press **Interrupt** on the row.
 
-The computation stops as if it had met an error, and the session goes on: your variables are still there, and the next run starts at once. {menu}`Kernel > Interrupt` in the app does the same. If the program doesn't react, for example because it is inside a long call to a C library, stop the whole app under [[guides/launcher/sessions|Active sessions]].
+The computation stops as if it had met an error, and the session goes on: your variables are still there, and the next run starts at once. {menu}`Kernel > Interrupt` in Julix does the same. If the program doesn't react, for example because it is inside a long call to a C library, stop the whole app under [[guides/launcher/sessions|Active sessions]].
 
 **Logs** on the row shows the last 200 lines that the program wrote. Look there when Julia or Python ended without a message in the app.
 

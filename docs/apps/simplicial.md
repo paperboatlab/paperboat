@@ -9,7 +9,8 @@ A diagram is called a flow: blocks for signals, controllers and plants, with wir
 | File | What it is |
 | --- | --- |
 | `.psf` | A flow |
-| `.pst` | A station with its flow, in one file |
+| `.pst` | A station, packed into one file with the flow it starts with |
+| `.pbr` | Results saved from a run |
 
 ## Its guide
 
@@ -18,5 +19,5 @@ A diagram is called a flow: blocks for signals, controllers and plants, with wir
 
 ## See also
 
-- [[guides/install/add-an-app|Install an app]]
-- [[workflows/model-to-flow|Run a model from Articula in a flow]]
+- **Topics:** [[guides/install/add-an-app|Install an app]], [[guides/packages/install|Install a Paperboat package]]
+- **Examples:** [[workflows/model-to-flow|Run a model from Articula in a flow]]

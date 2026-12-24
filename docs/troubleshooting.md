@@ -40,7 +40,7 @@ What goes wrong most often, and what to do. If Paperboat shows a message, look f
 | --- | --- |
 | An install is refused | The package would change one that you have. The message names both. Update or remove the other one first. |
 | *… is running; try again when it is done* | Another window or terminal is changing packages. Wait for it. |
-| A toolkit can't be installed: *CMake isn't here* | Toolkits are built on your computer. Install CMake and a C++ compiler. |
+| A toolkit can't be installed: *CMake isn't here* | This toolkit is built on your computer. Install CMake and a C++ compiler. |
 | Something still uses the old version | A session loaded it before the update. Restart the session in the app. |
 | Blocks are missing after an update of Simplicial | A toolkit was built for the version before. Run `paperboat package doctor --fix`. |
 | The index can't be reached | There is no network, or Git isn't installed. The list on your computer is used until then. |

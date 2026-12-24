@@ -10,7 +10,7 @@ Press **Rename**, type the name and press **Rename** again. All apps show the ne
 
 ## Move a hub to another folder
 
-Press **Move…** and choose the folder the hub should go into. Paperboat moves the hub's folder with everything in it and opens it there. If you moved the folder yourself, the hub says *Can't find the folder*: press **Find folder…** and choose the new place.
+Press **Move…** and choose the folder the hub should go into. Paperboat moves the hub's folder with everything in it and opens it there. The lists of recently opened files follow. If you moved the folder yourself, the hub says *Can't find the folder*: press **Find folder…** and choose the new place.
 
 ```text
 $ paperboat hub move "Tank course" ~/teaching/tank-course

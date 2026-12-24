@@ -2,7 +2,7 @@
 
 One place for the apps you model, compute and write with, and for the files they share.
 
-Paperboat is what Simplicial, Malachite, Julix and Articula have in common. Its window, the Launcher, installs and opens the apps. It runs their Julia, Python and OpenModelica in containers, so there is nothing else to set up. It keeps a project in a hub, a folder with its history that every app can open, and it brings in packages: toolkits, libraries and examples. Because all four apps work on the same files, a model you write in Articula runs in a Simplicial diagram, a gain you compute in Julix goes back into the model, and a Malachite note shows all of it.
+Paperboat is what Simplicial, Malachite, Julix and Articula have in common. Its window, the Launcher, installs and opens the apps. It runs their Julia, Python and OpenModelica in containers, so you don't install these languages yourself. It keeps a project in a hub, a folder with its history that every app can open, and it brings in packages: toolkits, libraries and examples. Because all four apps work on the same files, a model you write in Articula runs in a Simplicial diagram, a gain you compute in Julix goes back into the model, and a Malachite note shows all of it.
 
 > [!note] Picture: paperboat-index-launcher
 > **Shows:** the Launcher with the four apps installed, a hub in use and two sessions.

@@ -208,7 +208,7 @@ source = { path = "examples/lqr-cart" }
 
 People find it before they install the package, because an index lists the parts of each package: in the search of the app, and with `paperboat example search … --index`. Opening it then offers to install the package. In a script, `example open --json` answers with the command in `install` instead.
 
-[[develop/examples|Examples and their checks]] describes `example.toml` and how to test an example.
+[[develop/examples|Write an example]] describes `example.toml` and how to test an example.
 
 ## Packages that come with an app
 

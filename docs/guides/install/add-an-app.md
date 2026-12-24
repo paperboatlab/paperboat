@@ -60,6 +60,6 @@ What you build in that folder is what opens. You update it with git, and Paperbo
 
 ## See also
 
-- **Topics:** [[guides/launcher/manage-apps|Open, update and remove apps]], [[guides/install/update|Update Paperboat and the apps]], [[guides/install/uninstall|Uninstall Paperboat or an app]]
+- **Topics:** [[guides/launcher/manage-apps|Manage apps]], [[guides/install/update|Update Paperboat and the apps]], [[guides/install/uninstall|Uninstall Paperboat or an app]]
 - **Concepts:** [[concepts/runtimes|Runtimes and containers]]
 - **Reference:** [[reference/commands|Commands]]

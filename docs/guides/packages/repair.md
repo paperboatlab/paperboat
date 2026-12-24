@@ -37,7 +37,7 @@ Doctor installs what is missing and corrects its notes. It never deletes a part.
 
 | Problem | Cause and fix |
 | --- | --- |
-| A toolkit is still on the list after **Repair** | Blocks are built on your computer, and that failed. The line says why; most often [[guides/packages/install#install-blocks-for-simplicial\|CMake or a compiler is missing]] |
+| A toolkit is still on the list after **Repair** | Its blocks are built on your computer, and that failed. The line says why; most often [[guides/packages/install#install-blocks-for-simplicial\|CMake or a compiler is missing]] |
 | Doctor finds nothing, but a package doesn't load | A session that was open before keeps its old state. Restart it in the app |
 
 ## See also

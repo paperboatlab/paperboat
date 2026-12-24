@@ -93,5 +93,5 @@ ok      julix/01-numerics
 ## See also
 
 - **Topics:** [[guides/packages/examples|Open an example]]
-- **For developers:** [[develop/examples|Examples and their checks]]
+- **For developers:** [[develop/examples|Write an example]]
 - **Reference:** [[reference/commands|All commands]]

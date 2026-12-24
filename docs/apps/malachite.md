@@ -18,6 +18,5 @@ A note is a plain Markdown file in a hub, the folder a project lives in. It can 
 
 ## See also
 
-- [[guides/hubs/index|Work with hubs]]
-- [[guides/install/add-an-app|Install an app]]
-- [[workflows/keep-the-trail|Keep the trail in a note]]
+- **Topics:** [[guides/install/add-an-app|Install an app]], [[guides/hubs/index|Work with hubs]]
+- **Examples:** [[workflows/keep-the-trail|Keep the trail in a note]]

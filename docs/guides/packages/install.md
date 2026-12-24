@@ -45,20 +45,27 @@ optimization 0.2.3: the plan (a dry run: nothing is installed)
   example           optimization/opt-01-beam-sizing       install       → Paperboat examples
   …
 control 0.3.0: the plan (a dry run: nothing is installed)
-  toolkit           control           install       → Simplicial toolkits
+  toolkit           control           install       → Simplicial toolkits, built on this computer …
+needs package optimization *
 ```
 
 `paperboat package install control@0.3.0` takes a certain version, and `--pre` also takes versions that are still being tested.
 
 ## Install blocks for Simplicial
 
-A toolkit, a set of blocks, is built on your computer when you install it. That needs CMake and a C++ compiler:
+Blocks come in *toolkits*. Some toolkits are ready to use, such as `optimization`. Others, such as `control`, are built on your computer while they are installed, and that needs CMake and a C++ compiler:
 
 | System | Command |
 | --- | --- |
 | Fedora | `sudo dnf install cmake gcc-c++` |
 | Ubuntu, Debian | `sudo apt install cmake g++` |
 | macOS | `xcode-select --install`, and CMake from [cmake.org](https://cmake.org/download/) |
+
+The dry run tells you when one of them is missing. Its last line then has the command for your system:
+
+```text
+problem: toolkit control is built on this computer, and CMake isn't here: sudo dnf install cmake
+```
 
 [Simplicial's guide](pb:simplicial/guides/run/install-toolkits) shows how to use the blocks afterwards.
 

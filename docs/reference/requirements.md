@@ -19,7 +19,7 @@ The packages need glibc 2.38 or newer, and the C++ library of GCC 13.2 (`.rpm`) 
 | Podman, or Docker | Running Julia, Python and OpenModelica in containers, and building C++ stations | You install it. On a Mac, [Colima](https://github.com/abiosoft/colima) works too |
 | Node.js 22.18 or newer | Malachite, Julix, the terminal interface and `paperboat share` | You install it. Fedora 42 and newer have it; for Ubuntu and Debian, [[guides/install/linux#ubuntu-and-debian\|Install on Linux]] says where to get it |
 | git | Reading the lists of packages, packages that come from a repository, and the versions of a hub | The Linux packages bring it. On a Mac, `xcode-select --install` does |
-| CMake and a C++ compiler | Installing a toolkit, which adds blocks to Simplicial | You install them, for example with `sudo dnf install cmake gcc-c++` |
+| CMake and a C++ compiler | Toolkits for Simplicial that are built on your computer, such as `control` | You install them, for example with `sudo dnf install cmake gcc-c++` |
 
 Without Podman or Docker, Paperboat uses the Julia, Python and OpenModelica that are installed on your computer. [[concepts/runtimes|Runtimes and containers]] explains the difference.
 

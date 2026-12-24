@@ -9,7 +9,7 @@ Julix works on plain `.jl` files. Lines that start with `##` split a script into
 | File | What it is |
 | --- | --- |
 | `.jl` | A Julia script |
-| `.pbr` | Results saved from a run, to compare or to show in a note |
+| `.pbr` | Signals or a table that a script saved, for another script or a flow to read |
 
 ## Its guide
 
@@ -18,6 +18,5 @@ Julix works on plain `.jl` files. Lines that start with `##` split a script into
 
 ## See also
 
-- [[guides/packages/runtime-package|Add a Julia, Python or Modelica package]]
-- [[guides/install/add-an-app|Install an app]]
-- [[workflows/controller-in-julix|Design a controller in Julix]]
+- **Topics:** [[guides/install/add-an-app|Install an app]], [[guides/packages/runtime-package|Add a Julia, Python or Modelica package]]
+- **Examples:** [[workflows/controller-in-julix|Design a controller in Julix]]

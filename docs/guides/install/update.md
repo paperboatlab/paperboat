@@ -66,6 +66,6 @@ The last line updates one app. If you installed Paperboat with dnf or apt, you c
 
 ## See also
 
-- **Topics:** [[guides/install/channel|Change the update channel]], [[guides/launcher/manage-apps|Open, update and remove apps]]
+- **Topics:** [[guides/install/channel|Change the update channel]], [[guides/launcher/manage-apps|Manage apps]]
 - **Concepts:** [[concepts/channels|Versions and channels]]
 - **Reference:** [[reference/launcher#restart-for-an-update|Restart for an update]], [[release-notes|Release notes]]

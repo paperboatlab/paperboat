@@ -17,7 +17,7 @@ On this page you install Paperboat, add Julix from the Launcher, and run a first
 
 The numbers are those in the picture.
 
-1. **The rail.** The five pages of the Launcher. **Stations** appears once an app that uses it is installed.
+1. **The rail.** The five pages of the Launcher. **Stations** appears once Simplicial is installed or a hub is in use.
 2. **The hub button.** A hub is a folder that keeps its history and that every app can open. Click here to make one or to choose one.
 3. **The version button.** Your update channel and the version of Paperboat. It turns yellow when a newer version is out.
 4. **Running runtimes and notifications.** The Julia, Python and OpenModelica that compute right now, and what the Launcher told you.
