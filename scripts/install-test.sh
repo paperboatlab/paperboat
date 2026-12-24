@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # usage: scripts/install-test.sh [<tag>] : install a release's packages on this fresh system the way
-# docs/user/install.md says, then smoke-test a first run (pb#82). Linux: as root in a fresh container
+# docs/guides/install/linux.md says, then smoke-test a first run (pb#82). Linux: as root in a fresh container
 # (scripts/install-test-container.sh starts one); macOS: with sudo, on a machine with no Paperboat yet.
 # <tag> defaults to the newest beta. INSTALL_TEST_FROM=<tag>|previous (Linux): that release's packages first, so the
 # guide's install is an upgrade from it (dnf and apt must order them before <tag>'s). Each step runs even when one before it failed; the table at the end says
@@ -11,7 +11,7 @@ set -uo pipefail
 if [ "$(uname)" = Linux ] && [ ! -e /run/.containerenv ] && [ ! -e /.dockerenv ]; then
   echo "install-test.sh: not in a container; run scripts/install-test-container.sh <image>" >&2; exit 2
 fi
-here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/user/install.md
+here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/guides/install/linux.md
 repo=paperboatlab/paperboat  # the releases a user has before: paperboat's, a fork's run too
 api() { curl -fsSL ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} "https://api.github.com/repos/$repo/$1"; }
 tag=${1:-$(api 'releases?per_page=30' | grep -o '"tag_name": *"v[^"]*-beta[^"]*"' | head -1 | cut -d'"' -f4)}
@@ -42,7 +42,7 @@ download() {  # a release's assets matching a pattern (of <tag>, else the tested
   for u in $urls; do echo "${u##*/}"; curl -fsSLO "$u" || return 1; done
 }
 
-# the guide's code block after a line (its **Fedora** or **Ubuntu** paragraph), as it is written: the fence's lines
+# the guide's code block after a line (its section Fedora or Ubuntu and Debian), as it is written: the fence's lines
 guide_block() { awk -v h="$1" 'index($0, h) == 1 {f = 1; next} f && !c && /^```/ {c = 1; next}
   c && /^```/ {exit} c {print}' "$guide"; }
 
@@ -50,8 +50,8 @@ install_linux() {
   . /etc/os-release
   local block pat
   case "$ID" in
-    fedora) block=$( ([ "$VERSION_ID" -ge 42 ] || guide_block '**Fedora 40 and 41**'); guide_block '**Fedora**') pat='\.x86_64\.rpm$' ;;
-    *) block=$(guide_block '**Ubuntu**') pat='_amd64\.deb$' ;;  # Debian: the deb, as the guide's Ubuntu lines
+    fedora) block=$( ([ "$VERSION_ID" -ge 42 ] || guide_block 'On Fedora 40 and 41'); guide_block '## Fedora') pat='\.x86_64\.rpm$' ;;
+    *) block=$(guide_block '## Ubuntu and Debian') pat='_amd64\.deb$' ;;
   esac
   download "$pat" || return 1
   echo "$block"; [ -n "$block" ] || { echo "no install lines in $guide" >&2; return 1; }

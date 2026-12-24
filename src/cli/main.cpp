@@ -6354,7 +6354,7 @@ int package_new(Args& a) {
   const std::string name = need_arg(a, "package name");
   const fs::path dir = out_folder(a) / name;
   const std::string text =
-      "# A Paperboat package (the technical manual's Packages page). Add one [[addon]] per piece; try it in this\n"
+      "# A Paperboat package (the guide's page \"The package file\"). Add one [[addon]] per piece; try it in this\n"
       "# folder: `paperboat package install --from .`, share it with `paperboat package pack`.\n"
       "paperboat-package = 1\n\n[package]\nname        = \"" +
       name +
@@ -6556,8 +6556,8 @@ int package_make(Args& a) {
   const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
   const std::string version = "0.1.0";  // a made package starts here; the --json answer says it, so no app assumes it
   std::string text =
-      "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
-      "# page). Try it in this folder: `paperboat package install --from .`; share it with `paperboat package pack`.\n"
+      "# A Paperboat package made by `paperboat package make` from your own files (the guide's page \"The package\n"
+      "# file\"). Try it in this folder: `paperboat package install --from .`; share it with `paperboat package pack`.\n"
       "paperboat-package = 1\n\n[package]\nname        = \"" +
       name + "\"\nversion     = \"" + version + "\"\n";
   text += a.has("--license") ? "license     = \"" + a.get("--license") + "\"\n" : "# license   = \"MIT\"\n";
@@ -9005,7 +9005,7 @@ int package_index_search(Args& a) {
   return 0;
 }
 
-// ── the list: what a search can find of the manifests here and in the indexes (docs/technical/packages.md, "The list") ──
+// ── the list: what a search can find of the manifests here and in the indexes (docs/develop/package-index.md, "What a search finds") ──
 
 // A package of the list: what its manifest says, of the version installed, else of the newest in its index.
 struct ListedPackage {

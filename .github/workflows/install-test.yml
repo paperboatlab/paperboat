@@ -1,4 +1,4 @@
-# A release's packages installed on fresh systems by docs/user/install.md, then a first run (pb#82):
+# A release's packages installed on fresh systems by docs/guides/install/linux.md, then a first run (pb#82):
 # scripts/install-test.sh, runnable locally (scripts/README.md). After every release tag's package run, and by hand
 # for any tag, and on a pull request that changes the test or the guide. It never gates a release: it runs once the release is published.
 name: install-test
@@ -10,7 +10,7 @@ on:
     workflows: [package]
     types: [completed]
   pull_request:  # a change to the test or the guide: against the newest beta
-    paths: [scripts/install-test*.sh, .github/workflows/install-test.yml, docs/user/install.md]
+    paths: [scripts/install-test*.sh, .github/workflows/install-test.yml, docs/guides/install/linux.md]
 
 permissions:
   contents: read

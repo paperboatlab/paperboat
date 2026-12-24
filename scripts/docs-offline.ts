@@ -186,14 +186,14 @@ try {
   await step('the start page draws the reader and its contents', async () => {
     await page.goto(base);
     await page.locator('.pb-reader-toc').waitFor({timeout: 10_000});
-    assert.ok((await page.locator('.pb-reader-toc .nm').count()) >= 3, 'the start page and a row for each manual');
+    assert.ok((await page.locator('.pb-reader-toc .nm').count()) >= 3, 'the start page and a row for each category');
   });
   await step('a contents row moves to its page', async () => {
-    await page.getByRole('button', {name: 'User manual', exact: true}).click();
-    await at('user/index.html');
-    await page.locator('.pb-reader-toc .nm', {hasText: /^The Launcher$/}).click();
-    await at('user/launcher.html');
-    await doc.getByRole('heading', {name: 'The Launcher', level: 1}).waitFor();
+    await page.getByRole('button', {name: 'Use the Launcher', exact: true}).click();
+    await at('guides/launcher/index.html');
+    await page.locator('.pb-reader-toc .nm', {hasText: /^Manage stations$/}).click();
+    await at('guides/launcher/stations.html');
+    await doc.getByRole('heading', {name: 'Manage stations', level: 1}).waitFor();
   });
   // the page that shows a light and dark pair, if any: Paperboat's docs have none yet
   const pairPage = files.find(
@@ -216,26 +216,26 @@ try {
   await page.emulateMedia({colorScheme: 'light'});
   await step('search finds a page and goes to it', async () => {
     await page.keyboard.press('Control+k');
-    await page.getByRole('combobox').fill('update channels');
+    await page.getByRole('combobox').fill('update channel');
     await page.getByRole('option').first().waitFor();
     await page.keyboard.press('Enter');
-    await at('user/install.html', 'pathname');
+    await at('guides/install/channel.html', 'pathname');
   });
   await step('a link to a heading lands on it', async () => {
-    await page.goto(`${base}user/launcher.html`);
-    await doc.getByRole('link', {name: 'Updating'}).first().click();
-    await at('user/install.html#updating');
-    await landed('#updating');
+    await page.goto(`${base}guides/launcher/stations.html`);
+    await doc.getByRole('link', {name: 'The Stations page'}).first().click();
+    await at('reference/launcher.html#stations');
+    await landed('#stations');
   });
   await step("a help id's page goes on to its page and lands on the heading", async () => {
     await page.goto(`${base}help/launcher.page.packages.html`);
-    await at('user/launcher.html#packages');
+    await at('reference/launcher.html#packages');
     await landed('#packages');
   });
   // the Launcher's messages and the CLI's: each on its section of its Messages page
   for (const [app, page_] of [
-    ['launcher', 'user/messages-launcher.html'],
-    ['paperboat', 'user/messages-cli.html'],
+    ['launcher', 'reference/messages/launcher.html'],
+    ['paperboat', 'reference/messages/cli.html'],
   ])
     await step(`a ${app}.msg.* help id lands on its section of ${page_}`, async () => {
       const help: Record<string, string> = JSON.parse(fs.readFileSync(path.join(root, 'reader/help.json'), 'utf8')).help;
@@ -247,7 +247,7 @@ try {
     });
   await step("a kit message's help id goes on to the Launcher's Messages page", async () => {
     await page.goto(`${base}help/kit.msg.copied.html`);
-    await at('user/messages-launcher.html');
+    await at('reference/messages/launcher.html');
     await doc.getByRole('heading', {name: 'Messages of the Launcher', level: 1}).waitFor();
   });
   await context.close();
