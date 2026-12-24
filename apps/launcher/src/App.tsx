@@ -73,6 +73,14 @@ const KIT = KIT_CREDITS.filter(([name]) => name === 'React' || name === 'smol-to
 
 type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'console';
 const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'console'].includes(v as string);
+/** What each page is for, as Ctrl K says it. */
+const SAYS: Record<Page, string> = {
+  apps: 'The apps you have and can install, what is running, and their updates',
+  stations: 'The stations on this computer and in your hub, and what each one can do',
+  packages: 'The packages you have and can install, and the indexes they come from',
+  runtimes: 'The languages apps run code in: where each one runs, what is running, its packages',
+  console: 'Type any Paperboat command and read what it answers',
+};
 // Packages took Toolkits' place (pb#258): an old `--page toolkits` lands there
 const pageOf = (v: string | undefined) => (v === 'toolkits' ? 'packages' : v);
 // `paperboat launcher --page <page> [--runtime <name>] [--hubs]`: the query of a new window (electron/main.ts)
@@ -257,6 +265,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
         id: `go:${p.id}`,
         label: `Go to ${p.label}`,
         alias: [p.label], // its name typed whole: the page first, before the commands that begin with that word
+        description: SAYS[p.id as Page],
         group: 'Pages',
         shortcut: p.keys,
         icon: p.icon,
@@ -265,6 +274,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
       {
         id: 'go:hubs',
         label: 'Hubs (connect or manage)',
+        description: 'Connect to a shared hub, or make and manage the hubs on this computer',
         group: 'Pages',
         icon: 'hub',
         run: () => setHubManagerOpen(true),
@@ -274,10 +284,12 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
         .map(
           (c): SearchItem => ({
             id: c.id,
-            label: c.name + (c.args ? ` ${c.args}` : ''),
-            detail: c.desc,
+            label: c.name,
+            detail: c.args,
+            alias: c.name.startsWith('package ') ? [c.name.replace('package', 'pkg')] : undefined,
             description: c.desc, // found by what it does too (memory: `runtime stats`)
             group: c.group,
+            action: /</.test(c.args) ? 'fill in' : 'run',
             run: () => {
               if (/</.test(c.args)) {
                 setLine(c.name + ' ');
@@ -289,13 +301,20 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
       {
         id: 'docs',
         label: 'Documentation',
-        detail: 'The manual on the site, for this version',
+        description: 'The manual on the site, for this version',
         group: 'Paperboat',
         shortcut: 'F1',
         icon: 'question',
         run: openDocs,
       },
-      {id: 'about', label: 'About Paperboat', group: 'Paperboat', icon: 'mark-paperboat', run: openAbout},
+      {
+        id: 'about',
+        label: 'About Paperboat',
+        description: 'The version, what it is made with, and the licences',
+        group: 'Paperboat',
+        icon: 'mark-paperboat',
+        run: openAbout,
+      },
       ...shot.commands.map(
         (c): SearchItem => ({
           id: c.id,
@@ -439,12 +458,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
         {search && (
           <HelpScope id={HELP.search}>
-            <Search
-              items={items}
-              scopes={['All', 'Pages', ...new Set(state.commands.filter(c => !c.tui).map(c => c.group))]}
-              placeholder="Run a command or go to a page"
-              onClose={() => setSearch(false)}
-            />
+            <Search items={items} placeholder="Run a command or go to a page" onClose={() => setSearch(false)} />
           </HelpScope>
         )}
         {aboutOpen && (

@@ -857,6 +857,24 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
   // a word only the sentence of a command has
   await box.fill('memory');
   await expect(page.locator('.search-row').first()).toContainText('runtime stats');
+  // the line under the list says what the picked row does; Tab keeps its heading alone, and again shows all
+  const help = page.locator('.search-help'),
+    keys = page.locator('.search-foot');
+  await expect(help).toContainText('CPU, memory and processes');
+  await box.fill('pkg add');
+  await expect(page.locator('.search-row').first()).toContainText('package add');
+  await expect(keys).toContainText('fill in');
+  await box.fill('list');
+  await expect(keys).toContainText('run');
+  const heads = page.getByRole('dialog').getByRole('option');
+  const all = await heads.count();
+  await page.keyboard.press('Tab');
+  await expect.poll(() => heads.count()).toBeLessThan(all);
+  await expect(heads.first()).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(heads).toHaveCount(all);
+  await box.fill('');
+  await expect(help).toContainText('The apps you have and can install');
   await box.fill('app open');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('textbox', {name: 'Command'})).toHaveValue('app open ');
