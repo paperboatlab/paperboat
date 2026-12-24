@@ -11041,8 +11041,9 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
   auto r = make();
   INFO(out_of(r));
   REQUIRE(r.ok());
-  const fs::path at = idx / "packages" / "demoapp" / "1.0.0";
+  const fs::path at = idx / "packages-2" / "demoapp" / "1.0.0";
   CHECK(slurp(at / "app.toml") == slurp(rel / "app.toml"));
+  CHECK_FALSE(fs::exists(idx / "packages" / "demoapp"));
   r = check_index(idx);
   INFO(out_of(r));
   CHECK(r.ok());
@@ -11054,14 +11055,14 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
   CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp"));
 
   // an app.toml paperboat refuses: said, and nothing written
-  fs::remove_all(idx / "packages");
+  fs::remove_all(idx / "packages-2");
   std::ofstream(rel / "app.toml", std::ios::app) << "colour = \"teal\"\n";
   publish(release + "demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
   publish(release + "demoapp-1.0.0-darwin-arm64.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
   r = make();
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("colour"));
-  CHECK_FALSE(fs::exists(idx / "packages"));
+  CHECK_FALSE(fs::exists(idx / "packages-2"));
   fs::remove_all(kHome);
 }
 
