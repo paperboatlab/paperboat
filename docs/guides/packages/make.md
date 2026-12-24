@@ -52,7 +52,7 @@ packed lab-tools 0.1.0 → /home/mei/made/lab-tools-0.1.0.pbpkg
 
 ## Tips
 
-- The package starts at version 0.1.0. Before you send a changed one, raise the version in its `paperboat-package.toml`, so that others can see which is newer.
+- The package starts at version 0.1.0. After a change, raise the version in its `paperboat-package.toml`. `paperboat package update` then brings the new version into your own apps, and others can see which file is newer.
 - Whoever gets the file installs it as in [[guides/packages/from-git-or-disk|Install a package from Git or disk]].
 
 ## Troubleshooting

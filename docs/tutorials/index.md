@@ -2,13 +2,13 @@
 
 Worked examples to type along, and finished ones to open and change.
 
-A tutorial takes you from an empty folder to a result, with everything you type on the page. An example is finished work that comes with a package: it opens read-only in its app, and one key copies it to a folder of yours, where you can change it. [[guides/packages/examples|Open an example]] shows how.
+A tutorial takes you from an empty folder to a result, with everything you type on the page. An example is finished work to look at, run and change: it opens read-only in its app, and one key copies it into a folder of yours. [[guides/packages/examples|Open an example]] shows how.
 
 ## Tutorials
 
 | **[[tutorials/hub-with-history\|Make a hub and go back in its history]]** | **[[tutorials/own-package\|Make a package of your own]]** | **[[workflows/index\|Work across apps]]** |
 | --- | --- | --- |
-| Make a hub, change a note, and bring the old one back. | Turn a Julia function into a package and use it from another folder. | Three examples that follow one motor from the model to the flow, the controller and the note. |
+| Write a note, spoil it, and bring the good version back. | Turn a Julia function into a package, and use it in another project. | Three examples that follow one motor from the model to the flow, the controller and the note. |
 
 ```toctree
 [[tutorials/hub-with-history]]
@@ -17,7 +17,7 @@ A tutorial takes you from an empty folder to a result, with everything you type 
 
 ## Examples
 
-These come with the package `paperboat-examples`. Press {kbd}`Ctrl K` in an app and type the example's name.
+Paperboat fetches these by itself. Press {kbd}`Ctrl K` in the app that the table names, and type the name of the example. Packages can bring more.
 
 > [!note] Picture: paperboat-examples-cart-pole
 > **Shows:** the example 02 Cart-Pole running in Simplicial, with its Board.

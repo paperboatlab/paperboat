@@ -1,58 +1,98 @@
 # Make a package of your own
 
-In this tutorial you write a Julia function, make it a package and use it from another folder. It takes about ten minutes. You need Julix, and two empty folders: this page calls them `steps-work` and `steps-try`.
+You write a small Julia function in one project, turn it into a package, and use it in another project. It takes about ten minutes.
 
 > [!note] Picture: paperboat-own-package-result
 > **Shows:** the package used from another folder.
-> **State:** Julix on the folder `steps-try`, `using MySteps` and `unit_step(2, 1)` run in the REPL.
+> **State:** Julix on the folder `tank-test`, its script `tank.jl` of this page run with F5; the REPL shows the rise time.
 > **Place:** here, at the top. Also in tutorials/index.md, table *Tutorials*, column 2.
 > **Crop:** 16:10, the whole window.
-> **Alt:** Julix with using MySteps and unit_step(2, 1) in the REPL, which answers 1.0.
-> **Caption:** A function of your own, used like any other Julia package.
+> **Alt:** Julix with a script that starts with using StepTools, and the rise time 3.07 in the REPL.
+> **Caption:** The function `rise_time` comes from the package. The folder has only this one script.
 
-## Write the function
+## Before you start
 
-1. In Julix, press {kbd}`Ctrl Shift O` and choose `steps-work`.
-2. Press {kbd}`Ctrl N`, type `steps.jl` as the **Name** and press **Create**.
-3. Replace what is in the new script with this line:
+You need [[guides/install/add-an-app|Julix]], and two empty folders, here `step-tools` and `tank-test`.
 
-   ```julia
-   unit_step(t, t0) = t >= t0 ? 1.0 : 0.0
-   ```
+## 1. Write the function
 
-4. Press {kbd}`Ctrl S`.
+The *rise time* says how fast something answers: the time from 10 % to 90 % of its last value.
 
-The name is `unit_step` because Julia already has a function called `step`.
+Open the folder `step-tools` in Julix. Press {kbd}`Ctrl N`, name the script `rise.jl`, and write:
 
-## Make the package
-
-1. In a terminal, go to `steps-work`.
-2. Run:
-
-   ```sh
-   paperboat package make my-steps steps.jl --license MIT
-   paperboat package install --from my-steps
-   ```
-
-The package is installed for you, in every folder.
-
-## Use it
-
-1. In Julix, press {kbd}`Ctrl Shift O` and choose `steps-try`.
-2. In the REPL's input, type `using MySteps` and press {kbd}`Enter`.
-3. Type `unit_step(2, 1)` and press {kbd}`Enter`.
-
-The REPL shows `1.0`. A package named `my-steps` becomes the Julia module `MySteps`, which exports the functions your files define.
-
-## Share it
-
-```sh
-paperboat package pack my-steps
+```julia
+"The time a step response `y(t)` takes from 10 % to 90 % of its last value."
+function rise_time(t, y)
+    from = findfirst(>=(0.1 * y[end]), y)
+    to = findfirst(>=(0.9 * y[end]), y)
+    t[to] - t[from]
+end
 ```
 
-Run it in `steps-work`. It writes `my-steps-0.1.0.pbpkg`, one file to send. The receiver installs it with [Install from Git or disk](../guides/packages/from-git-or-disk.md).
+Save it with {kbd}`Ctrl S`. The words above the function are its help text, which goes into the package too.
+
+## 2. Make the package
+
+1. In **Files**, right-click `rise.jl` and choose **Make a package from these…**.
+2. Type `step-tools` as the **Name**. Under **It becomes** stands `StepTools`, the name for Julia.
+3. Under **Where**, press **Choose…** and pick a folder for your packages.
+4. Leave **Install it for me now** on, and press **Make package**.
+
+The notification says *Making step-tools* and, when it is done, that the package is installed. That takes up to a minute, because Julia prepares the package.
+
+Your script stays where it is. The package has a copy of it, in a folder `step-tools` at the place you chose.
+
+## 3. Use it somewhere else
+
+Open the folder `tank-test`, press {kbd}`Ctrl N`, name the script `tank.jl`, and write:
+
+```julia
+using StepTools
+
+t = 0:0.01:10
+y = 5 .* (1 .- exp.(-t ./ 1.4))   # the level of a tank in cm, after a step
+
+rise_time(t, y)
+```
+
+Press {kbd}`F5`. The REPL shows the rise time in seconds:
+
+```text
+3.0700000000000003
+```
+
+The package works in every folder and in Malachite's notes, without a copy of the script.
+
+## 4. Improve it
+
+Add a second function to the copy in the package. Open `julia-package/rise.jl` in the folder of the package and write below the first:
+
+```julia
+"How far a step response `y` goes over its last value, in percent."
+overshoot(y) = 100 * (maximum(y) / y[end] - 1)
+```
+
+Then open `paperboat-package.toml` beside it and raise the version from `0.1.0` to `0.2.0`. In a terminal, bring it into your apps:
+
+```text
+$ paperboat package update step-tools
+…
+updated step-tools 0.1.0 → 0.2.0
+```
+
+A session that was open keeps the old version. Choose {menu}`Kernel > Restart the Julia session`, and `overshoot(y)` is there.
+
+## 5. Give it to a colleague
+
+```text
+$ paperboat package pack ~/packages/step-tools
+packed step-tools 0.2.0 → /home/mei/packages/step-tools/step-tools-0.2.0.pbpkg
+```
+
+That one file is the package. Whoever gets it installs it on the **Packages** page of the Launcher: press the plus, choose **Install from…** and pick the file.
 
 ## See also
 
-- [Make a package](../guides/packages/make.md)
-- [Writing a package](../develop/packages.md)
+- **Topics:** [[guides/packages/make|Make a package]], [[guides/packages/from-git-or-disk|Install a package from Git or disk]], [Use a package in Julix](pb:julix/guides/run/use-a-package)
+- **Concepts:** [[concepts/packages|Packages and indexes]]
+- **For developers:** [[develop/packages|The package file]], to put a package into an index

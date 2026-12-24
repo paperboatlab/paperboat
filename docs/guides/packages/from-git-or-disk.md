@@ -36,6 +36,7 @@ installed lab-tools 0.1.0
 | Problem | Cause and fix |
 | --- | --- |
 | *no paperboat-package.toml in …* | The folder or repository lacks the file that says what the package holds. [[guides/packages/make\|Make a package]] writes one for your files |
+| *… is installed · paperboat package remove … first* | You have the package in another version. Remove it, then install this one |
 | *could not fetch …* | The address or the tag is wrong, or the repository is private and your Git has no access to it. Try `git clone` with the same address in a terminal |
 
 ## See also
