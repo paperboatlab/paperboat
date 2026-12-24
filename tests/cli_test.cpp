@@ -9366,7 +9366,7 @@ TEST_CASE("package install --dry-run: an app that builds an add-on here says wha
 
   // the install itself stops there too, before the app is asked for anything
   fs::remove(bin / "cmake");
-  const auto r = cli({"package", "install", "--from", dir.string()}, {}, {{"PATH", bin.string()}});
+  const auto r = cli({"package", "install", "--from", dir.string()}, {}, {{"PATH", bin.string()}, {"CXX", ""}});
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("CMake isn't here"));
   CHECK_FALSE(fs::exists(log));
