@@ -1236,6 +1236,30 @@ void follow_move(const std::string& listed_id, const std::string& hub_id, const 
   remember_hub(listed_id, to, [&] { move_trust(hub_id, from, to.string(), [&] { records.follow(from, to.string()); }); });
 }
 
+// The recent list every app shares (<home>/recent.json) names a hub and the files in it by their paths: those follow the hub
+// too. Only a convenience: a list that can't be read or written stays as it is, and undoes no move.
+void move_recent(const std::string& from, const std::string& to) {
+  const fs::path file = paths::home() / "recent.json";
+  try {
+    std::ifstream in(file, std::ios::binary);
+    json store = json::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), nullptr, false);
+    if (!store.is_object() || !store.contains("recent") || !store["recent"].is_array()) return;
+    json kept = json::array();
+    bool any = false;
+    for (json e : store["recent"]) {
+      if (e.is_object() && e.contains("path") && e["path"].is_string())
+        if (const std::string at = e["path"]; at == from || at.starts_with(from + "/")) e["path"] = to + at.substr(from.size()), any = true;
+      // one opened at the new place already: the list has each once, the newest first
+      const auto same = [&](const json& x) { return x.is_object() && e.is_object() && x.value("kind", json()) == e.value("kind", json()) && x.value("path", json()) == e.value("path", json()); };
+      if (std::ranges::none_of(kept, same)) kept.push_back(std::move(e));
+    }
+    if (!any) return;
+    store["recent"] = kept;
+    write_whole(file, dump_json(store, 2) + "\n");
+  } catch (const std::exception&) {  // as it was
+  }
+}
+
 // A move that what is kept for the hub couldn't follow is undone: the folder goes back, or the copy made on another disk goes,
 // and what says the new folder already (of the three, only the last failed) says the old one again.
 [[noreturn]] void undo_move(const std::string& name, const std::string& listed_id, const std::string& hub_id, const fs::path& from, const fs::path& to,
@@ -1757,6 +1781,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       not_example(to);
       const PackageRecords records(h.name);
       follow_move(h.id, h.id, h.path, to, records);
+      move_recent(h.path, to.string());
       if (json_out) {
         json out = info_json(h);
         out["path"] = to.string();
@@ -1795,6 +1820,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     } catch (const std::exception& e) {
       undo_move(h.name, h.id, hub_id, from, to, copied, records, e.what());
     }
+    for (const std::string& was : {from.string(), h.path}) move_recent(was, to.string());  // h.path: through a link, as an app may have opened it
     if (copied) {
       // what an app saved in it after the copy was checked is nowhere else
       const std::string since = differs(from, to, false);

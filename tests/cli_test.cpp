@@ -7756,6 +7756,15 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
       << "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" << h.id << "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" << was << "\"\n";
   put(h.base / "empty-place" / "keep", "");
   fs::remove(h.base / "empty-place" / "keep");
+  // the recent list every app shares: the hub and its files; not a folder beside it whose name only begins the same
+  const std::string there = fs::weakly_canonical(h.base / "empty-place").string();
+  put(kHome / "recent.json", json{{"version", 1},
+                                  {"recent",
+                                   {{{"kind", "file"}, {"path", was + "/notes/a.md"}, {"hub", h.id}, {"app", "malachite"}, {"at", 5}},
+                                    {{"kind", "hub"}, {"path", there}, {"hub", h.id}, {"at", 4}},
+                                    {{"kind", "hub"}, {"path", was}, {"hub", h.id}, {"at", 3}},
+                                    {{"kind", "folder"}, {"path", was + "-2"}, {"at", 2}}}}}
+                                 .dump());
 
   const auto moved = cli({"hub", "move", h.id, (h.base / "empty-place").string(), "--json"});
   INFO(moved.stderr_text);
@@ -7772,6 +7781,21 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
   CHECK(trust_now[0]["path"] == fs::canonical(now).string());
   const toml::table record = toml::parse_file(packages_record.string());
   CHECK(record["package"][0]["hub_path"].value_or(std::string()) == fs::weakly_canonical(now).string());
+  const json recent = json::parse(slurp(kHome / "recent.json"))["recent"];
+  REQUIRE(recent.size() == 3);  // the hub once, though it was opened at both places
+  CHECK(recent[0] == json{{"kind", "file"}, {"path", there + "/notes/a.md"}, {"hub", h.id}, {"app", "malachite"}, {"at", 5}});
+  CHECK(recent[1]["path"] == there);
+  CHECK(recent[2]["path"] == was + "-2");
+
+  // pointed at a place it was moved to by hand; and a recent list that is broken stops no move
+  const fs::path by_hand = h.base / "by-hand", last = h.base / "last";
+  fs::rename(now, by_hand);
+  REQUIRE(cli({"hub", "move", h.id, by_hand.string()}).ok());
+  CHECK(json::parse(slurp(kHome / "recent.json"))["recent"][0]["path"] == fs::weakly_canonical(by_hand).string() + "/notes/a.md");
+  put(kHome / "recent.json", "{broken");
+  CHECK(cli({"hub", "move", h.id, last.string()}).ok());
+  CHECK(slurp(kHome / "recent.json") == "{broken");
+  fs::remove(kHome / "recent.json");
 
   // taking it off the list takes its trust off with it
   REQUIRE(cli({"hub", "remove", h.id}).ok());
