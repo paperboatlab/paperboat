@@ -447,7 +447,7 @@ History::Folders History::folders(bool untracked) const {
   std::vector<std::string> args = {"ls-files", "-z", "-t", "-s"};
   if (untracked) args.insert(args.end(), {"-o", "--exclude-standard"});
   Folders out;
-  std::vector<std::string> unmarked, gone;
+  std::vector<std::string> unmarked, gone, files;
   std::set<std::string> left;
   for (const auto& l : split(git(args), '\0')) {
     // "<tag> <mode> <sha> <stage><TAB><path>", or "? <path>" for what the index lacks
@@ -464,8 +464,11 @@ History::Folders History::folders(bool untracked) const {
       }
       out.links.push_back(rel);
       if (l[0] != 'S') unmarked.push_back(rel);
-    }
+    } else if (const auto tab = l.find('\t'); tab != std::string::npos) files.push_back(l.substr(tab + 1));
   }
+  // a file renamed only in case: Git finds it by its old name on such a disk, and would keep that
+  if (untracked && folding_)
+    for (auto& f : other_case(root_, files)) gone.push_back(std::move(f));
   drop(gone);
   if (!unmarked.empty()) (void)batch({"update-index", "--skip-worktree", "-z", "--stdin"}, nul_ended(unmarked));
   out.left.assign(left.begin(), left.end());
