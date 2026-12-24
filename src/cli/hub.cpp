@@ -700,21 +700,28 @@ void trust_hub(const std::string& id, const std::string& root) {
 
 // The hub in `root` trusted no more (and what it was asked about its packages: asked again in a hub that comes back).
 void untrust_hub(const std::string& root) {
+  const std::string at = canonical_folder(root);
+  const auto of_it = [&](const json& x) { return x["path"] == at; };
+  if (const Trust t = read_trust(); std::ranges::none_of(t.hubs, of_it) && std::ranges::none_of(t.asked, of_it)) return;  // nothing to write, or to wait for
   const DirLock lock(lists_lock());
   Trust t = read_trust();
-  const std::string at = canonical_folder(root);
   json hubs = json::array(), asked = json::array();
   for (const auto& h : t.hubs)
-    if (h["path"] != at) hubs.push_back(h);
+    if (!of_it(h)) hubs.push_back(h);
   for (const auto& a : t.asked)
-    if (a["path"] != at) asked.push_back(a);
-  if (hubs.size() == t.hubs.size() && asked.size() == t.asked.size()) return;  // nothing of it was kept: nothing is written
+    if (!of_it(a)) asked.push_back(a);
   t.hubs = hubs, t.asked = asked;
   write_trust(t);
 }
 
-// A hub moved: its trust, and what it was asked, go with it from its old folder to its new one.
-void move_trust(const std::string& id, const std::string& from, const std::string& to, const std::function<void()>& before = {}) {
+enum class Folder {
+  kMoved,  // the hub's own folder, moved here
+  kNamed,  // a folder somebody says is the hub's now
+};
+
+// A hub is somewhere else: what it was asked goes with it from its old folder to its new one, and so does its trust when that is the
+// folder moved here. A folder that is only named is as trusted as the list has it: a hub is trusted where a person trusted it.
+void move_trust(const std::string& id, const std::string& from, const std::string& to, Folder folder, const std::function<void()>& before = {}) {
   const DirLock lock(lists_lock());
   Trust t = read_trust();
   const std::string was = canonical_folder(from), now = canonical_folder(to);
@@ -725,7 +732,7 @@ void move_trust(const std::string& id, const std::string& from, const std::strin
     if (here(h)) any = true;
     else hubs.push_back(h);
   }
-  if (any) hubs.push_back({{"id", id}, {"path", now}, {"at", static_cast<std::int64_t>(std::time(nullptr))}});
+  if (any && folder == Folder::kMoved) hubs.push_back({{"id", id}, {"path", now}, {"at", static_cast<std::int64_t>(std::time(nullptr))}});
   for (const auto& a : t.asked) {
     json b = a;
     if (here(a)) b["path"] = now, any = true;
@@ -1339,8 +1346,8 @@ class PackageRecords {
 // file's new bytes are safe on disk before any of them takes the old one's place, so a full disk or a read-only file leaves
 // all three as they were.
 void follow_move(const std::string& listed_id, const std::string& hub_id, const std::string& from, const fs::path& to,
-                 const PackageRecords& records) {
-  remember_hub(listed_id, to, [&] { move_trust(hub_id, from, to.string(), [&] { records.follow(from, to.string()); }); });
+                 const PackageRecords& records, Folder folder) {
+  remember_hub(listed_id, to, [&] { move_trust(hub_id, from, to.string(), folder, [&] { records.follow(from, to.string()); }); });
 }
 
 // The recent list every app shares (<home>/recent.json) names a hub and the files in it by their paths: those follow the hub
@@ -1372,18 +1379,18 @@ void move_recent(const std::string& from, const std::string& to) {
 [[noreturn]] void undo_move(const std::string& name, const std::string& listed_id, const std::string& hub_id, const fs::path& from, const fs::path& to,
                             bool copied, const PackageRecords& records, const std::string& why) {
   const std::string stays = name + " couldn't be moved: " + why + " · it stays where it was";
+  const auto attempt = [](const auto& write) {
+    try {
+      write();
+    } catch (const std::exception&) {
+      // it can't be written now: the move's own failure is what is said
+    }
+  };
   const auto say_old = [&] {
-    const auto attempt = [](const auto& write) {
-      try {
-        write();
-      } catch (const std::exception&) {
-        // it can't be written now: the move's own failure is what is said
-      }
-    };
     attempt([&] {
       if (std::ranges::any_of(load_known(), [&](const KnownHub& k) { return k.id == listed_id && k.path == to.string(); })) remember_hub(listed_id, from);
     });
-    attempt([&] { move_trust(hub_id, to.string(), from.string()); });
+    attempt([&] { move_trust(hub_id, to.string(), from.string(), Folder::kMoved); });
     attempt([&] { records.follow(to.string(), from.string()); });
   };
   std::error_code ec;
@@ -1398,7 +1405,8 @@ void move_recent(const std::string& from, const std::string& to) {
     throw HubError(stays, 1);
   }
   // it can't go back: the list still names the old folder, so the hub is found again by pointing at it (by its id: a hub whose
-  // folder is gone has that folder's name)
+  // folder is gone has that folder's name). Its trust goes there now, while it is known to be the folder that was moved
+  attempt([&] { move_trust(hub_id, from.string(), to.string(), Folder::kMoved); });
   throw HubError(name + " is at " + tilde(to.string()) + " now, but " + why + " · paperboat hub move " + typed(listed_id) + " " + typed(to.string()) + " points to it", 1);
 }
 
@@ -1488,12 +1496,13 @@ bool settle_move(const json& n) {
   if (!is_there(now)) {
     if (now != from || !is_hub(to, hub_id)) return false;
     say(name + " is in " + tilde(to.string()) + " now · paperboat hub move " + typed(id) + " " + typed(to.string()) + " points to it");
+    move_trust(hub_id, from.string(), to.string(), Folder::kMoved);
     return false;  // said until it is done
   }
   if (now != from || !is_hub(to, hub_id)) return true;
   // the copy was in place, and what is kept for the hub may name it already: all of it says the hub's folder again
   PackageRecords(name).follow(to.string(), from.string());
-  move_trust(hub_id, to.string(), from.string());
+  move_trust(hub_id, to.string(), from.string(), Folder::kMoved);
   if (differs(from, to).empty()) remove(to);
   else look(to, "is a copy that isn't the same");
   return true;
@@ -1966,17 +1975,21 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       if (!cfg || cfg->id != h.id) throw HubError(tilde(to.string()) + " is not " + h.name + " (its id differs)", 2);
       not_example(to);
       const PackageRecords records(h.name);
-      follow_move(h.id, h.id, h.path, to, records);
+      const bool was_trusted = is_trusted(h.id, h.path);
+      follow_move(h.id, h.id, h.path, to, records, Folder::kNamed);
       move_recent(h.path, to.string());
+      const bool trusted = is_trusted(h.id, to.string());
       if (json_out) {
         json out = info_json(h);
         out["path"] = to.string();
         out["shown"] = tilde(to.string());
+        out["trusted"] = trusted;
         out.erase("missing");
         std::cout << dump_json(out) << "\n";
         return 0;
       }
       std::cout << h.name << " is at " << tilde(to.string()) << " now\n";
+      if (was_trusted && !trusted) std::cout << "It isn't trusted in its new folder yet · paperboat hub trust " << typed(h.id) << " trusts it\n";
       return 0;
     }
     const fs::path from = fs::weakly_canonical(fs::absolute(h.path));
@@ -2000,9 +2013,14 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       if (const auto cfg = peek_hub(from); cfg && !cfg->id.empty()) hub_id = cfg->id;
     const PackageRecords records(h.name);  // before anything moves
     const UnderWay under_way(valid_hub_id(hub_id) ? hub_id : "_", "move", {{"id", h.id}, {"hub", hub_id}, {"name", h.name}, {"from", from.string()}, {"to", to.string()}, {"copy", copy_beside(to).string()}});
+    try {
+      untrust_hub(to.string());  // nothing is there yet: what the list has of that place is of another folder
+    } catch (const HubError& e) {
+      throw HubError(h.name + " couldn't be moved: " + e.what() + " · it stays where it was", 1);
+    }
     const bool copied = move_folder(from, to, h.name);
     try {
-      follow_move(h.id, hub_id, from.string(), to, records);
+      follow_move(h.id, hub_id, from.string(), to, records, Folder::kMoved);
     } catch (const std::exception& e) {
       undo_move(h.name, h.id, hub_id, from, to, copied, records, e.what());
     }
