@@ -2,7 +2,7 @@
 
 What Paperboat tells you, what each message means and what to do about it.
 
-A notification in the Launcher and a refusal in a terminal both have an entry here. In a window, **Learn more** on the notification opens it. In a terminal, a command with `--json` gives the message's id as `msg`, and you can search for it on these pages.
+Every message has an entry here, with what it means and what to do. In a window, **Learn more** on the message opens its entry. In a terminal, search these pages for the words of the message, or add `--json` to the command: the answer has the name of the entry under `msg`.
 
 > [!note] Picture: paperboat-messages-notification
 > **Shows:** a notification with its Learn more key, in the corner of the Launcher.
@@ -16,6 +16,9 @@ A notification in the Launcher and a refusal in a terminal both have an entry he
 [[reference/messages/cli|Messages of the command line]]
 ```
 
+Messages of one app, for example about a script or a diagram, are in the guide of that app.
+
 ## See also
 
-- [[troubleshooting|Troubleshooting]]: when something doesn't work and there is no message
+- **Reference:** [[troubleshooting|Troubleshooting]], for what goes wrong without a message
+- **The apps:** [Simplicial](pb:simplicial/reference/messages), [Articula](pb:articula/reference/messages), [Julix](pb:julix/reference/messages), [Malachite](pb:malachite/reference/messages)

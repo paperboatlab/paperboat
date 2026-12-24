@@ -1,29 +1,65 @@
 # Troubleshooting
 
-A symptom, its cause and the fix. What a message says is in [Messages](reference/messages/index.md).
+What goes wrong most often, and what to do. If Paperboat shows a message, look for its words in [[reference/messages/index|Messages]], or press **Learn more** on it.
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| The Mac says a file is damaged or cannot be opened | The download is quarantined; the files are not notarized | [Clear the quarantine](guides/install/macos.md) |
-| The package manager refuses the Linux packages | The system is older than [required](reference/requirements.md) | Use a supported release |
-| `app open` asks for Node.js | Julix and Malachite need Node.js 22.18 or newer | Run the command it names |
-| "can't be reached" or "git is not installed" for an index | No git, or no network | Install git; `paperboat index update` |
-| A runtime runs natively | No container engine was found | Install podman or docker |
-| A runtime refuses a folder on a Mac | The folder is not shared with podman's machine | Follow the message; keep work in your home folder |
-| Building or packing a C++ station refuses | It needs podman or docker | Install one |
-| A command says another is running | One command changes packages at a time | Run it again when the other ends |
-| `paperboat` says `paperboatd` runs the version before | Something still runs in it | Stop sessions, or `paperboat daemon stop` |
-| A package install is refused | It would change a package you have | Read the reason; remove or replace the other |
-| A matplotlib or plotly figure does not show | Python figures are not shown | Use a Julia cell with JulixPlot |
-| An old version of a Julia or Python package still runs | The session loaded it before the update | Restart the session |
-| A toolkit does not load after an app update | It was built for the old version | `paperboat package doctor --fix` |
-| The same, for a toolkit installed with Paperboat 0.5.0 | Its record has no app version, so neither the update nor doctor sees it | Remove its package and install it again |
-| A hub says *Can't find the folder* | The folder moved | **Find folder…** |
-| The Hubs window or **Connect to a hub…** is missing | Malachite is not installed | Install Malachite |
-| Install, stop and update are off | A remote hub is in use | **Disconnect (use this machine)** |
-| Julix is not shared by `paperboat share` | Its version has no sharing | Update Julix |
+## Installing and starting
+
+| Problem | Cause and fix |
+| --- | --- |
+| A Mac says that the file is damaged or can't be opened | It comes from the internet and isn't registered with Apple. [[guides/install/macos\|Install on a Mac]] has the command that tells the Mac to trust it. |
+| The package manager refuses the Linux packages | The system is older than [[reference/requirements\|required]]. |
+| *paperboat: command not found* | The terminal was open before the installation. Open a new one. |
+| An app asks for Node.js | Julix and Malachite need version 22.18 or newer. The message has the command that installs it. |
+| The first run of Julia, Python or OpenModelica takes minutes | It is being downloaded, up to 1.7 GB on the disk. That happens once. **Runtimes** in the Launcher shows it. |
+| *GitHub's limit for this address is used up* | Your network has asked GitHub too often in the last hour, perhaps together with other people. Try again at the time that the message names. |
+
+## Apps and windows
+
+| Problem | Cause and fix |
+| --- | --- |
+| An app opens on the wrong folder | A hub is in use in the Launcher, so apps open on that. Press **Close hub**, or choose another. |
+| **Install**, **Update** and **Stop** are grey | You are connected to a remote hub. Choose **Close hub** to manage your own computer again. |
+| An app doesn't react | Press **Restart** on its row under **Active sessions** in the Launcher. Your files are on the disk. What wasn't saved is lost. |
+| It is still the old version after an update | The app was open. Close its windows and open it again. |
+| *paperboatd … still runs the version before* | Something computes in it. Stop the sessions, or run `paperboat daemon stop`. |
+
+## Code and runtimes
+
+| Problem | Cause and fix |
+| --- | --- |
+| The app says that Julia, Python or OpenModelica runs *natively* | Neither Podman nor Docker was found, so the program on your computer is used. [[guides/install/linux\|Install Podman]] for the version that Paperboat knows. |
+| A computation doesn't end | Choose **Interrupt** in the app, or on the page **Runtimes**. Your variables stay. |
+| A script can't find a file | It may lie outside the folder that is open. The container sees only that folder. Copy the file there, or open the folder above. |
+| On a Mac, a folder can't be used | Podman's machine sees your home folder only. Move the project there. |
+| A plot from Python doesn't show | A Python cell returns text only. Save the figure to a file and put that into the note, or draw it in Julia with JulixPlot. |
+| A C++ station can't be built | It needs Podman or Docker, which bring the compiler. |
+
+## Packages
+
+| Problem | Cause and fix |
+| --- | --- |
+| An install is refused | The package would change one that you have. The message names both. Update or remove the other one first. |
+| *… is running; try again when it is done* | Another window or terminal is changing packages. Wait for it. |
+| A toolkit can't be installed: *CMake isn't here* | Toolkits are built on your computer. Install CMake and a C++ compiler. |
+| Something still uses the old version | A session loaded it before the update. Restart the session in the app. |
+| Blocks are missing after an update of Simplicial | A toolkit was built for the version before. Run `paperboat package doctor --fix`. |
+| The index can't be reached | There is no network, or Git isn't installed. The list on your computer is used until then. |
+
+## Hubs
+
+| Problem | Cause and fix |
+| --- | --- |
+| There is nothing about hubs in an app | Malachite isn't installed. It brings the hubs. |
+| *Can't find the folder* | The hub was moved in the file manager, or its disk isn't there. Press **Find folder…**, or tell Paperboat with `paperboat hub move`. |
+| *No versions yet* | Malachite hasn't had the hub open, and it is Malachite that records the versions. |
+| The list shows a *conflict copy* | Two computers changed a file while a cloud folder was catching up. Compare the two files, keep one, and put the other in the trash. |
+| Others can't open a shared hub | The app is missing or too old on your computer. Install its newest version and share again. |
+
+## If nothing helps
+
+Look at what the app wrote: **Logs** on its row under **Active sessions**, or `paperboat session logs`. For a report, press **Copy version info** under **About** in the Launcher, or add what `paperboat about` prints. **report an issue** in the same place leads to where we read it.
 
 ## See also
 
-- [Repair packages](guides/packages/repair.md)
-- [Messages of the command line](reference/messages/cli.md)
+- **Topics:** [[guides/packages/repair|Repair packages]], [[guides/launcher/sessions|See what is running, and stop it]]
+- **Reference:** [[reference/messages/index|Messages]], [[reference/requirements|System requirements]]

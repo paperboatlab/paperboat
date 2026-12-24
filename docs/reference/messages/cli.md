@@ -1,11 +1,10 @@
 # Messages of the command line
 
-What `paperboat` and `paperboatd` say when a command can't do what it was asked, or warns: each message as it is said, what it means and what to do. In the Launcher, the notification of a command that failed with one of them has **Learn more**, which opens its message here. A word in braces is filled in when it is said.
+What `paperboat` and its service `paperboatd` say when they can't do something, or warn you. A word in braces, such as `{app}`, stands for a name that is filled in. In the Launcher, a command that fails shows the same message, with **Learn more** leading here.
 
 ```reference messages export/paperboat/messages.json
 ```
 
 ## See also
 
-- [Messages](index.md)
-- [Troubleshooting](../../troubleshooting.md)
+- **Reference:** [[reference/messages/launcher|Messages of the Launcher]], [[reference/commands|Commands]], [[troubleshooting|Troubleshooting]]
