@@ -32,7 +32,7 @@ The name decides how you call the parts. A package `lab-tools` becomes the Julia
 | --- | --- | --- |
 | Julia scripts, `.jl` | A Julia package that offers all functions in them | `using LabTools` |
 | Modelica models, `.mo` | A Modelica library | `LabTools.ArmMotor` in Articula |
-| Subsystems of Simplicial, `.pss` | A library of blocks | A section `lab-tools` in Simplicial's Library |
+| Subsystems of Simplicial, `.pss` | A library of blocks | The shelf **Subsystems** of Simplicial's **Block library** |
 
 ## Make it in a terminal
 
