@@ -81,6 +81,14 @@ struct Daemon {
     REQUIRE(fs::exists(socket));
   }
 
+  // The CLI's environment beside this daemon: a home of its own, and an index list of its own, empty. The shipped one is
+  // paperboatlab's on GitHub, never read by a test.
+  std::vector<std::pair<std::string, std::string>> cli_env() const {
+    fs::create_directories(root / "data");
+    std::ofstream(root / "data" / "indexes.toml") << "";
+    return {{"PAPERBOAT_HOME", (root / "home").string()}, {"PAPERBOAT_DATA_DIR", (root / "data").string()}};
+  }
+
   void kill9() {
     ::kill(pid, SIGKILL);
     ::waitpid(pid, nullptr, 0);
