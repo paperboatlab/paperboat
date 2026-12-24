@@ -523,7 +523,7 @@ group = "Hubs"
 id = "paperboat.list"
 name = "list"
 args = "[--guest <hub folder>]"
-desc = "What a search finds: apps, packages, runtimes and examples, installed or not; --guest: what somebody in a shared hub may know of"
+desc = "What a search finds, installed or not; --guest: what a guest of a hub may see"
 group = "Paperboat"
 
 [[command]]
