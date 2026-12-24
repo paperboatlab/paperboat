@@ -160,6 +160,7 @@ export const COMMAND_WORDS: Readonly<Record<string, Words>> = {
     'take off the list',
     'unregister',
   ),
+  'paperboat.list': words('everything', 'catalogue', 'all apps and packages', 'what is there', 'rows'),
   'paperboat.update': says(
     "Looks for Paperboat's newest release.",
     'upgrade',
