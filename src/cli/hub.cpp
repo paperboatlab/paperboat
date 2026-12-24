@@ -208,7 +208,8 @@ std::string glob_to_regex(const std::string& pat) {
       out += "[^/]*";
       ++i;
     } else if (pat[i] == '?') {
-      out += "[^/]";
+      // one character of UTF-8: a byte that starts one, and all its continuation bytes
+      out += "(?![\\x80-\\xbf])[^/][\\x80-\\xbf]*(?![\\x80-\\xbf])";
       ++i;
     } else {
       const char c = pat[i++];
@@ -228,6 +229,13 @@ struct IgnoreRule {
   std::regex re;          // otherwise: the pattern as a regex, as Malachite's ignoreTest makes it
 };
 
+// The index past the character of UTF-8 text that starts at `i`.
+std::size_t past_char(std::string_view s, std::size_t i) {
+  do ++i;
+  while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80);
+  return i;
+}
+
 // All of `s` is matched by `glob`, where `*` is any run of characters but a / and `?` one character but a /.
 bool wild(const std::string& glob, std::string_view s) {
   std::size_t g = 0, i = 0, star = std::string::npos, mark = 0;
@@ -236,11 +244,13 @@ bool wild(const std::string& glob, std::string_view s) {
     if (more && glob[g] == '*') {
       star = g++;
       mark = i;
-    } else if (more && (glob[g] == '?' ? s[i] != '/' : glob[g] == s[i])) {
+    } else if (more && glob[g] == '?' && s[i] != '/') {
+      ++g, i = past_char(s, i);
+    } else if (more && glob[g] != '?' && glob[g] == s[i]) {
       ++g, ++i;
     } else if (star != std::string::npos && s[mark] != '/') {
       g = star + 1;
-      i = ++mark;
+      i = mark = past_char(s, mark);
     } else {
       return false;
     }
@@ -529,7 +539,7 @@ std::vector<KnownHub> load_known() {
   return out;
 }
 
-void save_known(const std::vector<KnownHub>& list) {
+void save_known(const std::vector<KnownHub>& list, const std::function<void()>& before = {}) {
   std::ostringstream oss;
   oss << "# The hubs this machine knows: written by paperboat hub, read by every app and the Launcher.\n";
   for (const auto& k : list) {
@@ -540,10 +550,10 @@ void save_known(const std::vector<KnownHub>& list) {
         << "path = " << toml_quote(k.path) << "\n"
         << "place = " << toml_quote(k.place) << "\n";
   }
-  write_whole(hubs_list_file(), oss.str());
+  write_file(hubs_list_file(), oss.str(), {std::nullopt, before});
 }
 
-void remember_hub(const std::string& id, const fs::path& root) {
+void remember_hub(const std::string& id, const fs::path& root, const std::function<void()>& before = {}) {
   const DirLock lock(lists_lock());
   std::error_code ec;
   const fs::path canon = fs::weakly_canonical(fs::absolute(root), ec);
@@ -558,7 +568,7 @@ void remember_hub(const std::string& id, const fs::path& root) {
   }
   next.push_back({id, path_str, place_of(path_str)});
   std::ranges::sort(next, [](const KnownHub& a, const KnownHub& b) { return a.path < b.path; });
-  save_known(next);
+  save_known(next, before);
 }
 
 void forget_hub(const std::string& id) {
@@ -603,7 +613,9 @@ Trust read_trust() {
   return t;
 }
 
-void write_trust(const Trust& t) { write_whole(trust_file(), dump_json({{"version", 1}, {"hubs", t.hubs}, {"asked", t.asked}}, 2) + "\n"); }
+void write_trust(const Trust& t, const std::function<void()>& before = {}) {
+  write_file(trust_file(), dump_json({{"version", 1}, {"hubs", t.hubs}, {"asked", t.asked}}, 2) + "\n", {std::nullopt, before});
+}
 
 bool is_trusted(const std::string& id, const std::string& root) {
   const std::string at = canonical_folder(root);
@@ -641,7 +653,7 @@ void untrust_hub(const std::string& root) {
 }
 
 // A hub moved: its trust, and what it was asked, go with it from its old folder to its new one.
-void move_trust(const std::string& id, const std::string& from, const std::string& to) {
+void move_trust(const std::string& id, const std::string& from, const std::string& to, const std::function<void()>& before = {}) {
   const DirLock lock(lists_lock());
   Trust t = read_trust();
   const std::string was = canonical_folder(from), now = canonical_folder(to);
@@ -658,9 +670,12 @@ void move_trust(const std::string& id, const std::string& from, const std::strin
     if (here(a)) b["path"] = now, any = true;
     asked.push_back(b);
   }
-  if (!any) return;
+  if (!any) {
+    if (before) before();
+    return;
+  }
   t.hubs = hubs, t.asked = asked;
-  write_trust(t);
+  write_trust(t, before);
 }
 
 struct HubInfo {
@@ -672,6 +687,7 @@ struct HubInfo {
   bool missing = false;
   std::vector<std::string> conflicts;
   std::size_t notes = 0;
+  bool counted = false;  // its files were read (count_files): notes and conflicts say what is there
   bool not_hub = false;  // the folder is there and has no .paperboat/hub.toml: it isn't a hub
   std::string problem;   // not empty: the folder is there but its hub.toml can't be read (why)
   std::string notice;   // not empty: hub.toml isn't strict TOML, and what is done with it
@@ -794,6 +810,17 @@ std::vector<std::string> files_in(const fs::path& root) {
   return out;
 }
 
+// The hub's notes and conflict copies. It reads the name of every file the hub has, which takes a while in a large one, so
+// it is asked only for a hub whose counts are about to be shown: the list itself reads each hub's hub.toml and no more.
+void count_files(HubInfo& h) {
+  if (h.missing || h.not_hub || !h.problem.empty()) return;
+  for (const auto& f : files_in(h.path)) {
+    if (f.ends_with(".md")) ++h.notes;
+    if (is_conflict_copy(fs::path(f).filename().string())) h.conflicts.push_back(f);
+  }
+  h.counted = true;
+}
+
 std::vector<HubInfo> list_infos() {
   std::vector<HubInfo> out;
   for (const auto& k : load_known()) {
@@ -832,10 +859,6 @@ std::vector<HubInfo> list_infos() {
     h.name = cfg->name.empty() ? h.name : cfg->name;
     h.notice = cfg->notice;
     h.trusted = is_trusted(cfg->id.empty() ? k.id : cfg->id, k.path);
-    for (const auto& f : files_in(k.path)) {
-      if (f.ends_with(".md")) ++h.notes;
-      if (is_conflict_copy(fs::path(f).filename().string())) h.conflicts.push_back(f);
-    }
     out.push_back(std::move(h));
   }
   return out;
@@ -854,10 +877,19 @@ json info_json(const HubInfo& h) {
   if (h.missing || h.not_hub || !h.problem.empty()) j["missing"] = true;
   if (h.not_hub) j["notHub"] = true;
   else if (!h.problem.empty()) j["problem"] = h.problem;
-  if (!h.missing && !h.not_hub && h.problem.empty()) j["notes"] = h.notes, j["trusted"] = h.trusted;
+  if (!h.missing && !h.not_hub && h.problem.empty()) j["trusted"] = h.trusted;
+  if (h.counted) j["notes"] = h.notes;
   if (!h.notice.empty()) j["notice"] = h.notice;
   if (!h.conflicts.empty()) j["conflicts"] = h.conflicts;
   return j;
+}
+
+// A word of a command that is typed again as it is printed: in quotes where the shell would read it as something else.
+std::string typed(const std::string& s) {
+  if (!s.empty() && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:@%+=,") == std::string::npos) return s;
+  std::string out = "'";
+  for (const char c : s) out += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return out + "'";
 }
 
 HubInfo find_hub(const std::string& word) {
@@ -935,7 +967,7 @@ std::string default_hub_folder(const std::string& name) {
 
 void need_hub(const HubInfo& h) {
   if (h.missing)
-    throw HubError("can't find " + h.name + "'s folder (" + h.shown + ") · paperboat hub move " + h.name + " <folder> points to where it is now", 2,
+    throw HubError("can't find " + h.name + "'s folder (" + h.shown + ") · paperboat hub move " + typed(h.name) + " <folder> points to where it is now", 2,
                    json{{"missing", true}});
   if (h.not_hub)
     throw HubError(h.shown + " is not a hub (it has no " + std::string(kMetaDir) + "/" + kConfigFile + ") · paperboat hub new " + h.name + " --in " + h.shown +
@@ -1064,8 +1096,8 @@ void copy_tree(const fs::path& from, const fs::path& to) {
 }
 
 // The first way the copy `b` differs from the tree `a`, in words, or "": a name, a kind, a mode, a size, a date, the bytes of a file,
-// a link's target. A move removes the original only when this is "".
-std::string differs(const fs::path& a, const fs::path& b) {
+// a link's target. A move removes the original only when this is "". `bytes` false: all but the bytes, which is quick.
+std::string differs(const fs::path& a, const fs::path& b, bool bytes = true) {
   struct stat sa{}, sb{};
   if (::lstat(a.c_str(), &sa) != 0) return a.filename().string() + " can't be read";
   if (::lstat(b.c_str(), &sb) != 0) return b.filename().string() + " is not in the copy";
@@ -1079,6 +1111,7 @@ std::string differs(const fs::path& a, const fs::path& b) {
   if (const timespec x = mtime_of(sa), y = mtime_of(sb); x.tv_sec != y.tv_sec || x.tv_nsec != y.tv_nsec) return name + " has another date in the copy";
   if (S_ISREG(sa.st_mode)) {
     if (sa.st_size != sb.st_size) return name + " has another size in the copy";
+    if (!bytes) return "";
     std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
     if (!fa || !fb) return name + " can't be read back";
     std::vector<char> x(1 << 20), y(1 << 20);
@@ -1099,9 +1132,12 @@ std::string differs(const fs::path& a, const fs::path& b) {
   std::ranges::sort(names_a), std::ranges::sort(names_b);
   if (names_a != names_b) return name + " holds other names in the copy";
   for (const auto& n : names_a)
-    if (const std::string d = differs(a / n, b / n); !d.empty()) return d;
+    if (const std::string d = differs(a / n, b / n, bytes); !d.empty()) return d;
   return "";
 }
+
+// The hidden folder beside `to` where a copy from another disk is made.
+fs::path copy_beside(const fs::path& to) { return to.parent_path() / ("." + to.filename().string() + ".moving-" + std::to_string(::getpid())); }
 
 // The folder `from` at `to`: renamed where both are one disk. A rename that finds another disk (EXDEV, and only that) copies the whole
 // tree beside `to`, checks it against the original, and puts it in place: the original stays until the caller has done the rest.
@@ -1115,7 +1151,7 @@ bool move_folder(const fs::path& from, const fs::path& to, const std::string& na
   else if (::rename(from.c_str(), to.c_str()) != 0) err = errno;
   if (!err) return false;
   if (err != EXDEV) throw HubError(name + " couldn't be moved: " + plain_errno(err), 1);
-  const fs::path beside = to.parent_path() / ("." + to.filename().string() + ".moving-" + std::to_string(::getpid()));
+  const fs::path beside = copy_beside(to);
   const auto undo = [&] {
     std::error_code rc;
     fs::remove_all(beside, rc);
@@ -1135,39 +1171,219 @@ bool move_folder(const fs::path& from, const fs::path& to, const std::string& na
   return true;
 }
 
-// The packages a hub installed remember the folder it was in (installed.toml's hub_path): a moved hub's records say where it is.
-// Held under the same write lock the package commands take, so none of them writes the file at the same time.
-void follow_package_records(const std::string& from, const std::string& to) {
-  const fs::path dir = paths::home() / "packages", file = dir / "installed.toml";
-  std::error_code ec;
-  if (!fs::is_regular_file(file, ec)) return;
-  const int lock = ::open((dir / "write.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-  if (lock < 0) throw HubError("the packages record can't be locked: " + plain_errno(errno), 1);
-  struct Closer {
-    int fd;
-    ~Closer() { ::close(fd); }
-  } closer{lock};
-  if (::flock(lock, LOCK_EX | LOCK_NB) != 0) throw HubError("a package command is running: wait for it, then paperboat hub move <hub> <folder> points the packages to the new folder", 1);
-  toml::table t;
-  try {
-    t = toml::parse_file(file.string());
-  } catch (const toml::parse_error& e) {
-    throw HubError(file.string() + " can't be read: " + std::string(e.description()), 1);
+// The packages a hub installed remember the folder it was in (installed.toml's hub_path). A move holds the record from before
+// the folder moves, under the write lock the package commands take: none of them writes it meanwhile, and a hub whose record
+// is taken doesn't move.
+class PackageRecords {
+ public:
+  explicit PackageRecords(const std::string& hub) : file_(paths::home() / "packages" / "installed.toml") {
+    std::error_code ec;
+    if (!fs::is_directory(file_.parent_path(), ec)) return;  // no package was ever installed, and none is now
+    lock_ = ::open((file_.parent_path() / "write.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (lock_ < 0) throw HubError("the packages record can't be locked: " + plain_errno(errno), 1);
+    if (::flock(lock_, LOCK_EX | LOCK_NB) != 0) {
+      ::close(lock_);
+      throw HubError(hub + " couldn't be moved: a package command is running · wait for it, then move it again", 1);
+    }
+    // a package command that is refused meanwhile says who holds it, in these words
+    const std::string who = "paperboat hub move " + hub + "\n";
+    if (::ftruncate(lock_, 0) == 0) [[maybe_unused]]
+      const auto n = ::write(lock_, who.data(), who.size());
   }
-  bool changed = false;
-  if (auto* pk = t["package"].as_array())
-    for (auto& node : *pk)
-      if (auto* row = node.as_table())
-        if (const auto at = (*row)["hub_path"].value<std::string>(); at && (*at == from || canonical_folder(*at) == canonical_folder(from))) {
-          row->insert_or_assign("hub_path", to);
-          changed = true;
-        }
-  if (!changed) return;
-  std::ostringstream out;
-  out << "# What Paperboat packages and loose app packages installed, and where (pb#254). Written by paperboat: edit with\n"
-         "# `paperboat addon` and `paperboat package`.\n\n"
-      << t << "\n";
-  write_whole(file, out.str());
+  ~PackageRecords() {
+    if (lock_ < 0) return;
+    [[maybe_unused]] const int gone = ::ftruncate(lock_, 0);
+    ::close(lock_);
+  }
+  PackageRecords(const PackageRecords&) = delete;
+  PackageRecords& operator=(const PackageRecords&) = delete;
+
+  // The records of what was installed from `from` say `to`.
+  void follow(const std::string& from, const std::string& to) const {
+    if (std::error_code ec; lock_ < 0 || !fs::is_regular_file(file_, ec)) return;  // nothing recorded
+    toml::table t;
+    try {
+      t = toml::parse_file(file_.string());
+    } catch (const toml::parse_error& e) {
+      throw HubError(file_.string() + " can't be read: " + std::string(e.description()), 1);
+    }
+    bool changed = false;
+    if (auto* pk = t["package"].as_array())
+      for (auto& node : *pk)
+        if (auto* row = node.as_table())
+          if (const auto at = (*row)["hub_path"].value<std::string>(); at && (*at == from || canonical_folder(*at) == canonical_folder(from))) {
+            row->insert_or_assign("hub_path", to);
+            changed = true;
+          }
+    if (!changed) return;
+    std::ostringstream out;
+    out << "# What Paperboat packages and loose app packages installed, and where (pb#254). Written by paperboat: edit with\n"
+           "# `paperboat addon` and `paperboat package`.\n\n"
+        << t << "\n";
+    write_whole(file_, out.str());
+  }
+
+ private:
+  fs::path file_;
+  int lock_ = -1;
+};
+
+// What is kept for a hub (the list of hubs, its trust, the packages' record) says its new folder, all of it or none: each
+// file's new bytes are safe on disk before any of them takes the old one's place, so a full disk or a read-only file leaves
+// all three as they were.
+void follow_move(const std::string& listed_id, const std::string& hub_id, const std::string& from, const fs::path& to,
+                 const PackageRecords& records) {
+  remember_hub(listed_id, to, [&] { move_trust(hub_id, from, to.string(), [&] { records.follow(from, to.string()); }); });
+}
+
+// A move that what is kept for the hub couldn't follow is undone: the folder goes back, or the copy made on another disk goes,
+// and what says the new folder already (of the three, only the last failed) says the old one again.
+[[noreturn]] void undo_move(const std::string& name, const std::string& listed_id, const std::string& hub_id, const fs::path& from, const fs::path& to,
+                            bool copied, const PackageRecords& records, const std::string& why) {
+  const std::string stays = name + " couldn't be moved: " + why + " · it stays where it was";
+  const auto say_old = [&] {
+    const auto attempt = [](const auto& write) {
+      try {
+        write();
+      } catch (const std::exception&) {
+        // it can't be written now: the move's own failure is what is said
+      }
+    };
+    attempt([&] {
+      if (std::ranges::any_of(load_known(), [&](const KnownHub& k) { return k.id == listed_id && k.path == to.string(); })) remember_hub(listed_id, from);
+    });
+    attempt([&] { move_trust(hub_id, to.string(), from.string()); });
+    attempt([&] { records.follow(to.string(), from.string()); });
+  };
+  std::error_code ec;
+  if (copied) {
+    say_old();
+    fs::remove_all(to, ec);
+    throw HubError(ec ? stays + ", and a copy of it is left in " + tilde(to.string()) : stays, 1);
+  }
+  fs::rename(to, from, ec);
+  if (!ec) {
+    say_old();
+    throw HubError(stays, 1);
+  }
+  // it can't go back: the list still names the old folder, so the hub is found again by pointing at it (by its id: a hub whose
+  // folder is gone has that folder's name)
+  throw HubError(name + " is at " + tilde(to.string()) + " now, but " + why + " · paperboat hub move " + typed(listed_id) + " " + typed(to.string()) + " points to it", 1);
+}
+
+// ── a move or a restore that was stopped part way ──
+
+bool is_there(const fs::path& p) {
+  std::error_code ec;
+  return fs::exists(fs::symlink_status(p, ec));
+}
+
+bool is_hub(const fs::path& p, const std::string& id) {
+  try {
+    const auto cfg = peek_hub(p);
+    return cfg && cfg->id == id;
+  } catch (const HubError&) {
+    return false;
+  }
+}
+
+// Whether `part` holds nothing but what a copy of `whole` holds that was stopped: names `whole` has, of the same kind, a link to
+// the same place, and of each file its first bytes.
+bool part_of(const fs::path& part, const fs::path& whole) {
+  struct stat sp{}, sw{};
+  if (::lstat(part.c_str(), &sp) != 0 || ::lstat(whole.c_str(), &sw) != 0 || (sp.st_mode & S_IFMT) != (sw.st_mode & S_IFMT)) return false;
+  std::error_code ec, wc;
+  if (S_ISLNK(sp.st_mode)) return fs::read_symlink(part, ec) == fs::read_symlink(whole, wc) && !ec && !wc;
+  if (S_ISREG(sp.st_mode)) {
+    std::ifstream p(part, std::ios::binary), w(whole, std::ios::binary);
+    if (!p || !w || sp.st_size > sw.st_size) return false;
+    std::vector<char> x(1 << 20), y(1 << 20);
+    for (;;) {
+      p.read(x.data(), static_cast<std::streamsize>(x.size()));
+      const std::streamsize n = p.gcount();
+      if (n == 0) return p.eof();
+      w.read(y.data(), n);
+      if (w.gcount() != n || !std::equal(x.begin(), x.begin() + n, y.begin())) return false;
+    }
+  }
+  if (!S_ISDIR(sp.st_mode)) return false;
+  fs::directory_iterator it(part, ec);
+  for (const fs::directory_iterator end; !ec && it != end; it.increment(ec))
+    if (!part_of(it->path(), whole / it->path().filename())) return false;
+  return !ec;
+}
+
+// Where the list says a hub is, or "".
+std::string listed_folder(const std::string& id) {
+  for (const auto& k : load_known())
+    if (k.id == id) return k.path;
+  return "";
+}
+
+// A move that was stopped, by what is there now. The hub is where the list says; what the move made of it elsewhere goes only when
+// it holds nothing the hub hasn't, and its old folder is never touched. False: it can't be told now, or there is still something to do.
+bool settle_move(const json& n) {
+  const std::string id = n.at("id"), hub_id = n.at("hub"), name = n.at("name");
+  const fs::path from = n.at("from").get<std::string>(), to = n.at("to").get<std::string>(), copy = n.at("copy").get<std::string>();
+  const std::string listed = listed_folder(id);
+  const fs::path now = listed.empty() ? from : fs::path(listed);
+  const auto say = [&](const std::string& what) { std::cerr << "paperboat: a move of " << name << " was stopped part way: " << what << "\n"; };
+  const auto look = [&](const fs::path& at, const std::string& is) {
+    say(name + " is in " + tilde(now.string()) + ", and " + tilde(at.string()) + " " + is + " · look into it, then remove it by hand");
+  };
+  const auto remove = [&](const fs::path& at) {
+    std::error_code ec, sc;
+    // the hub itself by another way (a link or a mount made since) is no copy of it
+    if (fs::canonical(at, ec) != at || fs::equivalent(at, now, sc) || ec || sc) return look(at, "was to be a copy of it");
+    fs::remove_all(at, ec);
+    if (ec) look(at, "is a copy of it that couldn't be removed (" + plain_errno(ec.value()) + ")");
+    else say(name + " is in " + tilde(now.string()) + ", and the copy that was being made is removed");
+  };
+  if (!is_there(to.parent_path())) return false;  // its disk isn't here
+  if (is_there(now) && is_there(copy)) {
+    if (part_of(copy, now)) remove(copy);
+    else look(copy, "is an unfinished copy with something in it that isn't there");
+    return true;
+  }
+  if (now == to) {
+    const auto other = peek_hub(from);
+    if (is_there(from) && (!other || other->id == hub_id)) look(from, "is its old folder, or what is left of it");
+    return true;
+  }
+  if (!is_there(now)) {
+    if (now != from || !is_hub(to, hub_id)) return false;
+    say(name + " is in " + tilde(to.string()) + " now · paperboat hub move " + typed(id) + " " + typed(to.string()) + " points to it");
+    return false;  // said until it is done
+  }
+  if (now != from || !is_hub(to, hub_id)) return true;
+  // the copy was in place, and what is kept for the hub may name it already: all of it says the hub's folder again
+  PackageRecords(name).follow(to.string(), from.string());
+  move_trust(hub_id, to.string(), from.string());
+  if (differs(from, to).empty()) remove(to);
+  else look(to, "is a copy that isn't the same");
+  return true;
+}
+
+// A restore that was stopped: what it left behind goes, and how to finish it or go back is said.
+bool settle_restore(const json& n) {
+  const std::string id = n.at("id"), name = n.at("name"), version = n.at("version"), rel = n.at("path");
+  const std::string listed = listed_folder(id);
+  const fs::path root = listed.empty() ? fs::path(n.at("root").get<std::string>()) : fs::path(listed);
+  if (!is_hub(root, id)) return false;  // its folder isn't here now
+  const long long pid = n.at("pid");
+  clear_stopped_git(id, pid);
+  if (!n.contains("before")) return true;  // it had written nothing yet
+  try {
+    History(root, *peek_hub(root)).drop_stopped(version, rel, pid);
+  } catch (const HubError&) {
+    // a version Git can't read: what is left stays, and the rest is said
+  }
+  const auto again = [&](const std::string& v) {
+    return "paperboat hub restore " + typed(listed.empty() ? root.string() : id) + " " + v + (rel.empty() ? "" : " " + typed(rel));
+  };
+  std::cerr << "paperboat: a restore of " << (rel.empty() ? name : name + " · " + rel) << " from " << version << " was stopped part way: some files may be that version's now · "
+            << again(version) << " finishes it, " << again(n.at("before")) << " goes back\n";
+  return true;
 }
 
 }  // namespace
@@ -1357,15 +1573,21 @@ json compute_overview(const fs::path& root, std::size_t recent_limit) {
 }
 
 int run_command(const std::string& id, const std::vector<std::string>& pos, const std::string& in_dir,
-                const std::string& limit_str, bool json_out) {
+                const std::string& limit_str, bool json_out, bool no_counts) {
   auto need = [&](std::size_t i, const std::string& what) -> std::string {
     if (i >= pos.size() || pos[i].empty()) throw HubError("which " + what + "? paperboat hub --help", 2);
     return pos[i];
   };
   const auto sync_state = [](const HubInfo& h) { return h.place == "local" ? std::string("on this computer") : place_label(h.place) + "'s app syncs it"; };
 
+  // --json is read by an app, which shows none of it: what was stopped waits for a command somebody reads
+  if (!json_out) each_stopped([](const json& n) { return n["what"] == "move" ? settle_move(n) : settle_restore(n); });
+
   if (id == "hub.list") {
-    const auto all = list_infos();
+    auto all = list_infos();
+    // --no-counts: for a list that shows none (the Launcher's)
+    if (!no_counts)
+      for (auto& h : all) count_files(h);
     if (json_out) {
       json out = json::array();
       for (const auto& h : all) out.push_back(info_json(h));
@@ -1391,8 +1613,9 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
   }
 
   if (id == "hub.show") {
-    const HubInfo h = find_hub(need(0, "hub"));
+    HubInfo h = find_hub(need(0, "hub"));
     need_hub(h);
+    count_files(h);
     std::size_t limit = 20;
     if (!limit_str.empty()) {
       try {
@@ -1476,12 +1699,13 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
   }
 
   if (id == "hub.rename") {
-    const HubInfo h = find_hub(need(0, "hub"));
+    HubInfo h = find_hub(need(0, "hub"));
     const std::string name = need(1, "name");
     need_hub(h);
     (void)set_setting(h, "name", name);
     const std::string now = trimmed(name);
     if (json_out) {
+      count_files(h);
       json out = info_json(h);
       out["name"] = now;
       std::cout << dump_json(out) << "\n";
@@ -1522,16 +1746,17 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
   }
 
   if (id == "hub.move") {
-    const HubInfo h = find_hub(need(0, "hub"));
+    HubInfo h = find_hub(need(0, "hub"));
     const fs::path to = fs::weakly_canonical(fs::absolute(need(1, "folder")));
+    if (!valid_utf8(to.string())) throw HubError(to.string() + " has a name that isn't UTF-8 text: name another folder", 2);  // the list can't hold it
+    if (json_out) count_files(h);  // before the folder moves
     if (h.missing) {
       // the folder was moved by hand: point the hub at where it is now
       const auto cfg = peek_hub(to);
       if (!cfg || cfg->id != h.id) throw HubError(tilde(to.string()) + " is not " + h.name + " (its id differs)", 2);
       not_example(to);
-      remember_hub(h.id, to);
-      move_trust(h.id, h.path, to.string());
-      follow_package_records(h.path, to.string());
+      const PackageRecords records(h.name);
+      follow_move(h.id, h.id, h.path, to, records);
       if (json_out) {
         json out = info_json(h);
         out["path"] = to.string();
@@ -1562,24 +1787,20 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     std::string hub_id = h.id;
     if (h.problem.empty())
       if (const auto cfg = peek_hub(from); cfg && !cfg->id.empty()) hub_id = cfg->id;
+    const PackageRecords records(h.name);  // before anything moves
+    const UnderWay under_way(valid_hub_id(hub_id) ? hub_id : "_", "move", {{"id", h.id}, {"hub", hub_id}, {"name", h.name}, {"from", from.string()}, {"to", to.string()}, {"copy", copy_beside(to).string()}});
     const bool copied = move_folder(from, to, h.name);
-    const auto stale = [&](const std::string& what) {
-      return HubError(h.name + " is at " + tilde(to.string()) + " now, but " + what + " · paperboat hub move " + h.name + " " + to.string() + " points to it", 1);
-    };
     try {
-      remember_hub(h.id, to);
-    } catch (const HubError& e) {
-      throw stale("the list of hubs couldn't be updated (" + std::string(e.what()) + ")");
-    }
-    try {
-      move_trust(hub_id, from.string(), to.string());
-      follow_package_records(from.string(), to.string());
-    } catch (const HubError& e) {
-      throw stale("what is kept for it couldn't be moved with it (" + std::string(e.what()) + ")");
+      follow_move(h.id, hub_id, from.string(), to, records);
+    } catch (const std::exception& e) {
+      undo_move(h.name, h.id, hub_id, from, to, copied, records, e.what());
     }
     if (copied) {
+      // what an app saved in it after the copy was checked is nowhere else
+      const std::string since = differs(from, to, false);
       std::error_code rc;
-      fs::remove_all(from, rc);
+      if (since.empty()) fs::remove_all(from, rc);
+      else std::cerr << "paperboat: " << tilde(from.string()) << " changed while it was copied (" << since << "), so it stays: the hub is in " << tilde(to.string()) << " now; look into the old folder, then remove it by hand\n";
       if (rc) std::cerr << "paperboat: " << tilde(from.string()) << " couldn't be removed (" << plain_errno(rc.value()) << "): the hub is in " << tilde(to.string()) << " now; remove the old folder by hand\n";
     }
     if (json_out) {
@@ -1654,8 +1875,9 @@ std::vector<Listed> listed_hubs() {
   return out;
 }
 
-Listed listed_hub(const std::string& word) {
-  const HubInfo h = find_hub(word);
+Listed listed_hub(const std::string& word, bool counted) {
+  HubInfo h = find_hub(word);
+  if (counted) count_files(h);
   return {h.id, h.name, h.path, h.shown, info_json(h)};
 }
 

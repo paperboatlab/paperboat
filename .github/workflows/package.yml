@@ -160,6 +160,9 @@ jobs:
           done
           rpm -q --requires paperboat-launcher | grep -qx "paperboat-cli = $(rpm -q --qf '%{VERSION}-%{RELEASE}' paperboat-cli)"
           test -f /usr/share/applications/paperboat-launcher.desktop
+          # a .pbr is known, and opens in the Launcher (pb#535)
+          grep -qxF 'MimeType=application/vnd.paperboat.pbr;' /usr/share/applications/paperboat-launcher.desktop
+          grep -qxF '50:application/vnd.paperboat.pbr:*.pbr' /usr/share/mime/globs2
           test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
           # Electron's GBM and ALSA, for a system without weak dependencies (QA of 0.6.0, NC1)
           rpm -q --requires paperboat-launcher | grep -qxF '(mesa-libgbm or libgbm1)'
@@ -289,6 +292,9 @@ jobs:
           # a beta upgrades to the next beta and to the final
           dpkg --compare-versions 0.2.0-0.beta.9 lt 0.2.0-0.beta.10 && dpkg --compare-versions 0.2.0-0.beta.10 lt 0.2.0-1
           test -f /usr/share/applications/paperboat-launcher.desktop
+          # a .pbr is known, and opens in the Launcher (pb#535)
+          grep -qxF 'MimeType=application/vnd.paperboat.pbr;' /usr/share/applications/paperboat-launcher.desktop
+          grep -qxF '50:application/vnd.paperboat.pbr:*.pbr' /usr/share/mime/globs2
           test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
           dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -qE '(^|, )libgbm1(,|$)'  # and its GBM (QA of 0.6.0, NC1)
           [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # --no-sandbox: as rpm-launcher-x64's

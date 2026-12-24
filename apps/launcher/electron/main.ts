@@ -21,7 +21,7 @@ import {
   type Session as BrowserSession,
   type WebContents,
 } from 'electron';
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, openAsBlob, readFileSync, rmSync, statSync, watch} from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir} from 'node:os';
@@ -44,7 +44,8 @@ import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts'
 import {displayMediaGrant} from './displayMedia.ts';
 import {closeHubsOver, overDrawn, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
 import {readTo, switching} from './hub-switch.ts';
-import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, validateOpenHubFolder} from './hubHost.ts';
+import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, sessionOn, validateOpenHubFolder} from './hubHost.ts';
+import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
@@ -78,18 +79,8 @@ function transportForActiveHub(argv: readonly string[]) {
   }
   return cached;
 }
-// each page's streams, by its webContents and the stream's id there: a reload starts the page's ids again at 1, so what
-// the page it replaced followed stops then, never to feed the new page twice (QA of 0.6.0, N9: three toasts a change)
-const streams = new Map<string, () => void>();
+const streams = pageStreams();
 const followed = new Set<number>(); // the webContents whose streams stop when they navigate or go
-const streamKey = (sender: WebContents, id: number) => `${sender.id}:${id}`;
-const stopStreams = (contents: number) => {
-  for (const [key, stop] of streams)
-    if (key.startsWith(`${contents}:`)) {
-      stop();
-      streams.delete(key);
-    }
-};
 const launcherPage = join(__dirname, 'renderer', 'index.html');
 const appPages = new Set<number>(); // webContents ids of the apps' windows
 const remoteAppPages = new Map<number, RemoteHubConnection>(); // remote hub app windows (no local FS IPC): id → its hub
@@ -158,13 +149,24 @@ function sessionOf(origin: string) {
         .call(['session', 'list'], () => {}, true)
         .then(
           list => {
-            const s = (Array.isArray(list) ? list : []).find((x: {port?: unknown}) => String(x.port) === new URL(origin).port);
+            const s = sessionOn(list, origin);
             return s ? {id: String(s.id), app: String(s.app)} : null;
           },
           () => null,
         ),
     );
   return sessionAt.get(origin)!;
+}
+// is there a running session on this local page's port? Asked afresh (a port is anyone's once its session ends) and at
+// once (about 10 ms): the hooks that need it answer there and then, and a navigation held to be loaded again would ask
+// about unsaved work twice
+function running(url: string) {
+  const {stdout} = spawnSync(bin, ['session', 'list', '--json'], {encoding: 'utf8', timeout: 5000});
+  try {
+    return sessionOn(JSON.parse(stdout), url) !== undefined;
+  } catch {
+    return false;
+  }
 }
 function lastClosed(origin: string) {
   if ([...origins.values()].includes(origin)) return;
@@ -385,16 +387,18 @@ function window(
   // a remote hub's window stays on that hub: another one, on the same server too, is not the page's to open
   const onItsHub = (url: string) => !!opts.remote && !!matchSavedRemoteHub(url, [opts.remote]);
   // links leave for the browser; a page only navigates within itself. An app's link to a local page (Malachite's
-  // Open in Simplicial: window.open(url, label)) is another app's page: a Paperboat window, named by the frame name
+  // Open in Simplicial: window.open(url, label)) is another app's page: a Paperboat window, named by the frame name.
+  // Another app's page is a running session's: no other local port is given a window of ours (#225)
+  const appsPage = (url: string) => isLocal(url) && (samePage(home, url) || running(url));
   w.webContents.setWindowOpenHandler(({url, frameName}) => {
-    if (opts.app && !opts.remote && isLocal(url) && frameName && frameName !== '_blank') window(url, {title: frameName, app: true});
+    if (opts.app && !opts.remote && frameName && frameName !== '_blank' && appsPage(url)) window(url, {title: frameName, app: true});
     else if (opts.app && onItsHub(url))
       window(url, {title: frameName && frameName !== '_blank' ? frameName : opts.title, app: true, remote: opts.remote});
     else leave(url);
     return {action: 'deny'};
   });
   // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere. An app's
-  // window may go to another app's local page (a morph, paperboat-ui#116), as it may open one (above)
+  // window may go to another app's page (a morph, paperboat-ui#116), as it may open one (above)
   let going = home; // where a navigation is going: a redirect may stay on its page, never go off it (pb#180)
   if (opts.app && !opts.remote)
     moves.set(w, to => {
@@ -402,7 +406,7 @@ function window(
       void w.loadURL(to).catch(() => {}); // kept by the person: it stays
     });
   w.webContents.on('will-navigate', e => {
-    const stays = opts.remote ? onItsHub(e.url) : samePage(home, e.url) || (opts.app && isLocal(e.url));
+    const stays = opts.remote ? onItsHub(e.url) : samePage(home, e.url) || (opts.app && appsPage(e.url));
     if (!stays) e.preventDefault(), leave(e.url);
     else going = e.url;
   });
@@ -582,23 +586,20 @@ ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): 
 ipcMain.on('pb:stream', (e, id: number, argv: string[]) => {
   launcherOnly(e);
   const sender: WebContents = e.sender;
-  const key = streamKey(sender, id);
-  streams.get(key)?.(); // the page before a reload's, under the same id
-  const s = t.stream(argv, item => !sender.isDestroyed() && sender.send('pb:item', id, item));
-  streams.set(key, s.stop);
   const wid = sender.id;
+  streams.follow(
+    wid,
+    id,
+    t.stream(argv, item => !sender.isDestroyed() && sender.send('pb:item', id, item)),
+  );
   if (!followed.has(wid)) {
     followed.add(wid);
     // a reload or another page: what the page before followed stops with it
-    sender.on('did-navigate', () => stopStreams(wid));
-    sender.once('destroyed', () => (stopStreams(wid), followed.delete(wid)));
+    sender.on('did-navigate', () => streams.stopPage(wid));
+    sender.once('destroyed', () => (streams.stopPage(wid), followed.delete(wid)));
   }
 });
-ipcMain.on('pb:stop', (e, id: number) => {
-  const key = streamKey(e.sender, id);
-  streams.get(key)?.();
-  streams.delete(key);
-});
+ipcMain.on('pb:stop', (e, id: number) => streams.stop(e.sender.id, id));
 ipcMain.on('pb:window', (e, url: string, title: string) => {
   launcherOnly(e);
   const target = allowedAppWindowTarget(url, hubStateStore().read().remoteHubs);

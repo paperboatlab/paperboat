@@ -6,7 +6,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {HUB_META_DIR, HUB_TOML_NAME, remoteHubPartition} from '@paperboat/client';
-import {allowedAppWindowTarget, createHubStateStore, parseGotoArgs, validateOpenHubFolder, writeWhole} from '../electron/hubHost.ts';
+import {
+  allowedAppWindowTarget,
+  createHubStateStore,
+  parseGotoArgs,
+  sessionOn,
+  validateOpenHubFolder,
+  writeWhole,
+} from '../electron/hubHost.ts';
 
 test('validateOpenHubFolder accepts only real hub directories', t => {
   const base = mkdtempSync(join(tmpdir(), 'pb-open-folder-'));
@@ -45,6 +52,16 @@ test('allowedAppWindowTarget allowlists localhost and saved remote hubs only', (
   assert.equal(allowedAppWindowTarget('https://lab.example.org/h/other/malachite/', saved), null);
   assert.equal(allowedAppWindowTarget('http://lab.example.org/h/lab1/malachite/', saved), null);
   assert.equal(allowedAppWindowTarget('https://user:pw@lab.example.org/h/lab1/malachite/', saved), null);
+});
+
+test('sessionOn finds the running session on a local page’s port, and no other', () => {
+  const list = [{id: 'julix-30471', app: 'julix', port: 30471}];
+  assert.equal(sessionOn(list, 'http://127.0.0.1:30471/?a=1')?.id, 'julix-30471');
+  assert.equal(sessionOn(list, 'http://localhost:30471/')?.id, 'julix-30471');
+  assert.equal(sessionOn(list, 'http://127.0.0.1:3047/'), undefined);
+  // no list (the CLI failed, or said something else): nobody's port
+  assert.equal(sessionOn(null, 'http://127.0.0.1:30471/'), undefined);
+  assert.equal(sessionOn({error: 'no'}, 'http://127.0.0.1:30471/'), undefined);
 });
 
 test('createHubStateStore persists remote hubs, active scope, and caps recent hubs at 6', t => {
