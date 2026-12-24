@@ -669,7 +669,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   for (const auto& r : readonly_paths) key << "|ro:" << r;
 
   // A warm station-mode instance for the same key is reused; one still starting is waited for.
-  if (req.mode == "station") {
+  if (req.mode == "station" && !req.own) {
     std::set<std::string> unknown;  // idle, and podman can't say: start another, and leave it to tick()
     for (;;) {
       const auto it = std::ranges::find_if(leases_, [&](const auto& kv) {
@@ -723,7 +723,8 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   id << std::hex << ++next_;
 #endif
   l.id = id.str();
-  l.key = key.str();
+  l.key = key.str() + (req.own ? "|own:" + l.id : "");
+  l.own = req.own;
   l.runtime = m->id();
   l.manifest = std::shared_ptr<const Manifest>(cat, m);
   l.mode = req.mode;
@@ -1233,7 +1234,7 @@ void Manager::release(const std::string& id, int client, bool stop) {
     Lease& l = *it->second;
     later({{"event", "lease.released"}, {"lease", l.id}, {"runtime", l.runtime}, {"holders", l.holders.size()}});
     if (!l.holders.empty()) return;
-    if (!stop && l.mode == "station" && l.state == "running" && options_.idle_timeout.count() > 0) {
+    if (!stop && !l.own && l.mode == "station" && l.state == "running" && options_.idle_timeout.count() > 0) {
       l.state = "idle";
       l.idle_since = Clock::now();
       return;
