@@ -7357,7 +7357,7 @@ TEST_CASE("hub history waits for the lock Malachite's History holds, and takes o
   CHECK(seconds(from) < 5);
   CHECK_FALSE(fs::exists(lock));
 
-  // held by a process that is there, for longer than two minutes: nobody's
+  // older than two minutes, with the pid of a process that started after it was made (this one): its owner's pid, given again
   take(static_cast<long>(::getpid()));
   const timespec old[2] = {{std::time(nullptr) - 300, 0}, {std::time(nullptr) - 300, 0}};
   REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), old, 0) == 0);
@@ -7365,6 +7365,28 @@ TEST_CASE("hub history waits for the lock Malachite's History holds, and takes o
   CHECK(cli({"hub", "history", h.id}).ok());
   CHECK(seconds(from) < 5);
   CHECK_FALSE(fs::exists(lock));
+
+  // older than two minutes, and its owner was there before it (the system's first process, up for longer): it works on, so the
+  // verb waits, and says for whom
+  const auto up = ProcessRunner::run_sync({"/bin/ps", "-o", "etime=", "-p", "1"});
+  if (std::regex_search(up.stdout_text, std::regex(R"(\d[-:]\d\d:\d\d|[1-9]\d:\d\d)"))) {  // an hour, or ten minutes
+    take(1);
+    REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), old, 0) == 0);
+    std::thread done([&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(3000));
+      std::error_code ec;
+      fs::remove_all(lock, ec);
+    });
+    from = std::chrono::steady_clock::now();
+    const auto busy = cli({"hub", "history", h.id, "--json"});
+    const double held = seconds(from);
+    done.join();
+    INFO(busy.stderr_text);
+    REQUIRE(busy.ok());
+    CHECK(held >= 2.8);
+    CHECK_THAT(busy.stderr_text, ContainsSubstring("the hub's history is in use by process 1: waiting for it"));
+    CHECK(json::parse(busy.stdout_text).size() == 1);
+  }
 
   // a restore holds it too, and lets it go (a failed one as well)
   put(h.dir / "a.md", "b\n");
@@ -7904,6 +7926,18 @@ TEST_CASE("a hub restore that was killed: the next command clears what it left a
   put(temporary()[0], "mine too\n");
   CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring("was stopped part way"));
   CHECK(temporary().size() == 1);
+}
+
+TEST_CASE("hub history where there is no Git: no versions, and nothing is made or waited for", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("nogit");
+  const fs::path none = h.base / "none";
+  fs::create_directory(none);
+  const auto history = cli({"hub", "history", h.id}, {}, {{"PATH", none.string()}});
+  INFO(history.stderr_text);
+  CHECK(history.ok());
+  CHECK_THAT(history.stdout_text, ContainsSubstring("has no versions yet"));
+  CHECK_FALSE(fs::exists(kHome / "hubs" / h.id));
 }
 
 TEST_CASE("a hub is moved or restored by one command at a time", "[cli][hub-cli][hub-safe]") {

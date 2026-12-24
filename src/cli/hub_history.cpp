@@ -535,7 +535,9 @@ std::string History::save_locked(const std::string& what) {
 }
 
 json History::versions(const std::string& rel_in, int limit) {
-  if (!ok_ || !has_head()) return json::array();
+  if (!ok_) return json::array();  // no Git, or an example: nothing to wait for, and nothing made in the data folder
+  DirLock lock(lock_dir_);         // once for all of it: a wait that ends without the lock is said, not read as "no versions"
+  if (!has_head()) return json::array();
   const std::string rel = rel_in.empty() || rel_in == "." ? rel_in : inside_hub(rel_in);
   std::error_code ec;
   const bool one = !rel.empty() && rel != "." && fs::is_regular_file(root_ / rel, ec);

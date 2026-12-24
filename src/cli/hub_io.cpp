@@ -4,6 +4,7 @@
 #include "hub.hpp"
 
 #include "paperboat/paths.hpp"
+#include "paperboat/process.hpp"
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -13,11 +14,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <regex>
 #include <system_error>
@@ -85,6 +88,8 @@ namespace {
 
 namespace {
 
+constexpr long kLockWait = 120;  // seconds a lock is waited for, and after which one that says no owner is nobody's
+
 bool disk_full(int e) { return e == ENOSPC || e == EDQUOT; }
 
 std::map<std::string, int>& held() {
@@ -94,15 +99,33 @@ std::map<std::string, int>& held() {
 
 bool alive(long pid) { return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM; }
 
-// A lock whose owner is gone (its pid isn't running), or that is older than two minutes, is nobody's.
-bool stale_lock(const fs::path& dir) {
+// Whether the process `pid` was there when a lock made at `made` was, and so is its owner: a pid is given again (after a restart
+// of the computer, soon). False too when the system doesn't say.
+bool there_at(long pid, std::time_t made) {
+  static std::map<std::pair<long, std::time_t>, bool> known;  // the answer stays, and a lock is asked about every 50 ms
+  const auto [it, fresh] = known.try_emplace({pid, made}, false);
+  if (!fresh) return it->second;
+  const auto r = ProcessRunner::run_sync({"/bin/ps", "-o", "etime=", "-p", std::to_string(pid)}, "/", {}, std::chrono::seconds(10));
+  long days = 0, sum = 0, part = 0;  // how long it has run: [[dd-]hh:]mm:ss
+  bool any = false;
+  for (const char c : r.stdout_text) {
+    if (std::isdigit(static_cast<unsigned char>(c))) part = part * 10 + (c - '0'), any = true;
+    else if (c == '-') days = part, part = 0;
+    else if (c == ':') sum = (sum + part) * 60, part = 0;
+  }
+  return it->second = r.ok() && any && std::time(nullptr) - (days * 86400 + sum + part) <= made + 10;
+}
+
+// Whether a lock is nobody's: its owner is gone, or it is older than two minutes and doesn't say whose it is, or names a
+// process that wasn't there yet when it was made. `pid`: whose it is, 0 when it doesn't say.
+bool stale_lock(const fs::path& dir, long& pid) {
   struct stat st{};
+  pid = 0;
   if (::stat(dir.c_str(), &st) != 0) return false;  // gone meanwhile
-  if (std::time(nullptr) - st.st_mtime > 120) return true;
   std::ifstream in(dir / "pid");
-  long pid = 0;
-  if (!(in >> pid)) return false;  // no pid yet: its owner is between mkdir and writing it
-  return pid != static_cast<long>(::getpid()) && !alive(pid);
+  if (!(in >> pid) || pid < 0) pid = 0;  // none yet: its owner is between mkdir and writing it
+  if (pid && pid != static_cast<long>(::getpid()) && !alive(pid)) return true;
+  return std::time(nullptr) - st.st_mtime > kLockWait && (!pid || !there_at(pid, st.st_mtime));
 }
 
 }  // namespace
@@ -120,14 +143,25 @@ DirLock::DirLock(const fs::path& dir) : key_(dir.string()) {
     if (disk_full(ec.value())) return;  // no room for the lock: the work goes on without it
     throw HubError("can't make " + dir.parent_path().string() + ": " + plain_errno(ec.value()), 1);
   }
+  const auto began = std::chrono::steady_clock::now();
+  bool said = false;
+  long pid = 0;
   for (int wait = 5;; wait = std::min(wait * 2, 50)) {
     if (::mkdir(dir.c_str(), 0777) == 0) break;
     const int e = errno;
     if (disk_full(e)) return;
     if (e != EEXIST) throw HubError("can't lock " + dir.string() + ": " + plain_errno(e), 1);
-    if (stale_lock(dir)) {
+    if (stale_lock(dir, pid)) {
       fs::remove_all(dir, ec);
       continue;
+    }
+    const auto waited = std::chrono::steady_clock::now() - began;
+    const std::string in_use = (dir.filename() == "hubs.lock" ? "the list of hubs" : "the hub's history") + std::string(" is in use by ") +
+                               (pid ? "process " + std::to_string(pid) : "another command or app");
+    if (waited > std::chrono::seconds(kLockWait)) throw HubError(in_use + " · try again when it is done", 1);
+    if (!said && waited > std::chrono::seconds(2)) {
+      std::cerr << "paperboat: " << in_use << ": waiting for it\n";
+      said = true;
     }
     ::usleep(static_cast<useconds_t>(wait) * 1000);
   }
