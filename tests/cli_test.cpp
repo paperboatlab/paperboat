@@ -11012,6 +11012,24 @@ TEST_CASE("toolkit list: base, then the indexes' toolkit packages, with needs, b
   CHECK(std::ranges::all_of(t, [](const json& k) { return k.contains("commits"); }));
 }
 
+TEST_CASE("the platform names no app for toolkits and hub examples: apps.toml and the example do", "[cli][index]") {
+  const fs::path data = kHome / "data", repo = kHome / "examples-src";
+  fs::create_directories(data);
+  fs::create_directories(repo / "hubs" / "lab");
+  std::ofstream(data / "indexes.toml") << "";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"bench\"\nlabel = \"Bench\"\nlaunch = \"bin/serve\"\nport = 47222\nhosts = [\"toolkit\"]\n";
+  std::ofstream(repo / "golden.py") << "";
+  std::ofstream(repo / "hubs" / "lab" / "example.toml") << "kind = \"hub\"\napp = \"bench\"\nname = \"Lab\"\n";
+  const auto kits = cli({"toolkit", "list"}, data);
+  INFO(kits.stderr_text);
+  CHECK_THAT(kits.stdout_text, ContainsSubstring("Toolkits install into Bench, which isn't installed yet."));
+  const auto listed = json::parse(cli({"example", "list", "--json"}, data, {{"PAPERBOAT_EXAMPLES_DIR", repo.string()}}).stdout_text);
+  REQUIRE(listed.size() == 1);
+  CHECK(listed[0]["app"] == "bench");
+  fs::remove_all(repo);
+  fs::remove_all(data);
+}
+
 TEST_CASE("toolkit list: with no index ever fetched, base and the toolkits installed, and it says why", "[cli][index]") {
   const fs::path data = kHome / "data";
   fs::create_directories(data);
