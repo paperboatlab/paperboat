@@ -10052,7 +10052,7 @@ int main(int argc, char** argv) {
   paperboat::paths::add_tool_dirs(true);
   Args a = parse(argc, argv);
   try {
-    if (a.has("--version")) {
+    if (a.has("--version") && (!a.cmd || a.cmd->exec.empty())) {  // an app's own command may take one (`hub site … --version 1.2`)
       std::cout << "paperboat " << PAPERBOAT_VERSION << "\n";
       return 0;
     }
