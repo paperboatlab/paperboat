@@ -305,7 +305,9 @@ jobs:
 
   macos-arm:
     if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}  # macOS runners are few
-    runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
+    # the Mac of a tag's push is the one MAC_RELEASE_RUNNER names (arm64, macOS 15), where it is set; any other run's is
+    # GitHub's. It needs, beyond Xcode, node and brew: cmake 3.25, gh, sudo without a password, and no Paperboat installed
+    runs-on: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.MAC_RELEASE_RUNNER || 'macos-15' }}  # Xcode 16.3+: libc++ with std::jthread
     timeout-minutes: 45  # 14 to 20
     env:  # its two builds through ccache, kept between runs; a tag's (a release's) builds from nothing
       CMAKE_CXX_COMPILER_LAUNCHER: ${{ github.ref_type != 'tag' && 'ccache' || '' }}
@@ -403,7 +405,9 @@ jobs:
 
   macos-launcher-arm:
     needs: macos-arm  # the CLI's pkg first, as a user installs them
-    runs-on: macos-15
+    # as macos-arm's; it needs, beyond Xcode, node and brew: gh, jq, sudo without a password, a user who is logged in on
+    # the screen (the Launcher's window opens), and no Paperboat installed
+    runs-on: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.MAC_RELEASE_RUNNER || 'macos-15' }}
     timeout-minutes: 15  # 2 to 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
