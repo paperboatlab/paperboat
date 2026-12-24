@@ -42,6 +42,10 @@ export interface App {
   platform_name?: string;
   /** GitHub didn't answer, so `available` is the kept copy: its hourly limit is used up, or it is out of reach; asked again at `retry` (Unix time). */
   stale?: {reason: 'limit' | 'offline'; retry: number} | null;
+  /** Other words for it, for a search, and what it can do with a file or with what is picked in it: its app.toml's. A
+   *  Paperboat before 0.15.1 gives neither. */
+  alias?: string[];
+  actions?: AppAction[];
   /** The packages that come with it, as its app.toml pins them (`{julixplot: "0.2.0"}`). */
   packages?: Record<string, string>;
   /** The package that holds it (P9: an app is a package), installed or in an index; null for a checkout or an app no index has. */
@@ -56,6 +60,26 @@ export interface App {
   icon?: string | null;
   /** When served from a remote hub gateway: the proxied launch path (`/h/<hubId>/<app>/`). */
   launchUrl?: string;
+}
+
+/** What an app can do, one of its app.toml's `[[actions]]`. Paperboat only lists them. */
+export interface AppAction {
+  id: string;
+  /** With its app's name before it (`demo.check`): one of its kind. */
+  name: string;
+  label: string;
+  description?: string;
+  alias?: string[];
+  /** File types (`mo`), and the places `@hub` and `@station`. */
+  types?: string[];
+  /** What has to be picked for it: `face`, `file.mo`. */
+  on?: string[];
+  run: 'page' | 'cli';
+  cli?: string;
+  icon?: string;
+  key?: string;
+  where?: ('menu' | 'search' | 'card' | 'notch')[];
+  primary?: boolean;
 }
 
 /** An app server paperboat started on a folder. */
