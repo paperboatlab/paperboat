@@ -117,7 +117,7 @@ export const COMMAND_WORDS: Readonly<Record<string, Words>> = {
   'package.new': words('create package', 'start a package', 'scaffold', 'manifest'),
   'package.make': words('bundle my files', 'create package', 'from my files', 'turn into package'),
   'package.pack': words('share package', 'zip', 'export package', 'pbpkg', 'archive'),
-  'package.check': words('missing packages', 'requirements', 'dependencies', 'what does it need'),
+  'package.check': words('missing packages', 'requirements', 'dependencies', 'what does it need', 'validate', 'lint'),
   'package.provides': words('which package has', 'find a block', 'where is it from', 'who provides'),
   'package.offer': words('which package has', 'alternatives', 'choices', 'contains'),
   'index.list': words('sources', 'repositories', 'registries', 'catalogues'),

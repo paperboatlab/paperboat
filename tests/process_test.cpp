@@ -1,4 +1,5 @@
 // ProcessRunner on every platform: the same checks run on POSIX (process.cpp) and Windows (process_win.cpp).
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 #include <unistd.h>
 #endif
 
+#include "../src/lib/posix.hpp"
 #include "paperboat/process.hpp"
 
 #ifdef _WIN32
@@ -215,6 +217,28 @@ TEST_CASE("process: a child forked meanwhile gets none of run_sync's pipes") {
   busy.join();
   CHECK(meanwhile == alone);
   fs::remove_all(dir);
+}
+#endif
+
+#ifndef _WIN32
+// A pipe another thread is making stays out of a child started at that moment. On a Mac the child could keep its end, as
+// paperboatd's results helper did, and the command the pipe was for was waited for until its time ran out: "podman info
+// timed out" (paperboatd's start, 0.15.0).
+TEST_CASE("process: a child gets no end of a pipe that another thread is making") {
+  const auto fds = [] { return ProcessRunner::run_sync({"ls", "/dev/fd"}, {}, {}, 20s).stdout_text; };
+  const std::string alone = fds();
+  std::atomic<bool> stop{false};
+  std::vector<std::thread> makers;
+  for (int i = 0; i < 4; ++i)
+    makers.emplace_back([&stop] {
+      for (int ends[2]; !stop;)
+        if (paperboat::posix::pipe_cloexec(ends) == 0) ::close(ends[0]), ::close(ends[1]);
+    });
+  int kept = 0;
+  for (int i = 0; i < 100; ++i) kept += std::ranges::count(fds(), '\n') > std::ranges::count(alone, '\n');
+  stop = true;
+  for (auto& m : makers) m.join();
+  CHECK(kept == 0);
 }
 #endif
 

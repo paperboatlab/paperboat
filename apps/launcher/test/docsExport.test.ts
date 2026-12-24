@@ -18,7 +18,7 @@ const out = path.join(repo, 'docs/export/launcher'),
 type Entry = {id: string; level?: string; title: string; params?: Record<string, string>; meaning: string; fix: string};
 const platform = (parse(fs.readFileSync(path.join(repo, 'src/cli/messages.toml'), 'utf8')) as {message: Entry[]}).message;
 /** What says the platform's messages: the CLI and paperboatd. */
-const cli = ['src/cli', 'src/daemon'].flatMap(dir =>
+const cli = ['src/cli', 'src/daemon', 'src/lib'].flatMap(dir =>
   fs
     .readdirSync(path.join(repo, dir))
     .filter(f => f.endsWith('.cpp'))

@@ -55,7 +55,7 @@ julixplot = "0.4.1"
 | `hosts` | optional: the add-on kinds it hosts. Given, it is exactly the kinds its `addons.toml` declares (`[[handles]]`), never one paperboat installs itself (`app`, `runtime`, `example`); in the index, a kind is one app's. An app without it hosts its kinds as before 0.6.0, but adds to no word of paperboat's own |
 | `opens`, `views`, `uses`, `packages` | as in `apps.toml`, below |
 
-It has no `version` and no `repo`: the version is its package's, and so is where it comes from. A key it doesn't know is a problem (a typo, or a newer format). An app is refused at install when it opens a type or adds a first word that an installed app already does, the clash named: one app opens a type, and one adds a word.
+It has no `version` and no `repo`: the version is its package's, and so is where it comes from. `app check` names a key it doesn't know (a typo, or a newer format); an install passes over it, unless it decides what may run or be reached ([Packages](packages.md)). An app is refused at install when it opens a type or adds a first word that an installed app already does, the clash named: one app opens a type, and one adds a word.
 
 ## The app registry: `apps.toml`
 

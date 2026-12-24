@@ -534,5 +534,6 @@ std::string ProcessRunner::read_cmdline(int) { return {}; }  // not available wi
 std::vector<int> ProcessRunner::started_with(std::string_view) { return {}; }
 bool ProcessRunner::kill_started_with(std::string_view, int, int) { return true; }
 std::vector<int> ProcessRunner::in_group_under(int, const fs::path&, const std::vector<std::string>&) { return {}; }
+std::vector<int> ProcessRunner::with_open(const fs::path&, std::string_view) { return {}; }
 
 }  // namespace paperboat

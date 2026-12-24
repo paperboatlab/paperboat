@@ -1521,6 +1521,35 @@ TEST_CASE("the reaper removes instances of daemons that are gone, and only those
   CHECK(rig.saw("runtime.reaped"));
 }
 
+TEST_CASE("the reaper leaves the lease folders of another daemon that still runs", "[manager]") {
+  Rig rig;  // boot:42
+  const fs::path ipc = rig.state / "ipc", leases = rig.state / "leases";
+  ManagerOptions o;
+  o.system = "linux";
+  o.daemon_id = "boot:42";
+  o.state = rig.state;
+  o.ipc = ipc;
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman"));
+  Manager m(Catalog{}, std::move(b), o);
+  // a lease's name begins with its daemon's pid in hex: 0x1f is 31, which runs; 0x20 is gone; 0x2a is this one's pid,
+  // which a daemon before it had
+  for (const auto& dir : {leases, ipc})
+    for (const char* id : {"1f-1", "20-1", "2a-1", "31", "x"}) {
+      fs::create_directories(dir / id / "work");
+      std::ofstream(dir / id / "work" / "out.txt") << "result\n";
+    }
+  m.reap([](const std::string& id) { return id == "boot:31" || id == "boot:42"; });
+  for (const auto& dir : {leases, ipc}) {
+    INFO(dir.string());
+    CHECK(fs::exists(dir / "1f-1" / "work" / "out.txt"));
+    for (const char* gone : {"20-1", "2a-1", "31", "x"}) {
+      INFO(gone);
+      CHECK_FALSE(fs::exists(dir / gone));
+    }
+  }
+}
+
 TEST_CASE("weakened isolation is announced", "[manager]") {
   Rig rig;
   auto r = rig.req();
@@ -3033,20 +3062,29 @@ TEST_CASE("a runtime added, changed or removed in a folder is known to the next 
   write("1.0.10");  // changed
   CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.10");
 
-  // a newer Paperboat's file, with a key this one doesn't know: the runtime stays as it was, and nothing says it is skipped (#914)
-  write("1.1.0");
-  std::string newer = "newkey = \"x\"\n";
-  {
-    std::ifstream in(file);
-    newer.append(std::istreambuf_iterator<char>(in), {});
-  }
-  std::ofstream(file) << newer;
+  const auto write_with = [&](const std::string& version, std::string text) {
+    write(version);
+    {
+      std::ifstream in(file);
+      text.append(std::istreambuf_iterator<char>(in), {});
+    }
+    std::ofstream(file) << text;
+  };
+  // a newer Paperboat's file, with a key that decides nothing: read as it is, without it
+  write_with("1.0.100", "newkey = \"x\"\n");
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.100");
+  CHECK(m.runtimes()["errors"].empty());
+  write("1.0.10");
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.10");
+
+  // with one that decides what may run: the runtime stays as it was, and nothing says it is skipped (#914)
+  write_with("1.1.0", "sandbox = \"strict\"\n");
   for (int i = 0; i < 2; ++i) {  // and after the next change in the folder too
     const auto list = m.runtimes();
     REQUIRE(list["runtimes"].size() == 1);
     CHECK(list["runtimes"][0]["id"] == "tiny@1.0.10");
     CHECK(list["errors"].size() == static_cast<std::size_t>(i));
-    std::ofstream(dir / "runtimes" / "new.runtime.toml") << "newkey = \"x\"\n";  // one never read before is skipped, as ever
+    std::ofstream(dir / "runtimes" / "new.runtime.toml") << "sandbox = \"strict\"\n";  // one never read before is skipped, as ever
   }
   CHECK(m.acquire(r, 1)["runtime"] == "tiny@1.0.10");
 

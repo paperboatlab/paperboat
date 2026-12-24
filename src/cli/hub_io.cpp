@@ -152,11 +152,14 @@ DirLock::DirLock(const fs::path& dir) : key_(dir.string()) {
     if (disk_full(e)) return;
     if (e != EEXIST) throw HubError("can't lock " + dir.string() + ": " + plain_errno(e), 1);
     if (stale_lock(dir, pid)) {
-      fs::remove_all(dir, ec);
+      // several commands can find it so at one moment, and one that removed it a little later would take away the lock another
+      // had just made in its place: one at a time removes it, under a lock for that alone, and looks at it again first
+      const DirLock one(dir.string() + ".free");
+      if (stale_lock(dir, pid)) fs::remove_all(dir, ec);
       continue;
     }
     const auto waited = std::chrono::steady_clock::now() - began;
-    const std::string in_use = (dir.filename() == "hubs.lock" ? "the list of hubs" : "the hub's history") + std::string(" is in use by ") +
+    const std::string in_use = (dir.filename().string().starts_with("hubs.lock") ? "the list of hubs" : "the hub's history") + std::string(" is in use by ") +
                                (pid ? "process " + std::to_string(pid) : "another command or app");
     if (waited > std::chrono::seconds(kLockWait)) throw HubError(in_use + " · try again when it is done", 1);
     if (!said && waited > std::chrono::seconds(2)) {

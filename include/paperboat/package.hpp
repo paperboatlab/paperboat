@@ -74,6 +74,7 @@ struct PackageManifest {
   std::vector<std::string> entitlement;             // "publisher/product": a paid package (pb#262)
   std::vector<std::string> editions;
   std::vector<Addon> addons;
+  std::vector<std::string> unknown;  // the keys passed over (decides(), manifest.hpp): `package check` names them
 
   bool paid() const { return !entitlement.empty(); }
 };
