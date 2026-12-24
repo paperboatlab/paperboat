@@ -1005,7 +1005,8 @@ TEST_CASE("app actions: a sentence, other words, and what has to be picked", "[c
                                     "alias = [\"cad\", \"solid modelling\"]\n" + action +
                                         "description = \"Push a flat profile into a solid along a direction.\"\nalias = [\"pad\", \"make 3d\"]\non = [\"face\", \"file.step\"]\n");
   const auto check = [&](const std::string& extra) {
-    std::ofstream(solid / "app.toml") << "name = \"solid\"\nlabel = \"solid app\"\nlaunch = \"bin/serve\"\nport = 27260\n" << extra;
+    std::ofstream(solid / "app.toml") << "name = \"solid\"\nlabel = \"solid app\"\nlaunch = \"bin/serve\"\nport = 27260\n"
+                                      << extra;
     const auto r = cli({"app", "check", solid.string(), "--json"}, data);
     INFO(r.stderr_text);
     json out = json::parse(r.stdout_text);
@@ -1018,8 +1019,7 @@ TEST_CASE("app actions: a sentence, other words, and what has to be picked", "[c
   const json listed = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "solid");
   CHECK(listed["alias"] == json{"cad", "solid modelling"});
   // without `types` it is for what is picked in the app itself, and without `run` the app's page does it
-  CHECK(listed["actions"] == json::array({json{{"id", "extrude"}, {"name", "solid.extrude"}, {"label", "Extrude…"}, {"run", "page"}, {"on", {"face", "file.step"}},
-                                               {"description", "Push a flat profile into a solid along a direction."}, {"alias", {"pad", "make 3d"}}}}));
+  CHECK(listed["actions"] == json::array({json{{"id", "extrude"}, {"name", "solid.extrude"}, {"label", "Extrude…"}, {"run", "page"}, {"on", {"face", "file.step"}}, {"description", "Push a flat profile into a solid along a direction."}, {"alias", {"pad", "make 3d"}}}}));
 
   // what doesn't count is a warning, and the rest is read: the app opens without it
   json out = check("alias = [\"cad\", \"" + std::string(25, 'x') + "\"]\n" + action + "on = [\"face\"]\ndescription = \"" + std::string(81, 'y') + "\"\nalias = [\"pad\", \"two\\nlines\"]\n");
