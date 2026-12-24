@@ -601,6 +601,25 @@ bool app_extension(std::string_view ext) {
   return !ext.empty() && std::ranges::all_of(ext, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); });
 }
 
+std::vector<std::string> strings_of(const toml::node* n) {
+  std::vector<std::string> out;
+  if (const auto* list = n ? n->as_array() : nullptr)
+    for (const auto& x : *list)
+      if (const auto text = x.value<std::string>()) out.push_back(*text);
+  return out;
+}
+
+// Text that is shown as it is: a name of a menu, say. No longer than a sentence, and no line break in it.
+bool short_text(const std::string& s) {
+  std::vector<std::string> odd;
+  return !s.empty() && !sentence(s, "", odd).empty() && odd.empty();
+}
+
+// What a search finds an app's action by (sentence(), aliases()); `odd` gets what doesn't count, and why.
+json app_words_json(const toml::table& e, const std::string& at, std::vector<std::string>& odd) {
+  return {{"description", sentence(e["description"].value_or(std::string()), at + "description", odd)}, {"alias", aliases(strings_of(e.get("alias")), at + "alias", odd)}};
+}
+
 // What is wrong with an app.toml's `[types]` and `[[actions]]`: what `app check` says. `unread`, when given, gets the
 // place of each action that can't be read here. It is left out where the app is listed, and the app opens all the same:
 // a newer Paperboat may read it. A key alone that isn't known leaves none out, unless it decides something (decides()).
@@ -611,6 +630,7 @@ std::vector<std::string> app_action_problems(const toml::table& t, const std::st
     out.push_back(file + ": " + key + " " + what);
     if (at && unread) unread->insert(*at);
   };
+  const std::string kShortText = "must be one line of at most " + std::to_string(kSentenceLength) + " characters";
   std::set<std::string> opened;
   if (const auto* opens = t["opens"].as_array())
     for (const auto& x : *opens)
@@ -630,6 +650,7 @@ std::vector<std::string> app_action_problems(const toml::table& t, const std::st
         const std::string field_name(field.str());
         if (field_name != "label" && field_name != "icon" && field_name != "new") bad(path + "." + field_name, "is unknown");
         else if (!value.is_string() || value.value<std::string>()->empty()) bad(path + "." + field_name, "must be a string, not empty");
+        else if (!short_text(*value.value<std::string>())) bad(path + "." + field_name, kShortText);
       }
       if (!type->contains("label")) bad(path + ".label", "is missing");
     }
@@ -644,7 +665,7 @@ std::vector<std::string> app_action_problems(const toml::table& t, const std::st
   }
   if (!actions) return out;
 
-  const std::set<std::string> allowed_keys = {"id", "label", "icon", "types", "run", "cli", "key", "where", "primary"};
+  const std::set<std::string> allowed_keys = {"id", "label", "description", "alias", "icon", "types", "on", "run", "cli", "key", "where", "primary"};
   const std::set<std::string> allowed_places = {"@hub", "@station"};
   const std::set<std::string> allowed_where = {"menu", "search", "card", "notch"};
   const std::set<std::string> allowed_placeholders = {"file", "hub", "port"};
@@ -676,10 +697,21 @@ std::vector<std::string> app_action_problems(const toml::table& t, const std::st
       const auto* n = action->get(key);
       if (!n) bad(path + "." + key, "is missing");
       else if (!n->is_string() || n->value<std::string>()->empty()) bad(path + "." + key, "must be a string, not empty");
+      else if (!short_text(*n->value<std::string>())) bad(path + "." + key, kShortText);
     }
 
+    if (const auto* n = action->get("description"); n && !n->is_string()) bad(path + ".description", "must be a string: one short sentence");
+    for (const std::string key : {"alias", "on"})
+      if (const auto* n = action->get(key); n && (!n->is_array() || strings_of(n).size() != n->as_array()->size())) bad(path + "." + key, "must be a list of strings");
+    static const std::regex kPicked("[a-z][a-z0-9-]{0,23}(\\.[a-z0-9]{1,12})?");
+    if (const auto* n = action->get("on"); n && n->is_array() && (n->as_array()->empty() || n->as_array()->size() > kAliases))
+      bad(path + ".on", "must name at least one kind of thing to pick, and at most " + std::to_string(kAliases));
+    for (const auto& kind : strings_of(action->get("on")))
+      if (!std::regex_match(kind, kPicked)) bad(path + ".on", "has '" + kind + "', which isn't a kind of thing to pick: \"block\", \"face\", \"file.mo\"");
+
     std::vector<std::string> types;
-    if (const auto* list = action->get("types"); !list || !list->as_array()) bad(path + ".types", "must be a list of file types or places");
+    if (const auto* list = action->get("types"); !list && action->contains("on")) {  // for what is picked in the app itself
+    } else if (!list || !list->as_array()) bad(path + ".types", "must be a list of file types or places");
     else {
       std::set<std::string> unique;
       for (const auto& item : *list->as_array()) {
@@ -697,8 +729,8 @@ std::vector<std::string> app_action_problems(const toml::table& t, const std::st
       if (list->as_array()->empty()) bad(path + ".types", "must name at least one file type or place");
     }
 
-    const auto run = action->get("run") ? action->get("run")->value<std::string>() : std::nullopt;
-    if (!run) bad(path + ".run", action->contains("run") ? "must be a string" : "is missing");
+    const auto run = action->get("run") ? action->get("run")->value<std::string>() : std::optional<std::string>("page");
+    if (!run) bad(path + ".run", "must be a string");
     else if (*run != "page" && *run != "cli") bad(path + ".run", "must be page or cli");
 
     if (const auto* cli = action->get("cli")) {
@@ -761,11 +793,11 @@ json app_types_json(const toml::table& e) {
   const json opens = app_opens(e);
   if (const auto* types = e["types"].as_table())
     for (const auto& [key, node] : *types) {
-      if (std::none_of(opens.begin(), opens.end(), [&](const json& x) { return x == std::string(key.str()); }) || !node.is_table() || !(*node.as_table())["label"].is_string()) continue;
+      if (std::none_of(opens.begin(), opens.end(), [&](const json& x) { return x == std::string(key.str()); }) || !node.is_table() || !short_text((*node.as_table())["label"].value_or(std::string()))) continue;
       json value = json::object();
       if (const auto* type = node.as_table())
         for (const auto& [field, v] : *type)
-          if (const auto text = v.value<std::string>(); text && (field.str() == "label" || field.str() == "icon" || field.str() == "new"))
+          if (const auto text = v.value<std::string>(); text && short_text(*text) && (field.str() == "label" || field.str() == "icon" || field.str() == "new"))
             value[std::string(field.str())] = *text;
       out[std::string(key.str())] = std::move(value);
     }
@@ -785,8 +817,12 @@ json app_actions_json(const toml::table& e) {
           value["id"] = *id;
           value["name"] = app + "." + *id;
         }
+        value["run"] = "page";
         for (const std::string key : {"label", "icon", "run", "cli", "key"})
           if (const auto text = (*action)[key].value<std::string>()) value[key] = *text;
+        std::vector<std::string> odd;
+        value.update(app_words_json(*action, "", odd));
+        if (action->contains("on")) value["on"] = strings_of(action->get("on"));
         if (const auto* types = (*action)["types"].as_array()) {
           json list = json::array();
           for (const auto& item : *types)
@@ -811,7 +847,7 @@ json app_actions_json(const toml::table& e) {
 
 const std::vector<std::string_view> kAppKeys = {"name", "label", "description", "launch", "port", "icon",
                                                 "runtimes", "commands", "opens", "views", "uses", "packages", "hosts", "needs",
-                                                "types", "actions"};
+                                                "types", "actions", "alias"};
 
 // `e` with the keys of an app.toml alone: one that was passed over (a `repo`, say) is read by nothing further on.
 toml::table app_keys(const toml::table& e) {
@@ -885,6 +921,7 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
     bad("name", "'" + *name + "' isn't an app's name: lower case letters, digits and -, a letter first");
   text("label", true);
   text("description", false);
+  if (const auto* n = t.get("alias"); n && (!n->is_array() || strings_of(n).size() != n->as_array()->size())) bad("alias", "is a list of other words for the app: alias = [\"notebook\"]");
   if (const auto launch = text("launch", true))
     if (const std::string why = inside_folder(folder, *launch); !why.empty()) bad("launch", why);
   if (const auto* port = t.get("port"); !port) bad("port", "is missing: its home port");
@@ -2248,13 +2285,15 @@ int app_list(Args& a) {
     json rts = json::array();
     const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e), views = app_views(e);
     const json types = app_types_json(e), actions = app_actions_json(e);
+    std::vector<std::string> odd;
+    const json alias = aliases(strings_of(e.get("alias")), "alias", odd);
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
     // the file types it owns (paperboat-ui#116): each in one app's only
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"types", types}, {"actions", actions}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"release_pages", release_pages(list, named)}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"types", types}, {"actions", actions}, {"alias", alias}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"release_pages", release_pages(list, named)}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -2823,6 +2862,14 @@ int app_check(Args& a) {
   // a kind it uses that nobody declares: a typo (`julia-pakage`) hears nothing, ever. With no index read, only what is
   // here counts, so the kind may be an index app's: a warning then
   std::vector<std::string> warnings;
+  {  // the words that don't count: the app opens and is found without them
+    std::vector<std::string> odd;
+    aliases(strings_of(t.get("alias")), "alias", odd);
+    if (const auto* actions = t["actions"].as_array())
+      for (std::size_t i = 0; i < actions->size(); ++i)
+        if (const auto* action = (*actions)[i].as_table()) app_words_json(*action, "actions[" + std::to_string(i) + "].", odd);
+    for (const auto& w : odd) warnings.push_back(file.string() + ": " + w);
+  }
   if (const auto* u = t["uses"].as_array(); u && problems.empty()) {
     const auto known = known_kinds(folder);
     for (const auto& x : *u)

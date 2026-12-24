@@ -972,8 +972,8 @@ TEST_CASE("app actions: app check validates declarations and app list reads them
   REQUIRE(cli({"app", "install", "good", "--from", good.string()}, data).ok());
   const json listed = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "good");
   CHECK(listed["types"] == json{{"mo", {{"label", "Modelica model"}, {"icon", "file-code"}, {"new", "Modelica model (.mo)"}}}});
-  CHECK(listed["actions"] == json::array({json{{"id", "open"}, {"name", "good.open"}, {"label", "Open in Good"}, {"icon", "link-external"}, {"types", {"mo", "psf", "@hub"}}, {"run", "page"}, {"where", {"menu", "search"}}, {"primary", true}},
-                                          json{{"id", "run"}, {"name", "good.run"}, {"label", "Run file"}, {"types", {"mo", "@station"}}, {"run", "cli"}, {"cli", "good-go run {file} {hub} {port}"}}}));
+  CHECK(listed["actions"] == json::array({json{{"id", "open"}, {"name", "good.open"}, {"label", "Open in Good"}, {"icon", "link-external"}, {"types", {"mo", "psf", "@hub"}}, {"run", "page"}, {"where", {"menu", "search"}}, {"primary", true}, {"description", ""}, {"alias", json::array()}},
+                                          json{{"id", "run"}, {"name", "good.run"}, {"label", "Run file"}, {"types", {"mo", "@station"}}, {"run", "cli"}, {"cli", "good-go run {file} {hub} {port}"}, {"description", ""}, {"alias", json::array()}}}));
   CHECK(listed["actions"][1]["cli"] == "good-go run {file} {hub} {port}");
   CHECK_FALSE(fs::exists(kHome / "action-ran"));
   REQUIRE(cli({"app", "uninstall", "good"}, data).ok());
@@ -991,6 +991,60 @@ TEST_CASE("app actions: app check validates declarations and app list reads them
   CHECK(newer["types"] == json{{"mo", {{"label", "Model"}}}});
   REQUIRE(newer["actions"].size() == 1);
   CHECK(newer["actions"][0]["name"] == "good.open");
+  fs::remove_all(kHome);
+}
+
+// What the search finds an app's action by, and what has to be picked for it. All of it is text, and short
+TEST_CASE("app actions: a sentence, other words, and what has to be picked", "[cli][app]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const std::string action = "[[actions]]\nid = \"extrude\"\nlabel = \"Extrude…\"\n";
+  const fs::path solid = app_folder("solid", 27260,
+                                    "alias = [\"cad\", \"solid modelling\"]\n" + action +
+                                        "description = \"Push a flat profile into a solid along a direction.\"\nalias = [\"pad\", \"make 3d\"]\non = [\"face\", \"file.step\"]\n");
+  const auto check = [&](const std::string& extra) {
+    std::ofstream(solid / "app.toml") << "name = \"solid\"\nlabel = \"solid app\"\nlaunch = \"bin/serve\"\nport = 27260\n" << extra;
+    const auto r = cli({"app", "check", solid.string(), "--json"}, data);
+    INFO(r.stderr_text);
+    json out = json::parse(r.stdout_text);
+    for (const char* key : {"problems", "warnings"})
+      for (json& line : out[key]) line = line.get<std::string>().substr((solid / "app.toml").string().size() + 2);
+    return out;
+  };
+
+  REQUIRE(cli({"app", "install", "solid", "--from", solid.string()}, data).ok());
+  const json listed = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "solid");
+  CHECK(listed["alias"] == json{"cad", "solid modelling"});
+  // without `types` it is for what is picked in the app itself, and without `run` the app's page does it
+  CHECK(listed["actions"] == json::array({json{{"id", "extrude"}, {"name", "solid.extrude"}, {"label", "Extrude…"}, {"run", "page"}, {"on", {"face", "file.step"}},
+                                               {"description", "Push a flat profile into a solid along a direction."}, {"alias", {"pad", "make 3d"}}}}));
+
+  // what doesn't count is a warning, and the rest is read: the app opens without it
+  json out = check("alias = [\"cad\", \"" + std::string(25, 'x') + "\"]\n" + action + "on = [\"face\"]\ndescription = \"" + std::string(81, 'y') + "\"\nalias = [\"pad\", \"two\\nlines\"]\n");
+  CHECK(out["ok"] == true);
+  REQUIRE(out["warnings"].size() == 3);
+  CHECK_THAT(out["warnings"][0].get<std::string>(), ContainsSubstring("is longer than 24 characters"));
+  CHECK_THAT(out["warnings"][1].get<std::string>(), ContainsSubstring("actions[0].description: 81 characters, and 80 are shown"));
+  CHECK_THAT(out["warnings"][2].get<std::string>(), ContainsSubstring("actions[0].alias: a word is empty or isn't text"));
+
+  const std::vector<std::pair<std::string, std::string>> bad = {
+      {action, "actions[0].types must be a list of file types or places"},  // for neither a file nor something picked
+      {action + "on = [\"The face\"]\n", "actions[0].on has 'The face', which isn't a kind of thing to pick: \"block\", \"face\", \"file.mo\""},
+      {action + "on = \"face\"\n", "actions[0].on must be a list of strings"},
+      {action + "on = []\n", "actions[0].on must name at least one kind of thing to pick, and at most 8"},
+      {action + "on = [\"face\"]\nalias = [1]\n", "actions[0].alias must be a list of strings"},
+      {action + "on = [\"face\"]\ndescription = 1\n", "actions[0].description must be a string: one short sentence"},
+      {"[[actions]]\nid = \"a\"\non = [\"face\"]\nlabel = \"" + std::string(81, 'z') + "\"\n", "actions[0].label must be one line of at most 80 characters"},
+      {"alias = \"cad\"\n", "alias is a list of other words for the app: alias = [\"notebook\"]"},
+  };
+  for (const auto& [extra, said] : bad) {
+    INFO(extra);
+    out = check(extra);
+    CHECK(out["ok"] == false);
+    CHECK(out["problems"] == json::array({said}));
+  }
   fs::remove_all(kHome);
 }
 
@@ -11818,6 +11872,8 @@ new = "Demo file"
 [[actions]]
 id = "open"
 label = "Open in Demo"
+description = "Draws it"
+alias = ["plot"]
 types = ["demoappx", "otherappx", "@hub"]
 run = "page"
 where = ["menu", "search"]
@@ -11842,8 +11898,8 @@ cli = "demoapp-word run {file} {hub} {port}"
   CHECK(app["available"] == "1.0.0");
   CHECK(app["opens"] == json::array({"demoappx"}));
   CHECK(app["types"] == json{{"demoappx", {{"label", "Demo file"}, {"icon", "file-code"}, {"new", "Demo file"}}}});
-  const json index_actions = json::array({json{{"id", "open"}, {"name", "demoapp.open"}, {"label", "Open in Demo"}, {"types", {"demoappx", "otherappx", "@hub"}}, {"run", "page"}, {"where", {"menu", "search"}}, {"primary", true}},
-                                          json{{"id", "run"}, {"name", "demoapp.run"}, {"label", "Run file"}, {"types", {"demoappx", "@station"}}, {"run", "cli"}, {"cli", "demoapp-word run {file} {hub} {port}"}}});
+  const json index_actions = json::array({json{{"id", "open"}, {"name", "demoapp.open"}, {"label", "Open in Demo"}, {"types", {"demoappx", "otherappx", "@hub"}}, {"run", "page"}, {"where", {"menu", "search"}}, {"primary", true}, {"description", "Draws it"}, {"alias", {"plot"}}},
+                                          json{{"id", "run"}, {"name", "demoapp.run"}, {"label", "Run file"}, {"types", {"demoappx", "@station"}}, {"run", "cli"}, {"cli", "demoapp-word run {file} {hub} {port}"}, {"description", ""}, {"alias", json::array()}}});
   CHECK(app["actions"] == index_actions);
   CHECK(app["icon"].is_null());  // not installed: the Launcher shows its own mark
   // the terminal's table says where it comes from, as the Launcher's From line does (M1)

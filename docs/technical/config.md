@@ -54,6 +54,7 @@ julixplot = "0.4.1"
 | `commands` | the first words it adds; every first word its `commands.toml` adds is listed. A word of paperboat's own only when it is a kind the app hosts: Simplicial adds `toolkit install` to paperboat's `toolkit list` and `toolkit info` |
 | `hosts` | optional: the add-on kinds it hosts. Given, it is exactly the kinds its `addons.toml` declares (`[[handles]]`), never one paperboat installs itself (`app`, `runtime`, `example`); in the index, a kind is one app's. An app without it hosts its kinds as before 0.6.0, but adds to no word of paperboat's own |
 | `opens`, `views`, `uses`, `packages` | as in `apps.toml`, below |
+| `alias` | optional: other words people use for the app, for the search: `alias = ["notebook"]`. Plain text, at most 8 words of 24 characters: `app check` warns about what doesn't count |
 | `[types.<ext>]` | optional: how a type it opens looks. `label` ("Modelica model"), and optional `icon` (a kit icon's name) and `new` (what New file… calls it) |
 | `[[actions]]` | optional: what it can do with a file or a place, below |
 
@@ -61,7 +62,7 @@ It has no `version` and no `repo`: the version is its package's, and so is where
 
 ### What an app can do: `[[actions]]`
 
-Each says one thing the app does with a file, its own or another app's, so that other apps can offer it. `app list --json` lists them, of installed apps and of the apps in the indexes, each with its full `name` (`demo.check`), beside the app's `types`. Paperboat only lists them: it runs none.
+Each says one thing the app does with a file, its own or another app's, so that other apps can offer it. `app list --json` lists them, of installed apps and of the apps in the indexes, each with its full `name` (`demo.check`), beside the app's `types` and `alias`. Paperboat only lists them: it runs none, and what they say is plain text.
 
 ```toml
 [[actions]]
@@ -76,8 +77,10 @@ cli   = "demo check {file}"
 | --- | --- |
 | `id` | lower case letters, digits and `-`; one of its kind in the app |
 | `label` | what menus call it |
-| `types` | the file types it is for (any app's), or a place: `@hub` (the hub or folder a window works in), `@station` (a running station) |
-| `run` | `page`: the app's page opens on the file; `cli`: a command of the app |
+| `description`, `alias` | optional: one sentence that says what it does, at most 80 characters, and other words for it, as the app's own. A search finds it by them |
+| `types` | the file types it is for (any app's), or a place: `@hub` (the hub or folder a window works in), `@station` (a running station). Left out only with `on` |
+| `on` | optional: what has to be picked for it in the app: `on = ["block", "face", "file.mo"]`. The search starts with it while that is picked |
+| `run` | `page`, also when it is left out: the app's page opens on the file; `cli`: a command of the app |
 | `cli` | with `run = "cli"`: the words after `paperboat`, with `{file}`, `{hub}` and `{port}` filled in. The first is one of the app's `commands` |
 | `icon`, `key` | optional: a kit icon's name, and the app's own shortcut for it |
 | `where` | optional: where it is offered: `menu`, `search`, `card`, `notch`. Everywhere when it is left out |
