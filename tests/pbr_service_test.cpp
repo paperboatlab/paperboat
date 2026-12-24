@@ -4030,13 +4030,20 @@ TEST_CASE("pbr service: a folder that changes places while files are written lea
   fs::create_directory(runs);
   fs::create_directory_symlink(elsewhere.dir.path, link);
   std::atomic<bool> done{false};
-  std::thread other([&] {
+  std::thread other([&] {  // each stays in the place for a while: a write finds one, or the change
     std::error_code ec;
+    unsigned next = 1;
+    const auto stay = [&next] {
+      next = next * 1103515245u + 12345u;
+      std::this_thread::sleep_for(std::chrono::microseconds(next >> 16 & 4095));
+    };
     while (!done) {
       fs::rename(runs, aside, ec);
       fs::rename(link, runs, ec);
+      stay();
       fs::rename(runs, link, ec);
       fs::rename(aside, runs, ec);
+      stay();
     }
   });
   int whole = 0, refused = 0, named = 0;
