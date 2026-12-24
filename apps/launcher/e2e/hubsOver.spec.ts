@@ -278,13 +278,19 @@ test("an app's Start page, on no folder, opens it too: no hub is the window's", 
 // ── what is chosen there takes the window to it ──
 
 type Asked = {paperboatWindow: {onLeave: (ask: (go: () => void) => void) => void}; asked?: number; go?: () => void};
-/** A window of the demo app on a hub, as the Launcher opens one. */
+/** A window of the demo app on a hub, as the Launcher opens one: its call waits until the server of a window just closed
+ *  has stopped, where the command line would hand back that server's address. */
 const openHub = async (on: string, name: string) => {
-  const {url} = JSON.parse(cli('app', 'open', 'demo', on, '--no-open', '--json')) as {url: string};
+  type Call = (argv: string[], json: boolean, line: () => void) => Promise<{value: {url: string}; error?: string}>;
+  const {value, error} = await launcher.evaluate(
+    argv => (window as unknown as {paperboat: {call: Call}}).paperboat.call(argv, true, () => {}),
+    ['app', 'open', 'demo', on, '--no-open'],
+  );
+  expect(error).toBeUndefined();
   const next = app.waitForEvent('window');
   await launcher.evaluate(
     ([u, t]) => (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(u!, t!),
-    [url, `Demo · ${name}`],
+    [value.url, `Demo · ${name}`],
   );
   const w = await next;
   await w.waitForLoadState('load');
@@ -487,11 +493,13 @@ test('a failing "hub list" is said in the dialog: the remote hubs are still ther
 test('a page of the view that cannot load leaves nothing over the window, and the next click opens it', async () => {
   const w = await openHub(folder, 'Furuta Lab');
   const before = await views(w);
-  await app.evaluate(({session}) =>
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => done({cancel: d.url.includes('over=')})),
-  );
+  await app.evaluate(({app, session}) => {
+    session.defaultSession.webRequest.onBeforeRequest((d, done) => done({cancel: d.url.includes('over=')}));
+    app.once('web-contents-created', (_e, page) => page.once('destroyed', () => ((globalThis as {viewGone?: boolean}).viewGone = true)));
+  });
   await click(w);
-  await settle(w);
+  // until the view that failed is gone, a click is still that view's, and opens no other
+  await expect.poll(() => app.evaluate(() => (globalThis as {viewGone?: boolean}).viewGone)).toBe(true);
   expect(await views(w)).toBe(before);
   expect(over()).toBeUndefined();
   await app.evaluate(({session}) => session.defaultSession.webRequest.onBeforeRequest(null));
