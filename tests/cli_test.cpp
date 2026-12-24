@@ -8853,6 +8853,24 @@ TEST_CASE("hub restore's version leaves out what tests/data/hub-ignore.json says
       CHECK(versioned() == (c["leftOut"].get<bool>() ? "" : path));
     fs::remove_all(h.dir / path.substr(0, path.find('/')));
   }
+  // an accent that is a character of its own, as a Mac writes it: Git there has it as one with its letter, and so has the hub
+  const std::string apart = "cafe\u0301.md";
+  for (const char* patterns : {"caf?.md", "caf\u00e9.md"}) {
+    INFO(patterns);
+    leave_out(patterns);
+    put(h.dir / apart, "x");
+    const auto shown = cli({"hub", "show", h.dir.string(), "--json"});
+    REQUIRE(shown.ok());
+    const json overview = json::parse(shown.stdout_text);
+    const bool counted = std::ranges::any_of(overview["recent"], [](const json& row) { return row["path"].get<std::string>().starts_with("caf"); });
+    CHECK(versioned().empty() == !counted);
+#ifdef __APPLE__
+    CHECK_FALSE(counted);
+#else
+    CHECK(counted);
+#endif
+    fs::remove(h.dir / apart);
+  }
   // a file that has versions already is in no new one, and its old ones stay
   leave_out("*.tmp");
   put(h.dir / "données" / "café.md", "x");

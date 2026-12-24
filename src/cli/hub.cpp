@@ -33,6 +33,9 @@
 #include <sys/file.h>
 #include <sys/time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 namespace paperboat::hub {
 
@@ -192,6 +195,27 @@ bool ends_with_any(const std::string& lower_path, std::initializer_list<const ch
   return false;
 }
 
+// A name as Git has it: an accent that a Mac writes as a character of its own is one with its letter there (Malachite's `composed`).
+#ifdef __APPLE__
+std::string composed(const std::string& name) {
+  if (std::ranges::all_of(name, [](unsigned char c) { return c < 0x80; })) return name;
+  const CFStringRef raw = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(name.data()), static_cast<CFIndex>(name.size()), kCFStringEncodingUTF8, false);
+  if (!raw) return name;  // not UTF-8
+  const CFMutableStringRef text = CFStringCreateMutableCopy(nullptr, 0, raw);
+  CFRelease(raw);
+  if (!text) return name;
+  CFStringNormalize(text, kCFStringNormalizationFormC);
+  std::string out(static_cast<std::size_t>(CFStringGetMaximumSizeForEncoding(CFStringGetLength(text), kCFStringEncodingUTF8)) + 1, '\0');
+  const bool ok = CFStringGetCString(text, out.data(), static_cast<CFIndex>(out.size()), kCFStringEncodingUTF8);
+  CFRelease(text);
+  if (!ok) return name;
+  out.resize(out.find('\0'));
+  return out;
+}
+#else
+const std::string& composed(const std::string& name) { return name; }
+#endif
+
 std::string glob_to_regex(const std::string& pat) {
   std::string out;
   for (std::size_t i = 0; i < pat.size();) {
@@ -261,7 +285,7 @@ bool wild(const std::string& glob, std::string_view s) {
 
 std::vector<IgnoreRule> compile_ignore(const std::string& patterns) {
   std::vector<IgnoreRule> rules;
-  std::istringstream in(patterns);
+  std::istringstream in(composed(patterns));
   for (std::string tok; in >> tok;) {
     if (tok.empty() || tok.starts_with('#')) continue;
     IgnoreRule r;
@@ -285,7 +309,8 @@ std::vector<IgnoreRule> compile_ignore(const std::string& patterns) {
 }
 
 // The rules' word on one path, as Git says it: the last rule that matches wins, and `!` takes the path back.
-bool match_one(const std::vector<IgnoreRule>& rules, const std::string& path, bool dir) {
+bool match_one(const std::vector<IgnoreRule>& rules, const std::string& name, bool dir) {
+  const std::string& path = composed(name);
   bool ignored = false;
   for (const auto& r : rules) {
     if (r.dir_only && !dir) continue;
@@ -1436,7 +1461,7 @@ std::function<std::string(const std::string&, bool)> left_out(const std::string&
 
 std::vector<std::string> git_ignore(const std::string& patterns) {
   std::vector<std::string> out;
-  std::istringstream in(patterns);
+  std::istringstream in(composed(patterns));
   for (std::string tok; in >> tok;) {
     if (tok.starts_with('#')) continue;
     if (tok.starts_with('!') && (tok.find('?') != std::string::npos || tok.find("**") != std::string::npos)) {
