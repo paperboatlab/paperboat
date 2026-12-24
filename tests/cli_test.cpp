@@ -7401,6 +7401,126 @@ TEST_CASE("hub remove --yes: one that can't be removed stays and is named; the h
   remove_app("demo");
 }
 
+namespace {
+// The ways a hub's hub.toml is there and can't be read, each with why; `mend` puts the file back with `text`.
+struct Unread {
+  std::string why;
+  std::function<void()> spoil;
+};
+std::vector<Unread> unread_ways(const fs::path& hub) {
+  const fs::path dir = hub / ".paperboat", file = dir / "hub.toml";
+  std::vector<Unread> all = {{"the file is empty", [=] { std::ofstream(file, std::ios::trunc) << "\n"; }}};
+  if (::getuid() != 0) {  // nothing is closed to root
+    all.push_back({"permission is denied", [=] { fs::permissions(file, fs::perms::none); }});
+    all.push_back({"permission is denied", [=] { fs::permissions(dir, fs::perms::none); }});
+  }
+  return all;
+}
+void mend(const fs::path& hub, const std::string& text) {
+  fs::permissions(hub / ".paperboat", fs::perms::owner_all);
+  fs::permissions(hub / ".paperboat" / "hub.toml", fs::perms::owner_read | fs::perms::owner_write);
+  std::ofstream(hub / ".paperboat" / "hub.toml", std::ios::trunc) << text;
+}
+}  // namespace
+
+TEST_CASE("hub remove: while another hub's hub.toml can't be read, what this hub brought stays and why is said (#977)", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work-unread";
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  // by their real paths, as the commands name them: a Mac's folder for temporary files is reached through a link
+  const fs::path hub = fs::canonical(a_hub("hub-take-unread")), other = fs::canonical(orchard_hub("hub-orchard-unread", "sharedkit"));
+  REQUIRE(cli({"hub", "add", other.string()}).ok());
+  REQUIRE(cli({"hub", "add", hub.string()}).ok());
+  from_hub(hub, mine / "a.kit", "sharedkit");
+  from_hub(hub, mine / "a.kit", "onlykit");
+  const fs::path file = other / ".paperboat" / "hub.toml";
+  const std::string text = slurp(file), own = slurp(hub / ".paperboat" / "hub.toml");
+  const auto dry = [&] {
+    const auto r = cli({"hub", "remove", "h1", "--dry-run", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+  const json only = json::array({{{"name", "onlykit"}, {"version", "0.1.0"}, {"adds", json::array({"Demo kits"})}}});
+  const json shared = json::array({{{"name", "sharedkit"}, {"why", "Orchard Sensors asks for it too"}}});
+
+  auto ways = unread_ways(other);
+  ways.push_back({"", [&] { std::ofstream(file, std::ios::trunc) << "id = \"h2\"\n[packages\n"; }});  // no valid TOML: where, and why
+  for (const auto& way : ways) {
+    INFO(way.why);
+    way.spoil();
+    const json j = dry();
+    mend(other, text);
+    CHECK(j["brought"].empty());
+    REQUIRE(j["stays"].size() == 2);
+    for (const auto& s : j["stays"]) CHECK(s["why"].get<std::string>().starts_with(file.string() + " can't be read: " + way.why));
+  }
+  // readable again: as ever
+  json j = dry();
+  CHECK(j["brought"] == only);
+  CHECK(j["stays"] == shared);
+  // its own hub.toml can't be read: what it brought is known without it
+  for (const auto& way : unread_ways(hub)) {
+    INFO(way.why);
+    way.spoil();
+    j = dry();
+    mend(hub, own);
+    CHECK(j["brought"] == only);
+    CHECK(j["stays"] == shared);
+  }
+
+  // on a yes too: the hub leaves the list, its packages stay
+  unread_ways(other)[0].spoil();
+  const auto r = cli({"hub", "remove", "h1", "--yes"});
+  mend(other, text);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("onlykit stays: " + file.string() + " can't be read: the file is empty."));
+  CHECK(cli({"hub", "list"}).stdout_text.find("Pump study") == std::string::npos);
+  CHECK(status_of("onlykit").is_object());
+  CHECK(status_of("sharedkit").is_object());
+  REQUIRE(cli({"package", "remove", "onlykit"}).ok());
+  REQUIRE(cli({"package", "remove", "sharedkit"}).ok());
+  REQUIRE(cli({"hub", "remove", other.string()}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package doctor: a hub whose hub.toml can't be read isn't gone, and why is said (#977)", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work-doctor", hub = fs::canonical(a_hub("hub-doctor"));  // its real path, as doctor names it
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  from_hub(hub, mine / "a.kit", "hubkit");
+  const fs::path file = hub / ".paperboat" / "hub.toml";
+  const std::string text = slurp(file);
+  for (const auto& way : unread_ways(hub)) {
+    INFO(way.why);
+    way.spoil();
+    const auto r = cli({"package", "doctor", "--json"}), said = cli({"package", "doctor"});
+    mend(hub, text);
+    const std::string why = file.string() + " can't be read: " + way.why;
+    CHECK(r.exit_code == 1);
+    const json d = json::parse(r.stdout_text);
+    REQUIRE(d["from_hubs"].size() == 1);
+    CHECK(d["from_hubs"][0]["gone"] == false);
+    CHECK(d["from_hubs"][0].value("problem", "") == why);
+    CHECK(std::ranges::count_if(d["problems"], [&](const json& p) { return p["what"] == "hubkit came from hub Pump study: " + why; }) == 1);
+    CHECK_THAT(said.stdout_text, ContainsSubstring("✗ hubkit came from hub Pump study: " + why));
+    CHECK_THAT(said.stdout_text, !ContainsSubstring("any more"));
+    CHECK_THAT(said.stdout_text, !ContainsSubstring("hubkit 0.1.0 came from hub"));  // said once
+  }
+  const auto r = cli({"package", "doctor"});  // readable again
+  CHECK_THAT(r.stdout_text, ContainsSubstring("hubkit 0.1.0 came from hub Pump study"));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("can't be read"));
+  REQUIRE(cli({"package", "remove", "hubkit"}).ok());
+  remove_app("demo");
+}
+
 TEST_CASE("package install --hub: recorded from the hub, kept through an update; a clash and a gone hub said", "[cli][hub-packages]") {
   handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
