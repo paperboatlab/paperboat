@@ -2,7 +2,7 @@
 // chosen runtime's instances (stats, logs, interrupt), your packages (in every folder), its image, the events.
 
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {AppMark, APPS, formatBytes, Icon, Key, NameTags, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {AppMark, APPS, formatBytes, Icon, ItemList, Key, NameTags, Pill, RuntimeMark, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {PackagePanel, type InstalledPackage, type RegistryDetail, type RegistryItem} from '@paperboatlab/ui/packages';
 import {
   engineStatuses,
@@ -145,40 +145,43 @@ export function Runtimes({
     <div className="main">
       <section className="panel" aria-label="Runtimes">
         <div className="scroll">
-          <div className="item-list" role="listbox" aria-label="Runtimes">
-            {list.map(r => {
+          <ItemList
+            label="Runtimes"
+            single
+            chosen={rt ? [rt.name] : []}
+            onChoose={(_, name) => setPick(name)}
+            items={list.map(r => {
               const n = instances.filter(l => l.runtime.startsWith(r.name + '@') && alive(l)).length;
               const box = container(r, runtimes.order);
-              return (
-                <div key={r.name} className="item-row" onClick={() => setPick(r.name)} role="option" aria-selected={r === rt} tabIndex={0}>
-                  <span className="item-mark">
-                    <RuntimeMark lang={r.name} />
+              return {
+                id: r.name,
+                mark: <RuntimeMark lang={r.name} />,
+                name: r.name,
+                sub: (
+                  <span className="runs-as" title={runsOn(r, runtimes.order) ? undefined : needs(r, isRemote)}>
+                    <RunsAs words={runsAs(r, runtimes.order, isRemote)} />
                   </span>
-                  <span className="item-row-name">
-                    <b>{r.name}</b>
-                    <small className="runs-as" title={runsOn(r, runtimes.order) ? undefined : needs(r, isRemote)}>
-                      <RunsAs words={runsAs(r, runtimes.order, isRemote)} />
-                    </small>
-                  </span>
-                  {n ? (
-                    <Pill state="live" label={`${n} running`} />
-                  ) : !isRemote && box && !box.ready ? (
+                ),
+                end: n ? (
+                  <Pill state="live" label={`${n} running`} />
+                ) : (
+                  !isRemote &&
+                  box &&
+                  !box.ready && (
                     <Key
                       size="sm"
                       title={`paperboat runtime pull ${r.name}`}
                       busy={working(`pull ${r.name}`)}
                       disabled={working(`pull ${r.name}`)}
-                      onClick={e => (e.stopPropagation(), pull(r.name))}
+                      onClick={() => pull(r.name)}
                     >
                       {working(`pull ${r.name}`) ? 'Downloading…' : 'Download'}
                     </Key>
-                  ) : (
-                    <span />
-                  )}
-                </div>
-              );
+                  )
+                ),
+              };
             })}
-          </div>
+          />
         </div>
         <div className="backends">
           <div className="label">{isRemote ? 'Where the server runs them' : 'Where runtimes run'}</div>

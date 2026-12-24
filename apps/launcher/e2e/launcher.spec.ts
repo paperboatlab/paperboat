@@ -375,9 +375,11 @@ test('a page leaves only for the browser or mail, never navigates off itself (pb
 
 test('stations: the list by source, one in detail, its keys run its commands', async () => {
   await page.keyboard.press('Alt+2');
-  await expect(page.getByRole('group', {name: 'Built-in'})).toContainText('scratchpad');
-  await expect(page.getByRole('group', {name: 'Installed'}).locator('.item-row')).toHaveCount(3);
-  await expect(page.getByRole('group', {name: 'Installed'})).toContainText('jl');
+  await expect(page.getByRole('listbox', {name: 'Built-in'})).toContainText('scratchpad');
+  await expect(page.getByRole('listbox', {name: 'Installed'}).getByRole('option')).toHaveCount(3);
+  await expect(page.getByRole('listbox', {name: 'Installed'})).toContainText('jl');
+  // a station's mark is whole: of a text the kit's list would show two letters
+  await expect(page.locator('.item-row', {hasText: '02-cart-pole'}).locator('.item-mark')).toHaveText('C++');
   await expect(page.getByRole('button', {name: 'Fetch examples'})).toHaveCount(0); // examples open from each app's Ctrl+K
   // a station's language, by the name its runtime's manifest gives (paperboat#164)
   await page.locator('.item-row', {hasText: 'pendulum'}).click();
@@ -387,7 +389,7 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   await page.locator('.item-row', {hasText: '02-cart-pole'}).click();
   await expect(page.locator('.detail-name')).toHaveText('02-cart-pole');
   // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised
-  await expect(page.getByRole('listbox', {name: 'Stations'}).getByRole('option', {selected: true})).toContainText('02-cart-pole');
+  await expect(page.getByRole('region', {name: 'Stations'}).getByRole('option', {selected: true})).toContainText('02-cart-pole');
   // its language and kind are on its name; its address is where it is
   await expect(page.locator('.bay').getByRole('tooltip')).toBeHidden();
   await page.locator('.bay .detail-name').hover();
@@ -406,6 +408,66 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   await expect(page.getByRole('button', {name: 'Uninstall…'})).toBeVisible(); // installed ones only
   await page.locator('.item-row', {hasText: 'scratchpad'}).click();
   await expect(page.getByRole('button', {name: /Uninstall/})).toHaveCount(0);
+  await page.keyboard.press('Alt+1');
+});
+
+test('stations and runtimes from the keyboard alone: one Tab stop a list, the arrows choose, → reaches a row’s key', async () => {
+  const detail = page.locator('.bay .detail-name');
+  const focused = (row: string) => expect(page.locator('.item-row', {hasText: row})).toBeFocused();
+  const tabTo = async (row: string) => {
+    for (let i = 0; i < 30; i++) {
+      if (await page.locator('.item-row', {hasText: row}).evaluate(e => e === document.activeElement)) return;
+      await page.keyboard.press('Tab');
+    }
+    await focused(row);
+  };
+  await page.keyboard.press('Alt+2');
+  await tabTo('scratchpad');
+  await page.keyboard.press('Tab'); // the next group's list, and its first row: nothing is chosen by passing
+  await focused('02-cart-pole');
+  await expect(detail).toHaveText('scratchpad');
+  await page.keyboard.press('Enter');
+  await expect(detail).toHaveText('02-cart-pole');
+  await page.keyboard.press('ArrowDown');
+  await focused('01-smart-thermostat');
+  await expect(detail).toHaveText('01-smart-thermostat');
+  await page.keyboard.press('End');
+  await focused('pendulum');
+  await expect(detail).toHaveText('pendulum');
+  await page.keyboard.press('Home');
+  await expect(detail).toHaveText('02-cart-pole');
+  await page.keyboard.press('Tab'); // out of the list, whatever it holds
+  await expect(page.locator('.item-row:focus-within')).toHaveCount(0);
+
+  // an engine made up, in the list alone: omc has a Download key, and its pull is held back and never made
+  writeFileSync(
+    join(slowDir, 'engine'),
+    'import json, sys\nd = json.load(sys.stdin)\nd["order"] = ["podman", *d["order"]]\n' +
+      'for r in d["runtimes"]:\n    if r["name"] == "omc": r["backends"]["podman"] = {"usable": True, "ready": False}\n' +
+      'print(json.dumps(d))\n',
+  );
+  await page.keyboard.press('Alt+3');
+  const names = page.getByRole('region', {name: 'Runtimes'}).locator('.item-row b');
+  const omc = page.locator('.item-row', {hasText: 'omc'});
+  await expect(omc.getByRole('button', {name: 'Download'})).toBeVisible();
+  const all = await names.allTextContents();
+  await tabTo(all[0]);
+  for (const name of all.slice(1)) {
+    await page.keyboard.press('ArrowDown');
+    await focused(name);
+    await expect(detail).toContainText(name);
+  }
+  await page.keyboard.press('Home');
+  for (let i = 0; i < all.indexOf('omc'); i++) await page.keyboard.press('ArrowDown');
+  await expect(detail).toContainText('omc');
+  slow('runtime pull', 3);
+  await page.keyboard.press('ArrowRight');
+  await expect(omc.getByRole('button', {name: 'Download'})).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(omc.getByRole('button', {name: 'Downloading…'})).toHaveAttribute('aria-busy', 'true');
+  slow('runtime pull', null);
+  await expect(omc.getByRole('button', {name: 'Download', exact: true})).toBeVisible({timeout: 15_000});
+  rmSync(join(slowDir, 'engine'));
   await page.keyboard.press('Alt+1');
 });
 
