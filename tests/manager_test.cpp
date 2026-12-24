@@ -3033,20 +3033,29 @@ TEST_CASE("a runtime added, changed or removed in a folder is known to the next 
   write("1.0.10");  // changed
   CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.10");
 
-  // a newer Paperboat's file, with a key this one doesn't know: the runtime stays as it was, and nothing says it is skipped (#914)
-  write("1.1.0");
-  std::string newer = "newkey = \"x\"\n";
-  {
-    std::ifstream in(file);
-    newer.append(std::istreambuf_iterator<char>(in), {});
-  }
-  std::ofstream(file) << newer;
+  const auto write_with = [&](const std::string& version, std::string text) {
+    write(version);
+    {
+      std::ifstream in(file);
+      text.append(std::istreambuf_iterator<char>(in), {});
+    }
+    std::ofstream(file) << text;
+  };
+  // a newer Paperboat's file, with a key that decides nothing: read as it is, without it
+  write_with("1.0.100", "newkey = \"x\"\n");
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.100");
+  CHECK(m.runtimes()["errors"].empty());
+  write("1.0.10");
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.10");
+
+  // with one that decides what may run: the runtime stays as it was, and nothing says it is skipped (#914)
+  write_with("1.1.0", "sandbox = \"strict\"\n");
   for (int i = 0; i < 2; ++i) {  // and after the next change in the folder too
     const auto list = m.runtimes();
     REQUIRE(list["runtimes"].size() == 1);
     CHECK(list["runtimes"][0]["id"] == "tiny@1.0.10");
     CHECK(list["errors"].size() == static_cast<std::size_t>(i));
-    std::ofstream(dir / "runtimes" / "new.runtime.toml") << "newkey = \"x\"\n";  // one never read before is skipped, as ever
+    std::ofstream(dir / "runtimes" / "new.runtime.toml") << "sandbox = \"strict\"\n";  // one never read before is skipped, as ever
   }
   CHECK(m.acquire(r, 1)["runtime"] == "tiny@1.0.10");
 
