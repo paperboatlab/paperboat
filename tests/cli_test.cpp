@@ -11994,17 +11994,17 @@ TEST_CASE("toolkit list: with no index ever fetched, base and the toolkits insta
 
 namespace {
 
-// A subscriber of our own on the test's daemon: every packages.* event it hears, in order.
+// A subscriber of our own on the test's daemon: every packages.* event it hears (or the others asked for), in order.
 struct Listener {
   std::mutex m;
   std::vector<json> events;
   std::thread t;
-  explicit Listener(const fs::path& socket) {
+  explicit Listener(const fs::path& socket, const std::string& to = "packages.") {
     auto c = std::make_shared<ControlClient>(socket, false);
     c->call("subscribe");
-    t = std::thread([this, c] {
-      c->on_event = [this](const json& e) {
-        if (e.value("event", "").starts_with("packages.")) {
+    t = std::thread([this, c, to] {
+      c->on_event = [this, to](const json& e) {
+        if (e.value("event", "").starts_with(to)) {
           std::lock_guard lock(m);
           events.push_back(e);
         }
@@ -13027,6 +13027,78 @@ TEST_CASE("paperboat list: what a manifest says is short, plain text", "[cli][li
   CHECK(odd["alias"] == json::array({"rs", "a", "b", "c", "d", "e", "f", "g"}));
   CHECK(row_of(rows, "block:odd/<b>bold</b>")["label"] == "<b>bold</b>");  // shown as it is written: text, never markup
   CHECK(row_of(rows, "block:odd/two\nlines").is_null());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("list.changed: a subscriber hears when the list has other rows, and only then", "[cli][list][package-events]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), remote = index_folder("remote");
+  const auto publish_index = [&](const std::string& what) {
+    for (std::vector<std::string> args : {std::vector<std::string>{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", what}}) {
+      args.insert(args.begin(), {"git", "-C", remote.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+      REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+    }
+  };
+  list_entry(remote, "bench", "1.0.0", git_addon("toolkit", "bench"));
+  publish_index("one");
+  const fs::path tools = package_folder("tools", kRuntime + example_addon("pole"));
+  example_in(tools, "pole", "Pole");
+  // no daemon: none is started for it
+  REQUIRE(cli({"package", "install", "--from", tools.string()}, data).ok());
+  CHECK_FALSE(fs::exists(kHome / "run" / "control.sock"));
+  REQUIRE(cli({"package", "remove", "tools"}, data).ok());
+
+  REQUIRE(cli({"runtime", "list", "--json"}, data, {{"PAPERBOAT_BACKENDS", "native"}}).ok());  // starts it
+  Listener l(kHome / "run" / "control.sock", "list.");
+  const auto heard = [&](std::vector<std::string> args) {
+    const auto r = cli(std::move(args), data);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK(l.next() == json{{"event", "list.changed"}});
+  };
+  heard({"package", "install", "--from", tools.string()});
+  CHECK(row_of(rows_of(data), "example:tools/pole")["installed"] == true);
+  cli({"package", "install", "--from", tools.string()}, data);  // refused: it is here
+  cli({"package", "remove", "tools", "--dry-run"}, data);
+  cli({"package", "remove", "not-here"}, data);
+  CHECK(l.quiet());
+  heard({"package", "remove", "tools"});
+
+  // an app from a folder is in no package, so packages.changed never says it
+  const fs::path app = kHome / "my-app";
+  put(app / "app.toml", "name = \"mine\"\nlabel = \"Mine\"\ndescription = \"My own.\"\nlaunch = \"serve\"\nport = 27264\n");
+  put(app / "serve", "#!/bin/sh\n");
+  fs::permissions(app / "serve", fs::perms::owner_all);
+  heard({"app", "install", "mine", "--from", app.string()});
+  heard({"app", "uninstall", "mine"});
+
+  // an index: added; fetched again with nothing new; with something new, by a search that finds the copy an hour old
+  const fs::path stamp = kHome / "cache" / "indexes" / "remote" / ".paperboat-fetched";
+  const auto an_hour_old = [&] { fs::last_write_time(stamp, fs::file_time_type::clock::now() - std::chrono::hours(2)); };
+  heard({"index", "add", "remote", "file://" + remote.string()});
+  CHECK(cli({"index", "update"}, data).ok());
+  an_hour_old();
+  CHECK(cli({"package", "search", "--json"}, data).ok());
+  CHECK(l.quiet());
+  list_entry(remote, "arm", "1.0.0", git_addon("toolkit", "arm"));
+  publish_index("two");
+  an_hour_old();
+  heard({"package", "search", "--json"});
+  CHECK(row_of(rows_of(data), "package:arm")["installed"] == false);
+
+  // a hub on the list changes no row; the package that only it brought goes with it
+  const fs::path hub = a_hub("hub-event"), rig = hub / "packages" / "rig";
+  put(rig / "paperboat-package.toml", "paperboat-package = 1\n[package]\nname = \"rig\"\nversion = \"1.0.0\"\n" + example_addon("pole"));
+  example_in(rig, "pole", "Pole");
+  CHECK(cli({"hub", "add", hub.string()}, data).ok());
+  CHECK(l.quiet());
+  heard({"package", "install", "--from", rig.string(), "--hub", hub.string()});
+  heard({"hub", "remove", "h1", "--yes"});
+  CHECK(row_of(rows_of(data), "example:rig/pole").is_null());
+
+  heard({"index", "remove", "remote"});
+  CHECK(l.quiet());
+  CHECK(cli({"daemon", "stop"}, data).ok());
   fs::remove_all(kHome);
 }
 

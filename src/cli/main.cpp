@@ -300,6 +300,11 @@ std::vector<toml::table> entries(const toml::table& t, const char* key) {
 
 // ── installed apps: <home>/apps/<app> (the release, or a link to a checkout) and <home>/apps/<app>.toml ──
 
+// Whether this command wrote something `paperboat list` is made of; each place that writes one calls list_touched(), and
+// report_list() tells the open apps at the command's end.
+bool g_list_touched = false;
+void list_touched() { g_list_touched = true; }
+
 fs::path app_dir(const std::string& app) { return paths::home() / "apps" / app; }
 fs::path app_marker(const std::string& app) { return paths::home() / "apps" / (app + ".toml"); }
 
@@ -1407,6 +1412,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   const bool shaped = array ? out.is_array() && std::ranges::all_of(out, [](const json& x) { return x.is_object(); }) : out.is_object();
   if (!shaped && status != 404) return failed(false, now + 300, true, false);
   put_json(kept, out);  // a 404 is kept too ("null"): the repo has no releases
+  list_touched();       // an app that isn't here may have its first release for this computer
   ask = r.etag.empty() ? json::object() : json{{"etag", r.etag}};
   put_json(ask_file, ask);
   fs::remove(all_file, ec);  // GitHub answered
@@ -2249,6 +2255,7 @@ void write_marker(const std::string& app, const std::string& version, const std:
   toml::table t{{"version", version}};
   if (!from.empty()) t.insert("from", from);
   std::ofstream(app_marker(app)) << t << "\n";
+  list_touched();
 }
 
 // Where an installed app came from (P9; the Launcher's line under its card): `source` is index (its package from an
@@ -2796,6 +2803,7 @@ void remove_app(const std::string& app) {
   std::error_code ec;
   fs::remove_all(app_dir(app), ec);  // a link to a checkout: only the link goes
   fs::remove(app_marker(app), ec);
+  list_touched();
   fs::remove(desktop_entry(app), ec);
 }
 
@@ -3177,6 +3185,7 @@ fs::path examples_root(bool refresh, bool fetch = true) {
     test_hold("examples-unpacked");
     fs::remove_all(kept, ec);
     fs::rename(fresh, kept);
+    list_touched();
   } catch (const std::exception& e) {
     if (!fs::is_directory(kept, ec))
       throw say("paperboat.msg.examples-unfetched", {{"error", e.what()}});
@@ -5018,6 +5027,7 @@ void save_all(const State& s) {
          }()
       << "\n";
   write_whole(state_file(), out.str());
+  list_touched();
 }
 
 std::vector<toml::table> load_state() { return load_all().addons; }
@@ -6705,6 +6715,7 @@ void save_user_indexes(const std::vector<IndexSource>& all) {
   fs::create_directories(user_indexes_file().parent_path());
   std::ofstream(user_indexes_file()) << "# Your Paperboat indexes (paperboat index add|remove). The platform's own are in its indexes.toml.\n\n"
                                      << (arr.empty() ? toml::table{} : toml::table{{"index", arr}}) << "\n";
+  list_touched();
 }
 
 bool git_index(const std::string& source) {
@@ -6868,6 +6879,7 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
       fs::remove(silent, ec);
       test_hold("index-swap");
       fs::rename(fresh, dir);
+      list_touched();
     } catch (...) {
       fs::remove_all(fresh, ec);
       throw;
@@ -9832,6 +9844,7 @@ int paperboat_channel(Args& a) {
     if (want != "release" && want != "beta" && want != "dev") throw say("paperboat.msg.bad-channel", {}, 2);
     fs::create_directories(config_file().parent_path());
     std::ofstream(config_file()) << "channel = \"" << want << "\"\n";
+    list_touched();  // which apps have a release to install
   }
   if (a.json_out) return print_json({{"channel", channel()}}), 0;
   std::cout << channel() << "\n";
@@ -10494,6 +10507,31 @@ void report_refusal(Args& a, const std::string& why) {
   tell_daemon(a, "packages.failed", {{"package", subject}, {"why", why}, {"command", a.cmd->name}, {"from", started_from()}});
 }
 
+// list.changed: the rows of `paperboat list` are other ones than those last told, so every open app asks for them again.
+// Told at the end of a command that wrote something they are made of (list_touched()), a refused or failed one too, and
+// only when they differ: an index fetched again that is the same is no news.
+void report_list(Args& a) {
+  if (!g_list_touched) return;
+  std::ostringstream unsaid;  // what the list warns about isn't this command's to say
+  std::streambuf* const err = std::cerr.rdbuf(unsaid.rdbuf());
+  try {
+    ControlClient c(a.socket(), false);  // none runs: no app is listening
+    c.timeout(2000);
+    index_apps_read() = {};  // read before this command changed the indexes, maybe
+    const std::string now = std::to_string(std::hash<std::string>{}(list_rows().dump()));
+    const fs::path told = paths::home() / "cache" / "list.told";
+    std::ifstream in(told);
+    std::string last;
+    std::getline(in, last);
+    if (last != now) {
+      c.call("list.changed");
+      write_whole(told, now + "\n");
+    }
+  } catch (const std::exception&) {  // as tell_daemon: nothing changes for the command
+  }
+  std::cerr.rdbuf(err);
+}
+
 // Runs a command that can change packages and tells paperboatd what it did: packages.changed when the record differs
 // afterwards, packages.failed when an install, update or remove was refused or rolled back (the record as it was).
 int with_report(Args& a, const Handler& run) {
@@ -11022,6 +11060,10 @@ int main(int argc, char** argv) {
       return paperboat_help(a);
     }
     refuse_unknown_flags(a);
+    const struct Telling {
+      Args& a;
+      ~Telling() { report_list(a); }
+    } telling{a};
     if (const auto offered = component_package_offer(a)) return *offered;
     if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
     const auto it = handlers().find(a.cmd->id);
