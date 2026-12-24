@@ -1,105 +1,202 @@
 # Results in Python and C++
 
-A results file, `.pbr`, holds a run: its signals, events, parameters, log, and what made it. It is the `results` kind of the Paperboat container, a zip of plain text whose parts read the same unzipped in a folder. The specs are [docs/pbr/container.md](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/container.md) and [docs/pbr/results.md](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/results.md).
+A script of yours can keep its run in a results file, `.pbr`, as the apps do. The file then has the signals with their units, the parameters and the script itself, opens in an app, and can be compared with other runs. This page shows how to write, read and change one. What a results file is good for stands in [[concepts/results|Results files]].
 
-A results file opens in the app that wrote it (its manifest's `origin.app`), else in the app you are in. The Launcher, handed a `.pbr`, does the same: a script's results (`origin.app = "script"`) open in Julix, else the first installed app that has `pbr` in its `views` ([Configuration files](config.md)); with none installed, it says so. The details are in [docs/apps.md](https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md).
+In Python the library is `paperboat.results`. Every Python session of Paperboat has it. For the `python3` of your computer, say where it is:
 
-Python reads and writes it with `paperboat.results`, and any container with `paperboat.pbr`. Both use only the standard library, and they are on the Python runtime's path (`runtimes/python/lib/paperboat`), so every session imports them with nothing to install. Every double is written in the container's one spelling, so a run written here has the same bytes, and the same hashes, as the same run written by Simplicial, Julix or the kit.
+```sh
+export PYTHONPATH=/usr/share/paperboat/runtimes/python/lib
+```
 
 ## Write a run
+
+The script `step.py` calculates how a motor starts at 1 V, and saves the speed:
 
 ```python
 import paperboat.results as results
 
-results.save("runs/step.pbr",
-             {"t": [0.0, 0.5, 1.0], "x": [1.0, 0.5, 0.25]},   # one table, "main": t first
-             units={"x": "m"}, title="Step", description="A first try.")
+J, k, R = 0.0023, 0.042, 8.4   # inertia, torque constant, resistance
+u, dt = 1.0, 0.1               # 1 V, a step of 0.1 s
+
+t, w = [0.0], [0.0]
+for i in range(1, 501):
+    w.append(w[-1] + dt * k * (u - k * w[-1]) / (J * R))
+    t.append(i * dt)
+
+results.save("runs/step.pbr", {"t": t, "w": w},
+             units={"w": "rad/s"}, title="Motor at 1 V")
 ```
 
-`save` writes a script's run: `origin.app` is `script` and `engine_version` names Python's version; `[environment]` is this machine. For more, give the manifest as the spec has it (its `[origin]`, `[[source]]`, `[[component]]`, `[[seed]]`, `[results]` with its tables, signals and views) and let the writer add what it computes (each table's `part` and `rows`, every part's size and hash):
+The first list is the time, `t`. Every other list is a signal with that name.
+
+![[motor-1v.csv]]
+
+*The speed that `runs/step.pbr` holds. After 50 seconds the motor turns at 23.6 rad/s.*
+
+In a terminal you see what the file has:
+
+```text
+$ paperboat pbr inspect runs/step.pbr
+runs/step.pbr: Paperboat results (results 1.0, container 1.0), complete, zip, 6293 bytes
+title: Motor at 1 V
+created: 2026-12-24T22:25:28Z by script
+
+PART             TYPE      ROLE   BYTES  HASH
+tables/main.csv  text/csv  table  14099  ok
+```
+
+Double-click the file, and it opens in Julix, or in the first of your apps that shows results if you don't have Julix. A file that an app wrote opens in that app.
+
+## Say more about the run
+
+A month later you want to know which motor this was. `save` takes that as well:
 
 ```python
-manifest = {
-    "origin": {"app": "script", "engine_version": "python 3.12"},
-    "results": {
-        "run": {"status": "finished", "start": 0, "stop": 1},
-        "table": [{"id": "main", "kind": "variable"}],
-        "signal": [{"id": "x", "table": "main", "unit": "m"},
-                   {"id": "pos", "table": "main", "unit": "m", "shape": [3]}],
-    },
+results.save("runs/step.pbr", {"t": t, "w": w},
+             units={"w": "rad/s"}, title="Motor at 1 V",
+             parameters=[{"kind": "parameter", "name": "J", "value": J, "unit": "kg.m2"},
+                         {"kind": "parameter", "name": "u", "value": u, "unit": "V"}],
+             events=[{"t": 10.9, "kind": "crossing", "name": "w > 15"}],
+             sources=[{"path": "step.py", "text": open("step.py").read(), "role": "script"}])
+```
+
+| Argument | What it keeps |
+| --- | --- |
+| `title`, `description` | What the run is, in a few words |
+| `units` | The unit of each signal |
+| `parameters` | The values that the run was made with |
+| `events` | What happened at one moment |
+| `sources` | A copy of what made the run. Larger files are only listed, with their checksum |
+| `log` | Messages, each with `level`, `source` and `text` |
+
+Everything else goes into a *manifest*, a dictionary with the keys of the [specification](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/results.md). Use one to describe a signal, to have several tables, or for a signal that is a vector:
+
+```python
+manifest = {"results": {
+    "table":  [{"id": "main", "kind": "variable"}],
+    "signal": [{"id": "w", "table": "main", "unit": "rad/s", "description": "Speed"},
+               {"id": "pos", "table": "main", "unit": "m", "shape": [3]}],
+}}
+columns = {"t": [0.0], "w": [0.0], "pos[1]": [0.0], "pos[2]": [0.0], "pos[3]": [1.0]}
+results.save("runs/arm.pbr", {"main": columns}, manifest)
+```
+
+- A signal holds numbers (`f64`), whole numbers (`i64`), `bool` or `text`. Without a word from you, the library takes the type from the values.
+- `None` is a missing value.
+- Copies of sources may have 8 MiB together. What is larger, or not plain text, is listed only.
+
+> [!warning] Keep passwords out
+> The Python library writes the log and the parameters as you give them. Don't put a password or a key there, or into a script that you list under `sources`.
+
+## Write while it runs
+
+A long run should not be lost if the script stops halfway. `ResultsWriter` writes row by row:
+
+```python
+writer = results.ResultsWriter("runs/live.pbr", {
+    "title": "Motor at 1 V, as it runs",
+    "results": {"table": [{"id": "main", "kind": "variable"}],
+                "signal": [{"id": "w", "table": "main", "unit": "rad/s"}]}})
+rows = writer.open_table("main", ["t", "w"])
+for t, w in simulate():
+    rows.append([t, w])
+    rows.flush()
+writer.close()
+```
+
+Until `close`, the rows are in the folder `runs/.live.pbr.writing`. If the script breaks off, the folder stays. It opens like a results file that ends at its last whole row:
+
+```text
+$ paperboat pbr inspect runs/.live.pbr.writing
+runs/.live.pbr.writing: Paperboat results (results 1.0, container 1.0), stopped, folder, …
+title: Motor at 1 V, as it runs
+```
+
+The next run refuses to start while that folder is there, so that nothing is overwritten. Keep it under another name or delete it.
+
+## Read a file
+
+```python
+r = results.load("runs/step.pbr")
+w = r["w"]
+print(w.unit, len(w), w.t[-1], round(w.value[-1], 2))
+```
+
+```text
+rad/s 501 50.0 23.57
+```
+
+| You write | You get |
+| --- | --- |
+| `r["w"].t`, `.value`, `.unit` | A signal: times, values, unit |
+| `r.columns("main")` | A table as a dictionary of lists |
+| `r.title`, `r.parameters`, `r.events`, `r.log`, `r.sources` | What else was saved |
+| `r.check()` | Whether each part is as it was written: `ok`, `wrong` or `unchecked` |
+| `r.to_pandas("main")` | A DataFrame, if pandas is installed |
+
+`load` reads everything at once. For a file that is too big for that, `results.open(path)` gives the rows one after the other, with `r.rows("main")`.
+
+## Change a file
+
+`rewrite` gives a file another title, description or view, and leaves everything else as it was, also parts that this library doesn't know:
+
+```python
+results.rewrite("runs/step.pbr", "runs/step.pbr", description="One volt from standstill.")
+```
+
+## Read and write in C++
+
+The package `paperboat-devel` has the library and its headers. It is on the [page of releases](https://github.com/paperboatlab/paperboat/releases), beside the installers. This program reads the file from above:
+
+```cpp
+#include <iostream>
+#include <paperboat/pbr/results.hpp>
+
+int main() {
+  const auto run = paperboat::pbr::Results::open("runs/step.pbr");
+  const auto w = run.series("w");
+  std::cout << w.t.size() << " rows, " << std::get<double>(w.value.back()[0])
+            << " rad/s after " << w.t.back() << " s\n";
 }
-results.save("runs/step.pbr", {"main": {"t": [0.0], "x": [1.0],
-                                        "pos[1]": [0.0], "pos[2]": [0.0], "pos[3]": [1.0]}},
-             manifest,
-             sources=[{"path": "step.py", "text": open("step.py").read(), "role": "script"}],
-             events=[{"t": 1.0, "kind": "stop", "name": "stop"}],
-             parameters=[{"kind": "parameter", "name": "k", "value": 2.5}],
-             log=[{"wall": "2026-12-09T14:42:07Z", "level": "info", "source": "run", "text": "started"}])
 ```
 
-A column's type is its signal's (`f64`, `i64`, `bool`, `text`); a column no signal names gets one, `f64` unless its values are all booleans or all text. `None` is a missing cell. A source is copied under `sources/` when it is plain text, up to 8 MiB in all (`ResultsWriter(..., copy_limit=...)`); past that, or binary, it is listed by its hash and size only.
-
-## A run as it goes
-
-```python
-w = results.ResultsWriter("runs/live.pbr", manifest)
-rows = w.open_table("main", ["t", "x"])
-for t, x in simulate():
-    rows.append([t, x])
-    rows.flush()                      # what a crash leaves can be read up to here
-w.close()                             # the manifest completed, the zip made and renamed in one step
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(read CXX)
+find_package(paperboat REQUIRED)
+add_executable(read read.cpp)
+target_link_libraries(read PRIVATE paperboat::pbr)
 ```
 
-While it writes, the file is the folder `runs/.live.pbr.writing/`, its manifest saying `state = "writing"`. A crash leaves that folder, which reads as a results file stopped at its last whole row. A new writer refuses to start while it is there: open it, or remove it. `close(form="folder")` leaves the folder form instead of the zip.
-
-## Read one
-
-```python
-r = results.load("runs/step.pbr")     # a zip or a folder: every table read, the file closed
-r["x"].t, r["x"].value, r["x"].unit   # a signal: a vector's or matrix's value is a tuple a row
-r.columns("main")                     # {"t": [...], "x": [...]}
-r.title, r.origin, r.run, r.solver, r.views, r.sources, r.parameters, r.events, r.log
-r.check()                             # each part's hash: "ok", "wrong" or "unchecked"
-r.unknown                             # what a newer writer added: kept, and counted
-r.to_pandas("main")                   # a DataFrame indexed by t, when pandas is installed
+```text
+501 rows, 23.5669 rad/s after 50 s
 ```
 
-`results.open(path)` reads only what is asked, row by row (`r.rows("main")`), for a file too big to hold; close it, or use it in a `with`. A file of another kind, or of results 2.0, raises `PbrError`: open it with `paperboat.pbr`, as a container.
+`ResultsWriter` writes in C++ as it does in Python. It also takes what looks like a key, a token or a password out of the log and the parameters.
 
-## Change one
+## Files of another kind
 
-`results.rewrite(source, target, title=..., description=..., views=..., add_view=...)` writes a file again (`target` may be `source`) and keeps every part, key and column it doesn't know as it was: a file from a newer Simplicial loses nothing. `paperboat.pbr.rewrite` does the same for any container, with an `edit(manifest)` function and parts to replace.
-
-## Any container
+Results are one kind of *container*. Others, such as a sketch, are built in the same way: a zip of plain text with a manifest. `paperboat.pbr` opens any of them, and writes them too:
 
 ```python
 from paperboat import pbr
 
-with pbr.open("shot.pbr") as c:       # pbr.Refused, with its reason, for what a reader refuses
-    c.kind, c.opens, c.manifest, c.parts
-    c.read("scene.toml")
+with pbr.open("runs/step.pbr") as c:
+    print(c.kind, list(c.parts))
     header, rows = c.csv("tables/main.csv")
-
-w = pbr.Writer("out.pbr", {"kind": "sketch", "kind_version": "1.0", "created": now, "origin": {"app": "script"}})
-w.add("strokes.ndjson", text, type="application/x-ndjson", role="strokes")
-w.close()
 ```
 
-`pbr.format_double` and `pbr.parse_double` are the number spelling; `pbr.dump_manifest` is the canonical manifest.
-
-## The conformance fixtures
-
-The library is held to the fixtures every library is held to, byte for byte: every `read/` case reads to its expected values (each double by its bits) and every `write/` case writes each part's exact bytes. `tests/python` runs them over `tests/pbr`, a copy of `docs/pbr/conformance` at the commit in `tests/pbr/PIN`, which CI checks (`scripts/pbr-fixtures.py pin-check tests/pbr`):
-
-```sh
-python3 -m unittest discover -s tests/python
-scripts/pbr-fixtures.py pin tests/pbr <commit> --repo .     # take newer fixtures
+```text
+results ['events.csv', 'parameters.csv', 'sources/step.py', 'tables/main.csv']
 ```
 
-## Results files in C++
+## Write a library for another language
 
-The C++ library is `paperboat::pbr`: its headers are `include/paperboat/pbr/pbr.hpp` (any container) and `results.hpp` (the results kind), its source `src/pbr`. It ships in `paperboat-devel`, so `find_package(paperboat)` gives the target `paperboat::pbr`; Simplicial builds the same folder at a paperboat commit. It reads its kinds from the kinds registry, `docs/pbr/kinds/<kind>.toml` (installed to `share/paperboat/pbr/kinds/`), built into the library so it works alone. `tests/pbr_test.cpp` holds it to `docs/pbr/conformance` itself, byte for byte, in CI's `linux` job.
+The [specification of the container](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/container.md) and that of [results](https://github.com/paperboatlab/paperboat/blob/main/docs/pbr/results.md) say all that a reader and a writer must do. In `docs/pbr/conformance` are files to test yours with: some to read, with the values that must come out, and some to write, byte for byte. Numbers are written in one way only, so the same run gives the same bytes in every language.
 
 ## See also
 
-- [Develop](index.md)
+- **Topics:** [[guides/terminal/check-results|Work with results files]]
+- **Concepts:** [[concepts/results|Results files]]
+- **Reference:** [[reference/commands/results|Commands for results]], [[reference/formats#pbr|File formats]]
+- **For developers:** [[develop/building|Build from source]]
