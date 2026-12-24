@@ -379,7 +379,7 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   await expect(page.getByRole('listbox', {name: 'Installed'}).getByRole('option')).toHaveCount(3);
   await expect(page.getByRole('listbox', {name: 'Installed'})).toContainText('jl');
   // a station's mark is whole: of a text the kit's list would show two letters
-  await expect(page.locator('.item-row', {hasText: '02-cart-pole'}).locator('.item-mark')).toHaveText('C++');
+  await expect(page.locator('.item-row', {hasText: '02-cart-pole'}).locator('.item-mark')).toHaveText('c++');
   await expect(page.getByRole('button', {name: 'Fetch examples'})).toHaveCount(0); // examples open from each app's Ctrl+K
   // a station's language, by the name its runtime's manifest gives (paperboat#164)
   await page.locator('.item-row', {hasText: 'pendulum'}).click();
@@ -439,14 +439,14 @@ test('stations and runtimes from the keyboard alone: one Tab stop a list, the ar
   await page.keyboard.press('Tab'); // out of the list, whatever it holds
   await expect(page.locator('.item-row:focus-within')).toHaveCount(0);
 
-  // an engine made up, in the list alone: omc has a Download key, and its pull is held back and never made
+  // an engine made up, in the list alone: omc has a Download key
   writeFileSync(
     join(slowDir, 'engine'),
     'import json, sys\nd = json.load(sys.stdin)\nd["order"] = ["podman", *d["order"]]\n' +
       'for r in d["runtimes"]:\n    if r["name"] == "omc": r["backends"]["podman"] = {"usable": True, "ready": False}\n' +
       'print(json.dumps(d))\n',
   );
-  await page.keyboard.press('Alt+3');
+  await page.keyboard.press('Alt+4');
   const names = page.getByRole('region', {name: 'Runtimes'}).locator('.item-row b');
   const omc = page.locator('.item-row', {hasText: 'omc'});
   await expect(omc.getByRole('button', {name: 'Download'})).toBeVisible();
@@ -460,13 +460,10 @@ test('stations and runtimes from the keyboard alone: one Tab stop a list, the ar
   await page.keyboard.press('Home');
   for (let i = 0; i < all.indexOf('omc'); i++) await page.keyboard.press('ArrowDown');
   await expect(detail).toContainText('omc');
-  slow('runtime pull', 3);
   await page.keyboard.press('ArrowRight');
   await expect(omc.getByRole('button', {name: 'Download'})).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(omc.getByRole('button', {name: 'Downloading…'})).toHaveAttribute('aria-busy', 'true');
-  slow('runtime pull', null);
-  await expect(omc.getByRole('button', {name: 'Download', exact: true})).toBeVisible({timeout: 15_000});
+  await page.keyboard.press('ArrowLeft');
+  await focused('omc');
   rmSync(join(slowDir, 'engine'));
   await page.keyboard.press('Alt+1');
 });
@@ -842,7 +839,7 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   );
   await page.evaluate(() => dispatchEvent(new Event('focus')));
   slow('runtime pull', 3);
-  await omc.getByRole('button', {name: 'Download'}).click();
+  await omc.getByRole('button', {name: 'Download'}).press('Enter');
   await expect(omc.getByRole('button', {name: 'Downloading…'})).toHaveAttribute('aria-busy', 'true');
   await expect(omc.locator('.spinner')).toBeVisible();
   slow('runtime pull', null);

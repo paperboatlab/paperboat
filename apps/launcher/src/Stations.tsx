@@ -193,7 +193,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                       onChoose={(_, id) => setPick(id)}
                       items={rows.map(x => ({
                         id: rowKey(x),
-                        mark: <>{stationLanguage(x.language).mark}</>, // a node: of a text the list shows two letters, and C++ has three
+                        mark: <>{stationLanguage(x.language).mark}</>, // a node: of a text the list shows two letters, and c++ has three
                         name: x.name,
                         sub: x.relPath ?? x.description,
                         end: (session(x) || serving(x)) && (

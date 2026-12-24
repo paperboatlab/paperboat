@@ -55,6 +55,7 @@ html[data-window="darwin"] .launcher-logo { margin-left: calc(80px - var(--space
 .main { display: grid; grid-template-columns: 312px 1fr; min-height: 0; }
 .main > .panel:first-child { background: none; border-color: transparent; border-radius: 0; }  /* the list is the frame */
 .main > .panel:first-child .item-list { --item-pad: var(--space-2); }  /* Runtimes and Stations: a page's own list, its rows roomier than a dialog's */
+.main > .panel:first-child .pb-items-end:has(> .pill) { align-self: flex-start; }  /* "1 running" stands beside the name, not between its two lines */
 .main > .panel:first-child .backends { border-color: transparent; }
 
 /* panels */
