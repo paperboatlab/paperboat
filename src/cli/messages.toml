@@ -747,7 +747,7 @@ fix = "Check with paperboat runtime ps."
 id = "paperboat.msg.cant-write-kept"
 title = "can't write {path}: {error}; the file stays as it was"
 params = { path = "the file", error = "why" }
-meaning = "The settings couldn't be written; the file wasn't changed."
+meaning = "A file couldn't be written; the one that was there wasn't changed."
 fix = "Check that the folder is writable and there is room on the disk."
 
 [[message]]
@@ -1029,13 +1029,6 @@ title = "{file} can't be read ({error}): fix or remove it"
 params = { file = "the file", error = "why" }
 meaning = "A file Paperboat keeps (what is installed, your indexes) isn't one it can read."
 fix = "Fix it where the error says, or remove it: Paperboat starts afresh."
-
-[[message]]
-id = "paperboat.msg.write-failed"
-title = "could not write {file}"
-params = { file = "the file" }
-meaning = "A file couldn't be written."
-fix = "Check that the folder is writable and there is room on the disk."
 
 [[message]]
 id = "paperboat.msg.cant-remove"
@@ -1917,6 +1910,13 @@ title = "{runtime} can't run here, as {why}"
 params = { runtime = "the runtime and the version its app pins", why = "what is missing, or installed but not running, and what to start or install" }
 meaning = "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. On a Mac a session or a station runs only natively, as a container's socket doesn't cross the VM. paperboatd's log says why each backend can't."
 fix = "Do what the message says: start the engine that is installed, or install podman, or the runtime's own program. Then try again."
+
+[[message]]
+id = "paperboat.msg.not-on-path"
+title = "paperboatd didn't find {program} on its PATH: run `paperboat daemon stop`, then try again"
+params = { program = "the program podman needs (pasta, newuidmap)" }
+meaning = "podman needs a program that isn't on paperboatd's PATH. paperboatd keeps the PATH of whatever first started it, such as a build script or an editor's task."
+fix = "Run paperboat daemon stop, which ends what runs in it, then your command again from a terminal. If it says the same, install the program."
 
 [[message]]
 id = "paperboat.msg.runtimes-running"

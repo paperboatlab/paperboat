@@ -487,6 +487,10 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
   throw said::error("paperboat.msg.unknown-op", {{"op", op}});
 }
 
+// A request is one line. A client whose line passes this is dropped: one with no end grew paperboatd's memory without
+// bound (#199). What the CLI and the apps send is far under it.
+constexpr std::size_t kLongestLine = std::size_t{1} << 20;
+
 void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daemon_id) {
   std::string buf;
   char chunk[16384];
@@ -513,6 +517,9 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
       } catch (const NoBackend& e) {  // one sentence for every app; each backend's reason in the log
         log("no backend can run " + e.runtime + ": " + e.detail);
         c->send({{"id", id}, {"ok", false}, {"error", said::words("paperboat.msg.no-backend", {{"runtime", e.runtime}, {"why", e.why()}})}, {"msg", "paperboat.msg.no-backend"}});
+      } catch (const NotOnPath& e) {  // the same sentence for every app; the engine's words in the log
+        log(e.detail);
+        c->send({{"id", id}, {"ok", false}, {"error", said::words("paperboat.msg.not-on-path", {{"program", e.program}})}, {"msg", "paperboat.msg.not-on-path"}});
       } catch (const said::Said& e) {  // its own words: the id beside them (the CLI passes it on as msg)
         json no = {{"id", id}, {"ok", false}, {"error", e.what()}};
         if (!e.id.empty()) no["msg"] = e.id;
@@ -522,6 +529,10 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
       }
       --g_in_flight;
       g_last_activity = now_s();
+    }
+    if (buf.size() > kLongestLine) {
+      log("a client's request line passes 1 MiB: the client is dropped");
+      break;
     }
   }
   m.drop_client(c->id);  // a client that goes away releases what it held

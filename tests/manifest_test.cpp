@@ -238,6 +238,22 @@ TEST_CASE("the build image is an exec-only runtime, container only, and offered 
   CHECK(m.mounts_only == std::vector<std::string>{"project", "work"});
 }
 
+// The signer is checked in CI for a manifest that names one, and passed over for one that doesn't
+// (scripts/check_runtime_signers.py): an image of ours must not be passed over (pb#208, Julia's, Python's and omc's to come)
+TEST_CASE("a shipped image of ours names its signer and issuer (pb#208)", "[catalog]") {
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  int ours = 0;
+  for (const Manifest& m : c.all()) {
+    if (!m.image_ref.starts_with("ghcr.io/paperboatlab/")) continue;
+    INFO(m.name);
+    ++ours;
+    CHECK_FALSE(m.image_signer.empty());
+    CHECK(m.image_issuer == "https://token.actions.githubusercontent.com");  // where our workflow's signatures come from
+  }
+  CHECK(ours > 0);  // the build image at least
+}
+
 // The build image's build-module.sh (paperboat#452): beside the module, the web part of each toolkit it links that has
 // one (the image bundles it at <SDK>/toolkits/<name>/web-dist/), in <out>/web-parts/<name>/, for `module build` to put
 // in the paperboat home. Here CMake is a stand-in that writes the module and its record.

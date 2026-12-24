@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <optional>
 #include <poll.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -39,6 +40,30 @@ void signal_handler(int sig) {
     kill(-pgid, sig);
   }
 }
+
+// This process's SIGINT and SIGTERM passed to a child's group while this lives; the handlers it found are put back.
+// The handlers are the process's: one at a time.
+class SignalsTo {
+ public:
+  explicit SignalsTo(pid_t pgid) {
+    g_active_child_pgid.store(pgid);
+    struct sigaction forward{};
+    forward.sa_handler = signal_handler;
+    sigemptyset(&forward.sa_mask);
+    sigaction(SIGINT, &forward, &int_);
+    sigaction(SIGTERM, &forward, &term_);
+  }
+  ~SignalsTo() {
+    g_active_child_pgid.store(0);
+    sigaction(SIGINT, &int_, nullptr);
+    sigaction(SIGTERM, &term_, nullptr);
+  }
+  SignalsTo(const SignalsTo&) = delete;
+  SignalsTo& operator=(const SignalsTo&) = delete;
+
+ private:
+  struct sigaction int_{}, term_{};
+};
 
 using Env = std::vector<std::pair<std::string, std::string>>;
 
@@ -304,21 +329,16 @@ int ProcessRunner::run_stream(
     const fs::path& cwd,
     const Env& env,
     ProcessOutputCallback on_output,
-    std::stop_token stop) {
+    std::stop_token stop,
+    bool forward_signals) {
   if (args.empty()) return -1;
 
   Pipes pipes;
   pid_t pid = spawn_piped(args, cwd, env, {}, pipes);
   if (pid < 0) return -1;
 
-  g_active_child_pgid.store(pid);
-  struct sigaction sa_int{}, sa_term{}, old_int{}, old_term{};
-  sa_int.sa_handler = signal_handler;
-  sigemptyset(&sa_int.sa_mask);
-  sa_term.sa_handler = signal_handler;
-  sigemptyset(&sa_term.sa_mask);
-  sigaction(SIGINT, &sa_int, &old_int);
-  sigaction(SIGTERM, &sa_term, &old_term);
+  std::optional<SignalsTo> signals;
+  if (forward_signals) signals.emplace(pid);
 
   int status = 0;
   bool reaped = false;
@@ -353,13 +373,7 @@ int ProcessRunner::run_stream(
   kill_pgid(pid, SIGTERM, 1000);
 
   if (!reaped) reaped = waitpid(pid, &status, 0) == pid;
-  const int exit_code = reaped ? exit_code_of(status, -1) : -1;
-
-  g_active_child_pgid.store(0);
-  sigaction(SIGINT, &old_int, nullptr);
-  sigaction(SIGTERM, &old_term, nullptr);
-
-  return exit_code;
+  return reaped ? exit_code_of(status, -1) : -1;
 }
 
 int ProcessRunner::spawn_on(const std::vector<std::string>& args, int fd) {

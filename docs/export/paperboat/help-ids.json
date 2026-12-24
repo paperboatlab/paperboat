@@ -724,11 +724,6 @@
       "title": "{file} can't be read ({error}): fix or remove it"
     },
     {
-      "id": "paperboat.msg.write-failed",
-      "kind": "message",
-      "title": "could not write {file}"
-    },
-    {
       "id": "paperboat.msg.cant-remove",
       "kind": "message",
       "title": "could not remove {path}: {error}"
@@ -1352,6 +1347,11 @@
       "id": "paperboat.msg.no-backend",
       "kind": "message",
       "title": "{runtime} can't run here, as {why}"
+    },
+    {
+      "id": "paperboat.msg.not-on-path",
+      "kind": "message",
+      "title": "paperboatd didn't find {program} on its PATH: run `paperboat daemon stop`, then try again"
     },
     {
       "id": "paperboat.msg.runtimes-running",

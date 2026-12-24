@@ -1586,6 +1586,41 @@ TEST_CASE("daemon stop: paperboatd is gone in moments", "[cli]") {
   fs::remove_all(kHome);
 }
 
+#ifndef _WIN32
+// #199: a client that sent no newline grew paperboatd's memory without bound
+TEST_CASE("paperboatd drops a client whose request line passes 1 MiB, and serves the others", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, env).ok());  // starts it
+  const std::string sock = (kHome / "run" / "control.sock").string();
+  sockaddr_un sa{};
+  sa.sun_family = AF_UNIX;
+  REQUIRE(sock.size() < sizeof sa.sun_path);
+  std::memcpy(sa.sun_path, sock.c_str(), sock.size() + 1);
+  const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  REQUIRE(::connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  const timeval wait{10, 0};
+  ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+  const auto pipe_was = std::signal(SIGPIPE, SIG_IGN);  // it closes while the line is still being written
+  const std::string chunk(64 * 1024, 'x');
+  int error = 0;
+  for (int i = 0; i < 64 && !error; ++i)  // 4 MiB at most, never a newline
+    if (::write(fd, chunk.data(), chunk.size()) < 0) error = errno;
+  if (!error) {
+    char c = 0;
+    const ssize_t r = ::read(fd, &c, 1);
+    // a client that was kept gets nothing, and the read times out
+    if (r == 0) error = EPIPE;
+    else if (r < 0) error = errno;
+  }
+  CHECK((error == EPIPE || error == ECONNRESET));
+  ::close(fd);
+  std::signal(SIGPIPE, pipe_was);
+  CHECK(cli({"runtime", "list", "--json"}, {}, env).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+}
+#endif
+
 // A runtime that runs natively (a Mac's sessions and packages, pb#1; or PAPERBOAT_BACKENDS=native) has no image to pull:
 // `runtime pull` named the image as pulled, though nothing was fetched
 TEST_CASE("runtime pull: natively it says there is no image to pull", "[cli]") {
@@ -3583,6 +3618,34 @@ TEST_CASE("addon add runtime while paperboatd runs: the next command knows it, a
   REQUIRE(cli({"addon", "remove", "runtime", "latert"}).ok());
   CHECK_THAT(listed(), !ContainsSubstring("latert"));
   CHECK(cli({"daemon", "stop"}).ok());
+}
+
+// #752: the record was written through a stream checked before it was closed, so a disk that filled as the file was closed
+// left a cut record, and the command said it had worked
+TEST_CASE("installed.toml on a full disk: the record stays as it was, and the command says so", "[cli][addon]") {
+  handler_app("demo-kit");
+  const fs::path src = kHome / "src" / "full-disk", record = kHome / "packages" / "installed.toml";
+  fs::create_directories(src);
+  fs::remove(record);
+  REQUIRE(cli({"addon", "add", "demo-kit", src.string()}).ok());
+  // a few KiB of records: past what `ulimit -f 1` lets a process write, and less than a stream holds back until it is closed
+  {
+    std::ofstream more(record, std::ios::app);
+    for (int i = 0; i < 20; ++i)
+      more << "\n[[addon]]\nkind = 'demo-kit'\nname = 'kit-" << i << "'\nowner = 'loose'\nby = 'app demo'\nsource = '/nowhere/kit-" << i << "'\n";
+  }
+  const std::string before = slurp(record);
+  REQUIRE(before.size() > 1500);
+  const auto cut = cli_sh(R"(trap '' XFSZ; ulimit -f 1; exec "$1" addon remove demo-kit full-disk)");
+  INFO(cut.stdout_text << cut.stderr_text);
+  CHECK(cut.exit_code != 0);
+  CHECK_THAT(cut.stderr_text, ContainsSubstring("the file stays as it was"));
+  CHECK(slurp(record) == before);
+  for (const auto& e : fs::directory_iterator(record.parent_path())) CHECK(e.path().extension() != ".tmp");
+  REQUIRE(cli({"addon", "remove", "demo-kit", "full-disk"}).ok());  // with room again, it goes
+  CHECK(addons().size() == 20);
+  fs::remove(record);
+  remove_app("demo");
 }
 
 // ── doctor and the old words (pb#254) ──
@@ -7579,6 +7642,24 @@ TEST_CASE("hub files are written whole or not at all: a write that fails leaves 
   }
 }
 
+#ifdef PAPERBOAT_TEST_NO_FOLDER_SYNC
+// #752: the file is in place once it is renamed over the old one: a folder that can't be synced then is not a failed save
+TEST_CASE("a saved file is not said to have failed when its folder can't be synced afterwards", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("nofoldersync");
+  const std::vector<std::pair<std::string, std::string>> broken = {{"LD_PRELOAD", PAPERBOAT_TEST_NO_FOLDER_SYNC}};
+  const auto r = cli({"hub", "rename", h.id, "Pendulum"}, {}, broken);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["name"] == "Pendulum");
+  const auto set = cli({"settings", "set", R"({"scale": 1.5})"}, {}, broken);
+  INFO(set.stderr_text);
+  CHECK(set.ok());
+  CHECK(json::parse(cli({"settings"}).stdout_text)["scale"] == 1.5);
+  fs::remove(kHome / "settings.json");
+}
+#endif
+
 TEST_CASE("hub rename and config: a value is written as typed, or refused in words", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   struct Machine {  // the machine a log is written under, for every call below
@@ -7779,6 +7860,43 @@ TEST_CASE("a hub.toml that isn't strict TOML but Malachite reads is read, and sa
   CHECK(t["keep"].value_or(std::string()) == "90d");
   CHECK(t["packages"]["inherit_user"].value_or(true) == false);
   CHECK_FALSE(json::parse(cli({"hub", "show", "hlenient", "--json"}).stdout_text).contains("notice"));
+}
+
+TEST_CASE("hub list --no-counts reads no hub's files; a list or a hub that shows counts still has them", "[cli][hub-cli]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("counted", "Furuta Lab");
+  const HubFx other = make_hub("other", "Pendulum Bench");
+  put(h.dir / "fine.md", "x\n");
+  put(h.dir / "fine (conflicted copy).md", "x\n");
+
+  const auto quick = cli({"hub", "list", "--json", "--no-counts"});
+  INFO(quick.stderr_text);
+  REQUIRE(quick.ok());
+  const json q = json::parse(quick.stdout_text);
+  REQUIRE(q.size() == 2);
+  for (const auto& one : q) {
+    CHECK_FALSE(one.contains("notes"));
+    CHECK_FALSE(one.contains("conflicts"));
+    CHECK(one.contains("trusted"));  // what hub.toml and the list say is all there
+  }
+
+  const json full = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+  const json& counted = full[0]["id"] == h.id ? full[0] : full[1];
+  CHECK(counted["notes"] == 2);
+  CHECK(counted["conflicts"].size() == 1);
+  CHECK_THAT(cli({"hub", "list"}).stdout_text, ContainsSubstring("1 conflict copy"));
+
+  // one hub named: its counts are read, as before
+  CHECK(json::parse(cli({"hub", "show", h.id, "--json"}).stdout_text)["conflicts"].size() == 1);
+  const json removal = json::parse(cli({"hub", "remove", h.id, "--dry-run", "--json"}).stdout_text);
+  CHECK(removal["hub"]["notes"] == 2);
+  CHECK(removal["hub"]["conflicts"].size() == 1);
+  const json renamed = json::parse(cli({"hub", "rename", h.id, "Furuta Rig", "--json"}).stdout_text);
+  CHECK(renamed["notes"] == 2);
+  CHECK(renamed["conflicts"].size() == 1);
+  const json moved = json::parse(cli({"hub", "move", h.id, (h.base / "moved").string(), "--json"}).stdout_text);
+  CHECK(moved["notes"] == 2);
+  CHECK(moved["conflicts"].size() == 1);
 }
 
 TEST_CASE("a registered folder that is there and has no hub settings isn't a hub; one that is gone is missing", "[cli][hub-cli][hub-safe]") {
@@ -9828,7 +9946,7 @@ TEST_CASE("index files aren't left behind: a serial that can't be recorded says 
   fs::create_directories(serials);
   const auto r = cli({"package", "search", "control", "--json"});
   CHECK(lists_control(r));
-  CHECK_THAT(r.stderr_text, said && ContainsSubstring("can't write " + serials.string() + ": Is a directory"));
+  CHECK_THAT(r.stderr_text, said && ContainsSubstring("can't write " + serials.string() + ": is a directory"));
   CHECK_THAT(cli({"index", "list"}).stderr_text, said);
   CHECK_THAT(cli({"index", "update", "leftover"}).stderr_text, said);
   CHECK(temps() == std::vector<std::string>{});
@@ -9842,7 +9960,7 @@ TEST_CASE("index files aren't left behind: a serial that can't be recorded says 
       ~ReadOnly() { fs::permissions(kHome, was); }
     } read_only;
     for (const auto& args : {std::vector<std::string>{"package", "search", "control", "--json"}, {"index", "list"}})
-      CHECK_THAT(cli(args).stderr_text, said && ContainsSubstring("Permission denied") && !ContainsSubstring("cannot rename"));
+      CHECK_THAT(cli(args).stderr_text, said && ContainsSubstring("permission is denied") && !ContainsSubstring("cannot rename"));
   }
 
   // what a fetch killed before its swap leaves: the next fetch takes it away
@@ -10660,7 +10778,33 @@ TEST_CASE("every message the CLI says is in its catalogue, and its {values} fill
   CHECK(said::words("paperboat.msg.no-session", {{"session", "julix-8080"}}) == "no session named julix-8080; paperboat session list shows them");
   CHECK(said::words("paperboat.msg.no-session") == "no session named {session}; paperboat session list shows them");  // a miss shows
   CHECK_THROWS(said::words("paperboat.msg.no-such-message"));
+  // the library says it itself in events, paperboatd from the catalogue: the same words
+  CHECK(said::words("paperboat.msg.not-on-path", {{"program", "pasta"}}) == NotOnPath("pasta", "").what());
 }
+
+#ifdef __linux__
+// #388: a Mac's podman runs in a machine, whose PATH is its own
+TEST_CASE("paperboatd says which program podman didn't find on its PATH, and what to do", "[cli]") {
+  const fs::path bin = kHome / "bare-podman";
+  fs::create_directories(bin);
+  std::ofstream(bin / "podman") << "#!/bin/sh\n"
+                                   "case \"$1\" in\n"
+                                   "  info) echo '{\"host\":{\"security\":{}},\"version\":{}}' ;;\n"
+                                   "  run) echo 'exec: \"pasta\": executable file not found in $PATH' >&2; exit 127 ;;\n"
+                                   "  ps) echo '[]' ;;\n"
+                                   "esac\n";
+  fs::permissions(bin / "podman", fs::perms::owner_all);
+  const std::string path = std::getenv("PATH");
+  const auto r = cli({"package", "list", "julia", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "podman"}, {"PATH", bin.string() + ":" + path}});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  auto e = json::parse(r.stdout_text);
+  CHECK(e["error"] == "paperboatd didn't find pasta on its PATH: run `paperboat daemon stop`, then try again");
+  CHECK(e["msg"] == "paperboat.msg.not-on-path");
+  CHECK(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+}
+#endif
 
 // ── apps through the index (P9 PR 4, pb#261): an app is a package; its app.toml beside the entry ──
 

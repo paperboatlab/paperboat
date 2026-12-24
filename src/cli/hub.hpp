@@ -61,6 +61,7 @@ struct OverviewStats {
 struct HubError : std::runtime_error {
   int code;
   json extra;  // what --json adds to {"error": …}: {"missing": true}, {"notHub": true}, {"problem": "…"}
+  std::string reason;  // of a write that failed (write_file): why, without the file's name
   explicit HubError(const std::string& msg, int c = 1, json x = json::object()) : std::runtime_error(msg), code(c), extra(std::move(x)) {}
 };
 // A write that found no room: a history is still made without its lock, and a failed restore says so.
@@ -71,10 +72,11 @@ struct DiskFull : HubError {
 // ── what the verbs and the Launcher's hub files share (hub.cpp, hub_history.cpp, main.cpp) ──
 
 // A file as it must be written: its new bytes in a temporary file beside it (same folder, so the rename is one file system's),
-// every write, the flush and the close checked, the file and then its folder synced, and only then renamed over the old
-// one. Any failure removes the temporary file, leaves the old file whole and says why in words (HubError, exit 1). A link
-// in the file's place is replaced, never written through; a file with no write permission is refused. `mode` is the new
-// file's (else the old file's, else the umask's); `before_rename` runs once the bytes are safe, to make room.
+// every write, the flush and the close checked and the file synced, and only then renamed over the old one; then its folder
+// is synced. A failure up to the rename removes the temporary file, leaves the old file whole and says why in words
+// (HubError, exit 1). A link in the file's place is replaced, never written through; a file with no write permission is
+// refused. `mode` is the new file's (else the old file's, else the umask's); `before_rename` runs once the bytes are safe,
+// to make room.
 struct WriteOptions {
   std::optional<mode_t> mode;
   std::function<void()> before_rename;
@@ -148,13 +150,13 @@ struct Listed {
   std::string id, name, path, shown;
   json info;  // as --json says a hub
 };
-std::vector<Listed> listed_hubs();
-Listed listed_hub(const std::string& word);
+std::vector<Listed> listed_hubs();  // no hub's files are read: info has no counts
+Listed listed_hub(const std::string& word, bool counted);
 // Off the list and no longer trusted; its files stay.
 void forget_listed(const Listed& hub);
 
 // Dispatch `paperboat hub <verb> ...`. Returns process exit code.
 int run_command(const std::string& id, const std::vector<std::string>& pos, const std::string& in_dir,
-                const std::string& limit_str, bool json_out);
+                const std::string& limit_str, bool json_out, bool no_counts);
 
 }  // namespace paperboat::hub
