@@ -1,5 +1,5 @@
-// Use this hub (electron/hub-switch.ts): `hub list` reads every file of every hub, so a window that stays isn't made to wait
-// for it a second time. `electron` is stood in for, so the page's answer about unsaved work is given here.
+// Use this hub (electron/hub-switch.ts): the hubs are listed once in a window that stays, which isn't made to wait for a
+// second list. `electron` is stood in for, so the page's answer about unsaved work is given here.
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {test} from 'node:test';

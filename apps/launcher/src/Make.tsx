@@ -13,6 +13,7 @@ import {HELP, cliHelp, toast} from './docs.ts';
 import {makeFeedback, type MakeFeedbackFailure, type MakeFeedbackPackage} from './makeFeedback.ts';
 import {ignorePackageFromSelectedHub, makeCommand, sourcePaths} from './makePackage.ts';
 import {useHubScope} from './hubScope.tsx';
+import {HUB_LIST} from './hubScopeModel.ts';
 
 /** `hub list` (Malachite's): the hubs this computer knows. */
 type Hub = {id: string; name: string; path: string; missing?: boolean};
@@ -67,7 +68,7 @@ export function MakeDialog({
   );
 
   useEffect(() => {
-    void localClient.run('hub list').then(
+    void localClient.run(HUB_LIST).then(
       j => {
         if (j.state !== 'done') return;
         const rows = (j.result as Hub[]).filter(h => !h.missing);
