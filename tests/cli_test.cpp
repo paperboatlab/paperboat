@@ -9946,7 +9946,7 @@ TEST_CASE("index files aren't left behind: a serial that can't be recorded says 
   fs::create_directories(serials);
   const auto r = cli({"package", "search", "control", "--json"});
   CHECK(lists_control(r));
-  CHECK_THAT(r.stderr_text, said && ContainsSubstring("can't write " + serials.string() + ": Is a directory"));
+  CHECK_THAT(r.stderr_text, said && ContainsSubstring("can't write " + serials.string() + ": is a directory"));
   CHECK_THAT(cli({"index", "list"}).stderr_text, said);
   CHECK_THAT(cli({"index", "update", "leftover"}).stderr_text, said);
   CHECK(temps() == std::vector<std::string>{});
@@ -9960,7 +9960,7 @@ TEST_CASE("index files aren't left behind: a serial that can't be recorded says 
       ~ReadOnly() { fs::permissions(kHome, was); }
     } read_only;
     for (const auto& args : {std::vector<std::string>{"package", "search", "control", "--json"}, {"index", "list"}})
-      CHECK_THAT(cli(args).stderr_text, said && ContainsSubstring("Permission denied") && !ContainsSubstring("cannot rename"));
+      CHECK_THAT(cli(args).stderr_text, said && ContainsSubstring("permission is denied") && !ContainsSubstring("cannot rename"));
   }
 
   // what a fetch killed before its swap leaves: the next fetch takes it away
