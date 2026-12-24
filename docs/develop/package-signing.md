@@ -1,35 +1,52 @@
 # Sign an index
 
-A signed index proves that its entries come from its publisher and that nobody has put an older copy in their place.
+A signature proves two things to everybody who uses your index: that its entries come from you, and that nobody has put an older state of it in their way. Without one, people trust the repository that the index is in, and the checksums in each entry.
 
-## Signed indexes
+## Make a key and sign
 
-A signed index has two more files:
+Any Ed25519 key of SSH will do:
 
-- `SHA256SUMS`: one `<sha256>  <path>` line for `index.toml` and every entry;
-- `SHA256SUMS.sig`: `ssh-keygen -Y sign -n paperboat-index` over it with an Ed25519 key (`scripts/sign_index.py <index> <private key>`; paperboatlab's index is signed by its CI).
+```sh
+ssh-keygen -t ed25519 -f index-key -N ""
+scripts/sign_index.py ~/lab-index index-key
+```
 
-Paperboat checks it with `ssh-keygen -Y verify` against the key recorded for the index:
+`scripts/sign_index.py` is in Paperboat's repository. It writes two files into the index:
 
-- paperboatlab's index: in the platform's `indexes.toml`, which ships with Paperboat;
-- yours: `index add <name> <source> --key "ssh-ed25519 AAAA…"`. Or, the first time it is added, the key the index declares in its `index.toml` (`[signing] key`), trusted from then on.
+| File | What it has |
+| --- | --- |
+| `SHA256SUMS` | The checksum of `index.toml` and of every entry |
+| `SHA256SUMS.sig` | The signature of that file |
 
-What is checked:
+It also raises `serial` in `index.toml`. Sign again after every change, best in the CI of the repository, where only it has the private key.
 
-- A signature that doesn't verify, or an `index.toml` that doesn't match it, refuses the whole index.
-- An entry that isn't listed, or doesn't match its line, is skipped and said.
-- An index that declares `[signing]` but has no key recorded here is refused, never read unchecked.
-- A key given for an index that isn't signed is refused.
-- A key, wherever it comes from (`--key`, `[signing] key`, `indexes.toml`), must be exactly one `ssh-ed25519` key. A `.pub` comment after it, on the same line, is allowed and dropped, and the key is recorded and used bare. Anything else refuses the index, a second key after a newline say. `check_index.py --platform` reads it the same way.
-- `index.toml`'s `serial` (`sign_index.py` raises it at every signing, to at least the time) must not be lower than the highest this Paperboat has seen for the index (`<PAPERBOAT_HOME>/index-serials.toml`): an older signed snapshot, replayed to take a version back or bring a removed package back, is refused. A signed index without a serial is refused. The record is written under its own lock (`index-serials.toml.lock`) and only goes up; a read whose serial can't be recorded still reads the index and says so. `index remove` forgets it.
+Then give people the public key. They add the index with it:
 
-**Turning signing on for paperboatlab's index** goes in this order, or every Paperboat without the key refuses the platform's index:
+```sh
+paperboat index add lab https://git.example.org/lab-index.git --key "ssh-ed25519 AAAA…"
+```
 
-1. The public key goes in the platform's `indexes.toml` (`key = "ssh-ed25519 AAAA…"`), and a Paperboat release ships it (0.2.8). paperboat-index's `main` must already be signed by then (its CI signs every push once `INDEX_SIGNING_KEY` is set): a Paperboat with the key refuses an index with no signature.
-2. Only then does paperboat-index's `index.toml` declare it (`[signing] key`) and its CI sign with `INDEX_SIGNING_KEY`. Its CI refuses `[signing]` while the latest paperboat release doesn't carry that key.
+You can write the key into `index.toml` as well, as `key` under `[signing]`. Whoever adds the index without `--key` then trusts that key from the first time on.
 
-An unsigned index is trusted as its git repository and the pinned sources (a commit, a SHA-256) in every entry.
+## What Paperboat checks
+
+| If | Then |
+| --- | --- |
+| The signature doesn't fit the key, or `index.toml` doesn't fit the signature | The whole index is refused |
+| An entry isn't in `SHA256SUMS`, or has another checksum | The entry is left out, with a warning |
+| `index.toml` names a key, but none is recorded for this index | The index is refused. It is never read unchecked |
+| A key was given for an index that isn't signed | The index is refused |
+| `serial` is lower than the highest one seen, or missing | The index is refused, because it is an old copy or a repeated one |
+
+A key is exactly one `ssh-ed25519` key on one line. A comment after it is dropped.
+
+`index remove` forgets the key and the highest serial.
+
+## The index of Paperboat Lab
+
+Its key comes with Paperboat, in `indexes.toml`, and its CI signs every change. To change the key, a release of Paperboat with the new one has to be out before the index is signed with it. Otherwise every Paperboat refuses the index. `check_index.py --platform` keeps the two in this order.
 
 ## See also
 
-- [[develop/index|Develop for Paperboat]]
+- **Reference:** [[develop/package-index|Package indexes]]
+- **Topics:** [[guides/packages/index-add|Add an index]]
