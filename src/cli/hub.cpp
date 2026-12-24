@@ -755,9 +755,9 @@ struct HubInfo {
   bool trusted = false;
 };
 
-// What the hub counts as a person's own files: the overview and `hub list` read it, and so does Malachite's overview, which
-// the fixture tests/data/hub-overview.json holds all three to. A file counts once, when it is a regular file (a link, to a
-// file or a folder, is never followed and never counted) and none of these leaves it out:
+// What the hub counts as a person's own files: the overview and `hub list` read it, and the apps and the guests of a shared hub ask
+// for it here (`hub show`). tests/data/hub-overview.json says what it must find. A file counts once, when it is a regular file (a
+// link, to a file or a folder, is never followed and never counted) and none of these leaves it out:
 //   - a name that starts with a dot (the .paperboat/ folder, with the hub's history and trash, .git, .DS_Store), node_modules,
 //     or ends with .tmp (as typed: a write in progress; .TMP is an ordinary file), and a folder called deps (at any depth)
 //   - the hub's `ignore`, and what it treats as minor: Malachite's NOT_IMPORTANT list, and the goldens of a root example.toml

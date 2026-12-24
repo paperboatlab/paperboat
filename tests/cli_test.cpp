@@ -9800,8 +9800,8 @@ TEST_CASE("hub restore's version leaves out what tests/data/hub-ignore.json says
   CHECK(hub_git_sh(h, "git show " + had + ":données/café.md") == "x");
 }
 
-// tests/data/hub-overview.json: one small hub and its overview, kept equal by this command, @paperboat/client's fallback
-// (packages/client/test/hub.test.ts) and Malachite's overview. The fixture says how the tree is built and what is asked, in its `about`.
+// tests/data/hub-overview.json: one small hub and the overview this command gives of it. The fixture says how the tree is built and what
+// is asked, in its `about`.
 TEST_CASE("hub show: the overview of tests/data/hub-overview.json", "[cli][hub-cli]") {
   std::ifstream in(PAPERBOAT_SOURCE_DIR "/tests/data/hub-overview.json");
   const json fx = json::parse(in);
