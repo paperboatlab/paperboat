@@ -7635,6 +7635,18 @@ TEST_CASE("a hub restore that was killed: the next command clears what it left a
   CHECK(temporary().size() == 1);
 }
 
+TEST_CASE("hub history where there is no Git: no versions, and nothing is made or waited for", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("nogit");
+  const fs::path none = h.base / "none";
+  fs::create_directory(none);
+  const auto history = cli({"hub", "history", h.id}, {}, {{"PATH", none.string()}});
+  INFO(history.stderr_text);
+  CHECK(history.ok());
+  CHECK_THAT(history.stdout_text, ContainsSubstring("has no versions yet"));
+  CHECK_FALSE(fs::exists(kHome / "hubs" / h.id));
+}
+
 TEST_CASE("hub files are written whole or not at all: a write that fails leaves the old file as it was", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("failwrite");
