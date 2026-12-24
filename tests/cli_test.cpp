@@ -8204,6 +8204,18 @@ TEST_CASE("a command that changes packages while another one does is refused, na
       CHECK(r.exit_code != 2);
       CHECK_THAT(r.stderr_text, !ContainsSubstring("is running"));
     }
+    // the package is in the list all along, said to be updating, though no record has it while the new version goes in;
+    // and a dry run of every update names the command that has it (pb#360)
+    const std::string from = step == "removing" ? "1.0.0" : "1.1.0", to = step == "removing" ? "1.1.0" : "1.2.0";
+    CHECK_THAT(cli({"package", "list"}).stdout_text, ContainsSubstring("upbusy") && ContainsSubstring(from + " → " + to + ", updating now"));
+    const auto rows = json::parse(cli({"package", "list", "--json"}).stdout_text);
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0]["name"] == "upbusy");
+    CHECK(rows[0]["version"] == from);
+    CHECK(rows[0].value("updating", "") == to);
+    const auto dry = cli({"package", "update", "--dry-run"});
+    CHECK(dry.ok());
+    CHECK_THAT(dry.stderr_text, ContainsSubstring(running));
     std::ofstream(go) << "";
     const auto r = update.get();
     INFO(r.stderr_text);
@@ -8213,6 +8225,7 @@ TEST_CASE("a command that changes packages while another one does is refused, na
   const auto pk = json::parse(cli({"package", "list", "--json"}).stdout_text);
   REQUIRE(pk.size() == 1);
   CHECK(pk[0]["version"] == "1.2.0");
+  CHECK_FALSE(pk[0].contains("updating"));
   CHECK(record("kit-a")["owner"] == "upbusy");
   CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
   // a lock file no one holds (its holder died) blocks nothing

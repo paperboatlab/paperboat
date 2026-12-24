@@ -454,13 +454,6 @@ meaning = "Paperboat takes a lock so that two commands don't change the same thi
 fix = "Check that the folder is writable and there is room on the disk."
 
 [[message]]
-id = "paperboat.msg.update-running"
-title = "an update of {package} is running; try again when it is done"
-params = { package = "the package" }
-meaning = "The package is being updated by another command."
-fix = "Wait for it to end, then run this again."
-
-[[message]]
 id = "paperboat.msg.command-running"
 title = "{who} is running; try again when it is done"
 params = { who = "the command that holds the packages" }

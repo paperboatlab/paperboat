@@ -746,17 +746,6 @@
       "fix": "Check that the folder is writable and there is room on the disk."
     },
     {
-      "id": "paperboat.msg.update-running",
-      "level": "error",
-      "from": "server",
-      "title": "an update of {package} is running; try again when it is done",
-      "params": {
-        "package": "the package"
-      },
-      "meaning": "The package is being updated by another command.",
-      "fix": "Wait for it to end, then run this again."
-    },
-    {
       "id": "paperboat.msg.command-running",
       "level": "error",
       "from": "server",
