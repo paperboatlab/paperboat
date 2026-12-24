@@ -137,7 +137,7 @@ const std::vector<Command>& registry() {
         std::vector<Command> its;
         add_commands(its, t, app.path().filename().string(), app.path() / t["cli"].value_or(std::string()));
         // A name paperboat has is paperboat's: an app that still lists one (Malachite before 0.14 lists every hub command) is
-        // neither run for it nor listed twice, and keeps the rest it adds under the same word (`hub site`, `hub trust`).
+        // neither run for it nor listed twice, and keeps the rest it adds under the same word (`hub site`).
         for (auto& c : its)
           if (std::ranges::none_of(out, [&](const Command& own) { return own.app.empty() && own.name == c.name; })) out.push_back(std::move(c));
       } catch (const std::exception& e) {
@@ -11001,6 +11001,8 @@ const std::map<std::string, Handler>& handlers() {
       {"hub.rename", hub_command},
       {"hub.config", hub_command},
       {"hub.move", hub_command},
+      {"hub.trust", hub_command},
+      {"hub.untrust", hub_command},
       {"hub.history", hub_command},
       {"hub.restore", hub_command},
       {"hub.remove", hub_remove},

@@ -21,6 +21,10 @@ test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', ()
   assert.equal(resolveAllowlistedArgv(['app', 'open', 'malachite', '/'], '/srv/hubs/a'), null);
   assert.equal(resolveAllowlistedArgv(['help', '../secret'], '/srv/hubs/a'), null);
   assert.equal(resolveAllowlistedArgv(['sh', '-c', 'id'], '/srv/hubs/a'), null);
+  // which hubs are trusted is changed by a person at the host's computer, never by a guest
+  for (const verb of ['trust', 'untrust'])
+    for (const words of [[], ['h1'], ['/srv/hubs/a'], ['h1', '--json'], ['--json']])
+      assert.equal(resolveAllowlistedArgv(['hub', verb, ...words], '/srv/hubs/a'), null, `hub ${verb} ${words}`);
 });
 
 test('apps/share launcher endpoints enforce auth, strip host paths, and filter hub leases', async t => {
@@ -350,6 +354,17 @@ test('a guest is told nothing of where the host keeps the hub (the real CLI)', {
   assert.equal(shown.ok, true);
   noHost('console hub show', shown);
   assert.equal((shown as {result: {hub: {locationLabel: string}}}).result.hub.locationLabel, 'Furuta Lab');
+
+  // the hub is trusted (it was made here): a guest isn't told, and has no command that changes it
+  const trusted = readFileSync(join(base, 'data', 'trusted-hubs.json'), 'utf8');
+  assert.equal(JSON.parse(trusted).hubs.length, 1);
+  for (const answer of [overview, shown]) assert.ok(!JSON.stringify(answer).includes('trust'));
+  for (const argv of [
+    ['hub', 'untrust', root],
+    ['hub', 'trust', 'h1'],
+  ])
+    assert.equal((await service.consoleExec({argv})).ok, false);
+  assert.equal(readFileSync(join(base, 'data', 'trusted-hubs.json'), 'utf8'), trusted);
 
   // the folder gone: the CLI's refusal names it as ~/…, and a guest reads none of it
   renameSync(root, join(home, 'elsewhere'));

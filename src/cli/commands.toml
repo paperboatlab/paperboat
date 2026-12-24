@@ -498,6 +498,20 @@ desc = "Move a hub folder, or point a missing hub at its new folder"
 group = "Hubs"
 
 [[command]]
+id = "hub.trust"
+name = "hub trust"
+args = "<hub>"
+desc = "Trust a hub: its own packages install when it opens, without asking"
+group = "Hubs"
+
+[[command]]
+id = "hub.untrust"
+name = "hub untrust"
+args = "<hub>"
+desc = "Trust a hub no more: its own packages ask before they install"
+group = "Hubs"
+
+[[command]]
 id = "hub.history"
 name = "hub history"
 args = "<hub> [<path>]"

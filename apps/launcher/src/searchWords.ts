@@ -151,6 +151,8 @@ export const COMMAND_WORDS: Readonly<Record<string, Words>> = {
   'hub.rename': words('change name', 'new name', 'title', 'call it'),
   'hub.config': words('hub settings', 'author', 'ignore files', 'options'),
   'hub.move': words('relocate', 'missing hub', 'find a lost hub', 'change folder'),
+  'hub.trust': words('allow hub', 'believe', 'install without asking', 'let its pages run'),
+  'hub.untrust': words('trust no more', 'distrust', 'stop trusting', 'ask before installing'),
   'hub.history': words('versions', 'backups', 'old versions', 'what changed'),
   'hub.restore': words('go back', 'undo', 'recover', 'older version', 'revert'),
   'hub.remove': says(
