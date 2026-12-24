@@ -377,7 +377,7 @@ class FastChannel(threading.Thread):
                     raise ValueError(f"{len(out)} outputs exceed the channel's capacity {self.capacity}")
                 self.rep_vals[: len(out)] = [float(x) for x in out]
                 self.rep_n.value, self.rep_status.value = len(out), 0
-            except Exception as e:
+            except (Exception, SystemExit) as e:
                 self.rep_n.value, self.rep_status.value = 0, 1
                 self.conn.send({"type": "fast_error", "handle": handle, "message": f"{type(e).__name__}: {e}"})
             self.rep_seq.value = seen
@@ -508,7 +508,7 @@ def _serve_connection(sock: socket.socket, mode: str, session: Session | None, s
                 reply(station.bind(int(args["instance"]), args["method"]))
             else:
                 reply(error={"type": "UnknownOp", "message": f"no op {op!r} in {mode} mode", "traceback": ""})
-        except Exception as e:
+        except (Exception, SystemExit) as e:
             reply(error=_error(e))
     if station and station.channel:
         station.channel = None  # its thread is a daemon; the client closes it with seq = 0xFFFFFFFF
