@@ -2881,6 +2881,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   // the server notes what it was told: PAPERBOAT_EXAMPLE, by its port; and who it is and the kinds it uses (pb#258)
   put(checkout / "bin" / "serve", "#!/bin/sh\nprintf %s \"$PAPERBOAT_EXAMPLE\" > " + (kHome / "told-").string() + "$3\n" +
                                       "printf %s \"$PAPERBOAT_FROM $PAPERBOAT_USES\" > " + (kHome / "env-").string() + "$3\n" +
+                                      "printf %s \"$PAPERBOAT_ACTIVE_HUB\" > " + (kHome / "hub-").string() + "$3\n" +
                                       "printf %s \"$PAPERBOAT_BIN|${PATH%%:*}\" > " + (kHome / "bin-").string() + "$3\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n");
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   const auto told = [](const json& session) {
@@ -2906,8 +2907,12 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   const fs::path lab = repo / "hubs" / "lab", mine = kHome / "my hubs";
   // the folder opened by `app open` (another app's morph into Malachite on the example): still the example, told so,
   // never a plain folder Malachite offers to make a hub of (QA of Morph mode, X3)
-  const auto plain = json::parse(run({"app", "open", "malachite", lab.string(), "--no-open", "--json"}).stdout_text);
+  const auto plain = json::parse(cli({"app", "open", "malachite", lab.string(), "--no-open", "--json"}, data, {dir, {"PAPERBOAT_ACTIVE_HUB", (kHome / "gone").string()}}).stdout_text);
   CHECK(plain["example"] == "hubs/lab");
+  // the hub the Launcher ran this command for isn't the server's: moved or changed later, it would fail the server's own commands
+  const fs::path its_hub = kHome / ("hub-" + std::to_string(plain["port"].get<int>()));
+  REQUIRE(fs::exists(its_hub));
+  CHECK(fs::file_size(its_hub) == 0);
   CHECK(told(plain) == "hubs/lab");
   // a folder in the examples that is none (no example.toml) is a plain folder
   CHECK(json::parse(run({"app", "open", "malachite", (repo / "legacy").string(), "--no-open", "--json"}).stdout_text)["example"] == "");
