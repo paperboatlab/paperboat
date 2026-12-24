@@ -41,7 +41,7 @@ export function VersionButton({
       >
         <span className="bar-label">{v.text}</span>
         {v.word && <span className="launcher-check-word">{v.word}</span>}
-        <Icon name={v.icon} size={14} />
+        <Icon name={v.icon} />
       </button>
     </span>
   );

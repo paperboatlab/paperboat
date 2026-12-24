@@ -14,7 +14,7 @@ export function RemoteGate({pageLabel, onOpenHubs}: {pageLabel: string; onOpenHu
       <section className="panel page" aria-label={pageLabel}>
         <div className="remote-gate" role="status">
           <div className="remote-gate-icon">
-            {trouble ? <Icon name="hub" size={24} /> : <Spinner size={24} label={`Connecting to ${scope.hub.name}`} />}
+            {trouble ? <Icon name="hub" /> : <Spinner size={24} label={`Connecting to ${scope.hub.name}`} />}
           </div>
           <b>{trouble ? scope.hub.name : `Connecting to ${scope.hub.name}`}</b>
           <p className="muted mono">{host}</p>
