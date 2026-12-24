@@ -12998,7 +12998,8 @@ struct Beside {
     fs::remove(pid_file), fs::remove(err);
     args.insert(args.begin(), {"/bin/sh", "-c", "echo $$ > \"$0.t\" && mv \"$0.t\" \"$0\"; e=$1; shift; exec \"$@\" 2> \"$e\"", pid_file.string(), err.string(),
                                std::string(PAPERBOAT_BIN_DIR) + "/paperboat"});
-    env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_TOOL_DIRS", ""}, {"PAPERBOAT_DATA_DIR", data.string()}});
+    // first, so the test's own wins: sh keeps the last of two
+    env.insert(env.begin(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_TOOL_DIRS", ""}, {"PAPERBOAT_DATA_DIR", data.string()}});
     result = std::async(std::launch::async, [args, env] { return ProcessRunner::run_sync(args, {}, env, std::chrono::seconds(45)); });
   }
   void signal(int sig) {
@@ -13161,6 +13162,136 @@ TEST_CASE("Ctrl C while an index is fetched: no git and no folder is left, and t
   CHECK_FALSE(fetching_left());
   const auto r = cli({"package", "search", "control", "--json"}, data);  // it answered: asked again at once
   CHECK(json::parse(r.stdout_text)[0]["version"] == "0.4.0");
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("app list --kept: what is here, however old, and never the network (#994)", "[cli][index][network]") {
+  SilentServer server;  // takes every connection and says nothing: GitHub's and the index's
+  const fs::path data = far_index(server.url + "/far.git"), releases = kHome / "cache" / "releases";
+  put(releases / "example_later.json", R"([{"tag_name":"v1.2.0","assets":[]}])");
+  fs::last_write_time(releases / "example_later.json", fs::file_time_type::clock::now() - std::chrono::hours(48));
+  put(kHome / "apps" / "later.toml", "version = \"1.0.0\"\nfrom = \"\"\n");
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_GITHUB_API", server.url}, {"PAPERBOAT_EXAMPLES_DIR", ""}};
+  const auto kept = [&] {
+    const auto began = std::chrono::steady_clock::now();
+    const auto r = cli({"app", "list", "--kept", "--json"}, data, env);
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(3));  // a list that asks waits 4 s at least
+    return json::parse(r.stdout_text)[0];
+  };
+  json app = kept();
+  CHECK(app["installed"]["version"] == "1.0.0");
+  CHECK(app["available"] == "1.2.0");
+  CHECK(app["stale"].is_null());
+  CHECK(server.asked == 0);
+  // nor do the indexes' packages: Packages' Available takes the copy first
+  const auto search = cli({"package", "search", "--kept", "--json"}, data, env);
+  INFO(search.stdout_text << search.stderr_text);
+  REQUIRE(search.ok());
+  CHECK(json::parse(search.stdout_text)[0]["name"] == "control");
+  CHECK(server.asked == 0);
+  // the other lists a page shows ask nothing either
+  CHECK(cli({"package", "status", "--json"}, data, env).ok());
+  CHECK(cli({"runtime", "list", "--json"}, data, env).ok());
+  CHECK(server.asked == 0);
+
+  // a back-off that stands is still said, so a kept list is not taken for an answer (#623)
+  put(releases / ".github.ask", json{{"retry", std::time(nullptr) + 600}, {"limit", true}, {"api", server.url}}.dump());
+  CHECK(kept()["stale"]["reason"] == "limit");
+
+  // nothing kept at all: the installed app all the same, with nothing to offer
+  fs::remove_all(kHome / "cache");
+  app = kept();
+  CHECK(app["installed"]["version"] == "1.0.0");
+  CHECK(app["available"].is_null());
+  CHECK(server.asked == 0);
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("app list asks for the apps' releases together, the first alone (#994)", "[cli][network]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data", stub = kHome / "together.py", port = kHome / "port", asks = kHome / "asks", mode = kHome / "mode", most = kHome / "most";
+  std::string apps;
+  for (const char* name : {"one", "two", "three", "four"}) apps += "[[apps]]\nname = \"" + std::string(name) + "\"\nrepo = \"x/" + name + "\"\n";
+  put(data / "apps.toml", apps);
+  // every answer takes a second; `most`: how many waited at once. Mode `limit`: x/three is at GitHub's limit, at once.
+  // Mode `hang`: the first answers, the others never do
+  put(stub,
+      "import http.server, socketserver, sys, threading, time\n"
+      "lock, now, top, n = threading.Lock(), 0, 0, 0\n"
+      "class H(http.server.BaseHTTPRequestHandler):\n"
+      "  def do_GET(self):\n"
+      "    global now, top, n\n"
+      "    mode = open(sys.argv[3]).read()\n"
+      "    with lock:\n"
+      "      now, n = now + 1, n + 1\n"
+      "      top = max(top, now)\n"
+      "      mine = n\n"
+      "      open(sys.argv[2], 'a').write(self.path + '\\n')\n"
+      "      open(sys.argv[4], 'w').write(str(top))\n"
+      "    if mode == 'limit' and '/x/three/' in self.path:\n"
+      "      self.send_response(403); self.send_header('X-RateLimit-Remaining', '41'); self.send_header('Retry-After', '600'); self.end_headers()\n"
+      "    else:\n"
+      "      time.sleep(60 if mode == 'hang' and mine > 1 else 1)\n"
+      "      body = b'[{\"tag_name\": \"v1.2.0\"}]'\n"
+      "      self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
+      "    with lock: now -= 1\n"
+      "  def log_message(self, *a): pass\n"
+      "class Server(socketserver.ThreadingMixIn, socketserver.TCPServer): daemon_threads = True\n"
+      "s = Server(('127.0.0.1', 0), H)\n"
+      "open(sys.argv[1] + '.t', 'w').write(str(s.server_address[1]))\n"
+      "import os; os.replace(sys.argv[1] + '.t', sys.argv[1])\n"
+      "s.serve_forever()\n");
+  put(mode, "");
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", stub.string(), port.string(), asks.string(), mode.string(), most.string()})};
+  wait_for(port);
+  const std::vector<std::pair<std::string, std::string>> env{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:" + slurp(port)}};
+  const auto asked = [&] {
+    const std::string all = fs::exists(asks) ? slurp(asks) : std::string();
+    return std::ranges::count(all, '\n');
+  };
+  const auto list = [&] {
+    const auto r = cli({"app", "list", "--refresh", "--json"}, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+
+  json l = list();
+  CHECK(asked() == 4);
+  CHECK(slurp(most) == "3");  // the first alone, then the other three at once
+  for (const json& app : l) CHECK(app["available"] == "1.2.0");
+
+  // the limit, met by one of those asked together, is kept although another answers after it
+  put(mode, "limit");
+  l = list();
+  CHECK(l[2]["stale"]["reason"] == "limit");
+  CHECK(l[2]["available"] == "1.2.0");  // the list kept
+  const auto after = asked();
+  CHECK(fs::exists(kHome / "cache" / "releases" / ".github.ask"));
+  list();
+  CHECK(asked() == after);
+
+  // Ctrl C while several wait: the command ends, and no curl of it is left
+  fs::remove_all(kHome / "cache");
+  fs::remove(asks);
+  put(mode, "hang");
+  ProcessRunner::kill_pid(server.pid);  // a new one: its count of asks starts again
+  fs::remove(port);
+  const Server hanging{ProcessRunner::run_detached({"python3", stub.string(), port.string(), asks.string(), mode.string(), most.string()})};
+  wait_for(port);
+  const std::string url = "http://127.0.0.1:" + slurp(port);
+  Beside command({"app", "list", "--refresh"}, data, {{"PAPERBOAT_GITHUB_API", url}});
+  REQUIRE(within(std::chrono::seconds(20), [&] { return asked() == 4; }));
+  const auto began = std::chrono::steady_clock::now();
+  command.signal(SIGINT);
+  CHECK(command.result.get().exit_code == 128 + SIGINT);
+  CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(3));
+  CHECK(within(std::chrono::seconds(2), [&] { return !ProcessRunner::run_sync({"pgrep", "-f", url + "/repos/"}).ok(); }));
   fs::remove_all(kHome);
 }
 

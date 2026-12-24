@@ -133,8 +133,9 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
       const t = setInterval(() => void client.refresh({instances: true}), 30_000);
       return () => clearInterval(t);
     }
-    // the cards at once from what was kept, then the apps' releases asked of GitHub again: a release since the last ask shows (pb#599)
-    void client.refresh({runtimes: true}).then(() => client.refresh({check: true}));
+    // the cards at once from what was kept, however old and never waiting on the network (paperboat#994), then the apps'
+    // releases asked of GitHub again: a release since the last ask shows (pb#599)
+    void client.refresh({runtimes: true, kept: true}).then(() => client.refresh({check: true}));
     const stop = client.watch();
     // instances follow the events, every list a job's end; sessions end on their own (an app's last window closed), so
     // the lists are read again now and then besides (pb#172)
@@ -196,7 +197,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
   // GitHub not answering the apps' release check goes to the bell, once until a check works (the cards keep what was read)
   const late = lateWords(state.apps.find(a => a.stale)?.stale);
-  // a check of this computer's worked: another hub starts from an empty list, and a remote one lists its own apps
+  // a check of this computer's worked: a list not there yet is no check, and a remote hub lists its own apps
   const checked = scope.kind !== 'remote' && state.apps.length > 0 && !late;
   const toldLate = useRef(false);
   useEffect(() => {
