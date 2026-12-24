@@ -337,9 +337,11 @@ test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable
 test('the bar with no room: the channel folds, then the hub pill, then the version shows its icon alone', async () => {
   await open('Apps');
   const version = page.locator('header.bar .launcher-check'),
-    pill = page.locator('header.bar .pb-hub-pill');
+    pill = page.locator('header.bar .pb-hub-pill'),
+    channel = page.locator('header.bar .launcher-channel');
+  await expect(channel).toBeVisible(); // there once the daemon has said it: a bar without it folds the pill first
   await page.setViewportSize({width: 780, height: 700});
-  await expect(page.locator('header.bar .launcher-channel')).toBeHidden();
+  await expect(channel).toBeHidden();
   await expect.poll(async () => (await version.boundingBox())!.width).toBeGreaterThan(60);
   await expect.poll(barFaults, 'the bar at 780 px').toEqual([]);
   // down to the first width where the pill has folded: the version still has its words
