@@ -97,11 +97,13 @@ test.beforeAll(async () => {
   );
   chmodSync(join(checkout, 'bin/stations'), 0o755);
   // julia natively is a script that keeps the names Pkg.add and Pkg.rm get, in the user's package volume; the check
-  // before an add (on a scratch copy, mktempdir) changes nothing
+  // before an add (on a scratch copy, mktempdir) changes nothing. While there is a file `refuse`, both the check and
+  // Pkg.rm say what is in it and fail
   mkdirSync(join(home, 'fakebin'));
   writeFileSync(
     join(home, 'fakebin/julia'),
-    '#!/bin/sh\ncase "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
+    `#!/bin/sh\nr='${join(home, 'refuse')}'\n[ -f "$r" ] && case "$3" in *mktempdir*) cat "$r"; exit 3;; *'Pkg.rm("'*) cat "$r"; exit 1;; esac\n` +
+      'case "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
       'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; n=${n%%\\"*}; grep -qx "$n" "$f" || echo "$n" >> "$f";; esac\n' +
       'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
       'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n' +
@@ -470,6 +472,20 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.locator('.pk-results')).toContainText('DataStructures');
   await expect(page.locator('.pk-heading')).toHaveText(/^\d+ packages found$/);
   await expect(page.locator('.pk-results')).toContainText('For a certain version, type DataFrames@1.6');
+  // an add that Julia refuses: why stands under that package's row, once, and goes as the next add starts
+  const refusal = page.locator('.pk-error'),
+    refuse = join(home, 'refuse');
+  writeFileSync(refuse, 'CONFLICT Unsatisfiable requirements detected for package OrderedCollections\n');
+  await page.locator('.pk-row', {hasText: 'DataStructures'}).getByRole('button', {name: 'Add'}).click();
+  await expect(page.locator('.pk-row:has-text("DataStructures") + .pk-error')).toHaveText(
+    'Unsatisfiable requirements detected for package OrderedCollections',
+  );
+  await expect(refusal).toHaveCount(1);
+  // the box has what the command printed, once, without advice for a terminal
+  await expect(page.locator('.pk-log')).toHaveText(/^checking DataStructures(?!.*checking).*OrderedCollections$/s);
+  await expect(page.locator('.pk-log')).not.toContainText('the new form');
+  await shot('package-refused');
+  rmSync(refuse);
   await page.locator('.pk-name', {hasText: 'DataFrames'}).click();
   await expect(page.locator('.pk-card')).toContainText("from Julia's General registry");
   await expect(page.locator('.pk-card')).toContainText('In-memory tabular data');
@@ -479,6 +495,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await shot('packages');
   await page.getByRole('button', {name: 'Add DataFrames'}).click();
   await expect(page.locator('.pk-card')).toContainText('installed');
+  await expect(refusal).toHaveCount(0);
   await page.getByRole('tab', {name: TABS.installed}).click();
   await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
   // the list comes right under the switch: no text about where packages go or what an add reaches
@@ -492,6 +509,13 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(said).toContainText('DataFrames added');
   await expect(said).toContainText('1.10.0');
   await expect(said).not.toContainText(/PACKAGE|julia-package/);
+  // a remove that fails: why stands under the package, in the list that stays
+  writeFileSync(refuse, 'the package folder is read-only\n');
+  await page.getByRole('button', {name: 'Remove DataFrames'}).click();
+  await expect(page.locator('.pk-pkg:has-text("DataFrames") + .pk-error')).toBeVisible();
+  await expect(refusal).toHaveCount(1);
+  await shot('package-not-removed');
+  rmSync(refuse);
   // nothing matches; then General out of reach and its copy two days old: the sentence under the field, gone once it answers
   await page.getByRole('tab', {name: TABS.add}).click();
   const find = page.getByRole('textbox', {name: 'Search Julia packages'});
