@@ -6,7 +6,7 @@ You need the address of the hub and its developer code from the person who share
 
 > [!note] Picture: paperboat-connect-remote-dialog
 > **Shows:** the dialog Connect to remote hub, filled in.
-> **State:** the address `https://hub.example.org/h/furuta-lab`, the label `Furuta Lab (lab server)`, the made-up code `amber-comet-delta` and the name Mei typed.
+> **State:** the address `https://hub.example.org/h/furuta-lab`, the label `Furuta Lab (lab server)`, the made-up code `abcde-fghjk-mnpqr-stuvw-xyz23` and the name Mei typed.
 > **Crop:** the dialog.
 > **Alt:** The dialog with the address, a label, the developer code and a name.
 > **Caption:** The label is only for your own list. The name is what the others see.

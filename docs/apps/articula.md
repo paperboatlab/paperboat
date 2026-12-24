@@ -9,7 +9,8 @@ You put together a circuit, a drive or a mechanism from the parts of the Modelic
 | File | What it is |
 | --- | --- |
 | `.mo` | A Modelica model, or a package of them |
-| `.pbr` | Results saved from a simulation |
+| `.fmu` | A model, exported for other simulation programs |
+| `.csv` | The results of a simulation, exported for scripts and spreadsheets |
 
 ## Its guide
 

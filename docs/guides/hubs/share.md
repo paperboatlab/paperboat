@@ -22,7 +22,7 @@ Type `paperboat share` with the hub's folder. The command goes on running; {kbd}
 ```text
 $ paperboat share ~/Documents/paperboat/"Furuta Lab"
 Shared hub http://127.0.0.1:30470/h/h_my0nhgz65d3f7adb/
-Developer code <five groups of five letters>
+Developer code <five groups of five letters and digits>
 ```
 
 Every guest needs two things: the address after *Shared hub* and the developer code. The code stays the same the next time you share this hub. Capitals, dashes and spaces don't matter when a guest types it.
@@ -53,14 +53,14 @@ The [[guides/hubs/history|history]] names the guest beside each version they mad
 
 ## Let guests run code
 
-Scripts, cells and simulations of models run for guests only when you share with `--run-code`. Without it, they also can't make a package that holds more than subsystems of Simplicial.
+Julia scripts, Julia cells and simulations of models run for guests only when you share with `--run-code`. Without it, they also can't make a package that holds more than subsystems of Simplicial. Cells in Python never run for guests.
 
 ```text
 $ paperboat share ~/Documents/paperboat/"Furuta Lab" --run-code
 Shared hub http://127.0.0.1:30470/h/h_my0nhgz65d3f7adb/
 Running code is on: anyone who signs in can run any code on this computer, as your user.
 Give the code only to people you trust with this computer.
-Developer code <five groups of five letters>
+Developer code <five groups of five letters and digits>
 ```
 
 > [!warning] Only for people you trust with the computer
