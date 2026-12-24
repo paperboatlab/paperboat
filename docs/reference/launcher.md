@@ -82,10 +82,10 @@ The programs that Simplicial's diagrams run in, in groups at the left. Without a
 
 | Key | What it does |
 | --- | --- |
-| **Check** | Compares the station's description with its code |
-| **Build** | Builds a station written in C++ |
+| **Check** | Reads its files, runs it and compares the end with `expected.json` |
+| **Build** | Compiles a C++ station with the CMake of this computer. Rarely needed |
 | **Pack…** | Writes the station into one `.pst` file |
-| **Run** | Starts it without a diagram |
+| **Run** | Starts it by itself, at the address under **Location** |
 | **Open in Simplicial** | Opens it with its diagram |
 | **Reveal folder** | Shows its files in your file manager |
 | **Rename…**, **Move to trash…** | For a `.pst` in the hub |

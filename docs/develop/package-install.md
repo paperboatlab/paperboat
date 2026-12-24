@@ -25,8 +25,8 @@ With one of the last five, the package is refused, unless the part is `optional`
 A conflict names the way out, for example:
 
 ```text
-modelica-standard-library needs Modelica 4.0.0+maint.om, and you have 4.1.0+maint.om (added by you):
-paperboat addon remove modelica-library Modelica, then paperboat package install …
+modelica-standard-library needs Modelica 4.0.0+maint.om, and you have 4.1.0+maint.om
+(added by you): paperboat addon remove modelica-library Modelica, then paperboat package …
 ```
 
 ## The installation

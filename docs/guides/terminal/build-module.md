@@ -1,6 +1,6 @@
 # Build a station module
 
-A station written in C++ has to be compiled before it can run. The result is its *module*, `station.wasm`, a program that runs on every computer Paperboat runs on. Simplicial, Articula and the key **Build** in the Launcher make it for you. Do it in a terminal when you write a station in your own editor, or in a script that checks it.
+A station written in C++ has to be compiled before it can run. The result is its *module*, `station.wasm`, a program that runs on every computer Paperboat runs on. Simplicial makes it for you when a station starts, and Articula when it sends a model there. Do it yourself in a terminal when you write a station in your own editor, or in a script that checks it.
 
 ## Before you start
 
@@ -11,6 +11,7 @@ You need Podman or Docker. The compiler and its libraries come in a container th
 The example is the cart with a pole that comes with Paperboat's examples:
 
 ```text
+$ mkdir ~/cart
 $ paperboat example copy simplicial/02-cart-pole-cpp --to ~/cart
 /home/mei/cart/02-cart-pole-cpp
 $ paperboat module build ~/cart/02-cart-pole-cpp
@@ -22,11 +23,15 @@ web part control 0.3.0 in /home/mei/.paperboat/web-parts/control@0.3.0
 
 The first line after the wait is the module. The second has its checksum and the versions it was built with, which tell you later whether two modules are the same. `--to <folder>` writes the module elsewhere.
 
-Run it with its diagram:
+Now start the station:
 
-```sh
-paperboat run ~/cart/02-cart-pole-cpp
+```text
+$ paperboat run ~/cart/02-cart-pole-cpp
+simplicial running paperboat-station on ws://localhost:51302
+[02-cart-pole-cpp] simplicial station (02-cart-pole-cpp) on ws://localhost:51302
 ```
+
+Open Simplicial and choose **02-cart-pole-cpp** under **Choose a station**: its diagram opens. {kbd}`Ctrl C` in the terminal stops the station. `run` also builds a module that is missing or older than the code, so for a station that you only want to use, this one command is enough.
 
 ## See which toolkits it uses
 

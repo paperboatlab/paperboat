@@ -17,11 +17,34 @@ The list at the left is in groups:
 
 Choose one to read what it does and where its files are. **Open in Simplicial** opens it with its diagram.
 
+## Make a station
+
+Stations are made in a terminal. This line makes the folder `spring` with a station in Python that already runs:
+
+```text
+$ paperboat new spring --python
+[ok] created Python station "spring" in /home/mei/spring
+```
+
+`--cpp` and `--julia` make one in C++ or Julia. [Create a station](pb:simplicial/guides/stations/create-a-station) goes on from there: it changes the block that the station brings.
+
 ## Check and build a station
 
-**Check** compares the station's description with its code, and tells you what doesn't fit before you run anything. A station in C++ also has **Build**, which turns the code into the program that runs. It is built in a container that holds the compiler, so you need Podman or Docker but no compiler of your own. The result of both comes as a notification.
+**Check** tells you whether a station is fit to be used. It reads the station's files, starts the station, runs its diagram without a window, and compares the values at the end with those in the file `expected.json`. The answer comes as a notification. In a terminal, `paperboat check` does the same and shows every step:
 
-**Run** starts the station without a diagram, for a program of yours that talks to it. The card **Location** then shows its address.
+```text
+$ paperboat check spring
+station "spring" (0.1.0, python):
+  [ok] manifest: format 0, descriptor.toml, python (0.06s)
+  [ok] catalog: 58 blocks, 0 station objects (3.30s)
+  [ok] smoke: protocol smoke test passed on port 18765 (6.50s)
+  [ok] golden: expected.json matched (4.33s)
+[ok] station verification passed (all steps)
+```
+
+A station in C++ has to be compiled before it runs. That happens by itself when you check, run, pack or open it, in a container that holds the compiler. So you need Podman or Docker, but no compiler of your own. The key **Build** is for the rare station that uses a C++ library which the container doesn't have: it compiles the station on this computer, with CMake 3.25 or newer and a C++ compiler that you have installed.
+
+**Run** starts the station by itself, for a program of yours that talks to it at the address in the card **Location**. The Launcher has no key that stops it again. If you want to stop it, start it in a terminal with `paperboat run`, where {kbd}`Ctrl C` ends it.
 
 ## Pack a station into one file
 
@@ -29,22 +52,13 @@ Choose one to read what it does and where its files are. **Open in Simplicial** 
 
 A `.pst` that lies in a hub is listed under **In this hub**. There you can **Rename…** it, or **Move to trash…**. A station in the trash can come back: open the hub in Malachite and [[guides/organise/trash|restore it]].
 
-## Make a station
-
-Make one in Simplicial, or in a terminal. This line makes the folder `spring` with a station in Python that already runs:
-
-```sh
-paperboat new spring --python
-```
-
-`--cpp` and `--julia` make one in C++ or Julia. [Create a station](pb:simplicial/guides/stations/create-a-station) goes on from there.
-
 ## Troubleshooting
 
 | Problem | Cause and fix |
 | --- | --- |
 | There is no **Stations** page | Install Simplicial, or put a hub in use. |
-| **Build** or **Pack…** of a C++ station fails without Podman or Docker | The compiler comes in a container. [[guides/install/linux\|Install Podman]]. |
+| **Check**, **Run** or **Pack…** of a C++ station fails without Podman or Docker | The compiler comes in a container. [[guides/install/linux\|Install Podman]]. |
+| **Build** says *cmake configure failed* | It needs CMake 3.25 or newer on this computer. Most stations don't need **Build**: use **Check**. |
 | A station can't be packed because of a toolkit | The station uses a C++ library that the container doesn't have. Simplicial still runs it on this computer. |
 
 ## See also
