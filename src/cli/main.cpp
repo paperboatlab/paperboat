@@ -5490,7 +5490,9 @@ int package_doctor(Args& a) {
         const std::string wants = want && want->source.type == "registry" ? want->source.version : "";
         const std::string have = row != st.addons.end() ? (*row)["version"].value_or(std::string()) : "";
         if (row != st.addons.end() && owners.empty() && !wants.empty() && !have.empty() && have != wants)
-          problem(kind + " " + name + " " + have + " is loose, but " + pkg + " " + ver + " asks for it at " + wants, again);
+          problem(kind + " " + name + " " + have + " is loose, but " + pkg + " " + ver + " asks for it at " + wants,
+                  // the install is refused while yours is there, at another version: yours goes first (pb#360)
+                  "paperboat addon remove " + shell_word(kind) + " " + shell_word(name) + ", then " + again);
         else
           problem(pkg + " " + ver + " asks for " + kind + " " + name + ", which isn't recorded as its", again);
       }
