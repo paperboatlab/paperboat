@@ -441,6 +441,22 @@ test('a slow "hub list": the dialog is drawn at once and Escape closes it; the w
   await w.close();
 });
 
+test("a remote hub pressed as this computer's hubs come in above it is the one chosen, though its row moves", async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  writeFileSync(slowList, '');
+  await click(w);
+  const page = await opened();
+  await row(page, 'Remote', 'Shaker Table').hover();
+  await page.mouse.down();
+  rmSync(slowList);
+  await expect(row(page, 'Local', 'Furuta Lab')).toBeVisible();
+  await page.mouse.up();
+  await expect(page.locator('.detail-name')).toHaveText('Shaker Table');
+  await pressEscape(page);
+  await gone();
+  await w.close();
+});
+
 test('a failing "hub list" is said in the dialog: the remote hubs are still there, and Escape closes it', async () => {
   const w = await openHub(folder, 'Furuta Lab');
   writeFileSync(failList, '');
@@ -477,6 +493,7 @@ test('a shared hub that does not serve the app says so, its key greyed', async (
   await click(w);
   const page = await opened();
   await row(page, 'Remote', 'Shaker Table').click();
+  await expect(page.locator('.detail-name')).toHaveText('Shaker Table');
   await expect(page.getByText("Demo isn't shared on this hub")).toBeVisible();
   await expect(page.getByRole('button', {name: 'Use this hub'})).toBeDisabled();
   await row(page, 'Remote', 'Pump Study').click();
