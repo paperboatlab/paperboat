@@ -7603,10 +7603,12 @@ TEST_CASE("hub history waits for the lock Malachite's History holds, and takes o
   CHECK(seconds(from) < 5);
   CHECK_FALSE(fs::exists(lock));
 
-  // older than two minutes, with the pid of a process that started after it was made (this one): its owner's pid, given again
+  // older than two minutes, with the pid of a process that started after it was made (this one): its owner's pid, given
+  // again. A day old: in a run of all these tests at once this process is there for more than five minutes
   take(static_cast<long>(::getpid()));
   const timespec old[2] = {{std::time(nullptr) - 300, 0}, {std::time(nullptr) - 300, 0}};
-  REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), old, 0) == 0);
+  const timespec day[2] = {{std::time(nullptr) - 86400, 0}, {std::time(nullptr) - 86400, 0}};
+  REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), day, 0) == 0);
   from = std::chrono::steady_clock::now();
   CHECK(cli({"hub", "history", h.id}).ok());
   CHECK(seconds(from) < 5);
