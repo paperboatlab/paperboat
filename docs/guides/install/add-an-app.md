@@ -56,7 +56,7 @@ What you build in that folder is what opens. You update it with git, and Paperbo
 | --- | --- |
 | The card says **no release yet** or **no build** | There is no version of the app on your update channel, or none for your computer. [[guides/install/channel\|Another channel]] may have one. |
 | *julix is installed, but to open it needs Node.js 22.18 or newer* | Julix and Malachite run on Node.js. The message ends with the command that installs it. |
-| `julia@1.11` *not pulled* | Julia couldn't be downloaded. The app is installed all the same, and Paperboat tries again when the app first needs Julia. |
+| `julia@1.11` *not pulled* | Julia couldn't be downloaded, or Podman isn't there to run it. The message says which. The app is installed all the same, and Paperboat tries again when the app first needs Julia. |
 
 ## See also
 

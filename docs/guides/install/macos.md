@@ -74,6 +74,7 @@ Paperboat also works with [Colima](https://github.com/abiosoft/colima). When Pod
 | --- | --- |
 | macOS says that the file can't be opened or is damaged | The quarantine mark is still there. Repeat the `xattr` line for the file, and for the Launcher in Applications. |
 | *Podman needs its virtual machine (a 936 MB download)* | Press **Make the machine** on the notification, or type `paperboat runtime machine init`. |
+| *Articula opens here, but can't check or simulate yet* | Podman or its machine is missing, and OpenModelica has no release for the Mac to use instead. Install Podman as above. |
 | *julix is installed, but to open it needs Node.js 22.18 or newer* | Node.js is missing or too old. The message ends with the command that installs it. |
 | *The paperboat command is older than the Launcher* | Only one of the two files was replaced. Press **Update the CLI** on the notification. |
 
