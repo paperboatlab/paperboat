@@ -170,7 +170,7 @@ paperboat hub untrust <hub>
 
 ## hub site
 
-Writes a hub as a website, a folder of pages that any web server can show. Malachite brings this command, and its guide has all options: [Export a site](pb:malachite/reference/site-export).
+Writes a hub as a website, a folder of pages that any web server can show. Malachite brings this command, and its guide has all options: [Site export](pb:malachite/reference/site-export).
 
 ```sh
 paperboat hub site <hub> <folder>

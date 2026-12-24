@@ -9,7 +9,7 @@ Every app saves ordinary files in the folder or hub you work in, and the others 
 | Articula | Simplicial | A model as a *station*, a finished program that a flow drives (`.pst`) | [Export a station](pb:articula/guides/share/export-a-station) |
 | Articula | Julix | The same station, run from a script | [Simulate a station](pb:julix/guides/run/simulate-a-station) |
 | Articula | Julix, Malachite | The linear model, four matrices as a `.jl` or `.py` file | [Export a linear model](pb:articula/guides/share/export-a-linear-model) |
-| Simplicial | Julix | A flow (`.psf`), run from a script, for example with a hundred gains | [Run a flow](pb:julix/guides/run/run-a-flow) |
+| Simplicial | Julix | A flow (`.psf`), run from a script, for example with a hundred gains | [Run a flow on a station](pb:julix/guides/run/run-a-flow) |
 
 ## Values and signals
 
