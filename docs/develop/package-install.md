@@ -138,9 +138,9 @@ After a change, the command tells `paperboatd`, and that tells the Launcher and 
 
 | Event | When | What it carries |
 | --- | --- | --- |
-| `packages.changed` | The record changed | The parts added and removed, their kinds, and the packages |
-| `packages.failed` | An install, update or remove was refused or undone | The package, and why |
-| `list.changed` | `paperboat list` has other rows than before | Nothing |
+| `packages.changed` | The record changed | The parts that came and went, with their kinds |
+| `packages.failed` | A change was refused or undone | The package, and why |
+| `list.changed` | `paperboat list` has other rows | Nothing |
 
 `from` says where the change was started: `terminal`, `launcher`, or the name of an app. If `paperboatd` isn't running, nothing is sent, because nobody listens. An app reads the state when it starts. The fields are in the [specification](https://github.com/paperboatlab/paperboat/blob/main/docs/control.md#packages-pb258), and [[develop/writing-an-app|Write an app]] says what an app should do with them.
 

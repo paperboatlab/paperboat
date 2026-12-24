@@ -12,7 +12,7 @@ This guide is a folder of notes in the repository, `docs/`, and every app has on
    $ paperboat hub site docs out --check
    …
    exported Paperboat docs: 104 pages to ~/paperboat/out
-   the check: 0 errors, 82 warnings
+   the check: 0 errors, 85 warnings
    ```
 
 4. Open `out/index.html` in a browser and read your page.
