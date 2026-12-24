@@ -1,0 +1,545 @@
+// The column cache (docs/pbr/api.md 6).
+#include "columns.hpp"
+
+#include "changes.hpp"  // lock_of
+#include "shared.hpp"
+#include "thin.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <random>
+#include <thread>
+
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../pbr/internal.hpp"  // Sha256
+
+namespace paperboat::pbrd {
+
+namespace fs = std::filesystem;
+namespace pbr = paperboat::pbr;
+
+namespace {
+
+// The smallest blocks, and how many of one size make the next.
+constexpr std::uint64_t kBlock = 64, kFan = 16;
+constexpr std::uint32_t kNone = 0xFFFFFFFF;  // a block with no sample to compare
+constexpr std::size_t kHeld = std::size_t{32} << 20;  // the bytes held before they are written out
+
+// A file of the cache, mapped to be read.
+class Map {
+ public:
+  Map() = default;
+  Map(const Map&) = delete;
+  Map& operator=(const Map&) = delete;
+  ~Map() {
+    if (data_) ::munmap(data_, size_);
+  }
+  bool open(const fs::path& p, std::uint64_t size) {
+    if (size == 0) return true;
+    const int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return false;
+    struct stat st{};
+    void* m = MAP_FAILED;
+    if (::fstat(fd, &st) == 0 && static_cast<std::uint64_t>(st.st_size) == size)
+      m = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    ::close(fd);
+    if (m == MAP_FAILED) return false;
+    data_ = m;
+    size_ = size;
+    return true;
+  }
+  const char* data() const { return static_cast<const char*>(data_); }
+
+ private:
+  void* data_ = nullptr;
+  std::size_t size_ = 0;
+};
+
+// A numeric column's type, asked of every row it looks at: never by its name there.
+enum class Type { f64,
+                  i64,
+                  boolean };
+Type type_of(const std::string& name) { return name == "f64" ? Type::f64 : name == "i64" ? Type::i64
+                                                                                         : Type::boolean; }
+
+struct Column {
+  Type type = Type::f64;
+  std::string name;  // its files': c<n>
+  bool missing = false;  // has a mask
+  Map values, mask, blocks;
+
+  std::size_t width() const { return type == Type::boolean ? 1 : 8; }
+  bool there(std::uint64_t row) const {
+    return !missing || !(static_cast<unsigned char>(mask.data()[row / 8]) >> (row % 8) & 1u);
+  }
+  // The first row of [from, to) with no value, else `to`: a word of the mask at a time.
+  std::uint64_t first_missing(std::uint64_t from, std::uint64_t to) const {
+    if (!missing) return to;
+    while (from < to) {
+      if (from % 64 == 0 && to - from >= 64) {
+        std::uint64_t word;
+        std::memcpy(&word, mask.data() + from / 8, sizeof word);
+        if (word == 0) {
+          from += 64;
+          continue;
+        }
+      }
+      if (!there(from)) return from;
+      ++from;
+    }
+    return to;
+  }
+  std::uint64_t bits(std::uint64_t row) const {
+    if (type == Type::boolean) return static_cast<unsigned char>(values.data()[row]);
+    std::uint64_t v = 0;
+    std::memcpy(&v, values.data() + row * 8, 8);  // this machine's own order, as it wrote them
+    return v;
+  }
+  bool comparable(std::uint64_t row) const {
+    return there(row) && (type != Type::f64 || !std::isnan(std::bit_cast<double>(bits(row))));
+  }
+  bool less(std::uint64_t a, std::uint64_t b) const {
+    if (type == Type::f64) return std::bit_cast<double>(bits(a)) < std::bit_cast<double>(bits(b));
+    if (type == Type::i64) return std::bit_cast<std::int64_t>(bits(a)) < std::bit_cast<std::int64_t>(bits(b));
+    return bits(a) < bits(b);
+  }
+  pbr::Datum datum(std::uint64_t row) const {
+    if (type == Type::f64) return std::bit_cast<double>(bits(row));
+    if (type == Type::i64) return std::bit_cast<std::int64_t>(bits(row));
+    return bits(row) != 0;
+  }
+};
+
+// The rows of the lowest and highest seen, the first of equals kept.
+struct Extremes {
+  std::uint32_t low = kNone, high = kNone;
+  void add(const Column& c, std::uint32_t lo, std::uint32_t hi) {
+    if (lo != kNone && (low == kNone || c.less(lo, low))) low = lo;
+    if (hi != kNone && (high == kNone || c.less(high, hi))) high = hi;
+  }
+  void row(const Column& c, std::uint64_t r) {
+    if (c.comparable(r)) add(c, static_cast<std::uint32_t>(r), static_cast<std::uint32_t>(r));
+  }
+};
+
+// How many blocks each level has over `rows`: the first of kBlock rows, each next of kFan of those below.
+std::vector<std::uint64_t> levels(std::uint64_t rows) {
+  std::vector<std::uint64_t> out;
+  for (std::uint64_t size = kBlock; size <= rows; size *= kFan) out.push_back(rows / size);  // whole blocks only
+  return out;
+}
+
+std::uint64_t blocks_bytes(std::uint64_t rows) {
+  std::uint64_t n = 0;
+  for (const std::uint64_t count : levels(rows)) n += count;
+  return n * 2 * sizeof(std::uint32_t);
+}
+
+void put(const fs::path& p, const std::string& bytes) {
+  std::ofstream out(p, std::ios::binary | std::ios::app);
+  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  out.close();
+  if (!out) throw std::runtime_error("cannot write " + p.string());
+}
+
+// The bytes a stream hands on, hashed as they pass.
+class Hashed : public pbr::Stream {
+ public:
+  Hashed(std::unique_ptr<pbr::Stream> in, pbr::Sha256& hash) : in_(std::move(in)), hash_(hash) {}
+  std::size_t read(char* out, std::size_t n) override {
+    const std::size_t got = in_->read(out, n);
+    hash_.add(out, got);
+    return got;
+  }
+
+ private:
+  std::unique_ptr<pbr::Stream> in_;
+  pbr::Sha256& hash_;
+};
+
+// Reads a stream on a thread of its own, a few pieces ahead, so what it does (inflate, hash) runs beside what reads it:
+// the first pass over a long run is then as long as its slowest step, not their sum.
+class Ahead : public pbr::Stream {
+ public:
+  explicit Ahead(std::unique_ptr<pbr::Stream> in) : in_(std::move(in)), thread_([this] { run(); }) {}
+  ~Ahead() override {
+    {
+      const std::lock_guard lock(mutex_);
+      stop_ = true;
+    }
+    changed_.notify_all();
+    thread_.join();
+  }
+  std::size_t read(char* out, std::size_t n) override {
+    if (at_ == piece_.size()) {
+      std::unique_lock lock(mutex_);
+      changed_.wait(lock, [this] { return !pieces_.empty() || done_; });
+      if (pieces_.empty()) {
+        if (failed_) std::rethrow_exception(failed_);
+        return 0;
+      }
+      piece_ = std::move(pieces_.front());
+      pieces_.pop_front();
+      at_ = 0;
+      changed_.notify_all();
+    }
+    const std::size_t got = std::min(n, piece_.size() - at_);
+    std::memcpy(out, piece_.data() + at_, got);
+    at_ += got;
+    return got;
+  }
+
+ private:
+  void run() {
+    try {
+      for (;;) {
+        std::string piece(std::size_t{256} << 10, '\0');
+        piece.resize(in_->read(piece.data(), piece.size()));
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [this] { return pieces_.size() < 4 || stop_; });
+        if (stop_ || piece.empty()) break;
+        pieces_.push_back(std::move(piece));
+        changed_.notify_all();
+      }
+    } catch (...) {
+      const std::lock_guard lock(mutex_);
+      failed_ = std::current_exception();
+    }
+    const std::lock_guard lock(mutex_);
+    done_ = true;
+    changed_.notify_all();
+  }
+
+  std::unique_ptr<pbr::Stream> in_;
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  std::deque<std::string> pieces_;
+  std::string piece_;  // the one being read
+  std::size_t at_ = 0;
+  std::exception_ptr failed_;
+  bool done_ = false, stop_ = false;
+  std::thread thread_;  // last: it uses the rest
+};
+
+}  // namespace
+
+struct Columns::Data {
+  std::uint64_t rows = 0;
+  Map t;
+  std::map<std::string, std::unique_ptr<Column>> columns;
+
+  double time(std::uint64_t row) const {
+    double x = 0;
+    std::memcpy(&x, t.data() + row * 8, 8);
+    return x;
+  }
+
+  // The cache in `dir`, if it is whole and has every column of `wanted`.
+  static std::unique_ptr<Data> open(const fs::path& dir,
+                                    const std::vector<std::pair<std::string, std::string>>& wanted) {
+    std::ifstream in(dir / "index.json", std::ios::binary);
+    if (!in) return nullptr;
+    const ojson index = ojson::parse(in, nullptr, false);
+    if (!index.is_object() || !index.contains("rows") || !index.contains("columns")) return nullptr;
+    auto data = std::make_unique<Data>();
+    data->rows = index.at("rows").get<std::uint64_t>();
+    const std::uint64_t n = data->rows;
+    if (!data->t.open(dir / "t", n * 8)) return nullptr;
+    for (const auto& [id, type] : wanted) {
+      const auto& list = index.at("columns");
+      const auto found = std::find_if(list.begin(), list.end(), [&](const ojson& c) { return c.at("id") == id; });
+      if (found == list.end() || found->at("type") != type) return nullptr;
+      auto c = std::make_unique<Column>();
+      c->type = type_of(type);
+      c->name = found->at("file").get<std::string>();
+      c->missing = found->at("missing").get<bool>();
+      if (!c->values.open(dir / c->name, n * c->width()) || !c->blocks.open(dir / (c->name + ".blocks"), blocks_bytes(n)) ||
+          (c->missing && !c->mask.open(dir / (c->name + ".mask"), (n + 7) / 8)))
+        return nullptr;
+      data->columns[id] = std::move(c);
+    }
+    return data;
+  }
+
+  // Writes the cache of the part into the empty folder `dir`. False: this part is not one to keep.
+  static bool build(const fs::path& dir, const pbr::Container& file, const std::string& part, const std::string& sha256,
+                    const std::vector<std::pair<std::string, std::string>>& wanted, const Limits& limits) {
+    pbr::Sha256 hash;
+    std::vector<std::string> values(wanted.size()), masks(wanted.size());
+    std::vector<bool> gaps(wanted.size(), false);
+    std::string times;
+    std::uint64_t n = 0;
+    {
+      // three threads: one inflates, one hashes, this one parses
+      auto inflated = std::make_unique<Ahead>(open_part(file, part, limits));
+      pbr::Rows table(part, std::make_unique<Ahead>(std::make_unique<Hashed>(std::move(inflated), hash)), limits.row_bytes);
+      std::vector<std::size_t> at;
+      const auto& header = table.header();
+      auto index = [&](const std::string& id) {
+        return static_cast<std::size_t>(std::find(header.begin(), header.end(), id) - header.begin());
+      };
+      const std::size_t t_at = index("t");
+      for (const auto& [id, type] : wanted) at.push_back(index(id));
+      if (t_at == header.size() || std::find(at.begin(), at.end(), header.size()) != at.end()) return false;
+
+      std::size_t held = 0;
+      auto out = [&] {
+        put(dir / "t", times);
+        times.clear();
+        for (std::size_t i = 0; i < wanted.size(); ++i) {
+          put(dir / ("c" + std::to_string(i)), values[i]);
+          values[i].clear();
+          // whole bytes only: the last, part-filled one stays
+          const std::size_t whole = masks[i].size() - (n % 8 ? 1 : 0);
+          put(dir / ("c" + std::to_string(i) + ".mask"), masks[i].substr(0, whole));
+          masks[i].erase(0, whole);
+        }
+        held = 0;
+      };
+      std::vector<std::size_t> widths;
+      for (const auto& [id, type] : wanted) widths.push_back(type_of(type) == Type::boolean ? 1 : 8);
+      pbr::Row row;
+      double last = -HUGE_VAL;
+      while (table.next(row)) {
+        if (!row[t_at] || n >= kNone) return false;
+        const double x = pbr::parse_double(*row[t_at]);
+        if (!std::isfinite(x) || x < last) return false;
+        last = x;
+        times.append(reinterpret_cast<const char*>(&x), 8);
+        for (std::size_t i = 0; i < wanted.size(); ++i) {
+          const pbr::Datum v = pbr::decode(row[at[i]], wanted[i].second);
+          std::uint64_t bits = 0;
+          if (const auto* d = std::get_if<double>(&v)) bits = std::bit_cast<std::uint64_t>(*d);
+          else if (const auto* k = std::get_if<std::int64_t>(&v)) bits = static_cast<std::uint64_t>(*k);
+          else if (const auto* b = std::get_if<bool>(&v)) bits = *b ? 1 : 0;
+          values[i].append(reinterpret_cast<const char*>(&bits), widths[i]);
+          if (n % 8 == 0) masks[i].push_back(0);
+          if (std::holds_alternative<std::monostate>(v)) {
+            masks[i].back() = static_cast<char>(static_cast<unsigned char>(masks[i].back()) | 1u << (n % 8));
+            gaps[i] = true;
+          }
+          held += widths[i];
+        }
+        ++n;
+        if (held + times.size() >= kHeld) out();
+      }
+      out();
+      for (std::size_t i = 0; i < wanted.size(); ++i) put(dir / ("c" + std::to_string(i) + ".mask"), masks[i]);
+    }
+    if (hash.hex() != sha256) return false;  // the key must say what the values are of
+
+    ojson list = ojson::array();
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+      const std::string name = "c" + std::to_string(i);
+      Column c;
+      c.type = type_of(wanted[i].second);
+      c.missing = gaps[i];
+      if (!c.values.open(dir / name, n * c.width()) || (c.missing && !c.mask.open(dir / (name + ".mask"), (n + 7) / 8)))
+        return false;
+      if (!c.missing) fs::remove(dir / (name + ".mask"));
+      std::vector<Extremes> below, level;
+      std::string blocks;
+      for (std::uint64_t size = kBlock; size <= n; size *= kFan) {
+        level.assign(static_cast<std::size_t>(n / size), {});
+        for (std::size_t b = 0; b < level.size(); ++b) {
+          if (size == kBlock)
+            for (std::uint64_t r = b * kBlock; r < (b + 1) * kBlock; ++r) level[b].row(c, r);
+          else
+            for (std::size_t k = b * kFan; k < (b + 1) * kFan; ++k) level[b].add(c, below[k].low, below[k].high);
+          blocks.append(reinterpret_cast<const char*>(&level[b].low), 4);
+          blocks.append(reinterpret_cast<const char*>(&level[b].high), 4);
+        }
+        below.swap(level);
+      }
+      put(dir / (name + ".blocks"), blocks);
+      list.push_back({{"id", wanted[i].first}, {"type", wanted[i].second}, {"file", name}, {"missing", c.missing}});
+    }
+    put(dir / "index.json", ojson{{"rows", n}, {"columns", list}}.dump());  // last: a folder without it is not whole
+    return true;
+  }
+};
+
+namespace {
+
+// A cache being made, or left half made: <sha256>.<number>.
+bool unnamed(const fs::path& folder) { return folder.filename().string().find('.') != std::string::npos; }
+
+}  // namespace
+
+void clear_unfinished_columns(const fs::path& dir) {
+  std::vector<fs::path> left;
+  std::error_code ec;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code no;
+    if (unnamed(it->path()) || !fs::exists(it->path() / "index.json", no)) left.push_back(it->path());
+  }
+  for (const fs::path& p : left) fs::remove_all(p, ec);
+}
+
+void trim_columns(const fs::path& dir, const fs::path& keep, std::uint64_t cap) {
+  struct Kept {
+    fs::file_time_type used;
+    std::uint64_t bytes;
+    fs::path path;
+  };
+  std::vector<Kept> all;
+  std::uint64_t total = 0;
+  std::error_code ec;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code no;
+    Kept k{fs::last_write_time(it->path() / "index.json", no), 0, it->path()};
+    if (no || unnamed(it->path())) continue;  // one being made
+    for (fs::directory_iterator f(it->path(), no); !no && f != fs::directory_iterator(); f.increment(no))
+      if (const auto size = f->file_size(no); !no) k.bytes += size;
+    total += k.bytes;
+    all.push_back(std::move(k));
+  }
+  std::sort(all.begin(), all.end(), [](const Kept& a, const Kept& b) { return a.used < b.used; });
+  for (const Kept& k : all) {
+    if (total <= cap) break;
+    if (k.path == keep) continue;
+    fs::remove_all(k.path, ec);  // a reader that has it mapped keeps what it has
+    total -= k.bytes;
+  }
+}
+
+Columns::Columns(std::unique_ptr<Data> data) : data_(std::move(data)) {}
+Columns::~Columns() = default;
+
+std::shared_ptr<const Columns> Columns::of(const fs::path& dir, const pbr::Container& file, const std::string& part,
+                                           const std::vector<std::pair<std::string, std::string>>& columns,
+                                           const std::vector<std::string>& asked, const Limits& limits) {
+  std::vector<std::pair<std::string, std::string>> read;
+  for (const auto& column : columns)
+    if (std::find(asked.begin(), asked.end(), column.first) != asked.end()) read.push_back(column);
+  const auto found = file.parts.find(part);
+  if (file.form != "zip" || file.stopped || found == file.parts.end() || !found->second.listed) return nullptr;
+  std::string sha256 = found->second.entry.string_or("sha256");
+  if (sha256.starts_with("sha256:")) sha256.erase(0, 7);
+  // the key names a folder: nothing but a hash may
+  if (sha256.size() != 64 || sha256.find_first_not_of("0123456789abcdef") != std::string::npos) return nullptr;
+  try {
+    if (file.size(part) < kCachedFrom) return nullptr;
+    const fs::path at = dir / sha256;
+    std::error_code ec;
+    auto kept = [&]() -> std::shared_ptr<const Columns> {
+      auto data = Data::open(at, read);
+      if (!data) return nullptr;
+      fs::last_write_time(at / "index.json", fs::file_time_type::clock::now(), ec);  // used: the last to go
+      return std::shared_ptr<const Columns>(new Columns(std::move(data)));
+    };
+    if (auto found_one = kept()) return found_one;
+    // One call makes a part's cache, and those for the same part meanwhile wait for it: a page's plots asking at once
+    // cost one pass. What it could not make, another pass would not either.
+    const std::shared_ptr<std::mutex> one = lock_of(at);
+    std::unique_lock making_it(*one, std::try_to_lock);
+    if (!making_it) {
+      making_it.lock();
+      return kept();
+    }
+    if (auto found_one = kept()) return found_one;  // made since the first look
+    std::random_device entropy;
+    const fs::path making = dir / (sha256 + "." + std::to_string(entropy()));
+    fs::create_directories(making);
+    struct Cleanup {
+      fs::path p;
+      ~Cleanup() {
+        std::error_code no;
+        fs::remove_all(p, no);
+      }
+    } cleanup{making};
+    if (!Data::build(making, file, part, sha256, columns, limits)) return nullptr;
+    fs::remove_all(at, ec);  // one that is there but not whole
+    fs::rename(making, at, ec);
+    auto made = kept();
+    if (made) trim_columns(dir, at, limits.cache_bytes);
+    return made;
+  } catch (const std::exception&) {  // the CSV says what is wrong with it when it is read itself
+    return nullptr;
+  }
+}
+
+std::uint64_t Columns::rows() const { return data_->rows; }
+double Columns::t(std::uint64_t row) const { return data_->time(row); }
+pbr::Datum Columns::value(const std::string& id, std::uint64_t row) const {
+  const Column& c = *data_->columns.at(id);
+  return c.there(row) ? c.datum(row) : pbr::Datum(std::monostate{});
+}
+
+bool Columns::thin(const std::string& id, double from, double to, std::uint64_t buckets,
+                   const std::function<bool(double, const pbr::Datum&)>& take) const {
+  const Column& c = *data_->columns.at(id);
+  const std::uint64_t n = data_->rows;
+  // the first row of [lo, hi) for which `past` holds, t never falling
+  auto first_row = [&](std::uint64_t lo, std::uint64_t hi, const auto& past) {
+    while (lo < hi) {
+      const std::uint64_t mid = lo + (hi - lo) / 2;
+      if (past(data_->time(mid))) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  };
+  const std::uint64_t end = first_row(0, n, [&](double x) { return x > to; });
+  std::uint64_t a = first_row(0, end, [&](double x) { return x >= from; });
+  const Buckets cut(from, to, buckets);
+  const std::vector<std::uint64_t> counts = levels(n);
+  std::vector<std::uint64_t> starts;  // each level's first block, among all
+  for (std::uint64_t at = 0; const std::uint64_t blocks : counts) starts.push_back(at), at += blocks;
+
+  std::optional<std::uint64_t> previous;  // the last row handed on
+  while (a < end) {
+    const std::uint64_t k = cut.of(data_->time(a));
+    auto later = [&](double x) { return cut.of(x) > k; };
+    std::uint64_t step = 1;  // the next bucket's first row is near: looked for outwards from this one's
+    while (a + step < end && !later(data_->time(a + step))) step *= 2;
+    const std::uint64_t b = first_row(a + step / 2, std::min(end, a + step), later);
+    std::uint64_t first = a, last = b;
+    while (first < b && !c.there(first)) ++first;
+    if (first < b) {
+      while (!c.there(last - 1)) --last;
+      Extremes found;
+      // rows one by one up to a block's edge, then the largest whole block that starts there and ends in the bucket
+      for (std::uint64_t r = a; r < b;) {
+        if (r % kBlock != 0 || r + kBlock > b) {
+          for (const std::uint64_t stop = std::min(b, r - r % kBlock + kBlock); r < stop; ++r) found.row(c, r);
+          continue;
+        }
+        std::size_t level = 0;
+        std::uint64_t size = kBlock;
+        while (level + 1 < starts.size() && r % (size * kFan) == 0 && r + size * kFan <= b) size *= kFan, ++level;
+        std::uint32_t pair[2];
+        std::memcpy(pair, c.blocks.data() + (starts[level] + r / size) * 8, 8);
+        found.add(c, pair[0], pair[1]);
+        r += size;
+      }
+      std::array<std::uint64_t, 4> kept = {first, found.low == kNone ? first : found.low,
+                                           found.high == kNone ? first : found.high, last - 1};
+      std::sort(kept.begin(), kept.end());
+      for (std::size_t i = 0; i < kept.size(); ++i) {
+        if (i > 0 && kept[i] == kept[i - 1]) continue;
+        if (previous) {
+          const std::uint64_t gap = c.first_missing(*previous + 1, kept[i]);
+          if (gap < kept[i] && !take(data_->time(gap), std::monostate{})) return false;
+        }
+        if (!take(data_->time(kept[i]), c.datum(kept[i]))) return false;
+        previous = kept[i];
+      }
+    }
+    a = b;
+  }
+  return true;
+}
+
+}  // namespace paperboat::pbrd

@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-settings/1",
   "app": "launcher",
-  "version": "0.11.0",
+  "version": "0.15.0",
   "settings": [
     {
       "key": "theme",
@@ -71,7 +71,7 @@
       "page": "General",
       "section": "Other apps",
       "label": "Keep the previous app running",
-      "hint": "Minutes the app a window morphed away from keeps running, so switching back is quick. 0 stops it at once; a day at most",
+      "hint": "Minutes the app a window showed before keeps running, so switching back is quick. 0 stops it at once; a day at most",
       "applies": "now"
     },
     {
@@ -90,7 +90,7 @@
       "page": "Launcher",
       "section": "Updates",
       "label": "Automatic updates",
-      "hint": "Check and ask: looks for a newer release at start and every six hours, and asks before it installs. Nothing installs on its own"
+      "hint": "Check and ask: looks for a newer release at start and every six hours, and asks before it installs. Nothing installs on its own. Off: still looks for a newer version, only to show it on the version button, and downloads nothing"
     }
   ]
 }

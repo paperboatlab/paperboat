@@ -52,6 +52,16 @@ std::map<std::string, std::vector<std::string>> entries(const toml::table* t, co
   return out;
 }
 
+// One letter more, less or other, or two swapped: `a` and `b` aren't the same.
+bool a_slip(std::string_view a, std::string_view b) {
+  if (a.size() > b.size()) std::swap(a, b);
+  const auto i = static_cast<std::size_t>(std::ranges::mismatch(a, b).in1 - a.begin());
+  if (b.size() == a.size() + 1) return a.substr(i) == b.substr(i + 1);
+  if (b.size() != a.size() || i == a.size()) return false;
+  return a.substr(i + 1) == b.substr(i + 1) ||
+         (i + 1 < a.size() && a[i] == b[i + 1] && a[i + 1] == b[i] && a.substr(i + 2) == b.substr(i + 2));
+}
+
 std::chrono::seconds duration(const std::string& text, const fs::path& src, const std::string& key) {
   static const std::regex re(R"(^\s*(\d+)\s*(ms|s|m|h)?\s*$)");
   std::smatch m;
@@ -79,6 +89,33 @@ std::vector<long long> numbers(std::string_view v) {
 
 }  // namespace
 
+bool decides(std::string_view key) {
+  static const std::vector<std::string_view> deciding = {
+      // what runs, and as whom
+      "run", "exec", "command", "commands", "script", "scripts", "shell", "launch", "entry", "image", "native", "plugin", "precompile",
+      "enabled", "sandbox", "isolation", "privileged", "root", "user",
+      // what it reaches
+      "permission", "permissions", "allow", "deny", "access", "network", "internet", "host", "hosts", "port", "mounts", "folders", "volumes",
+      "devices", "filesystem", "capability", "capabilities", "limits", "env", "secret", "secrets",
+      // who signed it, and what it must be
+      "signature", "signatures", "signed", "signer", "signing", "issuer", "trust", "trusted", "digest", "sha256", "checksum",
+      // where it comes from and what it needs
+      "repo", "source", "paperboat", "needs", "requires", "dependencies", "edition", "editions", "entitlement"};
+  const auto one = [](std::string_view word) {
+    return std::ranges::any_of(deciding, [&](std::string_view w) { return word == w || (w.size() >= 5 && a_slip(word, w)); });
+  };
+  std::string whole, word;  // `allow-network`, `allow_network` and `allowNetwork` are words; `net-work` is one too
+  for (const char c : key) {
+    const auto u = static_cast<unsigned char>(c);
+    if (!std::isalnum(u) || std::isupper(u)) {
+      if (one(word)) return true;
+      word.clear();
+    }
+    if (std::isalnum(u)) word += static_cast<char>(std::tolower(u)), whole += static_cast<char>(std::tolower(u));
+  }
+  return one(word) || one(whole);
+}
+
 std::string Manifest::image() const {
   if (image_digest.empty()) return image_ref;
   // ref@digest: the tag is dropped, the digest decides (a registry ignores a tag beside a digest anyway)
@@ -100,18 +137,26 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     msg << e.description() << " (line " << e.source().begin.line << ")";
     fail(source, "toml", msg.str());
   }
-  for (const auto& [k, v] : t) {
-    static const std::vector<std::string> known = {"name", "version", "protocol", "enabled", "modes", "image", "entry", "mounts",
-                                                   "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps",
-                                                   "toolkits", "cancel", "precompile"};
-    if (std::ranges::find(known, std::string(k.str())) == known.end()) fail(source, std::string(k.str()), "unknown key");
-  }
-
   Manifest m;
   m.source = source;
+  const auto known = [&](const toml::table* in, const std::string& at, std::initializer_list<std::string_view> keys) {
+    if (!in) return;
+    for (const auto& [k, v] : *in) {
+      if (std::ranges::find(keys, k.str()) != keys.end()) continue;
+      if (decides(k.str())) fail(source, at + std::string(k.str()), "unknown key");
+      m.unknown.push_back(at + std::string(k.str()));
+    }
+  };
+  known(&t, "", {"name", "label", "version", "protocol", "enabled", "modes", "image", "entry", "mounts", "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps", "toolkits", "cancel", "precompile"});
+  known(t["image"].as_table(), "image.", {"ref", "digest", "arch", "signer", "issuer", "cannot"});
+  known(t["limits"].as_table(), "limits.", {"memory", "cpus", "pids"});
+  known(t["capabilities"].as_table(), "capabilities.", {"transports", "granularities"});
+  known(t["native"].as_table(), "native.", {"requires", "entry", "host_env", "cannot"});
+  known(t["healthcheck"].as_table(), "healthcheck.", {"hello_timeout"});
   m.name = str(t, "name", source, true);
   static const std::regex name_re("^[a-z][a-z0-9-]*$");
   if (!std::regex_match(m.name, name_re)) fail(source, "name", "lowercase letters, digits and '-', starting with a letter");
+  m.label = str(t, "label", source, false, m.name);
   m.version = str(t, "version", source, true);
   if (numbers(m.version).empty()) fail(source, "version", "must start with a number (\"1.11.6\")");
   m.protocol = str(t, "protocol", source, true);
@@ -134,6 +179,13 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     m.image_signer = str(*image, "signer", source, false);
     m.image_issuer = str(*image, "issuer", source, false, m.image_issuer);
     if (!m.image_signer.empty() && m.image_digest.empty()) fail(source, "image.signer", "a signed image must be pinned (image.digest)");
+    if (const auto* cannot = image->get("cannot")) {
+      const auto* c = cannot->as_table();
+      if (!c) fail(source, "image.cannot", "a table: rootless_docker = \"what to say there\"");
+      for (const auto& [k, v] : *c)
+        if (k.str() != "rootless_docker") fail(source, "image.cannot." + std::string(k.str()), "unknown key (rootless_docker)");
+      m.cannot_rootless_docker = str(*c, "rootless_docker", source, true);
+    }
   }
 
   m.entry = entries(t["entry"].as_table(), source, "entry");
@@ -298,6 +350,7 @@ Manifest load_manifest(const fs::path& file) {
 nlohmann::json to_json(const Manifest& m) {
   return {{"id", m.id()},
           {"name", m.name},
+          {"label", m.label},
           {"version", m.version},
           {"protocol", m.protocol},
           {"modes", m.modes},

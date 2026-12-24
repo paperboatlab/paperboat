@@ -2,7 +2,8 @@
 """usage: scripts/apps_from_index.py <index folder> [apps.toml] : apps.toml's entries for the index's apps (P9, pb#261)
 
 The index (github.com/paperboatlab/paperboat-index) is the source of each app it has: its package's newest version (not a
-pre-release) with an `app` add-on, and the app.toml beside that entry (packages/<app>/<version>/app.toml). apps.toml is
+pre-release) with an `app` add-on, and the app.toml beside that entry (packages/<app>/<version>/app.toml, or the same
+under packages-2/). apps.toml is
 made from it, for older clients and as the fallback when no index is cached; it goes when the index lists the apps.
 Each such app's [[apps]] entry is written from its app.toml (the keys apps.toml knows, `icon` left out) and its package's
 `repo`; it keeps its place, and a new one goes after the others. An app the index hasn't (yet) stays as it is written,
@@ -28,10 +29,11 @@ def vkey(v: str) -> tuple:
 def from_index(root: Path) -> dict[str, dict]:
     out: dict[str, tuple[str, dict]] = {}
     # an entry is <version>.toml or <version>/paperboat-package.toml (QA of 0.6.0, NB3)
-    for f in sorted([*root.glob("packages/*/*.toml"), *root.glob("packages/*/*/paperboat-package.toml")]):
+    for f in sorted(f for tree in ("packages", "packages-2")  # check_index.py's TREES
+                    for f in [*root.glob(f"{tree}/*/*.toml"), *root.glob(f"{tree}/*/*/paperboat-package.toml")]):
         e = tomllib.loads(f.read_text())
         version = e["package"]["version"]
-        beside = root / "packages" / e["package"]["name"] / version / "app.toml"
+        beside = root / f.relative_to(root).parts[0] / e["package"]["name"] / version / "app.toml"
         if "-" in version or not beside.is_file() or not any(a.get("kind") == "app" for a in e.get("addon", [])):
             continue
         app = tomllib.loads(beside.read_text())

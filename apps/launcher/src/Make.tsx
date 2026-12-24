@@ -1,242 +1,256 @@
-// Make a package… (paperboat#259, P7): the Packages bar's key opens the kit's MakePackageDialog. The files come from a
-// hub (`hub list`, when Malachite is installed) or a folder you choose, each with what takes it, as
-// `paperboat package make --dry-run` says: Paperboat knows no file types, every app and runtime declares its own. Make
-// runs `package make`, then `package install` when Install it for me now is on; one toast says how it went, with Show in
-// Packages and Save as .pbpkg… (`package pack`).
+// Make a package… in the Launcher: source selection and host commands live here; the kit owns the
+// file list, dry-run preview, package lifecycle and its result actions (paperboat#259, UI issue #222).
 
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import {quoteWord as q, type Client, type Job} from '@paperboat/client/browser';
 import {HelpScope, Key, Select, kitToast} from '@paperboatlab/ui';
-import {MakePackageDialog, defaultLicence, type MakeBecomes, type MakeFile} from '@paperboatlab/ui/packages';
-import {quoteWord as q, type Client, type PackageStatus} from '@paperboat/client/browser';
+import {MakePackage, type MakeCalls, type MakePackageShow} from '@paperboatlab/ui/packages';
 import {useStore} from '@paperboat/client/react';
-import type {Act, Show} from './act.ts';
+import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
-import {detailsAction, expectEvent, settle} from './notes.ts';
+import {detailsAction, expectEvent, forgetEvent} from './notes.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
+import {makeFeedback, type MakeFeedbackFailure, type MakeFeedbackPackage} from './makeFeedback.ts';
+import {ignorePackageFromSelectedHub, makeCommand, sourcePaths} from './makePackage.ts';
+import {useHubScope} from './hubScope.tsx';
+import {HUB_LIST} from './hubScopeModel.ts';
 
-/** `hub list --json` (Malachite's): the hubs this computer knows. */
+/** `hub list` (Malachite's): the hubs this computer knows. */
 type Hub = {id: string; name: string; path: string; missing?: boolean};
-/** `package make --dry-run --json` */
+/** `package make --dry-run --json`. */
 type Dry = {
   name: string;
   folder: string;
   files: {file: string; kind: string | null; label: string | null; by: string | null}[];
   addons: {kind: string; name: string; files: string[]}[];
+  version?: string;
+  installed?: {hub?: string | null} | null;
 };
-type File = MakeFile & {abs: string; kind: string | null; by: string | null};
+type Source = {root: string; paths: string[]; hub: Hub | null};
+type OperationFailure = MakeFeedbackFailure & {job: Job};
+type OperationFailureInput = Omit<MakeFeedbackFailure, 'error'>;
 
 const FOLDER_KEY = 'paperboat.make.folder'; // the last folder made into: a convenience of this computer only
-const remembered = () => {
-  try {
-    return localStorage.getItem(FOLDER_KEY) || undefined;
-  } catch {
-    return undefined;
-  }
-};
-const remember = (f: string) => {
-  try {
-    localStorage.setItem(FOLDER_KEY, f);
-  } catch {}
-};
-const base = (p: string) => p.slice(p.lastIndexOf('/') + 1);
-const ext = (p: string) => /\.[^./]+$/.exec(p)?.[0] ?? '';
-/** A name the CLI takes for a package (a-z, 0-9 and -): what the preview is asked with until yours is one. */
-const packageName = (n: string) => (/^[a-z0-9][a-z0-9-]*$/.test(n) ? n : 'package');
-const fromIndex = (source: string) =>
-  source.startsWith('index:') ? source.slice(6, source.indexOf(' ') < 0 ? undefined : source.indexOf(' ')) : '';
 
 export function MakeDialog({
   client,
-  status,
-  act,
   show,
   onShow,
   onClose,
 }: {
   client: Client;
-  status: PackageStatus;
-  act: Act;
   show: Show;
   onShow: (name: string) => void;
   onClose: () => void;
 }) {
+  const {scope, localClient} = useHubScope();
   const apps = useStore(client, s => s.apps);
   const [hubs, setHubs] = useState<Hub[]>([]);
-  const [hub, setHub] = useState<Hub | null>(null); // the files are a hub's
-  const [source, setSource] = useState(''); // the folder the files are in (a hub's, or one chosen)
-  const [files, setFiles] = useState<File[]>([]);
-  const [name, setName] = useState('');
-  const [preview, setPreview] = useState<Dry | null>(null);
-  const [licence, setLicence] = useState<string | null>(null); // null: what the kinds start with
-  const [where, setWhere] = useState<'hub' | 'folder'>('folder');
-  const [folder, setFolder] = useState(remembered);
-  const [installNow, setInstallNow] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [source, setSource] = useState<Source | null>(null);
+  const pendingFailure = useRef<OperationFailure | null>(null);
+  const outputHub = useRef<string | undefined>(undefined);
+  const lastDry = useRef<Dry | null>(null);
+  const packageInfo = useRef<MakeFeedbackPackage | undefined>(undefined);
+  const lastProgress = useRef('');
+  const lastInstalledCount = useRef<number | undefined>(undefined);
+  const lastPackLine = useRef('');
+  const installToast = useRef<number | undefined>(undefined);
+
+  const read = useCallback(
+    async (dir: string, from: Hub | null) => {
+      const j = await client.run(`package make ${q('package')} ${q(dir)} --dry-run`);
+      if (j.state !== 'done')
+        return void show({...toast('launcher.msg.folder-unreadable', {folder: dir, error: j.error ?? ''}), ...cliHelp(j)});
+      const dry = j.result as Dry;
+      setSource({root: dir, paths: sourcePaths(dry, dir, !!from), hub: from});
+    },
+    [client, show],
+  );
 
   useEffect(() => {
-    void client.run('hub list').then(
-      j => j.state === 'done' && setHubs((j.result as Hub[]).filter(h => !h.missing)),
+    void localClient.run(HUB_LIST).then(
+      j => {
+        if (j.state !== 'done') return;
+        const rows = (j.result as Hub[]).filter(h => !h.missing);
+        setHubs(rows);
+        if (scope.kind === 'local') {
+          const active = rows.find(r => r.id === scope.hub.id);
+          if (active) void read(active.path, active);
+        }
+      },
       () => {},
     );
-  }, [client]);
+  }, [localClient, scope, read]);
 
-  const read = async (dir: string, from: Hub | null) => {
-    const j = await client.run(`package make ${q(packageName(name))} ${q(dir)} --dry-run`);
-    if (j.state !== 'done')
-      return void show({...toast('launcher.msg.folder-unreadable', {folder: dir, error: j.error ?? ''}), ...cliHelp(j)});
-    const d = j.result as Dry;
-    setHub(from), setSource(dir), setWhere(from ? 'hub' : 'folder');
-    // a hub's own packages/ aren't files to make from again (review of #339)
-    const mine = from ? d.files.filter(f => !f.file.startsWith(`${dir}/packages/`)) : d.files;
-    setFiles(
-      mine.map(f => ({
-        path: f.file.startsWith(`${dir}/`) ? f.file.slice(dir.length + 1) : f.file,
-        abs: f.file,
-        takes: f.label,
-        chosen: !!f.kind,
-        kind: f.kind,
-        by: f.by,
-      })),
-    );
-  };
-  /** Back to a folder of your own: nothing chosen yet. */
-  const noHub = () => (setHub(null), setSource(''), setFiles([]), setWhere('folder'));
-  const chosen = files.filter(f => f.chosen && f.takes);
-
-  // what it becomes: the add-ons make would write, named as it names them (a runtime's: MyTools)
-  useEffect(() => {
-    if (!chosen.length) return void setPreview(null);
-    const t = setTimeout(
-      () =>
-        void client
-          .run(`package make ${q(packageName(name))} ${chosen.map(f => q(f.abs)).join(' ')} --dry-run`)
-          .then(j => j.state === 'done' && setPreview(j.result as Dry)),
-      250,
-    );
-    return () => clearTimeout(t);
-  }, [client, name, chosen.map(f => f.abs).join('\n')]);
-
-  const label = (by: string | null) => {
-    if (!by) return '';
-    const [what, who] = by.split(' ');
-    return what === 'app' ? (apps.find(a => a.name === who)?.label ?? who) : (who ?? by);
-  };
-  const becomes: MakeBecomes[] = useMemo(
-    () =>
-      (preview?.addons ?? []).map(x => {
-        const of = files.filter(f => x.files.includes(f.abs)),
-          first = of[0];
-        const exts = new Set(of.map(f => ext(f.path)));
-        return {
-          goesTo: `${first?.takes ?? x.kind}${first?.by ? ` · ${label(first.by)}` : ''}`,
-          name: x.name || x.files.map(base).join(', '),
-          from: of.length > 1 && exts.size === 1 ? `${of.length} ${[...exts][0]}` : of.map(f => base(f.path)).join(', '),
-        };
-      }),
-    [preview, files, apps],
+  const run = useCallback(
+    async (line: string, onLine?: (line: string) => void, text = false) => {
+      if (!onLine) return client.run(line, {text});
+      const previous = client.getState().jobs.reduce((last, job) => Math.max(last, job.id), 0);
+      let id = 0;
+      let seen = 0;
+      const pump = () => {
+        if (!id) return;
+        const job = client.getState().jobs.find(x => x.id === id);
+        while (job && seen < job.output.length) onLine(job.output[seen++]);
+      };
+      const stop = client.subscribe(pump);
+      const pending = client.run(line, {text});
+      id =
+        client
+          .getState()
+          .jobs.filter(job => job.id > previous && job.line === line)
+          .at(-1)?.id ?? 0;
+      pump();
+      try {
+        return await pending;
+      } finally {
+        stop();
+      }
+    },
+    [client],
   );
-  const kinds = [...new Set(chosen.map(f => f.kind!).filter(Boolean))];
-  const lic = licence ?? defaultLicence(kinds);
-  const other = status.packages.find(p => p.name === name && !(hub && p.hub?.id === hub.id));
-  const taken = other ? fromIndex(other.source) || (other.hub ? `hub ${other.hub.name}` : other.source) : undefined;
 
+  const showKit = useCallback<MakePackageShow>(
+    item => {
+      const notice = makeFeedback(item, {
+        package: packageInfo.current,
+        failure: pendingFailure.current ?? undefined,
+        progress: lastProgress.current,
+        installedCount: lastInstalledCount.current,
+        packLine: lastPackLine.current,
+      });
+      const failure = notice.failure ? pendingFailure.current : null;
+      const details = failure?.job.error ? detailsAction({title: failure.title, text: failure.job.error}) : [];
+      const shown = show({
+        ...kitToast(notice.id, notice.params),
+        ...notice.metadata,
+        ...(failure ? cliHelp(failure.job) : {}),
+        ...(details.length ? {actions: [...(notice.metadata.actions ?? []), ...details]} : {}),
+      });
+      if (failure) pendingFailure.current = null;
+      if (notice.id === 'kit.msg.package-making' && item.state === 'working') installToast.current = shown;
+      if (
+        notice.id === 'kit.msg.package-installed' ||
+        notice.id === 'kit.msg.package-not-installed' ||
+        notice.id === 'kit.msg.package-no-addon'
+      )
+        installToast.current = undefined;
+      return shown;
+    },
+    [show],
+  );
+
+  const calls = useMemo<MakeCalls>(() => {
+    const fail = (job: Job, failure?: OperationFailureInput) => {
+      if (job.state === 'failed') {
+        if (failure) pendingFailure.current = {job, ...failure, error: job.error ?? 'failed'};
+        throw new Error(job.error ?? 'failed');
+      }
+      return job;
+    };
+    return {
+      make: async request => {
+        const job = fail(
+          await run(makeCommand(request, source?.root ?? '', source?.hub?.path)),
+          request.dry ? undefined : {kind: 'make', title: `${request.name} can't be made`, name: request.name},
+        );
+        const dry = job.result as Dry;
+        if (!request.dry) {
+          outputHub.current = request.to ? undefined : source?.hub?.path;
+          const addons = dry.addons ?? lastDry.current?.addons ?? [];
+          const kinds = new Set((lastDry.current?.addons ?? []).map(addon => addon.kind)).size;
+          const count = addons.length || kinds;
+          packageInfo.current = {
+            name: request.name,
+            version: dry.version,
+            place: request.to ? dry.folder : source?.hub ? `${source.hub.name}/packages/${request.name}` : dry.folder,
+            file: `${request.name}${dry.version ? `-${dry.version}` : ''}.pbpkg`,
+            count: `${count} app package${count === 1 ? '' : 's'}`,
+          };
+        }
+        if (request.dry) lastDry.current = dry;
+        return ignorePackageFromSelectedHub(dry, request.dry ? source?.hub?.name : undefined) as Awaited<ReturnType<MakeCalls['make']>>;
+      },
+      install: async (folder, onLine) => {
+        const hub = outputHub.current;
+        const line = `package install --from ${q(folder)}${hub ? ` --hub ${q(hub)}` : ''}`;
+        const toastId = installToast.current;
+        if (toastId !== undefined) {
+          expectEvent(toastId, line);
+          setTimeout(() => forgetEvent(toastId), 3000);
+        }
+        lastProgress.current = '';
+        lastInstalledCount.current = undefined;
+        const job = fail(
+          await run(line, line => {
+            lastProgress.current = line;
+            onLine(line);
+          }),
+          {
+            kind: 'install',
+            title: `${packageInfo.current?.name ?? folder} couldn't be installed`,
+            name: packageInfo.current?.name ?? folder,
+          },
+        );
+        const result = job.result as {installed?: unknown[]} | null;
+        lastInstalledCount.current = Array.isArray(result?.installed) ? result.installed.length : undefined;
+        return lastInstalledCount.current;
+      },
+      pack: async (folder, to) => {
+        const line = `package pack ${q(folder)} --to ${q(to)}`;
+        lastPackLine.current = '';
+        const job = fail(await run(line, undefined, true), {
+          kind: 'pack',
+          title: `Saving ${packageInfo.current?.file ?? folder}`,
+          name: packageInfo.current?.name ?? folder,
+        });
+        lastPackLine.current = String(job.result ?? '').trim();
+        return lastPackLine.current;
+      },
+      openPackages: async () => onShow(packageInfo.current?.name ?? ''),
+    };
+  }, [onShow, run, source]);
+
+  const labels = useMemo(() => Object.fromEntries(apps.map(app => [app.name, app.label])), [apps]);
   const pickFiles = async () => {
     const dir = await bridge().pickFolder('A folder with your files');
     if (dir) await read(dir, null);
   };
-  const pickOut = async () => {
-    const dir = await bridge().pickFolder('Where to make the package');
-    if (dir) setFolder(dir), setWhere('folder');
-  };
-
-  const make = async () => {
-    const inHub = where === 'hub' && hub;
-    const dir = inHub ? `${hub.path}/packages/${name}` : `${folder}/${name}`;
-    const place = inHub ? `${hub.name}/packages/${name}` : dir;
-    // one add-on per kind, as make writes them (not the preview's, which may not be back yet)
-    const n = kinds.length,
-      addons = `${n} app package${n === 1 ? '' : 's'}`;
-    const line = `package make ${q(name)} ${chosen.map(f => q(f.abs)).join(' ')} ${inHub ? `--hub ${q(hub.path)}` : `--to ${q(folder!)}`} --license ${q(lic)}`;
-    setBusy(true);
-    const id = show({...toast('launcher.msg.command-running', {title: `Making ${name}`, line}), state: 'working'});
-    const job = await client.run(line, {text: true});
-    setBusy(false);
-    if (job.state === 'failed') {
-      const why = job.error ?? '';
-      return void show({
-        id,
-        ...kitToast('kit.msg.package-not-made', {name, error: why.split('\n')[0]}),
-        ...cliHelp(job),
-        actions: detailsAction({title: `${name} can't be made`, text: why}),
-      });
-    }
-    if (!inHub) remember(folder!);
-    onClose();
-    const save = async () => {
-      const to = await bridge().pickFolder(`Save ${name}-0.1.0.pbpkg in…`);
-      if (to) await act(`package pack ${q(dir)} --to ${q(to)}`, `Saving ${name}-0.1.0.pbpkg`);
-    };
-    const keys = [
-      {label: 'Show in Packages', run: () => onShow(name)},
-      {label: 'Save as .pbpkg…', run: () => void save()},
-    ];
-    if (!installNow)
-      return void show({id, ...kitToast('kit.msg.package-made', {name: `${name} 0.1.0`, place, count: addons}), actions: keys});
-    const install = `package install --from ${q(dir)}${inHub ? ` --hub ${q(hub.path)}` : ''}`;
-    show({id, ...kitToast('kit.msg.package-making', {name, place}), state: 'working'});
-    expectEvent(id, end =>
-      end.failed
-        ? {
-            ...kitToast('kit.msg.package-not-installed', {name: `${name} 0.1.0`, place, error: end.detail}),
-            actions: [...keys, ...(end.why ? detailsAction({title: end.title, text: end.why}) : [])],
-          }
-        : {...kitToast('kit.msg.package-installed', {name: `${name} 0.1.0`, place, count: addons}), actions: keys},
-    );
-    settle(id, await client.run(install, {text: true}), show, `Installing ${name}`);
-  };
+  const sourceSlot: ReactNode = (
+    <>
+      {hubs.length > 0 && (
+        <Select
+          label="Hub"
+          size="sm"
+          value={source?.hub?.id ?? ''}
+          options={[{value: '', label: source?.hub ? 'A folder' : 'A hub…'}, ...hubs.map(h => ({value: h.id, label: h.name}))]}
+          onChange={v => {
+            const hub = hubs.find(h => h.id === v);
+            if (hub) void read(hub.path, hub);
+            else setSource(null);
+          }}
+        />
+      )}
+      <Key size="sm" kind="quiet" onClick={() => void pickFiles()}>
+        Choose a folder…
+      </Key>
+      {source && !source.hub && <small className="make-source">{source.root}</small>}
+    </>
+  );
 
   return (
     <HelpScope id={HELP['make-package']}>
-      <MakePackageDialog
-        launcher
-        files={files}
-        onToggle={p => setFiles(fs => fs.map(f => (f.path === p ? {...f, chosen: !f.chosen} : f)))}
-        from={
-          <>
-            {hubs.length > 0 && (
-              <Select
-                label="Hub"
-                size="sm"
-                value={hub?.id ?? ''}
-                options={[{value: '', label: hub ? 'A folder' : 'A hub…'}, ...hubs.map(h => ({value: h.id, label: h.name}))]}
-                onChange={v => {
-                  const h = hubs.find(x => x.id === v);
-                  if (h) void read(h.path, h);
-                  else noHub();
-                }}
-              />
-            )}
-            <Key size="sm" kind="quiet" onClick={() => void pickFiles()}>
-              Choose a folder…
-            </Key>
-            {source && !hub && <small className="make-source">{source}</small>}
-          </>
-        }
-        name={name}
-        onName={setName}
-        taken={taken}
-        becomes={becomes}
-        licence={lic}
-        onLicence={setLicence}
-        hub={hub?.name}
-        where={where}
-        onWhere={setWhere}
-        folder={folder}
-        onPickFolder={() => void pickOut()}
-        installNow={installNow}
-        onInstallNow={setInstallNow}
-        busy={busy}
-        onMake={() => void make()}
+      <MakePackage
+        paths={source?.paths ?? []}
+        root={source?.root ?? ''}
+        hub={source?.hub?.name}
+        source={sourceSlot}
+        lead="Pick files from a hub or a folder. Your apps say which files they can use."
+        apps={labels}
+        calls={calls}
+        show={showKit}
+        pickFolder={title => bridge().pickFolder(title)}
+        folderKey={FOLDER_KEY}
         onClose={onClose}
       />
     </HelpScope>

@@ -7,6 +7,7 @@
 # session and station speak paperboat-runtime/0 through lib/ (the PaperboatRuntime package, stdlib only),
 # which the daemon mounts at /opt/pb. Its precompiled image goes in the deps volume (lib/serve.jl).
 name     = "julia"
+label    = "Julia"
 version  = "1.11.9"
 protocol = "paperboat-runtime/0"
 modes    = ["session", "station", "exec"]
@@ -48,7 +49,7 @@ granularities = ["step", "segment", "subgraph", "block"]
 # the deps volume; the Launcher's registry is General, searched through the CLI.
 [packages]
 kind           = "julia-package"  # the add-on kind this runtime installs for Paperboat packages (pb#253)
-registry       = "General"
+registry       = "Julia's General registry"
 source         = "github.com/JuliaRegistries"
 search         = "julia-general"
 shelf          = [
@@ -59,11 +60,14 @@ shelf          = [
 writes_project = true
 run            = ["julia", "--startup-file=no", "-e", "{script}"]
 start          = '''import Pkg; Pkg.activate(ENV["PAPERBOAT_PROJECT"]; io=devnull); '''
-add            = '''Pkg.add(Pkg.PackageSpec(name="{name}")); '''
-add_version    = '''Pkg.add(Pkg.PackageSpec(name="{name}", version="{version}")); '''
-add_url        = '''Pkg.add(url="{name}"); '''
+# A version that was asked for is pinned (pb#412): a later add resolves around it or is refused, and never moves it.
+# Adding it again frees it first: Pkg leaves a pinned package as it is, and says nothing
+add            = '''any(p -> p.name == "{name}" && p.is_pinned, values(Pkg.dependencies())) && Pkg.free("{name}"); Pkg.add(Pkg.PackageSpec(name="{name}")); '''
+add_version    = '''any(p -> p.name == "{name}" && p.is_pinned, values(Pkg.dependencies())) && Pkg.free("{name}"); Pkg.add(Pkg.PackageSpec(name="{name}", version="{version}")); Pkg.pin("{name}"); '''
+# its repository, Name.jl or Name
+add_url        = '''let n = replace(basename(rstrip("{name}", '/')), r"(\.jl)?(\.git)?$" => ""); any(p -> p.name == n && p.is_pinned, values(Pkg.dependencies())) && Pkg.free(n); end; Pkg.add(url="{name}"); '''
 # a package's git source (pb#260): the repository at the commit its manifest pins, never wherever its tag is now
-add_url_rev    = '''Pkg.add(url="{name}", rev="{version}"); '''
+add_url_rev    = '''let n = replace(basename(rstrip("{name}", '/')), r"(\.jl)?(\.git)?$" => ""); any(p -> p.name == n && p.is_pinned, values(Pkg.dependencies())) && Pkg.free(n); end; Pkg.add(url="{name}", rev="{version}"); '''
 # a made package (paperboat#259): `package make` takes .jl files; add_path installs them from the lease's read-only
 # source folder as a package in the depot. A folder with its own Project.toml (a package's, from a repository's subdir or
 # an archive: P9, pb#261) is copied there whole as it is, its name the add-on's, then Pkg.develop; else the made one is (paperboat-made/<Name>): a Project.toml (its uuid kept from the last time,

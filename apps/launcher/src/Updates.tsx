@@ -15,6 +15,7 @@ import {
   checkWords,
   cliBehind,
   endsWords,
+  lateWords,
   progressWords,
   restartNeeds,
   running,
@@ -25,10 +26,20 @@ import {
   updateLabel,
 } from './update.ts';
 import {HELP, cliHelp, news, toast} from './docs.ts';
+import type {Looked, Seen} from './versionState.ts';
+import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
 
 const INSTALL = 'update --install --yes';
 const ASKED = 'paperboat.launcher.updates.later'; // the version "Check and ask" offered: it doesn't ask again
 const isString = (v: unknown): v is string => typeof v === 'string';
+const SEEN = 'paperboat.launcher.updates.seen'; // the last answer: what was last seen, when a check fails after a restart
+const isSeen = (v: unknown): v is Seen => {
+  const s = v as Seen | null;
+  return typeof s?.at === 'number' && typeof s.check?.channel === 'string' && typeof s.check.current === 'string';
+};
+/** Who asked for a check: somebody (Check for updates: it says what it finds), "Check and ask", or nobody (only the top
+ *  bar's button shows what it found: no toast, nothing asked or installed). */
+export type Mode = 'asked' | 'ask' | 'quiet';
 
 interface Ask {
   version: string;
@@ -63,6 +74,40 @@ export function useUpdates({
   const offerNote = useRef<number | undefined>(undefined); // the toast offering an update, its key bound to one channel's offer
   const [ask, setAsk] = useState<Ask | null>(null);
   const [waiting, setWaiting] = useState<Ask | null>(null);
+
+  // what the checks found, for the top bar's button (versionState.ts)
+  const [looked, setLooked] = useState<Looked>(() => ({asked: 0, failed: '', seen: readStored(SEEN, isSeen) ?? null, fresh: false}));
+  const known = useRef({cli, channel});
+  known.current = {cli, channel};
+  const checks = useRef({begun: 0, heard: 0});
+
+  // `update --check`, its answer or why it failed kept for the button. `asked`: somebody asked, so the button turns
+  const look = useCallback(
+    async (asked = false) => {
+      const n = ++checks.current.begun,
+        turns = asked ? 1 : 0;
+      if (asked) setLooked(l => ({...l, asked: l.asked + 1}));
+      const job = await client.run('update --check');
+      const late = n < checks.current.heard; // a check begun later has answered: this one is the older word
+      if (!late) checks.current.heard = n;
+      let found: Partial<Looked>;
+      if (job.state === 'failed') {
+        const stale = job.extra?.stale as Parameters<typeof lateWords>[0];
+        found = {failed: lateWords(stale) || checkError(job.error)};
+      } else {
+        const c = job.result as Check,
+          seen = {at: Date.now(), check: c};
+        if (!late) writeStored(SEEN, seen);
+        found = {failed: '', seen, fresh: true};
+        // read about again, once it has been read: it names this version's release page from the list just read (#750),
+        // and a version or channel changed outside the Launcher (a terminal)
+        if (known.current.cli) onAbout();
+      }
+      setLooked(l => ({...l, ...(late ? {} : found), asked: l.asked - turns}));
+      return job;
+    },
+    [client, onAbout],
+  );
 
   // what the restart ends: paperboatd's running instances, and the apps' windows when the Launcher restarts
   const ends = (needs: Needs) => [
@@ -116,12 +161,14 @@ export function useUpdates({
       const j = await client.run('about');
       if (j.state !== 'done') return false;
       const about = j.result as {paperboat: string; daemon: {version: string} | null};
+      // installed meanwhile: the bar's button says a restart waits
+      if (known.current.cli && about.paperboat !== known.current.cli) onAbout();
       const needs = restartNeeds(about.paperboat, launcher, about.daemon?.version);
       if (!(needs.launcher || needs.daemon) || (!again && offered.current === about.paperboat)) return false;
       offerRestart({version: about.paperboat, needs});
       return true;
     },
-    [client, launcher, offerRestart],
+    [client, launcher, offerRestart, onAbout],
   );
 
   const install = useCallback(
@@ -159,7 +206,7 @@ export function useUpdates({
   // `update --install` the updates use, from the check's newest)
   const behind = useRef('');
   const updateCli = useCallback(async () => {
-    const job = await client.run('update --check');
+    const job = await look();
     if (job.state === 'failed')
       return void show({...toast('launcher.msg.update-check-failed', {error: checkError(job.error)}), ...cliHelp(job)});
     const c = job.result as Check;
@@ -169,7 +216,7 @@ export function useUpdates({
         ...news(checkWords(c)),
         actions: c.newest?.url ? [{label: 'Open the release', run: () => void window.open(c.newest!.url)}] : [],
       });
-  }, [client, show, install]);
+  }, [look, show, install]);
   useEffect(() => {
     if (!cli || behind.current === cli || !cliBehind(cli, launcher)) return;
     behind.current = cli;
@@ -179,16 +226,19 @@ export function useUpdates({
     });
   }, [cli, launcher, show, updateCli]);
 
-  /** `manual`: Check for updates (always says); else "Check and ask" (says once of each version). Either offers an
+  /** `asked`: Check for updates (always says); `ask`: "Check and ask" (says once of each version); `quiet`: says
+   *  nothing, the button shows what was found. The first two offer an
    *  update only when the selected channel has one (channel.ts, the rule the app cards follow), with one key, as an
    *  app's card has: Update to <version>. It installs a release; on dev it opens main's newest commit on GitHub, as
    *  Paperboat has no nightly; a build from source opens the release's page. `again`: the toast to check in (an
    *  offer the channel changed under). */
   const checkPaperboat = useCallback(
-    async (manual: boolean, again?: number) => {
+    async (mode: Mode, again?: number) => {
+      const manual = mode === 'asked';
       const id = manual ? (note.current = show({id: again, ...toast('launcher.msg.update-checking'), state: 'working'})) : undefined;
       if (again !== undefined) offerNote.current = undefined;
-      const job = await client.run('update --check');
+      const job = await look(manual);
+      if (mode === 'quiet') return;
       if (job.state === 'failed') {
         if (!manual) return;
         show({id, ...toast('launcher.msg.update-check-failed', {error: checkError(job.error)}), ...cliHelp(job)});
@@ -211,6 +261,8 @@ export function useUpdates({
         writeStored(ASKED, offer.version);
       }
       const url = offer.url ?? c.newest?.url ?? '';
+      // the offered release's page on GitHub (#750); main's commit on dev has none, its Update key opens GitHub itself
+      const notes = !offer.commit && c.newest?.version === offer.version ? releasePage(c.newest.url, PAPERBOAT_REPO) : null;
       note.current = offerNote.current = show({
         id,
         ...news(words),
@@ -220,35 +272,39 @@ export function useUpdates({
             primary: true,
             run: () => (offer.commit || !c.installable ? void window.open(url) : void install(c)),
           },
+          ...(notes ? [{label: 'Release notes', run: () => void window.open(notes, '_blank', 'noreferrer')}] : []),
         ],
       });
     },
-    [client, show, install, noticeInstalled],
+    [look, show, install, noticeInstalled],
   );
   // Check for updates asks GitHub for the apps' releases again too, so a card shows a release published since the last
   // ask at once (pb#599); "Check and ask" and a channel change in Settings leave the cards to their polls
   const check = useCallback(
-    async (manual: boolean, again?: number) => {
-      await checkPaperboat(manual, again);
-      if (manual && again === undefined) await client.refresh({check: true});
+    async (mode: Mode, again?: number) => {
+      await checkPaperboat(mode, again);
+      if (mode === 'asked' && again === undefined) await client.refresh({check: true});
     },
     [client, checkPaperboat],
   );
 
-  // the channel changed in Settings: an offer still on screen is the old channel's, so it is checked again in place
+  // the channel changed in Settings: the button is checked again; an offer still on screen is the old channel's, so
+  // that check is said in its place
   const was = useRef(channel);
   useEffect(() => {
     if (was.current === channel) return;
     const prev = was.current;
     was.current = channel;
-    if (prev !== undefined && offerNote.current !== undefined && shown(offerNote.current)) void check(true, offerNote.current);
+    if (prev === undefined) return;
+    if (offerNote.current !== undefined && shown(offerNote.current)) void check('asked', offerNote.current);
+    else void check('quiet');
   }, [channel, check, shown]);
 
-  // "Check and ask": shortly after start, then every six hours
+  // shortly after start, then every six hours: for the button, and with "Check and ask" the offer too, in one check
   useEffect(() => {
-    if (auto !== 'ask') return;
-    const first = setTimeout(() => void check(false), 10_000),
-      every = setInterval(() => void check(false), CHECK_EVERY_MS);
+    const tick = () => void check(auto === 'ask' ? 'ask' : 'quiet');
+    const first = setTimeout(tick, 10_000),
+      every = setInterval(tick, CHECK_EVERY_MS);
     return () => (clearTimeout(first), clearInterval(every));
   }, [auto, check]);
   // back to the window: was Paperboat installed meanwhile? (at most once a minute)
@@ -301,5 +357,5 @@ export function useUpdates({
       </ul>
     </Dialog>
   );
-  return {check, dialog};
+  return {check, dialog, looked};
 }

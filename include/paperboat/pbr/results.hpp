@@ -15,6 +15,7 @@
 // on rewrite and counted in `unknown`.
 #include <paperboat/pbr/pbr.hpp>
 
+#include <deque>
 #include <variant>
 
 namespace paperboat::pbr {
@@ -107,6 +108,9 @@ class Results {
 //
 // While it writes, the file is the folder `.<name>.writing/` beside the target, a valid results file a crash leaves
 // behind; close() makes the zip and renames it onto the target (Form::folder: the folder form).
+// What looks like a key, token or password is left out of the log, the parameters and the solver's settings, each
+// replaced with [removed] and counted in a last line of the log; a source that holds a private key or a token is not
+// copied (container.md 5.6). The log keeps its first 10 000 lines and its last 1 000 (4.5).
 class ResultsWriter {
  public:
   ResultsWriter(const std::filesystem::path& target, Value manifest = {}, std::size_t copy_limit = kCopyLimit);
@@ -134,11 +138,14 @@ class ResultsWriter {
   // sources/<path>, a package's file under the package's path less .pst).
   void source(const std::string& path, std::string_view data, const std::string& copied = {},
               const std::string& role = {});
+  // The same of a file on this disk, which is not read whole when it is too big to copy in.
+  void source_file(const std::string& path, const std::filesystem::path& file, const std::string& role = {});
   // Any other part, whole: an app's own under extensions/<app>/ (container.md 5.2).
   void add(const std::string& path, std::string_view data, const std::string& type, const std::string& role = {});
-  void events(const std::vector<Event>& rows);
-  void parameters(const std::vector<Parameter>& rows);  // a value that isn't text is spelt as its type
-  void log(const std::vector<LogLine>& rows);
+  void append(const std::string& path, std::string_view data);  // bytes at the end of a text part, begun if need be
+  void events(const std::vector<Event>& rows);                  // more may follow
+  void parameters(const std::vector<Parameter>& rows);  // a value that isn't text is spelt as its type; more may follow
+  void log(const std::vector<LogLine>& rows);           // more may follow
   void close(Form form = Form::zip);
   void abort();
 
@@ -147,35 +154,132 @@ class ResultsWriter {
   std::vector<std::string> column_types(const std::string& table_id, const std::vector<std::string>& ids,
                                         const std::vector<Column>* columns);
   void set_version();
+  Value manifest_to_write();  // manifest_, the solver's settings less their secrets
+  Value& source_entry(const std::string& path, const std::string& role);  // its [[source]], added when there is none
+  std::ofstream& log_out();   // log.csv, begun
+  void log_line(const std::string& wall, const std::string& line);
+  void cut_log();  // log.csv as its first lines, what was left out and its last lines
+  // log.csv while it is written
+  struct Log {
+    std::ofstream* out = nullptr;
+    std::uint64_t lines = 0, head = 0, after = 0, left_out = 0;  // head: the bytes of the first lines; after: on disk past them
+    std::deque<std::pair<std::string, std::string>> last = {};    // the last lines, each with its wall
+    std::string left_out_wall = {};
+  };
+  Log log_;
+  bool parameters_begun_ = false, key_open_ = false;
+  int removed_ = 0;                          // secrets left out
+  std::string removed_wall_;                 // of the first log line one was left out of
+  std::vector<std::string> not_copied_;      // the sources that hold a key
   Value manifest_;
   bool caller_kind_version_ = false;
-  bool event_signals_ = false;
+  bool event_signals_ = false, events_begun_ = false;
   std::size_t copy_limit_, copied_ = 0;
   std::unique_ptr<Writer> w_;
   std::map<std::string, std::unique_ptr<TableRows>> tables_;
 };
 
-struct ResultsEdit {
-  std::optional<std::string> title, description;
-  std::optional<std::vector<Value>> views;  // replaces them all
-  std::optional<Value> add_view;            // appends one
+// The quiet changes to a results file: what it says of itself, its saved views and an app's own table under
+// [extensions]. An empty title or description removes it; `views` and each extension replace what was there.
+struct ResultsPatch {
+  std::optional<std::string> title = {}, description = {};
+  std::optional<std::vector<Value>> views = {};  // replaces them all
+  std::map<std::string, Value> extensions = {};  // each app's table; an empty one removes it
 };
-// A results file written again with its title, description or views changed, keeping every part, key and column it
-// doesn't know as it was (container.md 5.1).
-void rewrite_results(const std::filesystem::path& source, const std::filesystem::path& target, const ResultsEdit& edit,
-                     Form form = Form::zip);
+// `source` written as `target` (the same path is fine) with `patch` in it, every other part, key and column kept as it
+// was (container.md 5.1), and the change left as a `meta` mark (2.8), one with the last mark when that is a meta mark
+// of the same app and person. Returns the mark's number; 0 when the patch changes nothing, and then a `target` that is
+// the source is not written. A file still being written, or stopped, is refused.
+int patch_results(const std::filesystem::path& source, const std::filesystem::path& target, const ResultsPatch& patch,
+                  const Change& change = {}, Form form = Form::zip);
+
+// Which rows of a table an edit means: these (0-based, below the header), or every row with from <= t <= to.
+struct RowSelection {
+  std::vector<std::size_t> rows = {};
+  std::optional<std::pair<double, double>> range = {};
+};
+
+// The operations an edit is made of (results.md "Edits"). A table is named by its id, a column by its header
+// (motor.w, pos[2]). An edit never changes a `t` column.
+struct SetCells {
+  std::string table, column;
+  RowSelection at = {};
+  std::vector<Datum> values = {};  // one for each row, in the rows' order; or `value` for every one of them
+  std::optional<Datum> value = {};
+};
+struct ClearCells {  // to missing
+  std::string table, column;
+  RowSelection at = {};
+};
+struct DeleteRows {
+  std::string table;
+  RowSelection at = {};
+};
+struct AddSignal {  // its columns at the table's end
+  std::string table;
+  Value signal = {};                            // its [[results.signal]] entry
+  std::vector<std::vector<Datum>> values = {};  // each row's elements, row-major; one for a scalar
+};
+struct RemoveSignal {
+  std::string signal;
+};
+struct SetSignal {  // the keys given are set, an empty one removed
+  std::string signal;
+  std::optional<std::string> name = {}, unit = {}, display_unit = {}, description = {};
+};
+struct SetParameter {  // the value of parameters.csv's row of this name
+  std::string name;
+  Datum value = {};
+};
+struct PutPart {  // an extra part (a note, an attachment) added or replaced
+  std::string path, type, role, text;
+};
+struct RemovePart {
+  std::string path;
+};
+using ResultsOp = std::variant<SetCells, ClearCells, DeleteRows, AddSignal, RemoveSignal, SetSignal, SetParameter,
+                               PutPart, RemovePart>;
+
+struct ResultsEdit {
+  std::vector<ResultsOp> ops = {};
+  std::string summary = {};  // by default the ops' words (results.md "Edits")
+};
+// `source` written as `target` (the same path is fine) with the ops made, in their order, in one rewrite that leaves
+// one mark (container.md 2.8): `data` when a table, a parameter, a signal or a unit changed, else `parts` or `meta`.
+// What it replaced is kept in edits/ so it can be undone; the first edit to replace more than half of a table keeps
+// that table whole instead. Returns the mark's number, 0 when nothing differs (and then a `target` that is the source
+// is not written). Invalid for an op that can't apply, and then nothing is written; a file still being written, or
+// stopped, is refused.
+int edit_results(const std::filesystem::path& source, const std::filesystem::path& target, const ResultsEdit& edit,
+                 const Change& change = {}, Form form = Form::zip);
+
+// `source` written as `target` (the same path is fine) with what mark `mark` replaced put back, or with `mark` 0 what
+// the newest mark in force that is not an undo replaced. It leaves a mark of its own (`undo`), so undoing that one is
+// a redo (container.md 2.8). Returns the new mark's number. Invalid when there is no such mark; Conflict when it may
+// not be undone or a part has changed since; and then nothing is written. A file still being written, or stopped, is
+// refused.
+int undo_results(const std::filesystem::path& source, const std::filesystem::path& target, int mark = 0,
+                 const Change& change = {}, Form form = Form::zip);
 
 // Some of a results file: the paperboat-ui kit's resultsSubset (Export › Results), and Simplicial's Save results.
 struct ResultsSubset {
   std::optional<std::vector<std::string>> signals = {};  // the signals kept, by id; nullopt: every one
   std::optional<std::pair<double, double>> range = {};    // the time kept, both ends in; nullopt: the whole run
   std::set<std::string> drop_parameters = {};             // the kinds of parameters.csv's rows left out
+  bool parameters = true;                                 // false: parameters.csv is left out
+  Change change = {};                                     // for the subset's mark
+  std::string from = {};  // the source as the mark names it ("runs/motor-step.pbr"); by default its file name
+  std::string saved = {};  // the new file's origin.saved ("user" for Save results…); empty: as the source's
 };
 // `source` written again as `target` with only `subset` of it. A table none of the kept signals is on is left out; a
 // kept table keeps t, its kept signals' columns and any column no signal names. With a range, a table keeps its rows in
 // it (a `changes` table also the last row before it, the value at its start), events.csv its events in it (and those
-// with no time, and the run's stop: how it ended), and [results.run] gets the range as its start and stop. Every other
+// with no time, and the run's stop: how it ended), and a [results.run] gets the range as its start and stop. Every other
 // part, key and column, known or not, is kept as it was (container.md 5.1). The tables are read and written row by row.
+//
+// A subset that leaves something out is a new file, `created` now, with a `subset` mark naming its source (5.7): the
+// source's marks are kept without their undo parts, which held rows this file may not have. One that keeps everything
+// is a copy, with no mark of its own.
 void subset_results(const std::filesystem::path& source, const std::filesystem::path& target,
                     const ResultsSubset& subset, Form form = Form::zip);
 

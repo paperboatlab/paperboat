@@ -81,6 +81,54 @@ TEST_CASE("fetch_git: a pin with no tag checks out that commit, not the newest",
   CHECK_THROWS_AS(fetch_git(r.url(), "-bad", out), FetchError);                    // never an option as a tag
 }
 
+TEST_CASE("fetch_git: only one folder of a repository, at its commit, and nothing else downloaded", "[fetch]") {
+  Repo r;
+  r.git({"config", "uploadpack.allowFilter", "true"});  // as GitHub answers
+  const auto put = [&](const std::string& file, const std::string& text) {
+    fs::create_directories((r.dir / file).parent_path());
+    std::ofstream(r.dir / file) << text;
+  };
+  put("examples/pole/example.toml", "pole one\n");
+  put("examples/pole [2]/example.toml", "pole two\n");
+  put("examples/cart/big.txt", "a big file of another example\n");
+  fs::create_directory_symlink("pole", r.dir / "examples" / "alias");
+  const std::string one = r.commit("one\n");
+  r.git({"tag", "-a", "-m", "one", "v1"});
+  const std::string big = r.git({"rev-parse", "HEAD:examples/cart/big.txt"});
+  put("examples/pole/example.toml", "pole newer\n");
+  const std::string two = r.commit("two\n");
+  const fs::path out = r.root / "out";
+  // whether the checkout has `blob`, without asking the repository it came from for it
+  const auto has = [&](const std::string& blob) {
+    return ProcessRunner::run_sync({"git", "-C", out.string(), "cat-file", "-e", blob}, {}, {{"GIT_NO_LAZY_FETCH", "1"}}, std::chrono::seconds(20)).ok();
+  };
+
+  for (const std::string tag : {"", "v1"}) {  // a pin alone, an older commit; a tag and its pin
+    INFO("tag: " << tag);
+    CHECK(fetch_git(r.url(), tag, out, one, "examples/pole") == one);
+    CHECK(read(out / "examples" / "pole" / "example.toml") == "pole one\n");
+    CHECK_FALSE(fs::exists(out / "examples" / "cart"));
+    CHECK_FALSE(fs::exists(out / "kit.toml"));
+    CHECK_FALSE(has(big));
+  }
+  CHECK(fetch_git(r.url(), "v1", out, one, "examples/pole [2]") == one);  // a name, never a pattern
+  CHECK(read(out / "examples" / "pole [2]" / "example.toml") == "pole two\n");
+  CHECK_FALSE(fs::exists(out / "examples" / "pole"));
+
+  // a link to a folder, or none there: a whole checkout, as without `only`
+  for (const std::string only : {"examples/alias", "examples/none"}) {
+    CHECK(fetch_git(r.url(), "v1", out, one, only) == one);
+    CHECK(read(out / "examples" / "cart" / "big.txt") == "a big file of another example\n");
+  }
+  // a server that can't leave files out sends them all; a tag that moved is refused, as ever
+  r.git({"config", "uploadpack.allowFilter", "false"});
+  CHECK(fetch_git(r.url(), "v1", out, one, "examples/pole") == one);
+  CHECK_FALSE(fs::exists(out / "examples" / "cart"));
+  r.git({"tag", "-f", "v1", two});
+  CHECK_THROWS_WITH(fetch_git(r.url(), "v1", out, one, "examples/pole"), ContainsSubstring("the tag has moved"));
+  CHECK_THROWS_AS(fetch_git(r.url(), "", out, std::string(40, 'a'), "examples/pole"), FetchError);
+}
+
 TEST_CASE("refuse_links_out: a link leaving the folder is refused; one inside is kept", "[fetch]") {
   Repo r;
   fs::create_directories(r.dir / "sub");
@@ -118,4 +166,19 @@ TEST_CASE("tag_commit: a tag's commit, a light or an annotated one, and none for
   }
   CHECK_THROWS_AS(tag_commit(r.url(), "-bad"), FetchError);  // never an option as a tag
   CHECK_THROWS_AS(tag_commit("ext::sh -c touch% /tmp/x", "v1"), FetchError);
+}
+
+TEST_CASE("tag_commit: the settings of the repository in the current folder are not read", "[fetch]") {
+  Repo wanted, other, here;
+  const std::string one = wanted.commit("one\n");
+  wanted.git({"tag", "v1"});
+  other.commit("other\n");
+  other.git({"tag", "v1"});
+  here.commit("here\n");
+  here.git({"config", "url." + other.url() + ".insteadOf", wanted.url()});
+  const fs::path was = fs::current_path();
+  fs::current_path(here.dir);
+  CHECK(here.git({"ls-remote", "--", wanted.url(), "refs/tags/v1"}).substr(0, 40) != one);  // the setting is live
+  CHECK(tag_commit(wanted.url(), "v1") == one);
+  fs::current_path(was);
 }

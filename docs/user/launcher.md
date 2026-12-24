@@ -1,5 +1,5 @@
 ---
-help: ["launcher.panel.rail#the-window", "launcher.dialog.about#about-paperboat", "launcher.page.apps#apps", "launcher.dialog.logs#an-app-s-logs", "launcher.page.stations#stations", "launcher.dialog.new-station#new-station", "launcher.dialog.uninstall-station#uninstall-a-station", "launcher.page.packages#packages", "launcher.dialog.install-from#install-from-git-or-disk", "launcher.dialog.make-package#make-a-package", "launcher.dialog.details#a-refusal-s-details", "launcher.page.runtimes#runtimes", "launcher.page.hubs#hubs", "launcher.dialog.new-hub#new-hub", "launcher.dialog.rename-hub#rename-a-hub", "launcher.dialog.remove-hub#take-a-hub-off-the-list", "launcher.dialog.restore-version#restore-a-hub-s-version", "launcher.page.console#console", "launcher.dialog.restart#restart-for-an-update"]
+help: ["launcher.panel.rail#the-window", "launcher.dialog.about#about-paperboat", "launcher.page.apps#apps", "launcher.dialog.logs#an-app-s-logs", "launcher.page.stations#stations", "launcher.dialog.rename-station#rename-a-station", "launcher.dialog.uninstall-station#uninstall-a-station", "launcher.page.packages#packages", "launcher.dialog.install-from#install-from-git-or-disk", "launcher.dialog.make-package#make-a-package", "launcher.dialog.details#a-refusal-s-details", "launcher.page.runtimes#runtimes", "launcher.dialog.hubs#hubs", "launcher.dialog.new-hub#new-hub", "launcher.dialog.connect-remote#connect-to-remote-hub", "launcher.dialog.rename-hub#rename-a-hub", "launcher.dialog.remove-hub#take-a-hub-off-the-list", "launcher.dialog.restore-version#restore-a-hub-s-version", "launcher.page.console#console", "launcher.dialog.restart#restart-for-an-update"]
 ---
 
 # The Launcher
@@ -13,7 +13,7 @@ The Launcher is Paperboat's own window: it installs and opens the apps, and show
 
 Read from `apps/launcher/src/App.tsx`:
 
-- The **rail** down the left holds the pages, in this order: **Apps**, **Stations** (once Simplicial is installed), **Packages**, **Runtimes**, **Hubs** (once Malachite is installed) and **Console**. {kbd}`Alt 1` … {kbd}`Alt 6` go to them in that order; {kbd}`Ctrl \` collapses or expands the rail.
+- The **rail** down the left holds the pages, in this order: **Apps**, **Stations** (once Simplicial is installed), **Packages**, **Runtimes** and **Console**. {kbd}`Alt 1` … {kbd}`Alt 5` go to them in that order; {kbd}`Ctrl \` collapses or expands the rail.
 - The rail's foot: **Commands** ({kbd}`Ctrl K`, [Command search (Ctrl K)](commands.md)), **Settings** ({kbd}`Ctrl ,`, [Settings](settings.md)) and **About**.
 - `paperboat launcher --page <page>` opens the Launcher on a page; when it is already open, the open window goes there. `--page toolkits`, the page Packages took the place of, opens Packages.
 - **Screenshot and annotate…** ({kbd}`Alt S`, or {kbd}`Ctrl K`) takes a screenshot of the window, with no browser prompt, to mark up and copy; the Launcher has no folder, so it can't save one ([Take and annotate a screenshot](screenshots.md); from Paperboat 0.6.0).
@@ -34,7 +34,7 @@ An app is a package ([Packages](../technical/packages.md)): the cards are the ap
 - **its index**, *signed* when the index has a key: every app in an index is paperboatlab's. The card shows its **Package**; click it to open the package on the Packages page. Beside it, what the package brings: the packages the app pins (*brings julixplot*), else its add-ons when it has more than the app and its examples (*7 add-ons*), else its examples (*10 examples*). **Install** installs that package, and **Update to** a newer version when its index has one.
 - **your checkout** (Install from a folder…, `paperboat app install <app> --from <folder>`): yours, with no package; its Version is *your checkout*. It updates with your git, not the index, so it has no Update.
 - **from a file** or **from a folder**, *unverified*: a `.pbpkg` or a folder you installed by hand, the file's name beside its package. An app from another publisher comes only this way.
-- **its GitHub release**: an app no index has yet, installed from Paperboat's own list (`apps.toml`), or one installed before 0.6.0 that no index has adopted. Not installed, it says *its GitHub releases*.
+- **its repository's address**, such as *github.com/paperboatlab/julix*: an app no index has yet, from Paperboat's own list (`apps.toml`), installed or not, or one installed before 0.6.0 that no index has adopted. The address is a link that opens the repository in your browser.
 
 The page's head counts the apps, those installed and those in an index you haven't installed, and says when your indexes were last read (*paperboatlab read 2 h ago*).
 
@@ -54,9 +54,9 @@ The station projects Simplicial can run (built-in and installed), each with its 
 > [!note]
 > Screenshot needed: `paperboat-launcher-stations-light.webp`.
 
-### New station
+### Rename a station
 
-A name and a language (C++, Python or Julia); **Create…** then asks for the folder to make it in. The new station passes check as it is.
+**Rename…** on a `.pst` station of the hub in use (a local hub; a remote hub's are read-only) asks for the file's new path in the hub, such as `stations/pump.pst`, and renames or moves it there. A path without `.pst` gets it.
 
 ### Uninstall a station
 
@@ -102,7 +102,7 @@ What `paperboatd` serves: the runtimes and where they can run (the backends), th
 
 ## Hubs
 
-Malachite's hubs on this computer: make, add, rename, move, see the history of and restore a hub. The Launcher sets hubs up; each app picks its own.
+The Hubs dialog, which the Hub pill at the top of the window opens (so does **Hubs (connect or manage)** in {kbd}`Ctrl K`): Malachite's hubs on this computer and the remote hubs you connected to. Make, add, rename, move, see the history of and restore a hub; **Use this hub** makes it the hub in use, the one the pill names. The Launcher sets hubs up; each app picks its own.
 
 > [!note]
 > Screenshot needed: `paperboat-launcher-hubs-light.webp`.
@@ -110,6 +110,10 @@ Malachite's hubs on this computer: make, add, rename, move, see the history of a
 ### New hub
 
 **New hub** asks for a name and makes the hub in `~/Documents/paperboat`. Each app picks its own hub from its bar.
+
+### Connect to remote hub
+
+**Connect to remote hub…** takes the address of a shared hub (`https://host/h/<hub id>`, or `http://127.0.0.1:<port>/h/<hub id>` on this computer), a label to show it under (the hub's id when left empty) and, if the hub asks for one, a developer code and the name your collaborators see. **Connect** adds the hub to the list and connects to it. Each remote hub keeps its own cookies and sign-in.
 
 ### Rename a hub
 

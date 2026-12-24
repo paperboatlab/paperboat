@@ -37,7 +37,7 @@ Words no command has are said as typed: `paperboat package folders` gives `no co
 
 | Command | What it does |
 | --- | --- |
-| `app list` | The apps: installed, running and available, from the indexes and this Paperboat's own list, and where each came from (its index, signed or not; your checkout; a file or folder, unverified; a GitHub release) |
+| `app list` | The apps: installed, running and available, from the indexes and this Paperboat's own list, and where each came from (its index, signed or not; your checkout; a file or folder, unverified; else its repository's address) |
 | `app open <app> [<folder>] [--start] [--no-open]` | Start an app if needed and open its window. `--start` (the desktop entry's) opens the window the app has, else its Start page; with a folder as well, the folder wins and is kept |
 | `app install <app>[@<version>] \| <app> --from <folder>` | Install an app and the runtimes it uses; an app in an index is its package, with its examples |
 | `app update <app>` | Update an app on your channel (an app from an index: its package), and install again for the new version the add-ons of its kinds (Simplicial's toolkits; from 0.6.0, not those installed with 0.5.0 or older: [paperboat#537](https://github.com/paperboatlab/paperboat/issues/537)) |
@@ -100,7 +100,7 @@ Words no command has are said as typed: `paperboat package folders` gives `no co
 | `package make <name> <file>… [--to <folder> \| --hub <hub folder>] [--license <spdx>] [--dry-run]` | Make a package from your own files: each to the kind that takes it |
 | `package pack [<folder>] [--to <folder>]` | Check a package and write it as one `.pbpkg` file to share |
 | `package search [<text>] \| julia <name> [--refresh]` | Search the Paperboat indexes (names, descriptions, and their add-ons' names and descriptions), every package without a word (`package search julia <name>`: Julia's General registry) |
-| `package check --needs <json> \| <hub folder>` | What a file or a hub needs: what you have, and the install known to fit; a range it can't read is said on its row |
+| `package check --needs <json> \| <hub folder> \| <package folder>` | What a file or a hub needs: what you have, and the install known to fit; a range it can't read is said on its row. Of a package you make: what is wrong with its manifest |
 | `package provides <kind> <symbol>` | Which packages provide a block, a module or a library |
 | `index list` | The indexes packages are found in |
 | `index add <name> <folder>\|<git url> [--key <ssh-ed25519 public key>]` | Add an index: a folder or a git repository of packages |
@@ -156,7 +156,7 @@ An app adds its own groups once it is installed:
 
 | Command | What it does |
 | --- | --- |
-| `hub list [--json]` | The hubs: where each lives, its state |
+| `hub list [--json]` | The hubs: where each lives, its state. With `--json`, `missing: true` says a hub can't be used; `notHub: true` (its folder is there and has no `.paperboat/hub.toml`) or `problem: "<why>"` (its `hub.toml` can't be read) say why, and `missing` alone says its folder is gone. A command that needs such a hub fails with the same fields in its `--json` error |
 | `hub show <hub> [--json]` | Where a hub lives, what it holds, its history |
 | `hub new <name> [--in <folder>]` | Make a hub |
 | `hub add <folder>` | Add a hub folder that is already there |

@@ -4,7 +4,8 @@
 // [--title <t>]` (what `paperboat app open` runs) opens an app's window in the running Launcher; `--page <page>
 // [--runtime <name>]` (`paperboat launcher`: an app's Manage runtimes…) opens or focuses the Launcher's window on
 // that page. A results file (`paperboat-launcher x.pbr`, the desktop's Open with) opens in the app that wrote it
-// (results.ts). No logic of its own.
+// (results.ts). A remote hub's app window looks like a local one, its page gets only the window's keys
+// (remote-preload.ts), and it stays on its hub and off this computer (remote-reach.ts). No logic of its own.
 
 import {
   app,
@@ -12,54 +13,83 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  nativeTheme,
   session,
   shell,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
+  type Session as BrowserSession,
   type WebContents,
 } from 'electron';
-import {spawn} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, openAsBlob, readFileSync, rmSync, watch} from 'node:fs';
+import {spawn, spawnSync} from 'node:child_process';
+import {chmodSync, existsSync, mkdirSync, openAsBlob, readFileSync, rmSync, statSync, watch} from 'node:fs';
 import {createServer} from 'node:net';
 import {homedir} from 'node:os';
 import {basename, delimiter, dirname, isAbsolute, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {CliError, cliTransport} from '@paperboat/client';
+import {
+  CliError,
+  cliTransport,
+  discoverHubPstFiles,
+  matchSavedRemoteHub,
+  parseRemoteHubUrl,
+  remoteHubPartition,
+  type RemoteHubConnection,
+} from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
-import {pbrHead} from '@paperboatlab/ui/pbr';
-import type {CallResult} from './bridge.ts';
+import {pbrHead} from '@paperboatlab/ui/pbr/node';
+import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
+import {closeHubsOver, overDrawn, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
+import {readTo, switching} from './hub-switch.ts';
+import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, sessionOn, validateOpenHubFolder} from './hubHost.ts';
+import {renameHubStation, trashHubStation} from './hubStations.ts';
+import {pageStreams} from './pageStreams.ts';
+import {mayAsk} from './permissions.ts';
+import {mayReach} from './remote-reach.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
-import {withToolDirs} from './toolDirs.ts';
-
-// From the Finder or the Dock, launchd's PATH: where paperboatd and the CLI look too, so the CLI is found and every one
-// it starts finds node (QA of 0.6.0, NB5)
-const toolPath = withToolDirs(process.env.PATH, process.platform);
-if (toolPath !== undefined) process.env.PATH = toolPath;
 
 // The CLI: $PAPERBOAT_BIN, else on PATH, else where the macOS pkg puts it: an app opened from Finder or the Dock has
-// launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin.
+// launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin. The CLI itself adds the folders of node,
+// brew and the engines for all it runs (paths::add_tool_dirs in src/lib/paths.cpp).
 const onPath = (process.env.PATH ?? '').split(delimiter).some(d => d && existsSync(join(d, 'paperboat')));
 const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/paperboat') ? '/usr/local/bin/paperboat' : 'paperboat');
 // what the CLI tells paperboatd a package change came from (pb#258): the bell says "from the Launcher"
 const t = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher'});
-// each page's streams, by its webContents and the stream's id there: a reload starts the page's ids again at 1, so what
-// the page it replaced followed stops then, never to feed the new page twice (QA of 0.6.0, N9: three toasts a change)
-const streams = new Map<string, () => void>();
+const scopedCliTransports = new Map<string, ReturnType<typeof cliTransport>>();
+function transportForActiveHub(argv: readonly string[]) {
+  const active = hubStateStore().read().active;
+  if (active.kind !== 'local') return t;
+  const checked = validateOpenHubFolder(active.hub.path);
+  if (!checked.ok) {
+    // The hub in use isn't where the Launcher has it (moved or deleted by hand): the commands that find, move or remove a hub need none,
+    // and the others don't depend on it, but a package command is the hub's or the user's by this scope. It is never run as the user's
+    // for the page that says it is the hub's: it fails, and says why.
+    if (argv[0] === 'package')
+      throw new Error(
+        `${active.hub.name} can't be found (${checked.message}): point it at where it is now, or stop using it, in the Hub Manager`,
+      );
+    return t;
+  }
+  let cached = scopedCliTransports.get(checked.path);
+  if (!cached) {
+    cached = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher', PAPERBOAT_ACTIVE_HUB: checked.path});
+    scopedCliTransports.set(checked.path, cached);
+  }
+  return cached;
+}
+const streams = pageStreams();
 const followed = new Set<number>(); // the webContents whose streams stop when they navigate or go
-const streamKey = (sender: WebContents, id: number) => `${sender.id}:${id}`;
-const stopStreams = (contents: number) => {
-  for (const [key, stop] of streams)
-    if (key.startsWith(`${contents}:`)) {
-      stop();
-      streams.delete(key);
-    }
-};
 const launcherPage = join(__dirname, 'renderer', 'index.html');
 const appPages = new Set<number>(); // webContents ids of the apps' windows
-const isLocal = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url);
+const remoteAppPages = new Map<number, RemoteHubConnection>(); // remote hub app windows (no local FS IPC): id → its hub
+const isLocal = isLocalAppUrl;
 // what leaves for the browser or mail client: never file:, smb: or a custom handler a page (or sites.json) names
 const external = (url: string) => /^(https?|mailto):/i.test(url) && void shell.openExternal(url);
+const PRESSES: ReadonlySet<string> = new Set(['mouseDown', 'keyDown', 'rawKeyDown', 'gestureTap']); // a person's own
+const presses = new Map<number, number>(); // app windows: webContents id → its last click or key, not yet used
+/** A click or key in the window in the last 5 s (as long as a browser counts one), used up by this. */
+const pressed = (id: number) => Date.now() - (presses.get(id) ?? 0) <= 5000 && presses.delete(id);
 const fileOf = (url: string) => {
   try {
     return url.startsWith('file:') ? fileURLToPath(url) : '';
@@ -118,13 +148,24 @@ function sessionOf(origin: string) {
         .call(['session', 'list'], () => {}, true)
         .then(
           list => {
-            const s = (Array.isArray(list) ? list : []).find((x: {port?: unknown}) => String(x.port) === new URL(origin).port);
+            const s = sessionOn(list, origin);
             return s ? {id: String(s.id), app: String(s.app)} : null;
           },
           () => null,
         ),
     );
   return sessionAt.get(origin)!;
+}
+// is there a running session on this local page's port? Asked afresh (a port is anyone's once its session ends) and at
+// once (about 10 ms): the hooks that need it answer there and then, and a navigation held to be loaded again would ask
+// about unsaved work twice
+function running(url: string) {
+  const {stdout} = spawnSync(bin, ['session', 'list', '--json'], {encoding: 'utf8', timeout: 5000});
+  try {
+    return sessionOn(JSON.parse(stdout), url) !== undefined;
+  } catch {
+    return false;
+  }
 }
 function lastClosed(origin: string) {
   if ([...origins.values()].includes(origin)) return;
@@ -152,12 +193,22 @@ const PAPERBOAT_HOME =
   (process.platform === 'win32' && process.env.LOCALAPPDATA
     ? join(process.env.LOCALAPPDATA, 'paperboat')
     : join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'paperboat'));
-const keepMinutes = () => {
+const readSettings = (): unknown => {
   try {
-    return keepMinutesOf(JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8')));
+    return JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8'));
   } catch {
-    return keepMinutesOf(null); // no settings.json yet, or a broken one
+    return null; // no settings.json yet, or a broken one
   }
+};
+const keepMinutes = () => keepMinutesOf(readSettings());
+// this computer's theme and size. A remote hub's page is never given the settings: its window is shown with them
+// instead, the theme as the system's light or dark and the size as the window's zoom
+const look = (): {theme: 'light' | 'dark' | 'system'; scale: number} => {
+  const s = (readSettings() ?? {}) as {theme?: unknown; scale?: unknown};
+  return {
+    theme: s.theme === 'light' ? 'light' : s.theme === 'dark' ? 'dark' : 'system',
+    scale: s.scale === 0.75 ? 0.75 : s.scale === 1.25 ? 1.25 : 1,
+  };
 };
 const leftBehind = new Map<string, NodeJS.Timeout>(); // origin → its delayed stop
 function morphedAway(origin: string) {
@@ -171,13 +222,13 @@ function morphedAway(origin: string) {
 // at once (an app's window hears it from its own server); once its writes settle
 let settingsSoon: NodeJS.Timeout | undefined;
 const sendSettings = () => {
-  let raw: unknown = {};
-  try {
-    raw = JSON.parse(readFileSync(join(PAPERBOAT_HOME, 'settings.json'), 'utf8'));
-  } catch {
-    /* none yet, or mid-write: the next change sends it */
+  const raw = readSettings() ?? {}; // none yet, or mid-write: the next change sends it
+  nativeTheme.themeSource = look().theme;
+  for (const w of BrowserWindow.getAllWindows()) {
+    const id = w.webContents.id;
+    if (!appPages.has(id)) w.webContents.send('launcher:settings', raw);
+    else if (remoteAppPages.has(id)) zoom(w, chosen.get(id) ?? 1);
   }
-  for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:settings', raw);
 };
 try {
   mkdirSync(PAPERBOAT_HOME, {recursive: true});
@@ -192,13 +243,49 @@ app.on('before-quit', () => {
   for (const [origin, timer] of leftBehind) clearTimeout(timer), leftBehind.delete(origin), lastClosed(origin);
 });
 
-// a window's least size at Default; the scale widens it (win:zoom)
+// a window's least size at Default; the scale widens it (zoom)
 const MIN_WIDTH = 960,
   MIN_HEIGHT = 600;
 
-function window(url: string, opts: {title: string; app?: boolean; query?: Record<string, string>}) {
+const chosen = new Map<number, number>(); // remote hub windows: webContents id → the size its page last asked for
+// the interface scale: the page zooms, and the window's least width with it, so the page never lays out narrower
+// than at Default (Large keeps the bar's window keys in sight)
+function zoom(w: BrowserWindow, asked: number) {
+  // a remote hub's page has no size of this computer's to start from: its Default is that size
+  const factor = asked === 1 && remoteAppPages.has(w.webContents.id) ? look().scale : asked,
+    least = Math.round(MIN_WIDTH * factor);
+  w.webContents.setZoomFactor(factor);
+  w.setMinimumSize(least, MIN_HEIGHT);
+  const [width, height] = w.getSize();
+  if (width < least && !w.isMaximized()) w.setSize(least, height);
+}
+
+// app windows of this computer: another page in the same window (the Hubs window's choice of another folder)
+const moves = new WeakMap<BrowserWindow, (url: string) => void>();
+// the app a window shows: a remote hub's is the first part of the page's path after the hub's; here it is the session of
+// the server the window is on
+async function appIn(w: BrowserWindow) {
+  const id = w.webContents.id,
+    remote = remoteAppPages.get(id);
+  if (remote) return new URL(w.webContents.getURL()).pathname.slice(new URL(remote.url).pathname.length).split('/')[1] ?? '';
+  return (await sessionOf(origins.get(id)!))?.app ?? appOf(w.getTitle());
+}
+const switches = switching({
+  cli: argv => t.call(argv),
+  savedHubs: () => hubStateStore().read().remoteHubs,
+  remoteOf: w => remoteAppPages.get(w.webContents.id),
+  appIn,
+  move: (w, url) => moves.get(w)?.(url),
+  open: (url, title, remote, instead) => window(url, {title, app: true, remote, instead}),
+});
+
+/** `instead`: the window this one is to replace: it opens where that one is, hidden until it is there. */
+function window(
+  url: string,
+  opts: {title: string; app?: boolean; remote?: RemoteHubConnection; query?: Record<string, string>; instead?: BrowserWindow},
+): BrowserWindow {
   const desktop = process.env.CHROME_DESKTOP,
-    entry = opts.app ? entryOf(appOf(opts.title)) : null;
+    entry = opts.app && !opts.remote ? entryOf(appOf(opts.title)) : null;
   if (entry) process.env.CHROME_DESKTOP = entry;
   const w = new BrowserWindow({
     title: opts.title,
@@ -207,12 +294,14 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
     height: 900,
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
+    ...(opts.instead ? {...opts.instead.getNormalBounds(), show: false} : {}),
     backgroundColor: '#f6f6f2',
     // no system title bar: the page's bar is it (the kit's WindowKeys); macOS keeps its lights, inside the bar
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 16, y: 22}} : {}),
     webPreferences: {
-      preload: join(__dirname, opts.app ? 'app-preload.cjs' : 'preload.cjs'),
+      preload: join(__dirname, opts.remote ? 'remote-preload.cjs' : opts.app ? 'app-preload.cjs' : 'preload.cjs'),
+      ...(opts.remote ? {partition: remoteHubPartition(opts.remote.id)} : {}),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -220,11 +309,25 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
     },
   });
   if (entry) desktop === undefined ? delete process.env.CHROME_DESKTOP : (process.env.CHROME_DESKTOP = desktop);
-  const tell = () => !w.webContents.isDestroyed() && w.webContents.send('win:maximized', w.isMaximized());
+  const tell = () => {
+    for (const page of [w.webContents, pageOver(w)]) if (page && !page.isDestroyed()) page.send('win:maximized', w.isMaximized());
+  };
   w.on('maximize', tell);
   w.on('unmaximize', tell);
   let home = url; // the page the window is on: a morph moves an app's window to another app's (below)
-  if (opts.app) {
+  if (opts.app && opts.remote) {
+    const id = w.webContents.id;
+    appPages.add(id);
+    remoteAppPages.set(id, opts.remote);
+    confine(w.webContents.session);
+    w.on('closed', () => {
+      appPages.delete(id);
+      remoteAppPages.delete(id);
+      chosen.delete(id);
+    });
+    // each page starts at this computer's size; one that has its own then asks for it (win:zoom)
+    w.webContents.on('did-navigate', () => (chosen.delete(id), zoom(w, 1)));
+  } else if (opts.app) {
     const id = w.webContents.id;
     appPages.add(id);
     origins.set(id, new URL(url).origin);
@@ -246,8 +349,15 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
       morphedAway(was);
       void sessionOf(origin).then(s => s && !w.isDestroyed() && w.setIcon(iconFor(s.app)));
     });
-    // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it
+  }
+  if (opts.app) {
+    // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it. A close that comes while
+    // the person is asked (the window manager's, a quit) is turned down: let through, it closes the window whatever the
+    // answer, Keep open too (#711)
+    let asking = false;
+    w.on('close', e => asking && e.preventDefault());
     w.webContents.on('will-prevent-unload', e => {
+      asking = true;
       const close =
         dialog.showMessageBoxSync(w, {
           type: 'question',
@@ -257,25 +367,50 @@ function window(url: string, opts: {title: string; app?: boolean; query?: Record
           message: `${opts.title} is still working`,
           detail: "Closing now stops it; what it is doing or hasn't saved is lost.",
         }) === 1;
+      asking = false;
       if (close) e.preventDefault();
+      else switches.keep(w);
     });
   }
+  // A remote hub's page sends nothing to the browser or the mail program by itself: only right after a real click or
+  // key in its window, one for each. Any other page's links just go
+  const {id: page} = w.webContents;
+  if (opts.app) {
+    w.webContents.on('input-event', (_e, input) => PRESSES.has(input.type) && presses.set(page, Date.now()));
+    w.on('closed', () => presses.delete(page));
+  }
+  const leave = (url: string) => {
+    if (opts.remote && !pressed(page)) return;
+    external(url);
+  };
+  // a remote hub's window stays on that hub: another one, on the same server too, is not the page's to open
+  const onItsHub = (url: string) => !!opts.remote && !!matchSavedRemoteHub(url, [opts.remote]);
   // links leave for the browser; a page only navigates within itself. An app's link to a local page (Malachite's
-  // Open in Simplicial: window.open(url, label)) is another app's page: a Paperboat window, named by the frame name
+  // Open in Simplicial: window.open(url, label)) is another app's page: a Paperboat window, named by the frame name.
+  // Another app's page is a running session's: no other local port is given a window of ours (#225)
+  const appsPage = (url: string) => isLocal(url) && (samePage(home, url) || running(url));
   w.webContents.setWindowOpenHandler(({url, frameName}) => {
-    if (opts.app && isLocal(url) && frameName && frameName !== '_blank') window(url, {title: frameName, app: true});
-    else external(url);
+    if (opts.app && !opts.remote && frameName && frameName !== '_blank' && appsPage(url)) window(url, {title: frameName, app: true});
+    else if (opts.app && onItsHub(url))
+      window(url, {title: frameName && frameName !== '_blank' ? frameName : opts.title, app: true, remote: opts.remote});
+    else leave(url);
     return {action: 'deny'};
   });
   // and never navigates off it: a link to elsewhere goes to the browser, a redirect off it goes nowhere. An app's
-  // window may go to another app's local page (a morph, paperboat-ui#116), as it may open one (above)
+  // window may go to another app's page (a morph, paperboat-ui#116), as it may open one (above)
   let going = home; // where a navigation is going: a redirect may stay on its page, never go off it (pb#180)
+  if (opts.app && !opts.remote)
+    moves.set(w, to => {
+      going = to;
+      void w.loadURL(to).catch(() => {}); // kept by the person: it stays
+    });
   w.webContents.on('will-navigate', e => {
-    if (!samePage(home, e.url) && !(opts.app && isLocal(e.url))) e.preventDefault(), external(e.url);
+    const stays = opts.remote ? onItsHub(e.url) : samePage(home, e.url) || (opts.app && appsPage(e.url));
+    if (!stays) e.preventDefault(), leave(e.url);
     else going = e.url;
   });
   w.webContents.on('will-redirect', e => {
-    if (!samePage(home, e.url) && !samePage(going, e.url)) e.preventDefault();
+    if (opts.remote ? !onItsHub(e.url) : !samePage(home, e.url) && !samePage(going, e.url)) e.preventDefault();
   });
   void (url.startsWith('http') ? w.loadURL(url) : w.loadFile(url, {query: opts.query}));
   return w;
@@ -290,15 +425,12 @@ function opened(argv: string[]) {
   return {url, title: ti < 0 ? 'Paperboat' : (argv[ti + 1] ?? 'Paperboat')};
 }
 
-/** `--page <page> [--runtime <name>]` from a command line: where the Launcher's page goes, or null. */
+/** `--page <page> [--runtime <name>] [--hubs]` from a command line: where the Launcher's page goes, or null. */
 function goto(argv: string[]) {
-  const at = argv.indexOf('--page'),
-    page = at < 0 ? '' : (argv[at + 1] ?? '');
-  if (!/^[a-z]+$/.test(page)) return null;
-  const ri = argv.indexOf('--runtime'),
-    runtime = ri < 0 ? '' : (argv[ri + 1] ?? '');
-  return {page, ...(/^[\w.@-]+$/.test(runtime) ? {runtime} : {})};
+  return parseGotoArgs(argv);
 }
+let _hubStateStore: ReturnType<typeof createHubStateStore> | null = null;
+const hubStateStore = () => (_hubStateStore ??= createHubStateStore(join(app.getPath('userData'), 'hub-state.json')));
 // The CLI's way in (an app's server runs `paperboat example open`, a terminal `app open`): `{"id", "op": "open",
 // "args": {"url", "title"}}` lines on <userData>/launcher.sock, told to every child as PAPERBOAT_LAUNCHER_SOCKET (a
 // terminal's CLI knows the path: src/cli/main.cpp launcher_socket). No
@@ -355,7 +487,16 @@ function listenForOpen() {
 }
 
 // the Launcher's window, on that page: the query when it is made, launcher:goto when it is there
-const launcherWindow = (to: ReturnType<typeof goto>) => window(launcherPage, {title: 'Paperboat Launcher', query: to ?? undefined});
+const launcherWindow = (to: ReturnType<typeof goto>) => {
+  const query = to
+    ? {
+        ...(to.page ? {page: to.page} : {}),
+        ...(to.runtime ? {runtime: to.runtime} : {}),
+        ...(to.hubs ? {hubs: '1'} : {}),
+      }
+    : undefined;
+  return window(launcherPage, {title: 'Paperboat Launcher', query});
+};
 
 // a toast of the Launcher's catalogue (src/messages.ts) on its window, made when there is none
 function say(id: string, values: Record<string, string>) {
@@ -435,7 +576,7 @@ ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): 
   const app = await opening(argv);
   if (app) await stopping.get(app);
   try {
-    return {ok: true, value: await t.call(argv, line => e.sender.send('pb:line', id, line), json)};
+    return {ok: true, value: await transportForActiveHub(argv).call(argv, line => e.sender.send('pb:line', id, line), json)};
   } catch (err) {
     const c = err instanceof CliError ? err : null;
     return {ok: false, error: (err as Error).message, code: c?.code ?? 1, extra: c?.extra ?? {}};
@@ -444,26 +585,154 @@ ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): 
 ipcMain.on('pb:stream', (e, id: number, argv: string[]) => {
   launcherOnly(e);
   const sender: WebContents = e.sender;
-  const key = streamKey(sender, id);
-  streams.get(key)?.(); // the page before a reload's, under the same id
-  const s = t.stream(argv, item => !sender.isDestroyed() && sender.send('pb:item', id, item));
-  streams.set(key, s.stop);
   const wid = sender.id;
+  streams.follow(
+    wid,
+    id,
+    t.stream(argv, item => !sender.isDestroyed() && sender.send('pb:item', id, item)),
+  );
   if (!followed.has(wid)) {
     followed.add(wid);
     // a reload or another page: what the page before followed stops with it
-    sender.on('did-navigate', () => stopStreams(wid));
-    sender.once('destroyed', () => (stopStreams(wid), followed.delete(wid)));
+    sender.on('did-navigate', () => streams.stopPage(wid));
+    sender.once('destroyed', () => (streams.stopPage(wid), followed.delete(wid)));
   }
 });
-ipcMain.on('pb:stop', (e, id: number) => {
-  const key = streamKey(e.sender, id);
-  streams.get(key)?.();
-  streams.delete(key);
-});
+ipcMain.on('pb:stop', (e, id: number) => streams.stop(e.sender.id, id));
 ipcMain.on('pb:window', (e, url: string, title: string) => {
   launcherOnly(e);
-  if (isLocal(url)) window(url, {title, app: true});
+  const target = allowedAppWindowTarget(url, hubStateStore().read().remoteHubs);
+  if (!target) return;
+  if (target.kind === 'local') window(url, {title, app: true});
+  else window(url, {title, app: true, remote: target.hub});
+});
+ipcMain.handle('app:open-folder', async (e, hubPath: unknown): Promise<OpenFolderResult> => {
+  launcherOnly(e);
+  if (remoteAppPages.has(e.sender.id)) return {ok: false, reason: 'not_hub', message: 'Disabled for remote windows.'};
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) return checked;
+  const err = await shell.openPath(checked.path);
+  if (err) return {ok: false, reason: 'os_error', message: err};
+  return {ok: true};
+});
+// Reveal folder on the Stations page: the folder itself, or the one a file is in, opened as the Hubs window's is.
+// openPath, never showItemInFolder: on Linux that asks the desktop portal, which can sit 25 s while the file manager starts.
+ipcMain.handle('app:reveal-folder', async (e, path: unknown): Promise<OpenFolderResult> => {
+  launcherOnly(e);
+  if (remoteAppPages.has(e.sender.id)) return {ok: false, message: 'Disabled for remote windows.'};
+  if (typeof path !== 'string' || !isAbsolute(path)) return {ok: false, reason: 'missing', message: 'The path must be absolute.'};
+  let folder: string;
+  try {
+    folder = statSync(path).isDirectory() ? path : dirname(path); // never a file: opening one would run or edit it
+  } catch {
+    return {ok: false, reason: 'missing', message: `Folder not found: ${path}`};
+  }
+  const err = await shell.openPath(folder);
+  return err ? {ok: false, reason: 'os_error', message: err} : {ok: true};
+});
+ipcMain.handle('hub:state:get', e => (launcherOnly(e), hubStateStore().read()));
+ipcMain.handle('hub:state:set-active', (e, scope: unknown) => (launcherOnly(e), hubStateStore().setActive(scope)));
+ipcMain.handle('hub:remote:save', (e, input: {url: string; name?: string}) => (launcherOnly(e), hubStateStore().saveRemoteHub(input)));
+ipcMain.handle('hub:remote:remove', (e, idOrUrl: unknown) => {
+  launcherOnly(e);
+  if (typeof idOrUrl !== 'string' || !idOrUrl) throw new Error('Invalid remote hub identifier');
+  return hubStateStore().removeRemoteHub(idOrUrl);
+});
+const remoteOriginPartitions = new Set<string>();
+function remotePartitionFor(hub: {id: string; url: string}) {
+  const partName = remoteHubPartition(hub.id);
+  const part = session.fromPartition(partName);
+  const hubOrigin = new URL(hub.url).origin;
+  const key = `${partName}:${hubOrigin}`;
+  if (!remoteOriginPartitions.has(key)) {
+    remoteOriginPartitions.add(key);
+    part.webRequest.onBeforeSendHeaders({urls: [`${hubOrigin}/h/*`]}, (details, callback) => {
+      if (details.method !== 'GET' && details.method !== 'HEAD' && !details.requestHeaders.Origin && !details.requestHeaders.origin) {
+        details.requestHeaders.Origin = hubOrigin;
+      }
+      callback({requestHeaders: details.requestHeaders});
+    });
+  }
+  return {part, hubOrigin};
+}
+
+ipcMain.handle(
+  'hub:remote:fetch',
+  async (
+    e,
+    hubId: string,
+    url: string,
+    init?: {method?: string; headers?: Record<string, string>; body?: string},
+  ): Promise<RemoteFetchResult> => {
+    launcherOnly(e);
+    const saved = hubStateStore().read().remoteHubs;
+    const matched = saved.find(h => h.id === hubId) ?? matchSavedRemoteHub(url, saved);
+    if (!matched || !matchSavedRemoteHub(url, [matched])) {
+      return {ok: false, status: 403, body: '', error: 'URL is not on a saved remote hub.'};
+    }
+    const {part, hubOrigin} = remotePartitionFor(matched);
+    const method = init?.method ?? 'GET';
+    const headers: Record<string, string> = {...init?.headers};
+    if (method !== 'GET' && method !== 'HEAD' && !headers.origin && !headers.Origin) {
+      headers.origin = hubOrigin;
+    }
+    try {
+      const res = await part.fetch(url, {
+        method,
+        headers,
+        body: init?.body,
+        credentials: 'include',
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await res.text();
+      return {ok: res.ok, status: res.status, body};
+    } catch (err) {
+      return {ok: false, status: 0, body: '', error: err instanceof Error ? err.message : String(err)};
+    }
+  },
+);
+ipcMain.handle('hub:remote:sign-in', async (e, hubUrl: string, title?: string): Promise<boolean> => {
+  launcherOnly(e);
+  const parsed = parseRemoteHubUrl(hubUrl);
+  if (!parsed) return false;
+  const saved = hubStateStore().saveRemoteHub({url: parsed.url, name: title});
+  const w = window(`${parsed.url}/auth/sign-in`, {title: title || saved.name || 'Sign in', app: true, remote: saved});
+  return new Promise(resolve => {
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      resolve(ok);
+    };
+    w.webContents.on('did-navigate', (_ev, to) => {
+      if (to.startsWith(`${parsed.url}/`) && !to.includes('/auth/sign-in')) {
+        finish(true);
+        if (!w.isDestroyed()) w.close();
+      }
+    });
+    w.once('closed', () => finish(false));
+  });
+});
+ipcMain.handle('hub:stations:list', (e, hubPath: unknown) => {
+  launcherOnly(e);
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) throw new Error(checked.message);
+  return discoverHubPstFiles(checked.path, {includeAbsolutePath: true});
+});
+ipcMain.handle('hub:stations:rename', (e, hubPath: unknown, oldRelPath: unknown, newRelPath: unknown) => {
+  launcherOnly(e);
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) throw new Error(checked.message);
+  if (typeof oldRelPath !== 'string' || typeof newRelPath !== 'string') throw new Error('Invalid station path');
+  return renameHubStation(checked.path, oldRelPath, newRelPath);
+});
+ipcMain.handle('hub:stations:delete', (e, hubPath: unknown, relPath: unknown) => {
+  launcherOnly(e);
+  const checked = validateOpenHubFolder(hubPath);
+  if (!checked.ok) throw new Error(checked.message);
+  if (typeof relPath !== 'string') throw new Error('Invalid station path');
+  trashHubStation(checked.path, relPath);
+  return {ok: true};
 });
 // after an update (pb#61): the new bundle starts once this one has quit; quitting closes every window as the
 // user's quit does (an app's busy page asks first, an app's last window stops its session)
@@ -496,34 +765,82 @@ ipcMain.on('launcher:docs', (e, version: unknown) => {
 });
 ipcMain.handle('pb:folder', async (e, title: string) => {
   launcherOnly(e);
-  const w = BrowserWindow.fromWebContents(e.sender);
+  const w = windowUnder(e.sender) ?? BrowserWindow.fromWebContents(e.sender);
   const r = await (w
     ? dialog.showOpenDialog(w, {title, properties: ['openDirectory', 'createDirectory']})
     : dialog.showOpenDialog({title, properties: ['openDirectory']}));
   return r.canceled ? null : r.filePaths[0];
 });
+ipcMain.handle('pb:file', async (e, types: string[], title: string) => {
+  launcherOnly(e);
+  const w = windowUnder(e.sender) ?? BrowserWindow.fromWebContents(e.sender);
+  const options = {title, properties: ['openFile' as const], filters: filters(types)};
+  const r = await (w ? dialog.showOpenDialog(w, options) : dialog.showOpenDialog(options));
+  return r.canceled ? null : r.filePaths[0];
+});
 
-// every page's own window keys (WindowKeys): only the window the page is in
-const own = (e: IpcMainEvent | IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender);
+// every page's own window keys (WindowKeys): only the window the page is in, and only the page itself, never a
+// frame in it
+const own = (e: IpcMainEvent | IpcMainInvokeEvent) =>
+  e.senderFrame && !e.senderFrame.parent ? (windowUnder(e.sender) ?? BrowserWindow.fromWebContents(e.sender)) : null;
 ipcMain.on('win:minimize', e => own(e)?.minimize());
 ipcMain.on('win:maximize', e => {
   const w = own(e);
   if (w) w.isMaximized() ? w.unmaximize() : w.maximize();
 });
 ipcMain.on('win:close', e => own(e)?.close());
-// the interface scale (the kit's useScale): the page zooms, and the window's least width with it, so the page
-// never lays out narrower than at Default (Large keeps the bar's window keys in sight)
+// the interface scale (the kit's useScale)
 ipcMain.on('win:zoom', (e, factor: unknown) => {
   if (factor !== 0.75 && factor !== 1 && factor !== 1.25) return;
-  e.sender.setZoomFactor(factor);
-  const w = own(e),
-    least = Math.round(MIN_WIDTH * factor);
-  if (!w) return;
-  w.setMinimumSize(least, MIN_HEIGHT);
-  const [width, height] = w.getSize();
-  if (width < least && !w.isMaximized()) w.setSize(least, height);
+  const w = own(e);
+  if (!w || windowUnder(e.sender)) return; // the view over it takes the window's size, never gives it one
+  if (remoteAppPages.has(e.sender.id)) chosen.set(e.sender.id, factor);
+  zoom(w, factor);
 });
 ipcMain.handle('win:is-maximized', e => own(e)?.isMaximized() ?? false);
+
+// the hub's key in an app's window: the Hubs window over it. Only for the window's own app, right after a click or key
+// in it: a local app's page, on the server the window is on, says its folder (its Start page none); a remote hub's page,
+// on that hub and past its sign-in, says nothing: the hub is the window's
+ipcMain.on('win:hubs', async (e, folder: unknown, keys: unknown) => {
+  const w = own(e),
+    id = e.sender.id;
+  if (!w || !appPages.has(id)) return;
+  const at = e.senderFrame!.url,
+    remote = remoteAppPages.get(id);
+  let on: {kind: 'local'; path: string} | {kind: 'remote'; url: string};
+  if (remote) {
+    const hub = matchSavedRemoteHub(at, [remote]);
+    if (!hub || new URL(at).pathname.startsWith(`${new URL(remote.url).pathname}/auth/`)) return;
+    on = {kind: 'remote', url: remote.url};
+  } else {
+    // (a Start page is on no folder: the view then has no hub as the window's)
+    if (new URL(at).origin !== origins.get(id) || (folder !== undefined && typeof folder !== 'string')) return;
+    on = {kind: 'local', path: folder ?? ''};
+  }
+  if (!pressed(id)) return;
+  const app = await appIn(w),
+    // where the page's window keys are, for the view's: it says, so no further in than a frame would put them
+    inset = typeof keys === 'number' && keys >= 0 && keys <= 64 ? {keys: String(keys)} : {};
+  if (!w.isDestroyed()) showHubsOver(w, {...on, ...inset, app}, {file: launcherPage, preload: join(__dirname, 'preload.cjs')});
+});
+// the Hubs window chose a hub, or none, for the window under it: null once the app is asked, else why it can't go
+ipcMain.handle('view:go', async (e, to: unknown): Promise<string | null> => {
+  launcherOnly(e);
+  const w = windowUnder(e.sender),
+    at = readTo(to);
+  if (!w || !at) return null;
+  return switches.to(w, at, () => closeHubsOver(w));
+});
+ipcMain.on('view:drawn', e => {
+  launcherOnly(e);
+  overDrawn(e.sender);
+});
+ipcMain.on('view:close', e => {
+  launcherOnly(e);
+  const w = windowUnder(e.sender);
+  if (w) closeHubsOver(w);
+});
 
 // an app's window: the system's dialogs, parented to it, and real paths
 const filters = (types: string[]) =>
@@ -533,16 +850,22 @@ const filters = (types: string[]) =>
         {name: 'All files', extensions: ['*']},
       ]
     : [];
+const localOnly = (e: IpcMainEvent | IpcMainInvokeEvent) => {
+  if (remoteAppPages.has(e.sender.id)) throw new Error('local filesystem access is disabled for remote hub windows');
+};
 const parent = (e: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender)!;
 ipcMain.handle('app:file', async (e, types: string[], title: string) => {
+  localOnly(e);
   const r = await dialog.showOpenDialog(parent(e), {title: title || undefined, properties: ['openFile'], filters: filters(types)});
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('app:folder', async (e, title: string) => {
+  localOnly(e);
   const r = await dialog.showOpenDialog(parent(e), {title: title || undefined, properties: ['openDirectory', 'createDirectory']});
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('app:save', async (e, name: string, types: string[], title: string) => {
+  localOnly(e);
   // a taken name asks before replacing: macOS and Windows always do, GTK only when told
   const r = await dialog.showSaveDialog(parent(e), {
     title: title || undefined,
@@ -552,9 +875,34 @@ ipcMain.handle('app:save', async (e, name: string, types: string[], title: strin
   });
   return r.canceled || !r.filePath ? null : r.filePath;
 });
-ipcMain.on('app:reveal', (_e, path: unknown) => {
+ipcMain.on('app:reveal', (e, path: unknown) => {
+  if (remoteAppPages.has(e.sender.id)) return;
   if (typeof path === 'string' && isAbsolute(path)) shell.showItemInFolder(path);
 });
+
+// A remote hub's session, before its first page loads: what its requests may reach (remote-reach.ts). A request of
+// no window is the Launcher's own (hub:remote:fetch) or a page's worker's: it may reach the hubs the person saved
+function confine(s: BrowserSession) {
+  s.webRequest.onBeforeRequest((d, done) => {
+    const own = remoteAppPages.get(d.webContentsId ?? -1);
+    const hubs = (own ? [own] : hubStateStore().read().remoteHubs).map(h => h.url);
+    done({cancel: !mayReach(d.url, hubs)});
+  });
+}
+
+// What a page may ask of the system (permissions.ts), set on every session as it is made: a remote hub's is guarded
+// before its first page loads, its sign-in page too
+function guard(s: BrowserSession) {
+  const remote = () => s !== session.defaultSession;
+  s.setPermissionRequestHandler((_c, permission, grant, details) => grant(mayAsk(permission, details.requestingUrl, remote())));
+  s.setPermissionCheckHandler((_c, permission, origin, details) => mayAsk(permission, origin || details.requestingUrl, remote()));
+  s.setDevicePermissionHandler(() => false); // USB, serial and HID: no page of ours uses one
+}
+app.on('session-created', guard);
+// Web Bluetooth takes the first device it finds unless the window answers: none
+app.on('web-contents-created', (_e, contents) =>
+  contents.on('select-bluetooth-device', (e, _devices, pick) => (e.preventDefault(), pick(''))),
+);
 
 app.setName('Paperboat Launcher');
 // the Launcher keeps its state with its home, so a second home (a test's) is a second instance
@@ -580,6 +928,7 @@ else {
     w.focus();
   });
   app.whenReady().then(() => {
+    nativeTheme.themeSource = look().theme;
     // Screenshot and annotate (the kit's): a page's getDisplayMedia shares its own window, without a picker;
     // never another window, the screen, or an iframe's embedder (displayMedia.ts). null refuses
     session.defaultSession.setDisplayMediaRequestHandler((request, grant) => {

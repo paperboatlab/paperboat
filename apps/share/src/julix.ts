@@ -1,59 +1,20 @@
-import {randomBytes} from 'node:crypto';
-import type {IncomingMessage} from 'node:http';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {mount, type Grant, type Mounted, type MountShared} from './mounted.ts';
 
-type Person = {session: string; actor: string; name: string; color: number};
-type Lookup = (session: string) => Person | undefined;
-export type Julix = {files: string[]; port: number; token: string; bind: (lookup: Lookup) => void; close: () => void};
+export type Julix = Mounted & {scripts: () => string[]};
+type Module = {mountShared: MountShared<{port: number; scripts: () => string[]; close(): void}>; leaves?: boolean};
 
-// A grant is supplied by the host for this launch only, never by a hub file or the browser.
-// Execution gives every participant access to the entire Julia workspace, beyond the edit list.
-export function grantFor(raw: string | undefined, root: string, hub: string) {
-  if (raw === undefined) return;
-  const grant = JSON.parse(raw);
-  if (
-    !grant ||
-    grant.root !== root ||
-    grant.hub !== hub ||
-    Object.keys(grant).some(k => !['root', 'hub', 'files', 'execute'].includes(k)) ||
-    !Array.isArray(grant.files) ||
-    !grant.files.length ||
-    grant.files.some((f: unknown) => typeof f !== 'string' || !f) ||
-    (grant.execute !== undefined && grant.execute !== 'full-workspace')
-  )
-    throw Error('Expected an explicit Julix grant for this hub.');
-  return {files: grant.files as string[], execute: grant.execute === 'full-workspace'};
+// Undefined: the installed Julix is one that still takes a list of scripts. Its `leaves` says that it keeps no live copy
+// of the file types it is told to leave to another app.
+export async function installedJulix(apps: string): Promise<Module | undefined> {
+  const julix = await import(pathToFileURL(join(apps, 'julix/server/gateway.ts')).href);
+  if (julix.sharesTheHub) return julix;
 }
 
-export async function startJulix(apps: string, root: string, hub: string, grant: NonNullable<ReturnType<typeof grantFor>>): Promise<Julix> {
-  const {mountShared} = await import(pathToFileURL(join(apps, 'julix/server/gateway.ts')).href);
-  const token = randomBytes(32).toString('hex');
-  let lookup: Lookup | undefined;
-  const backend = await mountShared(root, grant, (req: IncomingMessage) => {
-    const id = req.headers['x-paperboat-session-id'];
-    if (typeof id === 'string' && req.headers['x-paperboat-gateway'] === token && req.headers['x-paperboat-hub-id'] === hub)
-      return lookup?.(id);
-  });
-  const response = await fetch('http://127.0.0.1:' + backend.port + '/access', {
-    redirect: 'manual',
-    signal: AbortSignal.timeout(1000),
-  });
-  await response.body?.cancel();
-  if (response.status !== 401) {
-    backend.close();
-    throw Error('Installed Julix must require shared hub sign-in.');
-  }
-  return {
-    files: grant.files,
-    port: backend.port,
-    token,
-    bind: fn => {
-      lookup = fn;
-    },
-    close() {
-      lookup = undefined;
-      backend.close();
-    },
-  };
+// A share gives the whole hub. Running code is the host's choice for this launch alone (`paperboat share --run-code`),
+// never a hub file's or the browser's.
+export async function startJulix(julix: Module, root: string, hub: string, grant: Grant): Promise<Julix> {
+  const {backend, mounted} = await mount('Julix', julix.mountShared, root, hub, grant);
+  return {...mounted, scripts: backend.scripts};
 }

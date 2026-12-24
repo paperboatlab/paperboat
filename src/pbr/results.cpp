@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <utility>
 
 #include "internal.hpp"
 
@@ -16,6 +17,12 @@ const std::set<std::string> kTypes = {"f64", "i64", "bool", "text"};
 const std::vector<std::string> kEventsHeader = {"t", "kind", "name", "value", "note"};
 const std::vector<std::string> kParametersHeader = {"kind", "name", "value", "type", "unit", "path", "description"};
 const std::vector<std::string> kLogHeader = {"wall", "t", "level", "source", "text"};
+constexpr std::size_t kLogFirst = 10'000, kLogLast = 1'000;  // the log's lines that are kept (container.md 4.5)
+
+// A line the writer says itself, of no time of the run.
+std::string log_row(const std::string& wall, const std::string& text) {
+  return format_row({wall.empty() ? Cell() : Cell(wall), Cell(), Cell("info"), Cell("log"), Cell(text)});
+}
 
 std::vector<const Value*> items(const Value& manifest, std::string_view key) {
   std::vector<const Value*> out;
@@ -296,6 +303,50 @@ void doubles(Value& v) {
   }
 }
 
+std::string cell_text(const Datum& d, const std::string& type) {
+  if (type == "f64") {
+    if (const auto* x = std::get_if<double>(&d)) return format_double(*x);
+    if (const auto* i = std::get_if<std::int64_t>(&d)) return format_double(static_cast<double>(*i));
+  } else if (type == "i64") {
+    if (const auto* i = std::get_if<std::int64_t>(&d)) return std::to_string(*i);
+    if (const auto* s = std::get_if<std::string>(&d)) return std::to_string(parse_i64(*s));
+  } else if (type == "bool") {
+    if (const auto* b = std::get_if<bool>(&d)) return *b ? "1" : "0";
+  } else {
+    if (const auto* s = std::get_if<std::string>(&d)) return *s;
+  }
+  throw Error("a value that is not " + type);
+}
+
+std::string source_copy(const std::string& path) {
+  std::string out = "sources/";
+  std::size_t start = 0;
+  for (;;) {
+    const auto slash = path.find('/', start);
+    std::string name = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+    if (slash != std::string::npos) {
+      if (name.size() > 4 && name.ends_with(".pst")) name.resize(name.size() - 4);
+      out += name + "/";
+      start = slash + 1;
+    } else {
+      return out + name;
+    }
+  }
+}
+
+bool uses_results_1_1(const Value& manifest) {
+  for (const Value* s : items(manifest, "signal"))
+    if (s->contains("start_date") || s->contains("labels")) return true;
+  return false;
+}
+
+}  // namespace
+
+Cell to_cell(const Datum& d, const std::string& type) {
+  if (std::holds_alternative<std::monostate>(d)) return std::nullopt;
+  return cell_text(d, type);
+}
+
 void make_doubles(Value& m) {
   Value* section = m.find("results");
   if (!section || !section->is_table()) return;
@@ -312,42 +363,6 @@ void make_doubles(Value& m) {
     for (auto* item : list)
       if (item->is_table())
         if (Value* x = item->find(key)) doubles(*x);
-  }
-}
-
-std::string cell_text(const Datum& d, const std::string& type) {
-  if (type == "f64") {
-    if (const auto* x = std::get_if<double>(&d)) return format_double(*x);
-    if (const auto* i = std::get_if<std::int64_t>(&d)) return format_double(static_cast<double>(*i));
-  } else if (type == "i64") {
-    if (const auto* i = std::get_if<std::int64_t>(&d)) return std::to_string(*i);
-    if (const auto* s = std::get_if<std::string>(&d)) return std::to_string(parse_i64(*s));
-  } else if (type == "bool") {
-    if (const auto* b = std::get_if<bool>(&d)) return *b ? "1" : "0";
-  } else {
-    if (const auto* s = std::get_if<std::string>(&d)) return *s;
-  }
-  throw Error("a value that is not " + type);
-}
-
-Cell to_cell(const Datum& d, const std::string& type) {
-  if (std::holds_alternative<std::monostate>(d)) return std::nullopt;
-  return cell_text(d, type);
-}
-
-std::string source_copy(const std::string& path) {
-  std::string out = "sources/";
-  std::size_t start = 0;
-  for (;;) {
-    const auto slash = path.find('/', start);
-    std::string name = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
-    if (slash != std::string::npos) {
-      if (name.size() > 4 && name.ends_with(".pst")) name.resize(name.size() - 4);
-      out += name + "/";
-      start = slash + 1;
-    } else {
-      return out + name;
-    }
   }
 }
 
@@ -377,14 +392,6 @@ std::string now_utc() {
                 static_cast<int>(hms.seconds().count()));
   return b;
 }
-
-bool uses_results_1_1(const Value& manifest) {
-  for (const Value* s : items(manifest, "signal"))
-    if (s->contains("start_date") || s->contains("labels")) return true;
-  return false;
-}
-
-}  // namespace
 
 void ResultsWriter::TableRows::append(const std::vector<Datum>& row) {
   if (row.size() != ids_.size())
@@ -425,7 +432,23 @@ ResultsWriter::ResultsWriter(const std::filesystem::path& target, Value manifest
   section.get_or_add("table", Value::array());
   section.get_or_add("signal", Value::array());
   make_doubles(manifest_);
-  w_ = std::make_unique<Writer>(target, manifest_, &results_kind());
+  w_ = std::make_unique<Writer>(target, manifest_to_write(), &results_kind());
+}
+
+Value ResultsWriter::manifest_to_write() {
+  // the solver's settings are where a program's own values go into the manifest
+  if (Value* section = manifest_.find("results"))
+    if (Value* solver = section->find("solver"); solver && solver->is_table())
+      for (std::size_t i = 0; i < solver->size(); ++i) {
+        Value& setting = solver->items()[i];
+        if (!setting.is_string()) continue;
+        std::string text = setting.as_string();
+        if (const int n = remove_secrets(text, solver->keys()[i])) {
+          setting = Value(text);
+          removed_ += n;
+        }
+      }
+  return manifest_;
 }
 
 Value& ResultsWriter::table_entry(const std::string& id) {
@@ -492,8 +515,10 @@ ResultsWriter::TableRows& ResultsWriter::open_table(const std::string& table_id,
   rows->out_ = &w_->append(path, "text/csv", "table");
   Row header(ids.begin(), ids.end());
   *rows->out_ << format_row(header);
+  rows->out_->flush();
   auto& out = *(tables_[table_id] = std::move(rows));
-  w_->manifest = manifest_;
+  set_version();  // A stopped run must declare what its signals need.
+  w_->manifest = manifest_to_write();
   w_->write_manifest();
   return out;
 }
@@ -523,8 +548,7 @@ void ResultsWriter::table(const std::string& table_id, const std::vector<Column>
   tables_[table_id] = std::move(rows);
 }
 
-void ResultsWriter::source(const std::string& path, std::string_view data, const std::string& copied,
-                           const std::string& role) {
+Value& ResultsWriter::source_entry(const std::string& path, const std::string& role) {
   Value& sources = manifest_.get_or_add("source", Value::array());
   Value* entry = nullptr;
   for (auto& s : sources.items())
@@ -536,9 +560,18 @@ void ResultsWriter::source(const std::string& path, std::string_view data, const
     sources.push_back(std::move(s));
     entry = &sources.items().back();
   }
+  return *entry;
+}
+
+void ResultsWriter::source(const std::string& path, std::string_view data, const std::string& copied,
+                           const std::string& role) {
+  Value* entry = &source_entry(path, role);
   entry->set("sha256", "sha256:" + sha256_hex(data));
   entry->set("bytes", static_cast<std::int64_t>(data.size()));
-  if (is_utf8(data) && copied_ + data.size() <= copy_limit_) {
+  const bool fits = is_utf8(data) && copied_ + data.size() <= copy_limit_;
+  const bool key = fits && holds_key(data);
+  if (key) not_copied_.push_back(path);
+  if (fits && !key) {
     const std::string to = copied.empty() ? source_copy(path) : copied;
     entry->set("copied", to);
     copied_ += data.size();
@@ -548,32 +581,81 @@ void ResultsWriter::source(const std::string& path, std::string_view data, const
   }
 }
 
+void ResultsWriter::source_file(const std::string& path, const std::filesystem::path& file, const std::string& role) {
+  if (std::filesystem::file_size(file) <= copy_limit_) return source(path, open_file(file)->read_all(), {}, role);
+  Sha256 h;
+  std::int64_t n = 0;
+  auto in = open_file(file);
+  char buf[1 << 16];
+  while (const std::size_t got = in->read(buf, sizeof buf)) h.add(buf, got), n += static_cast<std::int64_t>(got);
+  Value& entry = source_entry(path, role);
+  entry.set("sha256", "sha256:" + h.hex());
+  entry.set("bytes", n);
+  entry.erase("copied");
+}
+
 void ResultsWriter::add(const std::string& path, std::string_view data, const std::string& type,
                         const std::string& role) {
+  if (role == "source" && holds_key(data)) {
+    not_copied_.push_back(path);
+    return;
+  }
   w_->add(path, data, type, role);
 }
 
+void ResultsWriter::append(const std::string& path, std::string_view data) {
+  auto& f = w_->append(path, media_type(path), {});
+  f.write(data.data(), static_cast<std::streamsize>(data.size()));
+  f.flush();
+  if (!f) throw Error("cannot write " + path);
+}
+
 void ResultsWriter::events(const std::vector<Event>& rows) {
-  event_signals_ = std::any_of(rows.begin(), rows.end(), [](const Event& e) { return e.signal.has_value(); });
-  set_version();
-  if (event_signals_) {
-    w_->manifest = manifest_;
+  const bool named = std::any_of(rows.begin(), rows.end(), [](const Event& e) { return e.signal.has_value(); });
+  const bool column_added = named && !event_signals_;
+  if (column_added) {
+    event_signals_ = true;
+    set_version();
+    w_->manifest = manifest_to_write();
     w_->write_manifest();  // A stopped run must declare 1.1 before the signal column appears.
   }
   auto& f = w_->append("events.csv", "text/csv", "events");
-  Row header(kEventsHeader.begin(), kEventsHeader.end());
-  if (event_signals_) header.emplace_back("signal");
-  f << format_row(header);
-  for (const auto& e : rows) {
+  auto put = [&](const Event& e) {
     Row row = {e.t ? Cell(format_double(*e.t)) : Cell(), e.kind, e.name, e.value, e.note};
     if (event_signals_) row.push_back(e.signal);
     f << format_row(row);
+  };
+  const bool begun = std::exchange(events_begun_, true);
+  Row header(kEventsHeader.begin(), kEventsHeader.end());
+  if (event_signals_) header.emplace_back("signal");
+  if (!begun) {
+    f << format_row(header);
+  } else if (column_added) {
+    // The column comes to the rows written before it: they are read back one at a time and written beside the folder,
+    // and the new file takes the old one's place.
+    f.close();
+    const auto at = w_->folder() / "events.csv";
+    const auto made = w_->folder().parent_path() / (w_->folder().filename().string() + ".events");
+    std::ofstream out(made, std::ios::binary | std::ios::trunc);
+    out << format_row(header);
+    Rows was("events.csv", open_file(at));
+    for (Row row; was.next(row);) {
+      row.emplace_back();
+      out << format_row(row);
+    }
+    out.close();
+    if (!out) throw Error("cannot write events.csv");
+    std::filesystem::rename(made, at);
+    f.open(at, std::ios::binary | std::ios::app);
   }
+  for (const auto& e : rows) put(e);
+  f.flush();
 }
 
 void ResultsWriter::parameters(const std::vector<Parameter>& rows) {
   auto& f = w_->append("parameters.csv", "text/csv", "parameters");
-  f << format_row(Row(kParametersHeader.begin(), kParametersHeader.end()));
+  if (!std::exchange(parameters_begun_, true))
+    f << format_row(Row(kParametersHeader.begin(), kParametersHeader.end()));
   for (const auto& p : rows) {
     std::string type = p.type.value_or("");
     Cell value;
@@ -589,52 +671,84 @@ void ResultsWriter::parameters(const std::vector<Parameter>& rows) {
     } else if (type.empty()) {
       type = "text";
     }
+    if (value && type == "text") removed_ += remove_secrets(*value, p.name.value_or(""));
     f << format_row({p.kind, p.name, value, type, p.unit, p.path, p.description});
   }
+  f.flush();
+}
+
+std::ofstream& ResultsWriter::log_out() {
+  if (!log_.out) {
+    log_.out = &w_->append("log.csv", "text/csv", "log");
+    *log_.out << format_row(Row(kLogHeader.begin(), kLogHeader.end()));
+  }
+  return *log_.out;
+}
+
+void ResultsWriter::log_line(const std::string& wall, const std::string& line) {
+  std::ofstream& out = log_out();
+  out << line;
+  if (++log_.lines <= kLogFirst) {
+    if (log_.lines == kLogFirst) log_.head = static_cast<std::uint64_t>(out.tellp());
+    return;
+  }
+  ++log_.after;
+  log_.last.emplace_back(wall, line);
+  if (log_.last.size() > kLogLast) {
+    if (log_.left_out++ == 0) log_.left_out_wall = log_.last.front().first;
+    log_.last.pop_front();
+  }
+  // the file on disk stays near its final size while a program goes on writing
+  if (log_.after > 2 * kLogLast) cut_log();
+}
+
+void ResultsWriter::cut_log() {
+  std::ofstream& out = log_out();
+  out.flush();
+  std::filesystem::resize_file(w_->folder() / "log.csv", log_.head);
+  out.seekp(static_cast<std::streamoff>(log_.head));
+  out << log_row(log_.left_out_wall, std::to_string(log_.left_out) + " lines left out");
+  for (const auto& [wall, line] : log_.last) out << line;
+  log_.after = log_.last.size() + 1;
 }
 
 void ResultsWriter::log(const std::vector<LogLine>& rows) {
-  auto& f = w_->append("log.csv", "text/csv", "log");
-  f << format_row(Row(kLogHeader.begin(), kLogHeader.end()));
-  for (const auto& l : rows)
-    f << format_row({l.wall, l.t ? Cell(format_double(*l.t)) : Cell(), l.level, l.source, l.text});
+  log_out();
+  for (const auto& l : rows) {
+    Cell source = l.source, text = l.text;
+    bool open = false;
+    int n = source ? remove_secrets(*source, open) : 0;
+    if (text) n += remove_secrets(*text, key_open_);
+    if (n && removed_wall_.empty()) removed_wall_ = l.wall.value_or("");
+    removed_ += n;
+    log_line(l.wall.value_or(""),
+             format_row({l.wall, l.t ? Cell(format_double(*l.t)) : Cell(), l.level, source, text}));
+  }
+  log_out().flush();
 }
 
 void ResultsWriter::close(Form form) {
   for (const auto& [id, rows] : tables_) table_entry(id).set("rows", rows->rows());
   set_version();
-  w_->manifest = manifest_;
+  // a source whose copy was left out says no longer that it has one
+  if (Value* sources = manifest_.find("source"); sources && sources->is_array())
+    for (auto& s : sources->items())
+      if (s.is_table() && std::ranges::find(not_copied_, s.string_or("copied")) != not_copied_.end()) s.erase("copied");
+  w_->manifest = manifest_to_write();
+  if (log_.left_out) cut_log();
+  // the log says what was left out
+  const std::string created = manifest_.at("created").as_string();
+  for (const auto& path : not_copied_)
+    log_out() << log_row(created, path + " not copied: it holds what looks like a key");
+  if (removed_)
+    log_out() << log_row(removed_wall_.empty() ? created : removed_wall_,
+                         std::to_string(removed_) + (removed_ == 1 ? " secret removed" : " secrets removed"));
   w_->close(form);
 }
 
 void ResultsWriter::abort() { w_->abort(); }
 
-void rewrite_results(const std::filesystem::path& source, const std::filesystem::path& target, const ResultsEdit& edit,
-                     Form form) {
-  rewrite(
-      source, target,
-      [&](Value& m) {
-        if (edit.title) m.set("title", *edit.title);
-        if (edit.description) m.set("description", *edit.description);
-        Value& section = m.get_or_add("results", Value::table());
-        if (edit.views) section.set("view", Value::array(*edit.views));
-        if (edit.add_view) section.get_or_add("view", Value::array()).push_back(*edit.add_view);
-        make_doubles(m);
-      },
-      {}, form);
-}
-
 namespace {
-
-// A part's [[part]] entry less what the writer fills in again (its bytes and hash), for a part written anew.
-Value entry_extra(const Value& entry) {
-  Value extra;
-  for (std::size_t i = 0; i < entry.size(); ++i) {
-    const auto& k = entry.keys()[i];
-    if (k != "path" && k != "type" && k != "role" && k != "bytes" && k != "sha256") extra.set(k, entry.items()[i]);
-  }
-  return extra;
-}
 
 std::optional<double> time_of(const Row& row, std::size_t at) {
   if (at >= row.size() || !row[at]) return std::nullopt;
@@ -686,14 +800,8 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
     tables.push_back(std::move(table));
   }
 
-  Value manifest = c.manifest;
-  std::map<std::string, Value> listed;
-  if (const Value* ps = manifest.find("part"); ps && ps->is_array())
-    for (const auto& p : ps->items())
-      if (p.is_table() && p.find("path") && p.at("path").is_string()) listed[p.at("path").as_string()] = p;
-  manifest.erase("part");
-  manifest.erase("format");
-  manifest.erase("state");
+  Value manifest = again_manifest(c);
+  const auto listed = listed_parts(c);
   if (Value* section = manifest.find("results"); section && section->is_table()) {
     const auto filtered = [&](std::string_view key, const auto& keep) {
       Value* list = section->find(key);
@@ -739,13 +847,13 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
       if (out.size() > 0) section->set("view", std::move(out));
       else section->erase("view");
     }
-    if (range) {
-      Value& run = section->get_or_add("run", Value::table());
-      run.set("start", range->first);
-      run.set("stop", range->second);
+    if (Value* run = section->find("run"); range && run && run->is_table()) {
+      run->set("start", range->first);
+      run->set("stop", range->second);
     }
   }
   make_doubles(manifest);
+  if (!subset.saved.empty()) manifest.get_or_add("origin", Value::table()).set("saved", subset.saved);
 
   // what is written anew: the kept tables that lose a column or rows, events.csv in a range, parameters.csv's rows
   std::set<std::string> anew, gone;
@@ -761,9 +869,24 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
       if (column_of(header, "signal") < header.size()) anew.insert("events.csv");
     }
   }
-  if (!subset.drop_parameters.empty() && c.parts.contains("parameters.csv")) anew.insert("parameters.csv");
+  const bool no_parameters = !subset.parameters && c.parts.contains("parameters.csv");
+  bool fewer_parameters = false;  // a row of a kind to drop is there
+  if (!no_parameters && !subset.drop_parameters.empty() && c.parts.contains("parameters.csv")) {
+    Rows rows = c.csv("parameters.csv");
+    const std::size_t ki = column_of(rows.header(), "kind");
+    Row row;
+    while (!fewer_parameters && rows.next(row))
+      fewer_parameters = ki < row.size() && row[ki] && subset.drop_parameters.contains(*row[ki]);
+  }
+  if (no_parameters) gone.insert("parameters.csv");
+  else if (fewer_parameters) anew.insert("parameters.csv");
+  // whether anything is left out: a subset that keeps everything is a copy, its marks and their undo parts with it
+  const bool cuts = !dropped.empty() || range || no_parameters || fewer_parameters;
+  if (cuts)
+    for (const auto& [path, part] : c.parts)
+      if (path.starts_with("edits/")) gone.insert(path);
 
-  Writer w(target, manifest, c.kind_spec);
+  Writer w(target, manifest, c.kind_spec, Writing::again);
   try {
     for (const auto& [path, part] : c.parts) {
       if (gone.contains(path) || anew.contains(path)) continue;
@@ -852,6 +975,45 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
         for (auto& e : list->items())
           if (e.is_table() && e.find("rows"))
             if (const auto it = counted.find(e.string_or("id")); it != counted.end()) e.set("rows", it->second);
+    if (cuts) {
+      // a new file, made from part of another (container.md 5.7): the source's marks without what they replaced,
+      // which was in rows this one may not have, and its own
+      if (Value* edits = w.manifest.find("edit"); edits && edits->is_array())
+        for (auto& e : edits->items())
+          if (e.is_table()) e.erase("undo");
+      const Change change = filled(subset.change);
+      w.manifest.set("created", Value::datetime(change.at));
+      const auto name = source.filename().u8string();
+      const std::string from = subset.from.empty() ? std::string(name.begin(), name.end()) : subset.from;
+      std::string summary = "Subset of " + from + ": ";
+      bool first = true;
+      for (const Value* s : items(c.manifest, "signal"))
+        if (const std::string id = s->string_or("id"); !dropped.contains(id)) {
+          summary += (first ? "" : ", ") + id;
+          first = false;
+        }
+      if (range) summary += "; t " + format_double(range->first) + " to " + format_double(range->second);
+      if (no_parameters) summary += "; no parameters";
+      else if (fewer_parameters) summary += "; fewer parameters";
+      Value made_from;
+      made_from.set("path", from);
+      made_from.set("manifest", "sha256:" + sha256_hex(c.read(std::string(kManifest))));
+      Value mark;
+      mark.set("what", "subset");
+      mark.set("summary", summary);
+      mark.set("from", std::move(made_from));
+      Value spans = Value::array();
+      for (const auto& t : tables)
+        if (const auto it = counted.find(t.id); range && it != counted.end() && it->second > 0) {
+          Value span;
+          span.set("table", t.id);
+          span.set("from", range->first);
+          span.set("to", range->second);
+          spans.push_back(std::move(span));
+        }
+      if (spans.size() > 0) mark.set("spans", std::move(spans));
+      add_mark(w.manifest, change, std::move(mark));
+    }
   } catch (...) {
     w.abort();
     throw;

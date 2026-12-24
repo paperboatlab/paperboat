@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "launcher",
-  "version": "0.11.0",
+  "version": "0.15.0",
   "ids": [
     {
       "id": "launcher.panel.rail",
@@ -29,14 +29,19 @@
       "title": "Runtimes"
     },
     {
-      "id": "launcher.page.hubs",
-      "kind": "page",
-      "title": "Hubs"
-    },
-    {
       "id": "launcher.page.console",
       "kind": "page",
       "title": "Console"
+    },
+    {
+      "id": "launcher.dialog.hubs",
+      "kind": "dialog",
+      "title": "Hubs"
+    },
+    {
+      "id": "launcher.dialog.connect-remote",
+      "kind": "dialog",
+      "title": "Connect to remote hub"
     },
     {
       "id": "launcher.dialog.search",
@@ -79,9 +84,9 @@
       "title": "Make a package"
     },
     {
-      "id": "launcher.dialog.new-station",
+      "id": "launcher.dialog.rename-station",
       "kind": "dialog",
-      "title": "New station"
+      "title": "Rename station"
     },
     {
       "id": "launcher.dialog.uninstall-station",
@@ -112,6 +117,11 @@
       "id": "launcher.msg.command-running",
       "kind": "message",
       "title": "{title}"
+    },
+    {
+      "id": "launcher.msg.package-has-it",
+      "kind": "message",
+      "title": "{name} is already installed"
     },
     {
       "id": "launcher.msg.command-done",
@@ -177,6 +187,11 @@
       "id": "launcher.msg.update-checking",
       "kind": "message",
       "title": "Checking for updates"
+    },
+    {
+      "id": "launcher.msg.app-releases-late",
+      "kind": "message",
+      "title": "New app releases not checked"
     },
     {
       "id": "launcher.msg.update-check-failed",
@@ -249,19 +264,34 @@
       "title": "paperboatd {version} runs"
     },
     {
-      "id": "launcher.msg.hub-opening",
+      "id": "launcher.msg.open-folder-failed",
       "kind": "message",
-      "title": "Opening {hub} in Malachite"
+      "title": "Couldn't open hub folder"
     },
     {
-      "id": "launcher.msg.hub-opened",
+      "id": "launcher.msg.remote-open-failed",
       "kind": "message",
-      "title": "{hub} is open in Malachite"
+      "title": "Couldn't open {app}"
     },
     {
-      "id": "launcher.msg.malachite-not-started",
+      "id": "launcher.msg.hub-not-opened",
       "kind": "message",
-      "title": "Malachite did not start"
+      "title": "Couldn't open {hub} here"
+    },
+    {
+      "id": "launcher.msg.station-renamed",
+      "kind": "message",
+      "title": "Renamed {station}"
+    },
+    {
+      "id": "launcher.msg.station-deleted",
+      "kind": "message",
+      "title": "Moved {station} to the trash"
+    },
+    {
+      "id": "launcher.msg.station-file-failed",
+      "kind": "message",
+      "title": "{action} failed"
     },
     {
       "id": "launcher.msg.folder-unreadable",

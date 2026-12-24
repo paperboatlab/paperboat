@@ -99,6 +99,29 @@ TEST_CASE("isolation defaults hold inside a real container", "[podman]") {
   CHECK_FALSE(fs::exists(project / "new.txt"));
 }
 
+TEST_CASE("a project whose path has a ':' is mounted (pb#204)", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  d.start();
+  const fs::path project = d.root / R"(lab: "A", run 2)";  // the ',' and '"' too: --mount reads its fields as CSV
+  fs::create_directories(project / ".paperboat");
+  std::ofstream(project / "data.txt") << "42\n";
+  auto c = d.client();
+  const auto [code, out] = exec(*c, {{"runtime", any_runtime().name},
+                                     {"project", project.string()},
+                                     {"policy", {{"writable_project", true}}},
+                                     {"readonly_paths", {".paperboat"}},
+                                     {"command", {"sh", "-c",
+                                                  "cat /work/project/data.txt; echo > /work/project/new.txt; "
+                                                  "echo > /work/project/.paperboat/x || echo kept"}}});
+  INFO(out << d.log());
+  CHECK(code == 0);
+  CHECK_THAT(out, ContainsSubstring("42"));
+  CHECK_THAT(out, ContainsSubstring("kept"));
+  CHECK(fs::exists(project / "new.txt"));
+  CHECK_FALSE(fs::exists(project / ".paperboat" / "x"));
+}
+
 TEST_CASE("julia and omc run from their pinned images", "[podman]") {
   NEED_PODMAN();
   Daemon d;
@@ -828,6 +851,30 @@ TEST_CASE("module build: a copy of the sources read-only, as the user; the modul
   CHECK((!fs::exists(d.root / "home" / "tmp") || fs::is_empty(d.root / "home" / "tmp")));
 }
 
+TEST_CASE("module build: a link that stays in the station's folder is followed, and so is a folder reached through one", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  fake_build_runtime(d.extra, stand_in_image());
+  d.start();
+  const fs::path station = a_station(d);
+  fs::create_directories(station / "src");
+  fs::rename(station / "main.cpp", station / "src" / "main.cpp");
+  fs::create_symlink("src/main.cpp", station / "main.cpp");  // a file
+  fs::rename(station / "domain", station / "shared");
+  fs::create_directory_symlink("shared", station / "domain");  // domain/ itself
+  fs::create_symlink(station / "src" / "main.cpp", station / "shared" / "again.cpp");  // named from the root
+  const auto built = [&](const fs::path& given) {
+    const auto r = module_build(d, {given.string(), "--to", (d.root / "out").string()});
+    INFO(given << ": " << r.stderr_text << d.log());
+    REQUIRE(r.exit_code == 0);
+    std::ifstream m(d.root / "out" / "station.wasm");  // the stand-in's module is the main.cpp it was given
+    CHECK(std::string(std::istreambuf_iterator<char>(m), {}) == "int main() { return 0; }\n");
+  };
+  built(station);
+  fs::create_directory_symlink(station, d.root / "through");
+  built(d.root / "through");
+}
+
 // paperboat#452: the web part of each toolkit the module links, which the image bundles beside the toolkit's library,
 // goes to the paperboat home as web-parts/<name>@<version>/, where the app that runs the module (Simplicial's page
 // server) lists it, as an installed toolkit's; an earlier one of that version is replaced, the module's folder holds none.
@@ -899,13 +946,14 @@ TEST_CASE("module build: the pinned build image, simplicial's test station, no c
   INFO(first.stdout_text);
   const json out = json::parse(first.stdout_text);
   REQUIRE(out.contains("sha256"));
-  CHECK(out["abi"] == 2);  // the image's SDK is simplicial main with W4's Station page calls (pb#301)
   const std::string tag = wasm.image_ref.substr(wasm.image_ref.rfind('/') + 1);  // paperboat-runtime-wasm-build:<version>-r<n>
   CHECK(out["build_image"] == tag);
   CHECK(std::regex_match(out["sha256"].get<std::string>(), std::regex("[0-9a-f]{64}")));
   std::ifstream about(station / "build-wasm" / "station.wasm.json");
   const json record = json::parse(about);
   CHECK(record.value("sha256", std::string()) == out["sha256"].get<std::string>());  // what pack checks (simplicial#303)
+  CHECK(out["abi"] == record["abi"]);  // the ABI the image's SDK wrote beside the module
+  CHECK(out["abi"].get<int>() >= 2);   // paperboat-station runs none older (src/station/module_page.cpp)
   // the same bytes again: nothing of this machine or this run in them
   const auto second = build();
   REQUIRE(second.exit_code == 0);

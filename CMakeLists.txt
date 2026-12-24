@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(paperboat VERSION 0.11.0 LANGUAGES CXX)
+project(paperboat VERSION 0.15.0 LANGUAGES CXX)
 set(PAPERBOAT_PRERELEASE "dev" CACHE STRING "After the -: dev on main; a tag sets it (beta.1 for v0.2.0-beta.1, empty for v0.2.0)")
 set(PAPERBOAT_VERSION "${PROJECT_VERSION}")
 if(PAPERBOAT_PRERELEASE)
@@ -22,18 +22,23 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
 endif()
 
 include(FetchContent)
+include(cmake/pins.cmake)  # what it downloads, and from where (CI: a cache)
 # The system's first (json-devel, nlohmann-json3-dev, brew's nlohmann-json); else the release, from three URLs:
 # ExternalProject tries each in turn, so a failed download (GitHub's asset store answering 618, pb#218) is tried again.
 # They differ (?try=N), as it skips a URL that failed once; DOWNLOAD_NAME keeps the file's .tar.xz
-set(PAPERBOAT_JSON_URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz)
+paperboat_url(json_url JSON)
+if(json_url STREQUAL PAPERBOAT_JSON_URL)
+  set(json_url ${json_url}?try=1 ${json_url}?try=2 ${json_url}?try=3)
+endif()
 FetchContent_Declare(nlohmann_json
-  URL ${PAPERBOAT_JSON_URL}?try=1 ${PAPERBOAT_JSON_URL}?try=2 ${PAPERBOAT_JSON_URL}?try=3
+  URL ${json_url}
   DOWNLOAD_NAME json.tar.xz
-  URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+  URL_HASH SHA256=${PAPERBOAT_JSON_SHA256}
   FIND_PACKAGE_ARGS 3.11)
+paperboat_url(toml_url TOML)
 FetchContent_Declare(tomlplusplus
-  URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.5.1.tar.gz
-  URL_HASH SHA256=4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
+  URL ${toml_url}
+  URL_HASH SHA256=${PAPERBOAT_TOML_SHA256}
   FIND_PACKAGE_ARGS 3.5)
 FetchContent_MakeAvailable(nlohmann_json tomlplusplus)
 
@@ -113,8 +118,29 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   endif()
   set(PAPERBOAT_NO_INSTALLED_TOOLKITS ON)  # this machine's toolkits never go into the host
   find_package(Paperboat 0.2 CONFIG REQUIRED)
+  get_target_property(PAPERBOAT_SDK_PBR_IMPORTED paperboat::pbr IMPORTED)
+  if(NOT PAPERBOAT_SDK_PBR_IMPORTED)
+    message(FATAL_ERROR "paperboat-station requires the SDK's prebuilt paperboat::pbr target")
+  endif()
+  # toml++ is header-only and every 3.x is toml::v3, so two releases in one binary run one's parser on the other's
+  # data. The SDK is built with this build's (scripts/station_host_sdk.sh records which).
+  set(PAPERBOAT_SDK_TOML "")
+  if(EXISTS "${PAPERBOAT_SIMPLICIAL_SDK}/tomlplusplus.sha256")
+    file(STRINGS "${PAPERBOAT_SIMPLICIAL_SDK}/tomlplusplus.sha256" PAPERBOAT_SDK_TOML LIMIT_COUNT 1)
+  endif()
+  if(NOT PAPERBOAT_SDK_TOML STREQUAL PAPERBOAT_TOML_SHA256)
+    message(FATAL_ERROR "paperboat-station requires an SDK built with this build's toml++: scripts/station_host_sdk.sh")
+  endif()
+  # The host reads .pbr files with the SDK's library, so with its headers: an imported target's include path is a
+  # system one, which Paperboat's newer include/paperboat/pbr would otherwise come before.
+  set(PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/station-sdk-pbr-headers")
+  foreach(header pbr.hpp results.hpp)
+    configure_file("${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/${header}"
+                   "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}/paperboat/pbr/${header}" COPYONLY)
+  endforeach()
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
+  target_include_directories(paperboat-station BEFORE PRIVATE "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}")
   install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
   # What it links in, with their licences beside it: Wasmtime (Apache-2.0 WITH LLVM-exception), and Simplicial's SDK
   # (GPL-3.0-only) with its own (SUNDIALS, Boost.Math, pocketfft, IXWebSocket; scripts/station_host_sdk.sh)
@@ -134,9 +160,10 @@ add_subdirectory(src/pbr)
 # The pbr service (src/pbrd, docs/pbr/api.md): its routes as a library, which `paperboat pbr …` also calls when no
 # service runs, and paperboat-pbr, the helper paperboatd starts that serves them on pbr.sock. HTTP/1.1 is cpp-httplib's
 # (MIT), header-only and pinned like toml++: the service's server and the CLI's client of it.
+paperboat_url(httplib_url HTTPLIB)
 FetchContent_Declare(paperboat_httplib
-  URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.67.0.tar.gz
-  URL_HASH SHA256=be711ddaf7a3655d8f23aa5655709250b24d247aedd4b2629989d18b6164e5be
+  URL ${httplib_url}
+  URL_HASH SHA256=${PAPERBOAT_HTTPLIB_SHA256}
   DOWNLOAD_EXTRACT_TIMESTAMP ON
   SOURCE_SUBDIR "cmake/do-not-build")
 FetchContent_MakeAvailable(paperboat_httplib)
@@ -144,12 +171,15 @@ find_package(Threads REQUIRED)
 add_library(paperboat_httplib INTERFACE)
 target_include_directories(paperboat_httplib SYSTEM INTERFACE "${paperboat_httplib_SOURCE_DIR}")
 target_link_libraries(paperboat_httplib INTERFACE Threads::Threads)
-add_library(paperboat_pbr_service STATIC src/pbrd/service.cpp)
+add_library(paperboat_pbr_service STATIC src/pbrd/changes.cpp src/pbrd/columns.cpp src/pbrd/compare.cpp src/pbrd/exports.cpp
+  src/pbrd/find.cpp src/pbrd/reach.cpp src/pbrd/retention.cpp
+  src/pbrd/service.cpp src/pbrd/thin.cpp src/pbrd/watch.cpp src/pbrd/writes.cpp)
 target_include_directories(paperboat_pbr_service PUBLIC src/pbrd)
-target_link_libraries(paperboat_pbr_service PUBLIC paperboat_pbr nlohmann_json::nlohmann_json PRIVATE paperboat::runtime paperboat_warnings)
+target_link_libraries(paperboat_pbr_service PUBLIC paperboat_pbr nlohmann_json::nlohmann_json PRIVATE paperboat::runtime tomlplusplus::tomlplusplus
+  paperboat_warnings)
 add_executable(paperboat-pbr src/pbrd/main.cpp)
 target_compile_definitions(paperboat-pbr PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
-target_link_libraries(paperboat-pbr PRIVATE paperboat_pbr_service paperboat_httplib paperboat_warnings)
+target_link_libraries(paperboat-pbr PRIVATE paperboat_pbr_service paperboat::runtime paperboat_httplib paperboat_warnings)
 
 # The platform's message catalogue (src/cli/messages.toml, said.hpp), embedded as the command registry is below: the
 # CLI's refusals and paperboatd's, said by id.
@@ -166,7 +196,7 @@ add_dependencies(paperboatd paperboat-pbr)  # its helper, beside it
 file(READ src/cli/commands.toml PAPERBOAT_COMMANDS)
 configure_file(src/cli/commands.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/commands.toml)
-add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
+add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/hub.cpp src/cli/hub_io.cpp src/cli/hub_history.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
 # the commit it is built from, read at every build: on the dev channel, `update --check` names main's newest commit when
 # it is another
 find_package(Git QUIET)
@@ -280,9 +310,10 @@ endif()
 include(CPack)
 
 if(PAPERBOAT_BUILD_TESTS)
+  paperboat_url(catch2_url CATCH2)
   FetchContent_Declare(Catch2
-    URL https://github.com/catchorg/Catch2/archive/refs/tags/v3.16.1.tar.gz
-    URL_HASH SHA256=d16bd1b8b2364918bd472cb216394acb93bde6784890df0d91bccfb3f28d777d
+    URL ${catch2_url}
+    URL_HASH SHA256=${PAPERBOAT_CATCH2_SHA256}
     FIND_PACKAGE_ARGS 3)
   FetchContent_MakeAvailable(Catch2)
   enable_testing()

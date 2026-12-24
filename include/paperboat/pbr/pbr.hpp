@@ -29,7 +29,8 @@
 
 namespace paperboat::pbr {
 
-inline constexpr std::string_view kVersion = "1.0";  // the container's spec this library writes
+// The container version a file is written as: the lowest that has what the file uses. An edit mark makes it "1.1".
+inline constexpr std::string_view kVersion = "1.0";
 inline constexpr int kMajor = 1;
 inline constexpr std::string_view kManifest = "manifest.toml";
 inline constexpr std::size_t kManifestLimit = std::size_t{1} << 20;
@@ -46,6 +47,15 @@ class Refused : public Error {
   Refused(std::string reason_, const std::string& message, std::string path_ = {}, std::string needs_ = {})
       : Error(message), reason(std::move(reason_)), path(std::move(path_)), needs(std::move(needs_)) {}
   std::string reason, path, needs;
+};
+
+// A change that can't be made to this file: a row or a column that isn't there, a value that isn't the column's type.
+struct Invalid : Error {
+  using Error::Error;
+};
+// A change the file's state does not allow: an undo of a mark that may not be undone, or of parts changed since.
+struct Conflict : Error {
+  using Error::Error;
 };
 
 // ---- numbers (container.md 3.3) ----
@@ -163,6 +173,7 @@ class Rows {
   Rows(std::string path, std::unique_ptr<Stream> stream, std::uint64_t max_row_bytes = kRowBytes);
   const std::vector<std::string>& header() const { return header_; }
   bool next(Row& row);  // false at the end
+  bool next_any(Row& row);  // a row of however many cells it has, for a CSV that is not one of the format's
   std::size_t row_number() const { return n_; }  // the line of the row last read, the header's being 1
   const std::string& path() const { return path_; }
 
@@ -200,6 +211,7 @@ struct Kind {
   int major = 1, minor = 0;
   std::set<std::string> roles;
   std::set<std::string> primary_roles;
+  std::set<std::string> extra_roles;  // the parts an edit may add and remove
   std::map<KeyPath, std::vector<std::string>> keys;
   std::set<std::string> inline_keys;
   std::function<std::vector<std::string>(const Container&)> unknown;
@@ -281,6 +293,16 @@ struct Mark {
 std::vector<Mark> marks(const Value& manifest);  // oldest first, as the file holds them
 bool edited(const std::vector<Mark>& marks);     // a data or subset mark in force: the file shows as Edited
 
+// Who made a change to a saved file and when, for its mark (container.md 2.8). The writer fills in what is left empty.
+struct Change {
+  std::string app = {};          // the app that asked for it; by default "script"
+  std::string app_version = {};
+  std::string note = {};         // the person's own words
+  std::string via = {};          // who writes the file ("paperboatd 0.9.0"); by default "c++" and its compiler
+  std::string by = {};           // the person, user@host; by default this computer's, "unknown" when it can't tell
+  std::string at = {};           // RFC 3339 in UTC; by default now
+};
+
 // ---- writing ----
 
 enum class Form { zip,
@@ -291,13 +313,20 @@ enum class Form { zip,
 void zip_folder(const std::filesystem::path& folder, const std::filesystem::path& target,
                 const std::map<std::string, std::string>& types = {});
 
-// Writes a container: the folder form in `.<name>.writing/` beside the target while it writes (container.md 1.6), its
+// What a Writer writes. A new file goes into `.<name>.writing/` beside it, which a write that stops leaves readable
+// (container.md 1.6). A saved file written again (a rewrite, a subset) goes into a folder of its own, so one that
+// stops leaves the file as it was and blocks no later write.
+enum class Writing { file,
+                     again };
+
+// Writes a container: the folder form beside the target while it writes, its
 // manifest first with state = "writing", then at close() the manifest complete, the zip made and renamed to the target
 // in one step (or the folder renamed, with Form::folder). `manifest` is every manifest key but `format`, `state` and
 // [[part]] (`version` defaults to this library's); `kind` and `kind_version` are required.
 class Writer {
  public:
-  Writer(const std::filesystem::path& target, Value manifest, const Kind* kind = nullptr);
+  Writer(const std::filesystem::path& target, Value manifest, const Kind* kind = nullptr,
+         Writing writing = Writing::file);
   ~Writer();  // a Writer not closed leaves its folder, as a crash would: abort() removes it
   Writer(const Writer&) = delete;
   Writer& operator=(const Writer&) = delete;
@@ -322,8 +351,10 @@ class Writer {
   void entry(const std::string& path, const std::string& type, const std::string& role, const Value& extra);
   void write_manifest(const std::string& state, const Value& parts);
   Value full(const std::string& state, const Value& parts) const;
+  void place(Form form, const std::map<std::string, std::string>& types);  // the written folder, to the target
   std::filesystem::path target_, folder_;
   const Kind* kind_;
+  Writing writing_;
   std::map<std::string, Value> parts_;      // path -> its [[part]] entry, without bytes and sha256
   std::map<std::string, Value> as_is_;      // path -> an entry kept as it was (a rewrite's parts it doesn't change)
   std::map<std::string, std::ofstream> open_;
@@ -331,7 +362,8 @@ class Writer {
 };
 
 // Write `source` again as `target` (the same path is fine), keeping every part, key and column as it was
-// (container.md 5.1): `edit(manifest)` changes the manifest; `replace` maps a part's path to its new bytes.
+// (container.md 5.1): `edit(manifest)` changes the manifest; `replace` maps a part's path to its new bytes. It leaves
+// no edit mark: a change a person makes to a saved file is one of the functions that leaves one (patch_results).
 void rewrite(const std::filesystem::path& source, const std::filesystem::path& target,
              const std::function<void(Value&)>& edit = {}, const std::map<std::string, std::string>& replace = {},
              Form form = Form::zip);

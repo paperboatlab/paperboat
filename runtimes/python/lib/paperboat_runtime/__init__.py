@@ -129,6 +129,14 @@ def _error(e: BaseException) -> dict:
             "traceback": "".join(traceback.format_exception(type(e), e, tb))}
 
 
+def _station_error(e: BaseException) -> dict:
+    """An error of a station's code. sys.exit's own words are only its code, so the client hears what that was."""
+    error = _error(e)
+    if isinstance(e, SystemExit):
+        error["message"] = f"the station's file ended the program: sys.exit({'' if e.code is None else repr(e.code)})"
+    return error
+
+
 # --- session ----------------------------------------------------------------------------------
 
 
@@ -377,9 +385,10 @@ class FastChannel(threading.Thread):
                     raise ValueError(f"{len(out)} outputs exceed the channel's capacity {self.capacity}")
                 self.rep_vals[: len(out)] = [float(x) for x in out]
                 self.rep_n.value, self.rep_status.value = len(out), 0
-            except Exception as e:
+            except BaseException as e:  # sys.exit too, as below
                 self.rep_n.value, self.rep_status.value = 0, 1
-                self.conn.send({"type": "fast_error", "handle": handle, "message": f"{type(e).__name__}: {e}"})
+                error = _station_error(e)
+                self.conn.send({"type": "fast_error", "handle": handle, "message": f"{error['type']}: {error['message']}"})
             self.rep_seq.value = seen
             _futex(ctypes.byref(self.rep_seq), 1, 1)  # FUTEX_WAKE
 
@@ -508,8 +517,8 @@ def _serve_connection(sock: socket.socket, mode: str, session: Session | None, s
                 reply(station.bind(int(args["instance"]), args["method"]))
             else:
                 reply(error={"type": "UnknownOp", "message": f"no op {op!r} in {mode} mode", "traceback": ""})
-        except Exception as e:
-            reply(error=_error(e))
+        except BaseException as e:  # sys.exit too: it would end only this thread, and the client wait for ever
+            reply(error=_station_error(e))
     if station and station.channel:
         station.channel = None  # its thread is a daemon; the client closes it with seq = 0xFFFFFFFF
     sock.close()

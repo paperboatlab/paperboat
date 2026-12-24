@@ -20,6 +20,11 @@ export const tempHome = (prefix: string) => {
       '"\n[entry]\nsession = ["sleep", "300"]\n' +
       '[native]\nrequires = "sleep"\nentry.session = ["sleep", "300"]\n',
   );
+  // and no index: the list Paperboat ships names its live one, which the Launcher would fetch, and which changes. A spec
+  // puts its own lists in <home>/data
+  mkdirSync(join(home, 'data'));
+  writeFileSync(join(home, 'data/indexes.toml'), '');
+  process.env.PAPERBOAT_DATA_DIR = join(home, 'data');
   return home;
 };
 

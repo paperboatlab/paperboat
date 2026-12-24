@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "paperboat",
-  "version": "0.11.0",
+  "version": "0.15.0",
   "messages": [
     {
       "id": "paperboat.msg.no-command",
@@ -75,6 +75,19 @@
       },
       "meaning": "The command needs something it wasn't given.",
       "fix": "Run it again with what it names, as the usage line shows."
+    },
+    {
+      "id": "paperboat.msg.unknown-flag",
+      "level": "error",
+      "from": "server",
+      "title": "{command} doesn't take {flag}, so nothing was done; the nearest it takes is {near}",
+      "params": {
+        "command": "the command",
+        "flag": "the flag as typed",
+        "near": "the flag it takes that is spelled most like it"
+      },
+      "meaning": "The command was given a flag it doesn't have, often a typo: it stopped before doing anything.",
+      "fix": "Run it again with the flag it names, or without; paperboat help <command> shows what it takes."
     },
     {
       "id": "paperboat.msg.usage",
@@ -632,6 +645,49 @@
       "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
     },
     {
+      "id": "paperboat.msg.hosted-unnoted",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} was installed before Paperboat noted which {app} it was for: {app} {now} may not load it",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "An app installs the app packages of its kinds, and one built for another version of the app may not be loaded by this one. Paperboat before 0.6.0 didn't note which version it was installed for. app update installs it again when the app's version changes.",
+      "fix": "Run paperboat package doctor --fix: it installs the app package again for the version installed now, with its package, from the package's kept source."
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-reinstalled",
+      "level": "warning",
+      "from": "server",
+      "title": "installed {kind} {name} again for {app} {now}",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "An app package that Paperboat before 0.6.0 installed, with no note of which version of the app it was for, was installed again for the version here now.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-not-reinstalled",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} couldn't be installed again for {app} {now}: {error}",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now",
+        "error": "why"
+      },
+      "meaning": "An app package that Paperboat before 0.6.0 installed couldn't be installed again for the app's version here now: the app may not load it.",
+      "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "level": "error",
       "from": "server",
@@ -668,12 +724,24 @@
       "id": "paperboat.msg.no-page",
       "level": "error",
       "from": "server",
-      "title": "no page '{page}' · apps, stations, packages, runtimes, hubs or console",
+      "title": "no page '{page}' · apps, stations, packages, runtimes or console",
       "params": {
         "page": "the page asked for"
       },
       "meaning": "The Launcher has no page of that name.",
       "fix": "Give one of the pages it lists."
+    },
+    {
+      "id": "paperboat.msg.hub-bad-id",
+      "level": "error",
+      "from": "server",
+      "title": "hub id '{id}' in {file} contains unsupported characters",
+      "params": {
+        "id": "the hub id",
+        "file": "hub.toml"
+      },
+      "meaning": "A hub id may contain only ASCII letters, digits, hyphens and underscores.",
+      "fix": "Fix the id in hub.toml."
     },
     {
       "id": "paperboat.msg.app-installed-update",
@@ -732,17 +800,6 @@
       },
       "meaning": "Paperboat takes a lock so that two commands don't change the same thing at once, and couldn't take it.",
       "fix": "Check that the folder is writable and there is room on the disk."
-    },
-    {
-      "id": "paperboat.msg.update-running",
-      "level": "error",
-      "from": "server",
-      "title": "an update of {package} is running; try again when it is done",
-      "params": {
-        "package": "the package"
-      },
-      "meaning": "The package is being updated by another command.",
-      "fix": "Wait for it to end, then run this again."
     },
     {
       "id": "paperboat.msg.command-running",
@@ -1046,14 +1103,6 @@
       "fix": "Update Paperboat."
     },
     {
-      "id": "paperboat.msg.no-container",
-      "level": "error",
-      "from": "server",
-      "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again",
-      "meaning": "The build image runs in a container, and there is no podman or docker.",
-      "fix": "Install podman, then try again."
-    },
-    {
       "id": "paperboat.msg.no-container-why",
       "level": "error",
       "from": "server",
@@ -1087,6 +1136,39 @@
       },
       "meaning": "A file couldn't be written.",
       "fix": "Check that the folder is writable and there is room on the disk."
+    },
+    {
+      "id": "paperboat.msg.source-leads-out",
+      "level": "error",
+      "from": "server",
+      "title": "{file} is a link that leads out of the station's folder: a module build takes files of that folder alone",
+      "params": {
+        "file": "the link, from the station's folder"
+      },
+      "meaning": "main.cpp, something in domain/, station.toml, toolkit_requirements.toml or the station's descriptor is a link to a place outside the station's folder.",
+      "fix": "Put the file itself in the station's folder, or point the link at one inside it."
+    },
+    {
+      "id": "paperboat.msg.output-leads-out",
+      "level": "error",
+      "from": "server",
+      "title": "{file} is a link that leads out of the station's folder: a module build writes in that folder alone; remove the link, or give --to",
+      "params": {
+        "file": "the link, from the station's folder"
+      },
+      "meaning": "build-wasm/, or a file the module is written to, is a link to a place outside the station's folder.",
+      "fix": "Remove the link, so the build makes a folder or file of its own, or build to a folder of yours with --to."
+    },
+    {
+      "id": "paperboat.msg.outside-station",
+      "level": "error",
+      "from": "server",
+      "title": "{file} is outside the station's folder: a module build takes files of that folder alone",
+      "params": {
+        "file": "the file, as station.toml names it"
+      },
+      "meaning": "station.toml names a descriptor that isn't in the station's folder: an absolute path, or one that goes up out of it.",
+      "fix": "Put the descriptor in the station's folder, and name it from there."
     },
     {
       "id": "paperboat.msg.cant-copy-sources",
@@ -1171,7 +1253,7 @@
         "path": "the file",
         "error": "why"
       },
-      "meaning": "The settings couldn't be written; the file wasn't changed.",
+      "meaning": "A file couldn't be written; the one that was there wasn't changed.",
       "fix": "Check that the folder is writable and there is room on the disk."
     },
     {
@@ -1620,17 +1702,6 @@
       },
       "meaning": "A file Paperboat keeps (what is installed, your indexes) isn't one it can read.",
       "fix": "Fix it where the error says, or remove it: Paperboat starts afresh."
-    },
-    {
-      "id": "paperboat.msg.write-failed",
-      "level": "error",
-      "from": "server",
-      "title": "could not write {file}",
-      "params": {
-        "file": "the file"
-      },
-      "meaning": "A file couldn't be written.",
-      "fix": "Check that the folder is writable and there is room on the disk."
     },
     {
       "id": "paperboat.msg.cant-remove",
@@ -2230,11 +2301,11 @@
       "id": "paperboat.msg.not-a-hub",
       "level": "error",
       "from": "server",
-      "title": "{folder} isn't a hub: no .malachite/hub.toml",
+      "title": "{folder} isn't a hub: no .paperboat/hub.toml",
       "params": {
         "folder": "the folder"
       },
-      "meaning": "A hub is a folder Malachite keeps, with .malachite/hub.toml.",
+      "meaning": "A hub is a folder with .paperboat/hub.toml.",
       "fix": "Give a hub's folder; open the folder in Malachite to make it one."
     },
     {
@@ -2271,6 +2342,17 @@
       },
       "meaning": "The hub already uses the package.",
       "fix": "Nothing to do; change its entry in hub.toml to change the version."
+    },
+    {
+      "id": "paperboat.msg.hub-remove-declined",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} stays on the list; nothing was removed",
+      "params": {
+        "hub": "the hub"
+      },
+      "meaning": "The question of hub remove was not answered with a yes.",
+      "fix": "Run hub remove again and answer y, or give --yes."
     },
     {
       "id": "paperboat.msg.hub-unwritten",
@@ -2655,6 +2737,20 @@
         "was": "the version you had"
       },
       "meaning": "The update failed; the version you had is back.",
+      "fix": "Read why, and try again."
+    },
+    {
+      "id": "paperboat.msg.update-not-fetched",
+      "level": "error",
+      "from": "server",
+      "title": "{package} {version} couldn't be fetched ({error}); {package} {was} is as it was",
+      "params": {
+        "package": "the package",
+        "version": "the new version",
+        "error": "why",
+        "was": "the version you have"
+      },
+      "meaning": "Part of the newer version couldn't be downloaded or didn't match its checksum. Nothing was changed.",
       "fix": "Read why, and try again."
     },
     {
@@ -3073,6 +3169,17 @@
       "fix": "Do what the message says: start the engine that is installed, or install podman, or the runtime's own program. Then try again."
     },
     {
+      "id": "paperboat.msg.not-on-path",
+      "level": "error",
+      "from": "server",
+      "title": "paperboatd didn't find {program} on its PATH: run `paperboat daemon stop`, then try again",
+      "params": {
+        "program": "the program podman needs (pasta, newuidmap)"
+      },
+      "meaning": "podman needs a program that isn't on paperboatd's PATH. paperboatd keeps the PATH of whatever first started it, such as a build script or an editor's task.",
+      "fix": "Run paperboat daemon stop, which ends what runs in it, then your command again from a terminal. If it says the same, install the program."
+    },
+    {
       "id": "paperboat.msg.runtimes-running",
       "level": "error",
       "from": "server",
@@ -3152,6 +3259,118 @@
       },
       "meaning": "A prebuilt plugin was downloaded and checked, but could not be moved into paperboat's cache.",
       "fix": "Check that the paperboat home is writable and has free space, then install again."
+    },
+    {
+      "id": "paperboat.msg.component-offer-one",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} is in package {package} {version}; it brings {contents}. Install the whole package? [Y/n]",
+      "params": {
+        "kind": "the app package's kind",
+        "name": "the app package",
+        "package": "the package",
+        "version": "the package version",
+        "contents": "every app package and dependency it brings"
+      },
+      "meaning": "An app package you install on its own belongs to this package, which is what gets installed.",
+      "fix": "Answer yes to install the package, or no to install nothing."
+    },
+    {
+      "id": "paperboat.msg.component-offer-many",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} is in these packages:\n{packages}\nInstall them all? [Y/n]",
+      "params": {
+        "kind": "the app package's kind",
+        "name": "the app package",
+        "packages": "each package, its version and contents"
+      },
+      "meaning": "More than one package holds this app package; all of them are installed together.",
+      "fix": "Answer yes to install them all, or no to install nothing."
+    },
+    {
+      "id": "paperboat.msg.component-offer-no-terminal",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} is in package(s) {packages}; installing it alone because there is no terminal. Use --yes to install the package(s), or --only.",
+      "params": {
+        "kind": "the app package's kind",
+        "name": "the app package",
+        "packages": "the packages containing it"
+      },
+      "meaning": "The app package is part of one or more packages, but this command has no terminal to ask at.",
+      "fix": "Run it at a terminal to be asked, use --yes, install a package by name, or use --only to keep just the app package."
+    },
+    {
+      "id": "paperboat.msg.component-already-in-package",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} is already in installed package(s) {packages}; nothing more was installed.",
+      "params": {
+        "kind": "the app package's kind",
+        "name": "the app package",
+        "packages": "the installed packages that own it"
+      },
+      "meaning": "The app package already belongs to an installed package, so installing it on its own would take it from that package.",
+      "fix": "Nothing to do: update or remove the package that owns it."
+    },
+    {
+      "id": "paperboat.msg.component-offer-declined",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} was not installed",
+      "params": {
+        "kind": "the app package's kind",
+        "name": "the app package"
+      },
+      "meaning": "You said no to the package(s) that hold it, so nothing was installed.",
+      "fix": "Run the command again when you want it."
+    },
+    {
+      "id": "paperboat.msg.component-offer-input-ended",
+      "level": "error",
+      "from": "server",
+      "title": "no answer for the {kind} {name} package offer",
+      "params": {
+        "kind": "the app package's kind",
+        "name": "the app package"
+      },
+      "meaning": "The package offer's input ended before the user answered.",
+      "fix": "Run the command again in a terminal and answer y or n, or use --yes or --only."
+    },
+    {
+      "id": "paperboat.msg.component-offer-bad-choice",
+      "level": "error",
+      "from": "server",
+      "title": "'{answer}' isn't a choice for the package offer",
+      "params": {
+        "answer": "the answer typed"
+      },
+      "meaning": "The answer wasn't yes or no.",
+      "fix": "Run the command again and answer y or n."
+    },
+    {
+      "id": "paperboat.msg.component-offer-name",
+      "level": "error",
+      "from": "server",
+      "title": "'{source}' isn't an app package's name for a package offer",
+      "params": {
+        "source": "the value given to package offer"
+      },
+      "meaning": "package offer only looks a name up: an app package's name, with a version range if you want one.",
+      "fix": "Run paperboat package offer <kind> <name>[@<version>] --json."
+    },
+    {
+      "id": "paperboat.msg.component-offer-none",
+      "level": "error",
+      "from": "server",
+      "title": "no Paperboat package contains {kind} {name}",
+      "params": {
+        "kind": "the app package's kind",
+        "name": "the app package"
+      },
+      "meaning": "None of the trusted indexes has a package that holds this app package at this version.",
+      "fix": "Install it on its own, or check its name and version."
     }
   ]
 }

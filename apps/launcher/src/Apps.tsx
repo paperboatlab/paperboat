@@ -4,7 +4,7 @@
 // where its app came from (its index, signed or not; your checkout; a file) and its package, which opens on the
 // Packages page. An app the kit has no mark for shows its own icon, with a generic fallback (the kit's AppMark).
 
-import {useEffect, useRef, useState} from 'react';
+import {Fragment, useEffect, useRef, useState} from 'react';
 import {AppMark, Dialog, Icon, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
 import {
   plural,
@@ -23,9 +23,10 @@ import {bridge} from './bridge.ts';
 import {HELP, cliHelp, toast} from './docs.ts';
 import {appIcon} from './Packages.tsx';
 import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
-import {ago} from './indexes.ts';
-import {lateWords, updateLabel} from './update.ts';
+import {noteRows} from './releasePage.ts';
 import {runtimeTag} from './runsAs.ts';
+import {useHubScope} from './hubScope.tsx';
+import {Failure, RemoteGate} from './RemoteGate.tsx';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 /** The second part of a card's Package line (M1): what the app brings (its pins), else how many app packages when its
@@ -41,8 +42,11 @@ export function packageMore(a: Pick<App, 'source' | 'packages'>, addons: {kind: 
 
 const since = (t: number) => {
   const m = Math.floor((Date.now() / 1000 - t) / 60);
-  return m < 1 ? 'just now' : m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${m % 60} m`;
+  return m < 1 ? 'just now' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 };
+
+/** An app by the name people know it, for a session of it. */
+const nameOf = (apps: App[], app: string) => apps.find(a => a.name === app)?.label ?? app;
 
 /** A session's page in a window, asked of the CLI every time: never the last poll's url, whose server may be stopping
  *  as its window just closed (pb#99). The CLI reuses a live session, else starts one; main waits out a stop first. */
@@ -65,6 +69,7 @@ export function Apps({
   want,
   channel,
   onPackage,
+  onOpenHubs,
 }: {
   client: Client;
   act: Act;
@@ -73,45 +78,81 @@ export function Apps({
   /** the selected update channel, from the Launcher's `about`: the cards follow a change in Settings at once (P4) */
   channel: string;
   onPackage: (name: string) => void;
+  onOpenHubs?: () => void;
 }) {
-  const {apps, sessions, jobs, packages, runtimes} = useStore(client, s => s);
-  // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed; and when
-  // each index was read, for the head
+  const {scope, scopeKey, scopeEpoch, connectivity, localHubMissing} = useHubScope();
+  const isRemote = scope.kind === 'remote';
+  const epochRef = useRef(scopeEpoch);
+  epochRef.current = scopeEpoch;
+  const {apps, sessions, jobs, packages, runtimes, errors} = useStore(client, s => s);
+  // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed
   const [index, setIndex] = useState<IndexPackage[]>([]);
-  const [read, setRead] = useState<{name: string; fetched?: string | null}[]>([]);
+  const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
   useEffect(() => {
+    setIndex([]);
+    if (isRemote && connectivity !== 'available') return;
+    const myEpoch = scopeEpoch;
+    const ac = new AbortController();
     void client.refresh({packages: true});
-    void client.query('package search').then(
-      j => setIndex(j as IndexPackage[]),
+    if (isRemote) return () => ac.abort();
+    void client.query('package search', {signal: ac.signal}).then(
+      j => {
+        if (!ac.signal.aborted && epochRef.current === myEpoch) setIndex(j as IndexPackage[]);
+      },
       () => {},
     );
-    void client.query('index list').then(
-      j => setRead(j as typeof read),
-      () => {},
+    return () => ac.abort();
+  }, [client, scopeKey, scopeEpoch, isRemote, connectivity]);
+
+  if (isRemote && connectivity !== 'available') {
+    return <RemoteGate pageLabel="Apps" onOpenHubs={onOpenHubs} />;
+  }
+  if (errors.apps && !apps.length) {
+    return (
+      <div className="bay">
+        <section className="panel page" aria-label="Apps">
+          <div className="empty-state">
+            <Failure error={errors.apps} />
+          </div>
+        </section>
+      </div>
     );
-  }, [client]);
+  }
   const more = (a: App) => {
     const p: PackageStatusItem | undefined = packages?.packages.find(x => x.name === a.package);
     return packageMore(a, p?.addons ?? index.find(x => x.name === a.package && x.index === a.index)?.addons, p?.source);
   };
-  const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
   const working = (app: string) => jobs.find(j => j.state === 'running' && j.line.split(' ').includes(app));
-  const late = lateWords(apps.find(a => a.stale)?.stale);
-  const installed = apps.filter(a => a.installed).length,
-    absent = apps.filter(a => !a.installed && a.available === false).length;
-  const inIndex = apps.filter(a => !a.installed && a.source === 'index').length,
-    available = apps.length - installed - absent - inIndex;
-  const oldest = read.filter(r => r.fetched).sort((x, y) => Date.parse(x.fetched!) - Date.parse(y.fetched!))[0];
 
   async function open(a: App) {
-    // as a double click on its icon does: the app on its Start page, which asks for the folder or file
+    if (scope.kind === 'remote') {
+      if (!a.launchUrl) {
+        show({...toast('launcher.msg.remote-open-failed', {app: a.label, error: `${a.label} is not mounted on this remote hub`})});
+        return;
+      }
+      const target = new URL(a.launchUrl, new URL(scope.hub.url).origin).href;
+      bridge().openWindow(target, `${a.label} · ${scope.hub.name}`);
+      return;
+    }
+    if (scope.kind === 'local' && localHubMissing) {
+      show({...toast('launcher.msg.app-not-started', {app: a.label, error: `Hub folder not found: ${scope.hub.path}`})});
+      return;
+    }
+    // In local hub scope: launch directly on the active hub folder; in user scope: open Start page.
     const id = show({...toast('launcher.msg.app-starting', {app: a.label}), state: 'working'});
-    const job = await reopen(client, {app: a.name, project: ''}, a.label);
+    const targetProject = scope.kind === 'local' ? scope.hub.path : '';
+    const title = scope.kind === 'local' ? `${a.label} · ${scope.hub.name}` : a.label;
+    const job = await reopen(client, {app: a.name, project: targetProject}, title);
     if (job.state === 'failed')
       return show({id, ...toast('launcher.msg.app-not-started', {app: a.label, error: job.error ?? ''}), ...cliHelp(job)});
     show({id, ...toast('launcher.msg.app-started', {app: a.label, url: (job.result as Session).url})});
   }
   async function again(s: Session) {
+    if (scope.kind === 'remote') {
+      const target = new URL(s.url, new URL(scope.hub.url).origin).href;
+      bridge().openWindow(target, `${s.app} · ${scope.hub.name}`);
+      return;
+    }
     const job = await reopen(client, s, s.app);
     if (job.state === 'failed')
       show({...toast('launcher.msg.session-not-opened', {session: s.id, error: job.error ?? ''}), ...cliHelp(job)});
@@ -129,15 +170,6 @@ export function Apps({
   return (
     <div className="bay">
       <section className="panel page" aria-label="Apps">
-        <div className="phead">
-          <span className="count">
-            {plural(apps.length, 'app')} · {installed} installed{inIndex ? ` · ${inIndex} in the index` : ''}
-            {available ? ` · ${available} available` : ''}
-            {oldest ? ` · ${oldest.name} read ${ago(oldest.fetched!)}` : ''}
-            {absent ? ` · ${absent} with no release yet` : ''}
-            {late ? ` · ${late}` : ''}
-          </span>
-        </div>
         <div className="scroll">
           <div className="dbody">
             <div className="agrid">
@@ -147,6 +179,7 @@ export function Apps({
                   a={a}
                   more={more(a)}
                   channel={channel}
+                  remote={isRemote}
                   runtimes={runtimes?.runtimes}
                   order={runtimes?.order}
                   picked={want?.app === a.name}
@@ -165,9 +198,8 @@ export function Apps({
             <div className="detail-card">
               <div className="detail-card-head">
                 <b>Active sessions</b>
-                <span className="label">apps running now</span>
                 <span className="detail-end">
-                  {sessions.length > 0 && (
+                  {!isRemote && sessions.length > 0 && (
                     <Key size="sm" kind="quiet" onClick={() => void act('session stop --all', 'Stopping every session')}>
                       Stop all
                     </Key>
@@ -181,9 +213,9 @@ export function Apps({
                   <thead>
                     <tr>
                       <th>Session</th>
-                      <th>Folder</th>
+                      {/* with a hub open every session is in it; a row is a running one, so no State */}
+                      {scope.kind === 'none' && <th>Folder</th>}
                       <th>Address</th>
-                      <th>State</th>
                       <th></th>
                     </tr>
                   </thead>
@@ -194,40 +226,39 @@ export function Apps({
                           <div className="owner">
                             <AppMark app={s.app} icon={appIcon(apps.find(a => a.name === s.app))} size={20} idle />
                             <span>
-                              <b>{s.id}</b>
+                              <b>{nameOf(apps, s.app)}</b>
                               <small>{since(s.started)}</small>
                             </span>
                           </div>
                         </td>
-                        <td className="mono">{home(s.project)}</td>
+                        {scope.kind === 'none' && <td className="mono folder">{home(s.project)}</td>}
                         <td className="mono">{s.url}</td>
-                        <td>
-                          <span className={`app-${s.app}`}>
-                            <Pill state="live" label="running" />
-                          </span>
-                        </td>
                         <td>
                           <div className="acts">
                             <Key size="sm" onClick={() => void again(s)}>
                               Open
                             </Key>
-                            <Key
-                              size="sm"
-                              kind="quiet"
-                              round
-                              icon="debug-restart"
-                              label="Restart"
-                              onClick={() => void act(`session restart ${s.id}`, `Restarting ${s.id}`)}
-                            />
-                            <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
-                            <Key
-                              size="sm"
-                              kind="quiet"
-                              round
-                              icon="debug-stop"
-                              label="Stop"
-                              onClick={() => void act(`session stop ${s.id}`, `Stopping ${s.id}`)}
-                            />
+                            {!isRemote && (
+                              <>
+                                <Key
+                                  size="sm"
+                                  kind="quiet"
+                                  round
+                                  icon="debug-restart"
+                                  label="Restart"
+                                  onClick={() => void act(`session restart ${s.id}`, `Restarting ${nameOf(apps, s.app)}`)}
+                                />
+                                <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
+                                <Key
+                                  size="sm"
+                                  kind="quiet"
+                                  round
+                                  icon="debug-stop"
+                                  label="Stop"
+                                  onClick={() => void act(`session stop ${s.id}`, `Stopping ${nameOf(apps, s.app)}`)}
+                                />
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -241,7 +272,7 @@ export function Apps({
         {logs && (
           <Dialog
             help={HELP.logs}
-            title={`Logs · ${logs.id}`}
+            title={`Logs · ${nameOf(apps, sessions.find(s => s.id === logs.id)?.app ?? logs.id)}`}
             tags={['the last 200 lines']}
             wide
             onClose={() => setLogs(null)}
@@ -262,7 +293,11 @@ export function Apps({
   );
 }
 
-/** Where an app came from, in M1's words: its index (signed or not), your checkout, a file or folder, a release. */
+/** A repository's address without the scheme. A `repo` with no scheme is GitHub's `owner/name`, as the CLI reads it. */
+const address = (repo: string) => (repo.includes('://') ? repo.slice(repo.indexOf('://') + 3) : `github.com/${repo}`);
+
+/** Where an app came from: its index (signed or not), your checkout, a file or folder (M1's words), else its
+ *  repository, a link that opens in the browser. */
 function From({a}: {a: App}) {
   if (a.source === 'index')
     return (
@@ -285,14 +320,26 @@ function From({a}: {a: App}) {
         from a {a.source} · unverified
       </span>
     );
-  if (a.source === 'release') return <span className="from">its GitHub release</span>;
-  return <span className="from">its GitHub releases</span>;
+  if (a.repo) {
+    const at = address(a.repo);
+    // each part with its slash in a box of its own: a line breaks only between them
+    return (
+      <a className="plink repo" href={`https://${at}`} title={at} target="_blank" rel="noreferrer">
+        {at.split(/(?<=\/)/).map(part => (
+          <span key={part}>{part}</span>
+        ))}
+      </a>
+    );
+  }
+  // no repo: an app installed from its release that the built-in list no longer names (its app.toml has none)
+  return <span className="from">{a.source === 'release' ? 'its GitHub release' : 'its GitHub releases'}</span>;
 }
 
 function AppCard({
   a,
   more,
   channel,
+  remote,
   runtimes,
   order,
   session,
@@ -309,6 +356,7 @@ function AppCard({
   a: App;
   more: string;
   channel: string;
+  remote?: boolean;
   runtimes?: Runtime[];
   order?: string[];
   session?: Session;
@@ -340,33 +388,32 @@ function AppCard({
   // its newest has no archive for this computer: no Install that can succeed, a checkout still installs (#637)
   const noBuild = !a.installed && typeof available === 'string' && hasNoBuild(a.no_build, {version: available});
   const platform = a.platform_name ?? a.platform ?? 'this computer';
-  const items: MenuEntry[] = [
-    {id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom},
-  ];
+  // the release notes on GitHub, the offered version's first (#750)
+  const items: MenuEntry[] = noteRows(a, offer).map(n => ({
+    id: n.url,
+    label: n.label,
+    icon: 'link-external',
+    run: () => void window.open(n.url, '_blank', 'noreferrer'),
+  }));
+  if (items.length) items.push('-');
+  items.push({id: 'from', label: linked ? 'Link another checkout…' : 'Install from a folder…', icon: 'folder-opened', run: onFrom});
   if (a.installed) items.push('-', {id: 'rm', label: `Uninstall ${a.label} (your projects stay)`, icon: 'trash', run: onUninstall});
   return (
     <article ref={card} className={`acard app-${a.name}${absent || noBuild ? ' absent' : ''}${picked ? ' picked' : ''}`}>
       <div className="ahead">
         <AppMark app={a.name} icon={appIcon(a)} size={56} idle={!session} label={a.label} />
+        {/* an installed app at rest says nothing: its keys do */}
         {job ? (
           <Pill state="working" label={job} />
         ) : session ? (
-          <Pill state="live" label={`running · :${session.port}`} />
+          <Pill state="live" label="running" />
         ) : (
-          <Pill
-            state={a.installed ? 'idle' : 'plain'}
-            label={
-              a.installed
-                ? 'installed'
-                : absent
-                  ? 'no release yet'
-                  : noBuild
-                    ? 'no build'
-                    : a.source === 'index'
-                      ? 'in the index'
-                      : 'available'
-            }
-          />
+          !a.installed && (
+            <Pill
+              state="plain"
+              label={absent ? 'no release yet' : noBuild ? 'no build' : a.source === 'index' ? 'in the index' : 'available'}
+            />
+          )
         )}
       </div>
       <div>
@@ -394,14 +441,15 @@ function AppCard({
               {more && <span className="more">· {more}</span>}
             </dd>
           </>
-        ) : (
+        ) : absent ? null : ( // the tag says "no release yet", once
           <>
             <dt>Version</dt>
             <dd>
               {a.installed ? (
-                <span className="mono">{linked ? 'your checkout' : a.installed.version}</span>
-              ) : absent ? (
-                <span className="muted">no release yet</span>
+                <>
+                  <span className="mono">{linked ? 'your checkout' : a.installed.version}</span>
+                  {offer && <span className="newer mono"> → {shortVersion(offer)}</span>}
+                </>
               ) : noBuild ? (
                 <span className="muted">no build for {platform} yet</span>
               ) : (
@@ -410,63 +458,94 @@ function AppCard({
             </dd>
           </>
         )}
-        <dt>Runtimes</dt>
-        <dd>
-          {a.runtimes.map(r => (
-            <Tag key={r}>{runtimeTag(r, runtimes, order)}</Tag>
-          ))}
-        </dd>
+        {a.runtimes.length > 0 && (
+          <>
+            <dt>Runtimes</dt>
+            <dd>
+              {a.runtimes.map(r => (
+                <Tag key={r}>
+                  {/* in a narrow card the chip wraps between the runtime and what runs it */}
+                  {runtimeTag(r, runtimes, order, remote)
+                    .split(/(?<=·) /)
+                    .map((part, i) => (
+                      <Fragment key={part}>
+                        {i > 0 && ' '}
+                        <span>{part}</span>
+                      </Fragment>
+                    ))}
+                </Tag>
+              ))}
+            </dd>
+          </>
+        )}
       </dl>
       <div className="afoot">
         {a.installed ? (
           <>
-            <Key size="sm" kind={session ? undefined : 'primary'} onClick={onOpen}>
+            <Key
+              size="sm"
+              kind={session ? undefined : 'primary'}
+              disabled={remote && !a.launchUrl}
+              title={remote && !a.launchUrl ? `${a.label} is not mounted on this remote hub` : undefined}
+              onClick={onOpen}
+            >
               Open
             </Key>
-            {session && (
+            {!remote && session && (
               <Key size="sm" kind="quiet" onClick={onStop}>
                 Stop
               </Key>
             )}
-            {linked ? (
-              <span className="muted small">updates with git, not the index</span>
-            ) : // only when there is one (M1; QA of 0.6.0, N6: Update on the newest did nothing)
-            newer ? (
-              <Key size="sm" kind="primary" icon="cloud-download" title={newer} onClick={onUpdate}>
-                {updateLabel(offer!)}
-              </Key>
-            ) : (
-              noUpdateBuild && (
-                <span className="muted small">
-                  {offered!.version} has no build for {platform} yet
-                </span>
-              )
-            )}
+            {!remote &&
+              (linked ? (
+                <span className="muted small">updates with git, not the index</span>
+              ) : // only when there is one (M1; QA of 0.6.0, N6: Update on the newest did nothing)
+              newer ? (
+                <Key size="sm" kind="primary" icon="cloud-download" title={newer} onClick={onUpdate}>
+                  Update
+                </Key>
+              ) : (
+                noUpdateBuild && (
+                  <span className="muted small">
+                    {offered!.version} has no build for {platform} yet
+                  </span>
+                )
+              ))}
           </>
         ) : (
           <Key
             size="sm"
             kind="primary"
             busy={Boolean(job)}
-            disabled={absent || noBuild}
-            title={absent ? `${a.label} has no release yet` : noBuild ? `${a.label} has no release for ${platform} yet` : undefined}
+            disabled={remote || absent || noBuild}
+            title={
+              remote
+                ? 'Install apps on the remote hub server'
+                : absent
+                  ? `${a.label} has no release yet`
+                  : noBuild
+                    ? `${a.label} has no release for ${platform} yet`
+                    : undefined
+            }
             onClick={onInstall}
           >
             Install
           </Key>
         )}
         <span className="grow" />
-        <MenuKey
-          size="sm"
-          kind="quiet"
-          round
-          icon="kebab-vertical"
-          label="More"
-          menu={`${a.label}: more`}
-          items={items}
-          side="above"
-          align="end"
-        />
+        {!remote && (
+          <MenuKey
+            size="sm"
+            kind="quiet"
+            round
+            icon="kebab-vertical"
+            label="More"
+            menu={`${a.label}: more`}
+            items={items}
+            side="above"
+            align="end"
+          />
+        )}
       </div>
     </article>
   );

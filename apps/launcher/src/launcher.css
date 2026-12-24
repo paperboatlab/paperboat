@@ -10,29 +10,57 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
    each page's list are one surface; the page's work sits in a bay (.bay). The bar drags the window */
 .win { height: 100%; display: grid; grid-template-columns: auto 1fr; grid-template-rows: var(--bar-height) 1fr; padding: 0 0 var(--gutter); }
 .win > .bar { grid-column: 1 / -1; -webkit-app-region: drag; }
-.bar button, .bar .seg { -webkit-app-region: no-drag; }
-.launcher-logo { display: flex; padding: 10.4px 10.4px 10.4px 0; }
+.bar button, .bar .seg, .bar .launcher-hub-slot, .bar .pb-hub-pill-wrap, .bar .pb-hub-peek, .bar .pb-hub-peek::before { -webkit-app-region: no-drag; }
+.launcher-hub-slot .pb-hub-pill-wrap:has(.pb-hub-peek)::after { content: ""; position: absolute; left: -24px; right: -24px; top: 100%; height: 10px; }
+/* the hub pill in the middle while both ends fit in their half; a longer right end takes what it needs, and only when
+   the whole bar runs out does the kit's bar fit (useBarFit) fold it: the version first (its fold), then the words on
+   the keys ("icons"), then the wordmark ("bare"). The bell and the window keys stay */
+.win > .bar.launcher-bar { display: grid; grid-template-columns: minmax(max-content, 1fr) max-content minmax(max-content, 1fr); align-items: center; gap: var(--space-3); }
+.launcher-logo { display: flex; padding: 10.4px 10.4px 10.4px 0; justify-self: start; }
+/* macOS keeps its lights at the bar's left, and the kit pads the whole bar for them (80px): here the logo's column holds
+   that room instead, so both ends have the same half and the pill stands in the window's middle, not in what is left */
+html[data-window="darwin"] .win > .bar.launcher-bar { padding-left: var(--space-3); }
+html[data-window="darwin"] .launcher-logo { margin-left: calc(80px - var(--space-3)); }
 .launcher-logo img { width: auto; height: 20px; }
 .launcher-logo .launcher-logo-small { display: none; width: 20px; height: 20px; }
-@media (width < 560px) {
-  .bar .launcher-version { display: none; }
-  .launcher-update > span { display: none; }
-}
-@media (width < 380px) {
-  .launcher-logo img { display: none; }
-  .launcher-logo .launcher-logo-small { display: block; }
-}
+.launcher-hub-slot { justify-self: center; min-width: 0; max-width: 30vw; display: flex; align-items: center; justify-content: center; }  /* a long hub name ends in an ellipsis before it takes the keys' room */
+.launcher-bar > .bend { margin-left: 0; justify-self: end; }
+/* the channel and version button (VersionButton.tsx), the kit's two-part control: the channel goes first as the bar
+   runs out of room, then the version leaves its icon, in its own colours */
+.launcher-bar .launcher-channel { padding: 0 9px 0 11px; font-weight: 500; }
+.launcher-bar .launcher-check { padding: 0 9px 0 10px; font-family: var(--font-mono); }
+.launcher-check .pb-icon { color: var(--text-muted); }
+.launcher-check:is(:hover, .is-failed) .pb-icon { color: var(--text); }
+.launcher-bar .launcher-check.is-outdated { background: var(--outdated-bg); color: var(--outdated-ink); box-shadow: none; }
+.launcher-bar .launcher-check.is-outdated:hover { background: var(--outdated-hover); }
+.launcher-bar .launcher-check.is-restart { background: color-mix(in srgb, var(--accent) var(--tint), var(--surface-well)); color: var(--accent-text); }
+.launcher-bar .launcher-check.is-restart:hover { background: color-mix(in srgb, var(--accent) calc(var(--tint) + 8%), var(--surface-well)); }
+.launcher-bar .launcher-check:is(.is-outdated, .is-restart) .pb-icon { color: inherit; }
+.launcher-check-word { font: 600 var(--size-xs) var(--font-sans); }
+.launcher-bar .launcher-check.is-checking { cursor: default; }
+.launcher-check.is-checking .pb-icon { animation: launcher-turn 1s linear infinite; }
+@keyframes launcher-turn { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .launcher-check.is-checking .pb-icon { animation-duration: 4s; } }
+.launcher-bar .launcher-channel[data-bar-folded] { display: none; }
+.launcher-bar .launcher-channel[data-bar-folded] + .launcher-check { border-radius: var(--radius-md); }
+.win > .bar.launcher-bar[data-fit~="icons"] .launcher-check { width: 30px; padding: 0; justify-content: center; }
+.win > .bar.launcher-bar[data-fit~="icons"] .launcher-check-word { display: none; }
+.win > .bar[data-fit~="bare"] .launcher-logo img { display: none; }
+.win > .bar[data-fit~="bare"] .launcher-logo .launcher-logo-small { display: block; }
 .pages { min-height: 0; min-width: 0; display: flex; flex-direction: column; padding-right: var(--gutter); }
 .pages > .bay, .pages > .main { flex: 1; }
 .bay { display: flex; flex-direction: column; } .bay > .panel { flex: 1; }
 .main { display: grid; grid-template-columns: 312px 1fr; min-height: 0; }
 .main > .panel:first-child { background: none; border-color: transparent; border-radius: 0; }  /* the list is the frame */
-.main > .panel:first-child .phead, .main > .panel:first-child .backends { border-color: transparent; }
+.main > .panel:first-child .backends { border-color: transparent; }
 
 /* panels */
 .phead { height: var(--panel-head-height); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 var(--panel-pad); border-bottom: 1px solid var(--line); flex: none; }
-.phead b { font: 600 var(--size-md) var(--font-display); } .phead .count { margin-left: auto; font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
-.phead > .count:first-child { margin-left: 0; }  /* the rail names the page, so a head may open on its count (REBRAND "A name once") */
+.phead .count { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
+.bay .phead .count { min-width: 0; overflow-wrap: anywhere; }
+/* in a narrow column a head's keys go below it rather than over its text */
+.pages .detail-head, .pages .pp-head { flex-wrap: wrap; }
+.pages .detail-head-text, .pages .pp-head-text { flex: 1 1 220px; }
 .scroll { overflow: auto; min-height: 0; flex: 1; }
 .label { font: var(--size-2xs) var(--font-sans); color: var(--text-muted); }
 .pad { padding: var(--space-3) var(--space-4); margin: 0; }
@@ -40,8 +68,9 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
 /* the lists at the left, one item at the right and its cards: the kit's .item-* and .detail-* (ui.css, paperboat-ui#158) */
 
 /* the Runtimes list's foot: where runtimes run */
-.backends { border-top: 1px solid var(--line); padding: var(--space-3) var(--panel-pad); display: flex; flex-direction: column; gap: 6px; flex: none; }
-.be { display: grid; grid-template-columns: 16px 58px 1fr; gap: var(--space-2); align-items: center; font-size: var(--size-2xs); }
+.backends { border-top: 1px solid var(--line); padding: var(--space-3) var(--panel-pad); display: grid; grid-template-columns: 16px minmax(58px, max-content) 1fr; gap: 6px var(--space-2); flex: none; }
+.backends > .label { grid-column: 1 / -1; }
+.be { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; font-size: var(--size-2xs); }  /* the names' column is as wide as the longest: "this computer" */
 .be span { font-family: var(--font-mono); } .be small { color: var(--text-muted); } .be .no { color: var(--text-muted); }
 
 .dbody { padding: var(--panel-pad); display: flex; flex-direction: column; gap: var(--gutter); }  /* the cards under the head */
@@ -62,11 +91,17 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .screen { background: var(--surface-screen); color: var(--text-on-screen); font: var(--size-2xs)/1.6 var(--font-mono); border-radius: var(--radius-md); padding: 10px var(--space-3); margin: 0; white-space: pre-wrap; overflow: auto; max-height: 320px; }
 .screen.tall { max-height: 60vh; min-height: 200px; }
 .screen .d { color: var(--text-on-screen-muted); }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gutter); }
-.facts2 { display: grid; grid-template-columns: 120px 1fr; gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
-.facts2 dt { color: var(--text-muted); } .facts2 dd { margin: 0; font: var(--size-2xs) var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--gutter); }  /* one column where two would cut their values */
+.item-row-name small.runs-as { white-space: normal; }  /* "uses this computer's Python 3.15" is read whole, on two lines */
+.runs-as > span { white-space: nowrap; }  /* "· can't run here" goes to the next line whole */
+td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a long path wraps, never widens the table */
+.facts2 { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
+.facts2 dt { color: var(--text-muted); } .facts2 dd { margin: 0; font: var(--size-2xs) var(--font-mono); overflow-wrap: anywhere; }  /* a value is read whole: it wraps, never cut */
 .checks { padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: 7px; }
-.checks div { display: flex; gap: var(--space-2); align-items: center; } .checks code { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); margin-left: auto; }
+.checks div { display: flex; gap: var(--space-2); align-items: center; }
+/* words, then what does it: the flag goes under its words where both don't fit on a line, and never breaks */
+.checks .check { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--space-3); }
+.checks code { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); white-space: nowrap; }
 .ev { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; align-items: center; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
 .ev:last-child { border: 0; } .ev small { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); } .ev .pb-icon { color: var(--text-muted); }
 .ev.bad b, .ev.bad .pb-icon { color: var(--danger-text); }
@@ -81,12 +116,16 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .an { font: 600 22px var(--font-brand); letter-spacing: -0.01em; }
 .acard p { margin: 2px 0 0; color: var(--text-muted); font-size: var(--size-xs); min-height: 38px; }
 .af { display: grid; grid-template-columns: 64px 1fr; gap: 6px var(--space-2); margin: 0; align-items: center; }
-.af dt { font-size: var(--size-2xs); color: var(--text-muted); } .af dd { margin: 0; display: flex; gap: var(--space-1); flex-wrap: wrap; align-items: center; font-size: var(--size-xs); }
+.af dt { font-size: var(--size-2xs); color: var(--text-muted); } .af dd { margin: 0; min-width: 0; display: flex; gap: var(--space-1); flex-wrap: wrap; align-items: center; font-size: var(--size-xs); }
 /* where an app came from and its package (P9, M1): the package opens on the Packages page */
 .af .from { display: block; font-family: var(--font-mono); font-size: var(--size-2xs); color: var(--text-muted); overflow-wrap: anywhere; }
 .af .from .pb-icon { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }
 .af .plink { font: var(--size-2xs) var(--font-mono); color: var(--text); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .af .plink:hover, .af .plink:focus-visible { color: var(--accent); }
+.af .repo { min-width: 0; }  /* wraps after a slash; only a part longer than the line is cut, the tooltip has all of it */
+.af .repo span { display: inline-block; max-width: 100%; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; text-decoration: inherit; }
+.af .tag { display: inline-block; height: auto; line-height: 18px; white-space: normal; }  /* a runtime's chip wraps inside its card */
+.af .tag span { display: inline-block; }
 .af .newer { font-size: var(--size-2xs); color: var(--accent); }
 .af .more { font-size: var(--size-2xs); color: var(--text-muted); }
 .acard.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -103,37 +142,67 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .console-prompt input, .console-prompt .ghost { position: absolute; inset: 0; padding: 0 10px; font: inherit; line-height: 30px; white-space: pre; }
 .console-prompt input { z-index: 1; }
 .console-prompt .ghost { color: var(--text-muted); pointer-events: none; overflow: hidden; } .console-prompt .ghost span { visibility: hidden; }
-.complete { position: absolute; left: 30px; bottom: calc(100% - var(--space-1)); min-width: 420px; margin: 0; list-style: none; }
-.complete b { font: 500 var(--size-xs) var(--font-mono); }
+.complete {
+  --room: calc(100% - 30px - var(--space-3)); position: absolute; left: 30px; bottom: calc(100% - var(--space-1)); margin: 0; list-style: none;
+  min-width: min(420px, var(--room)); max-width: var(--room); max-height: calc(50vh / var(--page-zoom, 1)); overflow: hidden auto;
+}
+.complete b { flex: none; font: 500 var(--size-xs) var(--font-mono); }
 .complete .menu-item[aria-selected="true"] { background: var(--surface-sunken); }
 
-/* Hubs (paperboat#16): the list's keys, the tabs row, the counts, the versions */
-.list-keys { display: flex; gap: 6px; padding: var(--space-2) var(--space-3) 0; flex-wrap: wrap; }
-.hub-tabs { display: flex; align-items: center; gap: var(--space-3); padding-right: var(--panel-pad); border-bottom: 1px solid var(--line); flex: none; }
-.hub-tabs .tabs { border: 0; flex: 1; }
-.hub-stats { display: grid; grid-template-columns: repeat(5, 1fr); }
-.hub-stats > div { padding: var(--space-3) var(--space-4); border-right: 1px solid var(--line); }
-.hub-stats > div:last-child { border: 0; }
-.hub-stats b { display: block; font: 600 22px var(--font-display); }
-.hub-stats small { font-size: var(--size-2xs); color: var(--text-muted); }
+/* Hubs (paperboat#16): the versions */
 .hub-ver { display: grid; grid-template-columns: 130px 1fr auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
 .hub-ver:last-child { border-bottom: 0; }
 .hub-ver time { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .hub-ver small { display: block; font-size: var(--size-2xs); color: var(--text-muted); }
 .hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
+/* a hub's name has no tags under it; the row stays away unless it warns */
+.hubs-ws .detail-tags:empty { display: none; }
+/* a whole digest in a name's hint: it wraps, never cut */
+.pb-name-tags-pop .tag { height: auto; white-space: normal; overflow-wrap: anywhere; }
+/* the Hubs window, an app window's shell (the kit's .frame): the dialog's head is the bar, the hub list a side panel flat on the
+   frame, and the hub's view the one panel in the bay (the well), its tabs in the panel's head */
+.dialog.tall.hubs-dialog { width: min(1060px, calc(100vw / var(--page-zoom, 1) - 32px)); height: min(780px, calc(100vh / var(--page-zoom, 1) - 64px)); overflow: hidden; }
+.dialog.tall.hubs-dialog > .dialog-head { height: var(--bar-height); padding: 0 var(--gutter) 0 calc(var(--gutter) - 1px); border-bottom: 0; flex: none; }
+.hubs-ws { flex: 1; min-height: 0; display: flex; }
+.hubs-ws > .bay { flex: 1; min-width: 0; margin: 0 var(--gutter) var(--gutter) 0; }
+/* the rows end where a resizable side panel's do, short of its inner edge */
+.hubs-ws > .panel.side:not(.hidden) > .panel-inner > .panel-body { margin-right: 8px; }
+.hubs-ws .panel-head > .tabs { height: 100%; border: 0; }
+.hubs-ws .scroll { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+/* over an app's window (HubsOver) the page has no ground of its own, so the window shows round the dialog, under its
+   scrim; its window keys lie on the ones under it (where the window says they are, else inside an app bar's frame,
+   border and padding) */
+body:has(.over-keys) { background: transparent; }
+.over-keys {
+  position: fixed; top: 0; right: calc(var(--gutter) + var(--space-3) + 1px); height: var(--bar-height); display: flex; align-items: center;
+  gap: var(--space-2);
+}
+/* the legend stays beside the pie where a scrollbar takes its share of the card */
+.hubs-ws .pb-hub-legend { flex-basis: 140px; }
+/* a remote hub that can't be shown, in one line: what happened and the key that helps */
+.remote-trouble { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--space-4); }
+.remote-trouble p { margin: 0; flex: 1 1 240px; font-size: var(--size-sm); }
+.remote-gate { margin: auto; max-width: 420px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-5); }
+.remote-gate-icon { width: 44px; height: 44px; border-radius: var(--radius-lg); background: var(--surface-sunken); border: 1px solid var(--line); display: grid; place-items: center; color: var(--text-muted); margin-bottom: var(--space-1); }
+.remote-gate p { margin: 0; font-size: var(--size-sm); }
+.remote-gate-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center; margin-top: var(--space-2); }
 /* Packages (pb#258): the kit's packages parts, laid on the Launcher's list and detail frame */
-.packages-page { grid-template-columns: 400px 1fr; }
-/* five tabs with counts fit the list column, two-digit counts too (pb#327): 12 px apart, not the kit's 16 */
-.packages-page .tabs { gap: var(--space-3); }
+.packages-page { grid-template-columns: 416px 1fr; }
+/* five tabs with counts fit the list column, two-digit counts too, beside the + (pb#327): 10 px apart, not the kit's 16 */
+.packages-page .tabs { gap: 10px; }
+.pp-tabs { display: flex; align-items: center; flex: none; padding-right: var(--space-1); border-bottom: 1px solid var(--line); }
+.pp-tabs > .tabs { flex: 1; min-width: 0; border-bottom: 0; padding-right: 0; }  /* the + is what stands at the end */
+.pp-all { padding: var(--space-2) var(--space-2) 0; }
 .pp-find { padding: var(--space-2) var(--space-2) 0; }
 .pp-find > input { width: 100%; box-sizing: border-box; }
 .pp-index { margin: 0; padding: var(--space-2) var(--space-2) 0; }
 .pp-desc { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--size-sm); line-height: 1.5; }
-.pp-from { display: flex; gap: var(--space-2); }
-.pp-from > input { flex: 1; min-width: 0; }
-.page-keys { display: inline-flex; gap: var(--space-2); }
-.page-keys:empty { display: none; }
+.pp-from { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.pp-from > input { flex: 1 1 100%; min-width: 0; }  /* a line of its own: beside two keys a path had no room */
 .packages-page .foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2); }
+/* Developer's rows have no icon: their words, and an empty card's, stand under its title */
+.packages-page .pp-example.bare { grid-template-columns: 1fr auto; }
+.packages-page .detail-card > .pp-empty { padding-inline: var(--space-4); }
 
 /* a container engine's state under Where runtimes run (EngineStatus.tsx): the toasts' words, drawn in place */
 .engine { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
@@ -142,3 +211,8 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .engine-row.bad b { color: var(--danger-text); }
 .engine-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .engine-text small { color: var(--text-muted); font-family: var(--font-mono); overflow-wrap: anywhere; }
+
+/* a package's name over what it brings (PartOffer.tsx, several packages) */
+.package-offer .offer-group {
+  margin: 10px 0 4px;
+}

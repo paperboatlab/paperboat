@@ -103,6 +103,10 @@ open a table in a spreadsheet.
   and flushes them.
 - At the end it rewrites the manifest (`state = "complete"`, the hashes, the sizes), zips the folder to
   `.<name>.zipping`, and renames that to `<name>` in one step; then it removes the folder.
+- A writer that writes a saved file again (a rewrite, a subset) uses a hidden folder of its own,
+  `.<name>.rewriting-<id>/`, and leaves the file as it was until the last step: a rename, or for a folder form
+  a swap of the two folders where the system has one. A write that stops leaves the file untouched and blocks no
+  later write.
 - A crash leaves the folder, itself a valid container with `state = "writing"`. A reader opens it,
   reads every text part up to its last whole line (one that ends in `\n`), and shows it as stopped
   there. A hash or a size missing or wrong in a `writing` container is not an error. In a `complete`
@@ -204,7 +208,9 @@ doesn't know the kind at all opens it as a container only, as for a newer kind m
 `[origin]`: the app (required) and its version, the engine or solver behind it, Paperboat's version, and
 (1.1) `saved`: `"user"` when a person chose to keep this file (Save results…, a file they exported or
 copied), `"auto"` when the app saved it by itself, a file for each run. A kind's retention rule deletes only
-`auto` files; a file with no `saved` is never deleted (*settled in paperboat#585*).
+`auto` files; a file with no `saved` is never deleted (*settled in paperboat#585*). Nor is one that carries an
+edit mark (2.8), a quiet one too: a person has put work in it. It is passed over, and is not among the files the
+rule counts.
 `[environment]`: the OS and its version, the architecture, the CPU's name and its core count. A script
 that writes a container names itself as `app = "script"` and its language in `engine_version`
 (`"julia 1.11.2"`).
@@ -338,9 +344,9 @@ The keys, in this order (a writer keeps unknown keys, 5.1):
   under its 1 MiB: the earlier mark's `at`, `app_version` and `via` take the later edit's, its `summary` names
   every key changed, and its undo part keeps the oldest values (below).
 
-**Undo.** Every mark but a `subset` can be undone, and an undo is itself a mark (`what = "undo"`), so it keeps
-what it replaced too and can be undone (a redo). A mark is *in force* unless a later mark in force names it in
-`undoes`. A mark can be undone when it is in force and every mark after it that is in force is an undo; an undo
+**Undo.** Every mark but a `subset` and one without `undo` can be undone, and an undo is itself a mark
+(`what = "undo"`), so it keeps what it replaced too and can be undone (a redo). A mark is *in force* unless a later
+mark in force names it in `undoes`. A mark can be undone when it is in force and every mark after it that is in force is an undo; an undo
 can be undone when no mark after it is in force. A writer refuses (`conflict`) anything else, and anything whose
 parts no longer have the hash `after` says. Nothing is ever deleted: the marks and the `edits/` parts stay, so
 the run's own data can always be rebuilt by undoing every edit, newest first.
@@ -352,7 +358,7 @@ undo. Each object starts with `do`, the kind's spec lists the ones it has; the c
 | Object | Does |
 | --- | --- |
 | `{"do":"restore","part":P,"from":F}` | replaces the part `P` with the kept copy `F` (an `edits/<n>/…` part: the part as it was before the edit) |
-| `{"do":"put","part":P,"from":F,"type":T,"role":R}` | puts back a part the edit removed, from the kept copy `F` |
+| `{"do":"put","part":P,"from":F,"type":T,"role":R}` | puts back a part the edit removed or replaced, with the type and role it had, from the kept copy `F` |
 | `{"do":"remove","part":P}` | removes a part the edit added |
 | `{"do":"manifest","from":F}` | puts back the manifest keys the edit changed, from the kept fragment `F` |
 
@@ -528,7 +534,16 @@ in a container proves who made it.
 ### 5.6 Never inside
 
 No key, token, password or credential, ever, in any part or key; no environment variable's value
-unless the kind names it. A kind that carries logs strips them, and says it did. (An edit mark's `by`,
+unless the kind names it. A kind that carries logs strips them, and says it did: a writer puts
+`[removed]` in place of each private key block (over as many log lines as it runs), token it knows by
+its prefix (GitHub, GitLab, OpenAI, Anthropic, AWS, Google, Slack, Stripe, Hugging Face, npm, PyPI, a
+JSON web token), password in a URL, bearer token, and value after `password=`, `passwd=`, `secret=`,
+`token=`, `api_key=` or `apikey=` (the last four from 8 characters), in log lines and setting values
+(`parameters.csv`, all of the value when its name ends in one of those words, and `[results.solver]`).
+The log's last line then says how many (`level` `info`, `source` `log`, `text` `<n> secrets removed`,
+`wall` the first such log line's, else `created`). A source that holds a private key or a token is
+listed with its hash and not copied, and a line `<path> not copied: it holds what looks like a key` says
+so. (An edit mark's `by`,
 `user@host`, is the person's name on purpose: owner, 2026-12-14.)
 
 ### 5.7 Leaving a mark (1.1)
@@ -560,7 +575,7 @@ container by its manifest whatever its extension, so a renamed file still opens.
 | station | `.pst` (kept: already released) | later: the inside moves onto the container, the old `PACKAGE.json` written beside the manifest for one release |
 | screenshot, hub, and any later kind | `.pbr` | later |
 | visual | none for now (it lives inside its `.pst`) | later |
-| output | none: a run card's output is the folder form in `.malachite/out/` | later |
+| output | none: a run card's output is the folder form in `.paperboat/out/` | later |
 
 There is no report kind (owner, 2026-12-09): a report is a Malachite note that embeds `.pbr` files, and the report
 someone reads is that note exported as HTML.

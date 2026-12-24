@@ -538,6 +538,60 @@ TEST_CASE("station mode", "[runtime]") {
   }
 }
 
+// A window has the station open; its file is edited, and a run from the command line asks for a runtime of its own (#917).
+// In the window's, the module was read before the edit, and a second load registers its types over the window's.
+TEST_CASE("a station's own runtime has the files as they are now, and the open window's goes on with its own", "[runtime]") {
+  const auto runtime = GENERATE(std::string("python"), std::string("julia"));
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
+  INFO(runtime << " on " << backend);
+  Rig rig(runtime, backend, "station");
+  const bool julia = runtime == "julia";
+  const auto factor = [&](const std::string& k) {
+    std::ofstream(rig.project / (julia ? "Factor.jl" : "factor.py")) << (julia ? "module Factor\nconst K = " + k + "\nend\n" : "K = " + k + "\n");
+  };
+  const std::string station = julia ? "station.jl" : "station.py";
+  std::ofstream(rig.project / station) << (julia ? R"jl(
+push!(LOAD_PATH, @__DIR__)
+import Factor
+struct Times end
+step(::Times, u) = Factor.K .* u
+PaperboatRuntime.register("times", Times; definition = Dict("inputs" => ["u"], "outputs" => ["y"]))
+)jl"
+                                                 : R"py(
+import paperboat_runtime as pb
+from factor import K
+
+class Times:
+    def step(self, u):
+        return [K * x for x in u]
+
+pb.register("times", Times, definition={"inputs": ["u"], "outputs": ["y"]})
+)py");
+  const auto made = [&](RuntimeClient& rt) { return rt.request("new", {{"type", "times"}})["instance"].get<int>(); };
+  const auto step = [&](RuntimeClient& rt, int id) { return rt.request("call", {{"instance", id}, {"method", "step"}, {"args", {{3.0}}}}); };
+
+  factor("1.0");
+  rig.rt->request("load", {{"path", station}});
+  CHECK(step(*rig.rt, made(*rig.rt)) == json::array({3.0}));
+
+  factor("5.0");
+  const json own = rig.control->call("acquire", {{"runtime", runtime}, {"mode", "station"}, {"backend", backend}, {"project", rig.project.string()}, {"own", true}});
+  CHECK(own["id"] != rig.lease["id"]);
+  {
+    RuntimeClient run(own["ipc"].get<std::string>(), std::chrono::seconds(180));
+    run.request("load", {{"path", station}});
+    CHECK(step(run, made(run)) == json::array({15.0}));
+  }
+  CHECK(step(*rig.rt, made(*rig.rt)) == json::array({3.0}));  // the window's, a block made after the run too
+  rig.control->call("release", {{"lease", own["id"]}});
+  const json left = rig.control->call("ps");  // the run's is stopped, not kept warm (Julia's image may still be built in one)
+  INFO(left.dump(1));
+  const auto listed = [&](const json& id) { return std::ranges::any_of(left, [&](const json& l) { return l["id"] == id; }); };
+  CHECK_FALSE(listed(own["id"]));
+  CHECK(listed(rig.lease["id"]));
+}
+
 // The exec transport (paperboat#1), as on a Mac: the container's /run/pb is a tmpfs of its own, which no host socket
 // reaches; paperboatd listens at the lease's runtime.sock in its place and relays each client through `podman exec`.
 // The runtime offers its socket alone, the interrupt's files stay in the container, and the lease's end leaves no exec.
@@ -959,7 +1013,7 @@ TEST_CASE("julia: a session with policy.writable_project writes into the opened 
 }
 
 // A Malachite cell writes into the hub the user opened, beside its note (the owner, 2026-12-08), but never into the
-// hub's own folder, .malachite (its id and settings, history bundles, the cells' outputs): readonly_paths, a read-only
+// hub's own folder, .paperboat (its id and settings, history bundles, the cells' outputs): readonly_paths, a read-only
 // mount over the writable project. Natively the runtime is the user's own process: nothing keeps it, and the lease says so.
 TEST_CASE("python: readonly_paths keeps an app's own folder in a writable project read-only", "[runtime]") {
   const auto backend = GENERATE(std::string("podman"), std::string("native"));
@@ -967,20 +1021,20 @@ TEST_CASE("python: readonly_paths keeps an app's own folder in a writable projec
   INFO("python on " << backend);
   Daemon d;
   const fs::path hub = d.root / "hub";
-  fs::create_directories(hub / ".malachite" / "history");
+  fs::create_directories(hub / ".paperboat" / "history");
   fs::create_directories(hub / "notes");
-  std::ofstream(hub / ".malachite" / "hub.toml") << "id = \"h_1\"\n";
-  std::ofstream(hub / ".malachite" / "history" / "m.bundle") << "bundle";
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "id = \"h_1\"\n";
+  std::ofstream(hub / ".paperboat" / "history" / "m.bundle") << "bundle";
   d.start();
   auto control = d.client();
-  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}, {"project", hub.string()}, {"policy", {{"writable_project", true}}}, {"readonly_paths", {".malachite"}}});
+  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}, {"project", hub.string()}, {"policy", {{"writable_project", true}}}, {"readonly_paths", {".paperboat"}}});
   if (backend == "native") {
     CHECK(lease["readonly_paths"] == json::array());
     CHECK(lease["isolation"] == json::array({"native: environment cleaned, no sandbox (readonly_paths not kept)"}));
     control->call("release", {{"lease", lease["id"]}});
     SKIP("natively the runtime is the user's own process: nothing keeps readonly_paths (docs/control.md)");
   }
-  CHECK(lease["readonly_paths"] == json::array({".malachite"}));
+  CHECK(lease["readonly_paths"] == json::array({".paperboat"}));
   RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
   // as Malachite runs a cell: in its note's folder, then relative names
   rt.request("eval", {{"code",
@@ -993,14 +1047,14 @@ TEST_CASE("python: readonly_paths keeps an app's own folder in a writable projec
 import os, shutil
 refused = []
 for what, f in [
-    ('new file', lambda: open('../.malachite/new.txt', 'w').write('x')),
-    ('overwrite', lambda: open('../.malachite/hub.toml', 'w').write('x')),
-    ('append', lambda: open('../.malachite/history/m.bundle', 'a').write('x')),
-    ('remove', lambda: os.remove('../.malachite/hub.toml')),
-    ('mkdir', lambda: os.mkdir('../.malachite/made')),
-    ('rename in', lambda: os.rename('figure.svg', '../.malachite/figure.svg')),
-    ('rename it', lambda: os.rename('../.malachite', '../moved')),
-    ('rmtree', lambda: shutil.rmtree('../.malachite')),
+    ('new file', lambda: open('../.paperboat/new.txt', 'w').write('x')),
+    ('overwrite', lambda: open('../.paperboat/hub.toml', 'w').write('x')),
+    ('append', lambda: open('../.paperboat/history/m.bundle', 'a').write('x')),
+    ('remove', lambda: os.remove('../.paperboat/hub.toml')),
+    ('mkdir', lambda: os.mkdir('../.paperboat/made')),
+    ('rename in', lambda: os.rename('figure.svg', '../.paperboat/figure.svg')),
+    ('rename it', lambda: os.rename('../.paperboat', '../moved')),
+    ('rmtree', lambda: shutil.rmtree('../.paperboat')),
 ]:
     try:
         f()
@@ -1009,10 +1063,10 @@ for what, f in [
 ','.join(refused)
 )py"}});
   CHECK(text(r) == "'new file,overwrite,append,remove,mkdir,rename in,rename it,rmtree'");
-  std::ifstream toml(hub / ".malachite" / "hub.toml"), bundle(hub / ".malachite" / "history" / "m.bundle");
+  std::ifstream toml(hub / ".paperboat" / "hub.toml"), bundle(hub / ".paperboat" / "history" / "m.bundle");
   CHECK(std::string(std::istreambuf_iterator<char>(toml), {}) == "id = \"h_1\"\n");
   CHECK(std::string(std::istreambuf_iterator<char>(bundle), {}) == "bundle");
-  CHECK_FALSE(fs::exists(hub / ".malachite" / "new.txt"));
+  CHECK_FALSE(fs::exists(hub / ".paperboat" / "new.txt"));
   CHECK(fs::exists(hub / "notes" / "figure.svg"));  // the rename in was refused: it stays where it was
   control->call("release", {{"lease", lease["id"]}});
 }
@@ -1099,6 +1153,89 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
                                             "--socket", d.socket.string()},
                                            {}, home, 30s);
   CHECK(bad.exit_code == 2);
+}
+
+// pb#412: a later add moved a version that had been asked for (Pkg's tiered resolve), and the record still said it
+TEST_CASE("julia: a version added for every folder stays while later adds resolve (pb#412)", "[runtime]") {
+  if (const auto why = unusable("julia", "podman"); !why.empty()) SKIP(why);
+  Daemon d;
+  d.start();
+  const fs::path depot = d.state / "deps" / "julia-1-11" / "shared";
+  const auto git = [&](const fs::path& dir, std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t"});
+    const auto r = ProcessRunner::run_sync(args, {}, {}, 30s);
+    REQUIRE(r.ok());
+    return r.stdout_text;
+  };
+  // a registry of the test's own: PbDep at 1.0.0 and 1.1.0, and PbNewer, which needs PbDep 1.1
+  const std::string dep = "a1b2c3d4-0000-4000-8000-000000000412", newer = "a1b2c3d4-0000-4000-8000-000000000413";
+  const auto commit = [&](const std::string& name, const std::string& project) {
+    const fs::path dir = depot / "src" / name;
+    fs::create_directories(dir / "src");
+    std::ofstream(dir / "Project.toml") << project;
+    std::ofstream(dir / "src" / (name + ".jl")) << "module " << name << "\nend\n";
+    if (!fs::exists(dir / ".git")) git(dir, {"init", "-q"});
+    git(dir, {"add", "."});
+    git(dir, {"commit", "-q", "-m", "x"});
+    return git(dir, {"rev-parse", "HEAD^{tree}"}).substr(0, 40);
+  };
+  const std::string named = "name = \"PbDep\"\nuuid = \"" + dep + "\"\n";
+  const std::string one = commit("PbDep", named + "version = \"1.0.0\"\n"), two = commit("PbDep", named + "version = \"1.1.0\"\n");
+  const std::string needs = commit("PbNewer", "name = \"PbNewer\"\nuuid = \"" + newer + "\"\nversion = \"0.1.0\"\n[deps]\nPbDep = \"" + dep + "\"\n[compat]\nPbDep = \"1.1\"\n");
+  const fs::path reg = depot / "registries" / "PbLocal";
+  const auto entry = [&](const std::string& name, const std::string& uuid, const std::string& versions) {
+    fs::create_directories(reg / "P" / name);
+    std::ofstream(reg / "P" / name / "Package.toml") << "name = \"" << name << "\"\nuuid = \"" << uuid << "\"\nrepo = \"file:///work/deps/src/" << name << "\"\n";
+    std::ofstream(reg / "P" / name / "Versions.toml") << versions;
+  };
+  entry("PbDep", dep, "[\"1.0.0\"]\ngit-tree-sha1 = \"" + one + "\"\n[\"1.1.0\"]\ngit-tree-sha1 = \"" + two + "\"\n");
+  entry("PbNewer", newer, "[\"0.1.0\"]\ngit-tree-sha1 = \"" + needs + "\"\n");
+  std::ofstream(reg / "P" / "PbNewer" / "Deps.toml") << "[\"0\"]\nPbDep = \"" << dep << "\"\n";
+  std::ofstream(reg / "P" / "PbNewer" / "Compat.toml") << "[\"0\"]\nPbDep = \"1.1.0-1\"\n";
+  std::ofstream(reg / "Registry.toml") << "name = \"PbLocal\"\nuuid = \"a1b2c3d4-0000-4000-8000-0000000004aa\"\n[packages]\n"
+                                       << dep << " = { name = \"PbDep\", path = \"P/PbDep\" }\n"
+                                       << newer << " = { name = \"PbNewer\", path = \"P/PbNewer\" }\n";
+  const auto paperboat = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
+    args.insert(args.end(), {"--backend", "podman", "--socket", d.socket.string()});
+    return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+  };
+  const auto manifest = [&] {
+    std::stringstream ss;
+    ss << std::ifstream(depot / "environments" / "paperboat" / "Manifest.toml").rdbuf();
+    return ss.str();
+  };
+  auto r = paperboat({"addon", "add", "julia-package", "PbDep@1.0.0"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(manifest(), ContainsSubstring("version = \"1.0.0\""));
+  // one that needs a newer PbDep is refused, and the version asked for stays
+  r = paperboat({"addon", "add", "julia-package", "PbNewer"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("PbDep"));
+  CHECK_THAT(manifest(), ContainsSubstring("version = \"1.0.0\""));
+  CHECK_THAT(manifest(), !ContainsSubstring("PbNewer"));
+  // another version asked for takes its place, and what needs it then goes in
+  r = paperboat({"addon", "add", "julia-package", "PbDep@1.1.0"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(manifest(), ContainsSubstring("version = \"1.1.0\""));
+  r = paperboat({"addon", "add", "julia-package", "PbNewer"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  // and a pinned one is removed as any other
+  CHECK(paperboat({"addon", "remove", "julia-package", "PbNewer"}).ok());
+  CHECK(paperboat({"addon", "remove", "julia-package", "PbDep"}).ok());
+  CHECK_THAT(manifest(), !ContainsSubstring("PbDep"));
+  // its repository takes the place of the version asked for before
+  REQUIRE(paperboat({"addon", "add", "julia-package", "PbDep@1.0.0"}).ok());
+  r = paperboat({"addon", "add", "julia-package", "file:///work/deps/src/PbDep"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(manifest(), ContainsSubstring("version = \"1.1.0\""));
+  CHECK(paperboat({"addon", "remove", "julia-package", "PbDep"}).ok());
+  CHECK_THAT(manifest(), !ContainsSubstring("PbDep"));
 }
 
 // pb#257, the user scope: `addon add julia-package` with no --project puts the package in @paperboat, once, and a
@@ -1502,7 +1639,8 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
   auto r = pb({"addon", "add", "python-package", "pbdep"});
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
-  r = pb({"addon", "list", "python-package", "--json"});
+  // addon list reads the CLI's own note, through no runtime: it takes no --backend
+  r = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "addon", "list", "python-package", "--json"}, {}, home, 30s);
   REQUIRE(r.ok());
   const json rows = json::parse(r.stdout_text);
   REQUIRE(rows.size() == 1);

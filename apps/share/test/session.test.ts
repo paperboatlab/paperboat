@@ -1,31 +1,97 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
+import {createHash, randomBytes} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  symlinkSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {provision, runningStations, takeBindings, type PackageStation} from '../src/station.ts';
+import {StationLifecycle} from '../src/station-lifecycle.ts';
 import {gateway} from '../src/gateway.ts';
-import {grantFor, type Julix} from '../src/julix.ts';
+import type {Julix} from '../src/julix.ts';
 
-async function start(t: import('node:test').TestContext, lifetime?: number, mount = false) {
+/** As Simplicial's servers: one answer on a connection, and no word of closing it, so what comes on it next is lost. */
+function answersOnce() {
+  const used = new WeakSet<object>();
+  return (socket: import('node:stream').Duplex) => {
+    const again = used.has(socket);
+    used.add(socket);
+    if (again) socket.destroy();
+    return again;
+  };
+}
+
+async function start(
+  t: import('node:test').TestContext,
+  lifetime?: number,
+  mount = false,
+  packages: PackageStation[] = [],
+  stations?: StationLifecycle,
+  hubFiles: () => {kind: string; path: string; station?: {name: string; version: string}}[] = () => [
+    {kind: 'file', path: 'one.pst'},
+    {kind: 'file', path: 'two.pst'},
+    {kind: 'file', path: 'unapproved.pst'},
+  ],
+) {
   const host = '127.0.0.1';
   const revoked: string[] = [];
+  const told: Told[] = [];
   const upgrades: http.IncomingMessage[] = [];
   async function backend() {
+    const lost = answersOnce();
     const server = http
       .createServer((req, res) => {
+        if (lost(req.socket)) return;
         if (req.url === '/_paperboat/revoke') {
+          if (req.headers['x-paperboat-station-token']) return hear(told, req, res);
           revoked.push(String(req.headers['x-paperboat-gateway']));
           res.end();
+          return;
+        }
+        if (req.url === '/stream' || req.url === '/cut') {
+          // as the pbr service answers a HEAD of a data route: it says the trailer, and chunks that don't come
+          if (req.method === 'HEAD') {
+            req.socket.end('HTTP/1.1 200 OK\r\nETag: "sha256:1"\r\nTrailer: Paperboat-Hash\r\nTransfer-Encoding: chunked\r\n\r\n');
+            return;
+          }
+          // as a pbr data route: a tag up front, the hash of what was sent after it
+          res.writeHead(200, {etag: '"sha256:1"', trailer: 'Paperboat-Hash'});
+          res.write('rows', () => {
+            if (req.url === '/cut') return void res.destroy();
+            res.addTrailers({'Paperboat-Hash': 'sha256:2'});
+            res.end();
+          });
           return;
         }
         if (req.url === '/events') {
           res.writeHead(200).write('hello');
           return;
         }
+        if (req.url?.startsWith('/__paperboat/hub/files')) {
+          res.setHeader('X-Paperboat-Server', 'test');
+          res.end(JSON.stringify(hubFiles()));
+          return;
+        }
         res.end(JSON.stringify(req.headers));
       })
       .listen(0, host);
     server.on('upgrade', (req, socket) => {
+      if (lost(socket)) return;
       upgrades.push(req);
       socket.on('error', () => socket.destroy());
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -48,7 +114,7 @@ async function start(t: import('node:test').TestContext, lifetime?: number, moun
   let lookup: Parameters<Julix['bind']>[0] = () => undefined;
   const julix: Julix | undefined = mount
     ? {
-        files: ['one.jl'],
+        scripts: () => ['one.jl'],
         port: await backend(),
         token: 'x'.repeat(64),
         bind: fn => {
@@ -57,7 +123,7 @@ async function start(t: import('node:test').TestContext, lifetime?: number, moun
         close() {},
       }
     : undefined;
-  const a = {...(await make('a')), julix},
+  const a = {...(await make('a')), julix, packages, stations, station: await backend()},
     b = await make('b');
   const probe = http.createServer().listen(0, host);
   await once(probe, 'listening');
@@ -87,12 +153,32 @@ async function start(t: import('node:test').TestContext, lifetime?: number, moun
     assert.equal(reply.headers.get('location'), '/h/a/simplicial/?open=Private.psf');
     return reply.headers.get('set-cookie')!.split(';')[0];
   };
-  return {origin, base, login, post, a, revoked, upgrades, lookup};
+  return {origin, base, login, post, a, revoked, told, upgrades, lookup};
 }
+type Told = {token: string; length: string | undefined; body: unknown};
+/** A station's end of a sign-out: what it was told, and with which token. */
+function hear(told: Told[], req: http.IncomingMessage, res: http.ServerResponse) {
+  let body = '';
+  req
+    .on('data', part => {
+      body += part;
+    })
+    .on('end', () => {
+      const token = String(req.headers['x-paperboat-station-token']);
+      told.push({token, length: req.headers['content-length'], body: JSON.parse(body)});
+      res.end();
+    });
+}
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 100 && !done(); i++) await delay(10);
+};
 test('a private return link and a single authenticated identity in both apps', async t => {
-  const {base, origin, login, post} = await start(t);
+  const {base, origin, login, post, a} = await start(t);
   const cookie = await login();
-  const headers = {cookie, 'x-paperboat-person-id': 'forged', 'x-paperboat-gateway': 'wrong'};
+  assert.deepEqual(await (await fetch(base + '/simplicial/__paperboat/stations', {headers: {cookie}})).json(), [
+    {engine: 'scratchpad', port: a.station},
+  ]);
+  const headers = {cookie, 'x-paperboat-person-id': 'forged', 'x-paperboat-person-name': 'forged', 'x-paperboat-gateway': 'wrong'};
   assert.equal((await fetch(base + '/julix/', {headers})).status, 404);
   const first = (await (await fetch(base + '/malachite/', {headers})).json()) as Record<string, string>;
   const second = (await (await fetch(base + '/simplicial/', {headers})).json()) as Record<string, string>;
@@ -143,7 +229,7 @@ test('only an authenticated same-origin note socket reaches the designated hub',
   assert.equal(upgrades.length, 1);
 });
 test('rotation closes active streams and notifies both backends', async t => {
-  const {base, a, login, revoked} = await start(t);
+  const {base, a, login, revoked, told} = await start(t);
   const cookie = await login();
   const stream = await fetch(base + '/malachite/events', {headers: {cookie}, signal: AbortSignal.timeout(5000)});
   a.readCode = () => 't'.repeat(25);
@@ -151,6 +237,11 @@ test('rotation closes active streams and notifies both backends', async t => {
   await assert.rejects(stream.text(), /terminated|closed/);
   for (let i = 0; i < 50 && revoked.length !== 2; i++) await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(revoked, [a.token, a.token]);
+  await until(() => told.length > 0);
+  assert.deepEqual(
+    told.map(x => x.token),
+    [a.token],
+  );
 });
 test('expired sessions cannot access either app', async t => {
   const {base, login} = await start(t, 1);
@@ -164,16 +255,6 @@ test('a wrong code grants no session and never echoes the code', async t => {
   assert.equal(r.status, 401);
   assert.equal(r.headers.has('set-cookie'), false);
   assert.doesNotMatch(await r.text(), /WRONGSECRET|outside.invalid/);
-});
-
-test('only an exact launcher grant enables Julix and execution is separate', () => {
-  const grant = {root: '/hub', hub: 'a', files: ['one.jl']};
-  const parse = (overrides: object) => grantFor(JSON.stringify({...grant, ...overrides}), '/hub', 'a');
-  assert.equal(grantFor(undefined, '/hub', 'a'), undefined);
-  assert.deepEqual(parse({}), {files: grant.files, execute: false});
-  assert.deepEqual(parse({execute: 'full-workspace'}), {files: grant.files, execute: true});
-  for (const change of [{root: '/other'}, {hub: 'b'}, {files: []}, {files: [42]}, {execute: true}, {execute: 'yes'}, {role: 'owner'}])
-    assert.throws(() => parse(change));
 });
 
 test('Julix sessions and upgrades belong to their hub and are revoked together', async t => {
@@ -245,4 +326,844 @@ test('hub switches and presence use one identity, the mounted apps and the same 
   assert.ok(!(await (await post(b, 'simplicial', 'a.psf')).text()).includes('other.jl'));
   await fetch(base + '/auth/sign-out', {method: 'POST', headers: {origin, cookie: a}, redirect: 'manual'});
   assert.deepEqual(((await (await post(b, 'julix', 'one.jl')).json()) as Result).people, []);
+});
+
+async function stationEndpoint(t: import('node:test').TestContext, token: string) {
+  const received: string[] = [];
+  const heard: http.IncomingHttpHeaders[] = [];
+  const told: Told[] = [];
+  const sockets = new Set<import('node:stream').Duplex>();
+  const lost = answersOnce();
+  const server = http.createServer((req, res) => {
+    if (lost(req.socket)) return;
+    if (req.url === '/_paperboat/revoke') return hear(told, req, res);
+    res.writeHead(404).end();
+  });
+  server.on('upgrade', (req, socket) => {
+    if (lost(socket)) return;
+    received.push(String(req.headers['x-paperboat-station-token'] ?? ''));
+    heard.push(req.headers);
+    if (req.headers['x-paperboat-station-token'] !== token) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const accept = createHash('sha1')
+      .update(req.headers['sec-websocket-key']! + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+      .digest('base64');
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket)).on('error', () => socket.destroy());
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n',
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    server.closeAllConnections();
+    server.close();
+  });
+  return {port: (server.address() as AddressInfo).port, received, heard, told};
+}
+
+function closeWebSocket(socket: import('node:stream').Duplex) {
+  const closed = once(socket, 'close');
+  const mask = randomBytes(4);
+  const frame = Buffer.alloc(8);
+  frame[0] = 0x88;
+  frame[1] = 0x82;
+  mask.copy(frame, 2);
+  frame[6] = 0x03 ^ mask[0]!;
+  frame[7] = 0xe8 ^ mask[1]!;
+  socket.write(frame);
+  return closed;
+}
+
+const testCrcTable = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < table.length; i++) {
+    let crc = i;
+    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+    table[i] = crc >>> 0;
+  }
+  return table;
+})();
+
+function testCrc(data: Buffer) {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = (testCrcTable[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zip(entries: Record<string, Buffer>) {
+  const local: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const [name, data] of Object.entries(entries)) {
+    const fileName = Buffer.from(name);
+    const crc = testCrc(data);
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(0, 6);
+    header.writeUInt16LE(0, 8);
+    header.writeUInt32LE(crc, 14);
+    header.writeUInt32LE(data.length, 18);
+    header.writeUInt32LE(data.length, 22);
+    header.writeUInt16LE(fileName.length, 26);
+    local.push(header, fileName, data);
+    const item = Buffer.alloc(46);
+    item.writeUInt32LE(0x02014b50, 0);
+    item.writeUInt16LE(0x0314, 4);
+    item.writeUInt16LE(20, 6);
+    item.writeUInt16LE(0, 8);
+    item.writeUInt16LE(0, 10);
+    item.writeUInt32LE(crc, 16);
+    item.writeUInt32LE(data.length, 20);
+    item.writeUInt32LE(data.length, 24);
+    item.writeUInt16LE(fileName.length, 28);
+    item.writeUInt32LE(0x81a40000, 38);
+    item.writeUInt32LE(offset, 42);
+    central.push(item, fileName);
+    offset += header.length + fileName.length + data.length;
+  }
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(entries).length, 8);
+  end.writeUInt16LE(Object.keys(entries).length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, directory, end]);
+}
+
+function makePst(root: string, file: string, name: string, version: string, failReader = false, withWasm = true, delayReaderMs = 0) {
+  const module = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  const metadata: Record<string, unknown> = {name, version, testFail: failReader, testHasWasm: withWasm, testDelayMs: delayReaderMs};
+  if (withWasm) metadata.module = {path: 'station.wasm', sha256: createHash('sha256').update(module).digest('hex'), abi: 2};
+  const packageJson = Buffer.from(JSON.stringify(metadata));
+  const manifest = Buffer.from(
+    `[station]\nname = ${JSON.stringify(name)}\nversion = ${JSON.stringify(version)}\ndescriptor = "descriptor.toml"\n`,
+  );
+  const archive = join(root, ...file.split('/'));
+  mkdirSync(join(archive, '..'), {recursive: true});
+  const entries: Record<string, Buffer> = {
+    'PACKAGE.json': packageJson,
+    'station.toml': manifest,
+    'descriptor.toml': Buffer.from('[station]\n'),
+  };
+  if (withWasm) entries['station.wasm'] = module;
+  writeFileSync(archive, zip(entries));
+  return {archive, sha256: createHash('sha256').update(readFileSync(archive)).digest('hex')};
+}
+
+function fakeRuntime(home: string, log: string) {
+  const app = join(home, 'apps', 'simplicial');
+  const engine = join(app, 'bin', 'simplicial-engine');
+  const station = join(home, 'bin', 'paperboat-station');
+  const signalLog = log + '.signals';
+  const readerLog = log + '.readers';
+  const envLog = log + '.env';
+  const shareHome = join(home, 'cache', 'shares', 'one');
+  mkdirSync(join(app, 'bin'), {recursive: true});
+  mkdirSync(join(home, 'bin'), {recursive: true});
+  writeFileSync(
+    engine,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.env.PAPERBOAT_STATION_TOKEN) process.exit(3);
+const args = process.argv.slice(2);
+const archive = args[1];
+const destination = args[args.indexOf('--dir') + 1];
+const bytes = fs.readFileSync(archive);
+const nameAt = bytes.indexOf(Buffer.from('PACKAGE.json'));
+if (nameAt < 30) process.exit(2);
+const extra = bytes.readUInt16LE(nameAt - 2);
+const size = bytes.readUInt32LE(nameAt - 12);
+const nameBytes = Buffer.from('PACKAGE.json');
+const metadata = JSON.parse(bytes.subarray(nameAt + nameBytes.length + extra, nameAt + nameBytes.length + extra + size).toString('utf8'));
+if (metadata.testFail) process.exit(1);
+fs.appendFileSync(${JSON.stringify(readerLog)}, metadata.name + '\\n');
+const unpack = () => {
+  fs.mkdirSync(destination, {recursive: true});
+  if (metadata.testHasWasm) fs.writeFileSync(destination + '/station.wasm', Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+  fs.writeFileSync(destination + '/descriptor.toml', '[station]\\n');
+  fs.writeFileSync(destination + '/station.toml', '[station]\\nname = ' + JSON.stringify(metadata.name) + '\\nversion = ' + JSON.stringify(metadata.version) + '\\ndescriptor = "descriptor.toml"\\n');
+  process.stdout.write(JSON.stringify({event: 'result', ok: true, name: metadata.name, version: metadata.version}) + '\\n');
+};
+if (metadata.testDelayMs) setTimeout(unpack, metadata.testDelayMs);
+else unpack();
+`,
+  );
+  writeFileSync(
+    station,
+    `#!/usr/bin/env node\nconst http=require('node:http');const crypto=require('node:crypto');const fs=require('node:fs');const args=process.argv.slice(2);const port=Number(args[args.indexOf('--port')+1]);const token=process.env.PAPERBOAT_STATION_TOKEN;fs.appendFileSync(${JSON.stringify(envLog)},JSON.stringify(process.env)+'\\n');fs.appendFileSync(${JSON.stringify(log)},String(process.pid)+'\\n');process.on('SIGTERM',()=>{fs.appendFileSync(${JSON.stringify(signalLog)},String(process.pid)+'\\n');setTimeout(()=>process.exit(0),100);});const server=http.createServer((req,res)=>{if(!token||req.headers['x-paperboat-station-token']!==token){res.writeHead(403).end();return;}if(req.url?.startsWith('/crash')){res.end();process.exit(1);return;}res.writeHead(200,{'content-type':req.url==='/paperboat/station.js'?'text/javascript':'application/json'}).end(req.url==='/paperboat/station.js'?'export default {};':JSON.stringify(req.headers));});server.on('upgrade',(req,socket)=>{if(!token||req.headers['x-paperboat-station-token']!==token){socket.end('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n');return;}const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');socket.on('error',()=>socket.destroy());socket.on('data',data=>{if((data[0]&15)===8)socket.end(Buffer.from([0x88,0x02,0x03,0xe8]));});socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: '+accept+'\\r\\n\\r\\n');});server.listen(port,'127.0.0.1');\n`,
+  );
+  chmodSync(engine, 0o755);
+  chmodSync(station, 0o755);
+  return {app, engine, station, signalLog, readerLog, envLog, shareHome};
+}
+
+test('operator bindings are consumed before child processes inherit the environment', () => {
+  const env = {PAPERBOAT_SHARE_STATIONS: 'private configuration'} as NodeJS.ProcessEnv;
+  assert.equal(takeBindings(env), 'private configuration');
+  assert.equal(env.PAPERBOAT_SHARE_STATIONS, undefined);
+  const legacy = {PAPERBOAT_SHARE_STATION: 'old configuration'} as NodeJS.ProcessEnv;
+  assert.throws(() => takeBindings(legacy), /replaced/);
+  assert.equal(legacy.PAPERBOAT_SHARE_STATION, undefined);
+});
+
+test('a station hears who opens its socket, and is told when they sign out, however the socket ended', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-station-')));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  writeFileSync(join(root, 'one.pst'), 'synthetic package');
+  const token = randomBytes(32).toString('hex');
+  const endpoint = await stationEndpoint(t, token);
+  const metadata = {name: 'synthetic-one', version: '1.0', sha256: createHash('sha256').update('synthetic package').digest('hex')};
+  const grant = {root, hub: 'a', path: 'one.pst', port: endpoint.port, token, ...metadata};
+  const packages = await provision(JSON.stringify([grant]), root, 'a');
+  const {base, origin, post, a, upgrades, told} = await start(t, undefined, false, packages);
+  const name = 'Zoë 李';
+  const signedIn = await post('/auth/sign-in', new URLSearchParams({name, code: a.readCode()!}));
+  const cookie = signedIn.headers.get('set-cookie')!.split(';')[0];
+  const forged = {'x-paperboat-session-id': 'forged', 'x-paperboat-person-name': 'forged', 'x-paperboat-station-token': 'forged'};
+  const connect = (port: number) =>
+    new Promise<void>(resolve => {
+      const headers = {...forged, cookie, origin, upgrade: 'websocket', connection: 'upgrade'};
+      const key = {'sec-websocket-key': randomBytes(16).toString('base64'), 'sec-websocket-version': '13'};
+      http
+        .get(base + '/simplicial/ws/station/' + port, {headers: {...headers, ...key}})
+        .on('upgrade', (_, socket) => {
+          socket.destroy(); // a lost network: the station isn't told anything by this
+          resolve();
+        })
+        .on('response', response => {
+          response.resume();
+          resolve();
+        })
+        .on('error', () => resolve());
+    });
+  await connect(a.station);
+  await connect(endpoint.port);
+  const [scratchpad] = upgrades,
+    [packaged] = endpoint.heard;
+  const id = String(scratchpad.headers['x-paperboat-session-id']);
+  assert.match(id, /^[a-f0-9]{64}$/);
+  for (const headers of [scratchpad.headers, packaged]) {
+    assert.equal(headers['x-paperboat-session-id'], id);
+    assert.equal(decodeURIComponent(String(headers['x-paperboat-person-name'])), name);
+    assert.equal(headers['x-paperboat-person-color'], '1');
+    assert.equal(headers.cookie, undefined);
+  }
+  assert.equal(scratchpad.headers['x-paperboat-station-token'], a.token);
+  assert.equal(packaged['x-paperboat-station-token'], token);
+  assert.equal(told.length + endpoint.told.length, 0);
+  await post('/auth/sign-out', new URLSearchParams(), cookie);
+  await until(() => told.length > 0 && endpoint.told.length > 0);
+  // the body's length is said: a station's server reads no chunked body
+  const said = {length: String(JSON.stringify({sessionId: id}).length), body: {sessionId: id}};
+  assert.deepEqual(told, [{token: a.token, ...said}]);
+  assert.deepEqual(endpoint.told, [{token, ...said}]);
+});
+
+// Node keeps a connection for the next request unless told not to, and Simplicial's servers close each after one answer
+test('each request, socket and sign-out has a connection of its own to the servers', async t => {
+  const {base, origin, post, login, a, revoked, told, upgrades} = await start(t);
+  const cookie = await login();
+  for (let i = 0; i < 3; i++) assert.equal((await fetch(base + '/simplicial/', {headers: {cookie}})).status, 200);
+  await post('/auth/sign-out', new URLSearchParams(), cookie);
+  await until(() => revoked.length === 2 && told.length === 1);
+  assert.deepEqual([revoked.length, told.length], [2, 1], 'both apps and the station hear of the sign-out');
+  const again = await login();
+  await new Promise<void>(resolve => {
+    const headers = {cookie: again, origin, upgrade: 'websocket', connection: 'upgrade'};
+    http
+      .get(base + '/simplicial/ws/station/' + a.station, {headers})
+      .on('response', response => resolve(void response.resume()))
+      .on('upgrade', (_, socket) => resolve(void socket.destroy()))
+      .on('error', () => resolve());
+  });
+  assert.equal(upgrades.length, 1, 'the station gets the socket');
+});
+
+test('two approved stations stay isolated from the default scratchpad', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-station-')));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const oneBytes = 'synthetic package one';
+  const twoBytes = 'synthetic package two';
+  writeFileSync(join(root, 'one.pst'), oneBytes);
+  writeFileSync(join(root, 'two.pst'), twoBytes);
+  writeFileSync(join(root, 'copy.pst'), oneBytes);
+  symlinkSync('one.pst', join(root, 'link.pst'));
+  const oneToken = randomBytes(32).toString('hex');
+  const twoToken = randomBytes(32).toString('hex');
+  const oneEndpoint = await stationEndpoint(t, oneToken);
+  const twoEndpoint = await stationEndpoint(t, twoToken);
+  const oneMetadata = {name: 'synthetic-one', version: '1.0', sha256: createHash('sha256').update(oneBytes).digest('hex')};
+  const twoMetadata = {name: 'synthetic-two', version: '2.0', sha256: createHash('sha256').update(twoBytes).digest('hex')};
+  const oneGrant = {root, hub: 'a', path: 'one.pst', port: oneEndpoint.port, token: oneToken, ...oneMetadata};
+  const twoGrant = {root, hub: 'a', path: 'two.pst', port: twoEndpoint.port, token: twoToken, ...twoMetadata};
+  for (const change of [{root: ''}, {hub: 'b'}, {path: '../one.pst'}, {path: 'link.pst'}, {sha256: ''}, {port: 0}, {token: ''}])
+    await assert.rejects(provision(JSON.stringify([{...oneGrant, ...change}]), root, 'a'));
+  await assert.rejects(provision(JSON.stringify([oneGrant, {...twoGrant, path: oneGrant.path, port: 65001}]), root, 'a'), /Duplicate/);
+  await assert.rejects(provision(JSON.stringify([oneGrant, {...twoGrant, port: oneGrant.port}]), root, 'a'), /Duplicate/);
+  await assert.rejects(provision(JSON.stringify([oneGrant, {...oneGrant, path: 'copy.pst', port: 65001}]), root, 'a'), /Duplicate/);
+  await assert.rejects(provision(JSON.stringify([{...oneGrant, sha256: '0'.repeat(64)}]), root, 'a'), /changed/);
+  const packages = await provision(JSON.stringify([oneGrant, twoGrant]), root, 'a');
+  const {base, origin, login, post, a, upgrades} = await start(t, undefined, false, packages);
+  assert.deepEqual(runningStations(a.station, packages), [
+    {engine: 'scratchpad', port: a.station},
+    {engine: oneMetadata.name, port: oneEndpoint.port, path: 'one.pst', version: oneMetadata.version, sha256: oneMetadata.sha256},
+    {engine: twoMetadata.name, port: twoEndpoint.port, path: 'two.pst', version: twoMetadata.version, sha256: twoMetadata.sha256},
+  ]);
+  const cookie = await login();
+  const app = base + '/simplicial';
+  const list = app + '/__paperboat/hub/files?hub=a';
+  assert.equal((await fetch(list)).status, 401);
+  const listing = await fetch(list, {headers: {cookie}});
+  assert.equal(listing.headers.get('x-paperboat-server'), 'test');
+  assert.deepEqual(await listing.json(), [
+    {kind: 'file', path: 'one.pst', station: oneMetadata},
+    {kind: 'file', path: 'two.pst', station: twoMetadata},
+    {kind: 'file', path: 'unapproved.pst'},
+  ]);
+  assert.equal((await fetch(app + '/__paperboat/stations')).status, 401);
+  assert.deepEqual(await (await fetch(app + '/__paperboat/stations', {headers: {cookie}})).json(), [
+    {engine: 'scratchpad', port: a.station},
+    {engine: oneMetadata.name, port: oneEndpoint.port, path: 'one.pst', version: oneMetadata.version, sha256: oneMetadata.sha256},
+    {engine: twoMetadata.name, port: twoEndpoint.port, path: 'two.pst', version: twoMetadata.version, sha256: twoMetadata.sha256},
+  ]);
+  assert.equal((await fetch(app + '/__paperboat/stations', {method: 'POST', headers: {cookie, origin}})).status, 405);
+  const select = (query: string) =>
+    fetch(app + '/__paperboat/station/start?' + query, {method: 'POST', headers: {cookie, origin, 'x-paperboat-page': '1'}});
+  for (const q of ['hub=b&path=one.pst', 'hub=a&path=unapproved.pst', 'hub=a&path=one.pst&port=1', 'hub=a&name=synthetic-one'])
+    assert.equal((await select(q)).status, 403);
+  assert.deepEqual(await (await select('hub=a&path=one.pst')).json(), {port: oneEndpoint.port});
+  assert.deepEqual(await (await select('hub=a&path=two.pst')).json(), {port: twoEndpoint.port});
+  const wsOne = '/h/a/simplicial/ws/station/' + oneEndpoint.port;
+  const wsTwo = '/h/a/simplicial/ws/station/' + twoEndpoint.port;
+  const wsScratchpad = '/h/a/simplicial/ws/station/' + a.station;
+  for (const [url, expected] of [
+    [wsOne, oneEndpoint.port],
+    [wsTwo, twoEndpoint.port],
+    [wsScratchpad, a.station],
+  ] as const) {
+    const page = await fetch(app + '/?station=' + encodeURIComponent(url), {headers: {cookie}});
+    assert.equal(((await page.json()) as Record<string, string>)['x-paperboat-station'], String(expected));
+  }
+  const connect = (url = wsOne, from = origin, session = cookie) =>
+    new Promise<import('node:stream').Duplex | null>(resolve => {
+      http
+        .get(origin + url, {
+          headers: {
+            cookie: session,
+            origin: from,
+            upgrade: 'websocket',
+            connection: 'upgrade',
+            'sec-websocket-key': randomBytes(16).toString('base64'),
+            'sec-websocket-version': '13',
+          },
+        })
+        .on('upgrade', (_, socket) => resolve(socket))
+        .on('response', response => {
+          response.resume();
+          resolve(null);
+        })
+        .on('error', () => resolve(null));
+    });
+  const connectStation = (path: string, from = origin, session = cookie) => connect(path, from, session);
+  assert.equal(await connectStation(wsOne, 'https://other.invalid'), null);
+  assert.equal(await connectStation(wsOne, origin, ''), null);
+  assert.equal(await connectStation(wsOne + '?extra=1'), null);
+  assert.equal(await connectStation('/h/a/simplicial/ws/station/1'), null);
+  assert.equal(await connectStation('/h/b/simplicial/ws/station/' + oneEndpoint.port), null);
+  assert.equal((await fetch(app + '/?station=' + encodeURIComponent('ws://127.0.0.1:1'), {headers: {cookie}})).status, 403);
+  assert.equal(await connectStation(wsScratchpad), null);
+  assert.equal(upgrades.at(-1)?.headers['x-paperboat-station-token'], a.token);
+  const oneSocket = await connectStation(wsOne);
+  const twoSocket = await connectStation(wsTwo);
+  assert.ok(oneSocket && twoSocket);
+  oneSocket.resume();
+  twoSocket.resume();
+  assert.deepEqual(oneEndpoint.received, [oneToken]);
+  assert.deepEqual(twoEndpoint.received, [twoToken]);
+  const oneClosed = once(oneSocket, 'close');
+  writeFileSync(join(root, 'one.pst'), 'changed package');
+  await oneClosed;
+  assert.deepEqual(runningStations(a.station, packages), [
+    {engine: 'scratchpad', port: a.station},
+    {engine: twoMetadata.name, port: twoEndpoint.port, path: 'two.pst', version: twoMetadata.version, sha256: twoMetadata.sha256},
+  ]);
+  assert.deepEqual(await (await fetch(app + '/__paperboat/stations', {headers: {cookie}})).json(), [
+    {engine: 'scratchpad', port: a.station},
+    {engine: twoMetadata.name, port: twoEndpoint.port, path: 'two.pst', version: twoMetadata.version, sha256: twoMetadata.sha256},
+  ]);
+  assert.equal((await select('hub=a&path=one.pst')).status, 403);
+  assert.equal((await fetch(app + '/?station=' + encodeURIComponent(wsOne), {headers: {cookie}})).status, 403);
+  assert.equal(await connectStation(wsOne), null);
+  const stillIsolated = await connectStation(wsTwo);
+  assert.ok(stillIsolated);
+  stillIsolated.resume();
+  assert.deepEqual(twoEndpoint.received, [twoToken, twoToken]);
+  const twoClosed = once(stillIsolated, 'close');
+  a.readCode = () => 'rotated-code';
+  assert.equal((await fetch(app + '/', {headers: {cookie}})).status, 401);
+  await twoClosed;
+  await post('/auth/sign-out', new URLSearchParams(), cookie);
+});
+
+test('visible station packages start with protected hosts under aliased TMPDIR and retire on invalidation', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-discovery-')));
+  const home = mkdtempSync(join(tmpdir(), 'shared-station-home-'));
+  const log = join(home, 'station-starts.txt');
+  const runtime = fakeRuntime(home, log);
+  makePst(root, 'one.pst', 'one', '1.0');
+  makePst(root, 'two.pst', 'two', '1.0');
+  makePst(root, 'native.pst', 'native', '1.0', false, false);
+  const previousTmp = process.env.TMPDIR;
+  const tempAlias = join(root, 'tmp-alias');
+  symlinkSync(tmpdir(), tempAlias);
+  process.env.TMPDIR = tempAlias;
+  let hubRows: {kind: string; path: string; station?: {name: string; version: string}}[] = [
+    {kind: 'file', path: 'one.pst', station: {name: 'one', version: '1.0'}},
+    {kind: 'file', path: 'two.pst', station: {name: 'two', version: '1.0'}},
+    {kind: 'file', path: 'native.pst', station: {name: 'native', version: '1.0'}},
+    {kind: 'file', path: 'unapproved.pst'},
+  ];
+  for (let i = 0; i < 65; i++) {
+    const name = `station-${i}`;
+    makePst(root, `${name}.pst`, name, '1.0');
+    hubRows.push({kind: 'file', path: `${name}.pst`, station: {name, version: '1.0'}});
+  }
+  const setStation = (path: string, name: string, version: string) => {
+    hubRows = hubRows.map(row => (row.path === path ? {kind: 'file', path, station: {name, version}} : row));
+  };
+  const clearStation = (path: string) => {
+    hubRows = hubRows.map(row => (row.path === path ? {kind: 'file', path} : row));
+  };
+  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app, runtime.shareHome);
+  t.after(async () => {
+    await stations.close();
+    if (previousTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmp;
+    rmSync(root, {recursive: true, force: true});
+    rmSync(home, {recursive: true, force: true});
+  });
+  const {origin, base, login, a} = await start(t, undefined, false, [], stations, () => hubRows);
+  const app = base + '/simplicial';
+  const firstUser = await login();
+  const secondUser = await login();
+  const files = async (cookie: string) =>
+    (await fetch(app + '/__paperboat/hub/files', {headers: {cookie}})).json() as Promise<
+      {kind: string; path: string; station?: {name: string; version: string; sha256: string}}[]
+    >;
+  const select = (cookie: string, path: string, sha256: string) =>
+    fetch(app + '/__paperboat/station/start?' + new URLSearchParams({hub: 'a', path, sha256}), {
+      method: 'POST',
+      headers: {cookie, origin, 'x-paperboat-page': '1'},
+    });
+  const rows = await files(firstUser);
+  const peerRows = await files(secondUser);
+  const one = rows.find(row => row.path === 'one.pst')?.station;
+  const two = rows.find(row => row.path === 'two.pst')?.station;
+  assert.ok(one && two);
+  assert.deepEqual(peerRows.find(row => row.path === 'one.pst')?.station, one);
+  assert.equal(rows.find(row => row.path === 'unapproved.pst')?.station, undefined);
+  assert.equal(rows.filter(row => row.path.startsWith('station-') && row.station).length, 65);
+  assert.deepEqual(await (await fetch(app + '/__paperboat/stations', {headers: {cookie: firstUser}})).json(), [
+    {engine: 'scratchpad', port: a.station},
+  ]);
+  assert.equal((await select(firstUser, 'unapproved.pst', '0'.repeat(64))).status, 403);
+  assert.equal((await select(firstUser, '../one.pst', one.sha256)).status, 403);
+  const native = rows.find(row => row.path === 'native.pst')?.station;
+  assert.ok(native);
+  assert.equal((await select(firstUser, 'native.pst', native.sha256)).status, 422);
+  assert.equal(existsSync(log), false);
+
+  const [oneFirst, onePeer] = await Promise.all([select(firstUser, 'one.pst', one.sha256), select(secondUser, 'one.pst', one.sha256)]);
+  assert.equal(oneFirst.status, 200);
+  assert.equal(onePeer.status, 200);
+  const firstBinding = (await oneFirst.json()) as {port: number; token?: string};
+  const onePort = firstBinding.port;
+  assert.deepEqual(firstBinding, {port: onePort});
+  assert.deepEqual(await onePeer.json(), {port: onePort});
+  const twoStarted = await select(secondUser, 'two.pst', two.sha256);
+  assert.equal(twoStarted.status, 200);
+  const twoPort = ((await twoStarted.json()) as {port: number}).port;
+  assert.notEqual(twoPort, onePort);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 2);
+  // a host keeps its runs in the share's folder, and gets nothing else of the gateway's environment
+  for (const line of readFileSync(runtime.envLog, 'utf8').trim().split('\n')) {
+    const env = JSON.parse(line) as NodeJS.ProcessEnv;
+    assert.equal(env.PAPERBOAT_HOME, runtime.shareHome);
+    assert.equal(env.PAPERBOAT_STATION_ROOT, root); // told the shared hub
+    assert.equal(env.HOME, undefined);
+    assert.equal(env.TMPDIR, undefined);
+  }
+  const active = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+    port: number;
+    token?: string;
+  }[];
+  assert.deepEqual(
+    active.map(station => station.port),
+    [a.station, onePort, twoPort],
+  );
+  assert.ok(active.every(station => station.token === undefined));
+
+  const stationUrl = (port: number) => '/h/a/simplicial/ws/station/' + port;
+  const connect = (port: number, cookie: string) =>
+    new Promise<import('node:stream').Duplex | null>(resolve => {
+      http
+        .get(origin + stationUrl(port), {
+          headers: {
+            cookie,
+            origin,
+            upgrade: 'websocket',
+            connection: 'upgrade',
+            'sec-websocket-key': randomBytes(16).toString('base64'),
+            'sec-websocket-version': '13',
+          },
+        })
+        .once('upgrade', (_, socket) => resolve(socket))
+        .once('response', response => {
+          response.resume();
+          resolve(null);
+        })
+        .once('error', () => resolve(null));
+    });
+  const oneSocket = await connect(onePort, firstUser);
+  const onePeerSocket = await connect(onePort, secondUser);
+  assert.ok(oneSocket && onePeerSocket);
+  oneSocket.resume();
+  onePeerSocket.resume();
+  const firstClosed = once(oneSocket, 'close');
+  await fetch(base + '/auth/sign-out', {method: 'POST', headers: {cookie: firstUser, origin}, redirect: 'manual'});
+  await firstClosed;
+  assert.equal(onePeerSocket.destroyed, false);
+
+  const replacement = makePst(root, 'one.pst', 'one', '2.0');
+  setStation('one.pst', 'one', '2.0');
+  const peerClosed = once(onePeerSocket, 'close');
+  assert.equal((await select(secondUser, 'one.pst', one.sha256)).status, 409);
+  const replacementRows = await files(secondUser);
+  const replacementMeta = replacementRows.find(row => row.path === 'one.pst')?.station;
+  assert.ok(replacementMeta);
+  assert.equal(replacementMeta.sha256, replacement.sha256);
+  await peerClosed;
+  const newOne = await select(secondUser, 'one.pst', replacementMeta.sha256);
+  assert.equal(newOne.status, 200);
+  await newOne.json();
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 3);
+
+  const invalid = makePst(root, 'one.pst', 'one', '3.0', true);
+  setStation('one.pst', 'one', '3.0');
+  const invalidRows = await files(secondUser);
+  assert.equal(invalidRows.find(row => row.path === 'one.pst')?.station?.sha256, invalid.sha256);
+  assert.equal((await select(secondUser, 'one.pst', invalid.sha256)).status, 422);
+  assert.equal(
+    ((await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {path?: string}[]).some(
+      station => station.path === 'one.pst',
+    ),
+    false,
+  );
+
+  const availableEngine = readFileSync(runtime.engine, 'utf8');
+  const unavailable = makePst(root, 'one.pst', 'one', '4.0');
+  setStation('one.pst', 'one', '4.0');
+  const unavailableRows = await files(secondUser);
+  assert.equal(unavailableRows.find(row => row.path === 'one.pst')?.station?.sha256, unavailable.sha256);
+  unlinkSync(runtime.engine);
+  assert.equal((await select(secondUser, 'one.pst', unavailable.sha256)).status, 503);
+  writeFileSync(runtime.engine, availableEngine);
+  chmodSync(runtime.engine, 0o755);
+  const available = await select(secondUser, 'one.pst', unavailable.sha256);
+  assert.equal(available.status, 200);
+  await available.json();
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 4);
+
+  const crashedPid = Number(readFileSync(log, 'utf8').trim().split('\n').at(-1));
+  process.kill(crashedPid, 'SIGKILL');
+  for (let attempt = 0; attempt < 100 && stations.activeStations().some(station => station.path === 'one.pst'); attempt++) await delay(10);
+  const restarted = await select(secondUser, 'one.pst', unavailable.sha256);
+  assert.equal(restarted.status, 200);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 5);
+
+  const twoSocket = await connect(twoPort, secondUser);
+  assert.ok(twoSocket);
+  twoSocket.resume();
+  const twoClosed = once(twoSocket, 'close');
+  unlinkSync(join(root, 'two.pst'));
+  const removedRows = await files(secondUser);
+  assert.equal(removedRows.find(row => row.path === 'two.pst')?.station, undefined);
+  await twoClosed;
+  const afterRemoval = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    engine: string;
+    path?: string;
+    port: number;
+  }[];
+  assert.ok(afterRemoval.some(station => station.engine === 'scratchpad' && station.port === a.station));
+  assert.equal(
+    afterRemoval.some(station => station.path === 'two.pst'),
+    false,
+  );
+
+  const oneAfterCrash = (await files(secondUser)).find(row => row.path === 'one.pst')?.station;
+  assert.ok(oneAfterCrash);
+  const oneActive = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+    port: number;
+  }[];
+  const livePort = oneActive.find(station => station.path === 'one.pst')?.port;
+  assert.ok(livePort);
+  const partialSocket = await connect(livePort, secondUser);
+  assert.ok(partialSocket);
+  partialSocket.resume();
+  const partialClosed = once(partialSocket, 'close');
+  writeFileSync(join(root, 'one.pst'), 'partial station export');
+  clearStation('one.pst');
+  const partialRows = await files(secondUser);
+  assert.equal(partialRows.find(row => row.path === 'one.pst')?.station, undefined);
+  await partialClosed;
+  const afterPartial = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+  }[];
+  assert.equal(
+    afterPartial.some(station => station.path === 'one.pst'),
+    false,
+  );
+
+  await stations.close();
+  assert.deepEqual(await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json(), [
+    {engine: 'scratchpad', port: a.station},
+  ]);
+});
+
+test('a full hub protects connected stations and coalesces starts while reclaiming one idle host', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-capacity-')));
+  const home = mkdtempSync(join(tmpdir(), 'shared-capacity-home-'));
+  const log = join(home, 'station-starts.txt');
+  const runtime = fakeRuntime(home, log);
+  const hubRows = Array.from({length: 10}, (_, i) => {
+    const name = `station-${i}`;
+    makePst(root, `${name}.pst`, name, '1.0', false, true, i < 2 ? 400 : 0);
+    return {kind: 'file', path: `${name}.pst`, station: {name, version: '1.0'}};
+  });
+  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app, runtime.shareHome);
+  t.after(async () => {
+    await stations.close();
+    rmSync(root, {recursive: true, force: true});
+    rmSync(home, {recursive: true, force: true});
+  });
+  const {origin, base, login, a} = await start(t, undefined, false, [], stations, () => hubRows);
+  const app = base + '/simplicial';
+  const firstUser = await login();
+  const secondUser = await login();
+  const files = async (cookie: string) =>
+    (await fetch(app + '/__paperboat/hub/files', {headers: {cookie}})).json() as Promise<
+      {kind: string; path: string; station?: {name: string; version: string; sha256: string}}[]
+    >;
+  const rows = await files(firstUser);
+  await files(secondUser);
+  assert.equal(rows.filter(row => row.station).length, 10);
+  const metadata = (path: string) => {
+    const station = rows.find(row => row.path === path)?.station;
+    assert.ok(station);
+    return station;
+  };
+  const select = (cookie: string, path: string) =>
+    fetch(app + '/__paperboat/station/start?' + new URLSearchParams({hub: 'a', path, sha256: metadata(path).sha256}), {
+      method: 'POST',
+      headers: {cookie, origin, 'x-paperboat-page': '1'},
+    });
+  const stationUrl = (port: number) => '/h/a/simplicial/ws/station/' + port;
+  const connect = (port: number, cookie: string) =>
+    new Promise<import('node:stream').Duplex | null>(resolve => {
+      http
+        .get(origin + stationUrl(port), {
+          headers: {
+            cookie,
+            origin,
+            upgrade: 'websocket',
+            connection: 'upgrade',
+            'sec-websocket-key': randomBytes(16).toString('base64'),
+            'sec-websocket-version': '13',
+          },
+        })
+        .once('upgrade', (_, socket) => resolve(socket))
+        .once('response', response => {
+          response.resume();
+          resolve(null);
+        })
+        .once('error', () => resolve(null));
+    });
+  const occupied: {path: string; port: number; socket: import('node:stream').Duplex}[] = [];
+  const firstStarts = [select(firstUser, 'station-0.pst'), select(secondUser, 'station-1.pst')];
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (existsSync(runtime.readerLog) && readFileSync(runtime.readerLog, 'utf8').trim().split('\n').length >= 2) break;
+    await delay(10);
+  }
+  assert.equal(readFileSync(runtime.readerLog, 'utf8').trim().split('\n').length, 2);
+  assert.equal((await select(firstUser, 'station-2.pst')).status, 503);
+  const firstResponses = await Promise.all(firstStarts);
+  assert.ok(firstResponses.every(response => response.status === 200));
+  const initialPorts = new Map<string, number>([
+    ['station-0.pst', ((await firstResponses[0]!.json()) as {port: number}).port],
+    ['station-1.pst', ((await firstResponses[1]!.json()) as {port: number}).port],
+  ]);
+  for (let i = 0; i < 8; i++) {
+    const path = `station-${i}.pst`;
+    const cookie = i % 2 ? secondUser : firstUser;
+    let port = initialPorts.get(path);
+    if (port === undefined) {
+      const started = await select(cookie, path);
+      assert.equal(started.status, 200);
+      port = ((await started.json()) as {port: number}).port;
+    }
+    const socket = await connect(port, cookie);
+    assert.ok(socket);
+    socket.resume();
+    occupied.push({path, port, socket});
+  }
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 8);
+  const full = await select(firstUser, 'station-8.pst');
+  assert.equal(full.status, 503);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 8);
+  assert.ok(occupied.every(station => !station.socket.destroyed));
+  const fullList = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: firstUser}})).json()) as {
+    engine: string;
+    path?: string;
+    port: number;
+  }[];
+  assert.equal(fullList.filter(station => station.path).length, 8);
+  assert.ok(fullList.some(station => station.engine === 'scratchpad' && station.port === a.station));
+
+  const firstClose = closeWebSocket(occupied[0]!.socket);
+  const secondClose = closeWebSocket(occupied[1]!.socket);
+  await Promise.all([firstClose, secondClose]);
+  let ninthOne: Response | undefined;
+  let ninthTwo: Response | undefined;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    [ninthOne, ninthTwo] = await Promise.all([select(firstUser, 'station-8.pst'), select(secondUser, 'station-8.pst')]);
+    if (ninthOne.status === 200) break;
+    assert.equal(ninthOne.status, 503);
+    assert.equal(ninthTwo.status, 503);
+    assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 8);
+    await delay(25);
+  }
+  assert.ok(ninthOne && ninthTwo);
+  assert.equal(ninthOne.status, 200);
+  assert.equal(ninthTwo.status, 200);
+  const ninthPort = ((await ninthOne.json()) as {port: number}).port;
+  assert.deepEqual(await ninthTwo.json(), {port: ninthPort});
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 9);
+  assert.equal(readFileSync(runtime.signalLog, 'utf8').trim().split('\n').length, 1);
+  assert.ok(occupied.slice(2).every(station => !station.socket.destroyed));
+  const afterNinth = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+  }[];
+  assert.ok(afterNinth.some(station => station.path === 'station-1.pst'));
+
+  const stationOneSocket = await connect(occupied[1]!.port, secondUser);
+  assert.ok(stationOneSocket);
+  stationOneSocket.resume();
+  await files(secondUser);
+  const noIdle = await select(secondUser, 'station-0.pst');
+  assert.equal(noIdle.status, 503);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 9);
+
+  const [ninthOneSocket, ninthTwoSocket] = await Promise.all([connect(ninthPort, firstUser), connect(ninthPort, secondUser)]);
+  assert.ok(ninthOneSocket && ninthTwoSocket);
+  ninthOneSocket.resume();
+  ninthTwoSocket.resume();
+  const ninthSockets = [ninthOneSocket, ninthTwoSocket];
+  await Promise.all(ninthSockets.map(socket => closeWebSocket(socket)));
+  await delay(50);
+
+  const refreshed = await files(secondUser);
+  const firstMetadata = refreshed.find(row => row.path === 'station-0.pst')?.station;
+  assert.ok(firstMetadata);
+  const reopened = await select(secondUser, 'station-0.pst');
+  assert.equal(reopened.status, 200);
+  const reopenedPort = ((await reopened.json()) as {port: number}).port;
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 10);
+  assert.equal(readFileSync(runtime.signalLog, 'utf8').trim().split('\n').length, 2);
+  assert.ok(occupied.slice(2).every(station => !station.socket.destroyed));
+  assert.equal(stationOneSocket.destroyed, false);
+  const reopenedList = (await (await fetch(app + '/__paperboat/stations', {headers: {cookie: secondUser}})).json()) as {
+    path?: string;
+    port: number;
+  }[];
+  assert.ok(reopenedList.some(station => station.path === 'station-0.pst' && station.port === reopenedPort));
+  assert.equal(
+    reopenedList.some(station => station.path === 'station-8.pst'),
+    false,
+  );
+  assert.ok(reopenedList.some(station => station.path === 'station-1.pst'));
+
+  const reopenedSocket = await connect(reopenedPort, secondUser);
+  assert.ok(reopenedSocket);
+  reopenedSocket.resume();
+  const stationOneClosed = closeWebSocket(stationOneSocket);
+  await stationOneClosed;
+  await delay(50);
+  await files(firstUser);
+  const signalsBefore = existsSync(runtime.signalLog) ? readFileSync(runtime.signalLog, 'utf8').trim().split('\n').length : 0;
+  const waitingStart = select(firstUser, 'station-8.pst');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const signals = existsSync(runtime.signalLog) ? readFileSync(runtime.signalLog, 'utf8').trim().split('\n') : [];
+    if (signals.length > signalsBefore) break;
+    await delay(10);
+  }
+  const signals = existsSync(runtime.signalLog) ? readFileSync(runtime.signalLog, 'utf8').trim().split('\n') : [];
+  assert.ok(signals.length > signalsBefore);
+  const closes = [...occupied.slice(2).map(station => once(station.socket, 'close')), once(reopenedSocket, 'close')];
+  await stations.close();
+  assert.equal((await waitingStart).status, 503);
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 10);
+
+  await fetch(base + '/auth/sign-out', {method: 'POST', headers: {cookie: firstUser, origin}, redirect: 'manual'});
+  await fetch(base + '/auth/sign-out', {method: 'POST', headers: {cookie: secondUser, origin}, redirect: 'manual'});
+  await Promise.all(closes);
+  assert.equal(stations.activeStations().length, 0);
+});
+
+test('a pbr write and its answer pass the gateway: If-Match, Paperboat-Pbr, the ETag and the hash trailer', async t => {
+  const {base, login} = await start(t);
+  const cookie = await login();
+  const asked = await fetch(base + '/malachite/', {headers: {cookie, 'if-match': '"sha256:1"', 'paperboat-pbr': '0'}});
+  const heard = (await asked.json()) as Record<string, string>;
+  assert.equal(heard['if-match'], '"sha256:1"');
+  assert.equal(heard['paperboat-pbr'], '0');
+
+  const get = (path: string) =>
+    new Promise<{etag: string | undefined; body: string; hash: string | undefined; whole: boolean}>((resolve, reject) => {
+      http
+        .get(base + path, {headers: {cookie}}, res => {
+          let body = '';
+          res.setEncoding('utf8').on('data', part => {
+            body += part;
+          });
+          const done = () => resolve({etag: res.headers.etag, body, hash: res.trailers['paperboat-hash'], whole: res.complete});
+          res.on('end', done).on('error', done).on('close', done);
+        })
+        .on('error', reject);
+    });
+  assert.deepEqual(await get('/malachite/stream'), {etag: '"sha256:1"', body: 'rows', hash: 'sha256:2', whole: true});
+  const cut = await get('/malachite/cut');
+  assert.deepEqual([cut.hash, cut.whole], [undefined, false]);
+
+  // no trailer can follow these, and saying one there threw where nothing catches it: the share ended for everybody
+  for (const line of ['HEAD /malachite/stream HTTP/1.1', 'GET /malachite/stream HTTP/1.0']) {
+    const socket = net.connect(Number(new URL(base).port), '127.0.0.1');
+    let answer = '';
+    socket.on('data', part => (answer += part));
+    socket.write(
+      `${line.replace(' /', ' ' + new URL(base).pathname + '/')}\r\nHost: ${new URL(base).host}\r\nCookie: ${cookie}\r\nConnection: close\r\n\r\n`,
+    );
+    await once(socket, 'close');
+    assert.match(answer, /^HTTP\/1\.1 200 OK\r\n[\s\S]*etag: "sha256:1"/i);
+    assert.doesNotMatch(answer, /trailer:/i);
+  }
+  assert.equal((await get('/malachite/stream')).whole, true);
 });

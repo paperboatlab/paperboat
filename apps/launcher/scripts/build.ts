@@ -1,4 +1,5 @@
-// Builds dist/: main.cjs, preload.cjs and app-preload.cjs (Electron's main process, the Launcher page's door, an app window's door) and renderer/
+// Builds dist/: main.cjs, preload.cjs, app-preload.cjs and remote-preload.cjs (Electron's main process, the Launcher page's door, an app
+// window's door, a remote hub's) and renderer/
 // (the page: bundle, css, fonts, the app marks, index.html). `--watch` rebuilds the page on change.
 import * as esbuild from 'esbuild';
 import fs from 'node:fs';
@@ -47,6 +48,11 @@ const node: esbuild.BuildOptions = {
 await esbuild.build({...node, entryPoints: [path.join(root, 'electron/main.ts')], outfile: path.join(dist, 'main.cjs')});
 await esbuild.build({...node, entryPoints: [path.join(root, 'electron/preload.ts')], outfile: path.join(dist, 'preload.cjs')});
 await esbuild.build({...node, entryPoints: [path.join(root, 'electron/app-preload.ts')], outfile: path.join(dist, 'app-preload.cjs')});
+await esbuild.build({
+  ...node,
+  entryPoints: [path.join(root, 'electron/remote-preload.ts')],
+  outfile: path.join(dist, 'remote-preload.cjs'),
+});
 const renderer: esbuild.BuildOptions = {
   entryPoints: [path.join(root, 'src/main.tsx')],
   bundle: true,

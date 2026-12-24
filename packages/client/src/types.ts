@@ -34,6 +34,8 @@ export interface App {
   newest?: {release: string | null; beta: string | null; dev: string | null} | null;
   /** The versions of its releases that have no archive for this machine (`platform`): offering one is an install or an update that can't succeed (#624, #637). */
   no_build?: string[];
+  /** The pages on GitHub of the releases a card may name, {version: url}: what is installed and each channel's newest, of those the release list holds. */
+  release_pages?: Record<string, string>;
   /** This machine, as in an archive's name (`darwin-arm64`). */
   platform?: string;
   /** This computer in words (`macOS on Apple silicon`), as the refusals say it. */
@@ -52,6 +54,8 @@ export interface App {
   signed?: boolean;
   /** The installed app's own icon file (its app.toml's `icon`, else its icon.png); null: none, the Paperboat mark. */
   icon?: string | null;
+  /** When served from a remote hub gateway: the proxied launch path (`/h/<hubId>/<app>/`). */
+  launchUrl?: string;
 }
 
 /** An app server paperboat started on a folder. */
@@ -69,6 +73,8 @@ export interface Session {
 
 export interface Runtime {
   name: string;
+  /** Its language as people write it ("OpenModelica" for omc), from its manifest. */
+  label?: string;
   version: string;
   modes: string[];
   /** `version`: what runs there when it isn't the runtime's own (natively, the host's interpreter: "3.9.6");

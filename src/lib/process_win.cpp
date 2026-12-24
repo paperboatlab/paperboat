@@ -254,15 +254,26 @@ bool create(const std::vector<std::string>& args, const fs::path& cwd, const Env
   return true;
 }
 
-bool spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, const Env& env, Child& child) {
+bool spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, const Env& env, const std::string& input,
+                 Child& child) {
   SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
   HANDLE out_r = nullptr, out_w = nullptr, err_r = nullptr, err_w = nullptr;
   if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0)) return false;
   SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
   SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
-  HANDLE nul = open_nul(GENERIC_READ);
-  const bool ok = create(args, cwd, env, nul, out_w, err_w, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, true, child);
-  close_handle(nul);
+  HANDLE in_r = nullptr;
+  if (input.empty()) {
+    in_r = open_nul(GENERIC_READ);
+  } else {  // all of it in the pipe before the child starts: a little (run_sync)
+    HANDLE in_w = nullptr;
+    DWORD written = 0;
+    if (!CreatePipe(&in_r, &in_w, &sa, static_cast<DWORD>(input.size()))) return false;
+    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+    WriteFile(in_w, input.data(), static_cast<DWORD>(input.size()), &written, nullptr);
+    close_handle(in_w);
+  }
+  const bool ok = create(args, cwd, env, in_r, out_w, err_w, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, true, child);
+  close_handle(in_r);
   close_handle(out_w);
   close_handle(err_w);
   if (!ok) {
@@ -370,11 +381,12 @@ std::string quote_command_arg(const std::string& arg) {
 }
 
 ProcessResult ProcessRunner::run_sync(const std::vector<std::string>& args, const fs::path& cwd, const Env& env,
-                                      std::chrono::milliseconds timeout, int /*timeout_signal: a tree ends at once here*/) {
+                                      std::chrono::milliseconds timeout, int /*timeout_signal: a tree ends at once here*/,
+                                      const std::string& input) {
   ProcessResult result;
   if (args.empty()) return result;
   Child child;
-  if (!spawn_piped(args, cwd, env, child)) {
+  if (!spawn_piped(args, cwd, env, input, child)) {
     result.exit_code = -1;
     return result;
   }
@@ -406,13 +418,15 @@ ProcessResult ProcessRunner::run_sync(const std::vector<std::string>& args, cons
 }
 
 int ProcessRunner::run_stream(const std::vector<std::string>& args, const fs::path& cwd, const Env& env,
-                              ProcessOutputCallback on_output, std::stop_token stop) {
+                              ProcessOutputCallback on_output, std::stop_token stop, bool forward_signals) {
   if (args.empty()) return -1;
   Child child;
-  if (!spawn_piped(args, cwd, env, child)) return -1;
+  if (!spawn_piped(args, cwd, env, {}, child)) return -1;
 
-  g_active_job.store(child.job);
-  SetConsoleCtrlHandler(on_ctrl, TRUE);
+  if (forward_signals) {
+    g_active_job.store(child.job);
+    SetConsoleCtrlHandler(on_ctrl, TRUE);
+  }
 
   int exit_code = -1;
   bool reaped = false;
@@ -448,8 +462,10 @@ int ProcessRunner::run_stream(const std::vector<std::string>& args, const fs::pa
     TerminateJobObject(child.job, 143);  // stragglers; the main process already has its status
   }
 
-  g_active_job.store(nullptr);
-  SetConsoleCtrlHandler(on_ctrl, FALSE);
+  if (forward_signals) {
+    g_active_job.store(nullptr);
+    SetConsoleCtrlHandler(on_ctrl, FALSE);
+  }
   release(child);
   return reaped ? exit_code : -1;
 }

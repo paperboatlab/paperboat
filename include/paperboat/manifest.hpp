@@ -25,6 +25,13 @@ struct ManifestError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// A key a manifest has and this Paperboat doesn't know (a newer one's, or a typo) is passed over when it is opened or
+// installed, and named by `app check` and `package check`. Not one that decides what may run or be reached, who signed
+// it, where it comes from or what it needs: passing over that would drop a limit without a word, so the manifest is refused, as
+// it is for a slip of such a key (`mouts`). A new key that limits something is given one of these words
+// (src/lib/manifest.cpp), or its package says which Paperboat it needs (`paperboat = ">=…"`).
+bool decides(std::string_view key);
+
 struct Limits {
   std::string memory;  // "4g"; "" = backend default
   double cpus = 0;     // 0 = no limit
@@ -35,7 +42,7 @@ struct Limits {
 // The command is `run` with {script} = start + the op's part + list, each with {name} and {version} filled in.
 struct Packages {
   std::string kind;  // the add-on kind it installs for packages (pb#253): "julia-package"; "" = none. Data, never named in code
-  std::string registry = "registry";  // what the Launcher calls where packages come from ("General")
+  std::string registry = "registry";  // what the Launcher calls where packages come from ("Julia's General registry")
   std::string source;                 // where that is, beside it
   std::string search;                 // the CLI's registry client for `package search|info` ("julia-general"); "": by name only
   std::string note;                   // said after each add
@@ -56,12 +63,17 @@ struct Packages {
 
 struct Manifest {
   std::string name, version, protocol;
+  std::string label;    // its language as people write it ("OpenModelica" for omc), for a client to show; the name when it gives none
   bool enabled = true;  // false: the catalog skips it (a runtime kept in the tree, not offered)
   std::vector<std::string> modes;  // station | session | exec (exec: the caller supplies the command)
 
   std::string image_ref;     // "ghcr.io/paperboatlab/paperboat-runtime-julia:1.11.6-r1"
   std::string image_digest;  // "sha256:<64 hex>": what runs; the tag is for humans
   std::vector<std::string> arch;
+  // [image] cannot = { rootless_docker = "…" }: a program that refuses to run as root (pb#695). A rootless docker runs a
+  // container as its root, so a session or a station isn't started there: this is said instead. Exec's command is the
+  // caller's own, and runs.
+  std::string cannot_rootless_docker;
   // Who must have signed the digest (cosign keyless): a certificate identity regexp, e.g. the
   // publishing workflow; "" = no signature expected (upstream images, pinned by digest only). Checked in CI
   // when the digest is pinned (scripts/check_runtime_signers.py) and kept for audit; never on a user's machine.
@@ -119,6 +131,7 @@ struct Manifest {
   // folder (omc, behind serve.pl: the session and what it loaded)
   std::vector<std::string> cancel_keep;
   fs::path source;  // the file it was read from
+  std::vector<std::string> unknown;  // the keys passed over (decides())
 
   std::string id() const { return name + "@" + version; }
   // What a container backend runs: ref@digest when pinned, else the ref (refused unless allowed).

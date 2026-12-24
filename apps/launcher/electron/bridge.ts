@@ -10,22 +10,64 @@ export interface CallResult {
   extra?: Record<string, unknown>;
 }
 
+export interface OpenFolderResult {
+  ok: boolean;
+  reason?: 'missing' | 'not_directory' | 'not_hub' | 'os_error';
+  message?: string;
+}
+
+export interface RemoteFetchResult {
+  ok: boolean;
+  status: number;
+  body: string;
+  error?: string;
+}
+
 export interface Bridge {
   /** `paperboat <argv> [--json]`; progress lines come to onLine. */
   call(argv: string[], json: boolean, onLine: (line: string) => void): Promise<CallResult>;
   /** A command printing JSON lines (`runtime events`); returns stop. */
   stream(argv: string[], onItem: (item: unknown) => void): () => void;
-  /** An app's page in a window of its own. */
+  /** An app's page in a window of its own (local, or an allowlisted saved remote hub URL). */
   openWindow(url: string, title: string): void;
+  /** Open a validated hub folder itself in the system file manager (never a parent or unrelated folder). */
+  openFolder(hubPath: string): Promise<OpenFolderResult>;
   /** A folder the user picks, or null. */
   pickFolder(title: string): Promise<string | null>;
-  /** Show a file or folder in the system's file manager. */
-  reveal(path: string): void;
+  /** A file the user picks (`types`: extensions without the dot), or null. */
+  pickFile(types: string[], title: string): Promise<string | null>;
+  /** Open `path` in the system's file manager: the folder itself, or the one a file is in. */
+  revealFolder(path: string): Promise<OpenFolderResult>;
+  /** The Hubs window over an app's window closes (its own page asks). */
+  closeView(): void;
+  /** That page has drawn: the Launcher puts it over the app's window. */
+  viewDrawn(): void;
+  /** The Hubs window over an app's window chose a hub, or none, for that window: null once its app is asked about
+   *  unsaved work, else why it can't go there. */
+  goToHub(to: {kind: 'local'; path: string} | {kind: 'remote'; url: string} | {kind: 'none'}): Promise<string | null>;
   /** Quit and start again (Paperboat was updated: pb#61); every window closes the way it does on quit. */
   relaunch(): void;
   /** The site's manual for Paperboat `version` (pb#62), in the browser. */
   openDocs(version: string): void;
-  /** `fn` on every `--page <page> [--runtime <name>]` a second start hands the running Launcher; returns stop. */
+  /** Hub-scoped Launcher state persisted in `<userData>/hub-state.json`. */
+  hubStateGet(): Promise<unknown>;
+  hubStateSetActive(scope: unknown): Promise<unknown>;
+  hubRemoteSave(input: {url: string; name?: string}): Promise<unknown>;
+  hubRemoteRemove(idOrUrl: string): Promise<unknown>;
+  /** Authenticated HTTP request inside the remote hub's isolated Electron session partition. */
+  hubRemoteFetch(
+    hubId: string,
+    url: string,
+    init?: {method?: string; headers?: Record<string, string>; body?: string},
+  ): Promise<RemoteFetchResult>;
+  /** Open the remote hub's sign-in page inside its isolated Electron session partition. */
+  hubRemoteSignIn(hubUrl: string, title?: string): Promise<boolean>;
+  /** File-wise custom `.pst` station discovery and management inside a local hub. */
+  hubStationsList(hubPath: string): Promise<unknown>;
+  hubStationRename(hubPath: string, oldRelPath: string, newRelPath: string): Promise<unknown>;
+  /** To the hub's trash, which Malachite lists and restores from. */
+  hubStationDelete(hubPath: string, relPath: string): Promise<{ok: boolean}>;
+  /** `fn` on every `--page <page> [--runtime <name>]` or `--hubs` a second start hands the running Launcher; returns stop. */
   onGoto(fn: (to: Goto) => void): () => void;
   /** `fn` with a toast the main process says (an id of src/messages.ts and its values: a results file it couldn't
    *  open); returns stop. */
@@ -41,10 +83,12 @@ export interface Bridge {
   settingsFlush(patch: Record<string, unknown>): void;
 }
 
-/** Where the Launcher's page goes (`paperboat launcher --page runtimes --runtime julia`). */
+/** Where the Launcher's page goes (`paperboat launcher --page runtimes --runtime julia`, or `--hubs`). */
 export interface Goto {
-  page: string;
+  page?: string;
   runtime?: string;
+  /** Open the Hub Manager (from `--hubs`). */
+  hubs?: boolean;
   /** Packages: the package to show (an app's card's package, P9). */
   package?: string;
   /** Apps: the app whose card to show (a package's Open on the Apps page). */
@@ -74,4 +118,13 @@ export interface WindowControls {
   setZoom(factor: number): void;
   /** `fn` now and on every maximize or restore; returns stop. */
   onMaximized(fn: (maximized: boolean) => void): () => void;
+  /** An app's page only: the Hubs window over this one, right after a click or key; nothing comes back. `folder`: the
+   *  hub a local app's page is on (none on its Start page; a remote hub's window needs none). */
+  showHubs?(folder?: string): void;
+  /** An app's page only: `ask` runs before the window goes to another hub, and calls `go` when nothing of this page's is
+   *  lost by leaving (saved, or given up). Returns stop. */
+  onLeave?(ask: (go: () => void) => void): () => void;
+  /** An app's page on a folder of this computer only: `run` when "Close hub" is chosen in the Hubs window over it, and
+   *  the app closes its hub as its own Close hub does. Returns stop. */
+  onCloseHub?(run: () => void): () => void;
 }

@@ -1,4 +1,4 @@
 name = "Paperboat docs"
 # the specs read on GitHub (paperboat-control/0, paperboat-runtime/0, the app servers, building, the pbr container and
 # its conformance fixtures) are not pages of the docs: the hub leaves them out
-ignore = ".malachite/out/ out/ *.tmp /apps.md /building.md /control.md /runtime.md /pbr/"
+ignore = ".paperboat/out/ out/ *.tmp /apps.md /building.md /control.md /runtime.md /pbr/"

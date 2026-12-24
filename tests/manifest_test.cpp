@@ -43,8 +43,11 @@ std::pair<std::vector<std::string>, json> before(const std::string& lang, const 
     // the project's Project.toml/Manifest.toml change, so the project is writable for add and remove
     std::string body = "import Pkg; Pkg.activate(ENV[\"PAPERBOAT_PROJECT\"]; io=devnull); ";
     if (op == "add") {
-      body += url ? "Pkg.add(url=\"" + name + "\"); "
-                  : "Pkg.add(Pkg.PackageSpec(name=\"" + name + "\"" + (version.empty() ? "" : ", version=\"" + version + "\"") + ")); ";
+      // since pb#412: a version asked for is pinned, so an add of that package frees it first
+      const std::string n = url ? "n" : "\"" + name + "\"";
+      const std::string freed = "any(p -> p.name == " + n + " && p.is_pinned, values(Pkg.dependencies())) && Pkg.free(" + n + "); ";
+      body += url ? "let n = replace(basename(rstrip(\"" + name + "\", '/')), r\"(\\.jl)?(\\.git)?$\" => \"\"); " + freed + "end; Pkg.add(url=\"" + name + "\"); "
+                  : freed + "Pkg.add(Pkg.PackageSpec(name=" + n + (version.empty() ? ")); " : ", version=\"" + version + "\")); Pkg.pin(" + n + "); ");
       policy = {{"network", true}, {"writable_project", true}};
     } else if (op == "remove") {
       body += "Pkg.offline(true); Pkg.rm(\"" + name + "\"); ";
@@ -97,6 +100,10 @@ TEST_CASE("a manifest parses with defaults", "[manifest]") {
   CHECK(m.mounts.at("project") == "/work/project");
   CHECK(m.has_mode("station"));
   CHECK_FALSE(m.has_mode("session"));
+  CHECK(m.label == "tiny");  // what a client shows: the name, until the manifest says it better (paperboat#164)
+  const auto shown = to_json(parse_manifest("label = \"Tiny Lang\"\n" + std::string(kMinimal)));
+  CHECK(shown["name"] == "tiny");
+  CHECK(shown["label"] == "Tiny Lang");
 }
 
 TEST_CASE("an image ref with a registry port keeps it", "[manifest]") {
@@ -123,6 +130,27 @@ TEST_CASE("manifest errors name the key", "[manifest]") {
                     ContainsSubstring("shell: unknown key"));
   CHECK_THROWS_WITH(parse_manifest("name='x'\nversion='1'\nprotocol='p'\nmodes=['exec']\n[image]\nref='r'\n[mounts]\nipc='rel'\n"),
                     ContainsSubstring("mounts.ipc"));
+}
+
+TEST_CASE("a key a newer Paperboat added is passed over, and noted; one that limits something is refused", "[manifest]") {
+  const Manifest m = parse_manifest("summary = \"Small\"\n" + std::string(kMinimal) + "\n[healthcheck]\nretries = 3\n[[examples]]\nname = \"x\"\nrun = \"y\"\n");
+  CHECK(m.name == "tiny");
+  CHECK(m.unknown == std::vector<std::string>{"examples", "summary", "healthcheck.retries"});
+  CHECK(parse_manifest(kMinimal).unknown.empty());
+
+  for (const char* key : {"permissions", "permisions", "network", "netwrok", "allow-network", "allow_hosts", "allowNetwork", "net-work", "mouts", "mount", "folders",
+                          "sandbox", "signature", "singer", "signr", "SHA256", "lauch", "user", "requires", "paperbaot", "repo"}) {
+    INFO(key);
+    CHECK(decides(key));
+  }
+  for (const char* key : {"alias", "description", "actions", "types", "on", "keywords", "homepage", "screenshots", "colour", "tags", "order", "summary", "examples", "category", ""}) {
+    INFO(key);
+    CHECK_FALSE(decides(key));
+  }
+  const std::string base = "name='x'\nversion='1'\nprotocol='p'\nmodes=['exec']\n";
+  CHECK_THROWS_WITH(parse_manifest(base + "[image]\nref='r'\n[mouts]\nonly=['work']\n"), ContainsSubstring("mouts: unknown key"));
+  CHECK_THROWS_WITH(parse_manifest(base + "[image]\nref='r'\nsignr='us'\n"), ContainsSubstring("image.signr: unknown key"));
+  CHECK_THROWS_WITH(parse_manifest(base + "[native]\nrequires='x'\n[imgae]\nref='r'\n"), ContainsSubstring("imgae: unknown key"));  // else it would run natively
 }
 
 TEST_CASE("versions compare numerically and match by prefix", "[manifest]") {
@@ -188,6 +216,7 @@ TEST_CASE("the shipped runtimes parse and are pinned", "[catalog]") {
     INFO(m.name);
     CHECK(m.pinned());
     CHECK(m.has_mode("exec"));
+    CHECK(m.unknown.empty());  // no key of ours is a typo
     if (m.modes != std::vector<std::string>{"exec"}) CHECK_FALSE(m.native_requires.empty());  // the build image has none
   }
 }
@@ -202,6 +231,19 @@ TEST_CASE("[cancel] keep names the runtime's own processes, which runtime.cancel
   const Manifest* omc = c.resolve("omc");
   REQUIRE(omc);
   CHECK(omc->cancel_keep == std::vector<std::string>{"omc"});  // omc, behind serve.pl, works in the work folder too
+}
+
+TEST_CASE("[image] cannot: omc says it can't run in rootless Docker, in one place (pb#695)", "[manifest]") {
+  CHECK(parse_manifest(kMinimal).cannot_rootless_docker.empty());
+  const std::string base = "name='x'\nversion='1'\nprotocol='p'\nmodes=['exec']\n[image]\nref='x:1'\n";
+  CHECK(parse_manifest(base + "cannot={rootless_docker='no'}\n").cannot_rootless_docker == "no");
+  CHECK_THROWS_WITH(parse_manifest(base + "cannot={docker='no'}\n"), ContainsSubstring("image.cannot.docker: unknown key (rootless_docker)"));
+  CHECK_THROWS_WITH(parse_manifest(base + "cannot='no'\n"), ContainsSubstring("image.cannot"));
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest* omc = c.resolve("omc");
+  REQUIRE(omc);
+  CHECK(omc->cannot_rootless_docker == "OpenModelica can't run in rootless Docker, which runs it as root. Use Podman, or Docker with its own daemon.");
 }
 
 TEST_CASE("the build image is an exec-only runtime, container only, and offered only once pinned (pb#300)", "[catalog]") {
@@ -223,6 +265,22 @@ TEST_CASE("the build image is an exec-only runtime, container only, and offered 
   // the station read-only and the work folder, nothing else of the host's: no package volumes, no ipc, and the image's
   // own /opt/pb/build-module.sh, the one it was built and parity-tested with, never the installation's copy
   CHECK(m.mounts_only == std::vector<std::string>{"project", "work"});
+}
+
+// The signer is checked in CI for a manifest that names one, and passed over for one that doesn't
+// (scripts/check_runtime_signers.py): an image of ours must not be passed over (pb#208, Julia's, Python's and omc's to come)
+TEST_CASE("a shipped image of ours names its signer and issuer (pb#208)", "[catalog]") {
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  int ours = 0;
+  for (const Manifest& m : c.all()) {
+    if (!m.image_ref.starts_with("ghcr.io/paperboatlab/")) continue;
+    INFO(m.name);
+    ++ours;
+    CHECK_FALSE(m.image_signer.empty());
+    CHECK(m.image_issuer == "https://token.actions.githubusercontent.com");  // where our workflow's signatures come from
+  }
+  CHECK(ours > 0);  // the build image at least
 }
 
 // The build image's build-module.sh (paperboat#452): beside the module, the web part of each toolkit it links that has
@@ -342,6 +400,23 @@ TEST_CASE("isolation defaults are the strictest", "[policy]") {
     CHECK(has(f, "/home/u/Cloud/Drive/hub:/work/project:ro"));
     CHECK(has(f, "--cap-drop=all"));
   }
+  SECTION("a folder with a ':' in its path is mounted with --mount: -v would split the path there (pb#204)") {
+    spec.project = "/home/u/lab: run 2";
+    spec.policy.writable_project = true;
+    spec.readonly_paths = {".paperboat"};
+    const auto f = isolation_flags(spec, "podman", false);
+    CHECK(has(f, "type=bind,src=/home/u/lab: run 2,dst=/work/project"));
+    CHECK(has(f, "type=bind,src=/home/u/lab: run 2/.paperboat,dst=/work/project/.paperboat,ro"));
+    CHECK(has(f, "/state/leases/L/ipc:/run/pb:rw"));  // no ':', no change
+    spec.project = "/home/u/a:\"b\",c";               // --mount reads its fields as CSV
+    CHECK(has(isolation_flags(spec, "docker", false), "type=bind,\"src=/home/u/a:\"\"b\"\",c\",dst=/work/project"));
+    spec.project.clear();  // SELinux's label is --mount's relabel
+    spec.deps = "/data: 1/deps/tiny/none";
+    spec.ipc = "/data: 1/leases/L/ipc";
+    const auto g = isolation_flags(spec, "podman", true);
+    CHECK(has(g, "type=bind,src=/data: 1/deps/tiny/none,dst=/work/deps,relabel=shared"));
+    CHECK(has(g, "type=bind,src=/data: 1/leases/L/ipc,dst=/run/pb,relabel=private"));
+  }
   SECTION("a policy only weakens what it names") {
     spec.policy.network = true;
     spec.policy.devices = {"/dev/video0"};
@@ -448,7 +523,6 @@ host_env = ["LIBS"]
   CHECK(has(native, "KEPT=/state/deps/n/k"));
   spec.name = "pb-n";
   CHECK(has(make_oci_backend("podman", "/usr/bin/podman")->command(spec), "LIBS=/work/deps/libs:/work/user/libs"));
-  CHECK_THROWS_WITH(parse_manifest(text + "\n[x]\n").native_host_env.empty(), ContainsSubstring("unknown key"));
   // a name that isn't one of [env]'s is a typo: refused
   std::string typo = text;
   typo.replace(typo.find("host_env = [\"LIBS\"]"), 19, "host_env = [\"LIB\"]");

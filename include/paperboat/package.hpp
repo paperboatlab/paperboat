@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <stdexcept>
@@ -15,6 +16,9 @@
 #include <vector>
 
 namespace paperboat {
+
+// The manifest format this paperboat reads (paperboat-package = 1). An index's entry of a later one is passed over.
+inline constexpr std::int64_t kPackageFormat = 1;
 
 struct PackageError : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -70,6 +74,7 @@ struct PackageManifest {
   std::vector<std::string> entitlement;             // "publisher/product": a paid package (pb#262)
   std::vector<std::string> editions;
   std::vector<Addon> addons;
+  std::vector<std::string> unknown;  // the keys passed over (decides(), manifest.hpp): `package check` names them
 
   bool paid() const { return !entitlement.empty(); }
 };

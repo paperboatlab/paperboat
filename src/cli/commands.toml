@@ -6,6 +6,8 @@
 #
 #   name     the words after `paperboat`
 #   args     usage of the arguments (<required>, [optional], a|b choices)
+#   flags    a line for each flag that needs saying, under the command's own help
+#   also     flags it takes that its usage doesn't show; one in neither `args` nor `also` is refused (pb#684)
 #   desc     one line: lists describe what they show, actions start with a verb; sentence case, no full stop
 #   group    Apps | Examples | Sessions | Stations | Toolkits | Runtimes | Packages | Paperboat
 #   alias    other words for the same command (a plural that lists)
@@ -16,6 +18,7 @@
 id = "app.list"
 name = "app list"
 alias = ["apps"]
+also = ["--refresh"]
 desc = "The apps: installed, running and available"
 group = "Apps"
 
@@ -23,6 +26,7 @@ group = "Apps"
 id = "app.open"
 name = "app open"
 args = "<app> [<folder>] [--start] [--no-open]"
+also = ["--port"]
 desc = "Start an app if needed and open its window"
 group = "Apps"
 
@@ -88,6 +92,7 @@ group = "Examples"
 id = "example.open"
 name = "example open"
 args = "<example> [--to <folder>] [--no-open]"
+also = ["--port"]
 desc = "Open an example where it is, in its app (--to: where its Copy goes)"
 group = "Examples"
 
@@ -95,6 +100,7 @@ group = "Examples"
 id = "example.copy"
 name = "example copy"
 args = "<example> --to <folder> [--open]"
+also = ["--no-open", "--port"]
 desc = "Copy an example into a folder of yours (and open the copy)"
 group = "Examples"
 
@@ -110,6 +116,7 @@ group = "Sessions"
 id = "session.logs"
 name = "session logs"
 args = "<session>"
+also = ["--tail"]
 desc = "Follow a session's output"
 group = "Sessions"
 
@@ -132,14 +139,14 @@ id = "toolkit.list"
 name = "toolkit list"
 alias = ["toolkits"]
 desc = "Built-in and optional toolkits"
-group = "Toolkits"
+group = "Packages"
 
 [[command]]
 id = "toolkit.info"
 name = "toolkit info"
 args = "<toolkit> [--refresh]"
 desc = "A toolkit's version, licence, blocks and README, from its repository"
-group = "Toolkits"
+group = "Packages"
 
 [[command]]
 id = "runtime.list"
@@ -152,6 +159,7 @@ group = "Runtimes"
 id = "runtime.pull"
 name = "runtime pull"
 args = "<runtime>"
+also = ["--backend"]
 desc = "Fetch a runtime's pinned image"
 group = "Runtimes"
 
@@ -165,6 +173,7 @@ group = "Runtimes"
 [[command]]
 id = "runtime.ps"
 name = "runtime ps"
+args = "[--hub <hub folder>]"
 desc = "Running instances: kernels and stations"
 group = "Runtimes"
 
@@ -179,6 +188,7 @@ group = "Runtimes"
 id = "runtime.logs"
 name = "runtime logs"
 args = "<instance>"
+also = ["--tail"]
 desc = "An instance's last 200 lines"
 group = "Runtimes"
 
@@ -206,6 +216,7 @@ group = "Runtimes"
 id = "module.build"
 name = "module build"
 args = "<folder> [--to <folder>] [--json]"
+also = ["--backend"]
 desc = "Build a C++ station's module, station.wasm, in Paperboat's build image"
 group = "Runtimes"
 
@@ -221,13 +232,15 @@ group = "Runtimes"
 id = "package.list"
 name = "package list"
 args = "[<runtime>]"
-desc = "The Paperboat packages installed, or a runtime's packages (yours, in every folder)"
+also = ["--backend"]
+desc = "The Paperboat packages installed, or a runtime's packages (yours, or a hub's)"
 group = "Packages"
 
 [[command]]
 id = "package.add"
 name = "package add"
-args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--dry-run]"
+args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--dry-run] [--yes | --only]"
+also = ["--accept-rewrite", "--backend", "--name", "--pre", "--replace"]
 desc = "Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit); the new form is addon add"
 group = "Packages"
 
@@ -235,20 +248,21 @@ group = "Packages"
 id = "package.remove"
 name = "package remove"
 args = "<package> | <runtime> <package>"
+also = ["--backend"]
 desc = "Remove a Paperboat package and its app packages (or a runtime package: addon remove)"
 group = "Packages"
 
 [[command]]
 id = "package.search"
 name = "package search"
-args = "[<text>] | julia <name> [--refresh]"
+args = "[<text>] | <runtime> <name> [--refresh]"
 desc = "Search the Paperboat indexes, every package without a word (or Julia's General registry)"
 group = "Packages"
 
 [[command]]
 id = "package.info"
 name = "package info"
-args = "--from <folder> | julia <package> [--refresh]"
+args = "--from <folder> | <runtime> <package> [--refresh]"
 desc = "A Paperboat package's app packages, or a package in Julia's General registry"
 group = "Packages"
 
@@ -256,6 +270,7 @@ group = "Packages"
 id = "package.install"
 name = "package install"
 args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite] [--replace]"
+also = ["--backend"]
 desc = "Install a Paperboat package: each app package where its kind goes"
 group = "Packages"
 
@@ -263,6 +278,7 @@ group = "Packages"
 id = "package.update"
 name = "package update"
 args = "[<package>…] [--pre] [--dry-run]"
+also = ["--backend"]
 desc = "Update packages to the newer version where each came from"
 group = "Packages"
 
@@ -290,8 +306,9 @@ group = "Packages"
 [[command]]
 id = "package.check"
 name = "package check"
-args = "--needs <json> | <hub folder>"
-desc = "What a file or a hub needs: what you have, and the install known to fit"
+args = "--needs <json> | <hub folder> | <package folder>"
+also = ["--hub"]
+desc = "What a file or a hub needs, and what is wrong with a package you make"
 group = "Packages"
 
 [[command]]
@@ -299,6 +316,13 @@ id = "package.provides"
 name = "package provides"
 args = "<kind> <symbol>"
 desc = "Which packages provide a block, a module or a library"
+group = "Packages"
+
+[[command]]
+id = "package.offer"
+name = "package offer"
+args = "<kind> <name>[@<version>]"
+desc = "Which packages contain one app package, and what each brings"
 group = "Packages"
 
 [[command]]
@@ -339,6 +363,7 @@ group = "Packages"
 [[command]]
 id = "package.status"
 name = "package status"
+args = "[--hub <hub folder>]"
 desc = "What is installed for you: each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds"
 group = "Packages"
 
@@ -351,7 +376,8 @@ group = "Packages"
 [[command]]
 id = "addon.add"
 name = "addon add"
-args = "<kind> <folder>|<git url>[@<tag>|@<commit>]|<file>|<name>[@<version>] [--name <name>] [--dry-run]"
+args = "<kind> <folder>|<git url>[@<tag>|@<commit>]|<file>|<name>[@<version>] [--name <name>] [--dry-run] [--yes | --only]"
+also = ["--accept-rewrite", "--backend", "--pre", "--replace"]
 desc = "Add one app package, with no package: a toolkit, a runtime package, a library"
 group = "Packages"
 
@@ -367,6 +393,7 @@ group = "Packages"
 id = "addon.remove"
 name = "addon remove"
 args = "<kind> <name>"
+also = ["--backend"]
 desc = "Remove an app package you added"
 group = "Packages"
 
@@ -390,6 +417,106 @@ id = "pbr.kinds"
 name = "pbr kinds"
 desc = "The .pbr kinds Paperboat knows, from the kinds registry"
 group = "Paperboat"
+
+[[command]]
+id = "pbr.edit"
+name = "pbr edit"
+args = "<file.pbr> (--title <text> | --description <text> | --ops <ops.json> | --undo [<edit>]) [--note <text>] [--summary <text>]"
+desc = "Change a results file, leaving an edit mark, or undo a change"
+group = "Paperboat"
+
+[[command]]
+id = "pbr.find"
+name = "pbr find"
+args = "[<folder>] [--deep] [--kind <kind>] [--app <app>] [--source <path>] [--state <state>] [--since <time>] [--until <time>] [--edited]"
+desc = "The .pbr files in a folder, newest first"
+group = "Paperboat"
+
+[[command]]
+id = "pbr.export"
+name = "pbr export"
+args = "<file.pbr> [--as csv|mat|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]"
+desc = "A results file's signals as CSV, MAT or a smaller .pbr"
+group = "Paperboat"
+
+[[command]]
+id = "pbr.convert"
+name = "pbr convert"
+args = "<file.csv|file.mat> [--out <file.pbr>] [--init <_init.xml>] [--title <text>]"
+desc = "A CSV, or OpenModelica's or Dymola's results, as a .pbr results file"
+group = "Paperboat"
+
+# ── Hubs (owned by paperboat; metadata lives in .paperboat/hub.toml) ──
+[[command]]
+id = "hub.list"
+name = "hub list"
+alias = ["hubs"]
+also = ["--no-counts"]
+desc = "The hubs this machine knows"
+group = "Hubs"
+
+[[command]]
+id = "hub.show"
+name = "hub show"
+args = "<hub> [--limit <n>]"
+desc = "Read-only overview of a hub: file category counts, recent modifications, and metadata"
+group = "Hubs"
+
+[[command]]
+id = "hub.new"
+name = "hub new"
+args = "<name> [--in <folder>]"
+desc = "Create a new hub folder and register it"
+group = "Hubs"
+
+[[command]]
+id = "hub.add"
+name = "hub add"
+args = "<folder>"
+desc = "Register an existing hub folder"
+group = "Hubs"
+
+[[command]]
+id = "hub.rename"
+name = "hub rename"
+args = "<hub> <name>"
+desc = "Rename a hub (the folder keeps its name)"
+group = "Hubs"
+
+[[command]]
+id = "hub.config"
+name = "hub config"
+args = "<hub> [<key> [<value>]]"
+desc = "Show or change a hub setting (author, keep, ignore)"
+group = "Hubs"
+
+[[command]]
+id = "hub.move"
+name = "hub move"
+args = "<hub> <folder>"
+desc = "Move a hub folder, or point a missing hub at its new folder"
+group = "Hubs"
+
+[[command]]
+id = "hub.history"
+name = "hub history"
+args = "<hub> [<path>]"
+desc = "Versions saved for a hub or one file in it"
+group = "Hubs"
+
+[[command]]
+id = "hub.restore"
+name = "hub restore"
+args = "<hub> <version> [<path>]"
+desc = "Restore a hub or file from a saved version"
+group = "Hubs"
+
+[[command]]
+id = "hub.remove"
+name = "hub remove"
+args = "<hub> [--dry-run] [--yes]"
+desc = "Take a hub off the list; its files stay on disk. The packages only it brought go too, on a yes"
+group = "Hubs"
 
 # ── Paperboat ──
 [[command]]
@@ -423,8 +550,8 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.launcher"
 name = "launcher"
-args = "[--page apps|stations|packages|runtimes|hubs|console] [--runtime <runtime>]"
-desc = "Open the Launcher, on a page and a runtime"
+args = "[--page apps|stations|packages|runtimes|console] [--runtime <runtime>] [--hubs]"
+desc = "Open the Launcher, on a page and a runtime, or open the Hub Manager"
 group = "Paperboat"
 
 [[command]]
@@ -436,8 +563,9 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.share"
 name = "share"
-args = "<hub folder>"
+args = "<hub folder> [--run-code]"
 desc = "Serve a shared hub on loopback with one sign-in for its apps"
+flags = ["--run-code  Guests may run code: Julia and Modelica, any code on this computer, as your user."]
 group = "Paperboat"
 
 [[command]]

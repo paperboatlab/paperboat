@@ -8,7 +8,8 @@ add_executable(paperboat_tests
   fetch_test.cpp
   index_test.cpp
   module_cache_test.cpp
-  exec_relay_test.cpp)
+  exec_relay_test.cpp
+  runtime_client_test.cpp)
 target_link_libraries(paperboat_tests PRIVATE paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
 target_include_directories(paperboat_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # a child the process tests start: a program built here, not /bin/sleep, whose environment macOS 27 hides (#541)
@@ -23,16 +24,19 @@ target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${
 add_executable(paperboat_pbr_tests pbr_test.cpp)
 target_link_libraries(paperboat_pbr_tests PRIVATE paperboat_pbr nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
-  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PBR_REGRESSIONS="${PROJECT_SOURCE_DIR}/tests/fuzz/regressions")
+  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PBR_REGRESSIONS="${PROJECT_SOURCE_DIR}/tests/fuzz/regressions"
+  PBR_IMPORT="${PROJECT_SOURCE_DIR}/tests/pbr-import")
 
 # The pbr service (src/pbrd) against the API cases, docs/pbr/conformance/api, in this process and over the socket of a
 # paperboat-pbr of its own; every read fixture through it as the library reads it alone; paperboatd starting it; the CLI.
-# "[large]" is hidden: a 300 MB file streamed with flat memory (ci.yml runs it on its own).
+# "[large]" (a 300 MB file streamed with flat memory) and "[measure]" (a one-hour run's times, of a Release build) are
+# hidden: ci.yml runs each on its own.
 add_executable(paperboat_pbr_service_tests pbr_service_test.cpp)
 target_link_libraries(paperboat_pbr_service_tests PRIVATE paperboat_pbr_service paperboat_httplib paperboat::runtime
   tomlplusplus::tomlplusplus Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_pbr_service_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
-  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>")
+  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>"
+  PBR_IMPORT="${PROJECT_SOURCE_DIR}/tests/pbr-import")
 add_dependencies(paperboat_pbr_service_tests paperboat paperboatd paperboat-pbr)
 
 # Against a real engine: tagged [podman], skipped (and reported) when podman is missing.
@@ -56,6 +60,13 @@ target_link_libraries(paperboat_cli_tests PRIVATE paperboat::runtime tomlplusplu
 target_include_directories(paperboat_cli_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/cli)
 target_compile_definitions(paperboat_cli_tests PRIVATE PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_dependencies(paperboat_cli_tests paperboat paperboat_runtimes)
+# preloaded into paperboat by a test: a folder's fsync fails, as no disk of a test machine does on request
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(paperboat_test_no_folder_sync MODULE no_folder_sync.cpp)
+  target_link_libraries(paperboat_test_no_folder_sync PRIVATE paperboat_warnings ${CMAKE_DL_LIBS})
+  add_dependencies(paperboat_cli_tests paperboat_test_no_folder_sync)
+  target_compile_definitions(paperboat_cli_tests PRIVATE PAPERBOAT_TEST_NO_FOLDER_SYNC="$<TARGET_FILE:paperboat_test_no_folder_sync>")
+endif()
 catch_discover_tests(paperboat_cli_tests)
 
 # The precompile cache through Wasmtime: only with PAPERBOAT_WASMTIME (scripts/wasmtime.sh)
@@ -66,30 +77,44 @@ if(TARGET paperboat_module_host)
 endif()
 
 # paperboat-station (pb#301) as Simplicial runs it: the test station's module and hungry's, built from the pinned SDK
-# (scripts/station_host_sdk.sh), given as PAPERBOAT_TEST_STATION_MODULE, PAPERBOAT_TEST_HUNGRY_MODULE, PAPERBOAT_TEST_NAN_MODULE and
-# PAPERBOAT_TEST_FILES_MODULE
+# (scripts/station_host_sdk.sh), the page-data station with From series blocks, and the test station as two released
+# Simplicials built it (station ABI 2, and ABI 3 before pb_page_data), given as PAPERBOAT_TEST_*_MODULE
 if(TARGET paperboat-station)
   set(PAPERBOAT_TEST_STATION_MODULE "" CACHE FILEPATH "Simplicial's test station (engine/tests/module-station) as station.wasm")
   set(PAPERBOAT_TEST_STATION_DESCRIPTOR "" CACHE FILEPATH "Simplicial's test station's descriptor.toml")
+  set(PAPERBOAT_TEST_ABI2_MODULE "" CACHE FILEPATH "Released ABI 2 module for page compatibility tests")
+  set(PAPERBOAT_TEST_ABI2_DESCRIPTOR "" CACHE FILEPATH "Released ABI 2 module descriptor")
   set(PAPERBOAT_TEST_HUNGRY_MODULE "" CACHE FILEPATH "tests/station-host/hungry as station.wasm")
   set(PAPERBOAT_TEST_NAN_MODULE "" CACHE FILEPATH "tests/station-host/nan as station.wasm")
   set(PAPERBOAT_TEST_FILES_MODULE "" CACHE FILEPATH "tests/station-host/files as station.wasm")
-  if(PAPERBOAT_TEST_STATION_MODULE AND PAPERBOAT_TEST_HUNGRY_MODULE AND PAPERBOAT_TEST_NAN_MODULE AND PAPERBOAT_TEST_FILES_MODULE)
+  set(PAPERBOAT_TEST_PAGE_DATA_MODULE "" CACHE FILEPATH "tests/station-host/page-data as station.wasm")
+  set(PAPERBOAT_TEST_ABI3_MODULE "" CACHE FILEPATH "Released ABI 3 module without page data exports")
+  set(PAPERBOAT_TEST_ABI3_DESCRIPTOR "" CACHE FILEPATH "Released ABI 3 module descriptor")
+  if(PAPERBOAT_TEST_STATION_MODULE AND PAPERBOAT_TEST_HUNGRY_MODULE AND PAPERBOAT_TEST_NAN_MODULE AND PAPERBOAT_TEST_FILES_MODULE
+     AND PAPERBOAT_TEST_PAGE_DATA_MODULE AND PAPERBOAT_TEST_ABI2_MODULE AND PAPERBOAT_TEST_ABI3_MODULE)
     # the host as a process, and its page in this process (what reaches the Records sink)
     add_executable(paperboat_station_host_tests station_host_test.cpp ${PROJECT_SOURCE_DIR}/src/station/module_page.cpp)
-    target_include_directories(paperboat_station_host_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/station)
+    # Keep the SDK's PBR headers ahead of Paperboat's newer PBR headers. The SDK links its pinned PBR library.
+    target_include_directories(paperboat_station_host_tests BEFORE PRIVATE
+      "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}" ${PROJECT_SOURCE_DIR}/src/station)
     target_link_libraries(paperboat_station_host_tests PRIVATE paperboat::runtime paperboat::module_host paperboat::core ixwebsocket::ixwebsocket
                           nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
     target_compile_definitions(paperboat_station_host_tests PRIVATE
       PAPERBOAT_STATION_BIN="$<TARGET_FILE:paperboat-station>"
       PAPERBOAT_TEST_STATION_MODULE="${PAPERBOAT_TEST_STATION_MODULE}"
       PAPERBOAT_TEST_STATION_DESCRIPTOR="${PAPERBOAT_TEST_STATION_DESCRIPTOR}"
+      PAPERBOAT_TEST_ABI2_MODULE="${PAPERBOAT_TEST_ABI2_MODULE}"
+      PAPERBOAT_TEST_ABI2_DESCRIPTOR="${PAPERBOAT_TEST_ABI2_DESCRIPTOR}"
       PAPERBOAT_TEST_HUNGRY_MODULE="${PAPERBOAT_TEST_HUNGRY_MODULE}"
       PAPERBOAT_TEST_HUNGRY_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/hungry/descriptor.toml"
       PAPERBOAT_TEST_NAN_MODULE="${PAPERBOAT_TEST_NAN_MODULE}"
       PAPERBOAT_TEST_NAN_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/nan/descriptor.toml"
       PAPERBOAT_TEST_FILES_MODULE="${PAPERBOAT_TEST_FILES_MODULE}"
-      PAPERBOAT_TEST_FILES_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/files/descriptor.toml")
+      PAPERBOAT_TEST_FILES_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/files/descriptor.toml"
+      PAPERBOAT_TEST_PAGE_DATA_MODULE="${PAPERBOAT_TEST_PAGE_DATA_MODULE}"
+      PAPERBOAT_TEST_PAGE_DATA_DESCRIPTOR="${PROJECT_SOURCE_DIR}/tests/station-host/page-data/descriptor.toml"
+      PAPERBOAT_TEST_ABI3_MODULE="${PAPERBOAT_TEST_ABI3_MODULE}"
+      PAPERBOAT_TEST_ABI3_DESCRIPTOR="${PAPERBOAT_TEST_ABI3_DESCRIPTOR}")
     add_dependencies(paperboat_station_host_tests paperboat-station)
     catch_discover_tests(paperboat_station_host_tests PROPERTIES LABELS station-host)
   endif()

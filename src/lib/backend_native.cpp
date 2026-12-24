@@ -7,7 +7,9 @@
 #include "paperboat/sandbox.hpp"
 
 #include <algorithm>
+#include <array>
 #include <csignal>
+#include <deque>
 #include <fstream>
 #include <map>
 #include <set>
@@ -73,6 +75,32 @@ void lowest_priority() {
 #endif
 }
 #endif
+
+// The last `tail` lines of a log, read from its end: never the whole of it (#201).
+std::string last_lines(const fs::path& log, std::size_t tail) {
+  std::ifstream in(log, std::ios::binary | std::ios::ate);
+  if (!in) return "";
+  // backwards a block at a time, until more line breaks are behind than lines asked for
+  std::array<char, 1 << 16> block;
+  std::streamoff from = in.tellg();
+  for (std::size_t breaks = 0; from > 0 && breaks <= tail;) {
+    const auto n = std::min(from, static_cast<std::streamoff>(block.size()));
+    from -= n;
+    in.seekg(from);
+    in.read(block.data(), n);
+    breaks += static_cast<std::size_t>(std::count(block.begin(), block.begin() + n, '\n'));
+  }
+  in.clear();
+  in.seekg(from);
+  std::deque<std::string> lines;  // a first one begun mid-line is dropped here
+  for (std::string l; std::getline(in, l);) {
+    lines.push_back(std::move(l));
+    if (lines.size() > tail) lines.pop_front();
+  }
+  std::string out;
+  for (const auto& l : lines) out += l + "\n";
+  return out;
+}
 
 class NativeBackend final : public Backend {
  public:
@@ -263,20 +291,16 @@ class NativeBackend final : public Backend {
     std::ifstream statm("/proc/" + std::to_string(rec->pid) + "/statm");
     long long size = 0, resident = 0;
     if (statm >> size >> resident) s.memory_bytes = resident * sysconf(_SC_PAGESIZE);
-    long long n = 0;
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator("/proc", ec)) {  // processes in its group
-      std::ifstream stat(e.path() / "stat");
-      std::string line;
-      if (!std::getline(stat, line)) continue;
-      const auto close = line.rfind(')');
-      if (close == std::string::npos) continue;
-      std::istringstream rest(line.substr(close + 2));
-      std::string st;
-      long long ppid = 0, pgrp = 0;
-      if (rest >> st >> ppid >> pgrp && pgrp == rec->pid) ++n;
+    // the processes of its group, found from its leader down (each thread's children), not among all of /proc (#201)
+    std::vector<int> found{rec->pid};
+    for (std::size_t i = 0; i < found.size(); ++i) {
+      std::error_code ec;
+      for (fs::directory_iterator task("/proc/" + std::to_string(found[i]) + "/task", ec), end; !ec && task != end; task.increment(ec)) {
+        std::ifstream children(task->path() / "children");
+        for (int child = 0; children >> child;) found.push_back(child);
+      }
     }
-    s.pids = n;
+    s.pids = std::ranges::count_if(found, [&](int pid) { return ::getpgid(pid) == rec->pid; });
 #else
     (void)name;
 #endif
@@ -289,13 +313,7 @@ class NativeBackend final : public Backend {
       std::lock_guard lock(mutex_);
       if (const auto it = logs_.find(name); it != logs_.end()) log = it->second;
     }
-    std::ifstream in(log);
-    std::vector<std::string> lines;
-    for (std::string l; std::getline(in, l);) lines.push_back(l);
-    std::string out;
-    for (std::size_t i = lines.size() > static_cast<std::size_t>(tail) ? lines.size() - static_cast<std::size_t>(tail) : 0; i < lines.size(); ++i)
-      out += lines[i] + "\n";
-    return out;
+    return last_lines(log, static_cast<std::size_t>(tail));
   }
 
   bool signal(const std::string& name, int sig) override {
