@@ -68,7 +68,14 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
 
 **Paid fields.** `package.entitlement` (`publisher/product`, one or a list), `package.editions`, an add-on's `edition` and `store` sources are read and checked now. They do nothing until paid packages are switched on (pb#262). A gated add-on (a store source or an edition) needs `package.entitlement`. Paperboat and every app are free to use. paperboatlab sells paid packages and services; only paperboatlab sells packages, and anyone else publishes free packages only (the open-core charter, `CHARTER.md`).
 
-**What is refused.** Paperboat refuses an unknown key (a typo, or a newer format), an unpinned source, a path that leaves the package, a range the version rule can't read, a package that depends on itself, and an add-on listed twice. The error names the key (`addon[1].source.commit: missing`). For a TOML syntax error, it names the line and column. There is no key for scripts: installing an add-on runs only the installer of the app or runtime that declares its kind.
+**What is refused.** Paperboat refuses an unpinned source, a path that leaves the package, a range the version rule can't read, a package that depends on itself, and an add-on listed twice. The error names the key (`addon[1].source.commit: missing`). For a TOML syntax error, it names the line and column. There is no key for scripts: installing an add-on runs only the installer of the app or runtime that declares its kind.
+
+**A key it doesn't know.** Opening or installing passes over it, so a manifest written for a newer Paperboat works in an older one (from 0.15.1; before, every unknown key was refused). `package check <package folder>` names it, because it can also be a typo. Two things are still refused:
+
+- a key that decides what may run or be reached, who signed it, where it comes from or what it needs (`permissions`, `network`, `mounts`, `signer`, `repo`, `paperboat`; the list is `decides()` in `src/lib/manifest.cpp`), or one a letter away from such a key (`mouts`): passing over it would drop a limit without a word;
+- any unknown key inside `source` and `plugin`.
+
+A new key that limits something gets one of those words, or its package says which Paperboat it needs (`paperboat = ">=0.16.0"`), which an older one refuses by name. An `app.toml` and a `runtime.toml` are read the same way.
 
 ## Kinds: who installs what
 
@@ -401,6 +408,8 @@ The index is the source from now on. For one release `toolkits.toml` is still sh
 
 An index's CI runs `scripts/check_index.py <index> [--base <rev>] [--paperboat <CLI>]`: every pinned git source must still be what its tag points at, and with `--base` (a pull request's base) an entry that already existed there must be unchanged: a published version is never rewritten, a new version is added. An entry may move, byte for byte, from `<version>.toml` to `<version>/paperboat-package.toml`; a version with both is refused. With `--platform <indexes.toml>` (a paperboat release's), a declared `[signing]` key must be the one that release records. Every example add-on must say its `description` and `app`, and its pinned commit (or archive) must have an `example.toml` (in its `subdir`, else at its top) whose `app` is that app (pb#296).
 
+With `--paperboat`, each entry, and each runtime add-on's `runtime.toml`, passes that CLI's `package check` too: an install passes over a key it doesn't know, so a mistyped one is found before it is published.
+
 For apps (P9, pb#261) it checks, of every package with an `app` add-on:
 
 - the package is named after its app, and the app add-on is its release's archive (`url` and `sha256`), or one per platform (a list, pb#415), each checked as below;
@@ -572,6 +581,10 @@ It then writes `<name>-<version>.pbpkg`, a gzip tarball of the folder without `.
 - past 64 MiB, more than 1000 times its compressed size.
 
 It then unpacks into `<PAPERBOAT_HOME>/cache/packages/`, makes everything there readable and writable by you (a folder stored as `0644` couldn't be entered or removed otherwise), refuses links out, and installs as it would from the folder. A copy that can't be removed afterwards is named on stderr. A file tar can't read says `isn't a package archive`, with tar's own words.
+
+## A package you make: `package check <package folder>`
+
+It reads the package's manifest, and the manifests of the apps and runtimes in its folder, and names every problem: what an install refuses, each key Paperboat doesn't know, and a `path` source that isn't there. An index's entry or a `runtime.toml` can be given too. `--json` answers `{folder, name, ok, problems, warnings}`, as `app check` does; the exit code is 1 when there is a problem.
 
 ## What a file needs: `package check`
 

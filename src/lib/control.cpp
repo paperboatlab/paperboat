@@ -1,15 +1,19 @@
 #include "paperboat/control.hpp"
 #include "posix.hpp"
+#include "text_util.hpp"
 
 #include "paperboat/backend.hpp"
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
 
+#include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <thread>
 
 #ifndef _WIN32
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
@@ -63,6 +67,28 @@ bool write_json_line(int fd, const json& j) {
 #endif
 }
 
+DaemonLock daemon_lock(const std::filesystem::path& socket) {
+  DaemonLock lock;
+#ifdef _WIN32
+  (void)socket;
+#else
+  const std::string file = socket.string() + ".lock";
+  const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return lock;
+  lock.held = ::flock(fd, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+  ::close(fd);
+  if (!lock.held) return lock;
+  // Found by the file it has open, so one of an older version too. One that only tries the lock has it open for a moment:
+  // the holder is the one that still has it at a second look.
+  const auto first = ProcessRunner::with_open(file, "paperboatd");
+  if (first.empty()) return lock;
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  for (const int pid : ProcessRunner::with_open(file, "paperboatd"))
+    if (std::ranges::find(first, pid) != first.end()) lock.pid = pid;
+#endif
+  return lock;
+}
+
 ControlClient::ControlClient(const std::filesystem::path& socket, bool autostart) : socket_(socket), autostart_(autostart) { open(); }
 
 void ControlClient::open() {
@@ -86,6 +112,10 @@ void ControlClient::open() {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     fd_ = connect_to(socket);
   }
+  if (fd_ < 0)
+    if (const int runs = daemon_lock(socket).pid)
+      throw ControlError("paperboatd runs (pid " + std::to_string(runs) + "), but no command can reach it: run `paperboat daemon stop`, then try again",
+                         "paperboat.msg.daemon-unreachable");
   if (fd_ < 0) throw ControlError("paperboatd did not start; see " + (socket.parent_path() / "paperboatd.log").string());
 #endif
 }
@@ -101,17 +131,13 @@ bool ControlClient::read_line(std::string& line) {
   (void)line;
   return false;
 #else
-  for (;;) {
-    if (const auto nl = buf_.find('\n'); nl != std::string::npos) {
-      line.assign(buf_, 0, nl);
-      buf_.erase(0, nl + 1);
-      return true;
-    }
+  while (!text::take_line(buf_, line)) {
     char chunk[16384];
     const ssize_t r = ::read(fd_, chunk, sizeof chunk);
     if (r <= 0) return false;
     buf_.append(chunk, static_cast<std::size_t>(r));
   }
+  return true;
 #endif
 }
 

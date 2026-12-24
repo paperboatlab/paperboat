@@ -306,9 +306,9 @@ group = "Packages"
 [[command]]
 id = "package.check"
 name = "package check"
-args = "--needs <json> | <hub folder>"
+args = "--needs <json> | <hub folder> | <package folder>"
 also = ["--hub"]
-desc = "What a file or a hub needs: what you have, and the install known to fit"
+desc = "What a file or a hub needs, and what is wrong with a package you make"
 group = "Packages"
 
 [[command]]

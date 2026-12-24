@@ -218,6 +218,42 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
   assert.equal(JSON.parse(execText).result.version, '0.11.0');
 });
 
+test('a server that cannot read its list of apps still names the ones it shares, and reads the list again next time', async () => {
+  let fails = 1;
+  const service = createLauncherService(
+    {
+      id: 'h1',
+      name: 'Furuta Lab',
+      base: '/h/h1',
+      ports: {malachite: 1},
+      token: 'z'.repeat(64),
+      apps: [
+        {name: 'malachite', label: 'Malachite', opens: ['md']},
+        {name: 'simplicial', label: 'Simplicial', opens: ['psf', 'pst']},
+      ],
+    },
+    {
+      runCli: async argv => {
+        if (argv[0] !== 'app') return [];
+        if (fails-- > 0) throw Error('timed out');
+        return [{name: 'malachite', label: 'Malachite', installed: {version: '0.9.0', from: ''}}];
+      },
+    },
+  );
+  const without = (await service.apps()) as {apps: Record<string, unknown>[]};
+  assert.deepEqual(
+    without.apps.map(a => [a.name, a.label, a.launchUrl, a.installed, a.runtimes]),
+    [
+      ['malachite', 'Malachite', '/h/h1/malachite/', {version: '', from: ''}, []],
+      ['simplicial', 'Simplicial', '/h/h1/simplicial/', {version: '', from: ''}, []],
+    ],
+  );
+  const read = (await service.apps()) as {apps: Record<string, unknown>[]};
+  assert.deepEqual(read.apps, [
+    {name: 'malachite', label: 'Malachite', installed: {version: '0.9.0', from: ''}, launchUrl: '/h/h1/malachite/'},
+  ]);
+});
+
 test('a guest is told which command failed, and nothing of the server it failed on', async t => {
   const base = mkdtempSync(join(tmpdir(), 'pb-share-fails-'));
   t.after(() => rmSync(base, {recursive: true, force: true}));

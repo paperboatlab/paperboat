@@ -5,11 +5,10 @@
 
 #include "paperboat/backend.hpp"
 #include "paperboat/sandbox.hpp"
+#include "text_util.hpp"
 
 #include <algorithm>
-#include <array>
 #include <csignal>
-#include <deque>
 #include <fstream>
 #include <map>
 #include <set>
@@ -75,32 +74,6 @@ void lowest_priority() {
 #endif
 }
 #endif
-
-// The last `tail` lines of a log, read from its end: never the whole of it (#201).
-std::string last_lines(const fs::path& log, std::size_t tail) {
-  std::ifstream in(log, std::ios::binary | std::ios::ate);
-  if (!in) return "";
-  // backwards a block at a time, until more line breaks are behind than lines asked for
-  std::array<char, 1 << 16> block;
-  std::streamoff from = in.tellg();
-  for (std::size_t breaks = 0; from > 0 && breaks <= tail;) {
-    const auto n = std::min(from, static_cast<std::streamoff>(block.size()));
-    from -= n;
-    in.seekg(from);
-    in.read(block.data(), n);
-    breaks += static_cast<std::size_t>(std::count(block.begin(), block.begin() + n, '\n'));
-  }
-  in.clear();
-  in.seekg(from);
-  std::deque<std::string> lines;  // a first one begun mid-line is dropped here
-  for (std::string l; std::getline(in, l);) {
-    lines.push_back(std::move(l));
-    if (lines.size() > tail) lines.pop_front();
-  }
-  std::string out;
-  for (const auto& l : lines) out += l + "\n";
-  return out;
-}
 
 class NativeBackend final : public Backend {
  public:
@@ -313,7 +286,7 @@ class NativeBackend final : public Backend {
       std::lock_guard lock(mutex_);
       if (const auto it = logs_.find(name); it != logs_.end()) log = it->second;
     }
-    return last_lines(log, static_cast<std::size_t>(tail));
+    return text::last_lines(log, static_cast<std::size_t>(tail));
   }
 
   bool signal(const std::string& name, int sig) override {

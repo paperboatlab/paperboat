@@ -181,7 +181,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
   }
   const int in = input.empty() ? -1 : filled_pipe(input);
 
-  pid_t pid = !input.empty() && in < 0 ? -1 : fork();
+  pid_t pid = !input.empty() && in < 0 ? -1 : posix::fork_in_turn();
   if (pid < 0) {
     if (in >= 0) close(in);
     close(pipe_out[0]);
@@ -379,7 +379,7 @@ int ProcessRunner::run_stream(
 int ProcessRunner::spawn_on(const std::vector<std::string>& args, int fd) {
   if (args.empty() || fd < 0) return -1;
   const Exec e(args, {});
-  const pid_t pid = fork();
+  const pid_t pid = posix::fork_in_turn();
   if (pid != 0) return pid;  // the parent: its pid, or -1
   setpgid(0, 0);
   dup2(fd, STDIN_FILENO);
@@ -406,7 +406,7 @@ int ProcessRunner::run_detached(
     fs::create_directories(log_file.parent_path(), ec);
   }
 
-  pid_t pid = fork();
+  pid_t pid = posix::fork_in_turn();
   if (pid < 0) return -1;
   if (pid > 0) {
     // Parent returns child pid
@@ -552,6 +552,44 @@ bool ours(int pid) {
 #endif
 }
 
+// The program's name, as ps has it.
+std::string name_of(int pid) {
+#ifdef __APPLE__
+  char buf[2 * MAXCOMLEN + 1] = {};
+  proc_name(pid, buf, sizeof buf);
+  return buf;
+#else
+  std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+  std::string name;
+  std::getline(comm, name);
+  return name;
+#endif
+}
+
+// Whether `pid` has this very file open, whatever its path is by now.
+bool has_open(int pid, const struct stat& file) {
+#ifdef __APPLE__
+  const int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nullptr, 0);
+  if (size <= 0) return false;
+  std::vector<proc_fdinfo> fds(static_cast<std::size_t>(size) / sizeof(proc_fdinfo) + 16);  // room for those opened meanwhile
+  const int got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds.data(), static_cast<int>(fds.size() * sizeof(proc_fdinfo)));
+  fds.resize(got > 0 ? static_cast<std::size_t>(got) / sizeof(proc_fdinfo) : 0);
+  return std::ranges::any_of(fds, [&](const proc_fdinfo& fd) {
+    vnode_fdinfo info{};
+    return fd.proc_fdtype == PROX_FDTYPE_VNODE &&
+           proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEINFO, &info, sizeof info) == static_cast<int>(sizeof info) &&
+           info.pvi.vi_stat.vst_dev == static_cast<std::uint32_t>(file.st_dev) && info.pvi.vi_stat.vst_ino == file.st_ino;
+  });
+#else
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator("/proc/" + std::to_string(pid) + "/fd", ec)) {
+    struct stat st{};
+    if (::stat(e.path().c_str(), &st) == 0 && st.st_dev == file.st_dev && st.st_ino == file.st_ino) return true;
+  }
+  return false;
+#endif
+}
+
 // A process found with a session's tag. On Linux it is held by a pidfd, so a signal never reaches another process that
 // took its pid once it ended; elsewhere (macOS, a kernel before 5.3) its pid is looked at again before each signal.
 class Tagged {
@@ -685,17 +723,17 @@ std::vector<int> ProcessRunner::in_group_under(int pgid, const fs::path& folder,
     cwd = fs::read_symlink("/proc/" + std::to_string(pid) + "/cwd", ec).string();
 #endif
     if (cwd != under && !cwd.starts_with(under + "/")) continue;
-    std::string name;
-#ifdef __APPLE__
-    char buf[2 * MAXCOMLEN + 1] = {};
-    proc_name(pid, buf, sizeof buf);
-    name = buf;
-#else
-    std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
-    std::getline(comm, name);
-#endif
-    if (std::ranges::find(keep, name) == keep.end()) out.push_back(pid);
+    if (std::ranges::find(keep, name_of(pid)) == keep.end()) out.push_back(pid);
   }
+  return out;
+}
+
+std::vector<int> ProcessRunner::with_open(const fs::path& file, std::string_view name) {
+  std::vector<int> out;
+  struct stat st{};
+  if (::stat(file.c_str(), &st) != 0) return out;
+  for (const int pid : all_pids())
+    if (pid > 1 && ours(pid) && name_of(pid) == name && has_open(pid, st)) out.push_back(pid);
   return out;
 }
 
