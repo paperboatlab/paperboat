@@ -840,9 +840,11 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
   ) as {name: string; tui: boolean}[];
   await page.keyboard.press('ControlOrMeta+k');
   const box = page.getByRole('combobox');
+  await expect(page.locator('.search-row')).toContainText(['Go to Apps', 'Hubs', 'Go to Packages', 'Documentation']); // the first steps
+  await shot('search');
   for (const c of commands.filter(x => !x.tui)) {
     await box.fill(c.name);
-    await expect(page.locator('.search-row').first(), c.name).toContainText(c.name);
+    await expect(page.locator('.search-row').first(), c.name).toContainText(c.name, {ignoreCase: true}); // Settings
   }
   // a page's name lists the page first, before the commands that begin with that word (apps: `app list`)
   for (const name of ['Apps', 'Packages', 'Runtimes', 'Console']) {
@@ -852,6 +854,10 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
   // a word only the sentence of a command has
   await box.fill('memory');
   await expect(page.locator('.search-row').first()).toContainText('runtime stats');
+  await expect(page.locator('.search-help')).toContainText('CPU, memory and processes of an instance.');
+  await box.fill('pkg'); // another word for it
+  await expect(page.locator('.search-row').first()).toContainText('package add');
+  await shot('search-word');
   await box.fill('app open');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('textbox', {name: 'Command'})).toHaveValue('app open ');
