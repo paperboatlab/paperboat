@@ -100,7 +100,7 @@ Words no command has are said as typed: `paperboat package folders` gives `no co
 | `package make <name> <file>… [--to <folder> \| --hub <hub folder>] [--license <spdx>] [--dry-run]` | Make a package from your own files: each to the kind that takes it |
 | `package pack [<folder>] [--to <folder>]` | Check a package and write it as one `.pbpkg` file to share |
 | `package search [<text>] \| julia <name> [--refresh]` | Search the Paperboat indexes (names, descriptions, and their add-ons' names and descriptions), every package without a word (`package search julia <name>`: Julia's General registry) |
-| `package check --needs <json> \| <hub folder>` | What a file or a hub needs: what you have, and the install known to fit; a range it can't read is said on its row |
+| `package check --needs <json> \| <hub folder> \| <package folder>` | What a file or a hub needs: what you have, and the install known to fit; a range it can't read is said on its row. Of a package you make: what is wrong with its manifest |
 | `package provides <kind> <symbol>` | Which packages provide a block, a module or a library |
 | `index list` | The indexes packages are found in |
 | `index add <name> <folder>\|<git url> [--key <ssh-ed25519 public key>]` | Add an index: a folder or a git repository of packages |

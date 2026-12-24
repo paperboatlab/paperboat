@@ -18,16 +18,17 @@ import {
 test('toKitHub maps none, local, and remote scopes into exact HubButton states', () => {
   const noneModel = describeHubButton(toKitHub({kind: 'none'}, 'available'));
   assert.equal(noneModel.connected, false);
-  assert.equal(noneModel.label, 'connect');
+  assert.equal(noneModel.kind, 'disconnected');
 
   const localScope: HubScope = {kind: 'local', hub: {id: 'h1', name: 'Tank Study', path: '/hubs/tank'}};
   const localModel = describeHubButton(toKitHub(localScope, 'available', false));
   assert.equal(localModel.kind, 'local');
-  assert.equal(localModel.label, 'Tank Study · local');
+  assert.equal(localModel.name, 'Tank Study');
+  assert.equal(localModel.placeLabel, 'local');
 
   // a folder that is there and has no hub settings can't be used either, and the kit says why: "isn't a hub", never "can't find the folder"
   const notHubHub = toKitHub(localScope, 'available', false, true)!;
-  assert.equal(describeHubButton(notHubHub).label, 'Tank Study · local');
+  assert.equal(describeHubButton(notHubHub).name, 'Tank Study');
   assert.equal(describeHubButton(notHubHub).missing, true);
   assert.equal(hubTrouble(notHubHub), NOT_A_HUB);
   const goneHub = toKitHub(localScope, 'available', true)!;

@@ -132,6 +132,27 @@ TEST_CASE("manifest errors name the key", "[manifest]") {
                     ContainsSubstring("mounts.ipc"));
 }
 
+TEST_CASE("a key a newer Paperboat added is passed over, and noted; one that limits something is refused", "[manifest]") {
+  const Manifest m = parse_manifest("summary = \"Small\"\n" + std::string(kMinimal) + "\n[healthcheck]\nretries = 3\n[[examples]]\nname = \"x\"\nrun = \"y\"\n");
+  CHECK(m.name == "tiny");
+  CHECK(m.unknown == std::vector<std::string>{"examples", "summary", "healthcheck.retries"});
+  CHECK(parse_manifest(kMinimal).unknown.empty());
+
+  for (const char* key : {"permissions", "permisions", "network", "netwrok", "allow-network", "allow_hosts", "allowNetwork", "net-work", "mouts", "mount", "folders",
+                          "sandbox", "signature", "singer", "signr", "SHA256", "lauch", "user", "requires", "paperbaot", "repo"}) {
+    INFO(key);
+    CHECK(decides(key));
+  }
+  for (const char* key : {"alias", "description", "actions", "types", "on", "keywords", "homepage", "screenshots", "colour", "tags", "order", "summary", "examples", "category", ""}) {
+    INFO(key);
+    CHECK_FALSE(decides(key));
+  }
+  const std::string base = "name='x'\nversion='1'\nprotocol='p'\nmodes=['exec']\n";
+  CHECK_THROWS_WITH(parse_manifest(base + "[image]\nref='r'\n[mouts]\nonly=['work']\n"), ContainsSubstring("mouts: unknown key"));
+  CHECK_THROWS_WITH(parse_manifest(base + "[image]\nref='r'\nsignr='us'\n"), ContainsSubstring("image.signr: unknown key"));
+  CHECK_THROWS_WITH(parse_manifest(base + "[native]\nrequires='x'\n[imgae]\nref='r'\n"), ContainsSubstring("imgae: unknown key"));  // else it would run natively
+}
+
 TEST_CASE("versions compare numerically and match by prefix", "[manifest]") {
   CHECK(compare_versions("1.11.6", "1.9.3") > 0);
   CHECK(compare_versions("1.11", "1.11.0") < 0);
@@ -195,6 +216,7 @@ TEST_CASE("the shipped runtimes parse and are pinned", "[catalog]") {
     INFO(m.name);
     CHECK(m.pinned());
     CHECK(m.has_mode("exec"));
+    CHECK(m.unknown.empty());  // no key of ours is a typo
     if (m.modes != std::vector<std::string>{"exec"}) CHECK_FALSE(m.native_requires.empty());  // the build image has none
   }
 }
@@ -501,7 +523,6 @@ host_env = ["LIBS"]
   CHECK(has(native, "KEPT=/state/deps/n/k"));
   spec.name = "pb-n";
   CHECK(has(make_oci_backend("podman", "/usr/bin/podman")->command(spec), "LIBS=/work/deps/libs:/work/user/libs"));
-  CHECK_THROWS_WITH(parse_manifest(text + "\n[x]\n").native_host_env.empty(), ContainsSubstring("unknown key"));
   // a name that isn't one of [env]'s is a typo: refused
   std::string typo = text;
   typo.replace(typo.find("host_env = [\"LIBS\"]"), 19, "host_env = [\"LIB\"]");

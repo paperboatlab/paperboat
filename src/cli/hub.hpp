@@ -86,8 +86,9 @@ inline void write_whole(const fs::path& file, const std::string& text) { write_f
 
 // A lock between processes: a folder made by mkdir, holding the owner's pid (Malachite's fileLock.ts, which takes the same
 // folders): one left by a process that died is taken over, never one whose owner still runs, however long it works; it is
-// waited for up to two minutes, said on stderr after two seconds, then refused (HubError, exit 1). Held again by this
-// process, it is not waited for twice; where the disk has no room for it, the work goes on without.
+// waited for up to two minutes, said on stderr after two seconds, then refused (HubError, exit 1). A dead one is removed only
+// under a second lock, `<dir>.free`, by Malachite as well. Held again by this process, it is not waited for twice; where the
+// disk has no room for it, the work goes on without.
 class DirLock {
  public:
   explicit DirLock(const fs::path& dir);
@@ -145,8 +146,18 @@ std::string example_above(const fs::path& folder);
 // 5. others : all remaining visible files
 std::string classify_category(const std::string& posix_rel);
 
-// Git-style ignore pattern matcher (matches Malachite's ignoreTest rules).
-bool is_ignored(const std::string& patterns, const std::string& posix_rel, bool is_dir = false);
+// Whether a hub's disk takes `A` and `a` for one name, as a Mac's does: its settings are there by another name, too. Git finds it out
+// the same way.
+bool folds(const fs::path& root);
+// What leaves a path out by a hub's `ignore` (Git-style patterns, Malachite's ignoreTest rules): the highest folder above it that is
+// left out, or the path itself; "" when nothing does. The patterns are read once, for any number of paths. `folding`: in either case.
+std::function<std::string(const std::string& posix_rel, bool is_dir)> left_out(const std::string& patterns, bool folding);
+// What of a hub's `ignore` Git is given for the history (info/exclude), as Malachite's gitIgnore says it. Git leaves nothing out by it
+// that `left_out` doesn't, or a file would have no versions and nothing would say so; what it misses, the history names to it. Git's
+// `?` is a byte: here a character of one byte. `[` and `\` are letters in `ignore`. What a `!` with a `?` or `**` takes back can't be
+// said by bytes, so nothing before it is given; nor, where the disk is `folding`, what one with an accent does: Git has `A` and `a`
+// as one there, but not `É` and `é`.
+std::vector<std::string> git_ignore(const std::string& patterns, bool folding);
 
 // Cloud sync client detection from folder path.
 std::string place_of(const std::string& path);
