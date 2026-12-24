@@ -63,7 +63,9 @@ export interface IndexPackage {
   publisher?: string;
   signed?: boolean;
   dependencies?: Record<string, string>;
-  addons?: {kind: string; name: string; provides: string[]; app?: string}[];
+  /** Other words for it, for a search. */
+  alias?: string[];
+  addons?: {kind: string; name: string; provides: string[]; description?: string; alias?: string[]; app?: string}[];
 }
 
 export interface PackagesChanged extends RuntimeEvent {

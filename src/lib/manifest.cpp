@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <optional>
 #include <regex>
 #include <sstream>
 
@@ -87,7 +88,45 @@ std::vector<long long> numbers(std::string_view v) {
   return out;
 }
 
+// How many characters `s` has; none when one of them isn't text: a control character, or a mark that turns the
+// direction or shows nothing (U+200B, 200E, 200F, 2028 to 202E, 2066 to 2069), which would show another text than it is.
+std::optional<std::size_t> characters(std::string_view s) {
+  std::size_t n = 0;
+  const auto at = [&](std::size_t i) { return i < s.size() ? static_cast<unsigned char>(s[i]) : 0u; };
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    const unsigned c = at(i), b = at(i + 1), d = at(i + 2);
+    if (c < 0x20 || c == 0x7f || (c == 0xc2 && b < 0xa0)) return std::nullopt;
+    if (c == 0xe2 && b == 0x80 && (d == 0x8b || d == 0x8e || d == 0x8f || (d >= 0xa8 && d <= 0xae))) return std::nullopt;
+    if (c == 0xe2 && b == 0x81 && d >= 0xa6 && d <= 0xa9) return std::nullopt;
+    n += (c & 0xc0) != 0x80;
+  }
+  return n;
+}
+
 }  // namespace
+
+std::string sentence(const std::string& said, const std::string& key, std::vector<std::string>& odd) {
+  const auto n = characters(said);
+  if (!n) return odd.push_back(key + ": not shown: it holds a line break or another character that isn't text"), "";
+  if (*n <= kSentenceLength) return said;
+  odd.push_back(key + ": " + std::to_string(*n) + " characters, and " + std::to_string(kSentenceLength) + " are shown: one short sentence");
+  std::size_t end = 0;  // the first byte of the character that goes
+  for (std::size_t seen = 0; end < said.size(); ++end)
+    if ((static_cast<unsigned char>(said[end]) & 0xc0) != 0x80 && seen++ == kSentenceLength - 1) break;
+  return said.substr(0, end) + "…";
+}
+
+std::vector<std::string> aliases(const std::vector<std::string>& said, const std::string& key, std::vector<std::string>& odd) {
+  std::vector<std::string> out;
+  for (const auto& w : said) {
+    const auto n = characters(w);
+    if (!n || w.find_first_not_of(' ') == std::string::npos) odd.push_back(key + ": a word is empty or isn't text: it doesn't count");
+    else if (*n > kAliasLength) odd.push_back(key + ": '" + w + "' is longer than " + std::to_string(kAliasLength) + " characters: it doesn't count");
+    else if (out.size() == kAliases) odd.push_back(key + ": '" + w + "' is past the first " + std::to_string(kAliases) + ": it doesn't count");
+    else out.push_back(w);
+  }
+  return out;
+}
 
 bool decides(std::string_view key) {
   static const std::vector<std::string_view> deciding = {
@@ -147,7 +186,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       m.unknown.push_back(at + std::string(k.str()));
     }
   };
-  known(&t, "", {"name", "label", "version", "protocol", "enabled", "modes", "image", "entry", "mounts", "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps", "toolkits", "cancel", "precompile"});
+  known(&t, "", {"name", "label", "description", "alias", "version", "protocol", "enabled", "modes", "image", "entry", "mounts", "env", "limits", "capabilities", "native", "packages", "healthcheck", "deps", "toolkits", "cancel", "precompile"});
   known(t["image"].as_table(), "image.", {"ref", "digest", "arch", "signer", "issuer", "cannot"});
   known(t["limits"].as_table(), "limits.", {"memory", "cpus", "pids"});
   known(t["capabilities"].as_table(), "capabilities.", {"transports", "granularities"});
@@ -157,6 +196,8 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   static const std::regex name_re("^[a-z][a-z0-9-]*$");
   if (!std::regex_match(m.name, name_re)) fail(source, "name", "lowercase letters, digits and '-', starting with a letter");
   m.label = str(t, "label", source, false, m.name);
+  m.description = sentence(str(t, "description", source, false), "description", m.odd);
+  m.alias = aliases(strings(t.get("alias"), source, "alias"), "alias", m.odd);
   m.version = str(t, "version", source, true);
   if (numbers(m.version).empty()) fail(source, "version", "must start with a number (\"1.11.6\")");
   m.protocol = str(t, "protocol", source, true);
@@ -351,6 +392,8 @@ nlohmann::json to_json(const Manifest& m) {
   return {{"id", m.id()},
           {"name", m.name},
           {"label", m.label},
+          {"description", m.description},
+          {"alias", m.alias},
           {"version", m.version},
           {"protocol", m.protocol},
           {"modes", m.modes},
