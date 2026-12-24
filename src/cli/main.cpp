@@ -2851,7 +2851,7 @@ std::vector<std::string> word_warnings(const std::vector<Findable>& rows, const 
   const auto known = names_known(own);
   for (const auto& r : rows) {
     if (!r.said) out.push_back(r.at + "description: missing: one sentence that says what it is for");
-    if (r.alias.empty()) out.push_back(r.at + "alias: missing: four to eight other words people use for it, for the search (a Paperboat up to 0.15.0 refuses a manifest with them)");
+    if (r.alias.empty()) out.push_back(r.at + "alias: missing: four to eight other words people use for it, for the search (a Paperboat before 0.16.0 refuses a manifest with them)");
     for (const auto& w : r.alias) {
       const std::string typed = as_typed(w);
       if (typed == as_typed(r.name)) continue;

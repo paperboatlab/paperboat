@@ -75,7 +75,7 @@ export interface Runtime {
   name: string;
   /** Its language as people write it ("OpenModelica" for omc), from its manifest. */
   label?: string;
-  /** What it is for, in a sentence, and other words for it, for a search; a paperboatd before 0.15.1 gives neither. */
+  /** What it is for, in a sentence, and other words for it, for a search; a paperboatd before 0.16.0 gives neither. */
   description?: string;
   alias?: string[];
   version: string;
