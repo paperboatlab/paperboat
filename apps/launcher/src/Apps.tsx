@@ -20,7 +20,7 @@ import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
 import type {Goto} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
-import {HELP, cliHelp, toast} from './docs.ts';
+import {HELP, jobFailed, toast} from './docs.ts';
 import {appIcon} from './Packages.tsx';
 import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
 import {noteRows} from './releasePage.ts';
@@ -143,8 +143,7 @@ export function Apps({
     const targetProject = scope.kind === 'local' ? scope.hub.path : '';
     const title = scope.kind === 'local' ? `${a.label} · ${scope.hub.name}` : a.label;
     const job = await reopen(client, {app: a.name, project: targetProject}, title);
-    if (job.state === 'failed')
-      return show({id, ...toast('launcher.msg.app-not-started', {app: a.label, error: job.error ?? ''}), ...cliHelp(job)});
+    if (job.state === 'failed') return show({id, ...jobFailed('launcher.msg.app-not-started', job, {app: a.label})});
     show({id, ...toast('launcher.msg.app-started', {app: a.label, url: (job.result as Session).url})});
   }
   async function again(s: Session) {
@@ -154,8 +153,7 @@ export function Apps({
       return;
     }
     const job = await reopen(client, s, s.app);
-    if (job.state === 'failed')
-      show({...toast('launcher.msg.session-not-opened', {session: s.id, error: job.error ?? ''}), ...cliHelp(job)});
+    if (job.state === 'failed') show({...jobFailed('launcher.msg.session-not-opened', job, {session: s.id})});
   }
   async function from(a: App) {
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
@@ -164,7 +162,7 @@ export function Apps({
   async function showLogs(id: string) {
     const job = await client.run(`session logs ${id}`);
     if (job.state === 'done') setLogs(job.result as {id: string; text: string});
-    else show({...toast('launcher.msg.no-logs', {error: job.error ?? ''}), ...cliHelp(job)});
+    else show({...jobFailed('launcher.msg.no-logs', job)});
   }
 
   return (

@@ -57,8 +57,8 @@ import {toKitHub, toRecentHubItems, useHubScope} from './hubScope.tsx';
 import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
 import {Packages} from './Packages.tsx';
-import {noteEvent, onDetails, type Details} from './notes.ts';
-import {HELP, docsAt, f1, toast} from './docs.ts';
+import {noteEvent} from './notes.ts';
+import {HELP, docsAt, f1, failed, toast} from './docs.ts';
 import type {MessageId} from './messages.ts';
 import {KEYS, MENUS, SEARCH_KEY, SETTINGS_KEY} from './keys.ts';
 import {FIRST_STEPS, searchItems} from './searchItems.ts';
@@ -147,7 +147,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     scope.kind === 'remote' || (scope.kind === 'local' && localHubMissing) ? undefined : (state.errors.runtimes ?? state.errors.instances);
   const daemonNote = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (daemon) daemonNote.current = show({id: daemonNote.current, ...toast('launcher.msg.daemon-silent', {error: daemon})});
+    if (daemon) daemonNote.current = show({id: daemonNote.current, ...failed('launcher.msg.daemon-silent', daemon)});
     else if (daemonNote.current !== undefined) {
       show({id: daemonNote.current, ...toast('launcher.msg.daemon-back')});
       daemonNote.current = undefined;
@@ -184,8 +184,6 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
   // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
   const seen = useRef(new WeakSet<object>());
-  const [details, setDetails] = useState<Details | null>(null); // a refusal's whole words, from its toast's Details
-  useEffect(() => onDetails(setDetails), []);
   useEffect(() => {
     for (const e of state.events)
       if (!seen.current.has(e)) seen.current.add(e), noteEvent(e, show, a => state.apps.find(x => x.name === a)?.label);
@@ -205,7 +203,14 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   }, [checked, late, show]);
 
   // what the main process says: a results file it couldn't open (electron/results.ts)
-  useEffect(() => bridge().onSay((id, values) => void show(toast(id as MessageId, values))), [show]);
+  useEffect(
+    () =>
+      bridge().onSay((id, values) => {
+        if (values.error) show({...failed(id as MessageId, values.error, values)});
+        else show({...toast(id as MessageId, values)});
+      }),
+    [show],
+  );
   // a second `paperboat launcher --page …` or `--hubs`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);
   useEffect(
@@ -484,18 +489,6 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           </HelpScope>
         )}
         {updates.dialog}
-        {details && (
-          <Dialog
-            help={HELP.details}
-            title={details.title}
-            tags={['nothing was changed']}
-            wide
-            onClose={() => setDetails(null)}
-            actions={<Key onClick={() => setDetails(null)}>Close</Key>}
-          >
-            <pre className="screen">{details.text}</pre>
-          </Dialog>
-        )}
         {shot.element}
         <Toasts toasts={toasts} onDismiss={dismiss} />
       </div>
