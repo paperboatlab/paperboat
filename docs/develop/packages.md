@@ -52,6 +52,12 @@ host     = ">=0.3.0"
 git    = "https://github.com/paperboatlab/simplicial-toolkit-control.git"
 tag    = "v0.3.0"
 commit = "2683bf8346f6ea38716ce2775d3378432722e779"
+
+[[addon.blocks]]
+type        = "kalman"
+label       = "Kalman filter"
+description = "Estimates the state from a noisy measurement."
+alias       = ["observer", "estimator"]
 ```
 
 Two complete packages to look at are in the repository, under [`tests/data/packages`](https://github.com/paperboatlab/paperboat/tree/main/tests/data/packages).
@@ -87,10 +93,24 @@ One table for each part. Kind and name together are used once in a package.
 | `provides` | What a file can ask for: types of blocks, modules, libraries |
 | `description` | One line, 500 letters at most. The search finds the package by it, before it is installed |
 | `alias` | Other words, as for the package |
+| `blocks` | [Words for single blocks](#blocks) of a toolkit |
 | `host` | The versions of the app or runtime that the part works with |
 | `optional` | With `true`, the package installs even if this part can't |
 | `app` | For an example, the app it opens in |
 | `plugin` | A toolkit that is built already, so that nobody needs a compiler: `{ url = "…", sha256 = "…" }`, one file for all systems |
+
+### blocks
+
+A block is found by its type, such as `lqr`. People often look for another word, so a toolkit can describe its blocks, each in an `[[addon.blocks]]` table:
+
+| Key | What it is |
+| --- | --- |
+| `type` | The block, as it stands in `provides` |
+| `label` | Its name as the search shows it |
+| `description` | One sentence on what it does |
+| `alias` | Other words, as for the package |
+
+`package search` and the search of every app look through these words. Words for a block that isn't in `provides` don't count, and `package check` says so.
 
 ### source
 
@@ -134,7 +154,7 @@ A key that Paperboat doesn't know is passed over, so that a package made for a n
 - one that sounds as if it limits something or says who made it, such as `network`, `mounts`, `permissions` or `signer`, or is a letter away from it: passing over it could drop a limit without a word;
 - any unknown key in `source` and `plugin`.
 
-Versions up to 0.15.0 refuse every key they don't know. If your package must install there, leave out `alias`.
+Versions up to 0.15.0 refuse every key they don't know. If your package must install there, leave out `alias` and `[[addon.blocks]]`.
 
 ## Kinds: who installs what
 

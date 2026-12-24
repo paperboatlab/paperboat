@@ -18,8 +18,8 @@ class History {
 
   // The versions, newest first: the whole hub, or one file or folder (then in its own words: Edited, Added…).
   json versions(const std::string& rel = "", int limit = 200);
-  // A file or folder (or the whole hub, rel "") as it was in a version; the version before is kept too. Each file is written
-  // whole or stays as it was. Returns the id of the version the restore made, "" when it changed nothing.
+  // A file or folder (or the whole hub, rel "") as it was in a version; the version before is kept too, after those of who wrote
+  // in a hub that a Malachite shares. Each file is written whole or stays as it was. Returns the id of the version the restore made, "" when it changed nothing.
   std::string restore(const std::string& id, const std::string& rel = "");
   // The temporary files a restore to `id` that was stopped (process `pid`) left in the hub: each goes when it holds nothing but
   // the first bytes of the version's file.

@@ -66,7 +66,7 @@ $ paperboat package check ~/new/my-blocks
 - keys that Paperboat doesn't know, which are often typos,
 - a `path` that isn't there.
 
-These are problems, and the exit code is 1. It also warns, without failing, about what makes the package hard to find: no `description`, no `alias`, a word that is too long to count, or one that is the name of something else. `--json` gives `{folder, name, ok, problems, warnings}`.
+These are problems, and the exit code is 1. It also warns, without failing, about what makes the package hard to find: no `description`, no `alias`, blocks of a toolkit [without words](packages.md#blocks), a word that is too long to count, or one that is the name of something else. `--json` gives `{folder, name, ok, problems, warnings}`.
 
 After a change, raise the version and run `paperboat package update`: a package that came from a folder is updated from there.
 

@@ -162,6 +162,8 @@ jobs:
           # main.cjs loads from the asar. The container has neither user namespaces nor CAP_SYS_ADMIN, so no
           # sandbox can start there (a desktop has them); Chromium wants --no-sandbox, as root anyway.
           [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # the CLI's version (pb#145)
+          # and it is never Node, whatever the environment asks (Electron's fuses, electron-builder.cjs, #205)
+          [ "$(ELECTRON_RUN_AS_NODE=1 paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]
       # as a person updates: the newest release's three packages, then these over them in one go, since a Launcher requires
       # the CLI of its own version (pb#956)
       - name: install over the newest release's
@@ -304,6 +306,7 @@ jobs:
           test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
           dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -qE '(^|, )libgbm1(,|$)'  # and its GBM (QA of 0.6.0, NC1)
           [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # --no-sandbox: as rpm-launcher-x64's
+          [ "$(ELECTRON_RUN_AS_NODE=1 paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # never Node (#205)
       - name: install over the newest release's  # as rpm-launcher-x64's
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -445,6 +448,7 @@ jobs:
           codesign --verify --deep /Applications/paperboat-launcher.app
           [ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' /Applications/paperboat-launcher.app/Contents/Info.plist)" = 14.0 ]  # the CLI's (pb#641)
           [ "$(/Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher --version)" = "$(/usr/local/bin/paperboat --version | sed 's/^paperboat //')" ]
+          [ "$(ELECTRON_RUN_AS_NODE=1 /Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher --version)" = "$(/usr/local/bin/paperboat --version | sed 's/^paperboat //')" ]  # never Node (#205)
       - name: opened with launchd's PATH (from Finder), it reaches the CLI in /usr/local/bin
         run: |
           env -i HOME="$HOME" /Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher >"$RUNNER_TEMP/launcher.log" 2>&1 & pid=$!

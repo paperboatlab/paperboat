@@ -81,7 +81,7 @@ An app that no index has is known from `apps.toml`, which comes with Paperboat a
 
 ## What a search finds
 
-`package search` looks for the text in names, labels, descriptions, the other words under `alias`, and in what the parts provide. `package provides toolkit kalman` names the package that has the block `kalman`.
+`package search` looks for the text in names, labels, descriptions, the other words under `alias`, in what the parts provide and in the [words of single blocks](packages.md#blocks). `package provides toolkit kalman` names the package that has the block `kalman`.
 
 `paperboat list --json` gives everything in one array, for the search of an app. It reads only what is on the computer:
 
@@ -96,6 +96,8 @@ An app that no index has is known from `apps.toml`, which comes with Paperboat a
 | `from` | `paperboat`, `hub` or `yours` |
 
 A package with a single part is one row. What has no build for this computer isn't in the list. When the list changes, `paperboatd` tells the open apps with `list.changed`.
+
+With `--guest <hub folder>`, the list has only what a guest of that shared hub may be told of: what comes with Paperboat or from its own index, and what the hub's own packages bring. Packages from a folder, a file, another index or another hub belong to the person who shares, and are left out. The rows then have no `from`. An empty folder stands for a share without a hub.
 
 ## Check an index
 

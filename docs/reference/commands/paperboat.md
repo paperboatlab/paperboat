@@ -108,7 +108,7 @@ paperboatd 0.15.1 keeps running: 4 runtimes run in it
 Lists everything that a search in Paperboat can find: apps and what they can do, packages and what they bring, runtimes and examples. It reads what is on your computer and never asks the network.
 
 ```sh
-paperboat list
+paperboat list [--guest <hub folder>]
 ```
 
 ```text
@@ -121,7 +121,7 @@ kalman        block    (install control)
 …
 ```
 
-With `--json`, each entry has an `id` that never changes, a `label`, a `description`, and whether it is `installed`.
+With `--json`, each entry has an `id` that never changes, a `label`, a `description`, and whether it is `installed`. With `--guest`, it leaves out what a guest of that [[guides/hubs/share|shared hub]] isn't told of, such as your own packages.
 
 ## help
 

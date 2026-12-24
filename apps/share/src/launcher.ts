@@ -243,7 +243,7 @@ export function createLauncherService(
   /** The CLI's answer, or null when it gave none. */
   const ask = (argv: string[]) => runCli(argv).catch(() => null);
   /** What a guest may know now, read again for every answer: a package may have come or gone. */
-  const known = async () => guestAnswers(await ask(['list']), hub.apps, provider.root);
+  const known = async () => guestAnswers(await ask(['list', '--guest', provider.root ?? '']), hub.apps, provider.root);
 
   return {
     async overview(_sessionHeaders: Record<string, string>) {
@@ -329,7 +329,7 @@ export function createLauncherService(
     },
 
     async list() {
-      return scrub({rows: (await known()).list});
+      return scrub({rows: (await known()).list()});
     },
 
     async runtimes() {

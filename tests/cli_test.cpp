@@ -1119,6 +1119,13 @@ TEST_CASE("app check and package check name what has no sentence, no other words
   CHECK(package("description = \"A kit.\"\nalias = [\"tools\"]\n", one + "description = \"The first.\"\nalias = [\"two\"]\n" + two) ==
         std::vector<std::string>{"addon[0].alias: 'two' is the name of another one here, two: who types it looks for that", "addon[1].description: " + sentence, "addon[1].alias: " + words});
 
+  // a toolkit's blocks, which the search finds each by itself: those without words on one line, then what is missing of the others
+  const std::string kit = "[[addon]]\nkind = \"toolkit\"\nname = \"one\"\nprovides = [\"kalman\", \"pid\", \"lqr\"]\nsource = { path = \"a\" }\n", good = "description = \"A kit.\"\nalias = [\"tools\"]\n",
+                    pid = "[[addon.blocks]]\ntype = \"pid\"\ndescription = \"Follows a value.\"\nalias = [\"controller\"]\n", kalman = "[[addon.blocks]]\ntype = \"kalman\"\n";
+  CHECK(package(good, kit + pid) == std::vector<std::string>{"addon[0].blocks: " + sentence + ", of kalman, lqr (a Paperboat up to 0.15.0 refuses a manifest with [[addon.blocks]])"});
+  CHECK(package(good, kit + pid + kalman + "label = \"Kalman filter\"\nalias = [\"pid\"]\n[[addon.blocks]]\ntype = \"lqr\"\ndescription = \"Weighs effort.\"\n") ==
+        std::vector<std::string>{"addon[0].blocks.kalman.description: " + sentence, "addon[0].blocks.kalman.alias: 'pid' is the name of another one here, pid: who types it looks for that", "addon[0].blocks.lqr.alias: " + words});
+
   // a runtime's manifest
   const fs::path rt = kHome / "tiny.runtime.toml";
   std::ofstream(rt) << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\nalias = [\"julia\"]\n[native]\nrequires = \"sh\"\n";
@@ -8209,6 +8216,87 @@ TEST_CASE("hub history waits for the lock Malachite's History holds, and takes o
   CHECK_FALSE(fs::exists(lock));
 }
 
+// Who wrote what in a shared hub is known to the Malachite that shares it alone: a restore has it make their versions first
+// (malachite#687). A stand-in for its server, which says where it is beside the hub's history (Malachite's server/sharing.ts).
+TEST_CASE("hub restore comes after the versions of who wrote in a shared hub, and a server that was killed doesn't hold it up", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("shared");
+  put(h.dir / "a.md", "one\n");
+  put(h.dir / "b.md", "old\n");
+  const std::string v1 = save_version(h, "One");
+  put(h.dir / "b.md", "new\n");
+  save_version(h, "Two");
+
+  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  REQUIRE(listener >= 0);
+  REQUIRE(::fcntl(listener, F_SETFD, FD_CLOEXEC) == 0);
+  sockaddr_in at{};
+  at.sin_family = AF_INET, at.sin_addr.s_addr = htonl(INADDR_LOOPBACK), at.sin_port = 0;
+  REQUIRE(::bind(listener, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0);
+  REQUIRE(::listen(listener, 4) == 0);
+  socklen_t len = sizeof at;
+  REQUIRE(::getsockname(listener, reinterpret_cast<sockaddr*>(&at), &len) == 0);
+  const fs::path file = kHome / "hubs" / h.id / "sharing.json";
+  const auto says = [&](long pid, const fs::path& root) {
+    put(file, json{{"pid", pid}, {"port", ntohs(at.sin_port)}, {"root", root.string()}, {"key", "a-key"}}.dump());
+  };
+  const auto asked = [&](int ms) {
+    pollfd ready{listener, POLLIN, 0};
+    return ::poll(&ready, 1, ms) == 1;
+  };
+  const auto what = [&](std::size_t i) { return versions_of(h)[i]["what"].get<std::string>(); };
+
+  // the server makes the version of who wrote, and answers: the restore's own come after
+  put(h.dir / "a.md", "one by Ada\n");
+  says(static_cast<long>(::getpid()), fs::canonical(h.dir));
+  auto restored = std::async(std::launch::async, [&] { return cli({"hub", "restore", h.id, v1, "b.md"}); });
+  const bool came = asked(20000);
+  std::string request;
+  if (came) {
+    const int fd = ::accept(listener, nullptr, nullptr);
+    char chunk[4096];
+    while (request.find("\r\n\r\n") == std::string::npos) {
+      const ssize_t n = ::read(fd, chunk, sizeof chunk);
+      if (n <= 0) break;
+      request.append(chunk, static_cast<std::size_t>(n));
+    }
+    save_version(h, "Edited by Ada");
+    CHECK(slurp(h.dir / "b.md") == "new\n");  // nothing is written before
+    const std::string answer = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"made\":true}";
+    CHECK(::write(fd, answer.data(), answer.size()) == static_cast<ssize_t>(answer.size()));
+    ::close(fd);
+  }
+  const auto r = restored.get();
+  INFO(r.stderr_text);
+  REQUIRE(came);
+  CHECK_THAT(request, StartsWith("POST /api/versions/checkpoint HTTP/1.1\r\n"));
+  CHECK_THAT(request, ContainsSubstring("x-paperboat-versions: a-key\r\n"));
+  REQUIRE(r.ok());
+  CHECK(slurp(h.dir / "b.md") == "old\n");
+  REQUIRE(versions_of(h).size() == 4);  // no "Before a restore": everything is in a version already
+  CHECK_THAT(what(0), StartsWith("Restored b.md from "));
+  CHECK(what(1) == "Edited by Ada");
+
+  // a server that shares a copy of the hub, or was killed, isn't asked
+  const auto gone = ProcessRunner::run_sync({"sh", "-c", "echo $$"});
+  REQUIRE(gone.ok());
+  for (const bool copy : {true, false}) {
+    copy ? says(static_cast<long>(::getpid()), fs::canonical(h.base)) : says(std::stol(gone.stdout_text), fs::canonical(h.dir));
+    put(h.dir / "b.md", copy ? "newer\n" : "newest\n");
+    REQUIRE(cli({"hub", "restore", h.id, v1, "b.md"}).ok());
+    CHECK_FALSE(asked(0));
+    CHECK(what(1) == "Before a restore");
+  }
+  // its number is another program's by now, and nobody listens there: the restore goes on
+  ::close(listener);
+  says(static_cast<long>(::getpid()), fs::canonical(h.dir));
+  put(h.dir / "b.md", "again\n");
+  CHECK(cli({"hub", "restore", h.id, v1, "b.md"}).ok());
+  CHECK(what(1) == "Before a restore");
+  put(file, "not json");
+  CHECK(cli({"hub", "restore", h.id, v1, "a.md"}).ok());
+}
+
 TEST_CASE("the lists of hubs and of trusted hubs keep every entry when commands run at once", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const fs::path base = kHome / "hub-safe-at-once";
@@ -12567,6 +12655,8 @@ const std::string kCommit = "0123456789abcdef0123456789abcdef01234567";
 std::string git_addon(const std::string& kind, const std::string& name, const std::string& more = "") {
   return "[[addon]]\nkind = \"" + kind + "\"\nname = \"" + name + "\"\n" + more + "source = { git = \"https://example.org/x.git\", tag = \"v1.0.0\", commit = \"" + kCommit + "\" }\n";
 }
+// after its add-on, whose `provides` has the type
+const std::string kKalmanWords = "[[addon.blocks]]\ntype = \"kalman\"\nlabel = \"Kalman filter\"\ndescription = \"Estimates a state from what is measured.\"\nalias = [\"observer\"]\n";
 void list_entry(const fs::path& index, const std::string& name, const std::string& version, const std::string& addons, const std::string& words = "") {
   put(index / "packages" / name / (version + ".toml"), "paperboat-package = 1\n[package]\nname = \"" + name + "\"\nversion = \"" + version + "\"\n" + words + addons);
 }
@@ -12604,7 +12694,7 @@ TEST_CASE("paperboat list: what the indexes have and isn't installed, each thing
       "[[actions]]\nid = \"check\"\nlabel = \"Check\"\ntypes = [\"sol\", \"@hub\"]\n"
       "[[actions]]\nid = \"card\"\nlabel = \"Card\"\ntypes = [\"sol\"]\nwhere = [\"card\"]\n");
   list_entry(own, "kit", "1.0.0", git_addon("toolkit", "old", "provides = [\"gone\"]\n"));
-  list_entry(own, "kit", "1.1.0", git_addon("toolkit", "arm", "provides = [\"kalman\", \"lqr\"]\n") + git_addon("later-kind", "leg", "description = \"Two legs.\"\nalias = [\"walk\"]\n") + git_addon("example", "hello", "description = \"Says hello.\"\napp = \"solid\"\n"));
+  list_entry(own, "kit", "1.1.0", git_addon("toolkit", "arm", "provides = [\"kalman\", \"lqr\"]\n") + kKalmanWords + git_addon("later-kind", "leg", "description = \"Two legs.\"\nalias = [\"walk\"]\n") + git_addon("example", "hello", "description = \"Says hello.\"\napp = \"solid\"\n"));
   list_entry(own, "filters", "1.0.0", git_addon("toolkit", "bayes", "description = \"The best estimate.\"\nalias = [\"sensor fusion\"]\nprovides = [\"kalman\"]\n"), "label = \"Filters\"\nalias = [\"tracking\"]\n");
   list_entry(own, "rust-rt", "1.0.0", git_addon("runtime", "rust", "alias = [\"cargo\"]\n"), "label = \"Rust\"\ndescription = \"Rust code in notes.\"\n");
   list_entry(own, "carts", "1.0.0", git_addon("example", "pole"));
@@ -12630,6 +12720,17 @@ TEST_CASE("paperboat list: what the indexes have and isn't installed, each thing
   CHECK(row_of(rows, "runtime:rust")["description"] == "Rust code in notes.");
   CHECK(row_of(rows, "example:kit/hello")["app"] == "solid");
   CHECK(row_of(rows, "block:kit/kalman")["package"] == "kit");
+  CHECK(row_of(rows, "block:kit/kalman")["label"] == "Kalman filter");  // in its words, one without them by its type
+  CHECK(row_of(rows, "block:kit/kalman")["description"] == "Estimates a state from what is measured.");
+  CHECK(row_of(rows, "block:kit/kalman")["alias"] == json::array({"observer"}));
+  CHECK(row_of(rows, "block:kit/lqr")["label"] == "lqr");
+  CHECK(row_of(rows, "block:filters/kalman")["label"] == "kalman");
+  for (const char* word : {"kalman filter", "from what is measured", "OBSERVER"}) {  // and `package search` finds its package by them
+    INFO(word);
+    const json found = json::parse(cli({"package", "search", word, "--json"}, data).stdout_text);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0]["name"] == "kit");
+  }
   CHECK(row_of(rows, "package:kit")["from"] == "paperboat");
   CHECK(row_of(rows, "package:bench")["from"] == "yours");  // an index you added
   const auto said = cli({"list"}, data);
@@ -12663,7 +12764,7 @@ TEST_CASE("paperboat list: what is installed, by its own manifest: in no index, 
   keep_kit("grip", "1.0.0");
   REQUIRE(cli({"package", "install", "grip"}, data).ok());
   list_entry(own, "grip", "2.0.0", git_addon("toolkit", "newer", "provides = [\"tomorrow\"]\n"), "label = \"Grip 2\"\n");
-  const fs::path lab = package_folder("lab", kKit + kRuntime + kWaits + example_addon("pole") + "[[addon]]\nkind = \"toolkit\"\nname = \"blocks\"\nprovides = [\"sum\"]\nsource = { path = \"kits/kit-a\" }\n",
+  const fs::path lab = package_folder("lab", kKit + kRuntime + kWaits + example_addon("pole") + "[[addon]]\nkind = \"toolkit\"\nname = \"blocks\"\nprovides = [\"sum\"]\nsource = { path = \"kits/kit-a\" }\n[[addon.blocks]]\ntype = \"sum\"\nlabel = \"Sum of signals\"\n",
                                       "label = \"The lab's\"\nalias = [\"bench\"]\n");
   example_in(lab, "pole", "Pole on a cart");
   auto r = cli({"package", "install", "--from", lab.string()}, data);
@@ -12688,6 +12789,7 @@ TEST_CASE("paperboat list: what is installed, by its own manifest: in no index, 
   CHECK(row_of(rows, "demo-kit:lab/kit-a")["installed"] == true);
   CHECK(row_of(rows, "later-kind:lab/waits")["installed"] == false);  // nothing here takes its kind yet
   CHECK(row_of(rows, "block:lab/sum")["installed"] == false);
+  CHECK(row_of(rows, "block:lab/sum")["label"] == "Sum of signals");  // from the manifest that was kept with it
   const json pole = row_of(rows, "example:lab/pole");
   CHECK(pole["label"] == "Pole on a cart");
   CHECK(pole["app"] == "simplicial");
@@ -12707,6 +12809,72 @@ TEST_CASE("paperboat list: what is installed, by its own manifest: in no index, 
   const json after = rows_of(data);
   for (const auto& x : after) CHECK(x.value("package", "") != "lab");
   CHECK(row_of(after, "package:rig")["label"] == "rig");
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("paperboat list --guest: what somebody who works in a shared hub may be told of", "[cli][list]") {
+  fs::remove_all(kHome);
+  handler_app("demo-kit");
+  const fs::path own = index_folder("own"), mine = index_folder("mine"), data = list_data(own);
+  kit_entry(own, "grip", "1.0.0");  // installed from Paperboat's index; the next two are only in an index
+  list_entry(own, "arm", "1.0.0", git_addon("toolkit", "arm", "provides = [\"lqr\"]\n"));
+  list_entry(mine, "bench", "1.0.0", git_addon("toolkit", "bench"));
+  list_entry(own, "sums", "1.0.0", git_addon("toolkit", "blocks", "provides = [\"add\"]\n"));  // brings what the host has of their own
+  keep_kit("grip", "1.0.0");
+  REQUIRE(cli({"index", "add", "mine", mine.string()}, data).ok());
+  REQUIRE(cli({"package", "install", "grip"}, data).ok());
+  const fs::path lab = package_folder("lab", kKit + kRuntime + example_addon("pole") + "[[addon]]\nkind = \"toolkit\"\nname = \"blocks\"\nprovides = [\"sum\"]\nsource = { path = \"kits/kit-a\" }\n");
+  example_in(lab, "pole", "Pole on a cart");
+  REQUIRE(cli({"package", "install", "--from", lab.string()}, data).ok());
+  const auto shared = [&](const std::string& folder, const std::string& name) {
+    const fs::path hub = a_hub(folder), pkg = hub / "packages" / name;
+    put(pkg / "paperboat-package.toml", "paperboat-package = 1\n[package]\nname = \"" + name + "\"\nversion = \"1.0.0\"\n" + example_addon("rail"));
+    example_in(pkg, "rail", "Rail");
+    const auto r = cli({"package", "install", "--from", pkg.string(), "--hub", hub.string()}, data);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return hub;
+  };
+  const fs::path hub = shared("hub-a", "rig"), other = shared("hub-b", "rope");
+  const auto told = [&](const std::string& folder) {
+    const auto r = cli({"list", "--guest", folder, "--json"}, data);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+
+  const json all = rows_of(data), rows = told(hub.string());
+  const std::set<std::string> host = ids_of(all), everyones = {"package:grip", "package:arm", "block:arm/lqr"};
+  for (const char* id : {"runtime:tinyrt", "demo-kit:lab/kit-a", "block:lab/sum", "example:lab/pole", "package:bench", "example:rig/rail", "example:rope/rail", "package:sums", "block:sums/add"}) {
+    INFO(id);
+    CHECK_FALSE(row_of(all, id).is_null());
+  }
+  const auto and_of = [&](std::set<std::string> more) { return more.insert(everyones.begin(), everyones.end()), more; };
+  CHECK(ids_of(rows) == and_of({"example:rig/rail"}));
+  CHECK(ids_of(told(other.string())) == and_of({"example:rope/rail"}));
+  CHECK(ids_of(told("")) == everyones);  // a share of no hub
+  CHECK(row_of(rows, "runtime:tinyrt").is_null());
+  CHECK_FALSE(row_of(rows, "runtime:python").is_null());
+  CHECK(row_of(rows, "package:arm")["installed"] == false);
+  // as the host's own row, without where it is from
+  for (const json& row : rows) {
+    json its = row_of(all, row["id"].get<std::string>());
+    CHECK(its.erase("from") == 1);
+    its.erase("hub");
+    CHECK(row == its);
+  }
+  for (const std::string& word : {kHome.string(), fs::canonical(kHome).string(), std::string("\"lab\""), std::string("lab/"), std::string("tinyrt"), std::string("bench")}) {
+    INFO(word);
+    CHECK(rows.dump().find(word) == std::string::npos);
+  }
+  // the hub reached through a link, as a Mac's folder for temporary files is
+  fs::create_directory_symlink(hub, kHome / "linked");
+  CHECK(told((kHome / "linked").string()) == rows);
+
+  const auto gone = cli({"list", "--guest", (kHome / "gone").string(), "--json"}, data);
+  CHECK(gone.exit_code == 2);
+  CHECK(gone.stdout_text.find("package:grip") == std::string::npos);
+  for (const char* name : {"lab", "rig", "rope"}) REQUIRE(cli({"package", "remove", name}, data).ok());  // their examples are read-only
   fs::remove_all(kHome);
 }
 
