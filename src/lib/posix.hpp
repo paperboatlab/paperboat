@@ -3,7 +3,9 @@
 #ifndef _WIN32
 
 #include <fcntl.h>
+#include <optional>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifndef MSG_NOSIGNAL
@@ -62,6 +64,25 @@ inline int pipe_cloexec(int fds[2]) {
 #else
   return ::pipe2(fds, O_CLOEXEC);
 #endif
+}
+
+// Which file is at a path, to tell a socket this process bound from one another process has since put there. Asked while
+// the bound socket is open: until then its inode is given to no other file.
+struct FileId {
+  dev_t dev = 0;
+  ino_t ino = 0;
+  bool operator==(const FileId&) const = default;
+};
+inline std::optional<FileId> file_id(const char* path) {
+  struct stat st{};
+  if (::lstat(path, &st) != 0) return std::nullopt;
+  return FileId{st.st_dev, st.st_ino};
+}
+
+// Removes the socket this process bound at `path`, and never another's: its folder can go while it serves (the last
+// logout takes /run/user/<id>, a Mac cleans its temporary folder), and the next daemon then binds the same path.
+inline void unlink_own(const char* path, const std::optional<FileId>& own) {
+  if (own && file_id(path) == own) ::unlink(path);
 }
 
 }  // namespace paperboat::posix
