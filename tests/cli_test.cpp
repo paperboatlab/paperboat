@@ -8608,6 +8608,10 @@ TEST_CASE("an update killed while the old version is half removed is finished an
   CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall c"));
   CHECK(record("b")["owner"] == "loose");
   CHECK(record("c").is_null());
+  // doctor says the cut-short update, not also that the package lacks what the update had taken out (pb#360)
+  const std::string said = cli({"package", "doctor", "--json"}).stdout_text;
+  CHECK_THAT(said, ContainsSubstring("rk2"));
+  CHECK_THAT(said, !ContainsSubstring("which isn't recorded as its"));
 
   const auto r = cli({"package", "list", "--json"});
   INFO(r.stderr_text);
