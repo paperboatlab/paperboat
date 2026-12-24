@@ -53,7 +53,8 @@ interface HubInfo {
   id: string;
   path: string;
   shown: string;
-  place: HubPlace;
+  /** On this computer, a cloud folder's too: a remote hub is never in the list. */
+  place: Exclude<HubPlace, 'remote'>;
   name: string;
   /** The hub can't be used (what every app reads): its folder is gone, or it is there and `notHub` or `problem` say why. */
   missing?: boolean;
@@ -91,7 +92,7 @@ type RemoteProbe = {connectivity: HubConnectivity; authRequired: boolean; error?
 /** The folder is gone: `missing` without what says it is there (notHub, problem). */
 const gone = (h: HubInfo) => Boolean(h.missing && !h.notHub && !h.problem);
 /** The kit's Hub, with why it can't be used: the kit says it (hubTrouble), "isn't a hub" or the problem before "can't find the folder". */
-const kit = (h: HubInfo): KitHub => ({
+const kit = (h: HubInfo): KitHub & Pick<HubInfo, 'place'> => ({
   id: h.id,
   name: h.name,
   place: h.place,
@@ -479,7 +480,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
       : (remoteProbes[r.url] ?? {connectivity: 'available', authRequired: false});
 
   const totalCount = (list?.length ?? 0) + savedRemoteHubs.length;
-  const mark = <Icon name="hub" size={18} />;
+  const mark = <Icon name="hub" />;
 
   return (
     <div className="hubs-ws" ref={frame}>
