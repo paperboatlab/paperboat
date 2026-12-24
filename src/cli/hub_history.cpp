@@ -3,6 +3,8 @@
 // Git is never let into a folder of the hub that is a repository of its own (Malachite's server/git.ts).
 #include "hub_history.hpp"
 
+#include "../lib/text_util.hpp"
+
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
 
@@ -42,12 +44,7 @@ constexpr const char* kAttributes = "* !text !eol !crlf !ident !working-tree-enc
 constexpr const char* kEmptyTree1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 constexpr const char* kEmptyTree256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
 
-std::string trim(std::string s) {
-  const auto not_space = [](unsigned char c) { return !std::isspace(c); };
-  s.erase(s.begin(), std::ranges::find_if(s, not_space));
-  s.erase(std::ranges::find_if(s.rbegin(), s.rend(), not_space).base(), s.end());
-  return s;
-}
+using text::trim;
 
 std::vector<std::string> split(const std::string& s, char sep) {
   std::vector<std::string> out;
@@ -376,26 +373,26 @@ History::Run History::exec(const std::vector<std::string>& args, const std::vect
     cmd = {program_};
   }
   cmd.insert(cmd.end(), args.begin(), args.end());
-  const auto r = ProcessRunner::run_sync(cmd, root_, e);  // no time limit: a first version of a big hub takes what it takes
+  auto r = ProcessRunner::run_sync(cmd, root_, e);  // no time limit: a first version of a big hub takes what it takes
   if (input) {
     std::error_code ec;
     fs::remove(stdin_file, ec);
   }
-  return {r.exit_code, r.stdout_text, r.stderr_text};
+  return {r.exit_code, std::move(r.stdout_text), std::move(r.stderr_text)};  // it may be a whole file: moved, never held twice
 }
 
 std::string History::git(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env) const {
   DirLock lock(lock_dir_);
-  const Run r = exec(args, env, nullptr);
+  Run r = exec(args, env, nullptr);
   if (r.code != 0) throw_git(r.code, r.err);
-  return r.out;
+  return std::move(r.out);
 }
 
 std::string History::batch(const std::vector<std::string>& args, const std::string& input) const {
   DirLock lock(lock_dir_);
-  const Run r = exec(args, {}, &input);
+  Run r = exec(args, {}, &input);
   if (r.code != 0) throw_git(r.code, r.err);
-  return r.out;
+  return std::move(r.out);
 }
 
 bool History::has_head() const {
@@ -676,10 +673,16 @@ void History::checkout(const std::string& id, const std::string& under) const {
     for (const auto& f : part) input += (filters ? f.sha + " " + f.rel : f.sha) + "\n";
     std::vector<std::string> args = {"cat-file", "--buffer", "--batch=" + mark.substr(0, mark.size() - 1)};
     if (filters) args.emplace_back("--filters");
-    const std::string out = batch(args, input);
+    std::string out = batch(args, input);
     for (std::size_t at = out.find(mark); at != std::string::npos;) {
       const std::size_t start = at + mark.size(), next = out.find(mark, start);
-      parts.push_back(out.substr(start, (next == std::string::npos ? out.size() : next) - 1 - start));  // the line break Git puts after each
+      if (next == std::string::npos) {  // the last one, which a big file always is, is cut out where it is: no second copy of it
+        out.pop_back();                 // the line break Git puts after each
+        out.erase(0, start);
+        parts.push_back(std::move(out));
+        break;
+      }
+      parts.push_back(out.substr(start, next - 1 - start));
       at = next;
     }
     if (parts.size() != part.size()) throw HubError("a file of the version is missing", 1);
@@ -744,9 +747,9 @@ void History::checkout(const std::string& id, const std::string& under) const {
     std::size_t pi = 0, li = 0;
     for (const auto& f : part) {
       std::string data;
-      if (f.mode == "120000") data = link_bytes[li++];
+      if (f.mode == "120000") data = std::move(link_bytes[li++]);
       else if (f.rel.find('\n') != std::string::npos) data = git({"cat-file", "--filters", "--path=" + f.rel, f.sha});
-      else data = plain_bytes[pi++];
+      else data = std::move(plain_bytes[pi++]);
       write(f, f.mode == "120000" ? std::move(data) : from_pointer(git_dir_, std::move(data)));
     }
   }

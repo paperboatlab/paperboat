@@ -1,5 +1,6 @@
 #include "paperboat/control.hpp"
 #include "posix.hpp"
+#include "text_util.hpp"
 
 #include "paperboat/backend.hpp"
 #include "paperboat/paths.hpp"
@@ -130,17 +131,13 @@ bool ControlClient::read_line(std::string& line) {
   (void)line;
   return false;
 #else
-  for (;;) {
-    if (const auto nl = buf_.find('\n'); nl != std::string::npos) {
-      line.assign(buf_, 0, nl);
-      buf_.erase(0, nl + 1);
-      return true;
-    }
+  while (!text::take_line(buf_, line)) {
     char chunk[16384];
     const ssize_t r = ::read(fd_, chunk, sizeof chunk);
     if (r <= 0) return false;
     buf_.append(chunk, static_cast<std::size_t>(r));
   }
+  return true;
 #endif
 }
 
