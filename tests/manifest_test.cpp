@@ -43,8 +43,11 @@ std::pair<std::vector<std::string>, json> before(const std::string& lang, const 
     // the project's Project.toml/Manifest.toml change, so the project is writable for add and remove
     std::string body = "import Pkg; Pkg.activate(ENV[\"PAPERBOAT_PROJECT\"]; io=devnull); ";
     if (op == "add") {
-      body += url ? "Pkg.add(url=\"" + name + "\"); "
-                  : "Pkg.add(Pkg.PackageSpec(name=\"" + name + "\"" + (version.empty() ? "" : ", version=\"" + version + "\"") + ")); ";
+      // since pb#412: a version asked for is pinned, so an add of that package frees it first
+      const std::string n = url ? "n" : "\"" + name + "\"";
+      const std::string freed = "any(p -> p.name == " + n + " && p.is_pinned, values(Pkg.dependencies())) && Pkg.free(" + n + "); ";
+      body += url ? "let n = replace(basename(rstrip(\"" + name + "\", '/')), r\"(\\.jl)?(\\.git)?$\" => \"\"); " + freed + "end; Pkg.add(url=\"" + name + "\"); "
+                  : freed + "Pkg.add(Pkg.PackageSpec(name=" + n + (version.empty() ? ")); " : ", version=\"" + version + "\")); Pkg.pin(" + n + "); ");
       policy = {{"network", true}, {"writable_project", true}};
     } else if (op == "remove") {
       body += "Pkg.offline(true); Pkg.rm(\"" + name + "\"); ";
