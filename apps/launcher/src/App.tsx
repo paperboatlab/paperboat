@@ -79,7 +79,7 @@ const SAYS: Record<Page, string> = {
   stations: 'The stations on this computer and in your hub, and what each one can do',
   packages: 'The packages you have and can install, and the indexes they come from',
   runtimes: 'The languages apps run code in: where each one runs, what is running, its packages',
-  console: 'Type any Paperboat command and read what it answers',
+  console: 'Type any command and read what it answers',
 };
 // Packages took Toolkits' place (pb#258): an old `--page toolkits` lands there
 const pageOf = (v: string | undefined) => (v === 'toolkits' ? 'packages' : v);
@@ -310,7 +310,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
       {
         id: 'about',
         label: 'About Paperboat',
-        description: 'The version, what it is made with, and the licences',
+        description: 'The version, what it is made with, and the licenses',
         group: 'Paperboat',
         icon: 'mark-paperboat',
         run: openAbout,
