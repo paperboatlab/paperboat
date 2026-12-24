@@ -168,6 +168,10 @@ TEST_CASE("the platform names no app: an installed app brings its commands", "[c
   const auto r = cli({"run", "pendulum", "--port", "7400"});
   CHECK(r.ok());
   CHECK(r.stdout_text == "demo got: run pendulum --port 7400\n");
+  // --version is the app's in its own command (Malachite's `hub site … --version 1.2`), Paperboat's everywhere else
+  CHECK(cli({"run", "pendulum", "--version", "1.2"}).stdout_text == "demo got: run pendulum --version 1.2\n");
+  for (const std::vector<std::string>& own : std::vector<std::vector<std::string>>{{"--version"}, {"app", "list", "--version"}})
+    CHECK(cli(own).stdout_text.starts_with("paperboat "));
   CHECK_THAT(cli({"help"}).stdout_text, ContainsSubstring("run <station>"));
   CHECK(json::parse(cli({"help", "run", "--json"}).stdout_text)["app"] == "demo");
   fs::remove_all(app);
@@ -3047,6 +3051,7 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   // the server notes what it was told: PAPERBOAT_EXAMPLE, by its port; and who it is and the kinds it uses (pb#258)
   put(checkout / "bin" / "serve", "#!/bin/sh\nprintf %s \"$PAPERBOAT_EXAMPLE\" > " + (kHome / "told-").string() + "$3\n" +
                                       "printf %s \"$PAPERBOAT_FROM $PAPERBOAT_USES\" > " + (kHome / "env-").string() + "$3\n" +
+                                      "printf %s \"$PAPERBOAT_ACTIVE_HUB\" > " + (kHome / "hub-").string() + "$3\n" +
                                       "printf %s \"$PAPERBOAT_BIN|${PATH%%:*}\" > " + (kHome / "bin-").string() + "$3\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n");
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   const auto told = [](const json& session) {
@@ -3072,8 +3077,12 @@ TEST_CASE("examples: listed by app, opened where they are, copied when asked", "
   const fs::path lab = repo / "hubs" / "lab", mine = kHome / "my hubs";
   // the folder opened by `app open` (another app's morph into Malachite on the example): still the example, told so,
   // never a plain folder Malachite offers to make a hub of (QA of Morph mode, X3)
-  const auto plain = json::parse(run({"app", "open", "malachite", lab.string(), "--no-open", "--json"}).stdout_text);
+  const auto plain = json::parse(cli({"app", "open", "malachite", lab.string(), "--no-open", "--json"}, data, {dir, {"PAPERBOAT_ACTIVE_HUB", (kHome / "gone").string()}}).stdout_text);
   CHECK(plain["example"] == "hubs/lab");
+  // the hub the Launcher ran this command for isn't the server's: moved or changed later, it would fail the server's own commands
+  const fs::path its_hub = kHome / ("hub-" + std::to_string(plain["port"].get<int>()));
+  REQUIRE(fs::exists(its_hub));
+  CHECK(fs::file_size(its_hub) == 0);
   CHECK(told(plain) == "hubs/lab");
   // a folder in the examples that is none (no example.toml) is a plain folder
   CHECK(json::parse(run({"app", "open", "malachite", (repo / "legacy").string(), "--no-open", "--json"}).stdout_text)["example"] == "");
@@ -5414,7 +5423,9 @@ TEST_CASE("package install: a pin another version two packages hold names both (
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("you have 1 (from own-a, own-b): paperboat package remove own-a, then paperboat package remove own-b"));
   REQUIRE(cli({"package", "remove", "own-a"}, {}, kNative).ok());
-  REQUIRE(cli({"package", "remove", "own-b"}, {}, kNative).ok());
+  r = cli({"package", "remove", "own-b"}, {}, kNative);  // failed once on a Mac, in a run of all these tests
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
@@ -7594,10 +7605,12 @@ TEST_CASE("hub history waits for the lock Malachite's History holds, and takes o
   CHECK(seconds(from) < 5);
   CHECK_FALSE(fs::exists(lock));
 
-  // older than two minutes, with the pid of a process that started after it was made (this one): its owner's pid, given again
+  // older than two minutes, with the pid of a process that started after it was made (this one): its owner's pid, given
+  // again. A day old: in a run of all these tests at once this process is there for more than five minutes
   take(static_cast<long>(::getpid()));
   const timespec old[2] = {{std::time(nullptr) - 300, 0}, {std::time(nullptr) - 300, 0}};
-  REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), old, 0) == 0);
+  const timespec day[2] = {{std::time(nullptr) - 86400, 0}, {std::time(nullptr) - 86400, 0}};
+  REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), day, 0) == 0);
   from = std::chrono::steady_clock::now();
   CHECK(cli({"hub", "history", h.id}).ok());
   CHECK(seconds(from) < 5);
@@ -7756,6 +7769,15 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
       << "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" << h.id << "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" << was << "\"\n";
   put(h.base / "empty-place" / "keep", "");
   fs::remove(h.base / "empty-place" / "keep");
+  // the recent list every app shares: the hub and its files; not a folder beside it whose name only begins the same
+  const std::string there = fs::weakly_canonical(h.base / "empty-place").string();
+  put(kHome / "recent.json", json{{"version", 1},
+                                  {"recent",
+                                   {{{"kind", "file"}, {"path", was + "/notes/a.md"}, {"hub", h.id}, {"app", "malachite"}, {"at", 5}},
+                                    {{"kind", "hub"}, {"path", there}, {"hub", h.id}, {"at", 4}},
+                                    {{"kind", "hub"}, {"path", was}, {"hub", h.id}, {"at", 3}},
+                                    {{"kind", "folder"}, {"path", was + "-2"}, {"at", 2}}}}}
+                                 .dump());
 
   const auto moved = cli({"hub", "move", h.id, (h.base / "empty-place").string(), "--json"});
   INFO(moved.stderr_text);
@@ -7772,6 +7794,21 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
   CHECK(trust_now[0]["path"] == fs::canonical(now).string());
   const toml::table record = toml::parse_file(packages_record.string());
   CHECK(record["package"][0]["hub_path"].value_or(std::string()) == fs::weakly_canonical(now).string());
+  const json recent = json::parse(slurp(kHome / "recent.json"))["recent"];
+  REQUIRE(recent.size() == 3);  // the hub once, though it was opened at both places
+  CHECK(recent[0] == json{{"kind", "file"}, {"path", there + "/notes/a.md"}, {"hub", h.id}, {"app", "malachite"}, {"at", 5}});
+  CHECK(recent[1]["path"] == there);
+  CHECK(recent[2]["path"] == was + "-2");
+
+  // pointed at a place it was moved to by hand; and a recent list that is broken stops no move
+  const fs::path by_hand = h.base / "by-hand", last = h.base / "last";
+  fs::rename(now, by_hand);
+  REQUIRE(cli({"hub", "move", h.id, by_hand.string()}).ok());
+  CHECK(json::parse(slurp(kHome / "recent.json"))["recent"][0]["path"] == fs::weakly_canonical(by_hand).string() + "/notes/a.md");
+  put(kHome / "recent.json", "{broken");
+  CHECK(cli({"hub", "move", h.id, last.string()}).ok());
+  CHECK(slurp(kHome / "recent.json") == "{broken");
+  fs::remove(kHome / "recent.json");
 
   // taking it off the list takes its trust off with it
   REQUIRE(cli({"hub", "remove", h.id}).ok());
@@ -9009,6 +9046,18 @@ TEST_CASE("a command that changes packages while another one does is refused, na
       CHECK(r.exit_code != 2);
       CHECK_THAT(r.stderr_text, !ContainsSubstring("is running"));
     }
+    // the package is in the list all along, said to be updating, though no record has it while the new version goes in;
+    // and a dry run of every update names the command that has it (pb#360)
+    const std::string from = step == "removing" ? "1.0.0" : "1.1.0", to = step == "removing" ? "1.1.0" : "1.2.0";
+    CHECK_THAT(cli({"package", "list"}).stdout_text, ContainsSubstring("upbusy") && ContainsSubstring(from + " → " + to + ", updating now"));
+    const auto rows = json::parse(cli({"package", "list", "--json"}).stdout_text);
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0]["name"] == "upbusy");
+    CHECK(rows[0]["version"] == from);
+    CHECK(rows[0].value("updating", "") == to);
+    const auto dry = cli({"package", "update", "--dry-run"});
+    CHECK(dry.ok());
+    CHECK_THAT(dry.stderr_text, ContainsSubstring(running));
     std::ofstream(go) << "";
     const auto r = update.get();
     INFO(r.stderr_text);
@@ -9018,6 +9067,7 @@ TEST_CASE("a command that changes packages while another one does is refused, na
   const auto pk = json::parse(cli({"package", "list", "--json"}).stdout_text);
   REQUIRE(pk.size() == 1);
   CHECK(pk[0]["version"] == "1.2.0");
+  CHECK_FALSE(pk[0].contains("updating"));
   CHECK(record("kit-a")["owner"] == "upbusy");
   CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
   // a lock file no one holds (its holder died) blocks nothing
@@ -10964,6 +11014,24 @@ TEST_CASE("toolkit list: base, then the indexes' toolkit packages, with needs, b
   CHECK(by["control"]["commits"] == json{{"v8.0.0", std::string(40, '8')}, {"v9.0.0", std::string(40, '9')}});
   CHECK(by["newkit"]["kind"] == "optional");
   CHECK(std::ranges::all_of(t, [](const json& k) { return k.contains("commits"); }));
+}
+
+TEST_CASE("the platform names no app for toolkits and hub examples: apps.toml and the example do", "[cli][index]") {
+  const fs::path data = kHome / "data", repo = kHome / "examples-src";
+  fs::create_directories(data);
+  fs::create_directories(repo / "hubs" / "lab");
+  std::ofstream(data / "indexes.toml") << "";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"bench\"\nlabel = \"Bench\"\nlaunch = \"bin/serve\"\nport = 47222\nhosts = [\"toolkit\"]\n";
+  std::ofstream(repo / "golden.py") << "";
+  std::ofstream(repo / "hubs" / "lab" / "example.toml") << "kind = \"hub\"\napp = \"bench\"\nname = \"Lab\"\n";
+  const auto kits = cli({"toolkit", "list"}, data);
+  INFO(kits.stderr_text);
+  CHECK_THAT(kits.stdout_text, ContainsSubstring("Toolkits install into Bench, which isn't installed yet."));
+  const auto listed = json::parse(cli({"example", "list", "--json"}, data, {{"PAPERBOAT_EXAMPLES_DIR", repo.string()}}).stdout_text);
+  REQUIRE(listed.size() == 1);
+  CHECK(listed[0]["app"] == "bench");
+  fs::remove_all(repo);
+  fs::remove_all(data);
 }
 
 TEST_CASE("toolkit list: with no index ever fetched, base and the toolkits installed, and it says why", "[cli][index]") {
