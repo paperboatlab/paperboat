@@ -1080,7 +1080,7 @@ TEST_CASE("app check and package check name what has no sentence, no other words
     return out;
   };
   const std::string sentence = "missing: one sentence that says what it is for",
-                    words = "missing: four to eight other words people use for it, for the search (a Paperboat before 0.16.0 refuses a manifest with them)";
+                    words = "missing: four to eight other words people use for it, for the search (a Paperboat up to 0.15.0 refuses a manifest with them)";
 
   const fs::path app = app_folder("solid", 27260, "");
   const auto write = [&](const std::string& rest) {
