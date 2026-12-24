@@ -1617,6 +1617,7 @@ struct OldDaemon {
            "    r = json.loads(line)\n    op = r['op']\n    open(said, 'a').write(json.dumps(r) + '\\n')\n"
            "    if op == 'hello': res = {'protocol': 'paperboat-control/0', 'version': '0.0.1', 'pid': os.getpid()}\n"
            "    elif op == 'ps': res = [lease] if busy else []\n"
+           "    elif op == 'prune': res = {'removed': [{'path': '/v', 'project': '/p'}], 'dry_run': True}\n"
            "    elif op == 'shutdown' and busy and r.get('args', {}).get('if_idle'):\n"
            "      f.write(json.dumps({'id': r['id'], 'ok': False, 'error': 'a runtime runs'}) + '\\n'); f.flush(); continue\n"
            "    elif op == 'shutdown': os.unlink(path); res = {}\n"
@@ -1932,6 +1933,9 @@ TEST_CASE("runtime prune says why each thing goes", "[cli]") {
                            temp.string() + " (a temp file left by a run that stopped)"})
     CHECK_THAT(r.stdout_text, ContainsSubstring("removed " + line + "\n"));
   CHECK(cli({"daemon", "stop"}).ok());
+
+  OldDaemon before(true);  // one that still runs after an upgrade, and says no reason
+  CHECK(cli({"runtime", "prune", "--dry-run"}).stdout_text == "would remove /v (/p is gone)\n");
   fs::remove_all(kHome);
 }
 

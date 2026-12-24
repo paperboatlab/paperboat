@@ -3910,7 +3910,7 @@ int runtime_prune(Args& a) {
   if (a.json_out) return print_json(r), 0;
   const char* verb = dry ? "would remove " : "removed ";
   for (const auto& x : r["removed"]) {
-    const std::string why = x.value("reason", "");
+    const std::string why = x.value("reason", "gone");  // a paperboatd from before says none
     std::cout << verb << x["path"].get<std::string>() << " (" << (why == "gone" ? x["project"].get<std::string>() + " is gone" : why) << ")\n";
   }
   for (const auto& x : r["modules"]) {
