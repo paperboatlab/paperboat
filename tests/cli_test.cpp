@@ -8984,7 +8984,8 @@ TEST_CASE("a registered folder that is there and has no hub settings isn't a hub
 
 TEST_CASE("a hub whose hub.toml can't be read, or is empty, is no plain folder: every verb says why and writes nothing (#751)", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
-  const HubFx h = make_hub("unread");
+  HubFx h = make_hub("unread");
+  h.dir = fs::canonical(h.dir);  // as the commands name it: a Mac's folder for temporary files is reached through a link
   const fs::path file = h.dir / ".paperboat" / "hub.toml";
   const std::string text = slurp(file);
   struct How {
