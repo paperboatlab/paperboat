@@ -54,7 +54,6 @@ const entry = (name: string, packages: string[]) => {
 test.beforeAll(async () => {
   mkdirSync(data, {recursive: true});
   writeFileSync(join(data, 'apps.toml'), '');
-  writeFileSync(join(data, 'indexes.toml'), '');
   mkdirSync(join(index, 'packages'), {recursive: true});
   writeFileSync(join(index, 'index.toml'), 'paperboat-index = 1\nname = "furuta-lab"\ndescription = "A test index"\n');
   entry('furuta-control', ['StaticArrays', 'OrderedCollections']);

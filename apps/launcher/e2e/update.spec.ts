@@ -62,7 +62,6 @@ test.beforeAll(async () => {
   mkdirSync(rel, {recursive: true});
   mkdirSync(project);
   // no apps: the stand-in GitHub has no releases of theirs, and the toast that says so would come in below the ones read here
-  mkdirSync(join(home, 'data'));
   writeFileSync(join(home, 'data/apps.toml'), '');
   const files = {
     'paperboat-cli-99.0.0-1.x86_64.rpm': 'cli',

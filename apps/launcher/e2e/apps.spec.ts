@@ -105,7 +105,6 @@ test.beforeAll(async () => {
   // harbor as installed from its release: its folder, and its marker with the version and no record
   release(join(home, 'apps/harbor'), 'harbor', 'Harbor', 30481, false);
   writeFileSync(join(home, 'apps/harbor.toml'), 'version = "0.3.0"\n');
-  writeFileSync(join(data, 'indexes.toml'), '');
   mkdirSync(join(lab, 'packages'), {recursive: true});
   writeFileSync(join(lab, 'index.toml'), 'paperboat-index = 1\nname = "lab"\ndescription = "The tests\' index"\n');
   appPackage('patio', 'Patio', '0.1.0', 30475, true);
