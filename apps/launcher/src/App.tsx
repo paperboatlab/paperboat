@@ -142,6 +142,11 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     return () => (stop(), clearInterval(t));
   }, [client, scope.kind, connectivity]);
 
+  // a Runtimes page that couldn't be read asks again when it is opened
+  useEffect(() => {
+    if (page === 'runtimes' && client.getState().errors.runtimes) void client.refresh({runtimes: true});
+  }, [client, page]);
+
   // paperboatd: a failure when it stops answering, the same toast turns done when it answers again (local/none only, not missing hub)
   const daemon =
     scope.kind === 'remote' || (scope.kind === 'local' && localHubMissing) ? undefined : (state.errors.runtimes ?? state.errors.instances);
