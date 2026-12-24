@@ -1,5 +1,5 @@
 {
-  "about": "What a hub's `ignore` leaves out, case by case: the one rule of `paperboat hub` (src/cli/hub.cpp), of @paperboat/client's hubIgnoreTest and of Malachite's ignoreTest (server/hub.ts). Each case is one file of a hub: whether these patterns leave it out, the folders above it counted. No name is one a hub leaves out anyway, and letters with an accent are in NFC. Written once, copied unchanged between the repositories.",
+  "about": "What a hub's `ignore` leaves out, case by case: the one rule of `paperboat hub` (src/cli/hub.cpp), of @paperboat/client's hubIgnoreTest and of Malachite's ignoreTest (server/hub.ts). Each case is one file of a hub: whether these patterns leave it out, the folders above it counted. No name is one a hub leaves out anyway, and letters with an accent are in NFC. `folds`: only on a disk that takes `A` and `a` for one name, as a Mac's does (true), or only on one that doesn't (false). Written once, copied unchanged between the repositories.",
   "cases": [
     { "why": "? is one letter", "patterns": "caf?.md", "path": "cafe.md", "leftOut": true },
     { "why": "? is one character, not one byte", "patterns": "caf?.md", "path": "café.md", "leftOut": true },
@@ -31,6 +31,15 @@
     { "why": "taken back in with a ?", "patterns": "*.txt !caf?.txt", "path": "café.txt", "leftOut": false },
     { "why": "and what that ? doesn't take back", "patterns": "*.txt !caf?.txt", "path": "cafés.txt", "leftOut": true },
     { "why": "a comment", "patterns": "#a.txt", "path": "#a.txt", "leftOut": false },
-    { "why": "case as typed", "patterns": "A.txt", "path": "a.txt", "leftOut": false }
+    { "why": "case as typed, where a disk has two names", "patterns": "A.txt", "path": "a.txt", "folds": false, "leftOut": false },
+    { "why": "either case, where a disk has one name for both", "patterns": "A.txt", "path": "a.txt", "folds": true, "leftOut": true },
+    { "why": "a folder too", "patterns": "out/", "path": "Out/a.txt", "folds": true, "leftOut": true },
+    { "why": "** and a path too", "patterns": "A/**/*.TXT", "path": "a/b/c.txt", "folds": true, "leftOut": true },
+    { "why": "a letter with an accent too", "patterns": "É?ole.txt", "path": "école.txt", "folds": true, "leftOut": true },
+    { "why": "taken back in either case", "patterns": "*.txt !Keep.txt", "path": "keep.txt", "folds": true, "leftOut": false },
+    { "why": "taken back in either case, with an accent", "patterns": "*.txt !École.txt", "path": "école.txt", "folds": true, "leftOut": false },
+    { "why": "and what that one doesn't take back", "patterns": "*.txt !École.txt", "path": "ecole.txt", "folds": true, "leftOut": true },
+    { "why": "a letter is not the same one with an accent", "patterns": "École.txt", "path": "ecole.txt", "folds": true, "leftOut": false },
+    { "why": "nor is the capital I one with a dot", "patterns": "İ.txt", "path": "i.txt", "folds": true, "leftOut": false }
   ]
 }

@@ -18,6 +18,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <ctime>
+#include <cwctype>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -29,12 +30,14 @@
 #include <stdexcept>
 #include <string_view>
 #include <fcntl.h>
+#include <locale.h>
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <sys/time.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#include <xlocale.h>
 #endif
 
 namespace paperboat::hub {
@@ -216,6 +219,30 @@ std::string composed(const std::string& name) {
 const std::string& composed(const std::string& name) { return name; }
 #endif
 
+// A name in small letters, for a disk that takes `A` and `a` for one name: those with an accent and of other alphabets too, where the
+// system knows them. The Turkish i with a dot as a capital, and the one without, are letters of their own.
+std::string small(const std::string& name) {
+  static const locale_t letters = [] {
+    for (const char* known : {"C.UTF-8", "UTF-8", "en_US.UTF-8"})
+      if (const locale_t l = ::newlocale(LC_CTYPE_MASK, known, locale_t{})) return l;
+    return locale_t{};
+  }();
+  if (!letters || std::ranges::all_of(name, [](unsigned char c) { return c < 0x80; })) return to_lower(name);
+  const locale_t was = ::uselocale(letters);
+  std::wstring wide(name.size() + 1, L'\0');
+  std::string out(name.size() * MB_CUR_MAX + 1, '\0');
+  std::size_t n = std::mbstowcs(wide.data(), name.c_str(), wide.size());
+  if (n != static_cast<std::size_t>(-1)) {
+    for (wchar_t& c : wide)
+      if (c != 0x130 && c != 0x131) c = static_cast<wchar_t>(std::towlower(std::towupper(static_cast<std::wint_t>(c))));
+    n = std::wcstombs(out.data(), wide.c_str(), out.size());
+  }
+  ::uselocale(was);
+  if (n == static_cast<std::size_t>(-1)) return to_lower(name);  // not UTF-8
+  out.resize(n);
+  return out;
+}
+
 std::string glob_to_regex(const std::string& pat) {
   std::string out;
   for (std::size_t i = 0; i < pat.size();) {
@@ -283,9 +310,14 @@ bool wild(const std::string& glob, std::string_view s) {
   return g == glob.size();
 }
 
-std::vector<IgnoreRule> compile_ignore(const std::string& patterns) {
-  std::vector<IgnoreRule> rules;
-  std::istringstream in(composed(patterns));
+struct IgnoreRules {
+  std::vector<IgnoreRule> all;
+  bool folding = false;  // `A` and `a` are one letter: the patterns are in small letters, and so is each path they are asked about
+};
+
+IgnoreRules compile_ignore(const std::string& patterns, bool folding = false) {
+  IgnoreRules rules{{}, folding};
+  std::istringstream in(folding ? small(composed(patterns)) : composed(patterns));
   for (std::string tok; in >> tok;) {
     if (tok.empty() || tok.starts_with('#')) continue;
     IgnoreRule r;
@@ -303,16 +335,17 @@ std::vector<IgnoreRule> compile_ignore(const std::string& patterns) {
     r.simple = tok.find("**") == std::string::npos;
     if (r.simple) r.glob = tok;
     else r.re = std::regex(r.anchored ? "^" + glob_to_regex(tok) + "$" : "^(?:.*/)?" + glob_to_regex(tok) + "$");
-    rules.push_back(std::move(r));
+    rules.all.push_back(std::move(r));
   }
   return rules;
 }
 
 // The rules' word on one path, as Git says it: the last rule that matches wins, and `!` takes the path back.
-bool match_one(const std::vector<IgnoreRule>& rules, const std::string& name, bool dir) {
-  const std::string& path = composed(name);
+bool match_one(const IgnoreRules& rules, const std::string& name, bool dir) {
+  const std::string in_small = rules.folding ? small(composed(name)) : "";
+  const std::string& path = rules.folding ? in_small : composed(name);
   bool ignored = false;
-  for (const auto& r : rules) {
+  for (const auto& r : rules.all) {
     if (r.dir_only && !dir) continue;
     // a pattern with no / names a file or folder anywhere: its last name; one with a / names the path from the root
     const bool hit = !r.simple    ? std::regex_search(path, r.re)
@@ -324,8 +357,8 @@ bool match_one(const std::vector<IgnoreRule>& rules, const std::string& name, bo
 }
 
 // What leaves a path out: the highest folder above it that is ignored, or itself; "" when nothing does.
-std::string ignored_by(const std::vector<IgnoreRule>& rules, const std::string& rel, bool is_dir) {
-  if (rules.empty()) return "";
+std::string ignored_by(const IgnoreRules& rules, const std::string& rel, bool is_dir) {
+  if (rules.all.empty()) return "";
   for (std::size_t slash = rel.find('/'); slash != std::string::npos; slash = rel.find('/', slash + 1)) {
     if (std::string above = rel.substr(0, slash); match_one(rules, above, true)) return above;
   }
@@ -762,7 +795,7 @@ std::string run_of(const std::string& rel) {
 }
 
 std::vector<VisibleFile> scan_visible_files(const fs::path& root, const std::string& ignore_patterns, bool* ok = nullptr) {
-  const auto ignored = compile_ignore(ignore_patterns);
+  const auto ignored = compile_ignore(ignore_patterns, folds(root));
   const auto minor = compile_ignore(std::string(kNotImportant) + example_goldens(root));
   const std::int64_t latest = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() + kFutureMs;
   std::vector<VisibleFile> out;
@@ -1455,16 +1488,25 @@ std::string classify_category(const std::string& posix_rel) {
   return "others";
 }
 
-std::function<std::string(const std::string&, bool)> left_out(const std::string& patterns) {
-  return [rules = compile_ignore(patterns)](const std::string& rel, bool is_dir) { return ignored_by(rules, rel, is_dir); };
+bool folds(const fs::path& root) {
+  std::error_code ec;
+  return fs::exists(root / ".paperboat" / "HUB.TOML", ec);
 }
 
-std::vector<std::string> git_ignore(const std::string& patterns) {
+std::function<std::string(const std::string&, bool)> left_out(const std::string& patterns, bool folding) {
+  return [rules = compile_ignore(patterns, folding)](const std::string& rel, bool is_dir) { return ignored_by(rules, rel, is_dir); };
+}
+
+std::vector<std::string> git_ignore(const std::string& patterns, bool folding) {
+  const auto unsaid = [&](const std::string& tok) {
+    return tok.find('?') != std::string::npos || tok.find("**") != std::string::npos ||
+           (folding && std::ranges::any_of(tok, [](unsigned char c) { return c >= 0x80; }));
+  };
   std::vector<std::string> out;
   std::istringstream in(composed(patterns));
   for (std::string tok; in >> tok;) {
     if (tok.starts_with('#')) continue;
-    if (tok.starts_with('!') && (tok.find('?') != std::string::npos || tok.find("**") != std::string::npos)) {
+    if (tok.starts_with('!') && unsaid(tok)) {
       out.clear();
       continue;
     }

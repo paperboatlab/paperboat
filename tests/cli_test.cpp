@@ -8797,6 +8797,24 @@ TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-o
   REQUIRE(cli({"hub", "remove", made["id"].get<std::string>()}).ok());
 }
 
+// Whether the tests' own disk takes `A` and `a` for one name, as a Mac's does.
+bool one_case() {
+  static const bool is = [] {
+    put(kHome / "one-case", "");
+    return fs::exists(kHome / "ONE-CASE");
+  }();
+  return is;
+}
+// The hub's disk as a case of hub-ignore.json has it: its settings are there by another name too where `A` and `a` are one.
+// False: this disk can't be so.
+bool disk_as(const fs::path& hub, const json& c) {
+  if (one_case()) return c.value("folds", true);
+  const fs::path other = hub / ".paperboat" / "HUB.TOML";
+  if (c.value("folds", false)) put(other, "");
+  else fs::remove(other);
+  return true;
+}
+
 // The one rule of `ignore`: the table Malachite's ignoreTest and @paperboat/client's hubIgnoreTest are held to as well
 TEST_CASE("hub show leaves out what tests/data/hub-ignore.json says each ignore pattern does", "[cli][hub-cli]") {
   std::ifstream in(fs::path(PAPERBOAT_SOURCE_DIR) / "tests" / "data" / "hub-ignore.json");
@@ -8813,6 +8831,7 @@ TEST_CASE("hub show leaves out what tests/data/hub-ignore.json says each ignore 
     std::ofstream(hub / ".paperboat" / "hub.toml") << "id = \"hignore\"\nname = \"Furuta Lab\"\nignore = " << c["patterns"].dump() << "\n";
     fs::create_directories((hub / path).parent_path());
     std::ofstream(hub / path) << "x";
+    if (!disk_as(hub, c)) continue;
     const auto shown = cli({"hub", "show", hub.string(), "--json"});
     INFO(shown.stderr_text);
     REQUIRE(shown.ok());
@@ -8836,7 +8855,7 @@ TEST_CASE("hub restore's version leaves out what tests/data/hub-ignore.json says
     const auto r = cli({"hub", "restore", h.id, first, "seed.md"});
     INFO(r.stderr_text);
     REQUIRE(r.ok());
-    return hub_git_sh(h, "git ls-tree -r -z --name-only HEAD | tr '\\0' '\\n' | grep -vxF -e seed.md -e .paperboat/hub.toml || true");
+    return hub_git_sh(h, "git ls-tree -r -z --name-only HEAD | tr '\\0' '\\n' | grep -vixF -e seed.md -e .paperboat/hub.toml || true");
   };
   const auto leave_out = [&](const std::string& patterns) { REQUIRE(cli({"hub", "config", h.id, "ignore", patterns}).ok()); };
   std::ifstream in(fs::path(PAPERBOAT_SOURCE_DIR) / "tests" / "data" / "hub-ignore.json");
@@ -8844,14 +8863,19 @@ TEST_CASE("hub restore's version leaves out what tests/data/hub-ignore.json says
   for (const auto& c : table["cases"]) {
     const std::string patterns = c["patterns"].get<std::string>(), path = c["path"].get<std::string>();
     INFO(c["why"].get<std::string>() << ": " << patterns << " · " << path);
+    if (!disk_as(h.dir, c)) continue;
     leave_out(patterns);
     put(h.dir / path, "x");
-#ifdef __APPLE__
-    // a Mac's disk, and so Git there, takes A.txt and a.txt for one name
-    if (path != "a.txt")
-#endif
-      CHECK(versioned() == (c["leftOut"].get<bool>() ? "" : path));
+    CHECK(versioned() == (c["leftOut"].get<bool>() ? "" : path));
     fs::remove_all(h.dir / path.substr(0, path.find('/')));
+  }
+  // the hub's disk counts, not the one its history is on, where Git found one name for both
+  if (disk_as(h.dir, {{"folds", false}})) {
+    REQUIRE(hub_git(h, {"config", "core.ignorecase", "true"}).ok());
+    leave_out("A.txt");
+    put(h.dir / "a.txt", "x");
+    CHECK(versioned() == "a.txt");
+    fs::remove(h.dir / "a.txt");
   }
   // an accent that is a character of its own, as a Mac writes it: Git there has it as one with its letter, and so has the hub
   const std::string apart = "cafe\u0301.md";

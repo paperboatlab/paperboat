@@ -294,13 +294,15 @@ History::History(const fs::path& root, const HubConfig& cfg, bool example)
       name_(cfg.name),
       author_(cfg.author.empty() ? "user" : cfg.author),
       ignore_(cfg.ignore),
-      left_out_(left_out(cfg.ignore)) {
+      folding_(folds(root)),
+      left_out_(left_out(cfg.ignore, folding_)) {
   if (example) return;
   forget_git_variables();
   program_ = git_program(root_);
   ok_ = !program_.empty() && ProcessRunner::run_sync({program_, "--version"}).ok();  // no Git: no history, the hub still works
   if (!ok_) return;
-  const Env kept = user_settings(root_, program_);
+  Env kept = user_settings(root_, program_);
+  put(kept, "core.ignorecase", folding_ ? "true" : "false");  // as the hub's disk has names, which may not be the disk this history is on
   DirLock lock(lock_dir_);
   std::error_code ec;
   const bool fresh = !fs::exists(git_dir_ / "HEAD", ec), there = fs::exists(git_dir_, ec);
@@ -412,7 +414,7 @@ void History::excludes() const {
   std::string text =
       ".*\n!/.paperboat/\n/.paperboat/*\n!/.paperboat/hub.toml\n!/.paperboat/reader.toml\n!/.paperboat/icons.toml\n"
       "!/.paperboat/views/\n/.paperboat/views/*\n!/.paperboat/views/*.toml\n*.tmp\n";
-  for (const auto& p : git_ignore(ignore_)) text += p + "\n";
+  for (const auto& p : git_ignore(ignore_, folding_)) text += p + "\n";
   write_whole(git_dir_ / "info" / "exclude", text);  // whole or not at all: Git reads this file in another process meanwhile
 }
 
