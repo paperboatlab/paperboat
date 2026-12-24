@@ -61,6 +61,7 @@ struct Addon {
   bool optional = false;              // its failure doesn't fail the package
   std::string edition;                // installed only with an entitlement covering it (pb#262)
   std::string description;            // what it is, in a line (an example's, shown and searched before install, pb#296)
+  std::vector<std::string> alias;     // other words for it, for a search (aliases(), manifest.hpp)
   std::string app;                    // the app it opens in, when it is opened in one (an example's, pb#296)
   AddonPlugin plugin;                 // none: url empty
 };
@@ -68,6 +69,7 @@ struct Addon {
 struct PackageManifest {
   int format = 1;
   std::string name, version, label, description, license, publisher, repo;
+  std::vector<std::string> alias;                   // other words for it, for a search (aliases(), manifest.hpp)
   std::string paperboat;                            // the range of Paperboat it needs
   std::string icon;                                 // its own icon, a path inside the package (.svg or .png); "" for the generic one
   std::map<std::string, std::string> dependencies;  // package -> range
@@ -75,6 +77,7 @@ struct PackageManifest {
   std::vector<std::string> editions;
   std::vector<Addon> addons;
   std::vector<std::string> unknown;  // the keys passed over (decides(), manifest.hpp): `package check` names them
+  std::vector<std::string> odd;      // the words that don't count, and why: it warns about them
 
   bool paid() const { return !entitlement.empty(); }
 };

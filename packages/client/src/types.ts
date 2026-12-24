@@ -75,6 +75,9 @@ export interface Runtime {
   name: string;
   /** Its language as people write it ("OpenModelica" for omc), from its manifest. */
   label?: string;
+  /** What it is for, in a sentence, and other words for it, for a search; a paperboatd before 0.15.1 gives neither. */
+  description?: string;
+  alias?: string[];
   version: string;
   modes: string[];
   /** `version`: what runs there when it isn't the runtime's own (natively, the host's interpreter: "3.9.6");

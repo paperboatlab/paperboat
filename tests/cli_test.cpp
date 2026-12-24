@@ -1042,6 +1042,10 @@ TEST_CASE("app check and package check name a key Paperboat doesn't know, and an
   CHECK(r.ok());
   CHECK_THAT(said_by(r), !ContainsSubstring("unknown"));
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
+  // its words, past the limits: a warning, and never a reason to refuse it
+  write("", "alias = [\"" + std::string(25, 'x') + "\"]\n");
+  CHECK(problems({"package", "check", pkg.string()}).empty());
+  CHECK_THAT(cli({"package", "check", pkg.string()}, data).stdout_text, ContainsSubstring("warning: " + runtime + ": alias: 'xxxxx"));
   REQUIRE(cli({"package", "remove", "later-kit"}, data).ok());
 
   // what limits something is refused, by the check and by the install
@@ -6308,6 +6312,37 @@ TEST_CASE("example list|search|open over installed packages: ids, --package, the
   REQUIRE(cli({"package", "remove", "optim"}).ok());
   CHECK(json::parse(cli({"example", "list", "--json"}, {}, {dir}).stdout_text)[0]["source"] == "examples");  // gone with it; the group is back
   fs::remove_all(kHome / "examples");
+}
+
+TEST_CASE("a package's other words: package search finds it by them, and package list says them with no index", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path index = kHome / "words-index", pkg = kHome / "words-pkg";
+  fs::create_directories(index / "packages" / "kalman-kit");
+  fs::create_directories(pkg);
+  std::ofstream(index / "index.toml") << "paperboat-index = 1\nname = \"words-index\"\n";
+  std::ofstream(index / "packages" / "kalman-kit" / "1.0.0.toml")
+      << "paperboat-package = 1\n[package]\nname = \"kalman-kit\"\nversion = \"1.0.0\"\ndescription = \"Filters\"\nalias = [\"state estimator\"]\n[[addon]]\nkind = \"toolkit\"\n"
+         "name = \"kalman\"\nalias = [\"sensor fusion\"]\nsource = { git = \"https://example.org/k.git\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+  REQUIRE(cli({"index", "add", "words-index", index.string()}).ok());
+  for (const char* typed : {"estimator", "Sensor Fusion"}) {
+    INFO(typed);
+    const json j = json::parse(cli({"package", "search", typed, "--json"}).stdout_text);
+    REQUIRE(j.size() == 1);
+    CHECK(j[0]["name"] == "kalman-kit");
+    CHECK(j[0]["alias"] == json{"state estimator"});
+    CHECK(j[0]["addons"][0]["alias"] == json{"sensor fusion"});
+  }
+
+  std::ofstream(pkg / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"lab-kit\"\nversion = \"0.1.0\"\nlabel = \"Lab kit\"\ndescription = \"What the lab uses.\"\nalias = [\"bench\"]\n";
+  const auto r = cli({"package", "install", "--from", pkg.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const json j = json::parse(cli({"package", "list", "--json"}).stdout_text);
+  REQUIRE(j.size() == 1);
+  CHECK(j[0]["label"] == "Lab kit");
+  CHECK(j[0]["description"] == "What the lab uses.");
+  CHECK(j[0]["alias"] == json{"bench"});
+  fs::remove_all(kHome);
 }
 
 TEST_CASE("examples from the index: package search finds a package by its examples; example search --index lists them", "[cli][examples]") {
