@@ -1119,6 +1119,13 @@ TEST_CASE("app check and package check name what has no sentence, no other words
   CHECK(package("description = \"A kit.\"\nalias = [\"tools\"]\n", one + "description = \"The first.\"\nalias = [\"two\"]\n" + two) ==
         std::vector<std::string>{"addon[0].alias: 'two' is the name of another one here, two: who types it looks for that", "addon[1].description: " + sentence, "addon[1].alias: " + words});
 
+  // a toolkit's blocks, which the search finds each by itself: those without words on one line, then what is missing of the others
+  const std::string kit = "[[addon]]\nkind = \"toolkit\"\nname = \"one\"\nprovides = [\"kalman\", \"pid\", \"lqr\"]\nsource = { path = \"a\" }\n", good = "description = \"A kit.\"\nalias = [\"tools\"]\n",
+                    pid = "[[addon.blocks]]\ntype = \"pid\"\ndescription = \"Follows a value.\"\nalias = [\"controller\"]\n", kalman = "[[addon.blocks]]\ntype = \"kalman\"\n";
+  CHECK(package(good, kit + pid) == std::vector<std::string>{"addon[0].blocks: " + sentence + ", of kalman, lqr (a Paperboat up to 0.15.0 refuses a manifest with [[addon.blocks]])"});
+  CHECK(package(good, kit + pid + kalman + "label = \"Kalman filter\"\nalias = [\"pid\"]\n[[addon.blocks]]\ntype = \"lqr\"\ndescription = \"Weighs effort.\"\n") ==
+        std::vector<std::string>{"addon[0].blocks.kalman.description: " + sentence, "addon[0].blocks.kalman.alias: 'pid' is the name of another one here, pid: who types it looks for that", "addon[0].blocks.lqr.alias: " + words});
+
   // a runtime's manifest
   const fs::path rt = kHome / "tiny.runtime.toml";
   std::ofstream(rt) << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\nalias = [\"julia\"]\n[native]\nrequires = \"sh\"\n";
@@ -12567,6 +12574,8 @@ const std::string kCommit = "0123456789abcdef0123456789abcdef01234567";
 std::string git_addon(const std::string& kind, const std::string& name, const std::string& more = "") {
   return "[[addon]]\nkind = \"" + kind + "\"\nname = \"" + name + "\"\n" + more + "source = { git = \"https://example.org/x.git\", tag = \"v1.0.0\", commit = \"" + kCommit + "\" }\n";
 }
+// after its add-on, whose `provides` has the type
+const std::string kKalmanWords = "[[addon.blocks]]\ntype = \"kalman\"\nlabel = \"Kalman filter\"\ndescription = \"Estimates a state from what is measured.\"\nalias = [\"observer\"]\n";
 void list_entry(const fs::path& index, const std::string& name, const std::string& version, const std::string& addons, const std::string& words = "") {
   put(index / "packages" / name / (version + ".toml"), "paperboat-package = 1\n[package]\nname = \"" + name + "\"\nversion = \"" + version + "\"\n" + words + addons);
 }
@@ -12604,7 +12613,7 @@ TEST_CASE("paperboat list: what the indexes have and isn't installed, each thing
       "[[actions]]\nid = \"check\"\nlabel = \"Check\"\ntypes = [\"sol\", \"@hub\"]\n"
       "[[actions]]\nid = \"card\"\nlabel = \"Card\"\ntypes = [\"sol\"]\nwhere = [\"card\"]\n");
   list_entry(own, "kit", "1.0.0", git_addon("toolkit", "old", "provides = [\"gone\"]\n"));
-  list_entry(own, "kit", "1.1.0", git_addon("toolkit", "arm", "provides = [\"kalman\", \"lqr\"]\n") + git_addon("later-kind", "leg", "description = \"Two legs.\"\nalias = [\"walk\"]\n") + git_addon("example", "hello", "description = \"Says hello.\"\napp = \"solid\"\n"));
+  list_entry(own, "kit", "1.1.0", git_addon("toolkit", "arm", "provides = [\"kalman\", \"lqr\"]\n") + kKalmanWords + git_addon("later-kind", "leg", "description = \"Two legs.\"\nalias = [\"walk\"]\n") + git_addon("example", "hello", "description = \"Says hello.\"\napp = \"solid\"\n"));
   list_entry(own, "filters", "1.0.0", git_addon("toolkit", "bayes", "description = \"The best estimate.\"\nalias = [\"sensor fusion\"]\nprovides = [\"kalman\"]\n"), "label = \"Filters\"\nalias = [\"tracking\"]\n");
   list_entry(own, "rust-rt", "1.0.0", git_addon("runtime", "rust", "alias = [\"cargo\"]\n"), "label = \"Rust\"\ndescription = \"Rust code in notes.\"\n");
   list_entry(own, "carts", "1.0.0", git_addon("example", "pole"));
@@ -12630,6 +12639,17 @@ TEST_CASE("paperboat list: what the indexes have and isn't installed, each thing
   CHECK(row_of(rows, "runtime:rust")["description"] == "Rust code in notes.");
   CHECK(row_of(rows, "example:kit/hello")["app"] == "solid");
   CHECK(row_of(rows, "block:kit/kalman")["package"] == "kit");
+  CHECK(row_of(rows, "block:kit/kalman")["label"] == "Kalman filter");  // in its words, one without them by its type
+  CHECK(row_of(rows, "block:kit/kalman")["description"] == "Estimates a state from what is measured.");
+  CHECK(row_of(rows, "block:kit/kalman")["alias"] == json::array({"observer"}));
+  CHECK(row_of(rows, "block:kit/lqr")["label"] == "lqr");
+  CHECK(row_of(rows, "block:filters/kalman")["label"] == "kalman");
+  for (const char* word : {"kalman filter", "from what is measured", "OBSERVER"}) {  // and `package search` finds its package by them
+    INFO(word);
+    const json found = json::parse(cli({"package", "search", word, "--json"}, data).stdout_text);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0]["name"] == "kit");
+  }
   CHECK(row_of(rows, "package:kit")["from"] == "paperboat");
   CHECK(row_of(rows, "package:bench")["from"] == "yours");  // an index you added
   const auto said = cli({"list"}, data);
@@ -12663,7 +12683,7 @@ TEST_CASE("paperboat list: what is installed, by its own manifest: in no index, 
   keep_kit("grip", "1.0.0");
   REQUIRE(cli({"package", "install", "grip"}, data).ok());
   list_entry(own, "grip", "2.0.0", git_addon("toolkit", "newer", "provides = [\"tomorrow\"]\n"), "label = \"Grip 2\"\n");
-  const fs::path lab = package_folder("lab", kKit + kRuntime + kWaits + example_addon("pole") + "[[addon]]\nkind = \"toolkit\"\nname = \"blocks\"\nprovides = [\"sum\"]\nsource = { path = \"kits/kit-a\" }\n",
+  const fs::path lab = package_folder("lab", kKit + kRuntime + kWaits + example_addon("pole") + "[[addon]]\nkind = \"toolkit\"\nname = \"blocks\"\nprovides = [\"sum\"]\nsource = { path = \"kits/kit-a\" }\n[[addon.blocks]]\ntype = \"sum\"\nlabel = \"Sum of signals\"\n",
                                       "label = \"The lab's\"\nalias = [\"bench\"]\n");
   example_in(lab, "pole", "Pole on a cart");
   auto r = cli({"package", "install", "--from", lab.string()}, data);
@@ -12688,6 +12708,7 @@ TEST_CASE("paperboat list: what is installed, by its own manifest: in no index, 
   CHECK(row_of(rows, "demo-kit:lab/kit-a")["installed"] == true);
   CHECK(row_of(rows, "later-kind:lab/waits")["installed"] == false);  // nothing here takes its kind yet
   CHECK(row_of(rows, "block:lab/sum")["installed"] == false);
+  CHECK(row_of(rows, "block:lab/sum")["label"] == "Sum of signals");  // from the manifest that was kept with it
   const json pole = row_of(rows, "example:lab/pole");
   CHECK(pole["label"] == "Pole on a cart");
   CHECK(pole["app"] == "simplicial");
