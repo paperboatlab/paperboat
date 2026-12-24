@@ -78,7 +78,8 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
   fails("paperboat-package = 1\n[package]\nname = \"P q\"\nversion = \"1.0.0\"\n", "package.name");
   fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"latest\"\n", "package.version");
   fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\npaperboat = \"newest\"\n", "package.paperboat");
-  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\nnmae = \"x\"\n", "package.nmae: unknown");
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\npaperbaot = \">=9.0.0\"\n", "package.paperbaot: unknown");
+  fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n[permissions]\nnetwork = false\n", "permissions: unknown");
   fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n[dependencies]\nq = \"soon\"\n", "dependencies.q");
   fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n[dependencies]\np = \"^1.0.0\"\n", "itself");
   fails(with_addon("name = \"x\"\n" + kGit), "addon[0].kind: missing");
@@ -135,6 +136,13 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit, "entitlement = \"no-slash\"\n"), "package.entitlement");
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit) + "[[addon]]\nkind = \"toolkit\"\nname = \"x\"\n" + kGit,
         "addon[1]: toolkit x is listed twice");
+}
+
+TEST_CASE("package: a key a newer Paperboat added is passed over, and noted", "[package]") {
+  const PackageManifest p = parse_package("summary = \"x\"\n" + with_addon("kind = \"toolkit\"\nname = \"x\"\nalias = [\"y\"]\n" + kGit, "keywords = [\"z\"]\n"));
+  CHECK(p.unknown == std::vector<std::string>{"summary", "package.keywords", "addon[0].alias"});
+  CHECK(p.addons[0].name == "x");
+  CHECK(parse_package(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit)).unknown.empty());
 }
 
 // simplicial#412: an add-on's prebuilt plugin (a toolkit's <name>.plugin.wasm), the same bytes on every platform,

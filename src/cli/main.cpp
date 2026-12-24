@@ -634,6 +634,14 @@ std::vector<std::string> app_words(const toml::table& e) {
 const std::vector<std::string_view> kAppKeys = {"name", "label", "description", "launch", "port", "icon",
                                                 "runtimes", "commands", "opens", "views", "uses", "packages", "hosts", "needs"};
 
+// `e` with the keys of an app.toml alone: one that was passed over (a `repo`, say) is read by nothing further on.
+toml::table app_keys(const toml::table& e) {
+  toml::table t;
+  for (const auto k : kAppKeys)
+    if (const auto* n = e.get(k)) t.insert(k, *n);
+  return t;
+}
+
 // The programs an app's server runs from this computer rather than from a runtime (its `needs`, QA of 0.6.0, N15): each
 // on PATH at its version or newer. app install says when one is missing, app open refuses to start without it, and both
 // name the command that installs it here.
@@ -672,14 +680,17 @@ std::string inside_folder(const fs::path& folder, const std::string& rel) {
 }
 
 // Every problem of a folder's app.toml `t` (already parsed), each as "<file>: <key> …"; none: it is good. With no
-// folder (an index's app.toml beside its entry, P9) its paths are checked for their form only, said as `shown`.
-std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& folder, const std::string& shown = "") {
+// folder (an index's app.toml beside its entry, P9) its paths are checked for their form only, said as `shown`. A key
+// this Paperboat doesn't know is a problem where the manifest is checked (`every`); where the app is opened or
+// installed, only one that decides something (decides(), manifest.hpp).
+std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& folder, const std::string& shown = "", bool every = false) {
   const std::string file = folder.empty() ? shown : (folder / "app.toml").string();
   std::vector<std::string> out;
   const auto bad = [&](const std::string& key, const std::string& what) { out.push_back(file + ": " + key + " " + what); };
   for (const auto& [k, v] : t) {
     if (k.str() == "version") bad("version", "isn't for app.toml: the app's version is its package's");
-    else if (std::ranges::find(kAppKeys, k.str()) == kAppKeys.end()) bad(std::string(k.str()), "is unknown (a typo, or a newer format?)");
+    else if (k.str() == "paperboat") bad("paperboat", "isn't for app.toml: the Paperboat the app needs is its package's");
+    else if (std::ranges::find(kAppKeys, k.str()) == kAppKeys.end() && (every || decides(k.str()))) bad(std::string(k.str()), "is unknown (a typo, or a newer format?)");
   }
   t.insert_or_assign("_from", file);
   const auto text = [&](const char* key, bool required) -> std::optional<std::string> {
@@ -805,6 +816,7 @@ std::optional<toml::table> app_manifest(const fs::path& folder) {
   }
   if (const auto problems = app_manifest_problems(t, folder); !problems.empty())
     throw say("paperboat.msg.app-toml-problems", {{"problem", problems.front()}, {"more", problems.size() > 1 ? " (and " + std::to_string(problems.size() - 1) + " more: paperboat app check " + folder.string() + ")" : ""}}, 2);
+  t = app_keys(t);
   t.insert_or_assign("_from", file.string());
   return t;
 }
@@ -858,9 +870,7 @@ void keep_app_toml(const std::string& app, const toml::table& e) {
   if (inst.is_null() || !inst["from"].get<std::string>().empty() || !fs::is_directory(fs::symlink_status(dir, ec)) ||
       fs::exists(fs::symlink_status(file, ec)))
     return;
-  toml::table t;
-  for (const auto k : kAppKeys)
-    if (const auto* n = e.get(k)) t.insert(k, *n);
+  const toml::table t = app_keys(e);
   try {
     if (!app_manifest_problems(t, dir).empty()) return;
   } catch (const std::exception&) {
@@ -2604,6 +2614,15 @@ int app_open(Args& a) {
 // an app can use a kind another app, that isn't installed here, declares.
 std::set<std::string> known_kinds(const fs::path& folder);
 
+// What a check found: each problem and warning on its line, else that the manifest is good. Exit 1 with a problem.
+int say_checked(Args& a, const fs::path& file, const std::string& name, const std::vector<std::string>& problems, const std::vector<std::string>& warnings) {
+  if (a.json_out) return print_json({{"folder", file.parent_path().string()}, {"name", name}, {"ok", problems.empty()}, {"problems", problems}, {"warnings", warnings}}), problems.empty() ? 0 : 1;
+  for (const auto& p : problems) std::cout << p << "\n";
+  for (const auto& w : warnings) std::cout << "warning: " << w << "\n";
+  if (problems.empty()) std::cout << file.string() << ": " << name << " is a good " << file.filename().string() << "\n";
+  return problems.empty() ? 0 : 1;
+}
+
 int app_check(Args& a) {
   const fs::path folder = fs::absolute(a.arg(0).empty() ? fs::current_path() : fs::path(a.arg(0))).lexically_normal();
   const fs::path file = folder / "app.toml";
@@ -2614,7 +2633,7 @@ int app_check(Args& a) {
   toml::table t;
   try {
     t = toml::parse_file(file.string());
-    problems = app_manifest_problems(t, folder);
+    problems = app_manifest_problems(t, folder, "", true);
   } catch (const toml::parse_error& e) {
     problems.push_back(file.string() + ": " + std::string(e.description()));
   }
@@ -2631,11 +2650,7 @@ int app_check(Args& a) {
         else problems.push_back(why);
       }
   }
-  if (a.json_out) return print_json({{"folder", folder.string()}, {"name", name}, {"ok", problems.empty()}, {"problems", problems}, {"warnings", warnings}}), problems.empty() ? 0 : 1;
-  for (const auto& p : problems) std::cout << p << "\n";
-  for (const auto& w : warnings) std::cout << "warning: " << w << "\n";
-  if (problems.empty()) std::cout << file.string() << ": " << name << " is a good app.toml\n";
-  return problems.empty() ? 0 : 1;
+  return say_checked(a, file, name, problems, warnings);
 }
 
 int app_stop(Args& a) {
@@ -6677,6 +6692,7 @@ const std::vector<IndexApp>& index_apps(bool fetch) {
         continue;
       }
       if (!names.insert(app).second) continue;  // the first index that has it, as for a package's name
+      t = app_keys(t);
       t.insert_or_assign("_from", e->app_toml.string());
       r.apps.push_back({package, e->version(), li.source.name, !li.source.key.empty(), std::move(t)});
     }
@@ -8968,7 +8984,61 @@ json check_hub_own(const json& need, const std::string& folder, const State& s) 
   return row;
 }
 
+// `package check <a package's folder>` (or an index's entry, or a runtime.toml): the manifest itself, before it is
+// published. Every key Paperboat doesn't know is named, those an install passes over too, and so are the manifests of
+// the apps and runtimes the package's own folder holds.
+int manifest_check(Args& a, const fs::path& file) {
+  std::vector<std::string> problems;
+  const auto unknown = [&](const fs::path& f, const std::vector<std::string>& keys) {
+    for (const auto& k : keys) problems.push_back(f.string() + ": " + k + ": unknown (a typo, or a newer format?)");
+  };
+  const auto runtime = [&](const fs::path& f) -> std::string {
+    try {
+      const Manifest m = load_manifest(f);
+      unknown(f, m.unknown);
+      return m.name;
+    } catch (const ManifestError& e) {
+      problems.emplace_back(e.what());
+      return "";
+    }
+  };
+  if (file.filename().string().ends_with("runtime.toml")) return say_checked(a, file, runtime(file), problems, {});
+  PackageManifest p;
+  try {
+    p = load_package(file);
+  } catch (const PackageError& e) {
+    problems.emplace_back(e.what());
+  }
+  unknown(file, p.unknown);
+  const auto kinds = declared_kinds();
+  for (std::size_t i = 0; i < p.addons.size(); ++i) {
+    const Addon& x = p.addons[i];
+    if (x.source.type != "path") continue;
+    const fs::path at = file.parent_path() / x.source.path;
+    std::error_code ec;
+    if (!fs::exists(at, ec)) {
+      problems.push_back(file.string() + ": addon[" + std::to_string(i) + "].source.path: '" + x.source.path + "' isn't in the folder");
+      continue;
+    }
+    const auto h = std::ranges::find(kinds, x.kind, &KindHandler::kind);
+    if (h == kinds.end()) continue;
+    if (h->via == "runtime") runtime(fs::is_directory(at, ec) ? at / "runtime.toml" : at);
+    if (h->via != "app" || !fs::is_regular_file(at / "app.toml", ec)) continue;
+    try {
+      std::ranges::copy(app_manifest_problems(toml::parse_file((at / "app.toml").string()), at, "", true), std::back_inserter(problems));
+    } catch (const toml::parse_error& e) {
+      problems.push_back((at / "app.toml").string() + ": " + std::string(e.description()));
+    }
+  }
+  return say_checked(a, file, p.name, problems, {});
+}
+
 int package_check(Args& a) {
+  if (std::error_code ec; !a.has("--needs") && !a.arg(0).empty()) {
+    const fs::path at = fs::absolute(a.arg(0)).lexically_normal();
+    if (fs::is_regular_file(at, ec)) return manifest_check(a, at);
+    if (!fs::exists(hub_toml_path(at), ec) && fs::is_regular_file(at / "paperboat-package.toml", ec)) return manifest_check(a, at / "paperboat-package.toml");
+  }
   json needs;
   std::map<std::string, std::string> paths_of;  // a hub's own package → its folder there
   if (a.has("--needs")) {

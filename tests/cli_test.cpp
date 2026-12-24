@@ -885,7 +885,10 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
       {"views", "views = [\"md\"]", "views has .md, which it also opens"},
       {"uses", "uses = [3]", "uses has a kind that isn't one"},
       {"version", "version = \"1.0.0\"", "version isn't for app.toml: the app's version is its package's"},
-      {"colour", "colour = \"red\"", "colour is unknown"},
+      {"lauch", "lauch = \"bin/other\"", "lauch is unknown"},
+      {"permissions", "permissions = [\"network\"]", "permissions is unknown"},
+      {"repo", "repo = \"elsewhere/good\"", "repo is unknown"},
+      {"paperboat", "paperboat = \">=9.0.0\"", "paperboat isn't for app.toml: the Paperboat the app needs is its package's"},
       {"[packages]", "[packages]\njulixplot = \"latest\"", "pins julixplot at a version that isn't one"},
   };
   fs::create_symlink(kHome / "outside" / "run", good / "bin" / "out");
@@ -926,6 +929,79 @@ TEST_CASE("app check: each bad field of an app.toml refused with its message", "
   }
   std::ofstream(good / "app.toml") << "name = \"good\"\nlabel = ";
   CHECK(cli({"app", "check", good.string()}).exit_code == 1);  // not TOML: said, never a crash
+  fs::remove_all(kHome);
+}
+
+// A manifest written for a newer Paperboat opens in this one: only the checks, run before publishing, name what it doesn't know
+TEST_CASE("app check and package check name a key Paperboat doesn't know, and an install passes over it", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const auto said_by = [](const ProcessResult& r) { return r.stdout_text + r.stderr_text; };
+  const auto problems = [&](std::vector<std::string> args) {
+    args.emplace_back("--json");
+    const auto r = cli(args, data);
+    INFO(r.stdout_text << r.stderr_text);
+    const json j = json::parse(r.stdout_text);
+    CHECK(r.exit_code == (j["problems"].empty() ? 0 : 1));
+    CHECK(j["ok"] == j["problems"].empty());
+    return j["problems"].get<std::vector<std::string>>();
+  };
+
+  const fs::path app = app_folder("later", 27258, "colour = \"red\"\n[[actions]]\nid = \"check\"\n");
+  CHECK(problems({"app", "check", app.string()}) == std::vector<std::string>{(app / "app.toml").string() + ": actions is unknown (a typo, or a newer format?)",
+                                                                             (app / "app.toml").string() + ": colour is unknown (a typo, or a newer format?)"});
+  auto r = cli({"app", "install", "later", "--from", app.string()}, data);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(said_by(r), !ContainsSubstring("unknown"));
+
+  // a package with an app and a runtime in its folder: its own manifest and theirs
+  const fs::path pkg = kHome / "pkg";
+  fs::create_directories(pkg / "rt");
+  const auto write = [&](const std::string& extra, const std::string& runtime, const std::string& path = "rt/tiny.runtime.toml") {
+    std::ofstream(pkg / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"later-kit\"\nversion = \"1.0.0\"\n"
+                                                  << extra
+                                                  << "[[addon]]\nkind = \"runtime\"\nname = \"tinyrt\"\nsource = { path = \"" << path << "\" }\n";
+    std::ofstream(pkg / "rt" / "tiny.runtime.toml") << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                                                    << runtime << "[native]\nrequires = \"sh\"\n";
+  };
+  const std::string manifest = (pkg / "paperboat-package.toml").string(), runtime = (pkg / "rt" / "tiny.runtime.toml").string();
+  write("", "");
+  CHECK(problems({"package", "check", pkg.string()}).empty());
+  CHECK_THAT(cli({"package", "check", pkg.string()}, data).stdout_text, ContainsSubstring("later-kit is a good paperboat-package.toml"));
+  write("keywords = [\"tiny\"]\n", "summary = \"Small\"\n");
+  CHECK(problems({"package", "check", pkg.string()}) == std::vector<std::string>{manifest + ": package.keywords: unknown (a typo, or a newer format?)",
+                                                                                 runtime + ": summary: unknown (a typo, or a newer format?)"});
+  CHECK(problems({"package", "check", runtime}) == std::vector<std::string>{runtime + ": summary: unknown (a typo, or a newer format?)"});
+  r = cli({"package", "install", "--from", pkg.string()}, data);
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(said_by(r), !ContainsSubstring("unknown"));
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
+  REQUIRE(cli({"package", "remove", "later-kit"}, data).ok());
+
+  // what limits something is refused, by the check and by the install
+  for (const auto& [extra, words, said] : std::vector<std::tuple<std::string, std::string, std::string>>{
+           {"permissions = [\"network\"]\n", "", manifest + ": package.permissions: unknown"}, {"", "sandbox = \"strict\"\n", runtime + ": sandbox: unknown key"}}) {
+    write(extra, words);
+    const auto found = problems({"package", "check", pkg.string()});
+    REQUIRE(found.size() == 1);
+    CHECK_THAT(found[0], ContainsSubstring(said));
+    r = cli({"package", "install", "--from", pkg.string()}, data);
+    CHECK_FALSE(r.ok());
+    CHECK_THAT(said_by(r), ContainsSubstring(said));
+    CHECK_FALSE(fs::exists(kHome / "runtimes" / "tinyrt"));
+  }
+  // and so is one that says it needs a newer Paperboat, whatever keys it has
+  write("paperboat = \">=99.0.0\"\nkeywords = [\"tiny\"]\n", "");
+  r = cli({"package", "install", "--from", pkg.string()}, data);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(said_by(r), ContainsSubstring("later-kit needs Paperboat >=99.0.0"));
+  write("", "", "rt/none.runtime.toml");
+  CHECK(problems({"package", "check", pkg.string()}) == std::vector<std::string>{manifest + ": addon[0].source.path: 'rt/none.runtime.toml' isn't in the folder"});
+  CHECK(cli({"app", "uninstall", "--all"}, data).ok());
   fs::remove_all(kHome);
 }
 
@@ -12231,6 +12307,7 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
   for (const auto& [words, said] : std::vector<std::pair<std::string, std::string>>{
            {"needs = [\"ruby\"]\n", "needs has 'ruby', which paperboat doesn't know"},
            {"lauch = \"bin/serve\"\n", "lauch is unknown"},
+           {"colour = \"red\"\n", "colour is unknown"},
            {"commands = [\"toolkit\"]\nhosts = [\"toolkit\"]\n", "hosts names kinds, but the folder has no addons.toml"}}) {
     app_entry(idx, "otherapp", "1.0.0", 30476, words);
     r = check_index(idx);
@@ -12238,6 +12315,13 @@ TEST_CASE("scripts/check_index.py: an app's package: its archive, its app.toml b
     CHECK(r.exit_code == 1);
     CHECK_THAT(out_of(r), ContainsSubstring("packages/otherapp/1.0.0.toml: app otherapp: otherapp-1.0.0/app.toml: " + said));
   }
+  // an install passes over a key it doesn't know, so the index names it, in the entry too
+  app_entry(idx, "otherapp", "1.0.0", 30476);
+  replace_in(idx / "packages" / "otherapp" / "1.0.0.toml", "description = \"The otherapp app\"\n", "description = \"The otherapp app\"\nkeywords = [\"x\"]\n");
+  r = check_index(idx);
+  INFO(out_of(r));
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(out_of(r), ContainsSubstring("packages/otherapp/1.0.0.toml: package.keywords: unknown (a typo, or a newer format?)"));
   // QA of 0.6.0, N12: a kind it uses that nothing declares is a typo that hears nothing, ever; the platform's and the
   // runtimes' kinds are known
   app_entry(idx, "otherapp", "1.0.0", 30476, "uses = [\"julia-pakage\"]\n");

@@ -25,6 +25,13 @@ struct ManifestError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// A key a manifest has and this Paperboat doesn't know (a newer one's, or a typo) is passed over when it is opened or
+// installed, and named by `app check` and `package check`. Not one that decides what may run or be reached, who signed
+// it, where it comes from or what it needs: passing over that would drop a limit without a word, so the manifest is refused, as
+// it is for a slip of such a key (`mouts`). A new key that limits something is given one of these words
+// (src/lib/manifest.cpp), or its package says which Paperboat it needs (`paperboat = ">=…"`).
+bool decides(std::string_view key);
+
 struct Limits {
   std::string memory;  // "4g"; "" = backend default
   double cpus = 0;     // 0 = no limit
@@ -124,6 +131,7 @@ struct Manifest {
   // folder (omc, behind serve.pl: the session and what it loaded)
   std::vector<std::string> cancel_keep;
   fs::path source;  // the file it was read from
+  std::vector<std::string> unknown;  // the keys passed over (decides())
 
   std::string id() const { return name + "@" + version; }
   // What a container backend runs: ref@digest when pinned, else the ref (refused unless allowed).
