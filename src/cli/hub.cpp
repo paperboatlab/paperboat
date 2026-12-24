@@ -230,7 +230,7 @@ std::string small(const std::string& name) {
   if (!letters || std::ranges::all_of(name, [](unsigned char c) { return c < 0x80; })) return to_lower(name);
   const locale_t was = ::uselocale(letters);
   std::wstring wide(name.size() + 1, L'\0');
-  std::string out(name.size() * MB_CUR_MAX + 1, '\0');
+  std::string out(name.size() * static_cast<std::size_t>(MB_CUR_MAX) + 1, '\0');
   std::size_t n = std::mbstowcs(wide.data(), name.c_str(), wide.size());
   if (n != static_cast<std::size_t>(-1)) {
     for (wchar_t& c : wide)
