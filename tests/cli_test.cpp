@@ -7703,6 +7703,7 @@ TEST_CASE("a hub is moved or restored by one command at a time", "[cli][hub-cli]
   CHECK(slurp(h.dir / "a.md") == "two\n");
   CHECK(notes_of(h) == std::vector<std::string>{"restore-1.json"});
   ::close(works);
+  fs::remove(note);
   REQUIRE(cli({"hub", "restore", h.id, v1}).ok());
   REQUIRE(cli({"hub", "move", h.id, to.string()}).ok());
   CHECK(slurp(to / "a.md") == "one\n");
