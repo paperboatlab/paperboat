@@ -149,6 +149,9 @@ std::string classify_category(const std::string& posix_rel);
 // Whether a hub's disk takes `A` and `a` for one name, as a Mac's does: its settings are there by another name, too. Git finds it out
 // the same way.
 bool folds(const fs::path& root);
+// Those of the hub's `files` that have another name by now on such a disk (`tank.md`, renamed `Tank.md`; or a folder one is in), which
+// still finds them by the old one.
+std::vector<std::string> other_case(const fs::path& root, const std::vector<std::string>& files);
 // What leaves a path out by a hub's `ignore` (Git-style patterns, Malachite's ignoreTest rules): the highest folder above it that is
 // left out, or the path itself; "" when nothing does. The patterns are read once, for any number of paths. `folding`: in either case.
 std::function<std::string(const std::string& posix_rel, bool is_dir)> left_out(const std::string& patterns, bool folding);

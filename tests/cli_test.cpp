@@ -9127,6 +9127,58 @@ bool one_case() {
   }();
   return is;
 }
+
+TEST_CASE("hub history and restore: a note or a folder renamed only in case goes on by its new name", "[cli][hub-cli][hub-safe]") {
+  if (!one_case()) SKIP("this disk has tank.md and Tank.md as two files");
+  const HubSlate slate;
+  const HubFx h = make_hub("case-rename");
+  const std::vector<std::string> was = {"tank.md", "\u00e9t\u00e9.md", "runs/a.md"}, now = {"Tank.md", "\u00c9t\u00e9.md", "Runs/a.md"};
+  const auto write = [&](const std::vector<std::string>& names, const std::string& text) {
+    for (const auto& n : names) put(h.dir / n, n.substr(n.size() - 4) + text);
+  };
+  const auto files = [&] {
+    std::set<std::string> out;
+    for (const auto& e : fs::recursive_directory_iterator(h.dir))
+      if (const std::string rel = fs::relative(e.path(), h.dir).generic_string(); e.is_regular_file() && !rel.starts_with(".paperboat/")) out.insert(rel);
+    return out;
+  };
+  // what the newest version holds of the hub's files
+  const auto versioned = [&] {
+    std::set<std::string> out;
+    std::istringstream in(hub_git(h, {"-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "HEAD"}).stdout_text);
+    for (std::string l; std::getline(in, l);)
+      if (!l.starts_with(".paperboat/")) out.insert(l);
+    return out;
+  };
+  write(was, "one\n");
+  put(h.dir / "seed.md", "1\n");
+  const std::string first = save_version(h, "First");
+  for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{{was[0], now[0]}, {was[1], now[1]}, {"runs", "Runs"}}) {
+    fs::rename(h.dir / from, h.dir / "on its way");
+    fs::rename(h.dir / "on its way", h.dir / to);
+  }
+  write(now, "two\n");
+  put(h.dir / "seed.md", "2\n");
+  // a restore of another file makes a version of what is there first
+  REQUIRE(cli({"hub", "restore", h.id, first, "seed.md"}).ok());
+  CHECK(versioned() == std::set<std::string>{now[0], now[1], now[2], "seed.md"});
+  const std::string renamed = versions_of(h)[1]["id"].get<std::string>();
+  for (const auto& n : now) {
+    INFO(n);
+    CHECK(versions_of(h, n).size() == 1);
+    put(h.dir / n, "three\n");
+    CHECK(cli({"hub", "restore", h.id, renamed, n}).ok());
+    CHECK(slurp(h.dir / n) == n.substr(n.size() - 4) + "two\n");
+  }
+  // the hub as it was before the rename: the texts come back, and no note goes or is there twice
+  const auto back = cli({"hub", "restore", h.id, first});
+  INFO(back.stderr_text);
+  REQUIRE(back.ok());
+  for (const auto& n : now) CHECK(slurp(h.dir / n) == n.substr(n.size() - 4) + "one\n");
+  CHECK(files().size() == 4);
+  CHECK(versioned().size() == 4);
+}
+
 // The hub's disk as a case of hub-ignore.json has it: its settings are there by another name too where `A` and `a` are one.
 // False: this disk can't be so.
 bool disk_as(const fs::path& hub, const json& c) {

@@ -1544,6 +1544,28 @@ bool folds(const fs::path& root) {
   return fs::exists(root / ".paperboat" / "HUB.TOML", ec);
 }
 
+std::vector<std::string> other_case(const fs::path& root, const std::vector<std::string>& files) {
+  std::map<std::string, std::optional<std::set<std::string>>> folders;  // the names in each, read once; none: it can't be read
+  const std::function<bool(const std::string&)> has = [&](const std::string& rel) {
+    const std::size_t cut = rel.rfind('/');
+    const std::string dir = cut == std::string::npos ? "" : rel.substr(0, cut);
+    if (!dir.empty() && !has(dir)) return false;
+    const auto [names, fresh] = folders.try_emplace(dir);
+    if (fresh) {
+      std::error_code failed;
+      std::set<std::string> read;
+      for (fs::directory_iterator it(root / dir, failed), end; !failed && it != end; it.increment(failed)) read.insert(composed(it->path().filename().string()));
+      if (!failed) names->second = std::move(read);
+    }
+    return !names->second || names->second->contains(composed(cut == std::string::npos ? rel : rel.substr(cut + 1)));
+  };
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (const auto& f : files)
+    if (!has(f) && fs::exists(fs::symlink_status(root / f, ec))) out.push_back(f);  // one that is gone has no name
+  return out;
+}
+
 std::function<std::string(const std::string&, bool)> left_out(const std::string& patterns, bool folding) {
   return [rules = compile_ignore(patterns, folding)](const std::string& rel, bool is_dir) { return ignored_by(rules, rel, is_dir); };
 }
