@@ -426,7 +426,26 @@ test('readHubMeta: a hub.toml that says nothing of keep and ignore has the defau
 
 test('hubIgnoreTest leaves out what tests/data/hub-ignore.json says, as the CLI and Malachite do', () => {
   const {cases} = JSON.parse(readFileSync(new URL('../../../tests/data/hub-ignore.json', import.meta.url), 'utf8')) as {
-    cases: {why: string; patterns: string; path: string; leftOut: boolean}[];
+    cases: {why: string; patterns: string; path: string; folds?: boolean; leftOut: boolean}[];
   };
-  for (const c of cases) assert.equal(hubIgnoreTest(c.patterns)(c.path), c.leftOut, `${c.why}: ${c.patterns} · ${c.path}`);
+  for (const c of cases)
+    for (const folds of c.folds === undefined ? [true, false] : [c.folds])
+      assert.equal(hubIgnoreTest(c.patterns, true, folds)(c.path), c.leftOut, `${c.why}: ${c.patterns} · ${c.path}`);
+});
+
+test("a hub's files are read in either case where its disk takes both for one name", t => {
+  const hub = mkdtempSync(join(tmpdir(), 'pb-hub-case-'));
+  t.after(() => rmSync(hub, {recursive: true, force: true}));
+  mkdirSync(join(hub, HUB_META_DIR));
+  mkdirSync(join(hub, 'drafts'));
+  writeFileSync(join(hub, HUB_META_DIR, HUB_TOML_NAME), 'id = "hcase"\nname = "Furuta Lab"\nignore = "Drafts/"\n');
+  writeFileSync(join(hub, 'drafts', 'tank.pst'), '');
+  const shown = () => [discoverHubPstFiles(hub).map(f => f.relPath), readHubOverviewFallback(hub).recent.map(f => f.path)];
+  // the settings are there by another name too on such a disk, a Mac's; on another one a second file stands in for it
+  const other = join(hub, HUB_META_DIR, 'HUB.TOML');
+  if (!existsSync(other)) {
+    assert.deepEqual(shown(), [['drafts/tank.pst'], ['drafts/tank.pst']]);
+    writeFileSync(other, '');
+  }
+  assert.deepEqual(shown(), [[], []]);
 });

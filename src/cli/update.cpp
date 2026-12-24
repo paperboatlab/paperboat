@@ -1,4 +1,5 @@
 #include "update.hpp"
+#include "../lib/text_util.hpp"
 
 #include <algorithm>
 #include <array>
@@ -47,11 +48,7 @@ bool is_hex64(std::string_view s) {
   return true;
 }
 
-std::string lower(std::string s) {
-  for (auto& c : s)
-    if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
-  return s;
-}
+using text::lower;
 
 }  // namespace
 

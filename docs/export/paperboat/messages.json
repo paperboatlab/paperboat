@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "paperboat",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "messages": [
     {
       "id": "paperboat.msg.no-command",
@@ -144,6 +144,39 @@
       "title": "paperboatd went away",
       "meaning": "paperboatd, the service that runs the runtimes, stopped answering in the middle of a command.",
       "fix": "Run the command again: paperboat starts paperboatd when it isn't running. paperboat daemon status says how it is."
+    },
+    {
+      "id": "paperboat.msg.daemon-unreachable",
+      "level": "error",
+      "from": "server",
+      "title": "paperboatd runs (pid {pid}), but no command can reach it: run `paperboat daemon stop`, then try again",
+      "params": {
+        "pid": "its process number"
+      },
+      "meaning": "The file commands reach paperboatd by, control.sock in Paperboat's runtime folder, was deleted while paperboatd ran. Only one paperboatd runs for a folder, so no new one starts beside it.",
+      "fix": "Run paperboat daemon stop, which ends it and the runtimes in it. The next command starts a new one."
+    },
+    {
+      "id": "paperboat.msg.daemon-not-stopped",
+      "level": "error",
+      "from": "server",
+      "title": "paperboatd (pid {pid}) hasn't stopped after 60 s · `kill -9 {pid}` ends it at once",
+      "params": {
+        "pid": "its process number"
+      },
+      "meaning": "paperboatd was asked to stop and ends its runtimes first; it was still running a minute later.",
+      "fix": "Wait a little and look with paperboat daemon status, or run the kill command it names. What ran in it is removed then too."
+    },
+    {
+      "id": "paperboat.msg.daemon-lock-held",
+      "level": "error",
+      "from": "server",
+      "title": "nothing was stopped: another user's paperboatd, or another program, holds {lock}",
+      "params": {
+        "lock": "the file a running paperboatd holds"
+      },
+      "meaning": "Nobody answers in Paperboat's runtime folder, and the lock a running paperboatd holds there is taken, but by no paperboatd of yours. It can be one started as another user, as with sudo.",
+      "fix": "Run paperboat daemon stop as the user who started it, or end the program that holds the file."
     },
     {
       "id": "paperboat.msg.app-bad-name",

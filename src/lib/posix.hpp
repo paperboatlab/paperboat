@@ -3,6 +3,7 @@
 #ifndef _WIN32
 
 #include <fcntl.h>
+#include <mutex>
 #include <optional>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -13,6 +14,23 @@
 #endif
 
 namespace paperboat::posix {
+
+// A Mac makes a pipe or a socket and marks it close-on-exec in two steps. A child another thread starts between them
+// keeps its ends, and who reads the pipe then waits for that child's end too, not for its own command's. So those two
+// steps and every start of a child take turns there. Elsewhere it is one step, and there is nothing to wait for.
+class ForkTurn {
+#ifdef __APPLE__
+  static inline std::mutex mutex_;
+  std::lock_guard<std::mutex> lock_{mutex_};
+#endif
+ public:
+  ForkTurn() {}
+};
+
+inline pid_t fork_in_turn() {
+  const ForkTurn turn;
+  return ::fork();
+}
 
 inline void cloexec_nosigpipe([[maybe_unused]] int fd) {
 #ifdef __APPLE__
@@ -25,6 +43,7 @@ inline void cloexec_nosigpipe([[maybe_unused]] int fd) {
 // A close-on-exec AF_UNIX stream socket whose writes never raise SIGPIPE.
 inline int unix_socket() {
 #ifdef __APPLE__
+  const ForkTurn turn;
   const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
   if (fd >= 0) cloexec_nosigpipe(fd);
   return fd;
@@ -46,6 +65,7 @@ inline int accept_cloexec(int listen_fd) {
 // A close-on-exec AF_UNIX stream socket pair (macOS has no SOCK_CLOEXEC).
 inline int socketpair_cloexec(int sv[2]) {
 #ifdef __APPLE__
+  const ForkTurn turn;
   if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
   ::fcntl(sv[0], F_SETFD, FD_CLOEXEC);
   ::fcntl(sv[1], F_SETFD, FD_CLOEXEC);
@@ -57,6 +77,7 @@ inline int socketpair_cloexec(int sv[2]) {
 
 inline int pipe_cloexec(int fds[2]) {
 #ifdef __APPLE__
+  const ForkTurn turn;
   if (::pipe(fds) != 0) return -1;
   ::fcntl(fds[0], F_SETFD, FD_CLOEXEC);
   ::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
