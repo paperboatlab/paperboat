@@ -2880,7 +2880,7 @@ std::vector<std::string> word_warnings(const std::vector<Findable>& rows, const 
   const auto known = names_known(own);
   for (const auto& r : rows) {
     if (!r.said) out.push_back(r.at + "description: missing: one sentence that says what it is for");
-    if (r.alias.empty()) out.push_back(r.at + "alias: missing: four to eight other words people use for it, for the search (a Paperboat before 0.16.0 refuses a manifest with them)");
+    if (r.alias.empty()) out.push_back(r.at + "alias: missing: four to eight other words people use for it, for the search (a Paperboat up to 0.15.0 refuses a manifest with them)");
     for (const auto& w : r.alias) {
       const std::string typed = as_typed(w);
       if (typed == as_typed(r.name)) continue;
@@ -9332,7 +9332,7 @@ json check_hub_own(const json& need, const std::string& folder, const State& s) 
 
 // A name as a person types it: small letters, without the "…" of a menu.
 std::string as_typed(const std::string& name) {
-  const std::string s = lower_text(name);
+  const std::string s = lower(name);
   return s.ends_with("…") ? s.substr(0, s.size() - 3) : s;
 }
 
