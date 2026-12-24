@@ -7860,6 +7860,35 @@ TEST_CASE("a lock left by a killed command is taken over by one command at a tim
   CHECK_FALSE(fs::exists(free));
 }
 
+TEST_CASE("a dead lock that can't be removed ends the command, and it says which one and why", "[cli][hub-cli][hub-safe]") {
+  if (::geteuid() == 0) SKIP("root can remove every lock");
+  const HubSlate slate;
+  const fs::path base = kHome / "hub-safe-stuck-lock";
+  std::error_code ec;
+  fs::remove_all(base, ec);
+  fs::create_directories(base);
+  const auto run = ProcessRunner::run_sync({"sh", "-c", "echo $$"});
+  REQUIRE(run.ok());
+  // the lock, and the one for its removal
+  for (const char* name : {"hubs.lock", "hubs.lock.free"}) {
+    const fs::path stuck = kHome / name;
+    fs::create_directories(kHome / "hubs.lock");
+    put(kHome / "hubs.lock" / "pid", run.stdout_text);
+    fs::create_directories(stuck);
+    put(stuck / "pid", run.stdout_text);
+    fs::permissions(stuck, fs::perms::owner_read | fs::perms::owner_exec);
+    // one that tries for ever is stopped after 5 seconds of work
+    const auto made = cli_sh(R"(ulimit -t 5; exec "$1" hub new Stuck --in "$2")", {(base / name).string()});
+    fs::permissions(stuck, fs::perms::owner_all);
+    INFO(name << ": " << made.stderr_text);
+    CHECK(made.exit_code == 1);
+    CHECK_THAT(made.stderr_text, ContainsSubstring("can't remove " + stuck.string() + ": permission is denied"));
+    fs::remove_all(kHome / "hubs.lock", ec);
+    fs::remove_all(kHome / "hubs.lock.free", ec);
+  }
+  CHECK(cli({"hub", "new", "Free", "--in", (base / "free").string()}).ok());
+}
+
 TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust and its records", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("move");

@@ -155,7 +155,11 @@ DirLock::DirLock(const fs::path& dir) : key_(dir.string()) {
       // several commands can find it so at one moment, and one that removed it a little later would take away the lock another
       // had just made in its place: one at a time removes it, under a lock for that alone, and looks at it again first
       const DirLock one(dir.string() + ".free");
-      if (stale_lock(dir, pid)) fs::remove_all(dir, ec);
+      std::error_code stuck;
+      if (stale_lock(dir, pid)) fs::remove_all(dir, stuck);
+      if (disk_full(stuck.value())) return;
+      // a command run as root left it, say: the next try would find the same, for ever
+      if (stuck && stale_lock(dir, pid)) throw HubError("can't remove " + dir.string() + ": " + plain_errno(stuck.value()), 1);
       continue;
     }
     const auto waited = std::chrono::steady_clock::now() - began;
