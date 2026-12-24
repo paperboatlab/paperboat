@@ -1989,7 +1989,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
         return 0;
       }
       std::cout << h.name << " is at " << tilde(to.string()) << " now\n";
-      if (was_trusted && !trusted) std::cout << "It isn't trusted in its new folder yet · paperboat hub trust " << typed(h.id) << " trusts it\n";
+      if (was_trusted && !trusted) std::cout << "It isn't trusted in its new folder yet: its own packages ask before they install\n";
       return 0;
     }
     const fs::path from = fs::weakly_canonical(fs::absolute(h.path));

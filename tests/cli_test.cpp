@@ -9103,7 +9103,7 @@ TEST_CASE("a hub is trusted only in the folder where a person trusted it, and on
   auto named = cli({"hub", "move", h.id, other.string()});
   INFO(named.stderr_text);
   REQUIRE(named.ok());
-  CHECK_THAT(named.stdout_text, ContainsSubstring("isn't trusted in its new folder yet · paperboat hub trust " + h.id + " trusts it"));
+  CHECK_THAT(named.stdout_text, ContainsSubstring("It isn't trusted in its new folder yet: its own packages ask before they install"));
   is(other, false);
   CHECK(trusted_hubs().empty());  // nor in the folder it left
   const json asked = json::parse(slurp(kHome / "trusted-hubs.json"))["asked"];
@@ -9117,7 +9117,7 @@ TEST_CASE("a hub is trusted only in the folder where a person trusted it, and on
   CHECK(json::parse(named.stdout_text)["trusted"] == false);
   CHECK_FALSE(json::parse(named.stdout_text).contains("missing"));
   fs::rename(lab, other);
-  CHECK_THAT(cli({"hub", "move", h.id, other.string()}).stdout_text, !ContainsSubstring("trust"));
+  CHECK_THAT(cli({"hub", "move", h.id, other.string()}).stdout_text, !ContainsSubstring("trusted"));
 
   // a hub moved to a place the list has from before brings what it had, not what the place had
   for (const bool other_disk : {false, true}) {
