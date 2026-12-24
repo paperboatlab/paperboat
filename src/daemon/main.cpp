@@ -32,6 +32,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -170,6 +171,8 @@ long long now_s();
 
 struct PbrService {
   fs::path exe, socket;
+  fs::path control;                          // this daemon's control socket,
+  std::optional<posix::FileId> control_own;  // and the file it bound there
   std::atomic<bool> up{false};
   std::atomic<int> clients{0};
   std::atomic<pid_t> pid{-1};
@@ -189,6 +192,12 @@ bool may_retire(const Manager& m) {
   if (g_acquiring == 0 && m.running() == 0 && g_pbr.clients == 0) return true;
   g_retiring = false;
   return false;
+}
+
+// Whether another paperboatd serves at this one's path (its folder went and came back): pbr.sock is its helper's then.
+bool path_taken() {
+  const auto there = posix::file_id(g_pbr.control.c_str());
+  return there && there != g_pbr.control_own;
 }
 
 pid_t spawn_pbr(int child_end) {
@@ -240,6 +249,10 @@ void watch_pbr(const std::atomic<bool>& stopping) {
   int failures = 0;
   bool said_cannot = false;
   while (!stopping) {
+    if (path_taken()) {
+      log("pbr service: not started, as another paperboatd serves on " + g_pbr.control.string());
+      return;
+    }
     const long long started = now_s();
     int end = -1;
     const pid_t pid = start_helper(end);
@@ -314,9 +327,11 @@ void watch_pbr(const std::atomic<bool>& stopping) {
   }
 }
 
-void start_pbr(const fs::path& control_socket, const std::atomic<bool>& stopping) {
+void start_pbr(const fs::path& control_socket, const std::optional<posix::FileId>& own, const std::atomic<bool>& stopping) {
   g_pbr.exe = paths::exe_dir() / "paperboat-pbr";
   g_pbr.socket = control_socket.parent_path() / "pbr.sock";
+  g_pbr.control = control_socket;
+  g_pbr.control_own = own;
   if (!fs::exists(g_pbr.exe)) {
     log("no paperboat-pbr beside paperboatd: no pbr service");
     return;
@@ -720,6 +735,7 @@ int main(int argc, char** argv) {
   };
 
   const int listen_fd = listen_on(socket);
+  const auto own_socket = posix::file_id(socket.c_str());
   int wake[2];
   if (listen_fd < 0 || posix::pipe_cloexec(wake) != 0) {
     log("cannot listen on " + socket.string() + ": " + std::strerror(errno));
@@ -741,7 +757,7 @@ int main(int argc, char** argv) {
   });
   settling.detach();
 
-  start_pbr(socket, g_stop);
+  start_pbr(socket, own_socket, g_stop);
 
   std::thread signals([&] {
     int sig = 0;
@@ -816,7 +832,7 @@ int main(int argc, char** argv) {
     std::lock_guard lock(g_clients_mutex);
     for (const auto& c : g_clients) ::shutdown(c->fd, SHUT_RDWR);
   }
-  ::unlink(socket.c_str());
+  posix::unlink_own(socket.c_str(), own_socket);
   ::close(cleaner_fd);  // nothing left for it to remove; it exits
   ::waitpid(cleaner, nullptr, 0);
   ::close(listen_fd);
