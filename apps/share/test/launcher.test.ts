@@ -2,13 +2,13 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {dirname, join} from 'node:path';
 import {gateway} from '../src/gateway.ts';
-import {toGuestList} from '../src/guest.ts';
+import {guestAnswers, toGuestList} from '../src/guest.ts';
 import {createLauncherService, resolveAllowlistedArgv, toGuestOverview} from '../src/launcher.ts';
 
 test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', () => {
@@ -121,10 +121,12 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
                 {id: 'l1', runtime: 'julia@1.11', project: root, deps: '/home/secret/deps', state: 'running'},
                 {id: 'l2', runtime: 'julia@1.11', project: '/other/hub', deps: '/other/deps', state: 'running'},
               ];
-            if (key === 'about') return {version: '0.11.0', home: '/home/secret'};
+            if (key === 'about') return {paperboat: '0.11.0', home: '/home/secret', apps: [], toolkits: [{name: 'mine', version: '1'}]};
             if (key === 'list')
               return [
                 {id: 'package:kit', kind: 'package', label: 'Kit', description: '', alias: [], installed: true, from: 'paperboat'},
+                {id: 'runtime:julia', kind: 'runtime', label: 'Julia', installed: true, from: 'paperboat'},
+                {id: 'package:p1', kind: 'package', label: 'P1', package: 'p1', installed: true, from: 'hub', hub: root},
                 {
                   id: 'package:mine',
                   kind: 'package',
@@ -211,7 +213,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
 
   assert.deepEqual(
     (await getJson('/list')).rows.map((r: {id: string}) => r.id),
-    ['package:kit'],
+    ['package:kit', 'runtime:julia', 'package:p1'],
   );
 
   const runtimes = await getJson('/runtimes');
@@ -234,7 +236,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
   assert.equal(execOk.status, 200);
   const execText = await execOk.text();
   assert.ok(!execText.includes('/home/secret'));
-  assert.equal(JSON.parse(execText).result.version, '0.11.0');
+  assert.deepEqual(JSON.parse(execText).result, {paperboat: '0.11.0', apps: []});
 });
 
 test('a server that cannot read its list of apps still names the ones it shares, and reads the list again next time', async () => {
@@ -269,7 +271,14 @@ test('a server that cannot read its list of apps still names the ones it shares,
   );
   const read = (await service.apps()) as {apps: Record<string, unknown>[]};
   assert.deepEqual(read.apps, [
-    {name: 'malachite', label: 'Malachite', installed: {version: '0.9.0', from: ''}, launchUrl: '/h/h1/malachite/'},
+    {
+      name: 'malachite',
+      label: 'Malachite',
+      installed: {version: '0.9.0', from: ''},
+      runtimes: [],
+      sessions: 0,
+      launchUrl: '/h/h1/malachite/',
+    },
   ]);
 });
 
@@ -441,10 +450,221 @@ test('toGuestList: what the server has of Paperboat and of this hub, field by fi
   assert.deepEqual(toGuestList({error: 'no'}, hub), []);
 });
 
-test("a guest's list from the real CLI: Paperboat's and the hub's packages, not the host's own", {skip: !existsSync(realCli)}, async t => {
-  const base = mkdtempSync(join(tmpdir(), 'pb-share-rows-'));
+test("every answer names only what the host's list lets a guest know, field by field", () => {
+  const hub = '/srv/ada/furuta';
+  const row = (id: string, more = {}) => ({id, kind: id.split(':')[0], label: id, installed: true, from: 'paperboat', ...more});
+  const list = [
+    row('app:solid', {package: 'solid'}),
+    row('runtime:julia'),
+    row('runtime:labrt', {from: 'yours', package: 'thesis-tools'}),
+    row('package:kit', {package: 'kit'}),
+    row('example:kit/hello', {package: 'kit'}),
+    row('example:thesis-tools/pole', {from: 'yours', package: 'thesis-tools'}),
+  ];
+  const guest = guestAnswers(list, [{name: 'malachite'}], hub);
+  const here = {version: '1.0.0', from: '/srv/ada/checkout'};
+
+  assert.deepEqual(
+    guest.apps([
+      {
+        name: 'malachite',
+        label: 'Malachite',
+        installed: here,
+        sessions: 7,
+        source: 'checkout',
+        index: 'lab',
+        runtimes: ['labrt@1', 'julia@1.11'],
+      },
+      {name: 'solid', label: 'Solid', installed: here, package: 'solid', source: 'index', icon: '/srv/i.png', newField: 'x'},
+      {name: 'mine', label: 'My app', installed: here},
+      {name: 'julix', label: 'Julix', installed: null},
+    ]),
+    [
+      {name: 'malachite', label: 'Malachite', installed: {version: '1.0.0', from: ''}, runtimes: ['julia@1.11']},
+      {name: 'solid', label: 'Solid', package: 'solid', source: 'index', installed: {version: '1.0.0', from: ''}, runtimes: []},
+    ],
+  );
+
+  assert.deepEqual(
+    guest
+      .sessions([
+        {id: 's1', app: 'malachite', project: hub},
+        {id: 's2', app: 'mine', project: hub},
+        {id: 's3', app: 'malachite', project: '/srv/ada/other'},
+      ])
+      .map(s => s.id),
+    ['s1'],
+  );
+
+  assert.deepEqual(
+    guest.stations([
+      {name: 'scratchpad', source: 'builtin', language: 'cpp', description: 'd', dir: '/opt/s', port: 51301},
+      {name: 'arm', source: 'package', package: 'kit'},
+      {name: 'rig', source: 'package', package: 'thesis-tools'},
+      {name: 'pump', source: 'installed', dir: '/srv/ada/stations/pump'},
+      {name: 'tank', source: 'toolkit'},
+    ]),
+    [
+      {name: 'scratchpad', description: 'd', language: 'cpp', source: 'builtin'},
+      {name: 'arm', source: 'package', package: 'kit'},
+    ],
+  );
+
+  assert.deepEqual(
+    guest.examples([
+      {id: 'kit/hello', name: 'Hello', package: 'kit', path: '/srv/x', root: '/srv'},
+      {id: 'thesis-tools/pole', name: 'Pole'},
+      {id: 'own', name: 'Own'},
+    ]),
+    [{id: 'kit/hello', name: 'Hello', package: 'kit'}],
+  );
+
+  const runtimes = guest.runtimes({
+    runtimes: [
+      {id: 'julia@1.9.0', name: 'julia', version: '1.9.0'},
+      {id: 'julia@1.11.9', name: 'julia', version: '1.11.9', source: '/opt/runtime.toml', modes: ['session']},
+      {id: 'labrt@0.1.0', name: 'labrt', version: '0.1.0'},
+    ],
+    errors: ['/srv/ada/half.runtime.toml: name: missing'],
+    order: ['podman'],
+    backends: [{name: 'podman', available: true, detail: 'podman 6.2.1', reason: 'no socket', machine: {name: 'adas-machine'}}],
+  });
+  assert.deepEqual(runtimes, {
+    runtimes: [{id: 'julia@1.11.9', name: 'julia', version: '1.11.9', modes: ['session']}],
+    errors: [],
+    order: ['podman'],
+    backends: [{name: 'podman', available: true, detail: 'podman 6.2.1'}],
+  });
+
+  assert.deepEqual(
+    guest.instances([
+      {id: 'l1', runtime: 'julia@1.11.9', owner: 'malachite:notes', project: hub, deps: '/srv/deps', state: 'idle', error: 'e'},
+      {id: 'l2', runtime: 'julia@1.11.9', owner: 'mine:x', project: `${hub}/runs`, state: 'idle'},
+      {id: 'l3', runtime: 'labrt@0.1.0', owner: 'cli', project: hub},
+      {id: 'l4', runtime: 'julia@1.11.9', owner: 'cli', project: '/srv/ada/other'},
+    ]),
+    [
+      {id: 'l1', runtime: 'julia@1.11.9', state: 'idle', owner: 'malachite', project: '.', error: ''},
+      {id: 'l2', runtime: 'julia@1.11.9', state: 'idle', owner: '', project: '.', error: ''},
+    ],
+  );
+
+  const addon = (name: string, owners: string[], more = {}) => ({
+    kind: 'toolkit',
+    name,
+    owner: owners[0] ?? 'loose',
+    owners,
+    by: 'solid',
+    ...more,
+  });
+  const status = guest.packages({
+    packages: [
+      {
+        name: 'kit',
+        version: '1.0.0',
+        icon: '/srv/kit.svg',
+        hub: null,
+        addons: [addon('arm', ['kit', 'thesis-tools'], {goes_to: {by: 'mine', label: 'My app'}, why: 'waits for mine'})],
+        pinned_by: {app: 'mine', label: 'My app', version: '1'},
+        used_by: [
+          {app: 'solid', label: 'Solid'},
+          {app: 'mine', label: 'My app'},
+        ],
+      },
+      {name: 'thesis-tools', version: '1.0.0', addons: []},
+    ],
+    loose: [addon('Lib', [])],
+    waiting: [addon('leg', ['kit']), addon('pole', ['thesis-tools'])],
+    kinds: [
+      {kind: 'app', by: 'paperboat', label: 'Apps', version: '1'},
+      {kind: 'julia-package', by: 'runtime julia', label: 'Julia', version: '1'},
+      {kind: 'lab-part', by: 'runtime labrt', label: 'Lab', version: '1'},
+      {kind: 'my-part', by: 'mine', label: 'My part', version: '1'},
+    ],
+    hub: {path: hub},
+  });
+  const part = (name: string) => ({kind: 'toolkit', name, by: 'solid', owner: 'kit', owners: ['kit'], goes_to: null});
+  assert.deepEqual(status, {
+    packages: [
+      {
+        name: 'kit',
+        version: '1.0.0',
+        icon: null,
+        hub: null,
+        addons: [part('arm')],
+        pinned_by: null,
+        used_by: [{app: 'solid', label: 'Solid'}],
+      },
+    ],
+    loose: [],
+    waiting: [part('leg')],
+    kinds: [
+      {kind: 'app', by: 'paperboat', label: 'Apps', version: '1'},
+      {kind: 'julia-package', by: 'runtime julia', label: 'Julia', version: '1'},
+    ],
+  });
+
+  // a package the hub's own hub.toml asks for is named, the host's own too, and only by that name
+  assert.deepEqual(
+    guest.checks([
+      {kind: 'package', name: 'thesis-tools', range: '^1', state: 'ok', have: '1.0.0', from: '/srv/ada/thesis-tools', install: null},
+      {
+        kind: 'package',
+        name: 'legs',
+        range: '^2',
+        state: 'old',
+        have: '1.0.0',
+        from: null,
+        install: {package: 'legs', index: 'lab'},
+        why: 'w',
+      },
+      {kind: 'package', name: 'rig', range: '1.0.0', state: 'missing', have: null, path: `${hub}/packages/rig`, clash: true},
+    ]),
+    [
+      {kind: 'package', name: 'thesis-tools', range: '^1', state: 'ok', have: '1.0.0'},
+      {kind: 'package', name: 'legs', range: '^2', state: 'old', have: '1.0.0'},
+      {kind: 'package', name: 'rig', range: '1.0.0', state: 'missing', have: null, path: `${hub}/packages/rig`},
+    ],
+  );
+
+  assert.deepEqual(
+    guest.about({
+      paperboat: '0.16.0',
+      channel: 'beta',
+      home: '/srv/ada',
+      daemon: {pid: 7},
+      apps: [
+        {name: 'malachite', version: '1', from: '/srv/m'},
+        {name: 'mine', version: '1'},
+      ],
+      toolkits: [{name: 'thesis', version: '1'}],
+    }),
+    {paperboat: '0.16.0', apps: [{name: 'malachite', version: '1'}]},
+  );
+
+  // the list unread: the shared apps, and nothing else
+  const blind = guestAnswers(null, [{name: 'malachite'}], hub);
+  assert.deepEqual(blind.list, []);
+  assert.deepEqual(
+    blind
+      .apps([
+        {name: 'malachite', installed: here},
+        {name: 'solid', installed: here},
+      ])
+      .map(a => a.name),
+    ['malachite'],
+  );
+  assert.deepEqual(blind.packages({packages: [{name: 'kit'}]}).packages, []);
+  assert.deepEqual(blind.runtimes({runtimes: [{name: 'julia'}]}).runtimes, []);
+});
+
+test("a guest's answers from the real CLI: Paperboat's and the hub's packages, not the host's own", {
+  skip: !existsSync(realCli),
+}, async t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'pb-share-rows-'))); // a Mac's is reached through a link
   const saved = {...process.env};
   t.after(() => {
+    paperboat('daemon', 'stop');
     for (const name of ['rig', 'thesis-tools']) paperboat('package', 'remove', name); // their examples are read-only
     process.env = saved;
     rmSync(base, {recursive: true, force: true});
@@ -455,6 +675,7 @@ test("a guest's list from the real CLI: Paperboat's and the hub's packages, not 
   };
   const pkg = (name: string, more = '') => `paperboat-package = 1\n[package]\nname = "${name}"\nversion = "1.0.0"\n${more}`;
   const example = `[[addon]]\nkind = "example"\nname = "pole"\nsource = { path = "examples/pole" }\n`;
+  const runtime = `[[addon]]\nkind = "runtime"\nname = "labrt"\nsource = { path = "lab.runtime.toml" }\n`;
   const data = join(base, 'shipped');
   const index = join(base, 'paperboats-index');
   write(join(data, 'apps.toml'), '');
@@ -469,6 +690,7 @@ test("a guest's list from the real CLI: Paperboat's and the hub's packages, not 
     PAPERBOAT_RUNTIME_DIR: join(base, 'run'),
     PAPERBOAT_DATA_DIR: data,
     PAPERBOAT_GITHUB_API: 'file:///nowhere',
+    PAPERBOAT_BACKENDS: 'native',
   };
   const paperboat = (...args: string[]) => execFileSync(realCli, args, {env: process.env, encoding: 'utf8'});
   const root = join(base, 'user', 'Études de Léa');
@@ -478,25 +700,34 @@ test("a guest's list from the real CLI: Paperboat's and the hub's packages, not 
     [join(root, 'packages', 'rig'), 'rig'],
     [join(base, 'user', 'thesis-tools'), 'thesis-tools'],
   ]) {
-    write(join(folder, 'paperboat-package.toml'), pkg(name, example));
+    write(join(folder, 'paperboat-package.toml'), pkg(name, name === 'rig' ? example : example + runtime));
     write(join(folder, 'examples/pole/example.toml'), 'kind = "flow"\napp = "simplicial"\nname = "Pole"\n');
   }
+  write(
+    join(base, 'user', 'thesis-tools', 'lab.runtime.toml'),
+    'name = "labrt"\nversion = "0.1.0"\nprotocol = "paperboat-runtime/0"\nmodes = ["exec"]\n[native]\nrequires = "sh"\n',
+  );
   const mine = join(base, 'user', 'my-app');
-  write(join(mine, 'app.toml'), 'name = "mine"\nlabel = "My unpublished app"\ndescription = "Mine."\nlaunch = "serve"\nport = 27265\n');
+  write(
+    join(mine, 'app.toml'),
+    'name = "mine"\nlabel = "My unpublished app"\ndescription = "Mine."\nlaunch = "serve"\nport = 27265\ncommands = ["mine"]\n',
+  );
+  write(join(mine, 'commands.toml'), '[[command]]\nid = "mine.go"\nname = "mine go"\ndesc = "Goes"\n');
   write(join(mine, 'serve'), '#!/bin/sh\n', 0o755);
   paperboat('package', 'install', 'kit');
   paperboat('package', 'install', '--from', join(root, 'packages', 'rig'), '--hub', root);
   paperboat('package', 'install', '--from', join(base, 'user', 'thesis-tools'));
   paperboat('app', 'install', 'mine', '--from', mine);
   const host = JSON.parse(paperboat('list', '--json')).map((r: {id: string}) => r.id);
-  for (const id of ['package:kit', 'package:absent', 'example:rig/pole', 'example:thesis-tools/pole', 'app:mine'])
+  for (const id of ['package:kit', 'package:absent', 'example:rig/pole', 'example:thesis-tools/pole', 'app:mine', 'runtime:labrt'])
     assert.ok(host.includes(id), `the host's own list has ${id}: ${host}`);
 
-  const shared = (folder: string) =>
+  const service = (folder: string) =>
     createLauncherService(
       {id: 'h1', name: 'Furuta Lab', base: '/h/h1', ports: {malachite: 1}, token: 't', apps: []},
       {root: folder, bin: realCli},
-    ).list();
+    );
+  const shared = (folder: string) => service(folder).list();
   const rows = (await shared(root)).rows.filter(r => r.kind !== 'runtime'); // the runtimes that ship are this build's
   assert.deepEqual(
     rows.map(r => r.id),
@@ -512,4 +743,40 @@ test("a guest's list from the real CLI: Paperboat's and the hub's packages, not 
     (await shared(other)).rows.filter(r => r.kind !== 'runtime').map(r => r.id),
     ['package:kit'],
   );
+
+  // every other answer, each with something in it, names none of the host's own either
+  const guest = service(root);
+  const hostSays = (...args: string[]) => paperboat(...args, '--json');
+  assert.match(hostSays('runtime', 'list') + hostSays('package', 'status') + hostSays('app', 'list'), /labrt.*thesis-tools.*unpublished/s);
+  const packages = (await guest.packages()) as unknown as {status: {packages: {name: string; source: string}[]}};
+  assert.deepEqual(
+    packages.status.packages.map(p => [p.name, p.source]),
+    [
+      ['kit', 'index:own kit@1.0.0'],
+      ['rig', 'packages/rig'],
+    ],
+  );
+  const catalog = (await guest.runtimes()) as unknown as {catalog: {runtimes: {name: string}[]}};
+  assert.ok(catalog.catalog.runtimes.length, 'the runtimes that ship');
+  const answers: Record<string, unknown> = {
+    apps: await guest.apps(),
+    stations: await guest.stations(),
+    packages,
+    runtimes: catalog,
+    commands: await guest.consoleCommands(),
+  };
+  for (const c of await guest.consoleCommands()) {
+    if (c.name === 'station list') continue; // Simplicial's, which isn't here
+    const out = await guest.consoleExec({argv: c.name.split(' ')});
+    assert.ok(out.ok, c.name);
+    answers[c.name] = out.result;
+  }
+  for (const [what, answer] of Object.entries(answers))
+    for (const word of [base, 'thesis', 'unpublished', 'mine', 'labrt', 'Not published', '<server>'])
+      assert.ok(!JSON.stringify(answer).includes(word), `${what}: a guest reads ${word}: ${JSON.stringify(answer)}`);
+
+  // but one that the hub asks for is said to be here, by the name the hub gives it
+  const hubToml = join(root, '.paperboat', 'hub.toml');
+  writeFileSync(hubToml, `${readFileSync(hubToml, 'utf8')}\n[packages]\nthesis-tools = "^1.0.0"\n`);
+  assert.deepEqual((await guest.packages()).checks, [{kind: 'package', name: 'thesis-tools', range: '^1.0.0', state: 'ok', have: '1.0.0'}]);
 });
