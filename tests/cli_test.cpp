@@ -1614,6 +1614,66 @@ TEST_CASE("daemon stop: paperboatd is gone in moments", "[cli]") {
 }
 
 #ifndef _WIN32
+// #946: with its socket's file gone, daemon status said paperboatd wasn't running, and daemon stop ended with success and
+// stopped nothing, while every other command said it didn't start.
+TEST_CASE("a paperboatd whose socket is gone: the commands say it runs, and daemon stop ends it with its job", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  const fs::path sock = kHome / "run" / "control.sock", work = kHome / "job", file = kHome / "src" / "waits.runtime.toml";
+  fs::create_directories(work);
+  fs::create_directories(file.parent_path());
+  std::ofstream(file) << "name = \"waits\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[native]\nrequires = \"sh\"\n";
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}, {}, env).ok());
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, env).ok());  // starts it
+  const int pid = json::parse(cli({"daemon", "status", "--json"}).stdout_text)["pid"];
+  ControlClient app(sock, false);
+  app.call("acquire", {{"runtime", "waits"}, {"mode", "exec"}, {"work", work.string()}, {"command", {"sh", "-c", "echo $$ > pid.tmp; mv pid.tmp pid; exec sleep 300"}}});
+  for (int i = 0; i < 100 && !fs::exists(work / "pid"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const int job = std::atoi(slurp(work / "pid").c_str());
+  REQUIRE(job > 0);
+  fs::remove(sock);
+
+  const std::string runs = "paperboatd runs (pid " + std::to_string(pid) + "), but no command can reach it";
+  const auto at_once = [&](std::vector<std::string> args) { return std::async(std::launch::async, [&env, args] { return cli(args, {}, env); }); };
+  auto status = at_once({"daemon", "status"}), status_json = at_once({"daemon", "status", "--json"}), about = at_once({"about"}),
+       if_idle = at_once({"daemon", "stop", "--if-idle"}), other = at_once({"runtime", "list", "--json"});
+  const auto s = status.get(), sj = status_json.get(), idle = if_idle.get(), o = other.get();
+  CHECK(s.exit_code == 1);
+  CHECK(s.stdout_text == runs + " · `paperboat daemon stop` ends it\n");
+  CHECK(sj.exit_code == 1);
+  CHECK(json::parse(sj.stdout_text) == json{{"running", true}, {"reachable", false}, {"pid", pid}});
+  CHECK_THAT(about.get().stdout_text, ContainsSubstring("\n" + s.stdout_text));
+  CHECK(idle.exit_code == 1);
+  CHECK(idle.stdout_text == "paperboatd (pid " + std::to_string(pid) + ") keeps running: no command can reach it, so paperboat can't tell whether a runtime runs in it\n");
+  CHECK(o.exit_code == 1);
+  CHECK(json::parse(o.stdout_text) == json{{"error", runs + ": run `paperboat daemon stop`, then try again"}, {"msg", "paperboat.msg.daemon-unreachable"}});
+  CHECK(json::parse(o.stdout_text)["error"] == said::words("paperboat.msg.daemon-unreachable", {{"pid", std::to_string(pid)}}));
+  CHECK(::kill(pid, 0) == 0);
+  CHECK(::kill(job, 0) == 0);
+
+  const auto stop = cli({"daemon", "stop"});
+  CHECK(stop.ok());
+  CHECK(stop.stdout_text == "stopped paperboatd (pid " + std::to_string(pid) + "), which no command could reach\n");
+  CHECK(::kill(job, 0) != 0);  // ended by paperboatd, not left behind
+  CHECK(cli({"daemon", "status"}).stdout_text == "paperboatd is not running (it starts when needed)\n");
+  CHECK(cli({"runtime", "list", "--json"}, {}, env).ok());  // a new one
+  CHECK(cli({"daemon", "stop"}).stdout_text.empty());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("daemon stop: a lock that no paperboatd of yours holds is said, and nothing is stopped", "[cli]") {
+  const fs::path lock = kHome / "run" / "control.sock.lock";
+  fs::create_directories(lock.parent_path());
+  const int fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);  // held by this test's program
+  REQUIRE(::flock(fd, LOCK_EX | LOCK_NB) == 0);
+  auto status = std::async(std::launch::async, [] { return cli({"daemon", "status"}); });
+  const auto stop = cli({"daemon", "stop"});
+  CHECK(stop.exit_code == 1);
+  CHECK(stop.stderr_text == "paperboat: nothing was stopped: another user's paperboatd, or another program, holds " + lock.string() + "\n");
+  CHECK(status.get().stdout_text == "paperboatd is not running (it starts when needed)\n");
+  ::close(fd);
+  fs::remove_all(kHome);
+}
+
 // #199: a client that sent no newline grew paperboatd's memory without bound
 TEST_CASE("paperboatd drops a client whose request line passes 1 MiB, and serves the others", "[cli]") {
   const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};

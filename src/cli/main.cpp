@@ -407,11 +407,25 @@ std::string other_version(const json& v) {
 
 std::string runtimes_words(std::size_t n) { return std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run"); }
 
-// Stop paperboatd and wait until it is gone, or has let go of its lock (exited, not yet reaped), so that the next
-// client starts a new one. if_idle: only when nothing runs in it. restart: the next one starts at once, so a podman
-// machine the old one started stays up for it. Returns how many runtimes run in the one it left running (0: it stopped,
-// or none was running).
-std::size_t stop_paperboatd(Args& a, bool if_idle, bool restart = false) {
+// Wait, a minute at most, until paperboatd `pid` is gone, or has let go of its lock (exited, not yet reaped).
+bool paperboatd_went(Args& a, pid_t pid) {
+  bool went = true;
+  if (const int fd = ::open((a.socket().string() + ".lock").c_str(), O_RDWR | O_CLOEXEC); fd >= 0) {
+    went = false;
+    for (int i = 0; i < 600 && !went; ++i) {
+      went = ::kill(pid, 0) != 0 || ::flock(fd, LOCK_EX | LOCK_NB) == 0;
+      if (!went) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ::close(fd);
+  }
+  return went;
+}
+
+// Stop paperboatd and wait until it is gone, so that the next client starts a new one. if_idle: only when nothing runs
+// in it. restart: the next one starts at once, so a podman machine the old one started stays up for it. Returns how many
+// runtimes run in the one it left running (0: it stopped, or none was running). still: the pid of one that was asked and
+// runs on.
+std::size_t stop_paperboatd(Args& a, bool if_idle, bool restart = false, pid_t* still = nullptr) {
   pid_t pid = 0;
   try {
     ControlClient c(a.socket(), false);
@@ -429,12 +443,28 @@ std::size_t stop_paperboatd(Args& a, bool if_idle, bool restart = false) {
   } catch (const ControlError&) {
   }
   // it answers before it stops (its runtimes first): a client of the old one may already have started the next one
-  if (const int fd = pid > 0 ? ::open((a.socket().string() + ".lock").c_str(), O_RDWR | O_CLOEXEC) : -1; fd >= 0) {
-    for (int i = 0; i < 600 && ::kill(pid, 0) == 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0; ++i)
-      std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    ::close(fd);
-  }
+  if (pid > 0 && !paperboatd_went(a, pid) && still) *still = pid;
   return 0;
+}
+
+std::string unreachable_words(int pid) {
+  return "paperboatd runs (pid " + std::to_string(pid) + "), but no command can reach it · `paperboat daemon stop` ends it\n";
+}
+
+// The lock of a paperboatd nobody can reach: held, though nobody answers on the socket for three seconds, as one that
+// starts or stops does within them (#946).
+DaemonLock unreachable_daemon(Args& a) {
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  for (;;) {
+    try {
+      ControlClient(a.socket(), false);
+      return {};
+    } catch (const ControlError&) {
+    }
+    const DaemonLock lock = daemon_lock(a.socket());
+    if (!lock.held || std::chrono::steady_clock::now() >= until) return lock;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
 }
 
 // paperboatd, started when nobody listens. One of another version (an upgrade leaves the one before running: it
@@ -9373,6 +9403,7 @@ int paperboat_about(Args& a) {
     const json h = c.call("hello");
     about["daemon"] = {{"version", h["version"]}, {"pid", h["pid"]}, {"runtimes", c.call("runtimes.list")["runtimes"].size()}};
   } catch (const ControlError&) {
+    if (const int pid = unreachable_daemon(a).pid) about["daemon_unreachable"] = pid;
   } catch (const std::runtime_error& e) {  // the runtime dir refused (pb#176): no paperboatd can be reached here, and why
     about["daemon_error"] = e.what();
   }
@@ -9391,6 +9422,7 @@ int paperboat_about(Args& a) {
   if (a.json_out) return print_json(about), 0;
   std::cout << "paperboat " << PAPERBOAT_VERSION << " (" << channel() << ")\n";
   if (about.contains("daemon_error")) std::cout << "paperboatd can't run here: " << about["daemon_error"].get<std::string>() << "\n";
+  else if (about.contains("daemon_unreachable")) std::cout << unreachable_words(about["daemon_unreachable"].get<int>());
   else if (about["daemon"].is_null()) std::cout << "paperboatd not running (it starts when needed)\n";
   else std::cout << "paperboatd " << about["daemon"]["version"].get<std::string>() << ", " << paperboat::text::count_of(about["daemon"]["runtimes"].get<std::size_t>(), "runtime")
                  << other_version(about["daemon"]["version"]) << "\n";
@@ -9413,6 +9445,11 @@ int paperboat_daemon(Args& a) {
       std::cout << "paperboatd " << r["version"].get<std::string>() << " (pid " << r["pid"] << ") on " << a.socket().string() << other_version(r["version"]) << "\n";
       return 0;
     } catch (const ControlError&) {
+      if (const int pid = unreachable_daemon(a).pid) {
+        if (a.json_out) return print_json({{"running", true}, {"reachable", false}, {"pid", pid}}), 1;
+        std::cout << unreachable_words(pid);
+        return 1;
+      }
       if (a.json_out) return print_json({{"running", false}}), 1;
       std::cout << "paperboatd is not running (it starts when needed)\n";
       return 1;
@@ -9420,18 +9457,36 @@ int paperboat_daemon(Args& a) {
   }
   if (sub == "stop") {
     // --if-idle: only when nothing runs in it (the package's %posttrans after an upgrade, cmake/cli-posttrans.sh)
+    pid_t still = 0;
+    const auto stopped = [&] {
+      if (still) throw say("paperboat.msg.daemon-not-stopped", {{"pid", std::to_string(still)}});
+      if (a.json_out) print_json({{"stopped", true}});
+      return 0;
+    };
+    if (const DaemonLock lock = unreachable_daemon(a); lock.held) {
+      if (!lock.pid) throw say("paperboat.msg.daemon-lock-held", {{"lock", a.socket().string() + ".lock"}});
+      const std::string named = "paperboatd (pid " + std::to_string(lock.pid) + ")";
+      if (a.has("--if-idle")) {
+        if (a.json_out) return print_json({{"stopped", false}, {"reachable", false}, {"pid", lock.pid}}), 1;
+        std::cout << named << " keeps running: no command can reach it, so paperboat can't tell whether a runtime runs in it\n";
+        return 1;
+      }
+      ::kill(lock.pid, SIGTERM);  // it ends its runtimes itself, as after a shutdown
+      if (!paperboatd_went(a, lock.pid)) still = lock.pid;
+      else if (!a.json_out) std::cout << "stopped " << named << ", which no command could reach\n";
+      return stopped();
+    }
     std::string v;
     if (a.has("--if-idle")) try {
         v = ControlClient(a.socket(), false).call("hello").value("version", std::string());
       } catch (const ControlError&) {
       }
-    if (const auto n = stop_paperboatd(a, a.has("--if-idle"))) {
+    if (const auto n = stop_paperboatd(a, a.has("--if-idle"), false, &still)) {
       if (a.json_out) return print_json({{"stopped", false}, {"version", v}, {"running", n}}), 1;
       std::cout << "paperboatd " << v << " keeps running: " << runtimes_words(n) << " in it\n";
       return 1;
     }
-    if (a.json_out) print_json({{"stopped", true}});
-    return 0;
+    return stopped();
   }
   throw say("paperboat.msg.usage", {{"command", "daemon"}, {"args", "status|stop [--if-idle]"}}, 2);
 }
