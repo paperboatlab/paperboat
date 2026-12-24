@@ -232,9 +232,10 @@ try {
     await at('reference/launcher.html#packages');
     await landed('#packages');
   });
-  // the Launcher's messages and the CLI's: each on its section of its Messages page
+  // the Launcher's messages, the ones all apps share (the kit's) and the CLI's: each on its section of its Messages page
   for (const [app, page_] of [
     ['launcher', 'reference/messages/launcher.html'],
+    ['kit', 'reference/messages/launcher.html'],
     ['paperboat', 'reference/messages/cli.html'],
   ])
     await step(`a ${app}.msg.* help id lands on its section of ${page_}`, async () => {
@@ -245,11 +246,6 @@ try {
       await at(`${page_}#${id}`);
       await page.locator(`[id="${id}"]`).waitFor();
     });
-  await step("a kit message's help id goes on to the Launcher's Messages page", async () => {
-    await page.goto(`${base}help/kit.msg.copied.html`);
-    await at('reference/messages/launcher.html');
-    await doc.getByRole('heading', {name: 'Messages of the Launcher', level: 1}).waitFor();
-  });
   await context.close();
 } finally {
   await browser.close();

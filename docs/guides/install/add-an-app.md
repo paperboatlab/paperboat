@@ -32,10 +32,10 @@ paperboat app install julix@0.9.3
 ```text
 $ paperboat app list
 APP         STATE      VERSION  FROM
-malachite   available  0.15.4   github.com/paperboatlab/malachite
-julix       installed  0.10.0   github.com/paperboatlab/julix
-articula    available  0.10.0   github.com/paperboatlab/articula
-simplicial  available  0.13.1   github.com/paperboatlab/simplicial
+malachite   available  0.15.6   github.com/paperboatlab/malachite
+julix       installed  0.10.1   github.com/paperboatlab/julix
+articula    available  0.10.1   github.com/paperboatlab/articula
+simplicial  available  0.14.1   github.com/paperboatlab/simplicial
 ```
 
 ## Install an app from a file or a folder

@@ -4,3 +4,5 @@ icon = "icon.png"
 margin = "fill"
 # the hub opens on Getting started, never on a contents page (owner)
 start = "getting-started.md"
+# this is the guide of the platform: its Messages page lists the messages that all apps share
+platform = true

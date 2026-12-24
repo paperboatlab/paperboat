@@ -31,7 +31,7 @@ error: guides/hubs/index.md:36: [[guides/hubs/shared]]: no such note
 | To get | Write |
 | --- | --- |
 | A link to a page or a heading | `[[guides/hubs/share\|Share a hub]]`, `[[reference/formats#pbr\|File formats]]` |
-| A link to an app's guide | `[Get started with Julix](pb:julix/getting-started)` |
+| A link to an app's guide | `[Getting started with Julix](pb:julix/getting-started)` |
 | Keys, and a way through a menu | `` {kbd}`Ctrl K` ``, `` {menu}`File > Settings…` `` |
 | A plot, a flow | `![[step.csv]]`, `![[speed.psf]]`, with the file beside the page |
 | A drawing | `![[diagrams/hubs-1.diagram.svg]]` |
