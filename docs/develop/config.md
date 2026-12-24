@@ -1,166 +1,333 @@
 # Configuration files
 
-Every file Paperboat reads is TOML. This page lists each one: where it lives, who reads it, and its keys. Edit the ones under `<PAPERBOAT_HOME>` by hand only where this page says it is safe; the registries ship with the platform and are changed by pull request.
+What Paperboat knows about apps, runtimes and indexes stands in files in the [TOML](https://toml.io) format. This page lists them with every key, for somebody who writes an app or a runtime, or who wants to look into an installation.
 
-> [!note]
-> The keys below are read from the files and the code at this commit; each section names its source. Check them again before the release.
+| File | Where it is | What it says |
+| --- | --- | --- |
+| [`config.toml`](#your-files) | `<PAPERBOAT_HOME>` | Your channel |
+| [`indexes.toml`](#your-files) | `<PAPERBOAT_HOME>` | The package indexes that you added |
+| [`apps/<app>.toml`](#your-files) | `<PAPERBOAT_HOME>` | The version of an installed app |
+| [`app.toml`](#an-app-app-toml) | The top of an app's folder | What an app is and what it opens |
+| [`commands.toml`](#the-commands-of-an-app-commands-toml) | Beside `app.toml` | The commands that an app adds |
+| [`addons.toml`](#what-an-app-installs-addons-toml) | Beside `app.toml` | The kinds of app packages that an app installs |
+| [`runtime.toml`](#a-runtime-runtime-toml) | `runtimes/<name>` | A language, and how it runs in a container |
+| [`apps.toml`, `kinds.toml`, `indexes.toml`](#the-lists-that-come-with-paperboat) | `share/paperboat` | What Paperboat knows from the start |
 
-## Your settings: `<PAPERBOAT_HOME>/config.toml`
+`<PAPERBOAT_HOME>` is `~/.local/share/paperboat`, unless the variable `PAPERBOAT_HOME` names another folder.
 
-Read and written by `paperboat` (`src/cli/main.cpp`).
+Files of a hub and your settings are in [[reference/formats|File formats]], a package's in [[develop/packages|The package file]] and an example's in [[develop/examples|Examples and their checks]]. A station's and a toolkit's are in [Simplicial's guide](pb:simplicial/reference/station-files).
 
-| Key | Value |
-| --- | --- |
-| `channel` | `"release"` (the default, also when the file is missing or unreadable), `"beta"` or `"dev"`; `paperboat channel <channel>` writes it |
+## Your files
 
-## An installed app: `<PAPERBOAT_HOME>/apps/<app>.toml`
+Paperboat writes these three files itself. Change them with the command, not by hand.
 
-Written by `app install`; don't edit it. `version`: the installed version; `from`: the checkout an `app install <app> --from <folder>` links (then `apps/<app>` is a link to it).
+- **`config.toml`** has one key, `channel`: `release`, `beta` or `dev`. Without the file it is `release`. `paperboat channel` writes it.
+- **`indexes.toml`** has an `[[index]]` for each index of yours, with `name`, `source` (a folder or a git repository) and, for a signed one, `key`. `paperboat index add` and `index remove` write it.
+- **`apps/<app>.toml`** has the `version` of an installed app, or `from`, the folder of yours that it is linked to. `paperboat app install` and `app update` write it.
 
-## An app's own manifest: `app.toml`
+## An app: `app.toml`
 
-At the top of an app's folder: its release, or a checkout. In a package index, an app's package has it beside the version's entry, at `packages/<app>/<version>/app.toml` (with `paperboat-package.toml` there too when the entry is in that folder), so the app is known before it is installed ([Packages](packages.md), "Apps from the index"). It says what the app is, as its `apps.toml` entry does: an installed app's own `app.toml` wins over that entry, and an app that has one needs no entry. `app install <app> --from <folder>` reads it, and refuses the folder when a field is wrong or when the app it names isn't `<app>`. `paperboat app check [<folder>]` checks it and says every problem (`--json`: `{folder, name, ok, problems}`; exit 1 on a problem): what an app's CI runs.
+This file says what an app is. It stands at the top of the app's folder and of each release:
 
 ```toml
-name        = "malachite"
-label       = "Malachite"
-description = "The hub of your work: notes, cells and every app's files"
-launch      = "bin/malachite"
-port        = 30474
-icon        = "icon.png"
-runtimes    = ["julia@1.11", "python@3.12"]
-commands    = ["hub"]
-hosts       = ["template"]
-opens       = ["md"]
+name        = "readings"
+label       = "Readings"
+description = "Lists the measurements in a folder."
+alias       = ["csv", "measurements", "tables", "data"]
+launch      = "bin/readings"
+port        = 30475
+needs       = ["node"]
+commands    = ["readings"]
+opens       = ["csv"]
 views       = ["pbr"]
-uses        = ["julia-package", "python-package"]
 
-[packages]
-julixplot = "0.4.1"
+[types.csv]
+label = "Table of measurements"
 ```
 
-| Key | Meaning, and what `app check` holds it to |
+`paperboat app check` holds it against the rules of this page and names every problem. In the tests of an app, its exit code 1 stops a release with a mistake:
+
+```sh
+paperboat app check readings
+```
+
+```text
+/home/mei/readings/app.toml: lable is unknown (a typo, or a newer format?)
+/home/mei/readings/app.toml: label is missing
+/home/mei/readings/app.toml: launch 'bin/reading' isn't in the folder
+/home/mei/readings/app.toml: port must be a port number, 1024 to 65535 (…)
+```
+
+An app must have these four:
+
+| Key | What it says |
 | --- | --- |
-| `name` | what you type, as in `apps.toml`: lower case letters, digits and `-`, a letter first |
-| `label`, `description` | how the Launcher and the TUI show it, and one line; `label` is required |
-| `launch` | the app server, a path inside the folder (never `..`, an absolute path or a link out of it) that is there |
-| `port` | its home port: a number, 1024 to 65535 (paperboatlab's apps take 30471 to 30499, one each, the index checks); a further folder, or the port taken, takes the first free one in 30500-30599 |
-| `icon` | optional: a `.png` or `.svg` inside the folder, the app's own icon (the desktop entry's) |
-| `runtimes` | pulled at install, each `<runtime>@<version>` |
-| `needs` | optional: the programs its server runs from this computer rather than from a runtime. Paperboat knows `node` (Node.js 22.18 or newer). While one is missing or older, `app install` installs the app but says so, and `app open` refuses; both name the command that installs it here (`sudo dnf install nodejs`, `sudo apt install nodejs`, `brew install node`, else its download page) |
-| `commands` | the first words it adds; every first word its `commands.toml` adds is listed. A word of paperboat's own only when it is a kind the app hosts: Simplicial adds `toolkit install` to paperboat's `toolkit list` and `toolkit info` |
-| `hosts` | optional: the add-on kinds it hosts. Given, it is exactly the kinds its `addons.toml` declares (`[[handles]]`), never one paperboat installs itself (`app`, `runtime`, `example`); in the index, a kind is one app's. An app without it hosts its kinds as before 0.6.0, but adds to no word of paperboat's own |
-| `opens`, `views`, `uses`, `packages` | as in `apps.toml`, below |
-| `alias` | optional: other words people use for the app, for the search: `alias = ["notebook"]`. Plain text, at most 8 words of 24 characters: `app check` warns about what doesn't count |
-| `[types.<ext>]` | optional: how a type it opens looks. `label` ("Modelica model"), and optional `icon` (a kit icon's name) and `new` (what New file… calls it) |
-| `[[actions]]` | optional: what it can do with a file or a place, below |
+| `name` | What you type in a command: lower case letters, digits and `-`, a letter first |
+| `label` | The name that windows show |
+| `launch` | The program that is the app's server, as a path inside the folder |
+| `port` | The port of its first window |
 
-It has no `version` and no `repo`: the version is its package's, and so is where it comes from. `app check` names a key it doesn't know (a typo, or a newer format); an install passes over it, unless it decides what may run or be reached ([Packages](packages.md)). An app is refused at install when it opens a type or adds a first word that an installed app already does, the clash named: one app opens a type, and one adds a word.
+The apps of Paperboat Lab have the ports 30471 to 30499. For a second folder, an app gets the first free port from 30500 to 30599.
 
-### What an app can do: `[[actions]]`
+The other keys are for the apps that need them:
 
-Each says one thing the app does with a file, its own or another app's, so that other apps can offer it. `app list --json` lists them, of installed apps and of the apps in the indexes, each with its full `name` (`demo.check`), beside the app's `types` and `alias`. Paperboat only lists them: it runs none, and what they say is plain text.
+| Key | What it says |
+| --- | --- |
+| `description`, `alias` | [Words for the search](#words-for-the-search) |
+| `icon` | A `.png` or `.svg` inside the folder |
+| `runtimes` | The runtimes that are downloaded with the app: `["julia@1.11"]` |
+| `needs` | Programs that the server runs from the computer itself: `["node"]` |
+| `opens` | The file types that belong to the app, without the dot |
+| `views` | File types that it opens although they aren't its own: `["pbr"]` |
+| `[types.<ext>]` | How a type in `opens` looks: `label`, `icon` and `new` |
+| `[[actions]]` | What it can do with a file: the next section |
+| `uses` | The kinds of app packages that it uses: `["julia-package"]` |
+| `packages` | Packages that come with it: `{ julixplot = "0.4.1" }` |
+| `commands` | The first word of each command in its `commands.toml` |
+| `hosts` | The kinds in its `addons.toml` |
+
+- **File types:** A type in `opens` belongs to one app only, and the other apps open such a file in this one. Every app has `pbr`, the [[develop/results|results files]], in `views`. A type is never in both. In `[types.<ext>]`, `icon` is the name of a picture in the interface library, and `new` the words for a new file.
+- **Programs of the computer:** Paperboat knows `node`, which means Node.js 22.18 or newer. If it is missing, `app install` says so and `app open` refuses, both with the command that installs it.
+- **Packages:** A package that comes with the app has [[develop/package-versions|one exact version]]. For the kinds in `uses`, the app [hears of changes](api.md#events).
+- **Commands and kinds:** `hosts` lists exactly the kinds of `addons.toml`. An app can add a command to a word of Paperboat's own only for a kind it hosts: Simplicial has `toolkit install` beside Paperboat's `toolkit list`.
+
+There is no key for the version or for the version of Paperboat that the app needs. Both belong to the [[develop/packages|package]] that the app is published in.
+
+When two apps open the same type or add the same word, the second one isn't installed. The message names both.
+
+## What an app can do: `[[actions]]`
+
+An action is one thing that an app does with a file, its own or another app's. Other apps can offer it in their menus and in their search:
 
 ```toml
 [[actions]]
-id    = "check"
-label = "Check model"
-types = ["mo"]
-run   = "cli"
-cli   = "demo check {file}"
+id          = "show"
+label       = "Show measurements"
+description = "Opens the list of measurements in this folder."
+alias       = ["open", "list", "tables", "csv"]
+types       = ["csv"]
 ```
 
-| Key | What it is |
+| Key | What it says |
 | --- | --- |
-| `id` | lower case letters, digits and `-`; one of its kind in the app |
-| `label` | what menus call it |
-| `description`, `alias` | optional: one sentence that says what it does, at most 80 characters, and other words for it, as the app's own. A search finds it by them |
-| `types` | the file types it is for (any app's), or a place: `@hub` (the hub or folder a window works in), `@station` (a running station). Left out only with `on` |
-| `on` | optional: what has to be picked for it in the app: `on = ["block", "face", "file.mo"]`. The search starts with it while that is picked |
-| `run` | `page`, also when it is left out: the app's page opens on the file; `cli`: a command of the app |
-| `cli` | with `run = "cli"`: the words after `paperboat`, with `{file}`, `{hub}` and `{port}` filled in. The first is one of the app's `commands` |
-| `icon`, `key` | optional: a kit icon's name, and the app's own shortcut for it |
-| `where` | optional: where it is offered: `menu`, `search`, `card`, `notch`. Everywhere when it is left out |
-| `primary` | optional: `true` on what a double click does. One for each type, over all the apps of an index |
+| `id` | Its name in the app. Elsewhere this one is `readings.show` |
+| `label` | What menus call it |
+| `description`, `alias` | [Words for the search](#words-for-the-search) |
+| `types` | The file types it is for, of any app, or a place |
+| `on` | What must be picked in the app for it: `["block", "face", "file.mo"]` |
+| `run` | `page`, the usual value, or `cli` |
+| `cli` | The command for `run = "cli"`: `"readings {file}"` |
+| `icon`, `key` | A picture's name from the interface library, and the app's shortcut for it |
+| `where` | Where it is offered: `menu`, `search`, `card`, `notch`. Without it, everywhere |
+| `primary` | `true` for what a double-click does. One action for each type |
 
-`app check` names everything that is wrong with them, and warns about what a search would find badly ([Packages](packages.md)). An action this Paperboat can't read is left out of the list, and the app installs and opens all the same: a newer Paperboat may read it.
+- **Places:** In `types`, `@hub` stands for the folder of a window and `@station` for a running station. With `on`, `types` may be left out.
+- **What runs:** With `page`, the app's page opens with the file. With `cli`, a command of the app runs, written without the word `paperboat`. `{file}`, `{hub}` and `{port}` are filled in.
 
-## The app registry: `apps.toml`
+`paperboat app list --json` has the actions of all apps, installed or in an index. Paperboat only lists them and runs none. An action that this version of Paperboat can't read is left out of the list, and the app works all the same.
 
-This repository's `apps.toml`, installed beside the binary (`share/paperboat`; `$PAPERBOAT_DATA_DIR` first, for tests or a private registry). One `[[apps|App servers]]` per app; the docs site reads it too, so an app listed here gets a site at `/apps/<name>/`. An installed app's own `app.toml` (above) wins over its entry here.
+## The commands of an app: `commands.toml`
 
-| Key | Meaning |
-| --- | --- |
-| `name` | what you type: `app install malachite` |
-| `label` | how the Launcher and the TUI show it |
-| `repo` | its GitHub repository; a release carries `<name>-<version>-<os>-<cpu>.tar.gz` for each machine it is built for (one top folder; the plain `<name>-<version>.tar.gz` is Linux x86_64's) |
-| `description` | one line |
-| `runtimes` | pulled at install, e.g. `["julia@1.11", "python@3.12"]` |
-| `launch` | the app server, run as `<launch> <folder> --port <port>`; ready when it listens on `127.0.0.1:<port>` |
-| `needs` | the programs its launch runs from this computer, as in `app.toml`: Julix and Malachite `["node"]` |
-| `port` | its home port, one per app (30470-30499); further folders take 30500-30599 |
-| `commands` | words it adds: before it is installed, `paperboat <word>` says to install it |
-| `hosts` | the add-on kinds it hosts, as in `app.toml`: `["toolkit", "subsystem-library"]` |
-| `opens` | the file types it owns, extensions without the dot: `["md"]` |
-| `views` | the file types it opens but doesn't own, in the same form: every app has `["pbr"]`, the results file, which opens in the app that wrote it ([Results](results.md)). A type is in `opens` or in `views`, never both: `app check` and `app list` refuse it |
-| `uses` | the add-on kinds it uses: `["julia-package"]`. `packages.changed` for one of them reaches it ([Packages](packages.md)). The kinds its `addons.toml` declares count already |
-| `packages` | the packages that come with it, each at an exact version: `packages = { julixplot = "0.4.1" }` ([Packages](packages.md), "Packages that come with an app") |
-
-## The command registry: `commands.toml`
-
-`src/cli/commands.toml` (the platform's, embedded at build time) and `<PAPERBOAT_HOME>/apps/<app>/commands.toml` (each installed app's). One `[[command]]` each: `id`, `name` (the words after `paperboat`), `args`, `desc`, `group`, `alias`, `tui`. An app's file adds `cli` at the top: the program its commands run, with every word as typed (`paperboat run pendulum` → `bin/simplicial run pendulum`). The Launcher's Ctrl K and the TUI's menu are this list ([Command search (Ctrl K)](../reference/commands.md)).
-
-## The toolkit registry: `toolkits.toml`
-
-The toolkits are packages in paperboatlab's index now (pb#256, [Packages](packages.md)): `paperboat toolkit list` lists each package with a `toolkit` add-on, its newest version's description, repo, needs and blocks and every version's pin, and `toolkits.toml`'s entries for the rest (`base`). Simplicial's `toolkit install` and Toolkits window read `paperboat toolkit list --json`.
-
-For one release `toolkits.toml` is still shipped, made from the index (`scripts/toolkits_from_index.py`), for the Simplicial builds that read it. The docs site (one site per toolkit at `/toolkits/<name>/`) reads it too; the Launcher's Packages page, which took the Toolkits page's place, reads the index (`package search`). Installed, it is `share/paperboat/toolkits.toml`. Simplicial reads it directly at `$PAPERBOAT_DATA_DIR` or when its `paperboat` is older. Otherwise it looks beside the `paperboat` it was started by (`$PAPERBOAT_BIN`), then on `PATH`, then in a `paperboat` checkout next to its own. One `[[toolkits]]` each:
-
-- `name`, `repo` (a suggestion only: any repository or folder installs), `description`
-- `kind`: `base` (built into Simplicial, every station has it) or `optional`
-- `needs`: the toolkits it builds against, installed first
-- `blocks`: the block types it adds to Simplicial's built-ins, so a flow missing one names the toolkit to install. `scripts/check_toolkits.py` (CI) keeps it to what the toolkit's repository ships.
-- `[toolkits.commits]`: each release tag's commit (`"v0.3.0" = "<sha>"`). Simplicial offers and installs only a pinned tag from `repo`, and refuses a clone whose `HEAD` isn't that commit, so a moved tag never builds into the engine. `scripts/check_toolkits.py` checks each pin against the tag.
-
-## The platform's add-on kinds: `kinds.toml`
-
-The add-on kinds Paperboat itself installs for packages ([Packages](packages.md)): `app`, `runtime` and `example`. Installed beside `apps.toml`. One `[[handles]]` each, with these keys:
-
-- `kind` and `label`;
-- `scope`: `user`;
-- `make`: the file name endings `package make` turns into this kind's add-ons (`.runtime.toml`);
-- `via`: how the platform installs it. `app` links a folder, as `app install --from` does. `runtime` copies a `runtime.toml` into `<PAPERBOAT_HOME>/runtimes/<name>/`. `example` copies an example folder, read-only, into `<PAPERBOAT_HOME>/examples/<package>/<example>/`.
-
-Every other kind is declared by whoever installs it: a runtime's `[packages] kind`, or an installed app's `<PAPERBOAT_HOME>/apps/<app>/addons.toml`. An app's `[[handles]]` adds `install`, `remove`, `list`, `after` and `make` ([Packages](packages.md)).
-
-## The indexes: `indexes.toml`
-
-The indexes packages are found in out of the box ([Packages](packages.md)). It is installed beside `apps.toml`, and `<PAPERBOAT_HOME>/indexes.toml` adds yours (`paperboat index add`). Each `[[index|Paperboat overview]]` has a `name`, a `source` (a folder, or a git repository) and, for a signed index, the `key` its `SHA256SUMS.sig` must be made with (`ssh-ed25519 AAAA…`; [Packages](packages.md)).
-
-## A runtime: `runtimes/<name>/runtime.toml`
-
-Read by `paperboatd` (`src/lib/manifest.cpp`; any `runtime.toml` or `*.runtime.toml` in the catalog). From the Julia one:
-
-- top: `name`, `label` (as people write it, "OpenModelica"), `description` and `alias` (below), `version`, `protocol` (`paperboat-runtime/0`), `modes` (`session`, `station`, `exec`), `enabled` (`false` keeps a runtime in the tree without offering it: the catalog skips it, so `runtime list`, apps and the Launcher don't see it; default `true`)
-- `[image]`: `ref`, `digest` (pinned), `arch`
-- `[entry]`: the command per mode, with `{lib}` and `{ipc}` filled in
-- `[env]`, `[limits]` (`memory`, `cpus`, `pids`), `[capabilities]` (`transports`, `granularities`), `[healthcheck]` (`hello_timeout`)
-- `[native]`: `requires` (the program on the host) and `entry.<mode>`, to run without a container; `host_env`, the `[env]` variables left to the host there (beside `HOME`, `USER` and `PATH`), because they name the container's folders (omc's `OPENMODELICALIBRARY`). Each must be a variable of `[env]`; one the native backend scrubs (`JULIA_LOAD_PATH`, `LD_PRELOAD` and the like) stays scrubbed, so it is unset natively, not the host's
-- `[packages]`: how `paperboat package` adds, removes and lists a project's packages; a runtime without it has none. `kind` is the add-on kind it installs for Paperboat packages (`julia-package`; [Packages](packages.md)). `run` (the command, `{script}` filled in) runs `start` + the op's part (`add`, `add_version` when a version is given, `add_url` for a URL, which only a runtime with it accepts, `add_url_rev` for a URL at a commit, `{version}` (a package's `git` source of this kind, which installs only where the runtime has it, pb#260; Julia: `Pkg.add(url=…, rev=…)`), `remove`, `remove_version`) + `list`, with `{name}` and `{version}` filled in as they are. For `add_url` and `add_url_rev` the URL and the commit are checked first: an `https`, `git` or `ssh` URL (or `user@host:path`, or `file:///` and an absolute path for a local repository) of letters, digits and `. _ ~ % + / - : @`, and a commit or tag of letters, digits and `. _ + / -`; anything else (a quote, a backslash, `$`, a parenthesis, a space) is refused before a script is made, so neither can leave the script's string. `list` prints `PKG <name> <version>` lines. `writes_project` makes the project writable for add and remove (Julia's Project.toml). `user_start` gives the runtime a **user scope**: what is added goes in once for every folder (a runtime without one can't install its packages: user scope only, 2026-12-06), through a lease that has the runtime's user volume writable as its deps (Julia: `Pkg.activate("paperboat"; shared=true)`, the stacked `@paperboat` environment). The script is then `user_start` + the op's part + `list`, each part's `user_` form (`user_add`, `user_remove`, `user_list`, …) where one is given; a `user_` part without `user_start` is refused. `user_check` switches a user-scope script to a scratch copy: the check before every add for every folder is `user_start` + `user_check` + each add's part + `user_check_end` (the two go together: one opens what the other closes, so one alone is refused), and fails, changing nothing, on a conflict (`CONFLICT <why>` lines are what the CLI says). A part may gather instead of change: Python's `user_check` sets a flag that its `user_add` reads, so the adds are only collected, and its `user_check_end` asks pip to resolve them as a dry run. `make` (`[".jl"]`) names the file endings `paperboat package make` turns into the runtime's kind; a runtime with it needs `add_path` (or `user_add_path`), which installs such an add-on from a folder: the CLI gives the user-scope lease the folder read-only (`mounts.source`, `PAPERBOAT_SOURCE`) and fills in `{name}` and the package's `{version}`. What the Launcher shows: `registry` (its name), `source`, `shelf` (`{name, note}` to start from), `search` (`julia-general`: the CLI searches General), and `note`, said after each add.
-
-### What a search finds it by
+An app can add commands to `paperboat`. They then stand in the help, in the search of the Launcher and in the terminal interface like the others:
 
 ```toml
-description = "Rust code in notes and stations."
-alias = ["rs", "cargo"]
+cli = "bin/readings-list"
+
+[[command]]
+id    = "readings"
+name  = "readings"
+args  = "<folder>"
+desc  = "Lists the measurements in a folder"
+group = "Readings"
 ```
 
-`description` says in one sentence what it is for; `alias` lists other words people use for it, four to eight. `runtime list --json` has both. They are plain text: shown, never run. At most 80 characters of the sentence are shown, and at most 8 words of 24 characters count. Nothing is refused for being longer, or for holding a line break: `package check` warns about it.
+`cli` is the program that runs them. It gets every word as you typed it, here `bin/readings-list readings runs`:
 
-## Simplicial's files
+```sh
+paperboat readings runs
+```
 
-A station's `station.toml` (`[station]`: `format`, `name`, `version`, `engine`, `language`, `run`, `port`, `descriptor`; `[run]`, `[test]`), its `descriptor.toml` (`domain`, `import`, `[station]`, `[graph]`) and a toolkit package's `toolkit.toml`: see [Writing a station](stations.md) and [Custom toolkits](toolkits.md).
+```text
+step-1.csv
+step-2.csv
+```
+
+| Key | What it says |
+| --- | --- |
+| `id` | A name for programs, such as `app.install` |
+| `name` | The words after `paperboat` |
+| `args` | What follows them, as the help shows it: `<needed>`, `[optional]`, `a\|b` for a choice |
+| `flags` | A line of help for each option that needs one |
+| `also` | Options that it takes although `args` doesn't show them |
+| `desc` | One line on what it does |
+| `group` | The heading it stands under |
+| `alias` | Other words for the same command |
+| `tui` | `true` for a command of the terminal interface only |
+
+Paperboat's own commands are in a file of the same form, [`src/cli/commands.toml`](https://github.com/paperboatlab/paperboat/blob/main/src/cli/commands.toml).
+
+## What an app installs: `addons.toml`
+
+An app that installs parts of packages itself, as Simplicial does with toolkits, names their kinds here. This is Simplicial's entry:
+
+```toml
+[[handles]]
+kind    = "toolkit"
+label   = "Simplicial toolkits"
+scope   = "user"
+install = ["toolkit", "install", "{name}", "--path", "{dir}"]
+remove  = ["toolkit", "uninstall", "{name}"]
+list    = ["toolkit", "list", "--json"]
+builds  = ["cmake", "c++"]
+after   = "Restart the station to load its blocks"
+```
+
+| Key | What it says |
+| --- | --- |
+| `kind` | The kind, as an `[[addon]]` of a package names it |
+| `label` | What windows call it |
+| `scope` | `user`, the only value: installed once, for all folders |
+| `install`, `remove`, `list` | What the app's `cli` is started with |
+| `make` | File endings that become this kind in a made package: `[".pss"]` |
+| `builds` | What `install` may need to build it: `cmake`, `c++` |
+| `after` | What a person has to do for it to take effect |
+
+`{name}` is the part, and `{dir}` the folder with its files. The preview of an installation names what is missing of `builds`. `list` prints a JSON list of what is installed: `name`, and if known `version`, `installed` and `builtin`. [[develop/package-install|How packages are installed]] tells when each command runs.
+
+## A runtime: `runtime.toml`
+
+A runtime is a language in a container, and this file says how it is started. This is the beginning of Julia's, a little shortened:
+
+```toml
+name     = "julia"
+label    = "Julia"
+version  = "1.11.9"
+protocol = "paperboat-runtime/0"
+modes    = ["session", "station", "exec"]
+
+[image]
+ref    = "docker.io/library/julia:1.11.9-bookworm"
+digest = "sha256:d291bad1d6ceb1c41571d50c3f382b9fa3588473d8564ef817675958f2dbb753"
+arch   = ["amd64", "arm64"]
+
+[entry]
+session = ["julia", "--startup-file=no", "{lib}/serve.jl", "{ipc}/runtime.sock", "session"]
+station = …
+
+[env]
+HOME = "/tmp"
+
+[limits]
+memory = "4g"
+cpus   = 2
+pids   = 512
+```
+
+`paperboatd` reads the files `runtime.toml` and `<name>.runtime.toml` in the folders `runtimes` of Paperboat and of `<PAPERBOAT_HOME>`, and in those that the variable `PAPERBOAT_RUNTIMES_PATH` names. If two have the same name and version, the later one counts.
+
+| Key | What it says |
+| --- | --- |
+| `name`, `version` | What you ask for: `julia@1.11` finds the newest 1.11 |
+| `label` | The name of the language, as people write it |
+| `description`, `alias` | [Words for the search](#words-for-the-search) |
+| `protocol` | `paperboat-runtime/0`, [the protocol](api.md#a-runtime-paperboat-runtime-0) that its library speaks |
+| `modes` | At least one of `session`, `station` and `exec` |
+| `enabled` | `false` keeps the file without offering the runtime |
+
+The other keys say how it runs. `image.ref` is the key `ref` in the table `[image]`. A runtime needs `[image]`, or `[native]` to run without a container:
+
+| Key | What it says |
+| --- | --- |
+| `image.ref`, `image.digest` | The image, and its exact content as a checksum |
+| `image.arch` | The processors it is made for |
+| `image.signer`, `image.issuer` | Who signed it |
+| `image.cannot.rootless_docker` | What to say if it can't run in Docker without root |
+| `entry.session`, `entry.station` | The command that starts it, for each mode |
+| `env.<name>` | An environment variable, as text |
+| `limits.memory`, `limits.cpus` | What it may use |
+| `limits.pids` | How many processes it may have. Without it, 512 |
+| `mounts.<name>` | Where a folder of the computer is in the container |
+| `mounts.only` | The folders it gets, if not all |
+| `deps.shared` | `true`: one folder of packages for all projects |
+| `deps.per_system` | Folders in it that differ between a Mac and its containers |
+| `precompile.run` | The command that prepares its library, before the first session |
+| `capabilities.transports`, `.granularities` | How a station may exchange values with it |
+| `healthcheck.hello_timeout` | How long its start may take. Without it, 30 seconds |
+| `cancel.keep` | Programs that go on when a piece of code is cancelled |
+| `native.requires` | The program that must be on the computer |
+| `native.entry.<mode>` | The command that starts it there |
+| `native.host_env` | Variables of `[env]` that keep the computer's own value |
+| `native.cannot.<system>` | What to say on `macos`, `linux` or `windows` if it can't run |
+| `toolkits.<name>` | A toolkit in the image: `version`, `sources`, `needs` |
+| `packages` | How it installs packages: the next section |
+
+In a command, `{lib}` is the folder of its library and `{ipc}` that of the socket. The names under `mounts` are `project`, `deps`, `shared_deps`, `user`, `source`, `work`, `ipc` and `lib`. The signature is checked when a digest is written into the file, not on your computer.
+
+What its library must answer, and which folders it sees, is in the [specification](https://github.com/paperboatlab/paperboat/blob/main/docs/runtime.md).
+
+### Packages of a runtime: `[packages]`
+
+With this table, `paperboat addon add` can install packages of the language. It holds a piece of a script for each task. From Julia's, cut where it is long:
+
+```toml
+[packages]
+kind       = "julia-package"
+run        = ["julia", "--startup-file=no", "-e", "{script}"]
+user_start = '''import Pkg; Pkg.activate("paperboat"; shared=true, io=devnull); '''
+add        = '''… Pkg.add(Pkg.PackageSpec(name="{name}")); '''
+remove     = '''Pkg.offline(true); Pkg.rm("{name}"); '''
+list       = '''for p in values(Pkg.dependencies()); … println("PKG ", p.name, " ", …) … end'''
+```
+
+Paperboat puts `user_start`, the piece for the task and `list` together, fills in `{name}` and `{version}`, and runs `run` with the result as `{script}`. `list` prints a line `PKG <name> <version>` for each package.
+
+| Key | What it says |
+| --- | --- |
+| `kind` | The kind of app packages that it installs |
+| `run` | The program that runs the script |
+| `user_start` | What comes first: it opens the place for packages that all folders share |
+| `add`, `remove`, `list` | The three tasks that every runtime must have |
+| `add_version`, `remove_version` | The same for a certain version |
+| `add_url`, `add_url_rev` | For a git repository, and for one at a commit |
+| `add_path`, `make` | For a folder, `PAPERBOAT_SOURCE`, and the file endings that become packages |
+| `user_check`, `user_check_end` | Before and after the tasks of a trial that changes nothing |
+| `writes_project` | `true`: adding changes files of the project, such as `Project.toml` |
+| `start`, `user_<task>` | What differs between a project's own packages and the shared ones |
+| `registry`, `source`, `search` | The registry's name, its address, and how it is searched |
+| `shelf` | Packages to start from, each with `name` and `note` |
+| `note` | A sentence after each installation |
+
+A runtime without `user_start` can't install packages, and one without `add_url` refuses repositories. The trial runs before every installation. Its lines `CONFLICT <why>` are what the person reads.
+
+The address and the commit of a repository are checked before a script is made from them, so that neither can bring code into it: only `https`, `git` and `ssh` addresses and `file:///` with a path, in plain characters.
+
+## Words for the search
+
+Apps, their actions, runtimes and packages have the same two keys, so that people find them with their own words:
+
+```toml
+description = "Julia code in scripts, notes and stations."
+alias       = ["jl", "julialang", "kernel", "repl"]
+```
+
+`description` is one sentence, of which 80 characters are shown. `alias` has four to eight other words, each of 24 characters at most. Nothing is refused for being too long. `paperboat app check` and `paperboat package check` warn about what doesn't count.
+
+## The lists that come with Paperboat
+
+These files are in `share/paperboat` beside the program. The variable `PAPERBOAT_DATA_DIR` names another folder, for tests or for a private list.
+
+- **`apps.toml`** has an `[[apps]]` for each app of Paperboat Lab, with the keys of `app.toml` and `repo`, the repository on GitHub with its releases. Once an app is installed, its own `app.toml` counts.
+- **`indexes.toml`** has an `[[index]]` for the index of Paperboat Lab, with the `key` it is signed with.
+- **`kinds.toml`** has a `[[handles]]` for each kind that Paperboat installs itself: `app`, `runtime` and `example`. Its key `via` says how.
+
+A change to them is a pull request to [the repository](https://github.com/paperboatlab/paperboat).
+
+## Keys that Paperboat doesn't know
+
+An older Paperboat may read a file with keys from a newer one. It passes over a key that it doesn't know, and `app check` and `package check` name it. A key that decides something is different: what runs, what it may reach, who signed it or where it comes from. If Paperboat doesn't know such a key, or finds a slip in one, such as `mouts` for `mounts`, it refuses the file. No limit gets lost without a word.
 
 ## See also
 
-- [Develop](index.md)
+- **Concepts:** [[concepts/platform|The platform]], [[concepts/packages|Packages and indexes]]
+- **Reference:** [[reference/formats|File formats]], [[develop/packages|The package file]], [[develop/api|APIs and protocols]]
+- **For developers:** [[develop/writing-an-app|Write an app]], [[develop/package-install|How packages are installed]]

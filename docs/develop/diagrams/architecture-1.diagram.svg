@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 1144 244" width="1144" height="244">
+<style>
+.s{fill:#ffffff;stroke:#45524d;stroke-width:1.5}
+.label .s{fill:none;stroke:none}
+.w{fill:none;stroke:#5f6d68;stroke-width:1.5}
+.ah{fill:#5f6d68}
+text{fill:#1c2321;font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-anchor:middle}
+.wl{font-size:12px;fill:#4d5a55}
+@media (prefers-color-scheme: dark){.s{fill:#1e2422;stroke:#a3b1ac}.w{stroke:#8e9c97}.ah{fill:#8e9c97}text{fill:#e4ebe8}.wl{fill:#a3b1ac}}
+</style>
+<metadata id="malachite-diagram">
+{"malachite-diagram":1,"shapes":[
+{"id":"L","kind":"box","x":0,"y":0,"w":152,"h":44,"text":"Launcher"},
+{"id":"T","kind":"box","x":0,"y":96,"w":152,"h":44,"text":"Terminal interface"},
+{"id":"C","kind":"box","x":240,"y":48,"w":152,"h":44,"text":"paperboat"},
+{"id":"A","kind":"box","x":480,"y":48,"w":152,"h":44,"text":"An app's server"},
+{"id":"P","kind":"box","x":480,"y":168,"w":152,"h":44,"text":"The app's page"},
+{"id":"D","kind":"box","x":720,"y":48,"w":152,"h":44,"text":"paperboatd"},
+{"id":"R","kind":"box","x":960,"y":48,"w":152,"h":44,"text":"Runtime"}
+],"arrows":[
+{"from":"L","to":"C","text":"client"},
+{"from":"T","to":"C","text":"client"},
+{"from":"C","to":"A","text":"starts"},
+{"from":"A","to":"P","text":"serves"},
+{"from":"A","to":"D","text":"control/0"},
+{"from":"D","to":"R","text":"runtime/0"}
+]}
+</metadata>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 1 9 5 0 9z"/></marker></defs>
+<g><path class="w" d="M152 22H196V70H240" marker-end="url(#ah)"/><text class="wl" x="196" y="16">client</text></g>
+<g><path class="w" d="M152 118H196V70H240" marker-end="url(#ah)"/><text class="wl" x="196" y="112">client</text></g>
+<g><path class="w" d="M392 70H480" marker-end="url(#ah)"/><text class="wl" x="436" y="64">starts</text></g>
+<g><path class="w" d="M556 92V168" marker-end="url(#ah)"/><text class="wl" x="562" y="134" text-anchor="start">serves</text></g>
+<g><path class="w" d="M632 70H720" marker-end="url(#ah)"/><text class="wl" x="676" y="64">control/0</text></g>
+<g><path class="w" d="M872 70H960" marker-end="url(#ah)"/><text class="wl" x="916" y="64">runtime/0</text></g>
+<g class="box"><rect class="s" x="0" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="76">Launcher</tspan></text></g>
+<g class="box"><rect class="s" x="0" y="96" width="152" height="44" rx="6"/><text y="122.5"><tspan x="76">Terminal interface</tspan></text></g>
+<g class="box"><rect class="s" x="240" y="48" width="152" height="44" rx="6"/><text y="74.5"><tspan x="316">paperboat</tspan></text></g>
+<g class="box"><rect class="s" x="480" y="48" width="152" height="44" rx="6"/><text y="74.5"><tspan x="556">An app's server</tspan></text></g>
+<g class="box"><rect class="s" x="480" y="168" width="152" height="44" rx="6"/><text y="194.5"><tspan x="556">The app's page</tspan></text></g>
+<g class="box"><rect class="s" x="720" y="48" width="152" height="44" rx="6"/><text y="74.5"><tspan x="796">paperboatd</tspan></text></g>
+<g class="box"><rect class="s" x="960" y="48" width="152" height="44" rx="6"/><text y="74.5"><tspan x="1036">Runtime</tspan></text></g>
+</svg>

@@ -6,7 +6,7 @@ The files that Paperboat itself reads and writes. What an app saves, such as a f
 | --- | --- |
 | [`settings.json`](#settings-json) | Your settings, for all apps |
 | [`recent.json`](#recent-json) | What you opened lately |
-| [`config.toml`](#config-toml) | The settings of Paperboat itself |
+| [`config.toml`](#config-toml) | Your channel |
 | [`hub.toml`](#hub-toml) | What makes a folder a hub |
 | [`paperboat-package.toml`, `.pbpkg`](#paperboat-package-toml-and-pbpkg) | A package |
 | [`.pbr`](#pbr) | The results of a run |
@@ -51,7 +51,7 @@ The folders, hubs and files you opened, the newest first, 40 at most:
 
 ## config.toml
 
-The few settings of Paperboat itself, such as `channel`. [[develop/config|Configuration files]] has them all.
+One setting of Paperboat itself, `channel`: which releases you get. `paperboat channel` changes it, and [[guides/install/channel|Change the update channel]] explains the three.
 
 ## hub.toml
 
