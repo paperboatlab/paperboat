@@ -33,8 +33,10 @@ namespace {
 namespace fs = std::filesystem;
 
 static std::atomic<pid_t> g_active_child_pgid{0};
+static std::atomic<int> g_signal{0};  // the last one that came while a SignalsTo lived
 
 void signal_handler(int sig) {
+  g_signal.store(sig);
   pid_t pgid = g_active_child_pgid.load();
   if (pgid > 1) {
     kill(-pgid, sig);
@@ -45,8 +47,9 @@ void signal_handler(int sig) {
 // The handlers are the process's: one at a time.
 class SignalsTo {
  public:
-  explicit SignalsTo(pid_t pgid) {
-    g_active_child_pgid.store(pgid);
+  explicit SignalsTo(pid_t pgid = 0) {
+    g_signal.store(0);
+    to(pgid);
     struct sigaction forward{};
     forward.sa_handler = signal_handler;
     sigemptyset(&forward.sa_mask);
@@ -58,6 +61,9 @@ class SignalsTo {
     sigaction(SIGINT, &int_, nullptr);
     sigaction(SIGTERM, &term_, nullptr);
   }
+  // the child, once it is started: a signal that came before is in got()
+  void to(pid_t pgid) { g_active_child_pgid.store(pgid); }
+  int got() const { return g_signal.load(); }
   SignalsTo(const SignalsTo&) = delete;
   SignalsTo& operator=(const SignalsTo&) = delete;
 
@@ -286,10 +292,13 @@ ProcessResult ProcessRunner::run_sync(
     const Env& env,
     std::chrono::milliseconds timeout,
     int timeout_signal,
-    const std::string& input) {
+    const std::string& input,
+    bool forward_signals) {
   ProcessResult result;
   if (args.empty()) return result;
 
+  std::optional<SignalsTo> signals;  // before the child: one that comes while it starts is not this process's end, with the child left
+  if (forward_signals) signals.emplace();
   Pipes pipes;
   pid_t pid = spawn_piped(args, cwd, env, input, pipes);
   if (pid < 0) {
@@ -297,10 +306,21 @@ ProcessResult ProcessRunner::run_sync(
     return result;
   }
 
+  if (signals) signals->to(pid);
+  std::optional<std::chrono::steady_clock::time_point> signalled;
+
   auto start_time = std::chrono::steady_clock::now();
   pump(
       pipes,
       [&] {
+        if (signals && signals->got() != 0) {
+          const auto now = std::chrono::steady_clock::now();
+          if (!signalled) signalled = now, kill(-pid, signals->got());  // again: one that came before to() reached nobody
+          if (now - *signalled >= std::chrono::seconds(1)) {
+            kill_pgid(pid, SIGKILL, 500);
+            return false;
+          }
+        }
         if (timeout.count() > 0) {
           auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
               std::chrono::steady_clock::now() - start_time);
@@ -321,6 +341,7 @@ ProcessResult ProcessRunner::run_sync(
 
   int status = 0;
   if (waitpid(pid, &status, 0) == pid) result.exit_code = exit_code_of(status, result.exit_code);
+  if (signals) result.signal = signals->got();
   return result;
 }
 

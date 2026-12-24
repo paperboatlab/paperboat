@@ -17,6 +17,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <sstream>
@@ -223,6 +224,9 @@ TEST_CASE("why an index couldn't be fetched, in plain words", "[cli]") {
   CHECK(fetch_words("fatal: could not read Username for 'https://github.com': terminal prompts disabled") == "there is no repository there, or it is private");
   CHECK(fetch_words("fatal: repository 'file:///gone' does not exist") == "there is no repository there, or it is private");
   CHECK(fetch_words("fatal: early EOF") == "git could not read it");
+  CHECK(fetch_words("could not fetch https://x/i: no answer in 4 seconds (is the network up?)") == "its host doesn't answer");
+  CHECK(fetch_words("error: RPC failed; curl 28 Operation too slow. Less than 1 bytes/sec transferred the last 4 seconds") == "its host doesn't answer");
+  CHECK(fetch_words("could not fetch https://x/i: not finished in 11 seconds (is the network up?)") == "it comes too slowly");
 }
 
 TEST_CASE("module build and module toolkits name --json in their help (QA N1)", "[cli]") {
@@ -12749,6 +12753,264 @@ TEST_CASE("paperboat list: the network is never asked, however old the copies ar
   CHECK_FALSE(fs::exists(asked));
   cli({"package", "search"}, data, {path});
   CHECK(fs::exists(asked));  // a command that does ask is seen here
+  fs::remove_all(kHome);
+}
+
+// ── paperboat#981: a network that is there and answers nothing ──
+
+namespace {
+// A server that takes every connection and says nothing, as a network behind a sign-in page does. `asked` counts the
+// connections it took, `open` those whose program still has them.
+class SilentServer {
+ public:
+  SilentServer() {
+    fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    ::fcntl(fd_, F_SETFD, FD_CLOEXEC);  // no child keeps it open (macOS has no SOCK_CLOEXEC)
+    sockaddr_in at{};
+    at.sin_family = AF_INET, at.sin_addr.s_addr = htonl(INADDR_LOOPBACK), at.sin_port = 0;
+    socklen_t len = sizeof at;
+    if (::bind(fd_, reinterpret_cast<sockaddr*>(&at), sizeof at) != 0 || ::listen(fd_, 16) != 0 ||
+        ::getsockname(fd_, reinterpret_cast<sockaddr*>(&at), &len) != 0)
+      throw std::runtime_error("no server");
+    url = "http://127.0.0.1:" + std::to_string(ntohs(at.sin_port));
+    serving_ = std::thread([this] {
+      std::vector<pollfd> fds{{fd_, POLLIN, 0}};
+      while (!stop_) {
+        if (::poll(fds.data(), static_cast<nfds_t>(fds.size()), 50) <= 0) continue;
+        for (std::size_t i = fds.size() - 1; i > 0; --i) {
+          char chunk[4096];
+          if (!fds[i].revents || ::read(fds[i].fd, chunk, sizeof chunk) > 0) continue;
+          ::close(fds[i].fd), fds.erase(fds.begin() + static_cast<long>(i)), --open;
+        }
+        if (!(fds[0].revents & POLLIN)) continue;
+        const int one = ::accept(fd_, nullptr, nullptr);
+        if (one < 0) continue;
+        ::fcntl(one, F_SETFD, FD_CLOEXEC);
+        fds.push_back({one, POLLIN, 0}), ++open, ++asked;
+      }
+      for (std::size_t i = 1; i < fds.size(); ++i) ::close(fds[i].fd);
+    });
+  }
+  ~SilentServer() {
+    stop_ = true;
+    serving_.join();
+    ::close(fd_);
+  }
+  SilentServer(const SilentServer&) = delete;
+  SilentServer& operator=(const SilentServer&) = delete;
+  std::string url;
+  std::atomic<int> asked{0}, open{0};
+
+ private:
+  int fd_ = -1;
+  std::atomic<bool> stop_{false};
+  std::thread serving_;
+};
+
+bool within(std::chrono::milliseconds time, const std::function<bool()>& yes) {
+  for (const auto until = std::chrono::steady_clock::now() + time; std::chrono::steady_clock::now() < until;) {
+    if (yes()) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  return yes();
+}
+
+std::size_t times(const std::string& text, const std::string& word) {
+  std::size_t n = 0;
+  for (std::size_t at = 0; (at = text.find(word, at)) != std::string::npos; at += word.size()) ++n;
+  return n;
+}
+
+// The CLI run beside the test, its process known: a signal goes to it alone, as Ctrl C does (what it starts is in groups
+// of their own) and as the Launcher's page does when it is left.
+struct Beside {
+  fs::path pid_file = kHome / "beside.pid", err = kHome / "beside.err";
+  std::future<ProcessResult> result;
+  Beside(std::vector<std::string> args, const fs::path& data, std::vector<std::pair<std::string, std::string>> env = {}) {
+    fs::remove(pid_file), fs::remove(err);
+    args.insert(args.begin(), {"/bin/sh", "-c", "echo $$ > \"$0.t\" && mv \"$0.t\" \"$0\"; e=$1; shift; exec \"$@\" 2> \"$e\"", pid_file.string(), err.string(),
+                               std::string(PAPERBOAT_BIN_DIR) + "/paperboat"});
+    env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_TOOL_DIRS", ""}, {"PAPERBOAT_DATA_DIR", data.string()}});
+    result = std::async(std::launch::async, [args, env] { return ProcessRunner::run_sync(args, {}, env, std::chrono::seconds(45)); });
+  }
+  void signal(int sig) {
+    wait_for(pid_file);
+    ::kill(std::stoi(slurp(pid_file)), sig);
+  }
+};
+
+// A home whose index `far` is at `source`, with a copy of it from two hours ago, and one of the examples from three days ago.
+fs::path far_index(const std::string& source, bool copy = true) {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), cache = kHome / "cache";
+  put(data / "apps.toml", "[[apps]]\nname = \"later\"\nlabel = \"Later\"\nrepo = \"https://github.com/example/later\"\ndescription = \"An app\"\nlaunch = \"bin/later\"\nport = 27261\n");
+  put(kHome / "indexes.toml", "[[index]]\nname = \"far\"\nsource = \"" + source + "\"\n");
+  if (!copy) return data;
+  const fs::path kept = index_folder("far");
+  index_entry(kept, "control", "0.3.0", "\"lqr\"");
+  put(kept / ".paperboat-fetched", "2026-01-02T03:04:05Z\n");
+  fs::create_directories(cache / "indexes");
+  fs::rename(kept, cache / "indexes" / "far");
+  fs::last_write_time(cache / "indexes" / "far" / ".paperboat-fetched", fs::file_time_type::clock::now() - std::chrono::hours(2));
+  put(cache / "examples" / "optim" / "beam" / "example.toml", "kind = \"flow\"\napp = \"simplicial\"\nname = \"Beam\"\ndescription = \"A beam\"\n");
+  fs::last_write_time(cache / "examples", fs::file_time_type::clock::now() - std::chrono::hours(72));
+  return data;
+}
+
+bool fetching_left() {
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(kHome / "cache" / "indexes", ec))
+    if (e.path().filename().string().find(".fetching-") != std::string::npos) return true;
+  return false;
+}
+}  // namespace
+
+TEST_CASE("a network that answers nothing: a command with a copy uses it in seconds and says so once, and the next doesn't wait (#981)", "[cli][index][network]") {
+  SilentServer server;
+  const fs::path data = far_index(server.url + "/far.git"), cache = kHome / "cache" / "indexes" / "far";
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_GITHUB_API", server.url}, {"PAPERBOAT_EXAMPLES_DIR", ""}};
+  const auto timed = [&](std::vector<std::string> args) {
+    const auto began = std::chrono::steady_clock::now();
+    auto r = cli(std::move(args), data, env);
+    return std::pair{r, std::chrono::steady_clock::now() - began};
+  };
+  const std::string copy = "using the cache from 2026-01-02T03:04:05Z";
+
+  // the index's host and GitHub both say nothing: one wait and a short one, not one for each
+  const auto [apps, apps_took] = timed({"app", "list", "--json"});
+  INFO(apps.stderr_text);
+  REQUIRE(apps.ok());
+  CHECK(apps_took < std::chrono::seconds(12));  // 6; a busy computer takes longer
+  CHECK(times(apps.stderr_text, copy) == 1);
+  CHECK_THAT(apps.stderr_text, ContainsSubstring("its host doesn't answer"));
+  CHECK(json::parse(apps.stdout_text)[0]["stale"]["reason"] == "offline");
+  REQUIRE(server.asked >= 2);
+
+  // the next ones ask nobody, and each still says which copy it shows
+  int asked = server.asked;
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"app", "list"}, {"package", "search", "control"}, {"toolkit", "list"}, {"example", "search", "--index", "beam"}}) {
+    const auto r = cli(args, data, env);
+    INFO(args[0] << " " << args[1] << ": " << r.stderr_text);
+    CHECK(r.ok());
+    CHECK(times(r.stderr_text, copy) == 1);
+  }
+  CHECK(json::parse(cli({"index", "list", "--json"}, data, env).stdout_text)[0]["state"] == "offline");
+  CHECK(server.asked == asked);
+
+  // each on its own, the first to find it out
+  fs::remove(cache / ".paperboat-failed");
+  const auto [search, search_took] = timed({"package", "search", "control", "--json"});
+  INFO(search.stderr_text);
+  CHECK(lists_control(search));
+  CHECK(search_took < std::chrono::seconds(10));  // 4
+  CHECK(times(search.stderr_text, copy) == 1);
+  CHECK(server.asked > asked);
+  asked = server.asked;
+
+  if (fs::exists(fs::path(PAPERBOAT_BIN_DIR).parent_path().parent_path() / "paperboat-examples" / "golden.py")) return;  // a checkout beside this one is read instead
+  fs::remove(kHome / "cache" / "releases" / ".github.ask");
+  const auto at = fs::last_write_time(kHome / "cache" / "examples");
+  const auto [examples, examples_took] = timed({"example", "list", "--json"});
+  INFO(examples.stderr_text);
+  REQUIRE(examples.ok());
+  CHECK(json::parse(examples.stdout_text)[0]["id"] == "optim/beam");
+  CHECK(examples_took < std::chrono::seconds(10));
+  CHECK(times(examples.stderr_text, "examples: using the copy from ") == 1);
+  CHECK((fs::last_write_time(kHome / "cache" / "examples") == at));  // still from when it is
+  CHECK(server.asked > asked);
+  asked = server.asked;
+  CHECK_THAT(cli({"example", "list"}, data, env).stderr_text, ContainsSubstring("examples: using the copy from "));
+  CHECK(server.asked == asked);
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("a network that answers nothing, and no copy: it ends with the reason, once for the reads of one page (#981)", "[cli][index][network]") {
+  SilentServer server;
+  const fs::path data = far_index(server.url + "/far.git", false);
+  const auto began = std::chrono::steady_clock::now();
+  auto listing = std::async(std::launch::async, [&] { return cli({"index", "list", "--json"}, data); });  // the Launcher's Packages page reads both
+  const auto search = cli({"package", "search", "--json"}, data);
+  const auto listed = listing.get();
+  CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(18));  // 10, and not twice
+  const std::string why = "index far can't be reached, and no copy of it is here: could not fetch " + server.url + "/far.git: its host doesn't answer";
+  INFO(search.stderr_text << listed.stdout_text);
+  CHECK(json::parse(search.stdout_text) == json::array());
+  CHECK_THAT(search.stderr_text, ContainsSubstring(why));
+  const json row = json::parse(listed.stdout_text)[0];
+  CHECK(row["state"] == "unreachable");
+  CHECK_THAT(row["error"].get<std::string>(), StartsWith(why));
+  CHECK_THAT(search.stderr_text + listed.stderr_text, ContainsSubstring("waiting for 127.0.0.1, 10 seconds at most"));
+  const int asked = server.asked;
+  CHECK_THAT(cli({"package", "search"}, data).stderr_text, ContainsSubstring("not tried again until a minute after"));
+  CHECK(server.asked == asked);
+
+  // an update asked for tries at once
+  Beside update({"index", "update", "far"}, data);
+  CHECK(within(std::chrono::seconds(5), [&] { return server.asked > asked; }));
+  update.signal(SIGINT);
+  CHECK(update.result.get().exit_code == 128 + SIGINT);
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("Ctrl C while an index is fetched: no git and no folder is left, and the next command doesn't wait (#981)", "[cli][index][network]") {
+  const auto ended_in = [](Beside& command, int sig) {
+    const auto began = std::chrono::steady_clock::now();
+    command.signal(sig);
+    CHECK(command.result.get().exit_code == 128 + sig);
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(3));
+  };
+  {  // the host has said nothing
+    SilentServer server;
+    const fs::path data = far_index(server.url + "/far.git");
+    Beside search({"package", "search", "control"}, data);
+    REQUIRE(within(std::chrono::seconds(10), [&] { return server.open > 0; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    ended_in(search, SIGINT);
+    CHECK(within(std::chrono::seconds(2), [&] { return server.open == 0; }));  // git's connection went with it
+    CHECK_FALSE(fetching_left());
+    const int asked = server.asked;
+    CHECK_THAT(cli({"package", "search", "control"}, data).stderr_text, ContainsSubstring("not tried again until"));
+    CHECK(server.asked == asked);
+  }
+  // the host has answered, and the clone is under way: a git that starts one and gets no further
+  const fs::path data = far_index("file://" + (kHome / "indexes-src" / "remote").string()), remote = index_folder("remote"), bin = kHome / "stand-ins", clone = kHome / "clone.pid";
+  index_entry(remote, "control", "0.4.0", "\"lqr\"");
+  for (std::vector<std::string> args : {std::vector<std::string>{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "one"}}) {
+    args.insert(args.begin(), {"git", "-C", remote.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  }
+  const std::string path = std::getenv("PATH");
+  put(bin / "git", "#!/bin/sh\nfor a; do [ \"$a\" = clone ] && clone=1; last=$a; done\n[ -z \"$clone\" ] && { PATH='" + path + "'; export PATH; exec git \"$@\"; }\nmkdir -p \"$last/packages\"\necho $$ > '" +
+                       clone.string() + ".t' && mv '" + clone.string() + ".t' '" + clone.string() + "'\nexec sleep 40\n");
+  fs::permissions(bin / "git", fs::perms::owner_all);
+  Beside search({"package", "search", "control"}, data, {{"PATH", bin.string() + ":" + path}});
+  wait_for(clone);
+  CHECK(fetching_left());
+  ended_in(search, SIGTERM);  // a page that is left ends it so
+  const int git = std::stoi(slurp(clone));
+  CHECK(within(std::chrono::seconds(2), [&] { return ::kill(git, 0) != 0; }));
+  if (::kill(git, 0) == 0) ::kill(git, SIGKILL);  // a failure leaves nothing running either
+  CHECK_FALSE(fetching_left());
+  const auto r = cli({"package", "search", "control", "--json"}, data);  // it answered: asked again at once
+  CHECK(json::parse(r.stdout_text)[0]["version"] == "0.4.0");
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("an install that needs the network waits longer than a read, says that it waits, and Ctrl C ends it whole (#981)", "[cli][index][network]") {
+  SilentServer server;
+  const fs::path data = far_index(server.url + "/far.git");
+  Beside install({"package", "install", "--from", "https://lab.example/kit.git@v1.0.0"}, data,
+                 {{"GIT_CONFIG_COUNT", "1"}, {"GIT_CONFIG_KEY_0", "url." + server.url + "/kit.git.insteadOf"}, {"GIT_CONFIG_VALUE_0", "https://lab.example/kit.git"}});
+  CHECK(within(std::chrono::seconds(20), [&] { return slurp(install.err).find("paperboat: waiting for lab.example, 10 minutes at most\n") != std::string::npos; }));
+  std::this_thread::sleep_for(std::chrono::seconds(6));  // past every limit of a read
+  CHECK(install.result.wait_for(std::chrono::seconds(0)) == std::future_status::timeout);
+  CHECK(server.open > 0);
+  install.signal(SIGINT);
+  CHECK(install.result.get().exit_code == 128 + SIGINT);
+  CHECK(within(std::chrono::seconds(2), [&] { return server.open == 0; }));
+  CHECK(times(slurp(install.err), "waiting for") == 1);
+  std::error_code ec;
+  CHECK(fs::is_empty(kHome / "cache" / "packages", ec));
   fs::remove_all(kHome);
 }
 
