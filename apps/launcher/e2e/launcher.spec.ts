@@ -849,6 +849,14 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
     await box.fill(c.name);
     await expect(page.locator('.search-row').first(), c.name).toContainText(c.name);
   }
+  // a page's name lists the page first, before the commands that begin with that word (apps: `app list`)
+  for (const name of ['Apps', 'Packages', 'Runtimes', 'Console']) {
+    await box.fill(name.toLowerCase());
+    await expect(page.locator('.search-row').first(), name).toContainText(`Go to ${name}`);
+  }
+  // a word only the sentence of a command has
+  await box.fill('memory');
+  await expect(page.locator('.search-row').first()).toContainText('runtime stats');
   await box.fill('app open');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('textbox', {name: 'Command'})).toHaveValue('app open ');

@@ -268,6 +268,34 @@ test('every page at the smallest width: nothing leaves its card', async () => {
   }
 });
 
+test("a small window: the Console's completions open inside the page, and the chosen one is in view", async () => {
+  await app.evaluate(({BrowserWindow}) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.setMinimumSize(1, 1);
+    win.setContentSize(480, 400);
+  });
+  await page.waitForFunction(() => innerWidth === 480 && innerHeight === 400);
+  await open('Console');
+  await page.locator('.console-prompt input').fill('app ');
+  const list = page.locator('.complete');
+  await expect(list.locator('[aria-selected="true"]')).toHaveText(/^app list/);
+  const outside = () =>
+    list.evaluate(e => {
+      const card = e.closest('.panel, .bay')!.getBoundingClientRect(),
+        box = e.getBoundingClientRect(),
+        chosen = e.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
+      const out = (a: DOMRect, b: DOMRect) =>
+        a.left < b.left - 0.5 || a.right > b.right + 0.5 || a.top < b.top - 0.5 || a.bottom > b.bottom + 0.5;
+      return [out(box, card) && 'the list', out(chosen, box) && 'the chosen one'].filter(Boolean);
+    });
+  expect(await outside()).toEqual([]);
+  await page.keyboard.press('ArrowUp'); // round to the last
+  await expect(list.locator('[role="option"]').last()).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(outside).toEqual([]);
+  await page.locator('.console-prompt input').fill('');
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setMinimumSize(960, 600));
+});
+
 test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable and sign in', async () => {
   await serve();
   await size(1440);

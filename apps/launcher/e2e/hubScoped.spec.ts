@@ -71,6 +71,9 @@ test.beforeAll(async () => {
     mkdirSync(d, {recursive: true});
   }
 
+  mkdirSync(join(home, 'cache/releases'), {recursive: true});
+  writeFileSync(join(home, 'cache/releases/x_demo.ask'), JSON.stringify({limit: true, retry: Math.floor(Date.now() / 1000) + 1800}));
+
   // Wrapper CLI allowing `slow('hub show', ...)` for race-guard testing.
   writeFileSync(heldBin, `#!/bin/sh\nf="${slowDir}/$1_$2"; [ -e "$f" ] && sleep "$(cat "$f")"\nexec "${bin}" "$@"\n`);
   chmodSync(heldBin, 0o755);
@@ -562,6 +565,11 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  // GitHub at its limit: the bell says it once, not again for each hub taken into use
+  await expect(page.locator('.acard.app-demo')).toBeVisible();
+  await page.getByRole('button', {name: /^Notifications/}).click();
+  await expect(page.getByRole('dialog', {name: 'Notifications'}).locator('li', {hasText: 'New app releases not checked'})).toHaveCount(1);
+  await page.keyboard.press('Escape');
   await page.mouse.move(10, 400);
   await page.locator('header.bar .pb-hub-pill').evaluate(el => (el as HTMLElement).blur());
   await expect(page.locator('header.bar .pb-hub-peek')).toHaveCount(0);

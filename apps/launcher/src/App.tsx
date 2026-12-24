@@ -191,14 +191,16 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
   // GitHub not answering the apps' release check goes to the bell, once until a check works (the cards keep what was read)
   const late = lateWords(state.apps.find(a => a.stale)?.stale);
+  // a check of this computer's worked: another hub starts from an empty list, and a remote one lists its own apps
+  const checked = scope.kind !== 'remote' && state.apps.length > 0 && !late;
   const toldLate = useRef(false);
   useEffect(() => {
-    if (!late) toldLate.current = false;
-    else if (!toldLate.current) {
+    if (checked) toldLate.current = false;
+    else if (late && !toldLate.current) {
       toldLate.current = true;
       show(toast('launcher.msg.app-releases-late', {why: late}));
     }
-  }, [late, show]);
+  }, [checked, late, show]);
 
   // what the main process says: a results file it couldn't open (electron/results.ts)
   useEffect(() => bridge().onSay((id, values) => void show(toast(id as MessageId, values))), [show]);
@@ -254,6 +256,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
       ...pages.map(p => ({
         id: `go:${p.id}`,
         label: `Go to ${p.label}`,
+        alias: [p.label], // its name typed whole: the page first, before the commands that begin with that word
         group: 'Pages',
         shortcut: p.keys,
         icon: p.icon,
@@ -273,6 +276,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             id: c.id,
             label: c.name + (c.args ? ` ${c.args}` : ''),
             detail: c.desc,
+            description: c.desc, // found by what it does too (memory: `runtime stats`)
             group: c.group,
             run: () => {
               if (/</.test(c.args)) {

@@ -37,7 +37,7 @@ import {
   type RemoteHubConnection,
 } from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
-import {pbrHead} from '@paperboatlab/ui/pbr';
+import {pbrHead} from '@paperboatlab/ui/pbr/node';
 import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
 import {closeHubsOver, overDrawn, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
