@@ -108,7 +108,8 @@ export function refusalReason(why: string): string {
   const at = refused >= 0 ? refused : said.findLastIndex(l => l.startsWith('paperboat: '));
   if (at > 0) lines = lines.slice(at);
   if (!lines.length) return '';
-  const own = lines[0].endsWith(':') && lines.length > 1 ? lines.slice(1, 3) : [lines[0]];
+  // a line that opens a list of its own (Pkg's "Unsatisfiable requirements …:") says why without it
+  const own = lines[0].endsWith(':') && lines.length > 1 ? lines.slice(1, lines[1].endsWith(':') ? 2 : 3) : [lines[0]];
   const words = own
     .join('; ')
     .replace(/[;:,]?\s*nothing was changed[:.]?$/, '')
